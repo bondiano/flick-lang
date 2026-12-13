@@ -7,7 +7,7 @@ use flick_core::ir::memory::AsyncIntrinsic;
 use crate::reference::{CauseToken, Data, Error, ExitData, Value};
 use crate::stdlib::{self, primitives};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_coords::{DeferredOutcome, DeferredState};
 use super::machine_fibers::{ParkReason, TestClockAdvance};
 
@@ -36,14 +36,14 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id,
                 });
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
             AsyncIntrinsic::DeferredIsDone => {
                 let d_val = self.scratch.pop().expect("deferred");
                 let id = self.deferred_id_of(&d_val)?;
                 self.heap.drop_value(d_val)?;
                 let done = self.deferreds.get(&id).is_some_and(|d| d.outcome.is_some());
-                self.store_reg(dst, RegVal::Value(Value::Bool(done)))
+                self.store_reg(dst, RegVal::Bool(done))
             }
             AsyncIntrinsic::DeferredPoll => self.exec_deferred_poll(dst),
             AsyncIntrinsic::DeferredAwait => self.exec_deferred_await(dst),
@@ -99,7 +99,7 @@ impl Machine<'_, '_> {
                 self.heap.construct("Prelude.Option.Some", vec![task])?
             }
         };
-        self.store_reg(dst, RegVal::Value(out))
+        self.store_value(dst, out)
     }
 
     fn exec_deferred_await(&mut self, dst: usize) -> Result<(), Error> {
@@ -113,7 +113,7 @@ impl Machine<'_, '_> {
             Some(DeferredOutcome::Exit(ExitData::Success(v))) => {
                 let rep = v.representation();
                 let dup = self.heap.dup(&rep)?;
-                self.store_reg(dst, RegVal::Value(dup))
+                self.store_value(dst, dup)
             }
             Some(DeferredOutcome::Exit(ExitData::Failure(v))) => {
                 let rep = v.representation();
@@ -126,7 +126,7 @@ impl Machine<'_, '_> {
             Some(DeferredOutcome::Task(t)) => {
                 let rep = t.representation();
                 let dup = self.heap.dup(&rep)?;
-                self.await_task_reg(RegVal::Value(dup), End::Store(dst))
+                self.await_task_reg(RegVal::from_value(dup), End::Store(dst))
             }
             None => {
                 let me = self.active_fiber;
@@ -152,7 +152,7 @@ impl Machine<'_, '_> {
                 DeferredOutcome::Exit(ExitData::Success(v) | ExitData::Failure(v))
                 | DeferredOutcome::Task(v) => self.heap.drop_value(v)?,
             }
-            return self.store_reg(dst, RegVal::Value(Value::Bool(false)));
+            return self.store_reg(dst, RegVal::Bool(false));
         }
         let waiters = {
             let state = self.deferreds.get_mut(&id).expect("deferred");
@@ -185,7 +185,7 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        self.store_reg(dst, RegVal::Value(Value::Bool(true)))
+        self.store_reg(dst, RegVal::Bool(true))
     }
 
     fn deferred_id_of(&self, val: &Value) -> Result<usize, Error> {
@@ -238,7 +238,7 @@ impl Machine<'_, '_> {
             if target_ns > self.virtual_now_ns {
                 self.virtual_now_ns = target_ns;
             }
-            return self.store_reg(dst, RegVal::Value(Value::Unit));
+            return self.store_reg(dst, RegVal::Unit);
         }
         self.test_clock_waiter = Some(TestClockAdvance {
             caller_fiber: self.active_fiber,
@@ -265,12 +265,12 @@ impl Machine<'_, '_> {
             .insert(id, primitives::IsaacRng::from_seed(seed));
         let prev = self.seeded_random.replace(id);
         self.await_task_reg(
-            RegVal::Value(task),
-            End::RestoreRandom {
+            RegVal::from_value(task),
+            End::cold(ColdEnd::RestoreRandom {
                 previous: prev,
                 rng_id: id,
                 dst,
-            },
+            }),
         )
     }
 }

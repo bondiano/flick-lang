@@ -18,6 +18,12 @@ theorem specializeClosures_sim (bp : BProgram) : PassSim bp (specializeClosures 
     have hshell : bp'.shell = bp.shell := specializeClosures_shell bp
     have hpool : bp'.dictPool = bp.dictPool := specializeClosures_dictPool bp
     have hglob : bp'.globals = bp.globals := specializeClosures_globals bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canSpecializeClosures at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1.2
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', specializeClosures, hcan, hdir]
     have h0 : ∀ c, ¬ IsClosureSpecMidPc bp c 0 := not_closureSpecMid_zero bp
     apply PassSim.of_macro_sim (bp := bp) (bp' := bp')
       (SRel := fun s b => s = b ∧ StateSafe (IsClosureSpecMidPc bp) s)
@@ -80,9 +86,9 @@ theorem specializeClosures_sim (bp : BProgram) : PassSim bp (specializeClosures 
                       have hfn' : bp'.getFunction code = none := by rw [hfn_map, hfn]; rfl
                       exact actionSafe_to_macroCase_cs hnt
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, hfn'])
+                                  BProgram.instrAt, hfn, hfn', hdir, hdir'])
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, State.halt]
+                                  BProgram.instrAt, hfn, hdir, State.halt]
                             exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                   | some bf =>
                       have hfn' : bp'.getFunction code = some (specializeClosureFn bp bf) := by
@@ -97,9 +103,9 @@ theorem specializeClosures_sim (bp : BProgram) : PassSim bp (specializeClosures 
                         | none =>
                             exact actionSafe_to_macroCase_cs hnt
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins_eq, hins])
+                                        hins_eq, hins, hdir, hdir'])
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins, State.halt]
+                                        hins, hdir, State.halt]
                                   exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                         | some instr =>
                             have hpre := no_closureSpec_in_bp hcan hins

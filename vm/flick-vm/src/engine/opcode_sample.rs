@@ -11,7 +11,9 @@ use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
 use flick_core::types::OpClass;
 
-use super::opcode::{ClosureSpecOp, CompiledHandlerOp, Immediate, Instr, TryCallOp, ValueSource};
+use super::opcode::{
+    ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Immediate, Instr, TryCallOp, ValueSource,
+};
 use super::opcode_meta::InstrKind;
 
 impl InstrKind {
@@ -491,6 +493,23 @@ impl InstrKind {
                 dst,
                 op_id: idx(16),
                 unit: s1,
+            },
+            Self::CallDirect => Instr::CallDirect(Box::new(DirectCallOp {
+                dsts: vec![dst],
+                code: idx(16),
+                args: vec![s1],
+                guard_globals: vec![(idx(16), idx(16))],
+                hit_pc: pc1,
+            })),
+            Self::TailCallDirect => Instr::TailCallDirect(Box::new(DirectCallOp {
+                dsts: vec![dst],
+                code: idx(16),
+                args: vec![s1],
+                guard_globals: vec![(idx(16), idx(16))],
+                hit_pc: pc1,
+            })),
+            Self::ReturnMulti => Instr::ReturnMulti {
+                values: vec![s1, s2],
             },
         }
     }

@@ -1,6 +1,6 @@
 //! Entry-point initialization and `main` apply/await protocol for Engine [`Machine`].
 
-use crate::reference::{Data, Error, Value};
+use crate::reference::{Data, Error};
 
 use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
 
@@ -22,13 +22,12 @@ impl Machine<'_, '_> {
         self.link_native_ffi()?;
         match &self.globals[id] {
             GlobalState::Ready(reg) => {
-                let dup = match reg {
-                    RegVal::StaticClosure(code) => RegVal::StaticClosure(*code),
-                    RegVal::Value(val) => {
-                        self.heap.admit_ordinary(val)?;
-                        let rep = val.representation();
-                        RegVal::Value(self.heap.dup(&rep)?)
-                    }
+                let dup = if reg.needs_admit() {
+                    let rep = reg.value_rep()?;
+                    self.heap.admit_ordinary(&rep)?;
+                    RegVal::from_value(self.heap.dup(&rep)?)
+                } else {
+                    reg.clone_rep()
                 };
                 self.attn.set_top(dup);
                 Ok(())
@@ -69,10 +68,10 @@ impl Machine<'_, '_> {
         };
         let callable = match (self.attn.top(), stage) {
             (Some(RegVal::StaticClosure(_)), MainStage::Function) => true,
-            (Some(RegVal::Value(Value::Object(tok))), MainStage::Function) => {
+            (Some(RegVal::Object(tok)), MainStage::Function) => {
                 matches!(self.heap.object(tok.id)?.data, Data::Closure { .. })
             }
-            (Some(RegVal::Value(Value::Object(tok))), MainStage::Task) => matches!(
+            (Some(RegVal::Object(tok)), MainStage::Task) => matches!(
                 self.heap.object(tok.id)?.data,
                 Data::Task { .. }
                     | Data::MaskedTask { .. }
@@ -89,7 +88,7 @@ impl Machine<'_, '_> {
             self.fuel -= 1;
             let callee = self.attn.take_top().expect("main callable");
             if stage == MainStage::Function {
-                self.apply_reg(callee, RegVal::Value(Value::Unit), End::Top, false)?;
+                self.apply_reg(callee, RegVal::Unit, End::Top, false)?;
             } else {
                 self.await_task_reg(callee, End::Top)?;
             }

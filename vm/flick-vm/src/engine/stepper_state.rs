@@ -29,8 +29,8 @@ use super::machine_unwind::Discard;
 
 pub(super) struct EngineState {
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<Option<RegVal>>,
-    pub(super) pool_cache: Vec<Option<RegVal>>,
+    pub(super) registers: Vec<RegVal>,
+    pub(super) pool_cache: Vec<RegVal>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
     pub(super) current_evidence: Option<OwnerEvidence>,

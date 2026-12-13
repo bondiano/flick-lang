@@ -225,7 +225,7 @@ def unwindInto (prog : Program) (s1 : State) (cause : Cause) : Dest → RuleName
   | .genStrict items _ =>
       let h' := s1.heap.dropVals dropFuelConst items
       (.unwind_frame, { s1 with heap := h', mode := .unwinding cause })
-  | .top | .bind _ | .fnBoundary _ | .modifyCell _ _ =>
+  | .top | .bind _ | .bindMulti _ | .fnBoundary _ | .modifyCell _ _ =>
       (.unwind_frame, s1.enterUnwind cause)
 
 /-- Single operational step of exception/defect/interrupt unwinding. -/

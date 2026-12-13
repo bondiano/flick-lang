@@ -59,8 +59,8 @@ impl Machine<'_, '_> {
     #[inline]
     pub(super) fn materialize_reg(&mut self, reg: RegVal) -> Value {
         match reg {
-            RegVal::Value(val) => val,
             RegVal::StaticClosure(code) => self.materialize_static_closure(code),
+            other => other.into_non_closure_value(),
         }
     }
 
@@ -74,27 +74,60 @@ impl Machine<'_, '_> {
         })
     }
 
+    #[inline]
     pub(super) fn dup_reg(&mut self, reg: &RegVal) -> Result<RegVal, Error> {
         match reg {
-            RegVal::StaticClosure(code) => Ok(RegVal::StaticClosure(*code)),
-            RegVal::Value(val) => {
-                let rep = val.representation();
-                Ok(RegVal::Value(self.heap.dup(&rep)?))
+            RegVal::Object(tok) => Ok(RegVal::Object(self.heap.dup_object(tok.id)?)),
+            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => self.dup_reg_slow(reg),
+            _ => Ok(reg.clone_rep()),
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn dup_reg_slow(&mut self, reg: &RegVal) -> Result<RegVal, Error> {
+        let rep = reg.value_rep()?;
+        Ok(RegVal::from_value(self.heap.dup(&rep)?))
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot Dup instruction fast path inlined into batched Engine dispatch"
+        )
+    )]
+    pub(super) fn dup_slot_at(&mut self, base: usize, src: usize) -> Result<RegVal, Error> {
+        let reg = &self.registers[base + src];
+        match reg {
+            RegVal::Empty => Err(Error::NoToken(u32::try_from(src).unwrap_or(u32::MAX))),
+            RegVal::Object(tok) => {
+                let id = tok.id;
+                Ok(RegVal::Object(self.heap.dup_object(id)?))
             }
+            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => {
+                let rep = reg.value_rep()?;
+                Ok(RegVal::from_value(self.heap.dup(&rep)?))
+            }
+            _ => Ok(reg.clone_rep()),
         }
     }
 
     #[inline]
     pub(super) fn drop_reg(&mut self, reg: RegVal) -> Result<(), Error> {
         match reg {
-            RegVal::StaticClosure(_) => Ok(()),
-            RegVal::Value(val) => self.heap.drop_value(val),
+            RegVal::Object(tok) => self.heap.drop_object(tok),
+            RegVal::Other(boxed) if matches!(boxed.as_ref(), Value::Aggregate { .. }) => {
+                self.heap.drop_value(*boxed)
+            }
+            _ => Ok(()),
         }
     }
 
     pub(super) fn reg_into_roots(reg: RegVal, roots: &mut Vec<Value>) {
-        if let RegVal::Value(val) = reg {
-            roots.push(val);
+        if reg.needs_heap_drop() {
+            roots.push(reg.into_non_closure_value());
         }
     }
 
@@ -147,13 +180,11 @@ impl Machine<'_, '_> {
             .expect("singleton ordinary Fail")
             .representation();
         let dup = self.heap.dup(&rep)?;
-        self.pending = Some(RegVal::Value(dup));
+        self.pending = Some(RegVal::from_value(dup));
         self.heap
             .drop_cause(self.attn.take_failure().expect("failure root"))?;
-        let Some(RegVal::Value(val)) = self.pending.take() else {
-            unreachable!("staged payload value");
-        };
-        Ok(val)
+        let reg = self.pending.take().expect("staged payload value");
+        Ok(reg.into_non_closure_value())
     }
 
     pub(super) fn detach_frame_vars(&mut self, vars: Vec<Value>, roots: &mut Vec<Value>) {
@@ -173,12 +204,14 @@ impl Machine<'_, '_> {
         captured: CapturedFrames,
         roots: &mut Vec<Value>,
     ) {
-        for reg in captured.registers.into_iter().flatten() {
+        for reg in captured.registers {
             Self::reg_into_roots(reg, roots);
         }
         for frame in captured.frames {
-            self.detach_frame_vars(frame.vars, roots);
-            self.drain_frame_iterators(frame.iterators, roots);
+            if let Some(extras) = frame.extras {
+                self.detach_frame_vars(extras.vars, roots);
+                self.drain_frame_iterators(extras.iterators, roots);
+            }
             self.drain_end_roots(frame.end, roots);
         }
     }
@@ -198,12 +231,14 @@ impl Machine<'_, '_> {
             Self::reg_into_roots(reg, &mut roots);
         }
         roots.extend(self.arguments.drain(..));
-        for reg in mem::take(&mut self.registers).into_iter().flatten() {
+        for reg in mem::take(&mut self.registers) {
             Self::reg_into_roots(reg, &mut roots);
         }
         for frame in mem::take(&mut self.frames) {
-            self.detach_frame_vars(frame.vars, &mut roots);
-            self.drain_frame_iterators(frame.iterators, &mut roots);
+            if let Some(extras) = frame.extras {
+                self.detach_frame_vars(extras.vars, &mut roots);
+                self.drain_frame_iterators(extras.iterators, &mut roots);
+            }
             self.drain_end_roots(frame.end, &mut roots);
         }
         self.cleanup_handlers(&mut roots);
@@ -231,7 +266,7 @@ impl Machine<'_, '_> {
                 Self::reg_into_roots(reg, &mut roots);
             }
         }
-        for reg in mem::take(&mut self.pool_cache).into_iter().flatten() {
+        for reg in mem::take(&mut self.pool_cache) {
             Self::reg_into_roots(reg, &mut roots);
         }
         let mut owner_err = None;
@@ -248,7 +283,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn eval_match_flag(&mut self, object: usize, pattern: &Pat) -> Result<bool, Error> {
-        let receiver = self.peek_value(object)?.representation();
+        let receiver = self.peek_value_rep(object)?;
         patterns::test_only(self.heap, &receiver, pattern, &mut self.fuel)
     }
 
@@ -256,10 +291,16 @@ impl Machine<'_, '_> {
         &mut self,
         frame: &mut Frame,
     ) -> Result<CapturedFrames, Error> {
+        let Some(extras) = frame.extras.as_deref_mut() else {
+            return Ok(CapturedFrames::default());
+        };
+        if extras.vars.is_empty() && extras.iterators.is_empty() {
+            return Ok(CapturedFrames::default());
+        }
         let mut roots = Vec::new();
-        self.detach_frame_vars(mem::take(&mut frame.vars), &mut roots);
+        self.detach_frame_vars(mem::take(&mut extras.vars), &mut roots);
         let mut gen_frames = CapturedFrames::default();
-        for root in &frame.iterators {
+        for root in &extras.iterators {
             if let Value::Object(token) = root
                 && let Ok(object) = self.heap.object_mut(token.id)
                 && let Data::Iterator { state, .. } = &mut object.data
@@ -282,7 +323,7 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        roots.extend(mem::take(&mut frame.iterators));
+        roots.extend(mem::take(&mut extras.iterators));
         self.heap.drop_values(roots)?;
         Ok(gen_frames)
     }

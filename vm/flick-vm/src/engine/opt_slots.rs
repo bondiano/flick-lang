@@ -60,6 +60,6 @@ pub(super) fn instr_writes_slot(instr: &Instr, target: usize) -> bool {
     found
 }
 
-pub(super) const fn instr_dst(instr: &Instr) -> Option<usize> {
+pub(super) fn instr_dst(instr: &Instr) -> Option<usize> {
     instr.single_dst()
 }

@@ -111,6 +111,40 @@ theorem tryCallFast_fuel (bp : BProgram) (s : State) (f : Nat)
                 repeat' (first | rfl | split)
   · rfl
 
+theorem directCallFast_fuel (bp : BProgram) (s : State) (f : Nat)
+    (fr : Frame) (rest : List Frame)
+    (dsts : List Nat) (code : Nat) (args : List Nat)
+    (guardGlobals : List (Nat × Nat)) (hitPc : Nat) (isTail : Bool) :
+    directCallFast bp { s with fuel := f, frames := fr :: rest } fr rest
+        dsts code args guardGlobals hitPc isTail =
+      (directCallFast bp { s with frames := fr :: rest } fr rest
+        dsts code args guardGlobals hitPc isTail).map
+        (fun sf => { sf with fuel := f }) := by
+  have hglob : ∀ g, ({ s with fuel := f, frames := fr :: rest } : State).getGlobal g =
+      ({ s with frames := fr :: rest } : State).getGlobal g := by
+    intro g; cases s; rfl
+  unfold directCallFast
+  simp only [hglob]
+  split
+  · rfl
+  · cases takeLocals fr args with
+    | none => rfl
+    | some p =>
+        rcases p with ⟨vs, f1⟩
+        cases s
+        dsimp only [pushDirectFrame, directEnterFrame]
+        repeat' (first | rfl | split)
+
+theorem returnMultiFrom_fuel (s : State) (f : Nat)
+    (fr : Frame) (rest : List Frame) (vs : List Val) :
+    returnMultiFrom { s with fuel := f } fr rest vs =
+      actionWithFuel f (returnMultiFrom s fr rest vs) := by
+  unfold returnMultiFrom
+  cases s
+  dsimp only [releaseFrameResources, deliverMultiToFrame, State.getVar, State.getIter,
+    State.halt, actionWithFuel]
+  repeat' (first | rfl | split)
+
 theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (i : BInstr) :
     stepFused bp { s with fuel := f } fr rest i =
@@ -144,6 +178,29 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases tryCallFast bp { s with frames := fr :: rest } fr rest dst bodyCode calleeCode
           prependSelf guardGlobals args selCode selCaptures hitPc <;>
         (cases s; rfl)
+  | callDirect dsts code args guardGlobals hitPc =>
+      dsimp only [stepFused, stepOpt]
+      have hdf := directCallFast_fuel bp s f fr rest dsts code args guardGlobals hitPc false
+      have hs_eq : ({ { s with fuel := f } with frames := fr :: rest } : State) =
+          { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+      rw [hs_eq, hdf]
+      cases directCallFast bp { s with frames := fr :: rest } fr rest
+          dsts code args guardGlobals hitPc false <;>
+        (cases s; rfl)
+  | tailCallDirect dsts code args guardGlobals hitPc =>
+      dsimp only [stepFused, stepOpt]
+      have hdf := directCallFast_fuel bp s f fr rest dsts code args guardGlobals hitPc true
+      have hs_eq : ({ { s with fuel := f } with frames := fr :: rest } : State) =
+          { s with fuel := f, frames := fr :: rest } := by cases s; rfl
+      rw [hs_eq, hdf]
+      cases directCallFast bp { s with frames := fr :: rest } fr rest
+          dsts code args guardGlobals hitPc true <;>
+        (cases s; rfl)
+  | returnMulti values =>
+      dsimp only [stepFused, stepOpt]
+      cases takeLocals fr values with
+      | none => cases s; rfl
+      | some p => exact returnMultiFrom_fuel s f p.2 rest p.1
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with
@@ -294,7 +351,14 @@ theorem stepByteNoFuel_fuel (bp : BProgram) (s : State) (f : Nat) :
                 rcases cp with ⟨code, pc⟩
                 dsimp only [State.halt, actionWithFuel]
                 cases bp.instrAt code pc with
-                | none => rfl
+                | none =>
+                    cases bp.directInstrAt code pc with
+                    | none => rfl
+                    | some instr =>
+                        exact stepInstr_fuel bp
+                          (State.mk f₀ .running hp gl cs nc lz nl vr nv it ni ow no na nf co ce
+                            (fr :: rest) ac nac ct nct af fb rq nfb wl fl)
+                          f _ rest instr
                 | some instr =>
                     exact stepInstr_fuel bp
                       (State.mk f₀ .running hp gl cs nc lz nl vr nv it ni ow no na nf co ce

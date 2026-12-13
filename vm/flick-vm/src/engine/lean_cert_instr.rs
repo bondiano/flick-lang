@@ -477,7 +477,10 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::UnpackOwned { .. }
         | Instr::PerformScalar { .. }
         | Instr::TryCall(_)
-        | Instr::PerformUnitMemo { .. } => {
+        | Instr::PerformUnitMemo { .. }
+        | Instr::CallDirect(_)
+        | Instr::TailCallDirect(_)
+        | Instr::ReturnMulti { .. } => {
             unreachable!("handled by lean_cert_instr_opt")
         }
     }

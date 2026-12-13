@@ -235,7 +235,7 @@ impl SuspendedSessionEngine {
                         LanguageExit::Success(val) => match is_awaitable_task(machine.heap, &val) {
                             Ok(true) => {
                                 self.awaiting_task = true;
-                                match machine.await_task_reg(RegVal::Value(val), End::Top) {
+                                match machine.await_task_reg(RegVal::from_value(val), End::Top) {
                                     Ok(()) => {
                                         let rem = slice_fuel.saturating_sub(fuel_used);
                                         if rem == 0 {

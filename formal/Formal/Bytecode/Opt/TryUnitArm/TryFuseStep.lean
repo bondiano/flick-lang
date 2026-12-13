@@ -12,6 +12,12 @@ theorem fuseTryCalls_sim (bp : BProgram) : PassSim bp (fuseTryCalls bp) := by
   by_cases hcan : canFuseTryCalls bp = true
   · let bp' := fuseTryCalls bp
     have hshell : bp'.shell = bp.shell := fuseTryCalls_shell bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canFuseTryCalls at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1.2
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', fuseTryCalls, hcan, hdir]
     have h0 : ∀ c, ¬ IsTryFuseMidPc bp c 0 := not_tryFuseMid_zero bp
     apply PassSim.of_macro_sim (bp := bp) (bp' := bp')
       (SRel := fun s b => s = b ∧ StateSafe (IsTryFuseMidPc bp) s)
@@ -73,9 +79,9 @@ theorem fuseTryCalls_sim (bp : BProgram) : PassSim bp (fuseTryCalls bp) := by
                   | none =>
                       exact actionSafe_to_macroCase_tf hnt
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn', hfn])
+                                  BProgram.instrAt, hfn', hfn, hdir, hdir'])
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, State.halt]
+                                  BProgram.instrAt, hfn, hdir, State.halt]
                             exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                   | some bf =>
                       have oneStep (hins_eq : bp'.instrAt code pc = bp.instrAt code pc)
@@ -88,9 +94,9 @@ theorem fuseTryCalls_sim (bp : BProgram) : PassSim bp (fuseTryCalls bp) := by
                         | none =>
                             exact actionSafe_to_macroCase_tf hnt
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins_eq, hins])
+                                        hins_eq, hins, hdir, hdir'])
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins, State.halt]
+                                        hins, hdir, State.halt]
                                   exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                         | some instr =>
                             have hpre := no_tryCall_in_bp hcan hins

@@ -208,6 +208,7 @@ fn referenced_codes(func: &CompiledFunction) -> Vec<usize> {
 pub(super) const fn direct_code_ref(instr: &Instr) -> Option<usize> {
     match instr {
         Instr::ClosureSpec(op) => Some(op.spec_code),
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => Some(op.code),
         Instr::Closure { code, .. }
         | Instr::Call { code, .. }
         | Instr::TailCall { code, .. }
@@ -241,6 +242,7 @@ pub(super) fn classify_native_region(func: &CompiledFunction) -> NativeRegion {
 
 const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
     match instr {
+        Instr::ReturnMulti { .. } => Some("scalarize"),
         Instr::Handle { .. }
         | Instr::Perform { .. }
         | Instr::PerformScalar { .. }

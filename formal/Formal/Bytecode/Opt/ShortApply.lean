@@ -18,6 +18,12 @@ theorem shortApply_sim (bp : BProgram) : PassSim bp (inlineShortApplies bp) := b
     have hshell : bp'.shell = bp.shell := inlineShortApplies_shell bp
     have hpool : bp'.dictPool = bp.dictPool := inlineShortApplies_dictPool bp
     have hglob : bp'.globals = bp.globals := inlineShortApplies_globals bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canInlineShortApplies at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1.2
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', inlineShortApplies, hcan, hdir]
     have hfn_some : ∀ c, (bp'.getFunction c).isSome = (bp.getFunction c).isSome :=
       inlineShortApplies_getFunction_isSome bp
     have h0 : ∀ c, ¬ IsShortApplyMidPc bp c 0 := not_shortApplyMid_zero bp
@@ -82,9 +88,9 @@ theorem shortApply_sim (bp : BProgram) : PassSim bp (inlineShortApplies bp) := b
                       have hfn' : bp'.getFunction code = none := by rw [hfn_map, hfn]; rfl
                       exact actionSafe_to_macroCase_bad hnt
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, hfn'])
+                                  BProgram.instrAt, hfn, hfn', hdir, hdir'])
                         (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                  BProgram.instrAt, hfn, State.halt]
+                                  BProgram.instrAt, hfn, hdir, State.halt]
                             exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                   | some bf =>
                       have hfn' : bp'.getFunction code = some (inlineShortApplyFn bp bf) := by
@@ -99,9 +105,9 @@ theorem shortApply_sim (bp : BProgram) : PassSim bp (inlineShortApplies bp) := b
                         | none =>
                             exact actionSafe_to_macroCase_bad hnt
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins_eq, hins])
+                                        hins_eq, hins, hdir, hdir'])
                               (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc,
-                                        hins, State.halt]
+                                        hins, hdir, State.halt]
                                   exact actionSafe_pure ⟨hfr ▸ hs.frames, trivial, hs.conts, hs.fibers⟩)
                         | some instr =>
                             have hpre := no_shortApply_in_bp hcan hins

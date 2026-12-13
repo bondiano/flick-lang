@@ -7,7 +7,7 @@
 use flick_core::ir::memory::{DebugIntrinsic, Intrinsic};
 use flick_core::numeric::Num;
 
-use crate::reference::{Error, Value};
+use crate::reference::Error;
 
 use super::machine::{End, Machine, RegVal};
 use super::opcode::{Instr, ValueSource};
@@ -27,24 +27,14 @@ impl Machine<'_, '_> {
     pub(super) fn exec_batch_instr(&mut self, base: usize, instr: &Instr) -> Result<(), Error> {
         match instr {
             Instr::Literal { dst, value } => {
-                self.store_raw_at(base, *dst, RegVal::Value(value.to_value()));
+                self.store_raw_at(base, *dst, RegVal::from_immediate(*value));
             }
             Instr::Move { dst, src } => {
                 let reg = self.take_reg_at(base, *src)?;
                 self.store_reg_at(base, *dst, reg)?;
             }
             Instr::Dup { src, dst } => {
-                let reg = self.peek_reg_at(base, *src)?;
-                let dup = match reg {
-                    RegVal::StaticClosure(code) => RegVal::StaticClosure(*code),
-                    RegVal::Value(val) => match val {
-                        Value::Object(_) | Value::Aggregate { .. } | Value::ReuseNull => {
-                            let rep = val.representation();
-                            RegVal::Value(self.heap.dup(&rep)?)
-                        }
-                        scalar => RegVal::Value(scalar.representation()),
-                    },
-                };
+                let dup = self.dup_slot_at(base, *src)?;
                 self.store_raw_at(base, *dst, dup);
             }
             Instr::Drop { src } => {
@@ -57,13 +47,13 @@ impl Machine<'_, '_> {
                 left,
                 right,
             } => {
-                let val = self.eval_compute_at(
+                let reg = self.eval_compute_reg_at(
                     base,
                     *op,
                     ValueSource::Slot(*left),
                     ValueSource::Slot(*right),
                 )?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
+                self.store_reg_at(base, *dst, reg)?;
             }
             Instr::Compute {
                 dst,
@@ -71,27 +61,31 @@ impl Machine<'_, '_> {
                 left,
                 right,
             } => {
-                let val = self.eval_compute_at(base, *op, *left, *right)?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
+                let reg = self.eval_compute_reg_at(base, *op, *left, *right)?;
+                self.store_reg_at(base, *dst, reg)?;
             }
             Instr::Not { dst, src } => {
-                let val = self.take_value_at(base, *src)?;
-                let Value::Bool(b) = val else {
+                let reg = self.take_reg_at(base, *src)?;
+                let RegVal::Bool(b) = reg else {
+                    let val = self.materialize_reg(reg);
                     self.scratch.push(val);
                     return Err(Error::ExpectedBoolean);
                 };
-                self.store_raw_at(base, *dst, RegVal::Value(Value::Bool(!b)));
+                self.store_raw_at(base, *dst, RegVal::Bool(!b));
             }
             Instr::Neg { dst, num, src } => {
-                let val = self.take_value_at(base, *src)?;
-                match (*num, &val) {
-                    (Num::Int, Value::Int(v)) => {
-                        self.store_raw_at(base, *dst, RegVal::Value(Value::Int(v.wrapping_neg())));
+                let reg = self.take_reg_at(base, *src)?;
+                match (*num, &reg) {
+                    (Num::Int, RegVal::Int(v)) => {
+                        self.store_raw_at(base, *dst, RegVal::Int(v.wrapping_neg()));
                     }
-                    (Num::Float, Value::Float(v)) => {
-                        self.store_raw_at(base, *dst, RegVal::Value(Value::Float(-v)));
+                    (Num::Float, RegVal::Float(v)) => {
+                        self.store_raw_at(base, *dst, RegVal::Float(-v));
                     }
-                    _ => self.exec_neg_slow(*dst, *num, val)?,
+                    _ => {
+                        let val = self.materialize_reg(reg);
+                        self.exec_neg_slow(*dst, *num, val)?;
+                    }
                 }
             }
             Instr::Construct {
@@ -107,7 +101,7 @@ impl Machine<'_, '_> {
             Instr::DropReuse { dst, object } => {
                 let candidate = self.take_value_at(base, *object)?;
                 let token = self.heap.drop_reuse(candidate)?;
-                self.store_raw_at(base, *dst, RegVal::Value(token));
+                self.store_raw_at(base, *dst, RegVal::from_value(token));
             }
             Instr::Reuse {
                 dst,
@@ -120,9 +114,9 @@ impl Machine<'_, '_> {
                 self.exec_reuse(*dst, *object, *tag, fields, dicts, layout.as_deref())?;
             }
             Instr::Project { dst, object, field } => {
-                let receiver = self.peek_value_at(base, *object)?.representation();
+                let receiver = self.peek_value_rep_at(base, *object)?;
                 let val = self.heap.project(&receiver, *field)?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
+                self.store_reg_at(base, *dst, RegVal::from_value(val))?;
             }
             Instr::ProjectOwned { dst, object, field } => {
                 self.stage_slots(&[*object])?;
@@ -136,9 +130,9 @@ impl Machine<'_, '_> {
                 object,
                 field,
             } => {
-                let receiver = self.peek_value_at(base, *object)?.representation();
+                let receiver = self.peek_value_rep_at(base, *object)?;
                 let val = self.read_record_field(&receiver, field, Some(*site))?;
-                self.store_reg_at(base, *dst, RegVal::Value(val))?;
+                self.store_reg_at(base, *dst, RegVal::from_value(val))?;
             }
             Instr::FieldSlot {
                 dst,
@@ -147,7 +141,7 @@ impl Machine<'_, '_> {
                 slot,
             } => {
                 let value = self.read_record_slot(*object, field, *slot)?;
-                self.store_reg_at(base, *dst, RegVal::Value(value))?;
+                self.store_reg_at(base, *dst, RegVal::from_value(value))?;
             }
             Instr::Closure {
                 dst,
@@ -208,8 +202,9 @@ impl Machine<'_, '_> {
                 then_pc,
                 else_pc,
             } => {
-                let val = self.take_value_at(base, *condition)?;
-                let Value::Bool(cond) = val else {
+                let reg = self.take_reg_at(base, *condition)?;
+                let RegVal::Bool(cond) = reg else {
+                    let val = self.materialize_reg(reg);
                     self.scratch.push(val);
                     return Err(Error::ExpectedBoolean);
                 };
@@ -222,8 +217,9 @@ impl Machine<'_, '_> {
                 then_pc,
                 else_pc,
             } => {
-                let val = self.eval_compute_at(base, *op, *left, *right)?;
-                let Value::Bool(cond) = val else {
+                let reg = self.eval_compute_reg_at(base, *op, *left, *right)?;
+                let RegVal::Bool(cond) = reg else {
+                    let val = self.materialize_reg(reg);
                     self.scratch.push(val);
                     return Err(Error::ExpectedBoolean);
                 };
@@ -242,6 +238,9 @@ impl Machine<'_, '_> {
                 code: callee,
                 args,
             } => self.call_registers(*callee, args, *dst, true)?,
+            Instr::CallDirect(op) => self.exec_call_direct(op)?,
+            Instr::TailCallDirect(op) => self.exec_tail_call_direct(op)?,
+            Instr::ReturnMulti { values } => self.exec_return_multi(values)?,
             Instr::Apply {
                 dst,
                 function,
@@ -264,7 +263,7 @@ impl Machine<'_, '_> {
                 let reg = self.take_reg_at(base, *value)?;
                 self.return_reg(reg)?;
             }
-            Instr::ReturnUnit => self.return_reg(RegVal::Value(Value::Unit))?,
+            Instr::ReturnUnit => self.return_reg(RegVal::Unit)?,
             Instr::Global { dst, global } => self.load_global(*global, *dst)?,
             Instr::MatchFlag {
                 dst,
@@ -272,7 +271,7 @@ impl Machine<'_, '_> {
                 pattern,
             } => {
                 let matched = self.eval_match_flag(*object, pattern)?;
-                self.store_raw_at(base, *dst, RegVal::Value(Value::Bool(matched)));
+                self.store_raw_at(base, *dst, RegVal::Bool(matched));
             }
             Instr::MatchBranch {
                 object,

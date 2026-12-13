@@ -55,12 +55,14 @@ def specializeClosureFn (bp : BProgram) (bf : BFunction) : BFunction :=
 def isPreClosureSpec : BInstr → Bool
   | .closureSpec .. | .move .. | .jump .. | .guardInlined ..
   | .unpackOwned .. | .performScalar ..
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 /-- Eligible image for `specializeClosures`: unique function IDs and no prior `.closureSpec`. -/
 def canSpecializeClosures (bp : BProgram) : Bool :=
   nodupB (bp.functions.map Prod.fst) &&
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreClosureSpec)
 
 /-- Specializes closures for known/hoisted dictionary entries across `bp`. -/

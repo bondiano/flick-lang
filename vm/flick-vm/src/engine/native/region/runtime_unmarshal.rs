@@ -29,7 +29,7 @@ pub(crate) fn unmarshal_reg(
         return Err(RegionBailoutKind::UnrepresentableValue);
     }
     let val = unmarshal_val(host, heap, bytecode, execution, v, nodes_visited)?;
-    Ok(RegVal::Value(val))
+    Ok(RegVal::from_value(val))
 }
 
 pub(super) enum UnmarshalWork {

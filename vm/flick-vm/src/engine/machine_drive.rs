@@ -191,7 +191,7 @@ impl Machine<'_, '_> {
                     .arguments
                     .pop_front()
                     .expect("top application has an argument");
-                let res = self.apply_reg(callee, RegVal::Value(arg), End::Top, false);
+                let res = self.apply_reg(callee, RegVal::from_value(arg), End::Top, false);
                 self.handle_sandbox_step_result(res)?;
             } else if !self.frames.is_empty() {
                 let prev_depth = if INSTRUMENTED { self.frames.len() } else { 0 };
@@ -253,12 +253,14 @@ impl Machine<'_, '_> {
         if let Some((l, _, _)) = ctx.pending_layer_build.take() {
             roots.push(l);
         }
-        for reg in ctx.registers.into_iter().flatten() {
+        for reg in ctx.registers {
             Self::reg_into_roots(reg, roots);
         }
         for frame in ctx.frames {
-            self.detach_frame_vars(frame.vars, roots);
-            self.drain_frame_iterators(frame.iterators, roots);
+            if let Some(extras) = frame.extras {
+                self.detach_frame_vars(extras.vars, roots);
+                self.drain_frame_iterators(extras.iterators, roots);
+            }
             self.drain_end_roots(frame.end, roots);
         }
         if let Some(d) = ctx.discard.take() {

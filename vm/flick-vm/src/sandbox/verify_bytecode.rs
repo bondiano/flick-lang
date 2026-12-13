@@ -212,6 +212,7 @@ fn verify_function(
         }
     }
 
+    let mut ret_arity: Option<usize> = None;
     for (pc, instr) in func.instructions.iter().enumerate() {
         if let Instr::Field { site, .. } = instr {
             if *site != *read_sites {
@@ -222,6 +223,23 @@ fn verify_function(
                 ));
             }
             *read_sites += 1;
+        }
+        let this_ret = match instr {
+            Instr::Return { .. } | Instr::ReturnUnit => Some(1),
+            Instr::ReturnMulti { values } => Some(values.len()),
+            _ => None,
+        };
+        if let Some(arity) = this_ret {
+            if let Some(prev) = ret_arity
+                && prev != arity
+            {
+                return Err(BytecodeVerifyError::at(
+                    func_idx,
+                    pc,
+                    format!("inconsistent return arity ({arity} vs {prev})"),
+                ));
+            }
+            ret_arity = Some(arity);
         }
         verify_instr(prepared, func_idx, func, pc, instr)?;
     }

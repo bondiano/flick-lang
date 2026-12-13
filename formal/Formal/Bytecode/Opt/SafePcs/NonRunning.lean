@@ -8,8 +8,9 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
-theorem stepNonRunning_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
-    {bp : BProgram} {s : State} (hs : StateSafe Bad s) :
+theorem stepNonRunning_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} (h0 : ∀ c, (bp.shell.getFunction c).isSome = true → ¬ Bad c 0)
+    {s : State} (hs : StateSafe Bad s) :
     (∀ cause, s.mode = .unwinding cause → StateSafe Bad (stepUnwinding bp.shell s cause).2) ∧
     (∀ oid ex pf res, s.mode = .closing oid ex pf res →
       StateSafe Bad (stepClosing s oid ex pf res).2) ∧
@@ -40,14 +41,14 @@ theorem stepNonRunning_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad 
                         cases obj with
                         | closure code _ =>
                             dsimp only
-                            cases bp.shell.getFunction code with
+                            cases hfn : bp.shell.getFunction code with
                             | none => exact ⟨hrest, trivial, hs.conts, hs.fibers⟩
-                            | some _ =>
+                            | some fn =>
                                 dsimp only; split
                                 · refine ⟨?_, trivial, hs.conts, hs.fibers⟩
                                   intro g hg; simp only [List.mem_cons] at hg
                                   rcases hg with rfl | hg
-                                  · exact enterFrame_safe h0 rfl _ _ _ _ _
+                                  · exact enterFrame_safe_at rfl code (h0 code (by rw [hfn]; rfl)) fn _ _ _
                                   · exact hrest g hg
                                 · exact ⟨hrest, trivial, hs.conts, hs.fibers⟩
                         | _ => exact ⟨hrest, trivial, hs.conts, hs.fibers⟩
@@ -127,7 +128,7 @@ theorem stepNonRunning_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad 
         | loopContinue id code args b =>
             dsimp only [discardDone]
             cases hp : pushCallFrame bp.shell _ code args (.loop_ id code args b) with
-            | some s' => exact pushCallFrame_safe h0 rfl hp hs.frames hs.conts hs.fibers
+            | some s' => exact pushCallFrame_safe_in h0 rfl hp hs.frames hs.conts hs.fibers
             | none => exact ⟨hs.frames, trivial, hs.conts, hs.fibers⟩
     | cons fr rest =>
         dsimp only
@@ -164,5 +165,15 @@ theorem stepNonRunning_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad 
             have hfb : FramesSafe Bad fb.frames :=
               hs.fibers fb (List.mem_of_find?_eq_some hfind)
             split <;> exact ⟨hfb, trivial, hs.conts, hs.fibers⟩
+
+theorem stepNonRunning_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
+    {bp : BProgram} {s : State} (hs : StateSafe Bad s) :
+    (∀ cause, s.mode = .unwinding cause → StateSafe Bad (stepUnwinding bp.shell s cause).2) ∧
+    (∀ oid ex pf res, s.mode = .closing oid ex pf res →
+      StateSafe Bad (stepClosing s oid ex pf res).2) ∧
+    (∀ fs ex res, s.mode = .discarding fs ex res →
+      StateSafe Bad (stepDiscarding bp.shell s fs ex res).2) ∧
+    (s.mode = .scheduling → StateSafe Bad (stepScheduling s).2) :=
+  stepNonRunning_safe_in (fun c _ => h0 c) hs
 
 end Flick.Bytecode

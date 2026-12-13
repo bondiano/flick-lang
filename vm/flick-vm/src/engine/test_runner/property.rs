@@ -74,8 +74,8 @@ impl Machine<'_, '_> {
         let prev_wall = self.arm_wall_deadline(deadline);
         let gen_res = self
             .apply_reg(
-                RegVal::Value(g),
-                RegVal::Value(Value::Int(case_seed)),
+                RegVal::from_value(g),
+                RegVal::Int(case_seed),
                 End::Top,
                 false,
             )
@@ -123,7 +123,12 @@ impl Machine<'_, '_> {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let prev_wall = self.arm_wall_deadline(deadline);
         let check_res = self
-            .apply_reg(RegVal::Value(c), RegVal::Value(drawn), End::Top, false)
+            .apply_reg(
+                RegVal::from_value(c),
+                RegVal::from_value(drawn),
+                End::Top,
+                false,
+            )
             .and_then(|()| self.run_with_timeout(deadline));
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         {

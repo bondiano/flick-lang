@@ -6,7 +6,7 @@ use flick_core::ir::Lit;
 use crate::reference::{Data, DefectSpec, Error, ExitData};
 use crate::stdlib::{FuelCounter, primitives};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_scopes::{BracketOutcome, Finalizer, ScopeOutcome};
 
 impl Machine<'_, '_> {
@@ -30,15 +30,15 @@ impl Machine<'_, '_> {
         self.mask_depth += 1;
         self.await_task_reg(
             acquire,
-            End::RestoreMask {
+            End::cold(ColdEnd::RestoreMask {
                 saved_mask,
                 check_on_exit: true,
-                next: Box::new(End::AcquireRegister {
+                next: Box::new(End::cold(ColdEnd::AcquireRegister {
                     owner,
                     release,
                     dst,
-                }),
-            },
+                })),
+            }),
         )
     }
 
@@ -56,15 +56,15 @@ impl Machine<'_, '_> {
         self.mask_depth += 1;
         self.await_task_reg(
             acquire,
-            End::RestoreMask {
+            End::cold(ColdEnd::RestoreMask {
                 saved_mask,
                 check_on_exit: true,
-                next: Box::new(End::BracketUse {
+                next: Box::new(End::cold(ColdEnd::BracketUse {
                     use_fn,
                     release_fn,
                     dst,
-                }),
-            },
+                })),
+            }),
         )
     }
 
@@ -78,11 +78,11 @@ impl Machine<'_, '_> {
         self.mask_depth += 1;
         self.await_task_reg(
             task,
-            End::RestoreMask {
+            End::cold(ColdEnd::RestoreMask {
                 saved_mask,
                 check_on_exit: true,
                 next: Box::new(End::Store(dst)),
-            },
+            }),
         )
     }
 
@@ -105,7 +105,7 @@ impl Machine<'_, '_> {
             if let Some(frame) = self.frames.last_mut()
                 && matches!(frame.end, End::Store(d) if d == dst)
             {
-                frame.end = End::CatchDefect { handler: h, dst };
+                frame.end = End::cold(ColdEnd::CatchDefect { handler: h, dst });
             } else {
                 self.drop_reg(h)?;
             }
@@ -199,14 +199,6 @@ impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn deliver_scope_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::CloseScope {
-                owner,
-                previous,
-                dst,
-            } => {
-                let value = self.pending.take().expect("scope result");
-                self.begin_close_scope(owner, previous, ScopeOutcome::Normal { dst, value }, None)
-            }
             End::ClosingScope { state } => {
                 let unit = self.pending.take().expect("finalizer return");
                 self.drop_reg(unit)?;
@@ -217,13 +209,6 @@ impl Machine<'_, '_> {
                 let value = self.pending.take().expect("selected-owner result");
                 self.store_reg(dst, value)
             }
-            End::Modify { cell, dst } => self.complete_modify(&cell, dst),
-            End::GenerateStrict { items, dst, .. } => {
-                let ignored = self.pending.take().expect("strict generator return");
-                self.drop_reg(ignored)?;
-                let list = self.heap.construct("$list", items)?;
-                self.store_reg(dst, RegVal::Value(list))
-            }
             End::GeneratorStep { gen_id, dst } => {
                 let ignored = self.pending.take().expect("lazy generator return");
                 self.drop_reg(ignored)?;
@@ -231,21 +216,13 @@ impl Machine<'_, '_> {
                     slot.run = super::machine_generators::GeneratorRun::Done;
                 }
                 let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                self.store_reg(dst, RegVal::Value(none))
+                self.store_value(dst, none)
             }
-            End::LazyComplete { lazy, dst } => self.complete_lazy_ok(&lazy, dst),
             End::CaptureExit { dst } => {
                 let reg = self.pending.take().expect("exit result");
                 let value = self.materialize_reg(reg);
                 let exit = self.heap.allocate(Data::Exit(ExitData::Success(value)));
-                self.store_reg(dst, RegVal::Value(exit))
-            }
-            End::CatchDefect { handler, dst } => {
-                self.pending_handler = Some(handler);
-                let h = self.pending_handler.take().expect("unused defect handler");
-                self.drop_reg(h)?;
-                let val = self.pending.take().expect("catch_defect ok");
-                self.store_reg(dst, val)
+                self.store_value(dst, exit)
             }
             End::LayerRun { provider, dst } => {
                 let value = self.pending.take().expect("layer result");
@@ -257,7 +234,42 @@ impl Machine<'_, '_> {
                     },
                 )
             }
-            End::AcquireRegister {
+            End::DiscardFinalizer => {
+                let ignored = self.pending.take().expect("discarded result");
+                self.drop_reg(ignored)
+            }
+            End::Cold(cold) => self.deliver_scope_cold(*cold),
+            other => self.deliver_async_end(other),
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn deliver_scope_cold(&mut self, cold: ColdEnd) -> Result<(), Error> {
+        match cold {
+            ColdEnd::CloseScope {
+                owner,
+                previous,
+                dst,
+            } => {
+                let value = self.pending.take().expect("scope result");
+                self.begin_close_scope(owner, previous, ScopeOutcome::Normal { dst, value }, None)
+            }
+            ColdEnd::Modify { cell, dst } => self.complete_modify(&cell, dst),
+            ColdEnd::GenerateStrict { items, dst, .. } => {
+                let ignored = self.pending.take().expect("strict generator return");
+                self.drop_reg(ignored)?;
+                let list = self.heap.construct("$list", items)?;
+                self.store_value(dst, list)
+            }
+            ColdEnd::LazyComplete { lazy, dst } => self.complete_lazy_ok(&lazy, dst),
+            ColdEnd::CatchDefect { handler, dst } => {
+                self.pending_handler = Some(handler);
+                let h = self.pending_handler.take().expect("unused defect handler");
+                self.drop_reg(h)?;
+                let val = self.pending.take().expect("catch_defect ok");
+                self.store_reg(dst, val)
+            }
+            ColdEnd::AcquireRegister {
                 owner,
                 release,
                 dst,
@@ -279,9 +291,9 @@ impl Machine<'_, '_> {
                     release_fn: release,
                     services,
                 });
-                self.store_reg(dst, RegVal::Value(value))
+                self.store_value(dst, value)
             }
-            End::BracketUse {
+            ColdEnd::BracketUse {
                 use_fn,
                 release_fn,
                 dst,
@@ -300,16 +312,16 @@ impl Machine<'_, '_> {
                 };
                 self.apply_reg(
                     use_fn,
-                    RegVal::Value(resource),
-                    End::BracketRelease {
+                    RegVal::from_value(resource),
+                    End::cold(ColdEnd::BracketRelease {
                         resource: saved,
                         release_fn,
                         dst,
-                    },
+                    }),
                     false,
                 )
             }
-            End::BracketRelease {
+            ColdEnd::BracketRelease {
                 resource,
                 release_fn,
                 dst,
@@ -319,16 +331,16 @@ impl Machine<'_, '_> {
                 self.mask_depth += 1;
                 self.apply_reg(
                     release_fn,
-                    RegVal::Value(resource),
-                    End::BracketFinish {
+                    RegVal::from_value(resource),
+                    End::cold(ColdEnd::BracketFinish {
                         outcome: BracketOutcome::Success(value),
                         saved_mask,
                         dst,
-                    },
+                    }),
                     false,
                 )
             }
-            End::BracketFinish {
+            ColdEnd::BracketFinish {
                 outcome,
                 saved_mask,
                 dst,
@@ -337,36 +349,23 @@ impl Machine<'_, '_> {
                 self.drop_reg(ignored)?;
                 self.finish_masked_cleanup_ok(outcome, saved_mask, dst)
             }
-            End::DiscardFinalizer => {
-                let ignored = self.pending.take().expect("discarded result");
-                self.drop_reg(ignored)
-            }
-            other => self.deliver_async_end(other),
+            other => self.deliver_async_end(End::cold(other)),
         }
     }
 
     pub(super) fn unwind_scope_end(&mut self, end: End) -> Result<(), Error> {
         match end {
-            End::CloseScope {
-                owner, previous, ..
-            } => {
-                let cause = self.attn.take_failure().expect("scope failure cause");
-                self.begin_close_scope(owner, previous, ScopeOutcome::Failure(cause), None)
-            }
             End::ClosingScope { state } => self.finalizer_failed(state),
             End::RestoreOwner { previous, .. } => {
                 self.current_owner = previous;
                 Ok(())
             }
-            End::Modify { .. } => Ok(()),
-            End::GenerateStrict { items, .. } => self.heap.drop_values(items),
             End::GeneratorStep { gen_id, .. } => {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {
                     slot.run = super::machine_generators::GeneratorRun::Done;
                 }
                 Ok(())
             }
-            End::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
             End::CaptureExit { dst } => {
                 if self.skip_interrupted_handler()? {
                     return Ok(());
@@ -376,9 +375,29 @@ impl Machine<'_, '_> {
                 let exit = self
                     .heap
                     .allocate(Data::Exit(ExitData::Failure(cause.into_value())));
-                self.store_reg(dst, RegVal::Value(exit))
+                self.store_value(dst, exit)
             }
-            End::CatchDefect { handler, dst } => {
+            End::LayerRun { provider, .. } => {
+                let cause = self.attn.take_failure().expect("provider failure cause");
+                self.leave_provider_outcome(provider, ScopeOutcome::Failure(cause))
+            }
+            End::Cold(cold) => self.unwind_scope_cold(*cold),
+            other => self.unwind_async_end(other),
+        }
+    }
+
+    fn unwind_scope_cold(&mut self, cold: ColdEnd) -> Result<(), Error> {
+        match cold {
+            ColdEnd::CloseScope {
+                owner, previous, ..
+            } => {
+                let cause = self.attn.take_failure().expect("scope failure cause");
+                self.begin_close_scope(owner, previous, ScopeOutcome::Failure(cause), None)
+            }
+            ColdEnd::Modify { .. } => Ok(()),
+            ColdEnd::GenerateStrict { items, .. } => self.heap.drop_values(items),
+            ColdEnd::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
+            ColdEnd::CatchDefect { handler, dst } => {
                 if self.skip_interrupted_handler()? {
                     return self.drop_reg(handler);
                 }
@@ -396,17 +415,13 @@ impl Machine<'_, '_> {
                     }
                     self.failure_elected = false;
                     let msg_val = self.heap.literal(&Lit::String(msg))?;
-                    self.apply_reg(handler, RegVal::Value(msg_val), End::Store(dst), false)
+                    self.apply_reg(handler, RegVal::from_value(msg_val), End::Store(dst), false)
                 } else {
                     self.drop_reg(handler)
                 }
             }
-            End::LayerRun { provider, .. } => {
-                let cause = self.attn.take_failure().expect("provider failure cause");
-                self.leave_provider_outcome(provider, ScopeOutcome::Failure(cause))
-            }
-            End::AcquireRegister { release, .. } => self.drop_reg(release),
-            End::BracketUse {
+            ColdEnd::AcquireRegister { release, .. } => self.drop_reg(release),
+            ColdEnd::BracketUse {
                 use_fn, release_fn, ..
             } => {
                 let mut roots = Vec::new();
@@ -414,7 +429,7 @@ impl Machine<'_, '_> {
                 Self::reg_into_roots(release_fn, &mut roots);
                 self.heap.drop_values(roots)
             }
-            End::BracketRelease {
+            ColdEnd::BracketRelease {
                 resource,
                 release_fn,
                 dst,
@@ -424,21 +439,21 @@ impl Machine<'_, '_> {
                 self.mask_depth += 1;
                 self.apply_reg(
                     release_fn,
-                    RegVal::Value(resource),
-                    End::BracketFinish {
+                    RegVal::from_value(resource),
+                    End::cold(ColdEnd::BracketFinish {
                         outcome: BracketOutcome::Failure(cause),
                         saved_mask,
                         dst,
-                    },
+                    }),
                     false,
                 )
             }
-            End::BracketFinish {
+            ColdEnd::BracketFinish {
                 outcome,
                 saved_mask,
                 ..
             } => self.finish_masked_cleanup_err(outcome, saved_mask),
-            other => self.unwind_async_end(other),
+            other => self.unwind_async_end(End::cold(other)),
         }
     }
 }

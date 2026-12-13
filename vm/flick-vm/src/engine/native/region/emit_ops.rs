@@ -60,7 +60,11 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             em.f.instruction(&Instruction::LocalGet(s));
             em.f.instruction(&Instruction::LocalSet(d));
         }
-        Instr::Drop { .. } | Instr::LoadPool { .. } | Instr::UnpackOwned { .. } => {}
+        Instr::Drop { .. }
+        | Instr::LoadPool { .. }
+        | Instr::UnpackOwned { .. }
+        | Instr::CallDirect(_)
+        | Instr::TailCallDirect(_) => {}
         Instr::Binary {
             dst,
             op,

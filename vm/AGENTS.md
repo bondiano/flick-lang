@@ -72,17 +72,24 @@ verified register bytecode, interpreted or with native code (`engine::native`).
     for API compatibility.
   - `src/engine/` — the Engine: register bytecode compiler (`prepare.rs`,
     `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`,
-    `block_table.rs`), opcode/error types (`opcode.rs`), single authoritative
-    opcode metadata table and exhaustive structural visitors/remappers
-    (`opcode_meta.rs`, `opcode_visit.rs`, `opcode_pc.rs`, `opcode_refs.rs`,
-    `opcode_remap.rs`, `opcode_sample.rs`), register machine (`machine*.rs`,
-    including the attention bitmask in `machine_attention.rs`, cached-frame
-    batched inner loop in `machine_fast_loop.rs`, hot register/scalar helpers
-    in `machine_regs.rs`, and single-level flat dispatch in
-    `machine_ops*.rs`), bytecode test runner (`test_runner.rs`,
-    `test_runner/`) over `reference::Heap` and `crate::stdlib`, and Lean
-    recomputation certificates of the unfused translation (`lean_cert.rs`,
-    `lean_cert_instr.rs`, `lean_cert_ir.rs`).
+    `block_table.rs`), eight guarded preparation passes (closed-dictionary
+    pooling, closure specialization, direct multi-argument calls & in-place
+    tail calls `opt_direct_{call,body,rec}.rs`, scalarized aggregate
+    arguments & multi-register returns `opt_scalarize_{call,ret,match,synth}.rs`,
+    short pure application splicing, owned projection elision, scalar integer
+    tail handlers, and fused `try`/unit-arm memoization), opcode/error types
+    (`opcode.rs`), single authoritative opcode metadata table and exhaustive
+    structural visitors/remappers (`opcode_meta.rs`, `opcode_visit.rs`,
+    `opcode_pc.rs`, `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`),
+    register machine (`machine*.rs`, including compact `RegVal` with
+    `RegVal::Empty` sentinel and lean `Frame`/`End` in `machine_state.rs`,
+    attention bitmask in `machine_attention.rs`, cached-frame batched inner
+    loop in `machine_fast_loop.rs`, direct/multi-return fast paths in
+    `machine_direct.rs`, hot register/scalar helpers in `machine_regs.rs`, and
+    single-level flat dispatch in `machine_ops*.rs`), bytecode test runner
+    (`test_runner.rs`, `test_runner/`) over `reference::Heap` and
+    `crate::stdlib`, and Lean recomputation certificates of the unfused
+    translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`).
   - `src/engine/native/` — native integer loop and pure region emitter/executor
     (`mod.rs`, `backend.rs`, `wasmtime_backend.rs`, `plan.rs`, `period.rs`,
     `ref_globals.rs`, `wasm.rs`, `compiled.rs`, `hooks.rs`, `region/`): core

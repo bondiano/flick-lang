@@ -188,8 +188,14 @@ impl Instr {
             | Self::Task { captures: args, .. }
             | Self::GenerateStrict { args, .. }
             | Self::AsyncOp { args, .. }
-            | Self::LayerOp { args, .. } => {
+            | Self::LayerOp { args, .. }
+            | Self::ReturnMulti { values: args } => {
                 for &slot in args {
+                    f(slot);
+                }
+            }
+            Self::CallDirect(op) | Self::TailCallDirect(op) => {
+                for &slot in &op.args {
                     f(slot);
                 }
             }
@@ -317,6 +323,12 @@ impl Instr {
             }
             return;
         }
+        if let Self::CallDirect(op) | Self::TailCallDirect(op) = self {
+            for &slot in &op.dsts {
+                f(slot);
+            }
+            return;
+        }
         if let Some(dst) = self.single_dst() {
             f(dst);
         }
@@ -329,7 +341,7 @@ impl Instr {
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub(crate) const fn single_dst(&self) -> Option<usize> {
+    pub(crate) fn single_dst(&self) -> Option<usize> {
         match self {
             Self::Literal { dst, .. }
             | Self::String { dst, .. }
@@ -425,6 +437,13 @@ impl Instr {
             | Self::FromResult { dst, .. } => Some(*dst),
             Self::ClosureSpec(op) => Some(op.dst),
             Self::TryCall(op) => Some(op.dst),
+            Self::CallDirect(op) | Self::TailCallDirect(op) => {
+                if op.dsts.len() == 1 {
+                    Some(op.dsts[0])
+                } else {
+                    None
+                }
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]
@@ -440,6 +459,7 @@ impl Instr {
             | Self::MatchFail
             | Self::Return { .. }
             | Self::ReturnUnit
+            | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::Jump { .. }

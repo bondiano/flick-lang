@@ -113,9 +113,11 @@ impl Machine<'_, '_> {
     }
 
     fn admit_reg_ordinary(&self, reg: &RegVal) -> Result<(), Error> {
-        match reg {
-            RegVal::StaticClosure(_) => Ok(()),
-            RegVal::Value(val) => self.heap.admit_ordinary(val),
+        if reg.needs_admit() {
+            let rep = reg.value_rep()?;
+            self.heap.admit_ordinary(&rep)
+        } else {
+            Ok(())
         }
     }
 
@@ -203,7 +205,7 @@ impl Machine<'_, '_> {
         self.bump_handler_epoch();
         self.apply_reg(
             body,
-            RegVal::Value(Value::Unit),
+            RegVal::Unit,
             End::Handle {
                 activation: id,
                 dst,
@@ -310,12 +312,11 @@ impl Machine<'_, '_> {
                 && matches!(self.scratch.first(), Some(Value::Unit))
                 && op.unit_memo.as_ref().is_some_and(|m| m.cached.is_none()))
             .then_some((hit.activation_id, hit.op_index));
-            let f = match &op.function {
-                RegVal::StaticClosure(code) => RegVal::StaticClosure(*code),
-                RegVal::Value(val) => {
-                    let rep = val.representation();
-                    RegVal::Value(self.heap.dup(&rep)?)
-                }
+            let f = if op.function.needs_admit() {
+                let rep = op.function.value_rep()?;
+                RegVal::from_value(self.heap.dup(&rep)?)
+            } else {
+                op.function.clone_rep()
             };
             (f, m_slot)
         };
@@ -362,12 +363,13 @@ impl Machine<'_, '_> {
             .iter()
             .find(|cand| cand.op_id == op_id)
             .map(|cand| {
-                let func = match &cand.function {
-                    RegVal::StaticClosure(code) => Ok(RegVal::StaticClosure(*code)),
-                    RegVal::Value(val) => {
-                        let rep = val.representation();
-                        self.heap.dup(&rep).map(RegVal::Value)
-                    }
+                let func = if cand.function.needs_admit() {
+                    cand.function
+                        .value_rep()
+                        .and_then(|rep| self.heap.dup(&rep))
+                        .map(RegVal::from_value)
+                } else {
+                    Ok(cand.function.clone_rep())
                 };
                 (cand.dicts, cand.arity, func)
             });
@@ -483,7 +485,7 @@ impl Machine<'_, '_> {
 
         let mut args: VecDeque<RegVal> = mem::take(&mut self.scratch)
             .into_iter()
-            .map(RegVal::Value)
+            .map(RegVal::from_value)
             .collect();
         let end = match class {
             OpClass::Tail => {
@@ -526,7 +528,7 @@ impl Machine<'_, '_> {
                     execution: self.execution,
                     id: segment_id,
                 });
-                args.push_back(RegVal::Value(cont));
+                args.push_back(RegVal::from_value(cont));
                 InvocationEnd::Control {
                     cont_id: segment_id,
                     dst: result_dst,

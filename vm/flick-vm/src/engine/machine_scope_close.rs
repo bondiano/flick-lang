@@ -6,7 +6,7 @@ use std::mem;
 use crate::reference::{CauseToken, Data, Error, ExitData, Reason, Value};
 use crate::stdlib::{FuelCounter, primitives};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_fibers::ParkReason;
 use super::machine_scopes::{
     ClosePhase, ClosingScopeState, Finalizer, OwnerHook, OwnerPhase, ScopeOutcome,
@@ -272,10 +272,10 @@ impl Machine<'_, '_> {
             if services.is_empty() {
                 inner
             } else {
-                End::WithServices {
+                End::cold(ColdEnd::WithServices {
                     services,
                     next: Box::new(inner),
-                }
+                })
             }
         };
         match finalizer {
@@ -295,7 +295,7 @@ impl Machine<'_, '_> {
                 };
                 let end = wrap(services, next);
                 self.bump_handler_epoch();
-                self.apply_reg(func, RegVal::Value(arg), end, false)
+                self.apply_reg(func, RegVal::from_value(arg), end, false)
             }
             Finalizer::WithExit { func, services } => {
                 let exit = match exit_cause {
@@ -310,7 +310,7 @@ impl Machine<'_, '_> {
                 };
                 let end = wrap(services, next);
                 self.bump_handler_epoch();
-                self.apply_reg(func, RegVal::Value(exit), end, false)
+                self.apply_reg(func, RegVal::from_value(exit), end, false)
             }
             Finalizer::Release {
                 value,
@@ -319,7 +319,7 @@ impl Machine<'_, '_> {
             } => {
                 let end = wrap(services, next);
                 self.bump_handler_epoch();
-                self.apply_reg(release_fn, RegVal::Value(value), end, false)
+                self.apply_reg(release_fn, RegVal::from_value(value), end, false)
             }
             Finalizer::CloseChildOwner(_) | Finalizer::ReleaseMemo { .. } => {
                 unreachable!("structural finalizers handled in step_close_finalizer")

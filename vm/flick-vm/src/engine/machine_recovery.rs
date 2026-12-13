@@ -4,7 +4,7 @@ use std::mem;
 
 use crate::reference::{Data, Error, Reason, Value};
 
-use super::machine::{End, GlobalState, LoopState, Machine, RecoveryState, RegVal};
+use super::machine::{ColdEnd, End, GlobalState, LoopState, Machine, RecoveryState, RegVal};
 use super::machine_unwind::{Discard, TransferNext};
 
 impl Machine<'_, '_> {
@@ -39,12 +39,12 @@ impl Machine<'_, '_> {
         self.push_call(
             code,
             call_args,
-            End::Loop(LoopState {
+            End::cold(ColdEnd::Loop(LoopState {
                 id,
                 code,
                 args: saved,
                 dst,
-            }),
+            })),
         )
     }
 
@@ -64,7 +64,7 @@ impl Machine<'_, '_> {
             }
         }
         let code = state.code;
-        self.push_call(code, next_args, End::Loop(state))
+        self.push_call(code, next_args, End::cold(ColdEnd::Loop(state)))
     }
 
     pub(super) fn exit_loop(&mut self, id: usize, value: Option<usize>) -> Result<(), Error> {
@@ -73,10 +73,9 @@ impl Machine<'_, '_> {
         } else {
             None
         };
-        let target = self
-            .frames
-            .iter()
-            .rposition(|frame| matches!(&frame.end, End::Loop(state) if state.id == id));
+        let target = self.frames.iter().rposition(|frame| {
+            matches!(&frame.end, End::Cold(cold) if matches!(cold.as_ref(), ColdEnd::Loop(state) if state.id == id))
+        });
         let Some(target) = target else {
             if let Some(val) = break_val {
                 self.drop_reg(val)?;
@@ -85,7 +84,10 @@ impl Machine<'_, '_> {
         };
         if let Some(val) = break_val {
             let captured = self.split_frames(target);
-            let End::Loop(state) = &captured.frames[0].end else {
+            let End::Cold(cold) = &captured.frames[0].end else {
+                unreachable!("validated loop target");
+            };
+            let ColdEnd::Loop(state) = cold.as_ref() else {
                 unreachable!("validated loop target");
             };
             let dst = state.dst;
@@ -98,8 +100,11 @@ impl Machine<'_, '_> {
             });
         } else {
             let mut captured = self.split_frames(target);
-            let End::Loop(state) = mem::replace(&mut captured.frames[0].end, End::DiscardFinalizer)
+            let End::Cold(cold) = mem::replace(&mut captured.frames[0].end, End::DiscardFinalizer)
             else {
+                unreachable!("validated loop target");
+            };
+            let ColdEnd::Loop(state) = *cold else {
                 unreachable!("validated loop target");
             };
             self.bump_handler_epoch();
@@ -189,7 +194,7 @@ impl Machine<'_, '_> {
     pub(super) fn unwind_frame(&mut self) -> Result<(), Error> {
         let mut frame = self.frames.pop().expect("unwound frame");
         let mut roots = Vec::new();
-        for reg in self.registers.drain(frame.base..).flatten() {
+        for reg in self.registers.drain(frame.base..) {
             Self::reg_into_roots(reg, &mut roots);
         }
         self.heap.drop_values(roots)?;
@@ -214,27 +219,9 @@ impl Machine<'_, '_> {
                 Ok(())
             }
             End::Invocation(id) => self.invocation_failed(id),
-            End::Try { selector, dst } => {
-                if self.skip_interrupted_handler()? {
-                    return self.drop_reg(selector);
-                }
-                self.pending_handler = Some(selector);
-                self.begin_recovery(dst)
-            }
             End::RecoverySelection { id } => self.abandon_recovery(id),
-            End::RecoveryBody {
-                owner, evidence, ..
-            } => {
-                self.current_owner = owner;
-                self.current_evidence = evidence;
-                Ok(())
-            }
             End::Global { id, .. } => {
                 self.globals[id] = GlobalState::Empty;
-                Ok(())
-            }
-            End::Modify { cell, .. } => {
-                let _ = cell;
                 Ok(())
             }
             End::CliStep { state, .. } => {
@@ -242,21 +229,52 @@ impl Machine<'_, '_> {
                 state.drain_roots(&mut roots);
                 self.heap.drop_values(roots)
             }
-            End::Loop(state) => {
+            End::GeneratorStep { gen_id, .. } => {
+                self.unwind_lazy_generator(gen_id);
+                Ok(())
+            }
+            End::Top
+            | End::Store(_)
+            | End::StoreMulti { .. }
+            | End::FunctionBoundary { .. }
+            | End::RecoveryHelper { .. }
+            | End::DiscardFinalizer => Ok(()),
+            End::Cold(cold) => self.fail_cold_end(*cold),
+            other => self.unwind_scope_end(other),
+        }
+    }
+
+    fn fail_cold_end(&mut self, cold: ColdEnd) -> Result<(), Error> {
+        match cold {
+            ColdEnd::Try { selector, dst } => {
+                if self.skip_interrupted_handler()? {
+                    return self.drop_reg(selector);
+                }
+                self.pending_handler = Some(selector);
+                self.begin_recovery(dst)
+            }
+            ColdEnd::RecoveryBody {
+                owner, evidence, ..
+            } => {
+                self.current_owner = owner;
+                self.current_evidence = evidence;
+                Ok(())
+            }
+            ColdEnd::Modify { cell, .. } => {
+                let _ = cell;
+                Ok(())
+            }
+            ColdEnd::Loop(state) => {
                 let mut arg_roots = Vec::new();
                 for arg in state.args {
                     Self::reg_into_roots(arg, &mut arg_roots);
                 }
                 self.heap.drop_values(arg_roots)
             }
-            End::GenerateStrict { items, .. } => self.heap.drop_values(items),
-            End::GeneratorStep { gen_id, .. } => {
-                self.unwind_lazy_generator(gen_id);
-                Ok(())
-            }
-            End::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
+            ColdEnd::GenerateStrict { items, .. } => self.heap.drop_values(items),
+            ColdEnd::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
             #[cfg(not(target_arch = "wasm32"))]
-            End::NativeCallback {
+            ColdEnd::NativeCallback {
                 req_id,
                 remaining_args,
             } => {
@@ -267,12 +285,7 @@ impl Machine<'_, '_> {
                 self.native_cb_result = Some((req_id, Err(cause)));
                 Ok(())
             }
-            End::Top
-            | End::Store(_)
-            | End::FunctionBoundary { .. }
-            | End::RecoveryHelper { .. }
-            | End::DiscardFinalizer => Ok(()),
-            other => self.unwind_scope_end(other),
+            other => self.unwind_scope_end(End::cold(other)),
         }
     }
 
@@ -310,7 +323,7 @@ impl Machine<'_, '_> {
         let selector = self.pending_handler.take().expect("rooted selector");
         self.apply_reg(
             selector,
-            RegVal::Value(arg),
+            RegVal::from_value(arg),
             End::RecoverySelection { id },
             false,
         )
@@ -329,7 +342,7 @@ impl Machine<'_, '_> {
     fn executing_recovery(&self) -> Result<usize, Error> {
         let id = self
             .frame()
-            .recovery_id
+            .recovery_id()
             .ok_or(Error::RecoveryOutsideSelection)?;
         if !self.recoveries.contains_key(&id) {
             return Err(Error::ForeignRecoveryResult);
@@ -348,7 +361,7 @@ impl Machine<'_, '_> {
             self.scratch.push(val);
             self.heap
                 .admit_ordinary(self.scratch.last().expect("selected closure"))?;
-            self.checked_closure(&RegVal::Value(
+            self.checked_closure(&RegVal::from_value(
                 self.scratch.last().expect("selected").representation(),
             ))?;
             self.charge_fuel(1)?;
@@ -362,7 +375,7 @@ impl Machine<'_, '_> {
             recovery_id: id,
             selected: selected_val,
         });
-        self.store_transport(dst, RegVal::Value(marker), id)
+        self.store_transport(dst, RegVal::from_value(marker), id)
     }
 
     pub(super) fn store_transport(
@@ -375,7 +388,8 @@ impl Machine<'_, '_> {
             self.drop_reg(reg)?;
             return Err(Error::ForeignRecoveryResult);
         }
-        if let RegVal::Value(val) = reg {
+        if reg.needs_admit() {
+            let val = reg.into_non_closure_value();
             self.scratch.push(val);
             let top = self.scratch.last().expect("transport root");
             if let Value::Object(tok) = top
@@ -386,7 +400,7 @@ impl Machine<'_, '_> {
                 self.heap.admit_ordinary(top)?;
             }
             let validated = self.scratch.pop().expect("validated transport");
-            self.store_raw(dst, RegVal::Value(validated));
+            self.store_raw(dst, RegVal::from_value(validated));
         } else {
             self.store_raw(dst, reg);
         }
@@ -413,12 +427,15 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn complete_recovery(&mut self, id: usize) -> Result<(), Error> {
-        let Some(RegVal::Value(marker)) = self.pending.as_ref() else {
+        let Some(pending) = self.pending.as_ref() else {
             return Err(Error::ExpectedRecoveryResult);
         };
-        let selected = self.recovery_marker(marker, id)?;
+        let marker = pending
+            .value_rep()
+            .map_err(|_| Error::ExpectedRecoveryResult)?;
+        let selected = self.recovery_marker(&marker, id)?;
         if let Some(sel_rep) = &selected {
-            self.checked_closure(&RegVal::Value(sel_rep.representation()))?;
+            self.checked_closure(&RegVal::from_value(sel_rep.representation()))?;
         }
         if let Some(sel_rep) = selected {
             self.charge_fuel(1)?;
@@ -436,13 +453,13 @@ impl Machine<'_, '_> {
         if let Some(body) = self.scratch.pop() {
             self.heap.drop_cause(state.original)?;
             self.apply_reg(
-                RegVal::Value(body),
-                RegVal::Value(Value::Unit),
-                End::RecoveryBody {
+                RegVal::from_value(body),
+                RegVal::Unit,
+                End::cold(ColdEnd::RecoveryBody {
                     dst: state.dst,
                     owner: state.owner,
                     evidence: state.evidence,
-                },
+                }),
                 false,
             )
         } else {

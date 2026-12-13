@@ -220,6 +220,8 @@ theorem instr_isPreUnitMemo {bp : BProgram} (hcan : canOptimizeUnitMemo bp = tru
     {code : CodeId} {pc : Nat} {i : BInstr} (hins : bp.instrAt code pc = some i) :
     isPreUnitMemo i = true := by
   unfold canOptimizeUnitMemo at hcan
+  simp only [Bool.and_eq_true] at hcan
+  obtain ⟨_, hallFns⟩ := hcan
   unfold BProgram.instrAt BProgram.getFunction at hins
   cases hfnd : bp.functions.find? (fun p => p.1 == code) with
   | none => rw [hfnd] at hins; simp at hins
@@ -227,7 +229,7 @@ theorem instr_isPreUnitMemo {bp : BProgram} (hcan : canOptimizeUnitMemo bp = tru
       rw [hfnd] at hins
       simp only [Option.map_some, Option.bind_some] at hins
       have hp_mem : p ∈ bp.functions := List.mem_of_find?_eq_some hfnd
-      have hcode_all := (List.all_eq_true.mp hcan) p hp_mem
+      have hcode_all := (List.all_eq_true.mp hallFns) p hp_mem
       exact (List.all_eq_true.mp hcode_all) i (List.mem_of_getElem? hins)
 
 theorem stepInstr_optimizeUnitMemo_same {bp : BProgram}
@@ -251,6 +253,9 @@ theorem stepInstr_optimizeUnitMemo_same {bp : BProgram}
       dsimp only [stepInstr, stepFused, stepOpt]
       rw [tryCallFast_optimizeUnitMemo hcan]
   | performUnitMemo _ _ _ _ => nomatch hpre
+  | callDirect _ _ _ _ _ => nomatch hpre
+  | tailCallDirect _ _ _ _ _ => nomatch hpre
+  | returnMulti _ => nomatch hpre
   | _ =>
       first
       | rfl
@@ -260,6 +265,12 @@ theorem optimizeUnitMemo_sim (bp : BProgram) : PassSim bp (optimizeUnitMemo bp) 
   by_cases hcan : canOptimizeUnitMemo bp = true
   · let bp' := optimizeUnitMemo bp
     have hsh : bp'.shell = bp.shell := shell_optimizeUnitMemo bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canOptimizeUnitMemo at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', optimizeUnitMemo, hcan, hdir]
     apply PassSim.of_macro_sim (bp := bp) (bp' := bp') (SRel := Eq)
     · intro s code args b hb
       refine ⟨b, ?_, rfl⟩
@@ -294,7 +305,7 @@ theorem optimizeUnitMemo_sim (bp : BProgram) : PassSim bp (optimizeUnitMemo bp) 
                       have hins' : bp'.instrAt code pc = none := by
                         simp [bp', instrAt_optimizeUnitMemo hcan, hins]
                       exact eq_macroCase hnt
-                        (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc, hins, hins'])
+                        (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc, hins, hins', hdir, hdir'])
                   | some instr =>
                       let fAdv : Frame := { fr with pc := some (code, pc + 1) }
                       have hpre : isPreUnitMemo instr = true := instr_isPreUnitMemo hcan hins

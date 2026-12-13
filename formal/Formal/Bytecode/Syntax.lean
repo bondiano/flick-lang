@@ -124,6 +124,12 @@ inductive BInstr where
       (guardGlobals : List (Nat × Nat)) (args : List Nat)
       (selCode : Nat) (selCaptures : List Nat) (hitPc : Nat)
   | performUnitMemo (dst effect op unit : Nat)
+  -- Direct-call & scalarized calling-convention instructions (#1819).
+  | callDirect (dsts : List Nat) (code : Nat) (args : List Nat)
+      (guardGlobals : List (Nat × Nat)) (hitPc : Nat)
+  | tailCallDirect (dsts : List Nat) (code : Nat) (args : List Nat)
+      (guardGlobals : List (Nat × Nat)) (hitPc : Nat)
+  | returnMulti (values : List Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/
@@ -160,14 +166,28 @@ structure BProgram where
   functions : List (CodeId × BFunction)
   globals : List (Nat × CodeId)
   dictPool : List BPoolEntry := []
+  directFunctions : List (CodeId × BFunction) := []
   deriving DecidableEq, Repr, BEq, Inhabited
 
 def BProgram.getFunction (bp : BProgram) (code : CodeId) : Option BFunction :=
   (bp.functions.find? fun p => p.1 == code).map Prod.snd
 
+/-- Looks up a preparation-synthesized direct/scalarized entry point (`#1819`). -/
+def BProgram.getDirectFunction (bp : BProgram) (code : CodeId) : Option BFunction :=
+  (bp.directFunctions.find? fun p => p.1 == code).map Prod.snd
+
 /-- The instruction at program counter `pc` of function `code`. -/
 def BProgram.instrAt (bp : BProgram) (code : CodeId) (pc : Nat) : Option BInstr :=
   (bp.getFunction code).bind fun f => f.code[pc]?
+
+/-- The instruction at program counter `pc` of a synthesized direct function `code`. -/
+def BProgram.directInstrAt (bp : BProgram) (code : CodeId) (pc : Nat) : Option BInstr :=
+  (bp.getDirectFunction code).bind fun f => f.code[pc]?
+
+@[simp]
+theorem BProgram.directInstrAt_nil {bp : BProgram} (h : bp.directFunctions = []) (c pc : Nat) :
+    bp.directInstrAt c pc = none := by
+  simp [BProgram.directInstrAt, BProgram.getDirectFunction, h]
 
 /-- The image in the program form the shared machine steps use: each function
 keeps only its parameter slots, and call frames start at program counter `0`. -/

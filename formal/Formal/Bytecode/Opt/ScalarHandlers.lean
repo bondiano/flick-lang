@@ -39,6 +39,9 @@ theorem stepInstr_optimizeScalar_same {bp : BProgram}
       rw [scalarPerformFast_optimizeScalarHandlers hcan, hsh]
   | tryCall _ _ _ _ _ _ _ _ _ => nomatch hpre
   | performUnitMemo _ _ _ _ => nomatch hpre
+  | callDirect _ _ _ _ _ => nomatch hpre
+  | tailCallDirect _ _ _ _ _ => nomatch hpre
+  | returnMulti _ => nomatch hpre
   | _ =>
       first
       | rfl
@@ -51,6 +54,12 @@ theorem scalarHandlers_sim (bp : BProgram) : PassSim bp (optimizeScalarHandlers 
   by_cases hcan : canOptimizeScalar bp = true
   · let bp' := optimizeScalarHandlers bp
     have hsh : bp'.shell = bp.shell := shell_optimizeScalarHandlers bp
+    have hdir : bp.directFunctions = [] := by
+      unfold canOptimizeScalar at hcan
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at hcan
+      exact hcan.1
+    have hdir' : bp'.directFunctions = [] := by
+      simp [bp', optimizeScalarHandlers, hcan, hdir]
     apply PassSim.of_macro_sim (bp := bp) (bp' := bp') (SRel := Eq)
     · intro s code args b hb
       refine ⟨b, ?_, rfl⟩
@@ -85,7 +94,7 @@ theorem scalarHandlers_sim (bp : BProgram) : PassSim bp (optimizeScalarHandlers 
                       have hins' : bp'.instrAt code pc = none := by
                         simp [bp', instrAt_optimizeScalarHandlers hcan, hins]
                       exact eq_macroCase hnt
-                        (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc, hins, hins'])
+                        (by simp [stepByteNoFuel, stepNoFuel, hm, stepCode, hfr, hpc, hins, hins', hdir, hdir'])
                   | some instr =>
                       let fAdv : Frame := { fr with pc := some (code, pc + 1) }
                       have hpre : isPreScalar instr = true := instr_isPreScalar hcan hins

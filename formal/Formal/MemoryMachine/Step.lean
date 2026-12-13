@@ -22,6 +22,9 @@ def stepReturn (prog : Program) (s : State) (dest : Dest) (val : Val) : RuleName
   match dest with
   | .top => (.exit_return, s.halt (.returned val))
   | .bind b => (.exit_return, deliverToFrame s (some b) val)
+  | .bindMulti _ =>
+      let h' := s.heap.dropVal dropFuelConst val
+      (.exit_return, { s with heap := h' }.halt (.fault .typeError))
   | .initGlobal name b =>
       let s1 := s.setGlobal name (some val)
       let h' := s1.heap.dupVal dropFuelConst val

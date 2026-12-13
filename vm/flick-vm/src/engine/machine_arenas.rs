@@ -4,7 +4,7 @@ use std::mem;
 
 use crate::reference::{ArenaHandle, ArenaView, CellHandle, Data, DefectSpec, Error, Value};
 
-use super::machine::{End, Machine, OwnerEvidence, RegVal};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
 
 impl Machine<'_, '_> {
     pub(super) fn exec_task(
@@ -21,7 +21,7 @@ impl Machine<'_, '_> {
             code: self.image.ir_codes[code],
             captures: captures_owned,
         });
-        self.store_raw(dst, RegVal::Value(val));
+        self.store_raw(dst, RegVal::from_value(val));
         Ok(())
     }
 
@@ -77,12 +77,12 @@ impl Machine<'_, '_> {
         });
         let id = root.object_id().expect("allocated cell root");
         self.cells.push(root);
-        self.store_reg(
+        self.store_value(
             dst,
-            RegVal::Value(Value::Cell(CellHandle {
+            Value::Cell(CellHandle {
                 id,
                 execution: self.execution,
-            })),
+            }),
         )
     }
 
@@ -164,17 +164,24 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        self.apply_reg(func, RegVal::Value(old), End::Modify { cell, dst }, false)
+        self.apply_reg(
+            func,
+            RegVal::from_value(old),
+            End::cold(ColdEnd::Modify { cell, dst }),
+            false,
+        )
     }
 
     pub(super) fn complete_modify(&mut self, cell: &CellHandle, dst: usize) -> Result<(), Error> {
         let returned_reg = self.pending.take().expect("callback outcome");
         let returned = self.materialize_reg(returned_reg);
-        self.pending = Some(RegVal::Value(returned));
-        let Some(RegVal::Value(returned)) = self.pending.as_ref() else {
-            unreachable!();
-        };
-        let Value::Object(token) = returned else {
+        self.pending = Some(RegVal::from_value(returned));
+        let val_rep = self
+            .pending
+            .as_ref()
+            .expect("staged modify pair")
+            .value_rep()?;
+        let Value::Object(token) = &val_rep else {
             return Err(Error::ExpectedModifyPair);
         };
         let Data::Tagged {
@@ -189,22 +196,26 @@ impl Machine<'_, '_> {
         if tag != "$tuple" || *ordinary_fields != 2 || fields.len() != 2 {
             return Err(Error::ExpectedModifyPair);
         }
-        let result = self.heap.project(returned, 0)?;
+        let result = self.heap.project(&val_rep, 0)?;
         self.scratch.push(result);
-        let Some(RegVal::Value(pair_ref)) = self.pending.as_ref() else {
-            unreachable!();
-        };
-        let replacement = self.heap.project(pair_ref, 1)?;
+        let pair_rep = self
+            .pending
+            .as_ref()
+            .expect("staged modify pair")
+            .value_rep()?;
+        let replacement = self.heap.project(&pair_rep, 1)?;
         self.scratch.push(replacement);
         let contents = self.heap.cell_contents_mut(self.execution, cell)?;
         let replacement = self.scratch.pop().expect("new contents");
         let old = mem::replace(contents, replacement);
         self.scratch.push(old);
-        let Some(RegVal::Value(pair_val)) = self.pending.take() else {
-            unreachable!();
-        };
+        let pair_val = self
+            .pending
+            .take()
+            .expect("staged modify pair")
+            .into_non_closure_value();
         self.scratch.push(pair_val);
-        self.pending = Some(RegVal::Value(self.scratch.remove(0)));
+        self.pending = Some(RegVal::from_value(self.scratch.remove(0)));
         self.release_operands()?;
         let result = self.pending.take().expect("modify result");
         self.store_reg(dst, result)

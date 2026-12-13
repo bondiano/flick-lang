@@ -37,6 +37,11 @@ pub(super) fn compute_fallback_pcs(instrs: &[Instr]) -> Vec<bool> {
             Instr::TryCall(op) if op.hit_pc > pc + 1 && op.hit_pc <= len => {
                 fb[pc + 1..op.hit_pc].fill(true);
             }
+            Instr::CallDirect(op) | Instr::TailCallDirect(op)
+                if op.hit_pc > pc + 1 && op.hit_pc <= len =>
+            {
+                fb[pc + 1..op.hit_pc].fill(true);
+            }
             Instr::GuardInlined { miss_pc, .. } if *miss_pc > pc && *miss_pc <= len => {
                 if let Instr::Jump { target } = &instrs[*miss_pc - 1]
                     && *target > *miss_pc
@@ -91,6 +96,9 @@ pub(super) fn rewrite_with_pc_map(
                 op.hit_pc = mapped;
             }
             Instr::TryCall(op) => {
+                op.hit_pc = mapped;
+            }
+            Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
                 op.hit_pc = mapped;
             }
             Instr::Jump { target } => {

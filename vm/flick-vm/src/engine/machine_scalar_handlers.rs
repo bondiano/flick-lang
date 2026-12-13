@@ -435,7 +435,7 @@ impl Machine<'_, '_> {
         }
         match func {
             RegVal::StaticClosure(code) => self.image.scalar_arms.get(code)?.fold_captures(&[]),
-            RegVal::Value(Value::Object(tok)) => {
+            RegVal::Object(tok) => {
                 let obj = self.heap.object(tok.id).ok()?;
                 let Data::Closure {
                     execution,
@@ -451,7 +451,7 @@ impl Machine<'_, '_> {
                 let fn_idx = *self.image.code_indices.get(code)?;
                 self.image.scalar_arms.get(&fn_idx)?.fold_captures(captures)
             }
-            RegVal::Value(_) => None,
+            _ => None,
         }
     }
 
@@ -466,7 +466,7 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         }
-        let Ok(RegVal::Value(Value::Int(arg_int))) = self.peek_reg(arg) else {
+        let Ok(RegVal::Int(arg_int)) = self.peek_reg(arg) else {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         };
@@ -504,6 +504,6 @@ impl Machine<'_, '_> {
         self.charge_fuel(arm_steps)?;
 
         let _ = self.take_reg(arg)?;
-        self.store_reg(dst, RegVal::Value(Value::Int(res_int)))
+        self.store_reg(dst, RegVal::Int(res_int))
     }
 }

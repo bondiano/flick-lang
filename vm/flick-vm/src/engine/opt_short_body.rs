@@ -46,6 +46,11 @@ pub(super) fn compute_recursive_codes(prepared: &Prepared) -> BTreeSet<usize> {
                         adj[u].insert(*code);
                     }
                 }
+                Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+                    if op.code < n {
+                        adj[u].insert(op.code);
+                    }
+                }
                 Instr::ClosureSpec(op) => {
                     for c in [op.base_code, op.spec_code] {
                         if c < n {
@@ -620,15 +625,5 @@ fn adjust_trailing_call_mode(instr: &mut Instr, is_tail_site: bool) {
 }
 
 pub(super) fn shift_rel_targets(instr: &mut Instr, base_pc: usize) {
-    match instr {
-        Instr::GuardInlined { miss_pc, .. } => *miss_pc += base_pc,
-        Instr::MatchBranch {
-            then_pc, else_pc, ..
-        } => {
-            *then_pc += base_pc;
-            *else_pc += base_pc;
-        }
-        Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => *hit_pc += base_pc,
-        _ => {}
-    }
+    instr.remap_pc_targets_in_place(|pc| pc + base_pc);
 }

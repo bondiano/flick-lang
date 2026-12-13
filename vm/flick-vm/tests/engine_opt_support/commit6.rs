@@ -214,11 +214,15 @@ fn commit6_try_call_and_unit_tail_memo_collapse_validation_and_end_to_end_mtl() 
         vm_c6.frames,
     );
 
+    // Under #1819, in-place tail-call frame reuses count as 0 pushed frames
+    // (previously `c5` counted ~15k tail reuses on `derive_limit`/`check_row`),
+    // so `c5 -> c6` eliminates ~10k real frame pushes (`25,510 -> 15,505`) while
+    // `c6` also eliminates ~20k allocs and ~880k dispatches.
     assert!(
         heap_c6.allocations + 9_000 <= heap_c5.allocations
-            && vm_c6.frames + 15_000 <= vm_c5.frames
+            && vm_c6.frames + 9_500 <= vm_c5.frames
             && vm_c6.dispatches + 400_000 <= vm_c5.dispatches,
-        "expected Commit 6 to cut >=9k allocs, >=15k frames, and >=400k dispatches ({heap_c6:?}/{vm_c6:?} vs {heap_c5:?}/{vm_c5:?})"
+        "expected Commit 6 to cut >=9k allocs, >=9.5k pushed frames, and >=400k dispatches ({heap_c6:?}/{vm_c6:?} vs {heap_c5:?}/{vm_c5:?})"
     );
 
     // End-to-end 6-pass check on `examples/mtl` (`PrepareOpts::fused_only() -> PrepareOpts::all()`)

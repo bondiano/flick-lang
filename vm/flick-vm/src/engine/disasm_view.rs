@@ -325,6 +325,14 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         Instr::PerformScalar { .. } => Some("scalar-handler"),
         Instr::PerformUnitMemo { .. } => Some("unit-memo"),
         Instr::TryCall(_) => Some("try-call"),
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+            if op.dsts.len() > 1 {
+                Some("scalar-call")
+            } else {
+                Some("direct-call")
+            }
+        }
+        Instr::ReturnMulti { .. } => Some("scalar-return"),
         _ => None,
     }
 }
@@ -365,9 +373,12 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::TailApply { .. }
         | Instr::Call { .. }
         | Instr::TailCall { .. }
+        | Instr::CallDirect(_)
+        | Instr::TailCallDirect(_)
         | Instr::FunctionBoundary { .. } => "call",
         Instr::Return { .. }
         | Instr::ReturnUnit
+        | Instr::ReturnMulti { .. }
         | Instr::Jump { .. }
         | Instr::GuardInlined { .. }
         | Instr::Branch { .. }

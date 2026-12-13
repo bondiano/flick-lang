@@ -354,6 +354,36 @@ fn analyze_try_body(
                 pc = *target;
                 continue;
             }
+            Instr::TailCallDirect(op)
+                if !self_alive
+                    && !unit_alive
+                    && op.dsts.len() == 1
+                    && (!session_mode || op.guard_globals.is_empty())
+                    && op.hit_pc + 1 == len
+                    && matches!(func.instructions[op.hit_pc], Instr::Return { value } if value == op.dsts[0]) =>
+            {
+                let mut mapped_args = Vec::with_capacity(op.args.len());
+                for a in &op.args {
+                    let BodyVal::CallerSlot(cs) = vals.remove(a)? else {
+                        return None;
+                    };
+                    mapped_args.push(cs);
+                }
+                let mut uniq = BTreeSet::new();
+                if !vals.is_empty()
+                    || mapped_args.len() != caller_caps.len()
+                    || mapped_args.iter().any(|&s| !uniq.insert(s))
+                {
+                    return None;
+                }
+                guards.extend(op.guard_globals.iter().copied());
+                return Some(ResolvedTryCallee {
+                    callee_code: op.code,
+                    callee_captures: None,
+                    args: mapped_args,
+                    guard_globals: guards.into_iter().collect(),
+                });
+            }
             Instr::TailCall { dst, code, args }
                 if !self_alive
                     && !unit_alive

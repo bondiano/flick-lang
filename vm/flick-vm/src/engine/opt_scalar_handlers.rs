@@ -31,7 +31,7 @@ pub(super) enum RegTy {
 
 use super::opt_scalar_pass::{
     check_int_source, map_int_cmp, match_capture_forwarding_arm, merge_state,
-    step_scalar_closure_instr, translate_bin_op, translate_div_rem_apply,
+    step_scalar_closure_instr, translate_bin_op, translate_div_rem_apply, translate_div_rem_direct,
 };
 
 #[derive(Clone, Copy)]
@@ -514,6 +514,17 @@ fn analyze_scalar_instr(
                 right: ctx.vregs[r],
             })
         }
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => Some(translate_div_rem_direct(
+            ctx.prepared,
+            ctx.session_mode,
+            op,
+            pc,
+            len,
+            state,
+            ctx.entry_states,
+            ctx.guard_globals,
+            ctx.vregs,
+        )?),
         Instr::Jump { target } if *target > pc && *target < len => {
             if !merge_state(ctx.entry_states, *target, state) {
                 return None;

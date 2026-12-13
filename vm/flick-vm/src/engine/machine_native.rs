@@ -283,7 +283,7 @@ impl Machine<'_, '_> {
             };
             match (kind, reg) {
                 (LoopInput::Ignored, _) => {}
-                (LoopInput::Int, RegVal::Value(Value::Int(value))) => {
+                (LoopInput::Int, RegVal::Int(value)) => {
                     values[index] = *value;
                 }
                 (LoopInput::Int, _) => {
@@ -295,8 +295,11 @@ impl Machine<'_, '_> {
                         kind: CellKind::Var,
                         written,
                     },
-                    RegVal::Value(Value::Var(handle)),
-                ) => {
+                    RegVal::Other(boxed),
+                ) if matches!(boxed.as_ref(), Value::Var(_)) => {
+                    let Value::Var(handle) = boxed.as_ref() else {
+                        unreachable!();
+                    };
                     if seen_ids[..index]
                         .iter()
                         .flatten()
@@ -328,8 +331,11 @@ impl Machine<'_, '_> {
                         kind: CellKind::Ref,
                         written,
                     },
-                    RegVal::Value(Value::Cell(handle)),
-                ) => {
+                    RegVal::Other(boxed),
+                ) if matches!(boxed.as_ref(), Value::Cell(_)) => {
+                    let Value::Cell(handle) = boxed.as_ref() else {
+                        unreachable!();
+                    };
                     if seen_ids[..index]
                         .iter()
                         .flatten()
@@ -497,7 +503,7 @@ impl Machine<'_, '_> {
             let reg = self.take_reg(slot)?;
             self.drop_reg(reg)?;
         }
-        self.store_raw(dst, RegVal::Value(Value::Unit));
+        self.store_raw(dst, RegVal::Unit);
         Ok(true)
     }
 

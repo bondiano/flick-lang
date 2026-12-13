@@ -34,7 +34,7 @@ impl Machine<'_, '_> {
             rep,
             layout.cloned(),
         )?;
-        self.store_reg(dst, RegVal::Value(val))
+        self.store_value(dst, val)
     }
 
     pub(super) fn exec_reuse(
@@ -59,7 +59,7 @@ impl Machine<'_, '_> {
             dicts_owned,
             layout.cloned(),
         )?;
-        self.store_reg(dst, RegVal::Value(val))
+        self.store_value(dst, val)
     }
 
     pub(super) fn exec_record(
@@ -83,7 +83,7 @@ impl Machine<'_, '_> {
             .zip(mem::take(&mut self.scratch))
             .collect();
         let val = self.heap.record(fields_owned)?;
-        self.store_reg(dst, RegVal::Value(val))
+        self.store_value(dst, val)
     }
 
     #[inline]
@@ -93,7 +93,7 @@ impl Machine<'_, '_> {
         dst: usize,
         var: usize,
     ) -> Result<(), Error> {
-        let handle = Self::expect_var(self.peek_value_at(base, var)?)?;
+        let handle = self.peek_var_at(base, var)?;
         let current = self.heap.var_contents(self.execution, &handle)?;
         let val = if matches!(
             current,
@@ -104,7 +104,7 @@ impl Machine<'_, '_> {
         } else {
             current.representation()
         };
-        self.store_reg_at(base, dst, RegVal::Value(val))
+        self.store_reg_at(base, dst, RegVal::from_value(val))
     }
 
     #[inline]
@@ -150,7 +150,7 @@ impl Machine<'_, '_> {
         op: BinOp,
         right: ValueSource,
     ) -> Result<(), Error> {
-        let handle = Self::expect_var(self.peek_value_at(base, var)?)?;
+        let handle = self.peek_var_at(base, var)?;
         if let BinOp::Arith(arith, Num::Int) = op
             && let Value::Int(a) = *self.heap.var_contents(self.execution, &handle)?
         {

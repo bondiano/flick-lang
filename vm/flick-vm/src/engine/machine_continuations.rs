@@ -146,10 +146,8 @@ impl Machine<'_, '_> {
         }
         let target_dst = if tail
             && let Some(top) = self.frames.last()
-            && top.vars.is_empty()
-            && top.iterators.is_empty()
-            && top.recovery_id.is_none()
-            && self.registers[top.base..].iter().all(Option::is_none)
+            && !top.has_tail_blockers()
+            && self.registers[top.base..].iter().all(RegVal::is_empty)
             && (matches!(top.end, End::Store(_))
                 || matches!(top.end, End::Discontinue { cont_id, .. } if cont_id == id))
         {

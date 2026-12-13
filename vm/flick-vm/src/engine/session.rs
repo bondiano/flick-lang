@@ -290,7 +290,7 @@ pub(super) fn load_persistent_into_machine(
         .resize_with(image.globals.len(), || GlobalState::Empty);
     for (idx, name) in image.global_names.iter().enumerate() {
         if let Some(val) = persistent.globals.remove(name) {
-            machine.globals[idx] = GlobalState::Ready(RegVal::Value(val));
+            machine.globals[idx] = GlobalState::Ready(RegVal::from_value(val));
         } else {
             machine.globals[idx] = GlobalState::Empty;
         }

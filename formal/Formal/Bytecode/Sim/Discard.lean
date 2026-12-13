@@ -141,7 +141,7 @@ theorem discardFrame_rel {s b : State} (ho : Outside p bp s b) {rest rest' : Lis
                 simp only [hgs, hgb, OptRel] at hc ⊢
                 cases st <;> cases st' <;> simp only [ContRel] at hc <;>
                   first | exact hfin .nil | exact hfin hc.2.1.discard
-  | top | bind _ | initGlobal _ _ | catch_ _ _ | catchDefect _ _ | captureExit _
+  | top | bind _ | bindMulti _ | initGlobal _ _ | catch_ _ _ | catchDefect _ _ | captureExit _
   | restoreOwner _ _ | restoreEvidence _ _ | fnBoundary _ | genStrict _ _ | modifyCell _ _
   | lazyComplete _ _ =>
       obtain ⟨-, rfl⟩ := hd

@@ -8,7 +8,7 @@ use flick_core::ir::memory::{self, HostServiceIntrinsic, Intrinsic};
 use crate::reference::{CauseToken, Data, Error, ExitData, HostMode, ObjectId, Reason, Value};
 use crate::stdlib::{self, HostContext};
 
-use super::machine::{End, Machine, RegVal};
+use super::machine::{ColdEnd, End, Machine, RegVal};
 use super::machine_coords::CachedEntry;
 
 enum AwaitTaskKind {
@@ -134,9 +134,9 @@ impl Machine<'_, '_> {
         let body_reg = self.take_reg(body)?;
         let sel_reg = self.take_reg(selector)?;
         self.pending_handler = Some(sel_reg);
-        self.apply_reg(body_reg, RegVal::Value(Value::Unit), End::Store(dst), false)?;
+        self.apply_reg(body_reg, RegVal::Unit, End::Store(dst), false)?;
         let sel = self.pending_handler.take().expect("staged selector");
-        self.frame_mut().end = End::Try { selector: sel, dst };
+        self.frame_mut().end = End::cold(ColdEnd::Try { selector: sel, dst });
         Ok(())
     }
 
@@ -207,13 +207,13 @@ impl Machine<'_, '_> {
         });
         if let Some(rep) = cached_rep {
             let val = self.heap.dup(&rep)?;
-            self.pending = Some(RegVal::Value(val));
+            self.pending = Some(RegVal::from_value(val));
             return self.deliver_end(end);
         }
         let task_rep = self.cached_cells[&cell_id].task.representation();
         let task = self.heap.dup(&task_rep)?;
         self.await_task_reg(
-            RegVal::Value(task),
+            RegVal::from_value(task),
             End::CachedComplete {
                 cell_id,
                 next: Box::new(end),
@@ -227,7 +227,7 @@ impl Machine<'_, '_> {
             return self.fail_end(end);
         }
         let kind = match &task {
-            RegVal::Value(Value::Object(tok)) => self.classify_task(tok.id),
+            RegVal::Object(tok) => self.classify_task(tok.id),
             _ => Err(Error::ExpectedTask),
         };
         let kind = match kind {
@@ -247,7 +247,7 @@ impl Machine<'_, '_> {
                     .code_indices
                     .get(&ir_code)
                     .ok_or(Error::InvalidProgram(memory::Error::UnknownCode(ir_code)))?;
-                self.push_call(code, [task, RegVal::Value(Value::Unit)], end)
+                self.push_call(code, [task, RegVal::Unit], end)
             }
             AwaitTaskKind::Masked {
                 target_mask,
@@ -258,12 +258,12 @@ impl Machine<'_, '_> {
                 let saved_mask = self.mask_depth;
                 self.mask_depth = target_mask;
                 self.await_task_reg(
-                    RegVal::Value(inner_task),
-                    End::RestoreMask {
+                    RegVal::from_value(inner_task),
+                    End::cold(ColdEnd::RestoreMask {
                         saved_mask,
                         check_on_exit: true,
                         next: Box::new(end),
-                    },
+                    }),
                 )
             }
             AwaitTaskKind::CachedRun(cell_id) => {
@@ -278,13 +278,13 @@ impl Machine<'_, '_> {
                         self.heap.drop_value(value)?;
                     }
                 }
-                self.pending = Some(RegVal::Value(Value::Unit));
+                self.pending = Some(RegVal::Unit);
                 self.deliver_end(end)
             }
             AwaitTaskKind::ExitOk(rep) => {
                 let val = self.heap.dup(&rep)?;
                 self.drop_reg(task)?;
-                self.pending = Some(RegVal::Value(val));
+                self.pending = Some(RegVal::from_value(val));
                 self.deliver_end(end)
             }
             AwaitTaskKind::ExitErr(rep) => {

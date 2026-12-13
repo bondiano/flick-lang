@@ -31,7 +31,7 @@ use super::machine_record_fields::ReadCaches;
 use super::machine_sandbox::SandboxRuntime;
 use super::machine_scopes::{ClosingScopeState, OwnerState};
 pub(super) use super::machine_state::{
-    End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
+    ColdEnd, End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
 };
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
@@ -69,7 +69,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) image: &'p Prepared,
     pub(super) execution: usize,
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<Option<RegVal>>,
+    pub(super) registers: Vec<RegVal>,
     pub(super) globals: Vec<GlobalState>,
     pub(super) cells: Vec<Value>,
     pub(super) lazies: Vec<Value>,
@@ -154,7 +154,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) yield_on_idle: bool,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
-    pub(super) pool_cache: Vec<Option<RegVal>>,
+    pub(super) pool_cache: Vec<RegVal>,
     pub(super) guard_mode: GuardMode,
     pub(super) native: Option<NativeRuntime<'p>>,
     pub(super) sandbox: SandboxRuntime,

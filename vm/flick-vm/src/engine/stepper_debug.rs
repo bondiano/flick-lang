@@ -67,7 +67,8 @@ impl SuspendedEngine {
                 let registers = self.state.registers[frame.base..frame.base + function.slots]
                     .iter()
                     .enumerate()
-                    .filter_map(|(slot, reg)| Some((slot, register_preview(heap, reg.as_ref()?))))
+                    .filter(|(_, reg)| reg.is_occupied())
+                    .map(|(slot, reg)| (slot, register_preview(heap, reg)))
                     .take(MAX_REGISTERS)
                     .collect();
                 (instructions, registers)
@@ -138,7 +139,11 @@ impl SuspendedEngine {
             .iter()
             .enumerate()
             .filter_map(|(order, &(slot, site))| {
-                let reg = self.state.registers.get(frame.base + slot)?.as_ref()?;
+                let reg = self
+                    .state
+                    .registers
+                    .get(frame.base + slot)
+                    .filter(|r| r.is_occupied())?;
                 let (name, ty) = names.local(ir_code, site)?;
                 Some((
                     order,
@@ -181,19 +186,20 @@ impl SuspendedEngine {
 
 /// A named value in full Flick syntax, shortened, unlike a raw register.
 pub(super) fn value_preview(heap: &Heap, reg: &RegVal) -> String {
-    match reg {
-        RegVal::Value(value) => render_value(heap, value).map_or_else(
+    match reg.value_rep() {
+        Ok(value) => render_value(heap, &value).map_or_else(
             |_| register_preview(heap, reg),
             |text| preview(&text, MAX_PREVIEW_CHARS),
         ),
-        RegVal::StaticClosure(_) => register_preview(heap, reg),
+        Err(_) => register_preview(heap, reg),
     }
 }
 
 fn register_preview(heap: &Heap, reg: &RegVal) -> String {
     match reg {
+        RegVal::Empty => "<empty>".to_owned(),
         RegVal::StaticClosure(code) => format!("<closure f{code}>"),
-        RegVal::Value(Value::Object(token)) => {
+        RegVal::Object(token) => {
             let Ok(object) = heap.object(token.id) else {
                 return "<unavailable>".to_owned();
             };
@@ -210,15 +216,17 @@ fn register_preview(heap: &Heap, reg: &RegVal) -> String {
                 _ => "<heap value>".to_owned(),
             }
         }
-        RegVal::Value(Value::Aggregate {
-            tag,
-            ordinary_fields,
-            ..
-        }) => {
-            format!("{tag} ({ordinary_fields} fields)")
-        }
-        RegVal::Value(value) => {
-            render_value(heap, value).unwrap_or_else(|_| "<unavailable>".to_owned())
-        }
+        RegVal::Other(boxed) => match boxed.as_ref() {
+            Value::Aggregate {
+                tag,
+                ordinary_fields,
+                ..
+            } => format!("{tag} ({ordinary_fields} fields)"),
+            value => render_value(heap, value).unwrap_or_else(|_| "<unavailable>".to_owned()),
+        },
+        other => match other.value_rep() {
+            Ok(value) => render_value(heap, &value).unwrap_or_else(|_| "<unavailable>".to_owned()),
+            Err(_) => "<unavailable>".to_owned(),
+        },
     }
 }

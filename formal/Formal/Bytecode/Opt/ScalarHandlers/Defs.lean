@@ -18,10 +18,12 @@ def optimizeScalarFn (bf : BFunction) : BFunction :=
 
 /-- True when `instr` does not already use Commit-6 instructions. -/
 def isPreScalar : BInstr → Bool
-  | .tryCall .. | .performUnitMemo .. => false
+  | .tryCall .. | .performUnitMemo ..
+  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
   | _ => true
 
 def canOptimizeScalar (bp : BProgram) : Bool :=
+  bp.directFunctions.isEmpty &&
   bp.functions.all (fun p => p.2.code.all isPreScalar)
 
 /-- Rewrites unary dictionary-free `perform` instructions across `bp` to
@@ -69,6 +71,8 @@ theorem instr_isPreScalar {bp : BProgram} (hcan : canOptimizeScalar bp = true)
     {code : CodeId} {pc : Nat} {i : BInstr} (hins : bp.instrAt code pc = some i) :
     isPreScalar i = true := by
   unfold canOptimizeScalar at hcan
+  simp only [Bool.and_eq_true] at hcan
+  obtain ⟨_, hallFns⟩ := hcan
   unfold BProgram.instrAt BProgram.getFunction at hins
   cases hfnd : bp.functions.find? (fun p => p.1 == code) with
   | none => rw [hfnd] at hins; simp at hins
@@ -76,7 +80,7 @@ theorem instr_isPreScalar {bp : BProgram} (hcan : canOptimizeScalar bp = true)
       rw [hfnd] at hins
       simp only [Option.map_some, Option.bind_some] at hins
       have hp_mem : p ∈ bp.functions := List.mem_of_find?_eq_some hfnd
-      have hcode_all := (List.all_eq_true.mp hcan) p hp_mem
+      have hcode_all := (List.all_eq_true.mp hallFns) p hp_mem
       exact (List.all_eq_true.mp hcode_all) i (List.mem_of_getElem? hins)
 
 theorem scalarArmNum_spec {bf : BFunction} {num : Nat}

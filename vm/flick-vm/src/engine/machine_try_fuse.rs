@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::reference::{Data, Error, Heap, Value};
 
-use super::machine::{End, GlobalState, GuardMode, Machine, RegVal};
+use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine, RegVal};
 use super::machine_handlers::PerformLookup;
 use super::machine_scalar_handlers::{
     FoldedScalarOp, MAX_SCALAR_SLOTS, UnfoldedScalarOp, eval_folded_ops,
@@ -257,7 +257,7 @@ impl Machine<'_, '_> {
                     guard_globals: guards.clone(),
                 })
             }
-            RegVal::Value(Value::Object(tok)) => {
+            RegVal::Object(tok) => {
                 let obj = self.heap.object(tok.id).ok()?;
                 let Data::Closure {
                     execution,
@@ -283,7 +283,7 @@ impl Machine<'_, '_> {
                     guard_globals: guards.clone(),
                 })
             }
-            RegVal::Value(_) => None,
+            _ => None,
         }
     }
 
@@ -298,7 +298,7 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
-        if !matches!(self.peek_reg(unit_slot), Ok(RegVal::Value(Value::Unit))) {
+        if !matches!(self.peek_reg(unit_slot), Ok(RegVal::Unit)) {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
@@ -337,7 +337,7 @@ impl Machine<'_, '_> {
                 }
                 self.transfer_fuel(transfer_frames)?;
                 let _ = self.take_reg(unit_slot)?;
-                self.store_reg(dst, RegVal::Value(val))
+                self.store_value(dst, val)
             }
         }
     }
@@ -350,10 +350,10 @@ impl Machine<'_, '_> {
         let Some((act_id, op_idx)) = memo_slot else {
             return;
         };
-        let RegVal::Value(v) = val else {
+        let Ok(v) = val.value_rep() else {
             return;
         };
-        if !is_copy_scalar_value(v) {
+        if !is_copy_scalar_value(&v) {
             return;
         }
         if let Some(act) = self.activations.get_mut(&act_id)
@@ -361,7 +361,7 @@ impl Machine<'_, '_> {
             && let Some(memo) = &mut op.unit_memo
             && memo.cached.is_none()
         {
-            memo.cached = Some(v.representation());
+            memo.cached = Some(v);
         }
     }
 
@@ -389,9 +389,15 @@ impl Machine<'_, '_> {
         if guards_ok {
             for &slot in args.iter().chain(sel_captures.iter()) {
                 match self.peek_reg(slot) {
-                    Ok(RegVal::Value(v)) if self.heap.admit_not_reuse_token(v).is_err() => {
-                        guards_ok = false;
-                        break;
+                    Ok(reg) if reg.needs_admit() => {
+                        if reg
+                            .value_rep()
+                            .and_then(|v| self.heap.admit_not_reuse_token(&v))
+                            .is_err()
+                        {
+                            guards_ok = false;
+                            break;
+                        }
                     }
                     Ok(_) => {}
                     Err(_) => {
@@ -416,7 +422,7 @@ impl Machine<'_, '_> {
             let mut int_args = [0i32; 8];
             let mut all_ints = true;
             for (i, &slot) in args.iter().enumerate() {
-                if let Ok(RegVal::Value(Value::Int(v))) = self.peek_reg(slot) {
+                if let Ok(RegVal::Int(v)) = self.peek_reg(slot) {
                     int_args[i] = *v;
                 } else {
                     all_ints = false;
@@ -436,7 +442,7 @@ impl Machine<'_, '_> {
                     let reg = self.take_reg(cap_slot)?;
                     self.drop_reg(reg)?;
                 }
-                self.store_reg(dst, RegVal::Value(Value::Int(res_int)))?;
+                self.store_reg(dst, RegVal::Int(res_int))?;
                 self.frame_mut().pc = hit_pc;
                 return Ok(());
             }
@@ -472,7 +478,7 @@ impl Machine<'_, '_> {
                     captures: cap_vals,
                 });
                 let mut vals = Vec::with_capacity(1 + args.len() - k);
-                vals.push(RegVal::Value(clos));
+                vals.push(RegVal::from_value(clos));
                 for &slot in &args[k..] {
                     vals.push(self.take_reg(slot)?);
                 }
@@ -488,7 +494,7 @@ impl Machine<'_, '_> {
                 let reg = self.take_reg(cap_slot)?;
                 caps.push(self.materialize_reg(reg));
             }
-            RegVal::Value(self.heap.allocate(Data::Closure {
+            RegVal::from_value(self.heap.allocate(Data::Closure {
                 execution: self.execution,
                 code: self.image.ir_codes[sel_code],
                 captures: caps,
@@ -496,6 +502,10 @@ impl Machine<'_, '_> {
         };
 
         self.frame_mut().pc = hit_pc;
-        self.push_call(callee_code, call_vals, End::Try { selector, dst })
+        self.push_call(
+            callee_code,
+            call_vals,
+            End::cold(ColdEnd::Try { selector, dst }),
+        )
     }
 }

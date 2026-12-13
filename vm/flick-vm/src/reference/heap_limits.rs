@@ -354,4 +354,66 @@ impl Heap {
         }
         Ok(actual)
     }
+
+    #[inline]
+    pub(crate) fn admit_ordinary_object(&self, id: ObjectId) -> Result<(), Error> {
+        match self.object(id)?.data {
+            Data::RecoveryResult { .. } => Err(Error::RecoveryEscape),
+            Data::ReuseToken { .. } => Err(Error::ReuseTokenEscape),
+            _ => Ok(()),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn dup_object(&mut self, id: ObjectId) -> Result<ObjectToken, Error> {
+        let object = self.object_mut(id)?;
+        if matches!(object.data, Data::ReuseToken { .. }) {
+            return Err(Error::ReuseTokenEscape);
+        }
+        object.references = object
+            .references
+            .checked_add(1)
+            .ok_or(Error::ReferenceOverflow(id))?;
+        self.stats.dups += 1;
+        Ok(ObjectToken { id })
+    }
+
+    #[inline]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "consumes owned ObjectToken by value to enforce Perceus linear ownership"
+    )]
+    pub(crate) fn drop_object(&mut self, id: ObjectToken) -> Result<(), Error> {
+        let object = self.object_mut(id.id)?;
+        object.references -= 1;
+        let dead = object.references == 0;
+        self.stats.drops += 1;
+        if dead {
+            self.free_dead_object(id.id)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn free_dead_object(&mut self, id: ObjectId) -> Result<(), Error> {
+        let slot = &mut self.objects[id.index];
+        let object = slot.object.take().expect("the released object exists");
+        slot.generation = slot.generation.wrapping_add(1);
+        self.free_list.push(id.index);
+        self.stats.frees += 1;
+        self.stats.live_objects -= 1;
+        self.live_bytes = self.live_bytes.saturating_sub(object.bytes);
+        if object.ascii_state == AsciiState::NonAscii {
+            self.evict_utf16_cache(id.index);
+        }
+        let mut pending = Vec::new();
+        self.release_data(id, object.data, &mut pending);
+        if pending.is_empty() {
+            Ok(())
+        } else {
+            self.drop_values_in_place(&mut pending)
+        }
+    }
 }

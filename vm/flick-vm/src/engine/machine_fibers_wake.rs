@@ -120,7 +120,7 @@ impl Machine<'_, '_> {
         }
         if target == self.active_fiber {
             self.run_queue.push_back(target);
-            return self.store_reg(dst, RegVal::Value(val));
+            return self.store_value(dst, val);
         }
         self.scratch.push(val);
         self.heap
@@ -129,9 +129,9 @@ impl Machine<'_, '_> {
         if let Some(ctx) = self.parked_fibers.get_mut(&target) {
             if let Some(frame) = ctx.frames.last() {
                 let idx = frame.base + dst;
-                ctx.registers[idx] = Some(RegVal::Value(val));
+                ctx.registers[idx] = RegVal::from_value(val);
             } else {
-                ctx.top = Some(RegVal::Value(val));
+                ctx.top = Some(RegVal::from_value(val));
             }
             self.run_queue.push_back(target);
             Ok(())
@@ -156,12 +156,12 @@ impl Machine<'_, '_> {
                     return self.heap.drop_value(val);
                 }
                 if fiber == self.active_fiber {
-                    self.attn.set_top(RegVal::Value(val));
+                    self.attn.set_top(RegVal::from_value(val));
                     self.run_queue.push_back(fiber);
                     return Ok(());
                 }
                 if let Some(ctx) = self.parked_fibers.get_mut(&fiber) {
-                    ctx.top = Some(RegVal::Value(val));
+                    ctx.top = Some(RegVal::from_value(val));
                     self.run_queue.push_back(fiber);
                     Ok(())
                 } else {

@@ -4,6 +4,10 @@
 
 use super::opcode::{Instr, Prepared};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single exhaustive formatter over preparation-optimized bytecode opcodes"
+)]
 pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
     let mn = instr.meta().name;
     let text = match instr {
@@ -95,6 +99,37 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "{mn} r{}, f{}({arg_list}) (body f{}), sel=f{}[{sel_caps}], -> {:04} ; [fused: try-call]",
                 op.dst, op.callee_code, op.body_code, op.sel_code, op.hit_pc
             )
+        }
+        Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+            let dst_list = op
+                .dsts
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let arg_list = op
+                .args
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let tag = if op.dsts.len() > 1 {
+                "scalar-call"
+            } else {
+                "direct-call"
+            };
+            format!(
+                "{mn} ({dst_list}), f{}({arg_list}), -> {:04} ; [fused: {tag}]",
+                op.code, op.hit_pc
+            )
+        }
+        Instr::ReturnMulti { values } => {
+            let val_list = values
+                .iter()
+                .map(|r| format!("r{r}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("{mn} ({val_list}) ; [fused: scalar-return]")
         }
         _ => return None,
     };
