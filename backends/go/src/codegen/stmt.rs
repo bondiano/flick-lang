@@ -1,13 +1,11 @@
 //! Statements and loop expressions.
 
-use std::mem;
+use std::slice;
 
 use flick_backend_support::loops;
-use flick_backend_support::tail::{Callee, Target};
 use flick_ir::{Expr, ExprKind, Lit, Pat, Stmt};
 use flick_pretty::docvec;
 
-use super::closures::poly;
 use super::layout::{Code, block, single};
 use super::{Gen, names};
 
@@ -33,11 +31,13 @@ impl<'a> Gen<'a> {
             }
             ExprKind::LoopExit { .. } => unreachable!("loop exits are lowered with their loop"),
             ExprKind::Loop { condition, body } => {
+                let saved_funcs = self.local_funcs.clone();
                 let (stmts, ()) = self.block(|g| {
                     let c = g.expr_bool(condition).doc;
                     g.emit(docvec![a, "if !", c, " ", single(a, "break")]);
                     g.discard(body);
                 });
+                self.local_funcs = saved_funcs;
                 self.emit(docvec![a, "for ", block(a, stmts)]);
                 self.unit()
             }
@@ -96,80 +96,98 @@ impl<'a> Gen<'a> {
                 let v = self.spill_typed(v);
                 self.destructure_with_types(pat, v.code.doc, v.ty, binder_types);
             }
+            Stmt::Fun { rec: true, .. } => {
+                self.emit_rec_fun_run(slice::from_ref(stmt));
+            }
             Stmt::Fun {
                 name,
-                rec,
+                rec: false,
                 dicts,
                 value,
                 ..
-            } => self.stmt_fun(name, *rec, dicts, value),
+            } => {
+                self.emit_nonrec_fun(name, dicts, value);
+            }
             Stmt::Expr(e) => {
                 self.discard(e);
             }
         }
     }
 
-    fn stmt_fun(&mut self, name: &str, rec: bool, dicts: &[String], value: &Expr) {
-        let a = self.a;
-        self.go_types.remove(name);
-        self.forget_schema_local(name);
-        let l = a.alloc_str(&names::local(name));
-        // declared first: a recursive function refers to itself
-        self.emit(docvec![a, "var ", l, " flickrt.Value"]);
-        self.emit_guard(l);
-        let mark = self.givens.len();
-        let ds = self.bind_givens(dicts);
-        let target = rec.then(|| Target {
-            callee: Callee::Local(name.to_owned()),
-            dicts: dicts.to_vec(),
-        });
-        let saved = (!ds.is_empty()).then(|| {
-            (
-                self.tail.take(),
-                mem::replace(&mut self.generator, false),
-                self.fiber.take(),
-                self.context.replace("fb"),
-                self.returns.take(),
-            )
-        });
-        let (stmts, v) = self.block(|g| match &value.kind {
-            ExprKind::Lambda { params, body } => g.lambda(params, body, target),
-            _ => g.expr(value),
-        });
-        if let Some(saved) = saved {
-            (
-                self.tail,
-                self.generator,
-                self.fiber,
-                self.context,
-                self.returns,
-            ) = saved;
-        }
-        self.givens.truncate(mark);
-        if ds.is_empty() {
-            self.buf.extend(stmts);
-            self.emit(docvec![a, l, " = ", v]);
-        } else {
-            self.emit(docvec![a, l, " = ", poly(a, &ds, stmts, v)]);
-        }
+    /// Emits block statements, lowering dead immutable `Stmt::Let` bindings
+    /// directly via `discard`, unboxing untyped `GoType::List` bindings once
+    /// when the remaining block uses them as typed lists, and pre-declaring
+    /// contiguous `rec: true` `Stmt::Fun` groups for mutual recursion.
+    pub(super) fn emit_block_stmts(&mut self, stmts: &[Stmt], result: &Expr) {
+        self.emit_block_stmts_in(stmts, result, false);
     }
 
-    /// Emits block statements, lowering dead immutable `Stmt::Let` bindings
-    /// directly via `discard` without declaring unused Go locals.
-    pub(super) fn emit_block_stmts(&mut self, stmts: &[Stmt], result: &Expr) {
-        for (i, stmt) in stmts.iter().enumerate() {
-            if let Stmt::Let {
-                pat: Pat::Bind(name),
-                value,
-                ..
-            } = stmt
-                && !block_rest_uses(name, &stmts[i + 1..], result)
-            {
-                self.line(value.span);
-                self.discard(value);
+    pub(super) fn emit_block_stmts_tail(&mut self, stmts: &[Stmt], result: &Expr) {
+        self.emit_block_stmts_in(stmts, result, true);
+    }
+
+    fn emit_block_stmts_in(&mut self, stmts: &[Stmt], result: &Expr, in_tail: bool) {
+        let mut i = 0;
+        while i < stmts.len() {
+            if matches!(stmts[i], Stmt::Fun { rec: true, .. }) {
+                let mut end = i + 1;
+                while end < stmts.len() && matches!(stmts[end], Stmt::Fun { rec: true, .. }) {
+                    end += 1;
+                }
+                self.emit_rec_fun_run(&stmts[i..end]);
+                i = end;
                 continue;
             }
-            self.stmt(stmt);
+            let stmt = &stmts[i];
+            let rest = &stmts[i + 1..];
+            match stmt {
+                Stmt::Let {
+                    pat: Pat::Bind(name),
+                    binder_types,
+                    value,
+                } => {
+                    self.line(value.span);
+                    if block_rest_uses(name, rest, result) {
+                        let v = self.expr_typed(value);
+                        if v.ty.is_none()
+                            && let Some(gt) = self.should_unbox_let_list_in(
+                                name,
+                                binder_types,
+                                value,
+                                rest,
+                                result,
+                                in_tail,
+                            )
+                        {
+                            let code = self.coerce(v, Some(&gt));
+                            self.bind_typed(name, code, Some(gt));
+                        } else {
+                            self.bind_typed(name, v.code, v.ty);
+                        }
+                        self.record_local_schema_or_codec(name, value);
+                    } else {
+                        self.discard(value);
+                    }
+                }
+                Stmt::Let {
+                    pat,
+                    binder_types,
+                    value,
+                } if !matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit)) => {
+                    self.line(value.span);
+                    let v = self.expr_typed(value);
+                    let v = self.spill_typed(v);
+                    self.destructure_with_types_and_list_use(
+                        pat,
+                        v.code.doc,
+                        v.ty,
+                        binder_types,
+                        |g, name| g.rest_uses_as_typed_list_in(name, rest, result, in_tail),
+                    );
+                }
+                _ => self.stmt(stmt),
+            }
+            i += 1;
         }
     }
 }

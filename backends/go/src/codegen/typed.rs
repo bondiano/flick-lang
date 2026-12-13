@@ -105,6 +105,7 @@ impl<'a> Gen<'a> {
         self.emit_guard(l);
         self.raw_origins.remove(name);
         self.forget_schema_local(name);
+        self.local_funcs.remove(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);
@@ -238,6 +239,10 @@ impl<'a> Gen<'a> {
     pub(super) fn typed_head(&self, head: &Expr) -> Option<(&'a str, Types, usize)> {
         let method;
         let (module, name, dicts) = match &head.kind {
+            ExprKind::Local(name) => {
+                let lf = self.local_direct_shape(name)?;
+                return Some((lf.var, lf.types, lf.params));
+            }
             ExprKind::Global { module, name, .. } => (module, name, 0),
             ExprKind::Dicts(inner, dicts) => match &inner.kind {
                 ExprKind::Global { module, name, .. } => (module, name, dicts.len()),
@@ -328,6 +333,11 @@ impl<'a> Gen<'a> {
         }
         if let Some(st) = self.stream_or_runtime_result_ty(e, extra) {
             return Some(st);
+        }
+        if let ExprKind::Local(name) = &head.kind
+            && extra.iter().any(|(k, _)| k == name)
+        {
+            return None;
         }
         let (_, types, params) = self.typed_head(head)?;
         (given == params).then(|| types.result().cloned()).flatten()

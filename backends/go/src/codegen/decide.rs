@@ -122,6 +122,7 @@ impl<'a> Gen<'a> {
                 out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
                 out.push(StmtItem::Guard(local));
                 self.forget_schema_local(name);
+                self.local_funcs.remove(name);
                 match ty {
                     Some(gt) => {
                         self.go_types.insert(name.to_owned(), gt);
@@ -228,14 +229,29 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn restore_go_types(&mut self, saved: Vec<(String, Option<GoType>)>) {
-        for (name, prev) in saved.into_iter().rev() {
+    fn restore_go_types(
+        &mut self,
+        saved: Vec<(
+            String,
+            Option<GoType>,
+            Option<super::local_fun::LocalFunc<'a>>,
+        )>,
+    ) {
+        for (name, prev, prev_fn) in saved.into_iter().rev() {
             match prev {
                 Some(gt) => {
-                    self.go_types.insert(name, gt);
+                    self.go_types.insert(name.clone(), gt);
                 }
                 None => {
                     self.go_types.remove(&name);
+                }
+            }
+            match prev_fn {
+                Some(lf) => {
+                    self.local_funcs.insert(name, lf);
+                }
+                None => {
+                    self.local_funcs.remove(&name);
                 }
             }
         }
@@ -271,7 +287,11 @@ impl<'a> Gen<'a> {
         w: &mut Walk<'_, 'a>,
         arm: usize,
         binds: &[(&str, Place)],
-    ) -> Vec<(String, Option<GoType>)> {
+    ) -> Vec<(
+        String,
+        Option<GoType>,
+        Option<super::local_fun::LocalFunc<'a>>,
+    )> {
         let a = self.a;
         let mut saved = Vec::new();
         for (name, place) in binds {
@@ -291,20 +311,23 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let prev = self.go_types.get(*name).cloned();
-            let (bound_doc, bound_ty) = if self.specialized && place_ty.is_none() {
-                if let Some((_, bty)) = w.arms[arm].binder_types.iter().find(|(n, _)| n == name)
-                    && let Some(gt @ GoType::Record(_)) = self.go_type_of(Some(bty))
-                {
-                    self.register_go_type(&gt);
-                    (gt.unbox_doc(a, path), Some(gt))
-                } else {
-                    (path, None)
-                }
+            let prev_fn = self.local_funcs.get(*name).cloned();
+            let (bound_doc, bound_ty) = if place_ty.is_none() {
+                let arm_ref = &w.arms[arm];
+                let in_tail = matches!(w.out_mode, ArmOut::Return);
+                self.unbox_pattern_binder(name, path, &arm_ref.binder_types, |g| {
+                    g.expr_uses_as_typed_list_in(
+                        name,
+                        &arm_ref.body,
+                        arm_ref.guard.as_ref(),
+                        in_tail,
+                    )
+                })
             } else {
                 (path, place_ty)
             };
             self.bind_typed(name, bound_doc.into(), bound_ty);
-            saved.push(((*name).to_owned(), prev));
+            saved.push(((*name).to_owned(), prev, prev_fn));
         }
         saved
     }

@@ -9,12 +9,14 @@ use flick_pretty::docvec;
 use super::arith::Native;
 use super::go_type::{GoType, Typed};
 use super::layout::{Code, StmtItem, call, if_else, statement};
+use super::local_fun::LocalFunc;
 use super::schema_plan::{SchemaJsonOps, SchemaPlan};
 use super::schema_resolve::{global_call, strip_trivial_block};
 use super::{Gen, Shape, names};
 
 pub(super) struct LocalSchemaEnv<'a> {
     go_types: HashMap<String, GoType>,
+    local_funcs: HashMap<String, LocalFunc<'a>>,
     local_schemas: HashMap<String, SchemaPlan>,
     local_codecs: HashMap<String, SchemaPlan>,
     json_stringified_locals: HashMap<String, &'a str>,
@@ -54,6 +56,7 @@ impl<'a> Gen<'a> {
     pub(super) fn save_local_env(&self) -> LocalSchemaEnv<'a> {
         LocalSchemaEnv {
             go_types: self.go_types.clone(),
+            local_funcs: self.local_funcs.clone(),
             local_schemas: self.local_schemas.clone(),
             local_codecs: self.local_codecs.clone(),
             json_stringified_locals: self.json_stringified_locals.clone(),
@@ -62,6 +65,7 @@ impl<'a> Gen<'a> {
 
     pub(super) fn restore_local_env(&mut self, saved: LocalSchemaEnv<'a>) {
         self.go_types = saved.go_types;
+        self.local_funcs = saved.local_funcs;
         self.local_schemas = saved.local_schemas;
         self.local_codecs = saved.local_codecs;
         self.json_stringified_locals = saved.json_stringified_locals;

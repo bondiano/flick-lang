@@ -262,7 +262,11 @@ impl<'a> Gen<'a> {
         self.emit(docvec![a, "var ", t_str, " string = ", s_doc]);
         let wild = matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit));
         let var = (!wild).then(|| self.temp());
-        let saved = (self.go_types.clone(), self.raw_origins.clone());
+        let saved = (
+            self.go_types.clone(),
+            self.local_funcs.clone(),
+            self.raw_origins.clone(),
+        );
         let (inner, ()) = self.block(|g| {
             if let Some(v) = var {
                 g.emit_guard(v);
@@ -280,6 +284,7 @@ impl<'a> Gen<'a> {
                         a.text(v),
                         Some(str_gt.clone()),
                         pat,
+                        &[],
                         None,
                         body,
                         Self::discard,
@@ -291,7 +296,7 @@ impl<'a> Gen<'a> {
                 g.emit(docvec![a, "if ", stop, " ", single(a, "break")]);
             }
         });
-        (self.go_types, self.raw_origins) = saved;
+        (self.go_types, self.local_funcs, self.raw_origins) = saved;
         let loop_doc = self.chars_loop_doc(t_str, var, inner);
         if let Some(stop) = stop {
             let stop = self.expr_bool(stop).doc;

@@ -11,7 +11,7 @@ use super::derive_ops::TypedMethod;
 use super::go_type::{GoType, OptRepr, Typed};
 use super::layout::{Code, call};
 use super::list_cb_emit::{cb_is_pure, has_var_assign};
-use super::list_ops::{elem_value_box_fn, slice_opt};
+use super::list_ops_get::{elem_value_box_fn, slice_opt};
 use super::list_typed::elem_cmp_fn_expr;
 use super::scalar_ops::ScalarMethod;
 use super::typed::resolve_scalar_method_head;

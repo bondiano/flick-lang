@@ -253,6 +253,7 @@ impl<'a> Gen<'a> {
         let saved = (
             self.tail.take(),
             self.go_types.clone(),
+            self.local_funcs.clone(),
             self.raw_origins.clone(),
         );
         let out = self.block(|g| {
@@ -261,7 +262,7 @@ impl<'a> Gen<'a> {
             }
             f(g)
         });
-        (self.tail, self.go_types, self.raw_origins) = saved;
+        (self.tail, self.go_types, self.local_funcs, self.raw_origins) = saved;
         out
     }
 
