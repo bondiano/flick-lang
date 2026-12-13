@@ -6,7 +6,7 @@
 //! apart; and a `match` of a known constructor is the arm it takes. So the
 //! instance `deriving` gives through `Generic` is the one written by hand.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem;
 
 use super::Generics;
@@ -328,7 +328,7 @@ pub fn methods(e: &mut Expr, lookup: &Lookup, fresh: &mut usize, depth: usize) -
 /// method reference's concrete type.
 fn specialize_method_types(code: &mut Expr, expected: Option<&TypeRef>) {
     if let (Some(template), Some(concrete)) = (&code.ty, expected) {
-        let mut subst = HashMap::new();
+        let mut subst = BTreeMap::new();
         match_type(template, concrete, &mut subst);
         if !subst.is_empty() {
             let pairs: Vec<(&str, &TypeRef)> = subst.iter().map(|(k, v)| (k.as_str(), v)).collect();

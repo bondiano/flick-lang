@@ -3,6 +3,7 @@
 mod budgets;
 mod definitions;
 mod dicts;
+mod fn_records;
 mod generate;
 mod limits;
 mod list_combinators;

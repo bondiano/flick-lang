@@ -6,15 +6,23 @@
 //! - a materialized IR tree may still be declined when it exceeds residual node
 //!   or byte growth budgets compared to the original call.
 
+mod closure;
+mod cost;
+mod subst;
+
 use std::collections::HashSet;
 use std::rc::Rc;
 
-#[cfg(feature = "typed-ir")]
-use flick_ir::IrType;
-use flick_ir::{Constructor, Expr, ExprKind, Lang, Lit, Pat, Span, Stage, TypeRef};
+use flick_ir::{Constructor, Dict, Expr, ExprKind, Lang, Span, Stage};
 
+use self::closure::{CaptureTarget, can_emit_global, dict_value_to_ir, prepare_closure};
+pub(super) use self::closure::{ClosureContext, contains_callable, global_key};
+pub(super) use self::cost::decode_utf16;
+pub use self::cost::{ExprCost, check_profitability, expr_cost};
+use self::cost::{has_type_var, materialize_scalar};
+use self::subst::finish_closure;
 use super::defs::join_nul;
-use super::value::{FIELD_BYTES, SLOT_BYTES, Value, bigint_byte_len, each_expr_pat, walk_pat};
+use super::value::{Callable, FIELD_BYTES, SLOT_BYTES, Value};
 use super::{EvalConfig, StopReason};
 use crate::Known;
 
@@ -60,7 +68,7 @@ pub struct MaterializeContext<'a> {
 }
 
 impl MaterializeContext<'_> {
-    fn can_emit_ctor(&self, ctor: &Constructor) -> bool {
+    pub(super) fn can_emit_ctor(&self, ctor: &Constructor) -> bool {
         if ctor.module == self.current_module {
             return true;
         }
@@ -80,6 +88,15 @@ enum MatSeqKind {
     Tuple,
     List,
     Con(Rc<Constructor>),
+    Method {
+        dict: Dict,
+        name: String,
+    },
+    Primitive {
+        module: String,
+        name: String,
+        dicts: Vec<Dict>,
+    },
 }
 
 enum MatFrame<'a> {
@@ -93,9 +110,16 @@ enum MatFrame<'a> {
         done: Vec<(String, Expr)>,
         rest: &'a [(Rc<str>, Value<'a>)],
     },
+    Closure {
+        lambda: Box<Expr>,
+        done: Vec<(CaptureTarget, Expr)>,
+        current_target: CaptureTarget,
+        rest_targets: Vec<CaptureTarget>,
+        rest_values: Vec<&'a Value<'a>>,
+    },
 }
 
-struct MatAcc {
+pub(super) struct MatAcc {
     nodes: u32,
     bytes: u32,
     limits: MaterializeLimits,
@@ -103,7 +127,7 @@ struct MatAcc {
 
 impl MatAcc {
     #[inline(never)]
-    fn charge(&mut self, add_nodes: u32, add_bytes: u32) -> Result<(), StopReason> {
+    pub(super) fn charge(&mut self, add_nodes: u32, add_bytes: u32) -> Result<(), StopReason> {
         let next_nodes = self.nodes.saturating_add(add_nodes);
         let next_bytes = self.bytes.saturating_add(add_bytes);
         if next_nodes > self.limits.max_nodes || next_bytes > self.limits.max_bytes {
@@ -128,23 +152,6 @@ impl MatAcc {
     }
 }
 
-#[cfg(not(feature = "typed-ir"))]
-fn has_type_var(_ty: &TypeRef) -> bool {
-    false
-}
-
-#[cfg(feature = "typed-ir")]
-fn has_type_var(ty: &TypeRef) -> bool {
-    let mut stack = vec![ty];
-    while let Some(t) = stack.pop() {
-        if matches!(&**t, IrType::Var(_)) {
-            return true;
-        }
-        t.each_child(&mut |child| stack.push(child));
-    }
-    false
-}
-
 fn finish_seq(kind: MatSeqKind, done: Vec<Expr>, span: Span) -> Expr {
     match kind {
         MatSeqKind::Tuple => Expr::new(ExprKind::Tuple(done), span),
@@ -155,106 +162,88 @@ fn finish_seq(kind: MatSeqKind, done: Vec<Expr>, span: Span) -> Expr {
                 con.fields.clear();
                 con.type_args.clear();
             }
-            let mut built = Expr::new(ExprKind::Con(con), span);
-            for arg in done {
-                built = Expr::new(
-                    ExprKind::App {
-                        func: Box::new(built),
-                        arg: Box::new(arg),
-                        stage: Stage::Pure,
-                        arg_first: false,
-                    },
-                    span,
-                );
+            let built = Expr::new(ExprKind::Con(con), span);
+            apply_expr_args(built, done, span)
+        }
+        MatSeqKind::Method { dict, name } => {
+            let head = Expr::new(
+                ExprKind::Method {
+                    dict,
+                    name,
+                    type_args: Vec::new(),
+                },
+                span,
+            );
+            apply_expr_args(head, done, span)
+        }
+        MatSeqKind::Primitive {
+            module,
+            name,
+            dicts,
+        } => {
+            let mut head = Expr::new(
+                ExprKind::Global {
+                    module,
+                    name,
+                    type_args: Vec::new(),
+                },
+                span,
+            );
+            if !dicts.is_empty() {
+                head = Expr::new(ExprKind::Dicts(Box::new(head), dicts), span);
             }
-            built
+            apply_expr_args(head, done, span)
         }
     }
 }
 
-fn materialize_scalar(val: &Value<'_>, acc: &mut MatAcc) -> Result<Option<Lit>, StopReason> {
-    let lit = match val {
-        Value::Unit => {
-            acc.charge(1, 0)?;
-            Lit::Unit
-        }
-        Value::Bool(b) => {
-            acc.charge(1, 1)?;
-            Lit::Bool(*b)
-        }
-        Value::Int(n) => {
-            acc.charge(1, 4)?;
-            Lit::Int(*n)
-        }
-        Value::Int8(n) => {
-            acc.charge(1, 1)?;
-            Lit::Int8(*n)
-        }
-        Value::Int16(n) => {
-            acc.charge(1, 2)?;
-            Lit::Int16(*n)
-        }
-        Value::Int64(n) => {
-            acc.charge(1, 8)?;
-            Lit::Int64(*n)
-        }
-        Value::UInt8(n) => {
-            acc.charge(1, 1)?;
-            Lit::UInt8(*n)
-        }
-        Value::UInt16(n) => {
-            acc.charge(1, 2)?;
-            Lit::UInt16(*n)
-        }
-        Value::UInt32(n) => {
-            acc.charge(1, 4)?;
-            Lit::UInt32(*n)
-        }
-        Value::UInt64(n) => {
-            acc.charge(1, 8)?;
-            Lit::UInt64(*n)
-        }
-        Value::Float(x) => {
-            acc.charge(1, 8)?;
-            Lit::Float(*x)
-        }
-        Value::Float32(x) => {
-            acc.charge(1, 4)?;
-            Lit::Float32(*x)
-        }
-        Value::BigInt(n) => {
-            acc.charge(1, bigint_byte_len(*n))?;
-            Lit::BigInt(n.to_string())
-        }
-        Value::String(s) => {
-            acc.charge(1, u32::try_from(s.len()).unwrap_or(u32::MAX))?;
-            Lit::String((**s).to_owned())
-        }
-        Value::Utf16(units) => {
-            // Validate UTF-16 and sum exact UTF-8 byte length without
-            // allocating, preserving `Unmaterializable` for lone surrogates
-            // while enforcing `max_nodes`/`max_bytes` before allocation.
-            let utf8_len = decode_utf16(units, None)?;
-            acc.charge(1, utf8_len)?;
-            let mut decoded = String::with_capacity(utf8_len as usize);
-            let _ = decode_utf16(units, Some(&mut decoded))?;
-            Lit::String(decoded)
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(lit))
+fn apply_expr_args(mut head: Expr, args: Vec<Expr>, span: Span) -> Expr {
+    for arg in args {
+        head = Expr::new(
+            ExprKind::App {
+                func: Box::new(head),
+                arg: Box::new(arg),
+                stage: Stage::Pure,
+                arg_first: false,
+            },
+            span,
+        );
+    }
+    head
 }
 
 /// Fallibly materializes `value` into portable IR at `span` using an explicit
 /// iterative stack (safe on native and browser WASM).
-#[allow(
-    clippy::too_many_lines,
-    reason = "iterative value-to-IR materialization loop"
-)]
 pub fn materialize(
     value: &Value<'_>,
     span: Span,
     ctx: &MaterializeContext<'_>,
+    limits: MaterializeLimits,
+) -> Result<Materialized, StopReason> {
+    materialize_inner(value, span, ctx, None, limits)
+}
+
+/// [`materialize`], additionally materializing residual [`Value::Callable`]
+/// closures and their captured environments when `closure_ctx` is provided.
+pub(super) fn materialize_with_closures(
+    value: &Value<'_>,
+    span: Span,
+    ctx: &MaterializeContext<'_>,
+    closure_ctx: &mut ClosureContext<'_>,
+    limits: MaterializeLimits,
+) -> Result<Materialized, StopReason> {
+    materialize_inner(value, span, ctx, Some(closure_ctx), limits)
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "iterative value-to-IR materialization loop"
+)]
+fn materialize_inner<'v>(
+    value: &'v Value<'v>,
+    span: Span,
+    ctx: &MaterializeContext<'_>,
+    mut closure_ctx: Option<&mut ClosureContext<'_>>,
     limits: MaterializeLimits,
 ) -> Result<Materialized, StopReason> {
     let mut acc = MatAcc {
@@ -262,8 +251,8 @@ pub fn materialize(
         bytes: 0,
         limits,
     };
-    let mut frames: Vec<MatFrame<'_>> = Vec::new();
-    let mut current: Option<&Value<'_>> = Some(value);
+    let mut frames: Vec<MatFrame<'v>> = Vec::new();
+    let mut current: Option<&'v Value<'v>> = Some(value);
     let mut ready: Option<Expr> = None;
 
     loop {
@@ -313,6 +302,98 @@ pub fn materialize(
                         ready = Some(Expr::new(ExprKind::Record(Vec::new()), span));
                     }
                     None
+                }
+                Value::Callable(callable) => {
+                    let Some(cctx) = closure_ctx.as_deref_mut() else {
+                        return Err(StopReason::Unmaterializable);
+                    };
+                    match &**callable {
+                        Callable::Closure {
+                            env,
+                            dict_params,
+                            params,
+                            body,
+                            rec_group,
+                            export_safe,
+                        } => {
+                            let (lambda, mut targets, mut values) = prepare_closure(
+                                env,
+                                dict_params,
+                                params,
+                                body,
+                                rec_group,
+                                *export_safe,
+                                span,
+                                ctx,
+                                cctx,
+                                limits.max_depth,
+                            )?;
+                            let cost = expr_cost(&lambda);
+                            acc.charge(cost.nodes, cost.bytes)?;
+                            if targets.is_empty() {
+                                ready = Some(lambda);
+                            } else {
+                                let first_target = targets.remove(0);
+                                let first_val = values.remove(0);
+                                acc.push_frame(
+                                    &mut frames,
+                                    MatFrame::Closure {
+                                        lambda: Box::new(lambda),
+                                        done: Vec::new(),
+                                        current_target: first_target,
+                                        rest_targets: targets,
+                                        rest_values: values,
+                                    },
+                                )?;
+                                current = Some(first_val);
+                            }
+                            None
+                        }
+                        Callable::Method { dict, name, args } => {
+                            let ir_dict = dict_value_to_ir(dict, ctx, cctx, limits.max_depth)?;
+                            let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
+                            Some((
+                                MatSeqKind::Method {
+                                    dict: ir_dict,
+                                    name: (**name).to_owned(),
+                                },
+                                args.as_slice(),
+                                1_u32.saturating_add(arity),
+                            ))
+                        }
+                        Callable::Primitive {
+                            module,
+                            name,
+                            dicts,
+                            args,
+                            ..
+                        } => {
+                            if !can_emit_global(
+                                module,
+                                name,
+                                ctx.current_module,
+                                cctx.visible_external_globals,
+                                cctx.export_generics,
+                            ) {
+                                return Err(StopReason::Unmaterializable);
+                            }
+                            let mut ir_dicts = Vec::with_capacity(dicts.len());
+                            for d in dicts.iter() {
+                                ir_dicts.push(dict_value_to_ir(d, ctx, cctx, limits.max_depth)?);
+                            }
+                            let extra = u32::from(!ir_dicts.is_empty());
+                            let arity = u32::try_from(args.len()).unwrap_or(u32::MAX);
+                            Some((
+                                MatSeqKind::Primitive {
+                                    module: (**module).to_owned(),
+                                    name: (**name).to_owned(),
+                                    dicts: ir_dicts,
+                                },
+                                args.as_slice(),
+                                1_u32.saturating_add(extra).saturating_add(arity),
+                            ))
+                        }
+                    }
                 }
                 _ => return Err(StopReason::Unmaterializable),
             };
@@ -381,112 +462,32 @@ pub fn materialize(
                     ready = Some(Expr::new(ExprKind::Record(done), span));
                 }
             }
+            MatFrame::Closure {
+                lambda,
+                mut done,
+                current_target,
+                mut rest_targets,
+                mut rest_values,
+            } => {
+                done.push((current_target, expr));
+                if rest_targets.is_empty() {
+                    let preserve_types = closure_ctx
+                        .as_deref()
+                        .is_some_and(|cctx| cctx.preserve_types);
+                    ready = Some(finish_closure(*lambda, span, done, preserve_types));
+                } else {
+                    let next_target = rest_targets.remove(0);
+                    let next_val = rest_values.remove(0);
+                    current = Some(next_val);
+                    frames.push(MatFrame::Closure {
+                        lambda,
+                        done,
+                        current_target: next_target,
+                        rest_targets,
+                        rest_values,
+                    });
+                }
+            }
         }
     }
-}
-
-/// Cost summary of an existing IR expression, computed iteratively (no host recursion).
-#[derive(Debug, Clone, Copy)]
-pub struct ExprCost {
-    pub nodes: u32,
-    pub bytes: u32,
-}
-
-/// Iteratively computes node count and literal payload bytes of `expr`.
-pub fn expr_cost(expr: &Expr) -> ExprCost {
-    let mut nodes: u32 = 0;
-    let mut bytes: u32 = 0;
-    let mut stack: Vec<&Expr> = vec![expr];
-    while let Some(e) = stack.pop() {
-        nodes = nodes.saturating_add(1);
-        match &e.kind {
-            ExprKind::Lit(Lit::String(s) | Lit::BigInt(s)) => {
-                bytes = bytes.saturating_add(u32::try_from(s.len()).unwrap_or(u32::MAX));
-            }
-            ExprKind::Lit(Lit::Float(_) | Lit::Int64(_) | Lit::UInt64(_)) => {
-                bytes = bytes.saturating_add(8);
-            }
-            ExprKind::Lit(Lit::Int(_) | Lit::UInt32(_) | Lit::Float32(_)) => {
-                bytes = bytes.saturating_add(4);
-            }
-            ExprKind::Lit(Lit::Int16(_) | Lit::UInt16(_)) => bytes = bytes.saturating_add(2),
-            ExprKind::Lit(Lit::Bool(_) | Lit::Int8(_) | Lit::UInt8(_)) => {
-                bytes = bytes.saturating_add(1);
-            }
-            _ => {}
-        }
-        each_expr_pat(e, false, &mut |pat| {
-            nodes = nodes.saturating_add(pat_nodes(pat));
-        });
-        e.each_child(&mut |child| stack.push(child));
-    }
-    ExprCost { nodes, bytes }
-}
-
-/// Validates UTF-16 code units, computes their exact UTF-8 byte length, and
-/// optionally appends decoded characters into `out` (avoiding `String::from_utf16`
-/// stdlib iterator monomorphization in browser WASM).
-pub(super) fn decode_utf16(units: &[u16], mut out: Option<&mut String>) -> Result<u32, StopReason> {
-    let mut len = 0_u32;
-    let mut i = 0;
-    while i < units.len() {
-        let u = units[i];
-        let cp = if (0xD800..=0xDBFF).contains(&u) {
-            let Some(&low) = units.get(i + 1) else {
-                return Err(StopReason::Unmaterializable);
-            };
-            if !(0xDC00..=0xDFFF).contains(&low) {
-                return Err(StopReason::Unmaterializable);
-            }
-            i += 2;
-            0x10000 + ((u32::from(u - 0xD800) << 10) | u32::from(low - 0xDC00))
-        } else if (0xDC00..=0xDFFF).contains(&u) {
-            return Err(StopReason::Unmaterializable);
-        } else {
-            i += 1;
-            u32::from(u)
-        };
-        let Some(ch) = char::from_u32(cp) else {
-            return Err(StopReason::Unmaterializable);
-        };
-        len = len.saturating_add(u32::try_from(ch.len_utf8()).unwrap_or(4));
-        if let Some(buf) = out.as_deref_mut() {
-            buf.push(ch);
-        }
-    }
-    Ok(len)
-}
-
-fn pat_nodes(root: &Pat) -> u32 {
-    let mut nodes: u32 = 0;
-    walk_pat(root, &mut |pat| {
-        if !matches!(pat, Pat::Wild | Pat::Bind(_)) {
-            nodes = nodes.saturating_add(1);
-        }
-    });
-    nodes
-}
-
-/// Decides whether replacing `orig` with `mat` is profitable under `config`,
-/// crediting `removed_def_nodes` when eliminating the call also removes a
-/// single-use private top-level definition.
-pub fn check_profitability(
-    orig: ExprCost,
-    mat: &Materialized,
-    removed_def_nodes: u32,
-    config: &EvalConfig,
-) -> Result<(), StopReason> {
-    let allowed_nodes = orig
-        .nodes
-        .saturating_add(removed_def_nodes.min(config.max_materialized_nodes))
-        .saturating_add(config.max_residual_node_growth);
-    let allowed_bytes = orig.bytes.saturating_add(config.max_residual_byte_growth);
-    if mat.nodes > allowed_nodes
-        || mat.nodes > config.max_materialized_nodes
-        || mat.bytes > allowed_bytes
-        || mat.bytes > config.max_materialized_bytes
-    {
-        return Err(StopReason::ResidualGrowth);
-    }
-    Ok(())
 }

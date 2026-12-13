@@ -6,11 +6,11 @@ use flick_ir::{Lang, Num, Stage};
 
 use super::generate::shown_list_element;
 use super::ops::value_to_const;
-use super::{Control, FrameKind, Machine};
+use super::{Control, Machine};
 use crate::Known;
 use crate::opt::eval::pattern::{PatMatch, match_pat};
 use crate::opt::eval::value::{
-    CLOSURE_BYTES, Callable, DictValue, Env, SLOT_BYTES, Value, bigint_byte_len, rc_str,
+    CLOSURE_BYTES, Callable, DictValue, SLOT_BYTES, Value, bigint_byte_len, rc_str,
 };
 use crate::opt::eval::{PrimitiveOutcome, StopReason};
 use crate::opt::{fold, specialize};
@@ -63,6 +63,7 @@ impl<'a> Machine<'a, '_> {
                     params,
                     body,
                     rec_group,
+                    export_safe,
                 } => {
                     if !dict_params.is_empty() {
                         return Err(StopReason::UnsafeContext);
@@ -82,16 +83,9 @@ impl<'a> Machine<'a, '_> {
                         call_env = call_env.with(name, val);
                     }
                     if !rest.is_empty() {
-                        return self.make_closure(call_env, &[], rest, body);
+                        return self.make_closure(call_env, &[], rest, body, *export_safe);
                     }
-                    // Tail calls reuse an existing top-of-stack `CallBoundary`; non-tail
-                    // calls push a new boundary subject to `max_frame_depth`.
-                    if !matches!(
-                        self.frames.last().map(|f| &f.kind),
-                        Some(FrameKind::CallBoundary)
-                    ) {
-                        self.push_frame(FrameKind::CallBoundary, Env::default())?;
-                    }
+                    self.enter_call_boundary(*export_safe)?;
                     Ok(Control::Eval {
                         expr: body,
                         env: call_env,

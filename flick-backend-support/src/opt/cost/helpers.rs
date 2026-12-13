@@ -1,6 +1,6 @@
 //! Helper routines for cost-guided trial substitution and argument inference.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use crate::ir::{Expr, ExprKind};
 use flick_ir::TypeRef;
@@ -48,7 +48,7 @@ pub(super) fn infer_type_args(
     args: &[&Expr],
     result_ty: Option<&TypeRef>,
 ) -> Vec<TypeRef> {
-    let mut matched = HashMap::new();
+    let mut matched = BTreeMap::new();
     for (param, arg) in callee.params.iter().zip(args) {
         if let (Some(pt), Some(at)) = (&param.ty, &arg.ty) {
             match_type(pt, at, &mut matched);

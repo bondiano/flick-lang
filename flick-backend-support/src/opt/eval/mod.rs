@@ -22,7 +22,7 @@ use flick_ir::{Constructor, Expr};
 use crate::Known;
 pub use defs::DefTable;
 use machine::Machine;
-pub(crate) use pass::run_module_pass_with_types;
+pub(crate) use pass::run_module_pass_with_opt;
 pub use pass::{RetryTracker, run_module_pass};
 pub use primitives::{ListCombinator, NativePrimitive, ReviewedPrimitives, js_target_allows};
 pub use value::{DictEnv, DictValue, Env, Value};
@@ -277,6 +277,10 @@ impl PrimitiveEval for NoPrimitives {
 }
 
 /// Evaluates `expr` in `(env, dict_env)` under `budget` using the explicit-frame machine.
+#[expect(
+    clippy::needless_pass_by_value,
+    reason = "public evaluator API preserves by-value DictEnv parameter"
+)]
 pub fn evaluate<'a>(
     expr: &'a Expr,
     defs: &'a DefTable,
@@ -286,5 +290,5 @@ pub fn evaluate<'a>(
     primitives: &dyn PrimitiveEval,
     budget: &mut EvalBudget,
 ) -> EvalOutcome<'a> {
-    Machine::new(defs, lang, primitives, budget).run(expr, env, dict_env)
+    Machine::new(defs, lang, primitives, budget).run(expr, env, &dict_env)
 }

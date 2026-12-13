@@ -1,17 +1,20 @@
 //! Bounded, deterministic definition table for the portable-IR evaluator.
 //!
 //! Snapshots own-module pure definitions and transitively preloads reachable
-//! external pure definitions and instance methods with deterministic
-//! lexicographical ordering, lazy polymorphic candidate generation, and hard
-//! caps on both loaded definitions ([`MAX_EXTERNAL_DEFS`]) and attempted lookup
-//! probes ([`MAX_EXTERNAL_PROBES`]).
+//! external pure definitions, superclass dictionaries, and instance methods
+//! with deterministic lexicographical ordering, lazy polymorphic candidate
+//! generation, and hard caps on both loaded definitions ([`MAX_EXTERNAL_DEFS`])
+//! and attempted lookup probes ([`MAX_EXTERNAL_PROBES`]).
+
+mod queues;
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::mem;
 
-use flick_ir::{Dict, Expr, ExprKind, ItemKind, Module};
+use flick_ir::{Dict, Expr, ItemKind, Module};
 
+use self::queues::{PolyCursor, RefQueues, enqueue_refs, walk_dict};
 use crate::Known;
 use crate::opt::{Generics, devirt};
 
@@ -21,17 +24,24 @@ pub(super) const MAX_EXTERNAL_DEFS: usize = 1_024;
 /// attempted while building a [`DefTable`] per round.
 pub(super) const MAX_EXTERNAL_PROBES: usize = 4_096;
 
+#[derive(Debug)]
+struct DefEntry {
+    type_params: Vec<String>,
+    dicts: Vec<String>,
+    body: Expr,
+    export_safe: bool,
+}
+
 /// Immutable snapshot of pure definitions and instance methods available to
 /// the evaluator during an optimization round.
 ///
-/// Shares a single `HashMap<String, (Vec<String>, Expr)>` (already
-/// monomorphized by [`crate::opt::specialize`]) with disjoint NUL-delimited
-/// keys for values (`"v\0<module>\0<name>"`) and methods
-/// (`"m\0<module>\0<instance>\0<method>"`).
+/// Shares a single `HashMap<String, DefEntry>` (already monomorphized by
+/// [`crate::opt::specialize`]) with disjoint NUL-delimited keys for values
+/// (`"v\0<module>\0<name>"`) and methods (`"m\0<module>\0<instance>\0<method>"`).
 #[derive(Debug, Default)]
 pub struct DefTable {
     // fixed keys: a backend component may have no source of randomness
-    defs: HashMap<String, (Vec<String>, Expr), BuildHasherDefault<DefaultHasher>>,
+    defs: HashMap<String, DefEntry, BuildHasherDefault<DefaultHasher>>,
     /// Superclass dictionaries keyed by `"s\0<module>\0<instance>\0<class>"`.
     supers: HashMap<String, (Vec<String>, Dict), BuildHasherDefault<DefaultHasher>>,
 }
@@ -64,98 +74,6 @@ fn super_key(module: &str, instance: &str, super_class: &str) -> String {
     join_nul(&["s", module, instance, super_class])
 }
 
-#[inline(never)]
-fn compact_sorted(vec: &mut Vec<String>, cap: usize) {
-    vec.sort();
-    vec.dedup();
-    vec.truncate(cap);
-}
-
-fn push_bounded_sorted(vec: &mut Vec<String>, item: String, cap: usize) {
-    vec.push(item);
-    if vec.len() >= cap * 2 {
-        compact_sorted(vec, cap);
-    }
-}
-
-#[derive(Default)]
-struct StrQueue {
-    items: Vec<String>,
-    head: usize,
-}
-
-impl StrQueue {
-    fn push(&mut self, seen: &mut HashSet<String>, key: String) {
-        if self.items.len() >= MAX_EXTERNAL_PROBES {
-            return;
-        }
-        if seen.insert(key.clone()) {
-            self.items.push(key);
-        }
-    }
-
-    fn pop(&mut self) -> Option<String> {
-        let slot = self.items.get_mut(self.head)?;
-        self.head += 1;
-        Some(mem::take(slot))
-    }
-}
-
-#[derive(Default)]
-struct RefQueues {
-    values: StrQueue,
-    methods: StrQueue,
-    supers: StrQueue,
-    seen: HashSet<String>,
-    ext_instances: Vec<String>,
-    polymorphic_methods: Vec<String>,
-    super_classes: Vec<String>,
-}
-
-/// Lazy lexicographical iterator over `ext_instances × polymorphic_methods`.
-///
-/// Materializes only the two bounded sorted factor vectors (`O(|I| + |M|)`)
-/// instead of the full Cartesian product (`O(|I| × |M|)`).
-struct PolyCursor {
-    instances: Vec<String>,
-    methods: Vec<String>,
-    inst_idx: usize,
-    method_idx: usize,
-}
-
-impl PolyCursor {
-    fn from_parts(mut instances: Vec<String>, mut items: Vec<String>) -> Self {
-        compact_sorted(&mut instances, MAX_EXTERNAL_PROBES);
-        compact_sorted(&mut items, MAX_EXTERNAL_PROBES);
-        PolyCursor {
-            instances,
-            methods: items,
-            inst_idx: 0,
-            method_idx: 0,
-        }
-    }
-
-    fn next(&mut self) -> Option<(&str, &str, &str)> {
-        if self.methods.is_empty() {
-            return None;
-        }
-        while let Some(inst) = self.instances.get(self.inst_idx) {
-            if let Some(method) = self.methods.get(self.method_idx) {
-                let Some((owner, instance)) = inst.split_once('\0') else {
-                    self.inst_idx += 1;
-                    self.method_idx = 0;
-                    continue;
-                };
-                self.method_idx += 1;
-                return Some((owner, instance, method.as_str()));
-            }
-            self.inst_idx += 1;
-            self.method_idx = 0;
-        }
-        None
-    }
-}
-
 fn split_value_key(key: &str) -> Option<(&str, &str)> {
     key.strip_prefix("v\0")?.split_once('\0')
 }
@@ -176,9 +94,9 @@ fn split_super_key(key: &str) -> Option<(&str, &str, &str)> {
 
 impl DefTable {
     #[inline(never)]
-    fn record_own(&mut self, seen: &mut HashSet<String>, key: String, val: (Vec<String>, Expr)) {
+    fn record_own(&mut self, seen: &mut HashSet<String>, key: String, entry: DefEntry) {
         seen.insert(key.clone());
-        self.defs.insert(key, val);
+        self.defs.insert(key, entry);
     }
 
     fn record_own_module(
@@ -192,10 +110,23 @@ impl DefTable {
         for item in &module.items {
             match &item.kind {
                 ItemKind::Value {
-                    name, dicts, body, ..
+                    name,
+                    type_params,
+                    dicts,
+                    body,
+                    ..
                 } => {
                     let key = value_key(&module.name, name);
-                    self.record_own(&mut queues.seen, key, (dicts.clone(), body.clone()));
+                    self.record_own(
+                        &mut queues.seen,
+                        key,
+                        DefEntry {
+                            type_params: type_params.clone(),
+                            dicts: dicts.clone(),
+                            body: body.clone(),
+                            export_safe: true,
+                        },
+                    );
                 }
                 ItemKind::Instance { info, methods } => {
                     for (m, code) in methods {
@@ -203,7 +134,12 @@ impl DefTable {
                         self.record_own(
                             &mut queues.seen,
                             key,
-                            (info.context.clone(), code.clone()),
+                            DefEntry {
+                                type_params: Vec::new(),
+                                dicts: info.context.clone(),
+                                body: code.clone(),
+                                export_safe: true,
+                            },
                         );
                     }
                     for (idx, (class, dict)) in info.supers.iter().enumerate() {
@@ -223,9 +159,18 @@ impl DefTable {
                         if *n == 0 {
                             let key = method_key(&module.name, &info.name, m);
                             if queues.seen.insert(key.clone())
-                                && let Some(found) = lookup.raw_method(&module.name, &info.name, m)
+                                && let Some((dicts, body)) =
+                                    lookup.raw_method(&module.name, &info.name, m)
                             {
-                                self.defs.insert(key, found);
+                                self.defs.insert(
+                                    key,
+                                    DefEntry {
+                                        type_params: Vec::new(),
+                                        dicts,
+                                        body,
+                                        export_safe: true,
+                                    },
+                                );
                             }
                         }
                     }
@@ -246,7 +191,7 @@ impl DefTable {
                 }
                 for (m, n, _) in &info.defaults {
                     if *n == 0
-                        && let Some((_, body)) = self.method(&module.name, &info.name, m)
+                        && let Some((_, body, _)) = self.method(&module.name, &info.name, m)
                     {
                         enqueue_refs(body, &module.name, queues);
                     }
@@ -262,12 +207,41 @@ impl DefTable {
         module: &Module,
         lookup: &devirt::Lookup<'_>,
         generics: Generics<'_>,
+        lang: &Known<'_>,
+    ) -> Self {
+        Self::build_with_exports(module, lookup, generics, generics, lang)
+    }
+
+    /// Builds a [`DefTable`] using `definitions` for evaluator execution while
+    /// tracking whether each external entry is also exposed via `export_generics`.
+    pub(crate) fn build_with_exports(
+        module: &Module,
+        lookup: &devirt::Lookup<'_>,
+        definitions: Generics<'_>,
+        export_generics: Generics<'_>,
         _lang: &Known<'_>,
     ) -> Self {
         let mut table = DefTable::default();
         let mut queues = RefQueues::default();
         table.record_own_module(module, lookup, &mut queues);
+        table.preload_external(
+            &module.name,
+            lookup,
+            definitions,
+            export_generics,
+            &mut queues,
+        );
+        table
+    }
 
+    fn preload_external(
+        &mut self,
+        own_module: &str,
+        lookup: &devirt::Lookup<'_>,
+        definitions: Generics<'_>,
+        export_generics: Generics<'_>,
+        queues: &mut RefQueues,
+    ) {
         let mut external_loaded = 0_usize;
         let mut external_probes = 0_usize;
         let mut poly_supers: Option<PolyCursor> = None;
@@ -276,11 +250,16 @@ impl DefTable {
             if let Some(key) = queues.values.pop() {
                 let found = split_value_key(&key).and_then(|(owner, name)| {
                     external_probes += 1;
-                    generics(owner, name).map(|g| (g.dicts, g.body))
+                    definitions(owner, name).map(|g| DefEntry {
+                        type_params: g.type_params,
+                        dicts: g.dicts,
+                        body: g.body,
+                        export_safe: export_generics(owner, name).is_some(),
+                    })
                 });
-                if let Some((ctx, body)) = found {
-                    enqueue_refs(&body, &module.name, &mut queues);
-                    table.defs.insert(key, (ctx, body));
+                if let Some(entry) = found {
+                    enqueue_refs(&entry.body, own_module, queues);
+                    self.defs.insert(key, entry);
                     external_loaded += 1;
                 }
             } else if let Some(key) = queues.supers.pop() {
@@ -289,18 +268,18 @@ impl DefTable {
                     lookup.raw_super(owner, instance, class)
                 });
                 if let Some((ctx, dict)) = found {
-                    walk_dict(&dict, None, &module.name, &mut queues);
-                    table.supers.insert(key, (ctx, dict));
+                    walk_dict(&dict, None, own_module, queues);
+                    self.supers.insert(key, (ctx, dict));
                     external_loaded += 1;
                 }
             } else if let Some(key) = queues.methods.pop() {
                 let found = split_method_key(&key).and_then(|(owner, instance, method)| {
                     external_probes += 1;
-                    lookup.raw_method(owner, instance, method)
+                    lookup_method_entry(lookup, export_generics, owner, instance, method)
                 });
-                if let Some((ctx, body)) = found {
-                    enqueue_refs(&body, &module.name, &mut queues);
-                    table.defs.insert(key, (ctx, body));
+                if let Some(entry) = found {
+                    enqueue_refs(&entry.body, own_module, queues);
+                    self.defs.insert(key, entry);
                     external_loaded += 1;
                 }
             } else {
@@ -320,8 +299,8 @@ impl DefTable {
                     }
                     external_probes += 1;
                     if let Some((ctx, dict)) = lookup.raw_super(owner, instance, class) {
-                        walk_dict(&dict, None, &module.name, &mut queues);
-                        table.supers.insert(key, (ctx, dict));
+                        walk_dict(&dict, None, own_module, queues);
+                        self.supers.insert(key, (ctx, dict));
                         external_loaded += 1;
                     }
                     continue;
@@ -340,19 +319,28 @@ impl DefTable {
                     continue;
                 }
                 external_probes += 1;
-                if let Some((ctx, body)) = lookup.raw_method(owner, instance, method) {
-                    enqueue_refs(&body, &module.name, &mut queues);
-                    table.defs.insert(key, (ctx, body));
+                if let Some(entry) =
+                    lookup_method_entry(lookup, export_generics, owner, instance, method)
+                {
+                    enqueue_refs(&entry.body, own_module, queues);
+                    self.defs.insert(key, entry);
                     external_loaded += 1;
                 }
             }
         }
-        table
     }
 
     /// Inserts a single value definition (useful for unit tests).
     pub fn insert_value(&mut self, module: &str, name: &str, dicts: Vec<String>, body: Expr) {
-        self.defs.insert(value_key(module, name), (dicts, body));
+        self.defs.insert(
+            value_key(module, name),
+            DefEntry {
+                type_params: Vec::new(),
+                dicts,
+                body,
+                export_safe: true,
+            },
+        );
     }
 
     /// Inserts a single instance method definition (useful for unit tests).
@@ -364,14 +352,30 @@ impl DefTable {
         context: Vec<String>,
         body: Expr,
     ) {
-        self.defs
-            .insert(method_key(module, instance, method), (context, body));
+        self.defs.insert(
+            method_key(module, instance, method),
+            DefEntry {
+                type_params: Vec::new(),
+                dicts: context,
+                body,
+                export_safe: true,
+            },
+        );
     }
 
-    pub(super) fn value(&self, module: &str, name: &str) -> Option<(&[String], &Expr)> {
-        self.defs
-            .get(value_key(module, name).as_str())
-            .map(|(d, b)| (d.as_slice(), b))
+    pub(super) fn value(
+        &self,
+        module: &str,
+        name: &str,
+    ) -> Option<(&[String], &[String], &Expr, bool)> {
+        self.defs.get(value_key(module, name).as_str()).map(|e| {
+            (
+                e.type_params.as_slice(),
+                e.dicts.as_slice(),
+                &e.body,
+                e.export_safe,
+            )
+        })
     }
 
     pub(super) fn method(
@@ -379,10 +383,10 @@ impl DefTable {
         module: &str,
         instance: &str,
         method: &str,
-    ) -> Option<(&[String], &Expr)> {
+    ) -> Option<(&[String], &Expr, bool)> {
         self.defs
             .get(method_key(module, instance, method).as_str())
-            .map(|(c, b)| (c.as_slice(), b))
+            .map(|e| (e.dicts.as_slice(), &e.body, e.export_safe))
     }
 
     pub(super) fn super_dict(
@@ -397,123 +401,22 @@ impl DefTable {
     }
 }
 
-fn enqueue_refs(root: &Expr, current_module: &str, queues: &mut RefQueues) {
-    let mut stack = vec![root];
-    while let Some(e) = stack.pop() {
-        match &e.kind {
-            ExprKind::Global { module, name, .. } if module != current_module => {
-                queues
-                    .values
-                    .push(&mut queues.seen, value_key(module, name));
+fn lookup_method_entry(
+    lookup: &devirt::Lookup<'_>,
+    export_generics: Generics<'_>,
+    owner: &str,
+    instance: &str,
+    method: &str,
+) -> Option<DefEntry> {
+    lookup
+        .raw_method(owner, instance, method)
+        .map(|(dicts, body)| {
+            let export_safe = export_generics(owner, &format!("{instance}#{method}")).is_some();
+            DefEntry {
+                type_params: Vec::new(),
+                dicts,
+                body,
+                export_safe,
             }
-            ExprKind::Method { dict, name, .. } => {
-                walk_dict(dict, Some(name), current_module, queues);
-            }
-            ExprKind::Dicts(_, dicts) => {
-                for dict in dicts {
-                    walk_dict(dict, None, current_module, queues);
-                }
-            }
-            _ => {}
-        }
-        e.each_child(&mut |child| stack.push(child));
-    }
-}
-
-fn walk_dict(root: &Dict, method: Option<&str>, current_module: &str, queues: &mut RefQueues) {
-    let mut inst_stack: Vec<&Dict> = Vec::new();
-    if let Some(method_name) = method {
-        let mut stack = vec![root];
-        while let Some(d) = stack.pop() {
-            match d {
-                Dict::Instance { module, name, args } => {
-                    queues
-                        .methods
-                        .push(&mut queues.seen, method_key(module, name, method_name));
-                    for arg in args {
-                        stack.push(arg);
-                        inst_stack.push(arg);
-                    }
-                }
-                Dict::Super { dict, class } => {
-                    enqueue_super_ref(dict, class, current_module, queues);
-                    stack.push(dict);
-                }
-                Dict::Structural { fields, .. } => {
-                    for field in fields {
-                        stack.push(field);
-                    }
-                }
-                Dict::Value { module, name } => {
-                    if module != current_module {
-                        queues
-                            .values
-                            .push(&mut queues.seen, value_key(module, name));
-                    }
-                }
-                Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. } => {
-                    push_bounded_sorted(
-                        &mut queues.polymorphic_methods,
-                        method_name.to_owned(),
-                        MAX_EXTERNAL_PROBES,
-                    );
-                }
-                _ => {}
-            }
-        }
-    } else {
-        inst_stack.push(root);
-    }
-
-    while let Some(d) = inst_stack.pop() {
-        match d {
-            Dict::Instance { module, name, args } => {
-                if module != current_module {
-                    push_bounded_sorted(
-                        &mut queues.ext_instances,
-                        join_nul(&[module, name]),
-                        MAX_EXTERNAL_PROBES,
-                    );
-                }
-                for arg in args {
-                    inst_stack.push(arg);
-                }
-            }
-            Dict::Super { dict, class } => {
-                enqueue_super_ref(dict, class, current_module, queues);
-                inst_stack.push(dict);
-            }
-            Dict::Value { module, name } => {
-                if module != current_module {
-                    queues
-                        .values
-                        .push(&mut queues.seen, value_key(module, name));
-                }
-            }
-            Dict::Structural { fields, .. } => {
-                for field in fields {
-                    inst_stack.push(field);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
-fn enqueue_super_ref(dict: &Dict, class: &str, current_module: &str, queues: &mut RefQueues) {
-    match dict {
-        Dict::Instance { module, name, .. } if module != current_module => {
-            queues
-                .supers
-                .push(&mut queues.seen, super_key(module, name, class));
-        }
-        Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. } | Dict::Super { .. } => {
-            push_bounded_sorted(
-                &mut queues.super_classes,
-                class.to_owned(),
-                MAX_EXTERNAL_PROBES,
-            );
-        }
-        _ => {}
-    }
+        })
 }

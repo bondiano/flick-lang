@@ -80,7 +80,7 @@ impl<'a> Machine<'a, '_> {
             .get(Lang::ShowMethod)
             .ok_or(StopReason::UnknownOp)?;
         self.push_frame(FrameKind::ShowPartMethod { shown, next }, Env::default())?;
-        self.enter_method(dict, show, 0)
+        self.enter_method(dict, show, None, 0)
     }
 
     /// Applies `show`, the method of the part `next`, to that part.

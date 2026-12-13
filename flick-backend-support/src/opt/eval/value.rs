@@ -72,6 +72,9 @@ pub enum Callable<'a> {
         body: &'a Expr,
         /// Non-empty when bound as part of a mutually recursive `Stmt::Fun` group.
         rec_group: &'a [Stmt],
+        /// Whether the defining module item is `export_safe` (`true` for own
+        /// module and `ctx.generics`, `false` for `ctx.definitions`-only).
+        export_safe: bool,
     },
     /// Partially or freshly bound built-in class method awaiting arguments.
     Method {
@@ -118,7 +121,15 @@ pub enum DictValue<'a> {
 /// Immutable persistent environment mapping lexical names and `Dict::Given`
 /// names in disjoint namespaces (distinguished by `is_dict`).
 #[derive(Debug, Clone, Default)]
-pub struct Env<'a>(Option<Rc<EnvNode<'a>>>);
+pub struct Env<'a> {
+    head: Option<Rc<EnvNode<'a>>>,
+    /// `true` when this environment belongs to a called definition (`Global`,
+    /// `Instance` method, or local polymorphic `Stmt::Fun`) rather than the
+    /// enclosing item currently being visited.
+    from_def: bool,
+    #[cfg(feature = "typed-ir")]
+    type_subst: Option<Rc<Vec<(String, flick_ir::TypeRef)>>>,
+}
 
 #[derive(Debug)]
 struct EnvNode<'a> {
@@ -126,18 +137,95 @@ struct EnvNode<'a> {
     is_dict: bool,
     /// `None` explicitly shadows an outer local binding with a dynamic/unknown local.
     value: Option<Value<'a>>,
-    next: Env<'a>,
+    next: Option<Rc<EnvNode<'a>>>,
 }
 
 impl<'a> Env<'a> {
     #[inline(never)]
     fn push(&self, name: Rc<str>, is_dict: bool, value: Option<Value<'a>>) -> Self {
-        Env(Some(Rc::new(EnvNode {
-            name,
-            is_dict,
-            value,
-            next: self.clone(),
-        })))
+        Env {
+            head: Some(Rc::new(EnvNode {
+                name,
+                is_dict,
+                value,
+                next: self.head.clone(),
+            })),
+            from_def: self.from_def,
+            #[cfg(feature = "typed-ir")]
+            type_subst: self.type_subst.clone(),
+        }
+    }
+
+    /// Creates a fresh environment for entering an external or top-level
+    /// definition with composed type-variable instantiations.
+    #[cfg(feature = "typed-ir")]
+    pub(super) fn for_def(pairs: Vec<(String, flick_ir::TypeRef)>) -> Self {
+        Env {
+            head: None,
+            from_def: true,
+            type_subst: (!pairs.is_empty()).then(|| Rc::new(pairs)),
+        }
+    }
+
+    #[cfg(not(feature = "typed-ir"))]
+    pub(super) fn for_def() -> Self {
+        Env {
+            head: None,
+            from_def: true,
+        }
+    }
+
+    /// Marks `self` as originating from a separate polymorphic definition scope.
+    #[must_use]
+    pub(super) fn mark_from_def(&self) -> Self {
+        Env {
+            head: self.head.clone(),
+            from_def: true,
+            #[cfg(feature = "typed-ir")]
+            type_subst: self.type_subst.clone(),
+        }
+    }
+
+    pub(super) fn is_from_def(&self) -> bool {
+        self.from_def
+    }
+
+    #[cfg(feature = "typed-ir")]
+    pub(super) fn compose_types(
+        &self,
+        params: &[String],
+        args: &[flick_ir::TypeRef],
+    ) -> Vec<(String, flick_ir::TypeRef)> {
+        if params.is_empty() || params.len() != args.len() {
+            return Vec::new();
+        }
+        let Some(outer) = &self.type_subst else {
+            return params.iter().cloned().zip(args.iter().cloned()).collect();
+        };
+        let mut interner = flick_ir::TypeInterner::new();
+        let outer_pairs: Vec<(&str, &flick_ir::TypeRef)> =
+            outer.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        params
+            .iter()
+            .zip(args)
+            .map(|(p, a)| (p.clone(), a.substitute(&outer_pairs, &mut interner)))
+            .collect()
+    }
+
+    #[cfg(feature = "typed-ir")]
+    pub(super) fn instantiate_type(&self, ty: &flick_ir::TypeRef) -> flick_ir::TypeRef {
+        let Some(outer) = &self.type_subst else {
+            return ty.clone();
+        };
+        let mut interner = flick_ir::TypeInterner::new();
+        let outer_pairs: Vec<(&str, &flick_ir::TypeRef)> =
+            outer.iter().map(|(k, v)| (k.as_str(), v)).collect();
+        ty.substitute(&outer_pairs, &mut interner)
+    }
+
+    #[cfg(feature = "typed-ir")]
+    pub(super) fn type_subst(&self) -> Option<&[(String, flick_ir::TypeRef)]> {
+        self.type_subst.as_deref().map(Vec::as_slice)
     }
 
     #[must_use]
@@ -157,16 +245,16 @@ impl<'a> Env<'a> {
     }
 
     /// Merges dictionary entries from `dicts` onto `self` (used only at `evaluate` entry).
-    pub(super) fn merge_dicts(&self, dicts: DictEnv<'a>) -> Self {
+    pub(super) fn merge_dicts(&self, dicts: &DictEnv<'a>) -> Self {
         let mut items = Vec::new();
-        let mut cursor = dicts.0;
-        while let Some(node) = cursor.0 {
+        let mut cursor = dicts.0.head.as_deref();
+        while let Some(node) = cursor {
             if node.is_dict
                 && let Some(val) = &node.value
             {
                 items.push((Rc::clone(&node.name), val.clone()));
             }
-            cursor = node.next.clone();
+            cursor = node.next.as_deref();
         }
         let mut out = self.clone();
         while let Some((name, val)) = items.pop() {
@@ -181,9 +269,9 @@ impl<'a> Env<'a> {
         is_dict: bool,
         budget: &mut EvalBudget,
     ) -> Result<Option<&Value<'a>>, StopReason> {
-        let mut cursor = self;
+        let mut cursor = &self.head;
         let mut hops: u32 = 0;
-        while let Some(node) = &cursor.0 {
+        while let Some(node) = cursor {
             hops += 1;
             if hops.is_multiple_of(8) {
                 budget.charge_steps(1)?;
@@ -219,10 +307,38 @@ impl<'a> Env<'a> {
 
     /// Non-budgeted lookup used during static walker analysis (bounded by lexical scope).
     pub(super) fn peek(&self, name: &str) -> Option<&Value<'a>> {
-        let mut cursor = self;
-        while let Some(node) = &cursor.0 {
+        let mut cursor = &self.head;
+        while let Some(node) = cursor {
             if !node.is_dict && &*node.name == name {
                 return node.value.as_ref();
+            }
+            cursor = &node.next;
+        }
+        None
+    }
+
+    /// Returns `true` when `name` is explicitly shadowed as an in-scope dynamic
+    /// local of the enclosing item.
+    pub(super) fn is_shadowed_local(&self, name: &str) -> bool {
+        let mut cursor = &self.head;
+        while let Some(node) = cursor {
+            if !node.is_dict && &*node.name == name {
+                return node.value.is_none();
+            }
+            cursor = &node.next;
+        }
+        false
+    }
+
+    /// Non-budgeted dictionary lookup used during closure materialization.
+    pub(super) fn peek_dict(&self, name: &str) -> Option<&DictValue<'a>> {
+        let mut cursor = &self.head;
+        while let Some(node) = cursor {
+            if node.is_dict && &*node.name == name {
+                return match node.value.as_ref() {
+                    Some(Value::Dict(d)) => Some(d),
+                    _ => None,
+                };
             }
             cursor = &node.next;
         }
@@ -249,6 +365,7 @@ impl<'a> Env<'a> {
                     params: params.as_slice(),
                     body: body.as_ref(),
                     rec_group: group,
+                    export_safe: false,
                 }));
                 env = env.with(rc_str(name), closure);
             }
@@ -268,7 +385,7 @@ impl<'a> DictEnv<'a> {
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.0.0.is_none()
+        self.0.head.is_none()
     }
 }
 

@@ -39,10 +39,10 @@ pub(super) struct Frame<'a> {
 
 /// Continuation frame payloads for the CEK machine.
 pub(super) enum FrameKind<'a> {
-    /// Function/call return boundary for `ExprKind::Unwrap` (`o?`).
-    CallBoundary,
+    /// Function/call return boundary for `ExprKind::Unwrap` (`o?`) and `export_safe`.
+    CallBoundary { prev_export_safe: bool },
     /// Unwinds an active top-level value evaluation on return (cycle guard).
-    LeaveGlobal,
+    LeaveGlobal { prev_export_safe: bool },
     /// Waiting for first operand of `App`; next evaluates `second` in `frame.env`.
     AppSecond { second: &'a Expr, arg_first: bool },
     /// Waiting for second operand of `App` with first operand already evaluated.
@@ -52,7 +52,11 @@ pub(super) enum FrameKind<'a> {
     /// Projecting a superclass from an evaluated named dictionary value.
     DictSuper { class: Rc<str> },
     /// Resolving a class method after evaluating a named dictionary value.
-    DictMethod { method: &'a str },
+    DictMethod {
+        method: &'a str,
+        #[cfg(feature = "typed-ir")]
+        expected: Option<flick_ir::TypeRef>,
+    },
     /// Conditional branch selection after evaluating condition.
     If {
         then_expr: &'a Expr,
