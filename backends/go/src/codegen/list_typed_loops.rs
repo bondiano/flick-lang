@@ -227,9 +227,13 @@ impl<'a> Gen<'a> {
         }
         if piped.is_none()
             && let Some(xs_e) = xs_opt
-            && let Some(fused) = self.try_inline_typed_zip_map(cb_expr, xs_e, out_elem)
         {
-            return Some(fused);
+            if let Some(fused) = self.try_inline_typed_zip_map(cb_expr, xs_e, out_elem) {
+                return Some(fused);
+            }
+            if let Some(fused) = self.try_inline_typed_range_map(cb_expr, xs_e, in_elem, out_elem) {
+                return Some(fused);
+            }
         }
         let cb = self.classify_typed_unary(cb_expr, in_elem, out_elem)?;
         let in_list = GoType::List(Box::new(in_elem.clone()));

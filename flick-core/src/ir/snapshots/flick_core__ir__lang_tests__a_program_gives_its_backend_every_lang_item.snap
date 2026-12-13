@@ -152,6 +152,15 @@ seq_to_list Value Flick.Seq.to_list
 seq_collect Value Seq.to_list in std
 list_map Value List.map in std
 list_filter Value List.Core.filter in std
+list_range Value List.Core.range in std
+list_filter_map Value List.Core.filter_map in std
+list_take Value List.Core.take in std
+list_fold_left Value List.Core.fold_left in std
+list_length Value List.Core.length in std
+list_sum Value List.Core.sum in std
+list_all Value List.Core.all in std
+list_any Value List.Core.any in std
+list_count_by Value List.Search.count_by in std
 record_label Value Record.label
 wire_codec Value HttpApi.Derive.wire_codec in http
 codec_json Value Codec.json in std

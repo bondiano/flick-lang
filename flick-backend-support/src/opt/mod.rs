@@ -38,6 +38,7 @@ mod eta;
 pub mod eval;
 mod fold;
 mod fuse;
+mod fuse_list;
 mod inline;
 mod known;
 mod lazy;
@@ -207,6 +208,16 @@ fn optimize_inner(
         &devirt::Lookup::new(module, ctx.generics, ctx.lang),
         &mut fresh,
     );
+    for item in &mut module.items {
+        for body in bodies(item) {
+            fuse_list::fuse_with(
+                body,
+                &mut fresh,
+                ctx.lang,
+                fuse_list::FuseMode::DeferKnownLists,
+            );
+        }
+    }
     specialize::specialize_with_types(
         module,
         ctx.generics,
@@ -365,6 +376,14 @@ fn run_round(
         }
     }
     run_eval_pass(module, ctx, foreign, &arities, st);
+    for item in &mut module.items {
+        for body in bodies(item) {
+            if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
+                fuse::fuse_for(body, &mut st.fresh, ctx.lang);
+                simplify_with(body, &arities, ctx.lang, st.preserve_types);
+            }
+        }
+    }
 }
 
 fn run_eval_pass(

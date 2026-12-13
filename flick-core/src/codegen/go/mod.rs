@@ -25,6 +25,8 @@ mod hashmap_typed_tests;
 #[cfg(test)]
 mod inline_cost_tests;
 #[cfg(test)]
+mod list_fuse_tests;
+#[cfg(test)]
 mod list_typed_tests;
 #[cfg(test)]
 mod local_alias_tests;

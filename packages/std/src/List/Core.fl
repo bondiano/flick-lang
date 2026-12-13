@@ -25,6 +25,7 @@ foreign effect each_effect from "flick:rt" "listEachEffect"
   owned 1
   passes r
 
+@lang list_fold_left
 /// Folds from the first element: `fold_left f init [a, b]` is `f (f init a) b`.
 fold_left : (b -> a -> b)^c -> b -> (List a -> b)^c
 let fold_left f init xs =
@@ -76,6 +77,7 @@ let filter p xs = filter_map (fun x -> if p x then Some x else None) xs
     arity 2
     retention call
 
+@lang list_filter_map
 /// The values of the `Some` results of `f`, in order.
 filter_map : (a -> Option b)^c -> List a -> List b
 let filter_map f xs =
@@ -140,6 +142,7 @@ let find_index p xs =
     arity 2
     retention call
 
+@lang list_any
 /// Whether some element satisfies `p`.
 any : (a -> Bool)^c -> List a -> Bool
 let any p xs =
@@ -150,6 +153,7 @@ let any p xs =
     arity 2
     retention call
 
+@lang list_all
 /// Whether every element satisfies `p`.
 all : (a -> Bool)^c -> List a -> Bool
 let all p xs =
@@ -250,6 +254,7 @@ let minimum xs =
     None
     xs
 
+@lang list_length
 /// How many elements the list has.
 length : forall (affine a). List a -> Int
 foreign pure length from "flick:rt" "listLength"
@@ -290,6 +295,7 @@ repeat : Int -> a -> List a
 let repeat n x = if n <= 0 then [] else initialize n (fun _ -> x)
   @native "flick:rt" "listRepeat" when js || go || vm
 
+@lang list_range
 /// `[from, from + 1, …]` below `until`.
 range : Int -> Int -> List Int
 let range start until =
@@ -317,6 +323,7 @@ concat : List (List a) -> List a
 let concat xss = flat_map (fun xs -> xs) xss
   @native "flick:rt" "listConcat" when js || go || vm
 
+@lang list_take
 /// The first `n` elements.
 take : Int -> List a -> List a
 let take n xs = picked (within n xs) (fun i -> i) xs
@@ -424,6 +431,7 @@ let b_done b =
     | BNode rest _ rxs -> finish (rxs ++ acc) rest
   finish [] b
 
+@lang list_sum
 /// The sum of the numbers.
 sum : Numeric.Numeric a => List a -> a
 let sum xs = fold_left (fun total x -> total + x) 0 xs

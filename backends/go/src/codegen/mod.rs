@@ -73,6 +73,7 @@ mod list_ops_search;
 mod list_spec;
 mod list_typed;
 mod list_typed_loops;
+mod list_typed_range;
 mod list_use;
 mod list_use_app;
 mod local_array;

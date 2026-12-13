@@ -18,9 +18,9 @@ export const chain = (xs) => {
 export const listed = (xs) => {
   const $t2 = [];
   for (const x of xs) {
-    const $fuse2 = x * 2;
-    if ($fuse2 > 2) {
-      $t2.push($fuse2 + 1);
+    const $fuse1 = x * 2;
+    if ($fuse1 > 2) {
+      $t2.push($fuse1 + 1);
     }
   }
   return $t2;
@@ -30,8 +30,8 @@ export const firsts = /*#__PURE__*/ $rt.seq(function* () {
   let $t3 = 0;
   if (!(3 > 0)) return;
   for (const x$1 of $m_Seq.from(1)) {
-    for (const $fuse3 of $m_Seq.of_list([x$1, x$1])) {
-      yield $fuse3;
+    for (const $fuse4 of $m_Seq.of_list([x$1, x$1])) {
+      yield $fuse4;
       if (++$t3 >= 3) return;
     }
   }

@@ -347,15 +347,24 @@ impl<'d> Gen<'_, 'd> {
                 }
                 (false, true) => {
                     let v = self.ordered(&[init, until, from]);
-                    (v[0], v[2], v[1])
+                    let init_js = self.spill(v[0]);
+                    let hi = self.spill(v[1]);
+                    let lo = self.spill(v[2]);
+                    (init_js, lo, hi)
                 }
                 (true, false) => {
                     let v = self.ordered(&[from, until, init]);
-                    (v[2], v[0], v[1])
+                    let lo = self.spill(v[0]);
+                    let hi = self.spill(v[1]);
+                    let init_js = self.spill(v[2]);
+                    (init_js, lo, hi)
                 }
                 (true, true) => {
                     let v = self.ordered(&[until, from, init]);
-                    (v[2], v[1], v[0])
+                    let hi = self.spill(v[0]);
+                    let lo = self.spill(v[1]);
+                    let init_js = self.spill(v[2]);
+                    (init_js, lo, hi)
                 }
             };
             let acc = self.temp();
@@ -413,7 +422,9 @@ impl<'d> Gen<'_, 'd> {
     ) -> (Js<'d>, Js<'d>) {
         if reverse {
             let v = self.ordered(&[second, first]);
-            (v[1], v[0])
+            let s = self.spill(v[0]);
+            let f = self.spill(v[1]);
+            (f, s)
         } else {
             let v = self.ordered(&[first, second]);
             (v[0], v[1])

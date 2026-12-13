@@ -331,15 +331,24 @@ impl<'d> Gen<'_, 'd> {
             }
             (false, true) => {
                 let v = self.ordered(&[f, until, from]);
-                (v[0], v[2], v[1])
+                let f_js = self.spill(v[0]);
+                let until_js = self.spill(v[1]);
+                let from_js = self.spill(v[2]);
+                (f_js, from_js, until_js)
             }
             (true, false) => {
                 let v = self.ordered(&[from, until, f]);
-                (v[2], v[0], v[1])
+                let from_js = self.spill(v[0]);
+                let until_js = self.spill(v[1]);
+                let f_js = self.spill(v[2]);
+                (f_js, from_js, until_js)
             }
             (true, true) => {
                 let v = self.ordered(&[until, from, f]);
-                (v[2], v[1], v[0])
+                let until_js = self.spill(v[0]);
+                let from_js = self.spill(v[1]);
+                let f_js = self.spill(v[2]);
+                (f_js, from_js, until_js)
             }
         };
         let helper = self.rt("listMapRange");
@@ -364,15 +373,24 @@ impl<'d> Gen<'_, 'd> {
             }
             (false, true) => {
                 let v = self.ordered(&[init, until, from]);
-                (v[0], v[2], v[1])
+                let init_js = self.spill(v[0]);
+                let until_js = self.spill(v[1]);
+                let from_js = self.spill(v[2]);
+                (init_js, from_js, until_js)
             }
             (true, false) => {
                 let v = self.ordered(&[from, until, init]);
-                (v[2], v[0], v[1])
+                let from_js = self.spill(v[0]);
+                let until_js = self.spill(v[1]);
+                let init_js = self.spill(v[2]);
+                (init_js, from_js, until_js)
             }
             (true, true) => {
                 let v = self.ordered(&[until, from, init]);
-                (v[2], v[1], v[0])
+                let until_js = self.spill(v[0]);
+                let from_js = self.spill(v[1]);
+                let init_js = self.spill(v[2]);
+                (init_js, from_js, until_js)
             }
         };
         let helper = self.rt("listFoldRange");
