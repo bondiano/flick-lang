@@ -23,7 +23,9 @@ The `write(index, value)` queries start with two sevens in four slots.
 An alias replaces an element or appends the next one. An invalid index or
 a gap must leave the entire prefix unchanged. The result spells the snapshot
 as three digits, padded on the right, with a minus sign on rejection.
-The fixture overwrites slot zero again before checking both snapshots.
+Before checking both snapshots the fixture fills slot zero, copies a value
+to slot one and rejects a fill whose end would overflow. Both aliases must
+see the successful edits and no partial change from the rejected fill.
 
 The `wire(index, padding)` queries decode a fixed 16-byte packet and compare
 its five fields with typed values. The encoder then writes those fields.
@@ -64,18 +66,18 @@ tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`
 All eight host configurations passed all 47 queries in debug and release on
 macOS arm64 with Flick and flick-vm 0.3.0, IR 0.25.0, Node 24.18.0, Go 1.27.5
 and Wasmtime 48.0.8. The SHA-256 prefixes of the fixture and the Wasm
-component were `861a71a19d1d` and `eadb68f9d694`.
+component were `0aa5c0b67f2d` and `eadb68f9d694`.
 
 | Measurement across all queries | Debug | Release |
 | --- | ---: | ---: |
-| Core Wasm allocation requests | 12,669 | 12,669 |
+| Core Wasm allocation requests | 12,809 | 12,809 |
 | Core Wasm backing growth (bytes) | 196,608 | 196,608 |
 | Core Wasm peak live payload (bytes) | 596 | 596 |
 | Core Wasm retained after each call (bytes) | 0 | 0 |
-| VM Reference allocations and frees | 22,476 | 22,084 |
-| VM Engine allocations and frees, native off | 17,983 | 17,609 |
-| VM Engine allocations and frees, native on | 12,094 | 11,823 |
-| VM Engine native region calls | 9,265 | 9,275 |
+| VM Reference allocations and frees | 22,888 | 22,462 |
+| VM Engine allocations and frees, native off | 18,172 | 17,771 |
+| VM Engine allocations and frees, native on | 12,255 | 11,957 |
+| VM Engine native region calls | 9,405 | 9,402 |
 
 These counters describe one run and set no limits.
 
@@ -107,8 +109,10 @@ These counters describe one run and set no limits.
 Через вторую ссылку можно заменить элемент или дописать следующий.
 Пропуск позиции или выход за границы должен оставить весь префикс без
 изменений. Три цифры ответа показывают снимок с дополнением нулём справа.
-Минус означает отказ. Перед проверкой обоих снимков программа ещё раз
-перезаписывает нулевую ячейку.
+Минус означает отказ. Перед проверкой снимков программа заполняет нулевую
+ячейку, копирует значение в следующую и пробует заполнить диапазон
+с переполнением. Через обе ссылки видны успешные изменения. Отклонённая
+операция должна оставить ячейки нетронутыми.
 
 В `wire(index, padding)` программа декодирует пакет из 16 байтов и сравнивает
 пять полей с типизированными значениями. Затем она кодирует эти поля.
@@ -138,17 +142,17 @@ VM считает выделения и освобождения в управл
 Все 47 запросов прошли в debug и release во всех восьми конфигурациях
 на macOS arm64. Использованы Flick и flick-vm 0.3.0, IR 0.25.0, Node 24.18.0,
 Go 1.27.5 и Wasmtime 48.0.8. Префиксы SHA-256 исходного модуля и компонента
-Wasm — `861a71a19d1d` и `eadb68f9d694`.
+Wasm — `0aa5c0b67f2d` и `eadb68f9d694`.
 
 | Измерение за все запросы | Debug | Release |
 | --- | ---: | ---: |
-| Запросы на выделение памяти в Wasm Core | 12 669 | 12 669 |
+| Запросы на выделение памяти в Wasm Core | 12 809 | 12 809 |
 | Рост линейной памяти Wasm Core, байт | 196 608 | 196 608 |
 | Пик живых данных Wasm Core, байт | 596 | 596 |
 | Остаток после каждого вызова Wasm Core, байт | 0 | 0 |
-| Выделения и освобождения в VM Reference | 22 476 | 22 084 |
-| Выделения и освобождения в VM Engine без нативного исполнения | 17 983 | 17 609 |
-| Выделения и освобождения в VM Engine с нативным исполнением | 12 094 | 11 823 |
-| Вызовы нативных регионов VM Engine | 9 265 | 9 275 |
+| Выделения и освобождения в VM Reference | 22 888 | 22 462 |
+| Выделения и освобождения в VM Engine без нативного исполнения | 18 172 | 17 771 |
+| Выделения и освобождения в VM Engine с нативным исполнением | 12 255 | 11 957 |
+| Вызовы нативных регионов VM Engine | 9 405 | 9 402 |
 
 Эти числа описывают один прогон и не задают лимиты.

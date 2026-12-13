@@ -59,8 +59,18 @@ let read capacity i =
 four : Size 4
 let four = Buffer.double (Buffer.double Buffer.one)
 
+overwrite : LocalBuffer.Mutable s Buffer.Managed 4 Int ->{mut s} Bool
+let overwrite b =
+  let filled = LocalBuffer.fill b 0 1 9
+  let copied =
+    match Buffer.from_list four [4] with
+    | None -> false
+    | Some source -> LocalBuffer.copy b 1 source
+  let overflow = LocalBuffer.fill b 1 2147483647 8
+  filled && copied && not overflow && LocalBuffer.get b 1 == Some 4
+
 // Use distinct digits so a partial write changes the answer. Check both
-// snapshots only after another write through the original handle.
+// snapshots only after a fill and a copy through the original handle.
 write : Int -> Int -> Int
 let write i value = mut {
   match LocalBuffer.make four 2 7 with
@@ -74,7 +84,7 @@ let write i value = mut {
       | None -> LocalBuffer.set alias i value
     let snapshot = LocalBuffer.freeze b
     let used = LocalBuffer.length alias
-    let changed = LocalBuffer.set b 0 9
+    let changed = overwrite b
     let digits =
       match snapshot with
       | [a, b] -> 100 * a + 10 * b
