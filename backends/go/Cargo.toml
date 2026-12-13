@@ -18,7 +18,7 @@ crate-type = ["cdylib", "rlib"]
 # a test keeps the two equal.
 [package.metadata.flick]
 backend-api = { minimum = "0.1.0", maximum-exclusive = "0.2.0" }
-ir = { minimum = "0.25.0", maximum-exclusive = "0.26.0" }
+ir = { minimum = "0.26.0", maximum-exclusive = "0.27.0" }
 
 [features]
 component = [

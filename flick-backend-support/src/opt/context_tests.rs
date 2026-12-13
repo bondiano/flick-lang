@@ -340,6 +340,7 @@ fn partial_applications_can_move_to_their_completing_use() {
 fn inline_declines_storage_borrow_bodies() {
     let at = Span::new(FileId::new(0), 0, 0);
     let borrow = expr(ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+        evidence: None,
         op: flick_ir::StorageOp::Borrow {
             region: "r0".into(),
         },

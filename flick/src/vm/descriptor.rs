@@ -172,7 +172,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.25.0", "0.26.0"),
+        ir: range("0.26.0", "0.27.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
@@ -469,5 +469,32 @@ pub(super) fn parse_sandbox_config(
         Ok(config)
     } else {
         Err(diagnostics)
+    }
+}
+
+#[test]
+fn the_vm_declares_only_the_storage_guarantees_checked_by_lowering() {
+    use flick_ir::{
+        MemoryPlace, MemoryProperty, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
+        VERSION,
+    };
+    let d = descriptor();
+    assert_eq!(d.ir.minimum, VERSION);
+    for name in PRIVATE_STORAGE_CAPABILITIES {
+        assert!(
+            d.capabilities
+                .iter()
+                .any(|c| c.name == name && c.version == STORAGE_CAPABILITY_VERSION)
+        );
+    }
+    for property in [
+        MemoryProperty::Location(MemoryPlace::ExternalRam),
+        MemoryProperty::Alignment(32),
+        MemoryProperty::NoAlloc,
+    ] {
+        let name = property
+            .capability()
+            .expect("requires its own backend contract");
+        assert!(!d.capabilities.iter().any(|c| c.name == name));
     }
 }

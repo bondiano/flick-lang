@@ -106,7 +106,7 @@ fn push_count_children<'a>(
         | SpecExprKind::Yield(body) => stack.push(body),
         SpecExprKind::Tuple(items)
         | SpecExprKind::List(items)
-        | SpecExprKind::Storage(_, items) => {
+        | SpecExprKind::Storage(_, items, _) => {
             stack.extend(items.iter());
         }
         SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {
@@ -268,7 +268,7 @@ fn drain_children(kind: SpecExprKind, stack: &mut Vec<SpecExpr>) {
         }
         SpecExprKind::Tuple(items)
         | SpecExprKind::List(items)
-        | SpecExprKind::Storage(_, items) => {
+        | SpecExprKind::Storage(_, items, _) => {
             stack.extend(items);
         }
         SpecExprKind::Record { fields, .. } | SpecExprKind::Dictionary(fields) => {

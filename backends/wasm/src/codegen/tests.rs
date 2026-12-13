@@ -320,6 +320,7 @@ fn unused_builtin_storage_does_not_change_the_wasm_profile() {
     let mut source = program(vec![("entry", one.clone())]);
     let region = expr(
         ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            evidence: None,
             op: flick_ir::StorageOp::Region { region: "s".into() },
             operands: vec![one],
         })),
@@ -341,6 +342,7 @@ fn unsupported_task_and_storage_report_the_same_span_in_check_and_emission() {
     let task = ExprKind::Task(Box::new(value.clone()));
     let storage = |op| {
         ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            evidence: None,
             op,
             operands: vec![value.clone()],
         }))
@@ -450,3 +452,28 @@ fn empty_list_in_a_generalized_record_survives_a_concrete_use() {
 
 mod operator_section;
 mod variants;
+
+#[test]
+fn direct_emission_cannot_skip_a_mandatory_request_on_a_builtin_root() {
+    use flick_ir::{MemoryEvidence, MemoryProperty, StorageExpr, StorageOp, StorageOwner};
+    let op = StorageOp::ArrayLoad {
+        owner: StorageOwner::Local("s".into()),
+    };
+    let mut request = MemoryEvidence::access(&op).expect("reader");
+    request.required.push(MemoryProperty::Alignment(32));
+    let local = ExprKind::Storage(Box::new(StorageExpr {
+        evidence: Some(Box::new(request)),
+        op,
+        operands: vec![
+            expr(ExprKind::Lit(Lit::Int(1)), int()),
+            expr(ExprKind::Lit(Lit::Int(0)), int()),
+        ],
+    }));
+    let mut source = program(vec![("entry", expr(local, int()))]);
+    source.modules[0].builtin = true;
+    let roots = [("Example".into(), "entry".into())];
+    let error = super::check(&source, &roots).expect_err("missing alignment");
+    assert_eq!(error.span, Some(span()));
+    assert!(error.message.contains("memory.alignment"), "{error:?}");
+    assert_eq!(emit(&source, &roots), Err(error));
+}

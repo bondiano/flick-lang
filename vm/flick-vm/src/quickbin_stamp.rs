@@ -223,7 +223,7 @@ pub const fn const_memory_ir_hash() -> ImageHash {
     let iface_bytes = IFACE_VERSION.to_le_bytes();
     const_sha256(&[
         b"flick-vm-memory-ir-v1\0",
-        b"memory-ir:Program(functions,globals,op_spans)\0",
+        b"memory-ir:Program(functions,globals,op_spans,op_evidence:v1)\0",
         b"ops:Literal,Construct,ConstructWithDicts,Project,Record,Field,Match,Update,Closure,Task,Await,Apply,Call,Within,ReadOwnerEvidence,WithOwnerEvidence,Global,Binary,Not,Neg,Intrinsic,DropReuse,Reuse,ReuseWithDicts,ReuseRecord,BoxAggregate,UnboxBorrow,UnboxConsume,Handle,Perform,ServiceTag,Dictionary,Method,Structure,RecoveryResult,VarMake,VarGet,VarSet,Loop,LoopExit,FunctionBoundary,UnwrapOption,GenerateStrict,GenerateLazy,Yield,SeqOpen,SeqNext,Label,ForeignCall,FieldSlot\0",
         b"heap-snap:v1\0",
         b"host-http:v1\0",

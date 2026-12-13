@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::StorageOp;
+
 use super::{
     ArbitraryIntrinsic, AsyncIntrinsic, BigDecimalIntrinsic, BigIntIntrinsic, BytesIntrinsic,
     ConfigIntrinsic, CronIntrinsic, CryptoIntrinsic, DateTimeIntrinsic, DebugIntrinsic,
@@ -191,6 +193,19 @@ pub enum LocalArrayIntrinsic {
 }
 
 impl LocalArrayIntrinsic {
+    /// The ANF payload operation for both source lowering and evidence checks.
+    pub fn from_storage(op: &StorageOp) -> Option<Self> {
+        Some(match op {
+            StorageOp::ArrayMake { .. } => Self::Make,
+            StorageOp::ArrayFromList { .. } => Self::FromList,
+            StorageOp::ArrayLength => Self::Length,
+            StorageOp::ArrayLoad { .. } => Self::Load,
+            StorageOp::ArrayStore { .. } => Self::Store,
+            StorageOp::ArrayToList { .. } => Self::ToList,
+            _ => return None,
+        })
+    }
+
     pub const fn arity(self) -> usize {
         match self {
             Self::FromList | Self::Length | Self::ToList => 1,

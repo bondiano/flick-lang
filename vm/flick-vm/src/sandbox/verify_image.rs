@@ -153,6 +153,9 @@ fn verify_program_and_globals(image: &VmImage) -> Result<(), ImageError> {
             )
         })?;
     } else {
+        program.validate_evidence().map_err(|err| {
+            ImageError::Corrupt(ImageVerifyError::new("memory-ir", err.to_string()).to_string())
+        })?;
         for (&code, func) in &program.functions {
             memory::validate(func).map_err(|err| {
                 ImageError::Corrupt(

@@ -24,6 +24,7 @@ pub fn validate_program_with_externals(
     program: &Program,
     external_globals: &BTreeSet<Name>,
 ) -> Result<(), Error> {
+    program.validate_evidence()?;
     let mut own_globals = BTreeSet::new();
     let mut globals: BTreeSet<&Name> = external_globals.iter().collect();
     for global in &program.globals {
@@ -163,8 +164,7 @@ fn check(
                     }
                     Operation::Reuse { object, rep, .. }
                     | Operation::ReuseWithDicts { object, rep, .. }
-                        if rep.is_aggregate()
-                            || reps.get(object) == Some(&ValueRep::Aggregate) =>
+                        if rep.is_aggregate() || reps.get(object) == Some(&ValueRep::Aggregate) =>
                     {
                         return Err(Error::AggregateReuseCandidate(*object));
                     }

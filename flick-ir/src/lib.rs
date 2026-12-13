@@ -53,8 +53,9 @@ pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projectio
 pub use span::{FileId, Span};
 pub use stage::{Lift, Stage};
 pub use storage::{
-    AtomicAccess, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION, StorageExpr,
-    StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
+    AtomicAccess, ByteOrder, DeviceDirection, MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace,
+    MemoryProperty, MemoryRange, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
+    StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
 pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
 pub use validate::validate;

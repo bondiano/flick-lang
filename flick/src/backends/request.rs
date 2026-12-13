@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
+use std::mem;
 use std::time::Instant;
 
 use flick_backend::{
@@ -47,6 +48,7 @@ mod plugin_effects;
 #[cfg(test)]
 mod projection_tests;
 mod resources;
+mod storage;
 mod target;
 #[cfg(test)]
 mod tests;
@@ -135,7 +137,7 @@ impl Prepared {
         let timing = timings::enabled();
         let t_preflight = timing.then(Instant::now);
         let package = project.and_then(|p| project::project_name(host, p));
-        let (mut target_request, module_root) = target(project, compilation, output, descriptor);
+        let (target_request, module_root) = target(project, compilation, output, descriptor);
         let declared_dependencies = declared_dependencies(host, project, compilation, output);
         let preflight_diagnostics = javascript_preflight(
             host,
@@ -160,19 +162,10 @@ impl Prepared {
             timings::phase("backend prepare: preflight & prune", t.elapsed());
         }
         let t_program = timing.then(Instant::now);
-        let (program, files) = program(sources, compilation, output.stages_by_class);
+        let (mut program, files) = program(sources, compilation, output.stages_by_class);
         if let Some(t) = t_program {
             timings::phase("backend prepare: program build", t.elapsed());
         }
-        target_request.required_capabilities.extend(
-            program
-                .storage_requirements()
-                .into_iter()
-                .map(|name| flick_backend::Capability {
-                    name: name.into(),
-                    version: flick_ir::STORAGE_CAPABILITY_VERSION.into(),
-                }),
-        );
         let t_cbor = timing.then(Instant::now);
         let program_cbor = program.to_cbor();
         let program_bytes = u64::try_from(program_cbor.len()).unwrap_or(u64::MAX);
@@ -222,7 +215,7 @@ impl Prepared {
             diagnostics: preflight_diagnostics,
         };
         timings::timed("backend prepare: source inputs", || {
-            for (i, name) in program.files.into_iter().enumerate() {
+            for (i, name) in mem::take(&mut program.files).into_iter().enumerate() {
                 let file = sources.get(data.files[i]);
                 let input = data.input(
                     format!("source/{i}"),
@@ -254,6 +247,7 @@ impl Prepared {
                     .push(Diagnostic::new(codes::P010, Severity::Error, error));
             }
         });
+        storage::prepare(&mut data, &program, descriptor);
         if timing {
             record_sizes(program_bytes, &data.request.inputs);
         }

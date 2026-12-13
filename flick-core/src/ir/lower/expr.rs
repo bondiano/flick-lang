@@ -165,7 +165,11 @@ impl Lower<'_> {
         operands: Vec<Expr>,
         node: &Node,
     ) -> Expr {
-        let kind = ExprKind::Storage(Box::new(flick_ir::StorageExpr { op, operands }));
+        let kind = ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            evidence: None,
+            op,
+            operands,
+        }));
         Expr::with_ty(kind, self.span(node), self.ir_type(node.range()))
     }
 
@@ -398,6 +402,7 @@ impl Lower<'_> {
             let callback = self.argument(args[1]);
             let borrow = Expr::with_ty(
                 ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+                    evidence: None,
                     op: flick_ir::StorageOp::Borrow { region },
                     operands: vec![owner, callback],
                 })),
@@ -480,6 +485,7 @@ pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
 pub(super) fn at_once(body: Expr) -> Expr {
     let (span, ty) = (body.span, body.ty.clone());
     let storage = flick_ir::StorageExpr {
+        evidence: None,
         op: flick_ir::StorageOp::AtOnce,
         operands: vec![body],
     };

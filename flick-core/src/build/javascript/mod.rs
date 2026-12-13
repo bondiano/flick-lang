@@ -13,6 +13,7 @@ pub use module::{map_dir, source_path, source_path_in};
 mod runner;
 pub use runner::{EntryFacts, entry_facts};
 
+use std::iter;
 use std::path::Path;
 
 use super::{Backend, Settings, bindings, builtin_modules_of, effects, specifier};
@@ -29,8 +30,13 @@ pub fn preflight(
     settings: &Settings,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    for module in &compilation.modules {
-        module.ir.each_storage_requirement(|name, span| {
+    let modules: Vec<_> = compilation.modules.iter().map(|m| m.ir.as_ref()).collect();
+    let reached = flick_ir::Program::reached_from(&modules, iter::empty());
+    for (module, needed) in modules.into_iter().zip(reached) {
+        if !needed {
+            continue;
+        }
+        module.each_storage_requirement(|name, span| {
             if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
                 diagnostics.push(Diagnostic::error(
                     codes::P012,
@@ -39,7 +45,7 @@ pub fn preflight(
                 ));
             }
         });
-        module.ir.each_unsupported_private_storage(|name, span| {
+        module.each_unsupported_private_storage(|name, span| {
             diagnostics.push(Diagnostic::error(
                 codes::P012,
                 format!("unsupported JavaScript storage capability `{name}`"),

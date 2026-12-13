@@ -418,7 +418,16 @@ fn specialization_preserves_storage_region_and_ordered_initializers() {
     let handle = TypeInterner::new().storage_handle(owner.clone(), fields.into());
     let op = |op, operands, ty| {
         Expr::with_ty(
-            ExprKind::Storage(Box::new(StorageExpr { op, operands })),
+            ExprKind::Storage(Box::new(StorageExpr {
+                evidence: flick_ir::MemoryEvidence::access(&op).map(|mut evidence| {
+                    evidence
+                        .preferred
+                        .push(flick_ir::MemoryProperty::Alignment(16));
+                    Box::new(evidence)
+                }),
+                op,
+                operands,
+            })),
             span(),
             Some(ty),
         )
@@ -472,15 +481,23 @@ fn specialization_preserves_storage_region_and_ordered_initializers() {
         .values()
         .find(|def| def.source.1 == "main")
         .expect("main");
-    let SpecExprKind::Storage(StorageOp::Region { region }, reads) = &main.body.kind else {
+    let SpecExprKind::Storage(StorageOp::Region { region }, reads, _) = &main.body.kind else {
         panic!("expected region")
     };
     assert_eq!(region, "outer");
-    let SpecExprKind::Storage(StorageOp::Load { field, .. }, receivers) = &reads[0].kind else {
+    let SpecExprKind::Storage(op @ StorageOp::Load { field, .. }, receivers, Some(evidence)) =
+        &reads[0].kind
+    else {
         panic!("expected load")
     };
     assert_eq!(field, "a");
-    let SpecExprKind::Storage(StorageOp::Alloc { labels, .. }, values) = &receivers[0].kind else {
+    assert!(evidence.validate(op).is_ok());
+    assert_eq!(
+        evidence.preferred,
+        [flick_ir::MemoryProperty::Alignment(16)]
+    );
+    let SpecExprKind::Storage(StorageOp::Alloc { labels, .. }, values, _) = &receivers[0].kind
+    else {
         panic!("expected allocation")
     };
     assert_eq!(labels, &["z", "a"]);

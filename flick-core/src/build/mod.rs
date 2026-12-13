@@ -322,6 +322,50 @@ mod tests {
     use crate::ir::tests::check_text;
 
     #[test]
+    fn published_memory_requirements_follow_a_private_helper() {
+        use flick_ir::{Expr, ExprKind, ItemKind, MemoryEvidence, MemoryProperty, StorageOp};
+        fn annotate(expr: &mut Expr) {
+            if let ExprKind::Storage(storage) = &mut expr.kind
+                && matches!(storage.op, StorageOp::Alloc { .. })
+            {
+                let mut contract = MemoryEvidence::access(&storage.op).expect("allocation");
+                contract.required.push(MemoryProperty::Alignment(32));
+                storage.evidence = Some(Box::new(contract));
+            }
+            expr.each_child_mut(&mut annotate);
+        }
+        let (mut ir, interface) = check_text(
+            "App.Counter",
+            "module App.Counter exposing (answer)\n\
+             type alias Counter = { mut value : Int }\n\
+             new_counter : Int ->{mut s} Local s Counter\n\
+             let new_counter n = { value = n }\n\
+             answer : Unit -> Int\n\
+             let answer () = mut {\n  let c = new_counter 40\n  c.value\n}\n",
+        )
+        .expect("checked counter");
+        for item in &mut ir.items {
+            if let ItemKind::Value { name, body, .. } = &mut item.kind
+                && name == "new_counter"
+            {
+                annotate(body);
+            }
+        }
+        let built = super::interface(&ir, &interface, None, &[], &|_| None).expect("public ABI");
+        let text = iface::write(&built).expect("publish");
+        let imported = iface::read(text.as_bytes(), "App.Counter").expect("import");
+        let abi = imported.abi.expect("value summaries");
+        assert_eq!(abi.values.len(), 1);
+        assert_eq!(abi.values[0].name, "answer");
+        assert_eq!(abi.values[0].memory.len(), 1);
+        assert!(
+            abi.values[0].memory[0]
+                .required
+                .contains(&MemoryProperty::Alignment(32))
+        );
+    }
+
+    #[test]
     fn built_interface_has_the_abi_and_round_trips() {
         let (ir, interface) = check_text(
             "App.Shapes",

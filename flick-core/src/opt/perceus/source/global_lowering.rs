@@ -49,6 +49,11 @@ impl Lower<'_> {
             spanned.body.spans.len(),
             "span count mismatch for memory code {code}"
         );
+        for (emit, evidence) in &spanned.body.evidence {
+            self.program
+                .op_evidence
+                .insert((code, emits[*emit]), evidence.clone());
+        }
         self.record_debug_names(code, &spanned.body.names, &emits);
         self.program.functions.insert(code, function);
         Ok(())
@@ -89,7 +94,9 @@ impl Lower<'_> {
             if dicts.is_empty() && matches!(body.kind, ExprKind::Lambda { .. }));
         let saved_owner = self.enter_debug_owner(name, entry);
         let prev_in_fallback = self.current_in_fallback;
-        self.current_in_fallback = self.aggregates.is_fallback_function(&name.module, &name.name);
+        self.current_in_fallback = self
+            .aggregates
+            .is_fallback_function(&name.module, &name.name);
         let value_result = match &item.kind {
             ItemKind::Value { dicts, body, .. } => {
                 if dicts.is_empty() {
@@ -143,7 +150,12 @@ impl Lower<'_> {
             })?;
         let shared = Name::new(
             &name.module,
-            &format!("$destructure:{}:{}:{}", span.file.index(), span.start, span.end),
+            &format!(
+                "$destructure:{}:{}:{}",
+                span.file.index(),
+                span.start,
+                span.end
+            ),
         );
         if !self.initializers.contains_key(&shared) {
             let shared_code = self.reserve(span)?;
@@ -378,7 +390,8 @@ fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) -> bool {
             } else {
                 None
             }
-    }) && (callback.is_none_or(|index| adapter.callbacks.get(index) == Some(&Some(1))));
+    }) && (callback
+        .is_none_or(|index| adapter.callbacks.get(index) == Some(&Some(1))));
     // These are internal language operations, not a host export of
     // mutable data. Ref contents stay immutable owned values; writes
     // replace slots, and reads retain before returning. Defensive host

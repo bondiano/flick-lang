@@ -377,8 +377,24 @@ impl LowerCtx<'_, '_> {
         storage: &StorageExpr,
     ) -> Result<SpecExprKind, SpecializeError> {
         let mut op = storage.op.clone();
+        let mut evidence = storage.evidence.clone();
         let region = match &mut op {
             StorageOp::RegionParam { region }
+            | StorageOp::ArrayMake {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::ArrayFromList {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::ArrayLoad {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::ArrayStore {
+                owner: StorageOwner::Local(region),
+            }
+            | StorageOp::ArrayToList {
+                owner: StorageOwner::Local(region),
+            }
             | StorageOp::Alloc {
                 owner: StorageOwner::Local(region),
                 ..
@@ -400,6 +416,9 @@ impl LowerCtx<'_, '_> {
         if let Some(region) = region
             && let Some(IrType::Var(replacement)) = self.type_subst.get(region).map(|ty| &**ty)
         {
+            if let Some(contract) = &mut evidence {
+                contract.rename_region(region, replacement);
+            }
             region.clone_from(replacement);
         }
         let args = storage
@@ -407,7 +426,7 @@ impl LowerCtx<'_, '_> {
             .iter()
             .map(|operand| self.lower_expr(operand))
             .collect::<Result<_, _>>()?;
-        Ok(SpecExprKind::Storage(op, args))
+        Ok(SpecExprKind::Storage(op, args, evidence))
     }
 
     pub(super) fn lower_misc(

@@ -15,6 +15,10 @@ use std::fs;
 use std::path::Path;
 use std::str;
 
+#[cfg(feature = "wasm-backends")]
+#[path = "storage_tests.rs"]
+mod storage_tests;
+
 fn fixture(typescript: bool, release: bool, rt: bool) -> (Prepared, Vec<build::Artifact>) {
     fixture_at(
         "tests/run/bootstrap/inline_nested.fl",

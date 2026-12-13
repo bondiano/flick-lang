@@ -192,6 +192,7 @@ fn storage_borrow_atomic_and_transfer_canonicalize_alpha_invariantly() {
             vec![("n".to_owned(), StorageFieldMode::Atomic, int_ty.clone())],
         );
         let mut atomic_cas = mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+            evidence: None,
             op: StorageOp::Atomic {
                 owner: StorageOwner::Local(region.to_owned()),
                 field: "n".to_owned(),
@@ -217,8 +218,10 @@ fn storage_borrow_atomic_and_transfer_canonicalize_alpha_invariantly() {
             body: Box::new(atomic_cas),
         });
         let transfer = mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+            evidence: None,
             op: StorageOp::Transfer,
             operands: vec![mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+                evidence: None,
                 op: StorageOp::Alloc {
                     owner: StorageOwner::Exclusive,
                     labels: vec!["n".to_owned()],
@@ -231,6 +234,7 @@ fn storage_borrow_atomic_and_transfer_canonicalize_alpha_invariantly() {
             Vec::new(),
             Some(exclusive_handle),
             mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+                evidence: None,
                 op: StorageOp::Borrow {
                     region: region.to_owned(),
                 },
@@ -244,6 +248,14 @@ fn storage_borrow_atomic_and_transfer_canonicalize_alpha_invariantly() {
     assert_eq!(b1.bytes(), b2.bytes());
 }
 
+fn storage_expr(op: StorageOp, operands: Vec<Expr>) -> Expr {
+    mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+        evidence: None,
+        op,
+        operands,
+    })))
+}
+
 #[test]
 fn misc_ir_expressions_and_abort_handler_canonicalize() {
     let mut interner = TypeInterner::new();
@@ -255,9 +267,6 @@ fn misc_ir_expressions_and_abort_handler_canonicalize() {
             label.to_owned(),
             mk_lit_int(value),
         )])))
-    };
-    let storage_expr = |op: StorageOp, operands: Vec<Expr>| {
-        mk_expr(ExprKind::Storage(Box::new(StorageExpr { op, operands })))
     };
     let misc_item = mk_value(
         "misc",
@@ -345,4 +354,32 @@ fn misc_ir_expressions_and_abort_handler_canonicalize() {
     );
     let misc = canonical_body(&misc_item, &origins).expect("misc");
     assert_cbor_round_trip(&misc);
+}
+
+#[test]
+fn memory_obligations_and_preferences_change_the_body_identity() {
+    use flick_ir::{MemoryEvidence, MemoryProperty};
+    let origins = base_origins("Synthetic");
+    let make = |alignment, required| {
+        let op = StorageOp::ArrayMake {
+            owner: StorageOwner::Confined,
+        };
+        let mut request = MemoryEvidence::access(&op).expect("allocation");
+        if required {
+            request.required.push(MemoryProperty::Alignment(alignment));
+        } else {
+            request.preferred.push(MemoryProperty::Alignment(alignment));
+        }
+        let body = mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+            op,
+            operands: vec![mk_lit_int(2), mk_lit_int(7)],
+            evidence: Some(Box::new(request)),
+        })));
+        canonical_body(&mk_value("make", vec![], None, body), &origins)
+            .expect("canonical request")
+            .hash()
+    };
+    assert_ne!(make(32, true), make(32, false));
+    assert_ne!(make(32, true), make(16, true));
+    assert_eq!(make(32, true), make(32, true));
 }

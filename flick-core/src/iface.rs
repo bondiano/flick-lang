@@ -28,7 +28,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 51;
+pub const IFACE_VERSION: u32 = 52;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -397,6 +397,15 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
             "it describes `{}`, not `{module}`",
             file.interface.module
         ));
+    }
+    if let Some(abi) = &file.interface.abi {
+        for value in &abi.values {
+            for evidence in &value.memory {
+                evidence.validate(&evidence.operation).map_err(|why| {
+                    format!("invalid memory requirement on '{}': {why}", value.name)
+                })?;
+            }
+        }
     }
     support::validate(&file.interface)?;
     Ok(file.interface)

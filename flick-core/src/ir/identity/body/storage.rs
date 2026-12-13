@@ -6,6 +6,45 @@ use flick_ir::{
 use super::{Encoder, count, list, node, position_scoped};
 use crate::ir::identity::cbor::CborValue;
 
+fn property(p: &flick_ir::MemoryProperty) -> CborValue {
+    use flick_ir::{ByteOrder, DeviceDirection, MemoryPlace, MemoryProperty as P};
+    match p {
+        P::Readable => node(0, []),
+        P::Writable => node(1, []),
+        P::Location(place) => node(
+            2,
+            [CborValue::Unsigned(match place {
+                MemoryPlace::Managed => 0,
+                MemoryPlace::LinearMemory => 1,
+                MemoryPlace::InternalRam => 2,
+                MemoryPlace::ExternalRam => 3,
+                MemoryPlace::ReadOnlyFlash => 4,
+            })],
+        ),
+        P::Alignment(n) => node(3, [CborValue::Unsigned(u64::from(*n))]),
+        P::Layout {
+            width,
+            stride,
+            order,
+        } => node(
+            4,
+            [
+                CborValue::from(*width),
+                CborValue::Unsigned(u64::from(*stride)),
+                CborValue::Unsigned(u64::from(*order == ByteOrder::Big)),
+            ],
+        ),
+        P::Device { name, direction } => node(
+            5,
+            [
+                name.as_str().into(),
+                CborValue::Unsigned(u64::from(*direction == DeviceDirection::FromDevice)),
+            ],
+        ),
+        P::NoAlloc => node(6, []),
+    }
+}
+
 fn op_class(class: OpClass) -> CborValue {
     match class {
         OpClass::Tail => CborValue::Unsigned(0),
@@ -87,7 +126,22 @@ impl Encoder<'_> {
                 Some(node(42, [node(12, []), CborValue::Array(vec![recv, cb])]))
             }
             op => {
-                let op_cbor = self.storage_op(op)?;
+                storage.validate_memory().ok()?;
+                let mut op_cbor = self.storage_op(op)?;
+                if let Some(contract) = &storage.evidence {
+                    // The validated operation already includes its owner and
+                    // uniquely determines the range. Keep old identities for
+                    // instructions without obligations.
+                    op_cbor = node(
+                        15,
+                        [
+                            op_cbor,
+                            CborValue::from(contract.version),
+                            list(&contract.required, |p| Some(property(p)))?,
+                            list(&contract.preferred, |p| Some(property(p)))?,
+                        ],
+                    );
+                }
                 let operands = list(&storage.operands, |e| self.expr(e))?;
                 Some(node(42, [op_cbor, operands]))
             }

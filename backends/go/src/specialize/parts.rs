@@ -310,7 +310,8 @@ pub(super) fn spec_expr_kind_tail(expr: &SpecExpr, sym_map: &SymbolMap<'_>) -> E
         SpecExprKind::Within(owner, inner) => {
             ExprKind::Within(owner.clone(), Box::new(spec_expr_to_ir(inner, sym_map)))
         }
-        SpecExprKind::Storage(op, args) => ExprKind::Storage(Box::new(StorageExpr {
+        SpecExprKind::Storage(op, args, evidence) => ExprKind::Storage(Box::new(StorageExpr {
+            evidence: evidence.clone(),
             op: op.clone(),
             operands: args
                 .iter()

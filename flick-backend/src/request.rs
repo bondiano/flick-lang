@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{FileId, Program};
 
+use crate::storage;
 use crate::validate::{Budget, Limits, id, runtime_dependency, string};
 use crate::{BuildRequest, InputKind, Inputs, Mode, ModuleInput, ModuleRole, VERSION};
 
@@ -34,17 +35,8 @@ pub fn validate_request(
     if request.target.ir_version != program.ir_version {
         return Err("request IR version differs from its program".into());
     }
-    for required in program.storage_requirements() {
-        if !request
-            .target
-            .required_capabilities
-            .iter()
-            .any(|cap| cap.name == required && cap.version == flick_ir::STORAGE_CAPABILITY_VERSION)
-        {
-            return Err(format!(
-                "IR uses undeclared storage capability `{required}`"
-            ));
-        }
+    if let Some(reason) = storage::undeclared(request, &program) {
+        return Err(reason);
     }
     let mut ids = BTreeSet::new();
     let mut manifest = BTreeMap::new();

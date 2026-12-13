@@ -129,7 +129,7 @@ fn collect_def_deps(expr: &SpecExpr, out: &mut BTreeSet<SymbolId>) {
         }
         SpecExprKind::Tuple(items)
         | SpecExprKind::List(items)
-        | SpecExprKind::Storage(_, items) => {
+        | SpecExprKind::Storage(_, items, _) => {
             for item in items {
                 collect_def_deps(item, out);
             }

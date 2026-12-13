@@ -240,7 +240,11 @@ impl Lower<'_> {
             ExprKind::Task(body) => self.task(body, env, block, span),
             ExprKind::Within(owner, call) => self.within(owner, call, env, block, span),
             ExprKind::Storage(storage) => {
-                self.private_storage(storage, expr.ty.as_deref(), env, block, span)
+                let local = self.private_storage(storage, expr.ty.as_deref(), env, block, span)?;
+                if let Some(evidence) = &storage.evidence {
+                    block.record_evidence(local, evidence);
+                }
+                Ok(local)
             }
             ExprKind::ReadOwnerEvidence => block.emit(Operation::ReadOwnerEvidence, span),
             ExprKind::WithOwnerEvidence(owner, call) => {

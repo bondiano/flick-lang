@@ -295,7 +295,7 @@ impl Selected {
     }
 
     pub(crate) fn cache_identity(&self, resolved: &options::ResolvedOptions) -> String {
-        match self {
+        let identity: String = match self {
             Self::Native => {
                 let _ = resolved;
                 "native-baseline".into()
@@ -309,7 +309,24 @@ impl Selected {
             }
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => package.cache_identity(&resolved.to_wire()),
-        }
+        };
+        // A hit bypasses target preflight. Sources and options select the
+        // required operations, but the live descriptor decides whether the
+        // backend can satisfy them. Include it even when the pin is unchanged.
+        let mut contract = Vec::new();
+        ciborium::into_writer(
+            &(
+                flick_backend::VERSION,
+                flick_ir::VERSION,
+                flick_ir::MEMORY_EVIDENCE_VERSION,
+                flick_ir::STORAGE_CAPABILITY_VERSION,
+                flick_ir::PRIVATE_STORAGE_CAPABILITIES,
+                self.descriptor(),
+            ),
+            &mut contract,
+        )
+        .expect("backend contract encodes into a byte vector");
+        format!("{identity} contract={}", flick_backend::sha256(&contract))
     }
 
     pub(crate) fn accepts_cached(&self, files: &[Artifact]) -> bool {

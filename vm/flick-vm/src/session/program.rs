@@ -103,11 +103,12 @@ impl SessionProgram {
                 self.code_owner.insert(new_id, module.clone());
             }
         }
-        for (&(old_code, idx), &span) in &incoming.op_spans {
-            if let Some(&new_code) = id_map.get(&old_code) {
-                self.program.op_spans.insert((new_code, idx), span);
-            }
-        }
+        self.program
+            .op_spans
+            .extend(remap_sites(&incoming.op_spans, &id_map));
+        self.program
+            .op_evidence
+            .extend(remap_sites(&incoming.op_evidence, &id_map));
         self.program.debug.extend(incoming.debug.remapped(&id_map));
         for global in &incoming.globals {
             if self.known_globals.insert(global.name.clone()) {
@@ -183,6 +184,7 @@ impl SessionProgram {
                     self.program.functions.remove(id);
                     self.code_owner.remove(id);
                     self.program.op_spans.retain(|&(c, _), _| c != *id);
+                    self.program.op_evidence.retain(|&(c, _), _| c != *id);
                     self.program.debug.retain_codes(|c| c != *id);
                     false
                 }
@@ -261,12 +263,6 @@ impl SessionProgram {
                 image_owners.insert(img_id, owner.clone());
             }
         }
-        let mut op_spans = BTreeMap::new();
-        for (&(live_code, idx), &span) in &self.program.op_spans {
-            if let Some(&img_code) = live_to_image.get(&live_code) {
-                op_spans.insert((img_code, idx), span);
-            }
-        }
         let globals = self
             .program
             .globals
@@ -281,7 +277,8 @@ impl SessionProgram {
             Program {
                 functions,
                 globals,
-                op_spans,
+                op_spans: remap_sites(&self.program.op_spans, &live_to_image).collect(),
+                op_evidence: remap_sites(&self.program.op_evidence, &live_to_image).collect(),
                 ..Default::default()
             },
             live_to_image,
@@ -361,6 +358,15 @@ fn make_apply_thunk(await_result: bool) -> Function {
             exit: Exit::Return(ret),
         },
     }
+}
+
+fn remap_sites<'a, T: Clone>(
+    sites: &'a BTreeMap<(CodeId, usize), T>,
+    map: &'a BTreeMap<CodeId, CodeId>,
+) -> impl Iterator<Item = ((CodeId, usize), T)> + 'a {
+    sites
+        .iter()
+        .filter_map(|(&(code, index), value)| Some(((*map.get(&code)?, index), value.clone())))
 }
 
 fn remap_function(func: &Function, map: &BTreeMap<CodeId, CodeId>) -> Function {

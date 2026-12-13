@@ -14,15 +14,7 @@ impl Lower<'_> {
         block: &mut Code,
         span: Span,
     ) -> Option<Result<Local, LowerError>> {
-        let kind = match op {
-            StorageOp::ArrayMake { .. } => Array::Make,
-            StorageOp::ArrayFromList { .. } => Array::FromList,
-            StorageOp::ArrayLength => Array::Length,
-            StorageOp::ArrayLoad { .. } => Array::Load,
-            StorageOp::ArrayStore { .. } => Array::Store,
-            StorageOp::ArrayToList { .. } => Array::ToList,
-            _ => return None,
-        };
+        let kind = Array::from_storage(op)?;
         if operands.len() != kind.arity() {
             return Some(Err(super::unsupported(op.capability(), span)));
         }

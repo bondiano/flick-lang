@@ -41,7 +41,7 @@ fn code_and_qualified_globals_round_trip_without_flattening_identities() {
     let program = forwarding_program();
     let json = serde_json::to_string(&program).expect("serializable memory program");
     assert!(
-        !json.contains("op_spans"),
+        !json.contains("op_spans") && !json.contains("op_evidence"),
         "empty op_spans sidecar should be omitted for backward compatibility: {json}"
     );
     let back: Program = serde_json::from_str(&json).expect("readable memory program");

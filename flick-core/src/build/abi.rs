@@ -117,6 +117,81 @@ fn derived_method(class: &str) -> &'static str {
     }
 }
 
+fn memory_contracts(body: &Expr) -> Vec<flick_ir::MemoryEvidence> {
+    fn walk(body: &Expr, out: &mut Vec<flick_ir::MemoryEvidence>) {
+        if let ExprKind::Storage(storage) = &body.kind
+            && let Some(evidence) = &storage.evidence
+        {
+            out.push((**evidence).clone());
+        }
+        body.each_child(&mut |child| walk(child, out));
+    }
+    let mut out = vec![];
+    walk(body, &mut out);
+    out
+}
+
+/// Public wrappers often delegate to a private primitive. Retain the
+/// obligations of those helpers and of imported values in the summary.
+/// A fixed point handles mutual recursion without unfolding a call graph.
+fn propagate_memory(
+    here: &str,
+    all: &mut [(Summary, Option<&Expr>)],
+    imported: &[(String, Vec<Summary>)],
+) {
+    fn references<'a>(expr: &'a Expr, out: &mut Vec<(&'a str, &'a str)>) {
+        if let ExprKind::Global { module, name, .. } = &expr.kind {
+            out.push((module, name));
+        }
+        expr.each_child(&mut |child| references(child, out));
+    }
+    if all.iter().all(|(value, _)| value.memory.is_empty())
+        && imported
+            .iter()
+            .all(|(_, values)| values.iter().all(|v| v.memory.is_empty()))
+    {
+        return;
+    }
+    let edges: Vec<_> = all
+        .iter()
+        .map(|(_, body)| {
+            let mut refs = vec![];
+            if let Some(expr) = body {
+                references(expr, &mut refs);
+            }
+            refs
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for (i, refs) in edges.iter().enumerate() {
+            for &(module, name) in refs {
+                let source = if module == here {
+                    all.iter().map(|(value, _)| value).find(|v| v.name == name)
+                } else {
+                    imported
+                        .iter()
+                        .find(|(m, _)| m == module)
+                        .and_then(|(_, values)| values.iter().find(|v| v.name == name))
+                };
+                if let Some(source) = source {
+                    let extra: Vec<_> = source
+                        .memory
+                        .iter()
+                        .filter(|request| !all[i].0.memory.contains(request))
+                        .cloned()
+                        .collect();
+                    changed |= !extra.is_empty();
+                    all[i].0.memory.extend(extra);
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+}
+
 /// The values and foreign values of `module`, each partial until shown
 /// total, with the body a value runs once given its parameters.
 fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
@@ -138,6 +213,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 };
                 let summary = Summary {
                     name: name.clone(),
+                    memory: memory_contracts(body),
                     stages,
                     dicts: dicts.len(),
                     partial: true,
@@ -147,6 +223,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
             ItemKind::Foreign(f) => {
                 let summary = Summary {
                     name: f.name.clone(),
+                    memory: vec![],
                     stages: f
                         .stages
                         .iter()
@@ -189,6 +266,7 @@ fn summaries(
             imported.push((m.to_owned(), values));
         }
     }
+    propagate_memory(&module.name, &mut all, &imported);
     loop {
         let mut changed = false;
         for i in 0..all.len() {

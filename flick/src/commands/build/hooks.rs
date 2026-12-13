@@ -80,20 +80,7 @@ pub(crate) fn ir(
         let mut problems = match Program::from_cbor(&written) {
             Ok(program) => {
                 let mut problems = validate(&program, &builtin, &files);
-                // a module's package and exports are its ABI to the others
-                let modules = |p: &Program| {
-                    (p.modules.iter())
-                        .map(|m| (m.name.clone(), (m.package.clone(), m.exports.clone())))
-                        .collect::<BTreeMap<_, _>>()
-                };
-                if modules(&program) != modules(&given) {
-                    let problem =
-                        "the modules, their packages or exports are not those of the build";
-                    problems.push(problem.into());
-                }
-                if program.lang != given.lang {
-                    problems.push("the lang items are not those of the build".into());
-                }
+                check_contract(&given, &program, &mut problems);
                 if problems.is_empty() {
                     let mut by_name: HashMap<String, Module> = (program.modules.into_iter())
                         .map(|m| (m.name.clone(), m))
@@ -209,6 +196,31 @@ fn unmapped(
                 && (new_map.is_none() || new_map == old_map)
         })
         .map(|a| a.path.clone())
+}
+
+fn check_contract(given: &Program, program: &Program, problems: &mut Vec<String>) {
+    if !given.same_memory_requests(program) {
+        problems.push("the plugin changed a checked memory request or its operands".into());
+    }
+    // a module's package and exports are its ABI to the others
+    let modules = |p: &Program| {
+        (p.modules.iter())
+            .map(|m| {
+                (
+                    m.name.clone(),
+                    (m.builtin, m.package.clone(), m.exports.clone()),
+                )
+            })
+            .collect::<BTreeMap<_, _>>()
+    };
+    if modules(program) != modules(given) {
+        let problem =
+            "the modules, their built-in roles, packages or exports changed during the build";
+        problems.push(problem.into());
+    }
+    if program.lang != given.lang {
+        problems.push("the lang items are not those of the build".into());
+    }
 }
 
 #[cfg(test)]

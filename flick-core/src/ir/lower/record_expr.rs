@@ -136,6 +136,7 @@ impl Lower<'_> {
         }
         let alloc = Expr::with_ty(
             ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+                evidence: None,
                 op: flick_ir::StorageOp::Alloc {
                     owner: spread.owner,
                     labels,
@@ -200,6 +201,7 @@ fn spread_slot_load(
     };
     Expr::with_ty(
         ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            evidence: None,
             op,
             operands: vec![receiver],
         })),

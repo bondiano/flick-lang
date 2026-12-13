@@ -1,5 +1,7 @@
 //! ANF block and function builder with pre-order source span tracking.
 
+use flick_ir::MemoryEvidence;
+
 use crate::ir::memory::{Block, Exit, Instruction, Local, MemorySpan, Operation};
 use crate::source::Span;
 
@@ -9,6 +11,7 @@ use super::LowerError;
 pub(super) struct SpannedBlock {
     pub(super) block: Block,
     pub(super) spans: Vec<MemorySpan>,
+    pub(super) evidence: Vec<(usize, MemoryEvidence)>,
     /// Source binders of parameters and of `emit`s, numbered as `spans`.
     pub(super) names: Vec<(NameSite, String)>,
 }
@@ -33,6 +36,7 @@ pub(super) struct Code {
     pub(super) next: Local,
     pub(super) instructions: Vec<Instruction>,
     pub(super) spans: Vec<MemorySpan>,
+    pub(super) evidence: Vec<(usize, MemoryEvidence)>,
     names: Vec<(NameSite, String)>,
 }
 
@@ -48,6 +52,7 @@ impl Code {
             next,
             instructions: Vec::new(),
             spans: Vec::new(),
+            evidence: Vec::new(),
             names: Vec::new(),
         }
     }
@@ -79,6 +84,14 @@ impl Code {
         Ok(binding)
     }
 
+    /// A storage expression emits its payload operation after its operands.
+    pub(super) fn record_evidence(&mut self, local: Local, evidence: &MemoryEvidence) {
+        debug_assert!(
+            matches!(self.instructions.last(), Some(Instruction::Let { binding, .. }) if *binding == local)
+        );
+        self.evidence.push((self.spans.len() - 1, evidence.clone()));
+    }
+
     pub(super) fn finish(self, value: Local) -> SpannedFunction {
         SpannedFunction {
             params: self.params,
@@ -88,6 +101,7 @@ impl Code {
                     exit: Exit::Return(value),
                 },
                 spans: self.spans,
+                evidence: self.evidence,
                 names: self.names,
             },
         }
@@ -108,6 +122,10 @@ impl Code {
                     param @ NameSite::Param(_) => (param, name),
                 }));
         }
+        for (offset, sites) in [(then_base, then_.evidence), (else_base, else_.evidence)] {
+            self.evidence
+                .extend(sites.into_iter().map(|(i, e)| (offset + i, e)));
+        }
         self.spans.extend(then_.spans);
         self.spans.extend(else_.spans);
         SpannedBlock {
@@ -120,6 +138,7 @@ impl Code {
                 },
             },
             spans: self.spans,
+            evidence: self.evidence,
             names: self.names,
         }
     }
@@ -132,6 +151,7 @@ impl Code {
             next: self.next,
             instructions: vec![],
             spans: vec![],
+            evidence: vec![],
             names: vec![],
         }
     }

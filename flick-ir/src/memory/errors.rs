@@ -16,6 +16,11 @@ pub enum Error {
     Leftover(Vec<(Local, usize)>),
     AggregateReuseCandidate(Local),
     UnknownCode(CodeId),
+    InvalidEvidence {
+        code: CodeId,
+        index: usize,
+        reason: &'static str,
+    },
     UnknownGlobal(Name),
     DuplicateGlobal(Name),
     Arity {
@@ -70,9 +75,22 @@ impl fmt::Display for Error {
             Self::NoToken(local) => write!(f, "memory local {local} has no owned token"),
             Self::Leftover(tokens) => write!(f, "unreleased memory tokens: {tokens:?}"),
             Self::AggregateReuseCandidate(local) => {
-                write!(f, "aggregate memory local {local} cannot be a reuse candidate")
+                write!(
+                    f,
+                    "aggregate memory local {local} cannot be a reuse candidate"
+                )
             }
             Self::UnknownCode(code) => write!(f, "unknown memory code {code}"),
+            Self::InvalidEvidence {
+                code,
+                index,
+                reason,
+            } => {
+                write!(
+                    f,
+                    "invalid memory evidence at code {code}, instruction {index}: {reason}"
+                )
+            }
             Self::UnknownGlobal(name) => {
                 write!(f, "unknown memory global {}.{}", name.module, name.name)
             }

@@ -71,6 +71,9 @@ pub struct Dictionary {
 /// What an optimizing importer may rely on about a value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
+    /// Direct requests in source order, followed by those of referenced helpers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub memory: Vec<flick_ir::MemoryEvidence>,
     pub name: String,
     /// One character per parameter of its definition: `.` pure, `!` runtime.
     pub stages: String,

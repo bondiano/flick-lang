@@ -198,9 +198,11 @@ impl Data {
     }
 
     pub fn check(&self, request: &BuildRequest) -> Result<(), Vec<Diagnostic>> {
-        if let Some(name) = self.program.unsupported_private_storage() {
-            return Err(failure(format!("unsupported storage capability `{name}`")));
-        }
+        flick_backend::check_storage(
+            request,
+            &self.program,
+            &flick_ir::PRIVATE_STORAGE_CAPABILITIES,
+        )?;
         if request.sources.len() != self.program.files.len()
             || self.sources.len() != request.sources.len()
         {

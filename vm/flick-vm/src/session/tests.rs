@@ -1,7 +1,7 @@
 //! Unit tests for [`VmSession`]: persistent heap/globals, monotonic `CodeId`
 //! remapping, external interruption with scope finalization, and background jobs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -386,4 +386,42 @@ fn extract_value_truncates_huge_list_detects_ref_cycle_and_bounds_depth() {
     }
     heap.drop_value(cell_root).expect("drop cell root");
     heap.finish().expect("leak-free heap");
+}
+
+#[test]
+fn array_evidence_follows_session_and_image_code_remaps() {
+    use super::program::SessionProgram;
+    use crate::image::{VmImage, build_static_image};
+    use flick_core::build;
+    use flick_core::opt::perceus;
+
+    let entry = Name::new("Local.Array", "make");
+    let source = perceus::lower_with_declarations(
+        build::builtin_modules(),
+        build::builtin_declarations().iter().map(AsRef::as_ref),
+        &entry,
+    )
+    .expect("lower Local.Array.make");
+    assert!(!source.op_evidence.is_empty());
+    let mut session = SessionProgram::new();
+    let remap = session.load_with_owners(&source, None);
+    let modules = source
+        .globals
+        .iter()
+        .map(|g| g.name.module.clone())
+        .collect();
+    let (slice, image_ids, _) = session.extract_slice(&modules, &BTreeSet::new());
+    let image = build_static_image(slice, vec![], Some(entry), None).expect("cold image");
+    let bytes = image.encode().expect("encode");
+    let decoded = VmImage::decode(&bytes).expect("decode");
+    let program = decoded.program();
+    assert!(program.debug.is_empty());
+    assert_eq!(program.op_evidence.len(), source.op_evidence.len());
+    for (&(code, index), evidence) in &source.op_evidence {
+        let live = remap[&code];
+        assert_ne!(code, live);
+        let site = (image_ids[&live], index);
+        assert_eq!(program.op_evidence.get(&site), Some(evidence));
+        assert_eq!(program.op_spans[&site], source.op_spans[&(code, index)]);
+    }
 }
