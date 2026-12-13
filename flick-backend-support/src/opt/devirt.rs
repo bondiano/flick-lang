@@ -28,6 +28,9 @@ const DEPTH: usize = 16;
 pub struct Lookup<'a> {
     module: String,
     own: HashMap<(String, String), (Vec<String>, Expr)>,
+    /// Unique superclass dictionaries of instances in this module:
+    /// `(instance, super_class)` → `(context, super_dict)`.
+    supers: HashMap<(String, String), (Vec<String>, Dict)>,
     /// The defaults instances of this module take, without dictionaries of
     /// their own: the context, the class and those of the default signature.
     taken: HashMap<(String, String), Taken>,
@@ -45,6 +48,7 @@ struct Taken {
 impl<'a> Lookup<'a> {
     pub fn new(module: &Module, generics: Generics<'a>, lang: &'a crate::Known<'a>) -> Self {
         let mut own = HashMap::new();
+        let mut supers = HashMap::new();
         let mut taken = HashMap::new();
         let mut values = HashMap::new();
         for item in &module.items {
@@ -53,6 +57,19 @@ impl<'a> Lookup<'a> {
                     for (m, code) in methods {
                         let key = (info.name.clone(), m.clone());
                         own.insert(key, (info.context.clone(), code.clone()));
+                    }
+                    for (idx, (class, dict)) in info.supers.iter().enumerate() {
+                        let duplicate = info
+                            .supers
+                            .iter()
+                            .enumerate()
+                            .any(|(j, (other, _))| j != idx && other == class);
+                        if !duplicate {
+                            supers.insert(
+                                (info.name.clone(), class.clone()),
+                                (info.context.clone(), dict.clone()),
+                            );
+                        }
                     }
                     for (m, _, extra) in info.defaults.iter().filter(|(_, n, _)| *n == 0) {
                         let entry = Taken {
@@ -88,11 +105,33 @@ impl<'a> Lookup<'a> {
         Lookup {
             module: module.name.clone(),
             own,
+            supers,
             taken,
             values,
             generics,
             lang,
         }
+    }
+
+    /// The context dictionary parameters and superclass dictionary for
+    /// `super_class` on `module.instance`.
+    pub(super) fn raw_super(
+        &self,
+        module: &str,
+        instance: &str,
+        super_class: &str,
+    ) -> Option<(Vec<String>, Dict)> {
+        if module != self.module {
+            let g = (self.generics)(module, &format!("{instance}^{super_class}"))?;
+            let ExprKind::Dicts(_, mut dicts) = g.body.kind else {
+                return None;
+            };
+            let dict = (dicts.len() == 1).then(|| dicts.pop()).flatten()?;
+            return Some((g.dicts, dict));
+        }
+        self.supers
+            .get(&(instance.to_owned(), super_class.to_owned()))
+            .cloned()
     }
 
     /// The value `name` of `module` that takes dictionaries.

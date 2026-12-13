@@ -2,6 +2,7 @@
 
 mod budgets;
 mod definitions;
+mod dicts;
 mod generate;
 mod limits;
 mod primitives;

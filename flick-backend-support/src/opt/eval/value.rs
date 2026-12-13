@@ -103,6 +103,8 @@ pub enum DictValue<'a> {
         dict: Rc<DictValue<'a>>,
         class: Rc<str>,
     },
+    /// Named top-level dictionary value (`Dict::Value`).
+    Value { module: Rc<str>, name: Rc<str> },
     /// Explicitly constructed dictionary record (`ExprKind::Dictionary`).
     Record(Rc<Vec<(Rc<str>, Value<'a>)>>),
     /// The compiler-owned instance of `class` for a tuple or a record, over

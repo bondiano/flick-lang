@@ -32,6 +32,8 @@ pub(super) const MAX_EXTERNAL_PROBES: usize = 4_096;
 pub struct DefTable {
     // fixed keys: a backend component may have no source of randomness
     defs: HashMap<String, (Vec<String>, Expr), BuildHasherDefault<DefaultHasher>>,
+    /// Superclass dictionaries keyed by `"s\0<module>\0<instance>\0<class>"`.
+    supers: HashMap<String, (Vec<String>, Dict), BuildHasherDefault<DefaultHasher>>,
 }
 
 /// Joins `parts` with `'\0'` into a compact composite key.
@@ -56,6 +58,10 @@ fn value_key(module: &str, name: &str) -> String {
 
 fn method_key(module: &str, instance: &str, method: &str) -> String {
     join_nul(&["m", module, instance, method])
+}
+
+fn super_key(module: &str, instance: &str, super_class: &str) -> String {
+    join_nul(&["s", module, instance, super_class])
 }
 
 #[inline(never)]
@@ -99,9 +105,11 @@ impl StrQueue {
 struct RefQueues {
     values: StrQueue,
     methods: StrQueue,
+    supers: StrQueue,
     seen: HashSet<String>,
     ext_instances: Vec<String>,
     polymorphic_methods: Vec<String>,
+    super_classes: Vec<String>,
 }
 
 /// Lazy lexicographical iterator over `ext_instances × polymorphic_methods`.
@@ -116,14 +124,12 @@ struct PolyCursor {
 }
 
 impl PolyCursor {
-    fn from_queues(queues: &mut RefQueues) -> Self {
-        let mut instances = mem::take(&mut queues.ext_instances);
+    fn from_parts(mut instances: Vec<String>, mut items: Vec<String>) -> Self {
         compact_sorted(&mut instances, MAX_EXTERNAL_PROBES);
-        let mut methods = mem::take(&mut queues.polymorphic_methods);
-        compact_sorted(&mut methods, MAX_EXTERNAL_PROBES);
+        compact_sorted(&mut items, MAX_EXTERNAL_PROBES);
         PolyCursor {
             instances,
-            methods,
+            methods: items,
             inst_idx: 0,
             method_idx: 0,
         }
@@ -161,6 +167,13 @@ fn split_method_key(key: &str) -> Option<(&str, &str, &str)> {
     Some((owner, instance, method))
 }
 
+fn split_super_key(key: &str) -> Option<(&str, &str, &str)> {
+    let rest = key.strip_prefix("s\0")?;
+    let (owner, rest) = rest.split_once('\0')?;
+    let (instance, class) = rest.split_once('\0')?;
+    Some((owner, instance, class))
+}
+
 impl DefTable {
     #[inline(never)]
     fn record_own(&mut self, seen: &mut HashSet<String>, key: String, val: (Vec<String>, Expr)) {
@@ -168,18 +181,12 @@ impl DefTable {
         self.defs.insert(key, val);
     }
 
-    /// Builds a [`DefTable`] for `module` by snapshotting own items and
-    /// transitively pre-loading reachable external pure definitions via `generics`
-    /// and `lookup` (bounded by [`MAX_EXTERNAL_DEFS`] and [`MAX_EXTERNAL_PROBES`]).
-    pub fn build(
+    fn record_own_module(
+        &mut self,
         module: &Module,
         lookup: &devirt::Lookup<'_>,
-        generics: Generics<'_>,
-        _lang: &Known<'_>,
-    ) -> Self {
-        let mut table = DefTable::default();
-        let mut queues = RefQueues::default();
-
+        queues: &mut RefQueues,
+    ) {
         // Pass 1: register all own-module definitions before scanning bodies so
         // forward references within `module` never consume external probe slots.
         for item in &module.items {
@@ -188,16 +195,29 @@ impl DefTable {
                     name, dicts, body, ..
                 } => {
                     let key = value_key(&module.name, name);
-                    table.record_own(&mut queues.seen, key, (dicts.clone(), body.clone()));
+                    self.record_own(&mut queues.seen, key, (dicts.clone(), body.clone()));
                 }
                 ItemKind::Instance { info, methods } => {
                     for (m, code) in methods {
                         let key = method_key(&module.name, &info.name, m);
-                        table.record_own(
+                        self.record_own(
                             &mut queues.seen,
                             key,
                             (info.context.clone(), code.clone()),
                         );
+                    }
+                    for (idx, (class, dict)) in info.supers.iter().enumerate() {
+                        let duplicate = info
+                            .supers
+                            .iter()
+                            .enumerate()
+                            .any(|(j, (other, _))| j != idx && other == class);
+                        if !duplicate {
+                            let key = super_key(&module.name, &info.name, class);
+                            queues.seen.insert(key.clone());
+                            self.supers
+                                .insert(key, (info.context.clone(), dict.clone()));
+                        }
                     }
                     for (m, n, _) in &info.defaults {
                         if *n == 0 {
@@ -205,7 +225,7 @@ impl DefTable {
                             if queues.seen.insert(key.clone())
                                 && let Some(found) = lookup.raw_method(&module.name, &info.name, m)
                             {
-                                table.defs.insert(key, found);
+                                self.defs.insert(key, found);
                             }
                         }
                     }
@@ -219,52 +239,112 @@ impl DefTable {
 
         // Pass 2: collect external references from own items and own default methods.
         for item in &module.items {
-            item.each_body(&mut |body| enqueue_refs(body, &module.name, &mut queues));
+            item.each_body(&mut |body| enqueue_refs(body, &module.name, queues));
             if let ItemKind::Instance { info, .. } = &item.kind {
+                for (_, dict) in &info.supers {
+                    walk_dict(dict, None, &module.name, queues);
+                }
                 for (m, n, _) in &info.defaults {
                     if *n == 0
-                        && let Some((_, body)) = table.method(&module.name, &info.name, m)
+                        && let Some((_, body)) = self.method(&module.name, &info.name, m)
                     {
-                        enqueue_refs(body, &module.name, &mut queues);
+                        enqueue_refs(body, &module.name, queues);
                     }
                 }
             }
         }
+    }
+
+    /// Builds a [`DefTable`] for `module` by snapshotting own items and
+    /// transitively pre-loading reachable external pure definitions via `generics`
+    /// and `lookup` (bounded by [`MAX_EXTERNAL_DEFS`] and [`MAX_EXTERNAL_PROBES`]).
+    pub fn build(
+        module: &Module,
+        lookup: &devirt::Lookup<'_>,
+        generics: Generics<'_>,
+        _lang: &Known<'_>,
+    ) -> Self {
+        let mut table = DefTable::default();
+        let mut queues = RefQueues::default();
+        table.record_own_module(module, lookup, &mut queues);
 
         let mut external_loaded = 0_usize;
         let mut external_probes = 0_usize;
-        let mut poly: Option<PolyCursor> = None;
+        let mut poly_supers: Option<PolyCursor> = None;
+        let mut poly_methods: Option<PolyCursor> = None;
         while external_loaded < MAX_EXTERNAL_DEFS && external_probes < MAX_EXTERNAL_PROBES {
-            let (key, found) = if let Some(key) = queues.values.pop() {
+            if let Some(key) = queues.values.pop() {
                 let found = split_value_key(&key).and_then(|(owner, name)| {
                     external_probes += 1;
                     generics(owner, name).map(|g| (g.dicts, g.body))
                 });
-                (key, found)
-            } else {
-                let key = if let Some(key) = queues.methods.pop() {
-                    key
-                } else {
-                    let cursor = poly.get_or_insert_with(|| PolyCursor::from_queues(&mut queues));
-                    let Some((owner, instance, method)) = cursor.next() else {
-                        break;
-                    };
-                    let key = method_key(owner, instance, method);
-                    if !queues.seen.insert(key.clone()) {
-                        continue;
-                    }
-                    key
-                };
+                if let Some((ctx, body)) = found {
+                    enqueue_refs(&body, &module.name, &mut queues);
+                    table.defs.insert(key, (ctx, body));
+                    external_loaded += 1;
+                }
+            } else if let Some(key) = queues.supers.pop() {
+                let found = split_super_key(&key).and_then(|(owner, instance, class)| {
+                    external_probes += 1;
+                    lookup.raw_super(owner, instance, class)
+                });
+                if let Some((ctx, dict)) = found {
+                    walk_dict(&dict, None, &module.name, &mut queues);
+                    table.supers.insert(key, (ctx, dict));
+                    external_loaded += 1;
+                }
+            } else if let Some(key) = queues.methods.pop() {
                 let found = split_method_key(&key).and_then(|(owner, instance, method)| {
                     external_probes += 1;
                     lookup.raw_method(owner, instance, method)
                 });
-                (key, found)
-            };
-            if let Some((ctx, body)) = found {
-                enqueue_refs(&body, &module.name, &mut queues);
-                table.defs.insert(key, (ctx, body));
-                external_loaded += 1;
+                if let Some((ctx, body)) = found {
+                    enqueue_refs(&body, &module.name, &mut queues);
+                    table.defs.insert(key, (ctx, body));
+                    external_loaded += 1;
+                }
+            } else {
+                // Drain polymorphic `ext_instances × super_classes` before
+                // `ext_instances × polymorphic_methods` so newly discovered
+                // superclass target instances also participate in method lookup.
+                let super_cursor = poly_supers.get_or_insert_with(|| {
+                    PolyCursor::from_parts(
+                        queues.ext_instances.clone(),
+                        mem::take(&mut queues.super_classes),
+                    )
+                });
+                if let Some((owner, instance, class)) = super_cursor.next() {
+                    let key = super_key(owner, instance, class);
+                    if !queues.seen.insert(key.clone()) {
+                        continue;
+                    }
+                    external_probes += 1;
+                    if let Some((ctx, dict)) = lookup.raw_super(owner, instance, class) {
+                        walk_dict(&dict, None, &module.name, &mut queues);
+                        table.supers.insert(key, (ctx, dict));
+                        external_loaded += 1;
+                    }
+                    continue;
+                }
+                let method_cursor = poly_methods.get_or_insert_with(|| {
+                    PolyCursor::from_parts(
+                        mem::take(&mut queues.ext_instances),
+                        mem::take(&mut queues.polymorphic_methods),
+                    )
+                });
+                let Some((owner, instance, method)) = method_cursor.next() else {
+                    break;
+                };
+                let key = method_key(owner, instance, method);
+                if !queues.seen.insert(key.clone()) {
+                    continue;
+                }
+                external_probes += 1;
+                if let Some((ctx, body)) = lookup.raw_method(owner, instance, method) {
+                    enqueue_refs(&body, &module.name, &mut queues);
+                    table.defs.insert(key, (ctx, body));
+                    external_loaded += 1;
+                }
             }
         }
         table
@@ -303,6 +383,17 @@ impl DefTable {
         self.defs
             .get(method_key(module, instance, method).as_str())
             .map(|(c, b)| (c.as_slice(), b))
+    }
+
+    pub(super) fn super_dict(
+        &self,
+        module: &str,
+        instance: &str,
+        class: &str,
+    ) -> Option<(&[String], &Dict)> {
+        self.supers
+            .get(super_key(module, instance, class).as_str())
+            .map(|(c, d)| (c.as_slice(), d))
     }
 }
 
@@ -344,13 +435,23 @@ fn walk_dict(root: &Dict, method: Option<&str>, current_module: &str, queues: &m
                         inst_stack.push(arg);
                     }
                 }
-                Dict::Super { dict, .. } => stack.push(dict),
+                Dict::Super { dict, class } => {
+                    enqueue_super_ref(dict, class, current_module, queues);
+                    stack.push(dict);
+                }
                 Dict::Structural { fields, .. } => {
                     for field in fields {
                         stack.push(field);
                     }
                 }
-                Dict::Given(_) | Dict::Field(_) => {
+                Dict::Value { module, name } => {
+                    if module != current_module {
+                        queues
+                            .values
+                            .push(&mut queues.seen, value_key(module, name));
+                    }
+                }
+                Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. } => {
                     push_bounded_sorted(
                         &mut queues.polymorphic_methods,
                         method_name.to_owned(),
@@ -378,7 +479,17 @@ fn walk_dict(root: &Dict, method: Option<&str>, current_module: &str, queues: &m
                     inst_stack.push(arg);
                 }
             }
-            Dict::Super { dict, .. } => inst_stack.push(dict),
+            Dict::Super { dict, class } => {
+                enqueue_super_ref(dict, class, current_module, queues);
+                inst_stack.push(dict);
+            }
+            Dict::Value { module, name } => {
+                if module != current_module {
+                    queues
+                        .values
+                        .push(&mut queues.seen, value_key(module, name));
+                }
+            }
             Dict::Structural { fields, .. } => {
                 for field in fields {
                     inst_stack.push(field);
@@ -386,5 +497,23 @@ fn walk_dict(root: &Dict, method: Option<&str>, current_module: &str, queues: &m
             }
             _ => {}
         }
+    }
+}
+
+fn enqueue_super_ref(dict: &Dict, class: &str, current_module: &str, queues: &mut RefQueues) {
+    match dict {
+        Dict::Instance { module, name, .. } if module != current_module => {
+            queues
+                .supers
+                .push(&mut queues.seen, super_key(module, name, class));
+        }
+        Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. } | Dict::Super { .. } => {
+            push_bounded_sorted(
+                &mut queues.super_classes,
+                class.to_owned(),
+                MAX_EXTERNAL_PROBES,
+            );
+        }
+        _ => {}
     }
 }
