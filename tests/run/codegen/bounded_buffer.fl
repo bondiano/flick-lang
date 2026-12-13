@@ -80,9 +80,9 @@ let empty () = mut {
     noop && not invalid && LocalBuffer.get b 0 == None && LocalBuffer.freeze b == []
 }
 
-builder : Unit -> Bool
-let builder () =
-  let built = LocalBuffer.build four 0 0 (fun b -> ignore (LocalBuffer.fill b 0 2 42))
+builder : Int -> Bool
+let builder value =
+  let built = LocalBuffer.build four 0 0 (fun b -> ignore (LocalBuffer.fill b 0 2 value))
   Option.map Buffer.to_list built == Some [42, 42]
     && Option.is_none (LocalBuffer.build four 5 0 (fun _ -> ()))
     && Option.is_none (LocalBuffer.build four (-1) 0 (fun _ -> ()))
@@ -94,4 +94,4 @@ let main () =
   Platform.stdout_line (show (Buffer.with_size 4 views == Some true))
   Platform.stdout_line (show (writes ()))
   Platform.stdout_line (show (empty ()))
-  Platform.stdout_line (show (builder ()))
+  Platform.stdout_line (show (builder 42))
