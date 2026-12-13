@@ -223,6 +223,16 @@ pub enum SpecDict {
     Field(String),
     /// Superclass projection from another runtime dictionary.
     Super { dict: Box<SpecDict>, class: String },
+    /// Quantified superclass dictionary function.
+    Lambda {
+        params: Vec<String>,
+        body: Box<SpecDict>,
+    },
+    /// Application of a quantified superclass dictionary function.
+    Apply {
+        func: Box<SpecDict>,
+        args: Vec<SpecDict>,
+    },
     /// Compiler-owned structural dictionary for records/tuples.
     Structural {
         class: String,

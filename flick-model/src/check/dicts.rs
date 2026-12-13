@@ -7,10 +7,77 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::expr::mono;
-use super::generalize::{Inst, substitute, substitute_caps};
+use super::generalize::{Inst, rigid_inst, substitute, substitute_caps};
 use super::{Check, Checker, error};
 use crate::syntax::{GETTER, Name, Path, Term};
 use crate::types::{Fields, Kind, Row, Scheme, Type, Var};
+use crate::variance::occurs;
+
+/// Capture-avoiding substitution of class parameters into a quantified
+/// superclass scheme `∀ᾱ. D_{P̄} →P D_H`.
+fn substitute_scheme(s: &Scheme, map: &HashMap<Name, Inst>, args: &[Type]) -> Scheme {
+    let inner: HashMap<Name, Inst> = map
+        .iter()
+        .filter(|(n, _)| !s.vars.iter().any(|(v, _)| v == *n))
+        .map(|(n, i)| (n.clone(), i.clone()))
+        .collect();
+    let mut vars = s.vars.clone();
+    let mut rename: HashMap<Name, Inst> = HashMap::new();
+    let mut fresh_idx = 0usize;
+    for (v, k) in &mut vars {
+        if args.iter().any(|a| occurs(v, a)) {
+            let fresh = loop {
+                let cand: Name = format!("{v}$s{fresh_idx}").into();
+                fresh_idx += 1;
+                if !s.vars.iter().any(|(b, _)| b == &cand)
+                    && !inner.contains_key(&cand)
+                    && !args.iter().any(|a| occurs(&cand, a))
+                    && !occurs(&cand, &s.body)
+                {
+                    break cand;
+                }
+            };
+            rename.insert(v.clone(), rigid_inst(&fresh, k));
+            *v = fresh;
+        }
+    }
+    let body = if rename.is_empty() {
+        s.body.clone()
+    } else {
+        substitute(&s.body, &rename)
+    };
+    let overlays = if rename.is_empty() {
+        s.overlays.clone()
+    } else {
+        s.map_overlays(|t| substitute(t, &rename))
+    };
+    let outlives: Vec<_> = if rename.is_empty() {
+        s.outlives.clone()
+    } else {
+        s.outlives
+            .iter()
+            .map(|(c, r)| (substitute_caps(c, &rename), substitute(r, &rename)))
+            .collect()
+    };
+    Scheme {
+        overlays: overlays
+            .into_iter()
+            .map(|[a, b, c]| {
+                [
+                    substitute(&a, &inner),
+                    substitute(&b, &inner),
+                    substitute(&c, &inner),
+                ]
+            })
+            .collect(),
+        vars,
+        body: substitute(&body, &inner),
+        outlives: outlives
+            .into_iter()
+            .map(|(c, r)| (substitute_caps(&c, &inner), substitute(&r, &inner)))
+            .collect(),
+    }
+}
 
 /// An operation of `S τ̄`: the first variables of its scheme are the
 /// service's parameters, here `τ̄`; a row argument is `Errors ρ`, as
@@ -99,7 +166,10 @@ impl Checker<'_> {
             return match (0..class.supers.len())
                 .find(|&i| class.super_slot(i).as_deref() == Some(sup))
             {
-                Some(i) => Ok(mono(substitute(&class.supers[i], &map))),
+                Some(i) => Ok(match &class.supers[i] {
+                    Type::Forall(s) => substitute_scheme(s, &map, args),
+                    other => mono(substitute(other, &map)),
+                }),
                 None => error("Field", format!("`{}` has no superclass `{sup}`", c.name)),
             };
         }

@@ -28,7 +28,13 @@ pub(super) fn each_dictionary_use<'e>(e: &'e Expr, read: &mut dyn FnMut(&'e str)
                     dictionary(argument, read);
                 }
             }
-            Dict::Super { dict, .. } => dictionary(dict, read),
+            Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => dictionary(dict, read),
+            Dict::Apply { func, args } => {
+                dictionary(func, read);
+                for arg in args {
+                    dictionary(arg, read);
+                }
+            }
             Dict::Given(_)
             | Dict::Value { .. }
             | Dict::Primitive { .. }
@@ -424,7 +430,13 @@ fn rename_dict(d: &mut Dict, names: &HashMap<String, String>) {
                 rename_dict(d, names);
             }
         }
-        Dict::Super { dict, .. } => rename_dict(dict, names),
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => rename_dict(dict, names),
+        Dict::Apply { func, args } => {
+            rename_dict(func, names);
+            for arg in args {
+                rename_dict(arg, names);
+            }
+        }
         Dict::Given(_)
         | Dict::Value { .. }
         | Dict::Primitive { .. }

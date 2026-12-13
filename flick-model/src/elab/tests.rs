@@ -453,6 +453,6 @@ fn direction_aware_resolution_for_neg_pos_inv_and_bi() {
     assert!(matches!(
         projected,
         Term::Field(ref inner, ref slot)
-            if matches!(**inner, Term::Var(ref x) if &**x == "d_ord") && &**slot == "Eq"
+            if matches!(**inner, Term::Var(ref x) if &**x == "d_ord") && &**slot == "$Eq"
     ));
 }

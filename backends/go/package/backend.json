@@ -3,13 +3,13 @@
     "id": "flick/go",
     "version": "0.3.0"
   },
-  "sha256": "094f25589964b4120317a3a3239287b95c9b4be23904601ba58d7c48d6e06c96",
+  "sha256": "6126c8f453ec85a2c93b471abb7e328b7036b378f3b016761a8129109a28ac13",
   "backend_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"
   },
   "ir": {
-    "minimum": "0.24.0",
-    "maximum_exclusive": "0.25.0"
+    "minimum": "0.25.0",
+    "maximum_exclusive": "0.26.0"
   }
 }

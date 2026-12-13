@@ -1,0 +1,17 @@
+/// Generic transformer helpers exercising quantified superclass constraints on `MonadTrans`.
+module App.Checkout exposing (add_shipping, add_shipping_mapped)
+
+import Mtl.Classes exposing (MonadTrans(..), lift)
+
+/// Lifts a base subtotal through two transformer layers and adds a shipping fee,
+/// relying solely on `MonadTrans`'s quantified `Monad` superclass.
+add_shipping : (MonadTrans t, MonadTrans u, Monad m) => Int -> (m Int)^c -> (t (u m) Int)^c
+let add_shipping fee action = do {
+  subtotal <- lift (lift action)
+  pure (subtotal + fee)
+}
+
+/// Maps a shipping fee over a lifted subtotal using the transitive `Functor`
+/// superclass derived from `MonadTrans`'s quantified `Monad` superclass.
+add_shipping_mapped : (MonadTrans t, MonadTrans u, Monad m) => Int -> (m Int)^c -> (t (u m) Int)^c
+let add_shipping_mapped fee action = map (+ fee) (lift (lift action))

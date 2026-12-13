@@ -161,7 +161,15 @@ fn collect_dict_globals(dict: &Dict, out: &mut Vec<Name>) {
                 collect_dict_globals(field, out);
             }
         }
-        Dict::Super { dict: inner, .. } => collect_dict_globals(inner, out),
+        Dict::Super { dict: inner, .. } | Dict::Lambda { body: inner, .. } => {
+            collect_dict_globals(inner, out);
+        }
+        Dict::Apply { func, args } => {
+            collect_dict_globals(func, out);
+            for arg in args {
+                collect_dict_globals(arg, out);
+            }
+        }
         Dict::Value { module, name, .. } => out.push(Name::new(module, name)),
         Dict::Given(_)
         | Dict::Field(_)

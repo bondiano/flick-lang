@@ -93,6 +93,12 @@ pub(super) fn dictionary(value: &Dict, span: Span) -> Result<Expr, LowerError> {
             name: format!("${class}"),
             type_args: Vec::new(),
         },
+        Dict::Lambda { params, body } => {
+            ExprKind::Abstract(params.clone(), Box::new(dictionary(body, span)?))
+        }
+        Dict::Apply { func, args } => {
+            ExprKind::Dicts(Box::new(dictionary(func, span)?), args.clone())
+        }
         Dict::Site { place, definition } => ExprKind::Dictionary(vec![
             (
                 "definition".into(),

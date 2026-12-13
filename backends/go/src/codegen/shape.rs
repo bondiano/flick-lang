@@ -241,7 +241,10 @@ pub(super) fn builds_settled(
             (args.is_empty() || settled.contains(&(module.clone(), name.clone()))) && all(args)
         }
         Dict::Structural { fields, .. } => all(fields),
-        Dict::Super { dict, .. } => builds_settled(dict, settled, shapes),
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => {
+            builds_settled(dict, settled, shapes)
+        }
+        Dict::Apply { func, args } => builds_settled(func, settled, shapes) && all(args),
         Dict::Value { module, name } => named_quietly(shapes, module, name),
         _ => true,
     }

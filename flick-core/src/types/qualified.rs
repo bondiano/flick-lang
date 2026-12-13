@@ -299,10 +299,19 @@ impl Checker<'_> {
         for (index, superclass) in supers.iter().enumerate() {
             let slot = super::classes::super_slot(&supers, index);
             let head = superclass.substitute(&subst);
-            fields.push((
-                Elem::named(&slot),
-                super::module_contract::dictionary_type(&head)?,
-            ));
+            let field_ty = match head {
+                Type::Forall {
+                    vars,
+                    constraints,
+                    body,
+                } => Type::Forall {
+                    vars,
+                    constraints,
+                    body: Box::new(super::module_contract::dictionary_type(&body)?),
+                },
+                other => super::module_contract::dictionary_type(&other)?,
+            };
+            fields.push((Elem::named(&slot), field_ty));
             runtime_slots.push((slot.clone(), format!("${slot}")));
         }
         for method in methods {

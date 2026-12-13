@@ -186,8 +186,58 @@ impl<'a> Types<'a> {
         }
     }
 
-    /// The dictionary type of a constraint C τ̄, with kinded arguments.
+    /// The dictionary type of a constraint C τ̄ (or quantified constraint
+    /// `forall ᾱ. P̄ => H`), with kinded arguments.
     pub fn constraint(&self, c: &fc::Type) -> Type {
+        if let fc::Type::Forall {
+            vars,
+            constraints,
+            body,
+        } = c
+        {
+            let inner = self.under(vars, constraints);
+            let mut out = inner.constraint(body);
+            for premise in constraints.iter().rev().filter(|p| passes(p)) {
+                out = Type::fun(inner.constraint(premise), Stage::Pure, out);
+            }
+            for premise in constraints.iter().filter(|p| !passes(p)) {
+                if let (head, args) = premise.spine()
+                    && let [r, s] = &args[..]
+                    && head.is_lang(Lang::Provided)
+                {
+                    out = out.with_provided(&inner.row(r), &inner.ty(s));
+                }
+            }
+            let outlives = constraints
+                .iter()
+                .filter(|p| !passes(p))
+                .filter_map(|p| match p.spine() {
+                    (head, args) if head.is_lang(Lang::Outlives) => match &args[..] {
+                        [cap, s] => Some((caps(cap), inner.ty(s))),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            let overlays = constraints
+                .iter()
+                .filter_map(|p| {
+                    let (head, args) = p.spine();
+                    match args.as_slice() {
+                        [a, b, res] if head.is_lang(Lang::Overlay) => {
+                            Some([inner.ty(a), inner.ty(b), inner.ty(res)])
+                        }
+                        _ => None,
+                    }
+                })
+                .collect();
+            return Type::Forall(Rc::new(Scheme {
+                overlays,
+                vars: binders(vars),
+                body: out,
+                outlives,
+            }));
+        }
         let (head, args) = c.spine();
         match head {
             fc::Type::Con { module, name } => {

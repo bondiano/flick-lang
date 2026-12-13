@@ -431,7 +431,16 @@ fn collect_dict_reads(
             out.insert(resolver.value_id(module, name)?);
             Some(())
         }
-        Dict::Super { dict, .. } => collect_dict_reads(dict, resolver, out),
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => {
+            collect_dict_reads(dict, resolver, out)
+        }
+        Dict::Apply { func, args } => {
+            collect_dict_reads(func, resolver, out)?;
+            for arg in args {
+                collect_dict_reads(arg, resolver, out)?;
+            }
+            Some(())
+        }
         Dict::Structural { fields, .. } => {
             for field in fields {
                 collect_dict_reads(field, resolver, out)?;

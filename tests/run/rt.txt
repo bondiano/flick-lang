@@ -119,6 +119,7 @@ codegen/numeric_classes
 codegen/orelse
 codegen/patterns
 codegen/pure_main
+codegen/quantified_superclasses
 codegen/question
 codegen/ranges
 codegen/recursion

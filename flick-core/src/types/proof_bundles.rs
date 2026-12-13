@@ -76,25 +76,36 @@ impl Checker<'_> {
         match lawful {
             Ok((constraint, subject)) => {
                 let constraint = self.zonk(&constraint);
-                self.bundle(&constraint, data)
-                    .map_or(GoalType::Malformed, |bundle| {
-                        GoalType::Lawful(Bundle { subject, ..bundle })
-                    })
+                match self.bundle(&constraint, data) {
+                    Ok(bundle) => GoalType::Lawful(Bundle { subject, ..bundle }),
+                    Err(Some(why)) => GoalType::Outside(why),
+                    Err(None) => GoalType::Malformed,
+                }
             }
             Err(why) => GoalType::Outside(why),
         }
     }
 
-    fn bundle(&mut self, constraint: &Type, data: &mut logic::Data) -> Option<Bundle> {
-        let ((module, class), args) = split(constraint)?;
+    fn bundle(
+        &mut self,
+        constraint: &Type,
+        data: &mut logic::Data,
+    ) -> Result<Bundle, Option<String>> {
+        let ((module, class), args) = split(constraint).ok_or(None)?;
         let (module, class) = (module.to_owned(), class.to_owned());
         let args: Vec<Type> = args.into_iter().cloned().collect();
-        let info = self.class_info(&module, &class)?;
+        let info = self.class_info(&module, &class).ok_or(None)?;
         let subst: Vec<(String, Type)> = (info.params.iter().cloned())
             .zip(args.iter().cloned())
             .collect();
         let mut supers = Vec::new();
         for (i, s) in info.supers.iter().enumerate() {
+            if matches!(s, Type::Forall { .. }) {
+                return Err(Some(format!(
+                    "`{class}` has quantified superclass `{}` which proof bundles do not support",
+                    self.show(s)
+                )));
+            }
             supers.push((
                 super_slot(&info.supers, i),
                 self.bundle(&s.substitute(&subst), data)?,
@@ -107,7 +118,7 @@ impl Checker<'_> {
                 self.logic_type(&a, data)
             })
             .collect();
-        Some(Bundle {
+        Ok(Bundle {
             module,
             class,
             args,

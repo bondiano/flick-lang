@@ -296,7 +296,15 @@ impl Lower<'_> {
                         bind(lower, key, arg);
                     }
                 }
-                Dict::Super { dict, .. } => bind(lower, key, dict),
+                Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => {
+                    bind(lower, key, dict);
+                }
+                Dict::Apply { func, args } => {
+                    bind(lower, key, func);
+                    for arg in args {
+                        bind(lower, key, arg);
+                    }
+                }
                 Dict::Structural { fields, .. } => {
                     for field in fields {
                         bind(lower, key, field);

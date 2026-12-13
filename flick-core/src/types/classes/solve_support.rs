@@ -1,8 +1,8 @@
 //! Functional-dependency improvement and structural record/tuple instances
 //! supporting the main instance solver (`solve.rs`).
 
-use super::matching::{Match, Subst, match_type};
-use super::solve::{Givens, Outcome};
+use super::matching::{Match, Subst, match_type, match_type_for_vars};
+use super::solve::{ClosedGivens, Givens, Outcome, QuantGiven};
 use super::{Dict, split, vars};
 use crate::types::Checker;
 use crate::types::env::Instance;
@@ -17,7 +17,7 @@ impl Checker<'_> {
         &self,
         class: &Type,
         input: &Type,
-        givens: &Givens,
+        givens: &ClosedGivens,
     ) -> Option<Type> {
         let (class_name, _) = split(class)?;
         let info = self.class_info(class_name.0, class_name.1)?;
@@ -28,7 +28,7 @@ impl Checker<'_> {
         if !produces_all {
             return None;
         }
-        for (given, _) in givens {
+        for (given, _) in &givens.atomic {
             if let Some((name, args)) = split(given)
                 && name == class_name
                 && args.first().copied() == Some(input)
@@ -154,11 +154,79 @@ impl Checker<'_> {
         false
     }
 
+    /// A quantified given whose head matches the determining arguments of a
+    /// functional dependency fixes the determined ones.
+    pub(super) fn improve_by_quant_givens(
+        &mut self,
+        quant: &[QuantGiven],
+        class: (&str, &str),
+        args: &[Type],
+    ) -> bool {
+        let Some(info) = self.class_info(class.0, class.1) else {
+            return false;
+        };
+        for q in quant {
+            let Some((q_class, pattern)) = split(&q.head) else {
+                continue;
+            };
+            if q_class != class {
+                continue;
+            }
+            for fd in &info.fundeps {
+                let mut subst = Subst::new();
+                let determined = fd
+                    .from
+                    .iter()
+                    .all(|&i| match (pattern.get(i), args.get(i)) {
+                        (Some(p), Some(t)) => {
+                            match_type_for_vars(&q.vars, p, t, &mut subst) == Match::Yes
+                        }
+                        _ => false,
+                    });
+                if !determined {
+                    continue;
+                }
+                if fd.to.iter().any(|&j| match (pattern.get(j), args.get(j)) {
+                    (Some(p), Some(t)) => {
+                        match_type_for_vars(&q.vars, p, t, &mut subst) == Match::No
+                    }
+                    _ => true,
+                }) {
+                    continue;
+                }
+                let attempt = self.inference_trial(|this| {
+                    let mut candidate = subst.clone();
+                    let mut changed = false;
+                    for &j in &fd.to {
+                        let (Some(p), Some(t)) = (pattern.get(j), args.get(j)) else {
+                            return Err(());
+                        };
+                        for v in vars(p) {
+                            if q.vars.iter().any(|b| b.name == v)
+                                && !candidate.iter().any(|(n, _)| *n == v)
+                            {
+                                candidate.push((v, this.fresh()));
+                            }
+                        }
+                        let target = p.substitute(&candidate);
+                        this.unify(t, &target).map_err(|_| ())?;
+                        changed |= this.canon(t) != *t;
+                    }
+                    Ok(changed)
+                });
+                if attempt == Ok(true) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// `C { a : A; b : B }` from `C A` and `C B`, `C (A, B)` likewise.
     pub(super) fn structural_instance(
         &mut self,
         c: &Type,
-        givens: &Givens,
+        givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let (head, args) = c.spine();

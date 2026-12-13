@@ -199,6 +199,20 @@ fn dict_uses(dict: &Dict, bound: &HashSet<String>) -> bool {
             args.iter().any(|d| dict_uses(d, bound))
         }
         Dict::Super { dict, .. } => dict_uses(dict, bound),
+        Dict::Lambda { params, body } => {
+            if params.is_empty() {
+                dict_uses(body, bound)
+            } else {
+                let mut inner = bound.clone();
+                for p in params {
+                    inner.remove(p);
+                }
+                dict_uses(body, &inner)
+            }
+        }
+        Dict::Apply { func, args } => {
+            dict_uses(func, bound) || args.iter().any(|d| dict_uses(d, bound))
+        }
         Dict::Value { .. } | Dict::Primitive { .. } | Dict::Site { .. } | Dict::Error => false,
     }
 }

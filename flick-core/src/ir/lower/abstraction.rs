@@ -6,6 +6,15 @@ fn given(dict: &Dict, names: &[String]) -> bool {
     match dict {
         Dict::Given(name) => names.contains(name),
         Dict::Super { dict, .. } => given(dict, names),
+        Dict::Lambda { params, body } => {
+            let remaining: Vec<String> = names
+                .iter()
+                .filter(|n| !params.contains(n))
+                .cloned()
+                .collect();
+            !remaining.is_empty() && given(body, &remaining)
+        }
+        Dict::Apply { func, args } => given(func, names) || args.iter().any(|d| given(d, names)),
         Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
             args.iter().any(|d| given(d, names))
         }

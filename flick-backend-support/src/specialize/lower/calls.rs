@@ -503,6 +503,14 @@ impl LowerCtx<'_, '_> {
                 dict: Box::new(self.lower_runtime_dict(inner)?),
                 class: class.clone(),
             }),
+            Dict::Lambda { params, body } => Ok(SpecDict::Lambda {
+                params: params.clone(),
+                body: Box::new(self.lower_runtime_dict(body)?),
+            }),
+            Dict::Apply { func, args } => Ok(SpecDict::Apply {
+                func: Box::new(self.lower_runtime_dict(func)?),
+                args: self.lower_runtime_dicts(args)?,
+            }),
             Dict::Structural { class, fields } => Ok(SpecDict::Structural {
                 class: class.clone(),
                 fields: self.lower_runtime_dicts(fields)?,

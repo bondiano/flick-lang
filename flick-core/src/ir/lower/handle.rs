@@ -482,7 +482,15 @@ fn as_given(e: &mut Expr, given: &[(String, String)]) {
                     dict(d, given);
                 }
             }
-            Dict::Super { dict: inner, .. } => dict(inner, given),
+            Dict::Super { dict: inner, .. } | Dict::Lambda { body: inner, .. } => {
+                dict(inner, given);
+            }
+            Dict::Apply { func, args } => {
+                dict(func, given);
+                for arg in args {
+                    dict(arg, given);
+                }
+            }
             Dict::Given(_)
             | Dict::Value { .. }
             | Dict::Opened { .. }

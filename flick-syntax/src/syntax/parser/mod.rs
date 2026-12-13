@@ -15,6 +15,7 @@ mod conditional;
 mod contracts;
 mod control;
 mod decl;
+mod decl_context;
 mod expr;
 mod fragment;
 mod handlers;
@@ -661,6 +662,8 @@ mod section_owner_tests;
 mod section_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_classes;
 #[cfg(test)]
 mod type_let_tests;
 #[cfg(test)]

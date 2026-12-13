@@ -11,7 +11,7 @@ pub(super) fn match_neutral(a: &Type, b: &Type) -> Option<Match> {
 use crate::types::Elem;
 use crate::types::local_storage::is_storage_slot;
 use crate::types::regions::strip_live;
-use crate::types::ty::{Index, Row, Type};
+use crate::types::ty::{Binder, Index, Row, Type};
 use crate::types::type_let::waits;
 
 /// Whether a head matches; `Unknown` when only unknown types in the
@@ -38,9 +38,29 @@ pub type Subst = Vec<(String, Type)>;
 
 /// Binds the variables of `pattern` so that it equals `target`.
 pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
+    match_type_inner(None, pattern, target, subst)
+}
+
+/// Binds only variables listed in `bound_vars` so that `pattern` equals `target`;
+/// any other `Type::Var` in `pattern` matches rigidly.
+pub fn match_type_for_vars(
+    bound_vars: &[Binder],
+    pattern: &Type,
+    target: &Type,
+    subst: &mut Subst,
+) -> Match {
+    match_type_inner(Some(bound_vars), pattern, target, subst)
+}
+
+fn match_type_inner(
+    bound_vars: Option<&[Binder]>,
+    pattern: &Type,
+    target: &Type,
+    subst: &mut Subst,
+) -> Match {
     match (pattern, target) {
         (_, Type::Error) => Match::Yes,
-        (Type::Var(v), _) => {
+        (Type::Var(v), _) if bound_vars.is_none_or(|vs| vs.iter().any(|b| b.name == *v)) => {
             if is_storage_slot(target) {
                 return Match::No;
             }
@@ -59,16 +79,18 @@ pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
         // names; a call is never taken apart to choose its arguments
         (_, Type::Index(_)) if waits(target) => Match::Unknown,
         (Type::Index(p), Type::Index(t)) => match (&**p, &**t) {
-            (Index::List(ps), Index::List(ts)) if ps.len() == ts.len() => ps
-                .iter()
-                .zip(ts)
-                .fold(Match::Yes, |m, (a, b)| m.and(|| match_type(a, b, subst))),
+            (Index::List(ps), Index::List(ts)) if ps.len() == ts.len() => {
+                ps.iter().zip(ts).fold(Match::Yes, |m, (a, b)| {
+                    m.and(|| match_type_inner(bound_vars, a, b, subst))
+                })
+            }
             _ if p == t => Match::Yes,
             _ => Match::No,
         },
         _ if let Some(result) = match_neutral(pattern, target) => result,
         (Type::App { head: h1, arg: a1 }, Type::App { head: h2, arg: a2 }) => {
-            match_type(h1, h2, subst).and(|| match_type(a1, a2, subst))
+            match_type_inner(bound_vars, h1, h2, subst)
+                .and(|| match_type_inner(bound_vars, a1, a2, subst))
         }
         (
             Type::Fun {
@@ -84,18 +106,19 @@ pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
         ) => {
             let effects = match (e1, e2) {
                 (None, None) => Match::Yes,
-                (Some(x), Some(y)) => match_type(&x.services, &y.services, subst)
-                    .and(|| match_type(&x.errors, &y.errors, subst)),
+                (Some(x), Some(y)) => match_type_inner(bound_vars, &x.services, &y.services, subst)
+                    .and(|| match_type_inner(bound_vars, &x.errors, &y.errors, subst)),
                 _ => Match::No,
             };
             effects
-                .and(|| match_type(p1, p2, subst))
-                .and(|| match_type(r1, r2, subst))
+                .and(|| match_type_inner(bound_vars, p1, p2, subst))
+                .and(|| match_type_inner(bound_vars, r1, r2, subst))
         }
-        (Type::Tuple(x), Type::Tuple(y)) if x.len() == y.len() => x
-            .iter()
-            .zip(y)
-            .fold(Match::Yes, |m, (a, b)| m.and(|| match_type(a, b, subst))),
+        (Type::Tuple(x), Type::Tuple(y)) if x.len() == y.len() => {
+            x.iter().zip(y).fold(Match::Yes, |m, (a, b)| {
+                m.and(|| match_type_inner(bound_vars, a, b, subst))
+            })
+        }
         (
             Type::Captured {
                 ty: p,
@@ -107,8 +130,11 @@ pub fn match_type(pattern: &Type, target: &Type, subst: &mut Subst) -> Match {
                 captures: c2,
                 ..
             },
-        ) => match_type(p, t, subst).and(|| match_type(c1, c2, subst)),
-        (Type::Record(p), Type::Record(t)) | (Type::Row(p), Type::Row(t)) => match_row(p, t, subst),
+        ) => match_type_inner(bound_vars, p, t, subst)
+            .and(|| match_type_inner(bound_vars, c1, c2, subst)),
+        (Type::Record(p), Type::Record(t)) | (Type::Row(p), Type::Row(t)) => {
+            match_row(bound_vars, p, t, subst)
+        }
         _ if pattern == target => Match::Yes,
         _ => Match::No,
     }
@@ -145,12 +171,17 @@ fn strip_pure_fun_caps(ty: &Type) -> Type {
 
 /// Every labelled entry of the pattern is in the target, but `Live`; the
 /// pattern's tail takes the rest.
-fn match_row(pattern: &Row, target: &Row, subst: &mut Subst) -> Match {
+fn match_row(
+    bound_vars: Option<&[Binder]>,
+    pattern: &Row,
+    target: &Row,
+    subst: &mut Subst,
+) -> Match {
     let open = matches!(target.tail.as_deref(), Some(Type::Meta(_)));
     let mut result = Match::Yes;
     for (label, p) in &pattern.entries {
         result = result.and(|| match target.get(label) {
-            Some(t) => match_type(p, t, subst),
+            Some(t) => match_type_inner(bound_vars, p, t, subst),
             None if open => Match::Unknown,
             None => Match::No,
         });
@@ -167,8 +198,9 @@ fn match_row(pattern: &Row, target: &Row, subst: &mut Subst) -> Match {
         None if target.tail.is_some() => Match::No,
         None => Match::Yes,
         Some(tail) => match (&rest[..], target.tail.as_deref()) {
-            ([], Some(t)) => match_type(tail, t, subst),
-            _ => match_type(
+            ([], Some(t)) => match_type_inner(bound_vars, tail, t, subst),
+            _ => match_type_inner(
+                bound_vars,
                 tail,
                 &Type::Row(Row {
                     entries: rest,

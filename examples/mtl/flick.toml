@@ -14,6 +14,9 @@ target = "js"
 [target.js]
 runtime = "effect"
 
+[tools]
+"flick/go" = ["go"]
+
 # the laws test imports `Monoids`, a module of `std`: this repository's,
 # not the release a compiler fetches
 [dependencies]

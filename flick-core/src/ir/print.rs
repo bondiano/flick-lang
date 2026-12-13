@@ -101,6 +101,13 @@ pub fn dict(d: &Dict) -> String {
         Dict::Opened { binder, field } => format!("@{binder}.{field}"),
         Dict::Field(local) => format!("@{local}"),
         Dict::Super { dict: d, class } => format!("{}.{class}", dict(d)),
+        Dict::Lambda { params, body } => {
+            format!("(\\({}) -> {})", params.join(", "), dict(body))
+        }
+        Dict::Apply { func, args } => {
+            let args: Vec<String> = args.iter().map(dict).collect();
+            format!("{}({})", dict(func), args.join(", "))
+        }
         Dict::Structural { class, fields } => {
             let fields: Vec<String> = fields.iter().map(dict).collect();
             format!("{class}{{{}}}", fields.join(", "))

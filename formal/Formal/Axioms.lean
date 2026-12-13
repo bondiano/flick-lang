@@ -37,6 +37,7 @@ import Formal.Axioms.Memory
 import Formal.Axioms.Bytecode
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
+import Formal.Axioms.QuantSuper
 import Formal.HotSwap
 import Formal.Ownership
 

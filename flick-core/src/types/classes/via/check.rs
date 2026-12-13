@@ -177,6 +177,19 @@ impl Checker<'_> {
                 );
                 None
             }
+            Outcome::Conflict(part, paths) => {
+                let shown = self.show(&part);
+                self.error(
+                    codes::C003,
+                    d.span,
+                    format!(
+                        "conflicting evidence for `{shown}` while deriving `{}` via `{shown_strategy}`: matched by {}",
+                        d.instance.name,
+                        paths.join(" and ")
+                    ),
+                );
+                None
+            }
             Outcome::Budget(_) => {
                 self.error(
                     codes::C013,

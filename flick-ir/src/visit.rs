@@ -12,7 +12,16 @@ impl Expr {
                 Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
                     args.iter().map(|dict| dictionary(dict, name)).sum()
                 }
-                Dict::Super { dict, .. } => dictionary(dict, name),
+                Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => {
+                    dictionary(dict, name)
+                }
+                Dict::Apply { func, args } => {
+                    dictionary(func, name)
+                        + args
+                            .iter()
+                            .map(|dict| dictionary(dict, name))
+                            .sum::<usize>()
+                }
                 Dict::Given(_)
                 | Dict::Value { .. }
                 | Dict::Primitive { .. }
@@ -527,5 +536,46 @@ mod tests {
             }
         });
         assert_eq!(seen, [3, 4]);
+    }
+
+    #[test]
+    fn quantified_dict_lambda_and_apply_traverse_locals_and_globals() {
+        let dict = Dict::Lambda {
+            params: vec!["$q0".into()],
+            body: Box::new(Dict::Apply {
+                func: Box::new(Dict::Super {
+                    dict: Box::new(Dict::Opened {
+                        binder: "shared".into(),
+                        field: "mt".into(),
+                    }),
+                    class: "Monad".into(),
+                }),
+                args: vec![
+                    Dict::Instance {
+                        module: "Mtl".into(),
+                        name: "Monad Identity".into(),
+                        args: vec![Dict::Field("shared".into())],
+                    },
+                    Dict::Given("$q0".into()),
+                ],
+            }),
+        };
+        let mut globals = Vec::new();
+        dict.each_global(&mut |is_inst, m, n| {
+            globals.push((is_inst, m.to_owned(), n.to_owned()));
+        });
+        assert_eq!(
+            globals,
+            vec![(true, "Mtl".to_owned(), "Monad Identity".to_owned())]
+        );
+        let expr = Expr::new(
+            ExprKind::Method {
+                dict,
+                name: "flat_map".into(),
+                type_args: Vec::new(),
+            },
+            at(),
+        );
+        assert_eq!(expr.uses("shared"), 2);
     }
 }

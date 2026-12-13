@@ -119,6 +119,20 @@ impl<'e> Collector<'_, 'e> {
             Dict::Opened { binder, .. } => self.visit_local(binder),
             Dict::Field(local) => self.visit_local(local),
             Dict::Super { dict, .. } => self.visit_dict(dict),
+            Dict::Lambda { params, body } => {
+                let mark = self.bound_givens.len();
+                for p in params {
+                    self.bound_givens.push(p.as_str());
+                }
+                self.visit_dict(body);
+                self.bound_givens.truncate(mark);
+            }
+            Dict::Apply { func, args } => {
+                self.visit_dict(func);
+                for arg in args {
+                    self.visit_dict(arg);
+                }
+            }
             Dict::Structural { fields, .. } => {
                 for f in fields {
                     self.visit_dict(f);
