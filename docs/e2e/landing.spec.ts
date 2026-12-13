@@ -22,6 +22,41 @@ test("the homepage serves its styles and wordmark from the site root", async ({ 
   await expect.poll(() => wordmark.evaluate(image => image instanceof HTMLImageElement && image.naturalWidth > 0)).toBe(true);
 });
 
+test("the train's overhead line supports stand out against the dark sky", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/");
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    // Sample a strip through the first mast and adjacent sky in express.webp.
+    // Measure against the image, since narrow screens crop its right side.
+    const clip = await page.locator(".hero-landscape img").evaluate(image => {
+      const box = image.getBoundingClientRect();
+      return { x: box.x + box.width * 0.35, y: box.y + box.height * 0.38, width: box.width * 0.03, height: 1 };
+    });
+    const strip = await page.screenshot({ clip, scale: "css" });
+    const contrast = await page.evaluate(async png => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + png;
+      await image.decode();
+      const ctx = document.createElement("canvas").getContext("2d");
+      if (!ctx) throw new Error("no canvas");
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(0, 0, image.width, 1).data;
+      const channel = (offset: number) => {
+        const value = (pixels[offset] ?? 0) / 255;
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+      };
+      const luminance = Array.from({ length: image.width }, (_, x) => {
+        const i = x * 4;
+        return 0.2126 * channel(i) + 0.7152 * channel(i + 1) + 0.0722 * channel(i + 2);
+      });
+      return (Math.max(...luminance) + 0.05) / (Math.min(...luminance) + 0.05);
+    }, strip.toString("base64"));
+    expect.soft(contrast, `${width}px`).toBeGreaterThanOrEqual(3);
+  }
+});
+
 for (const locale of ["", "ru/"]) {
   test(`the map clears the train and continues into the route when stacked (${locale || "en/"})`, async ({ page }) => {
     await page.goto(`/${locale}`);

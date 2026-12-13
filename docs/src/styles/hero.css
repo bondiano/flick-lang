@@ -1,9 +1,19 @@
 .hero {
   --sky: color-mix(in srgb, var(--sl-color-accent-low) 52%, var(--sl-color-bg));
+  --landscape-min-width: 35rem;
   display: grid;
   grid-template-columns: var(--home-gutter) minmax(0, 1fr) var(--home-gutter);
 }
 .hero::before { content: ''; grid-area: 1 / 1 / 3 / -1; background: var(--sky); }
+/* Keep the sunset aligned with the sun when phones crop the right side of the landscape. */
+:root[data-theme='dark'] .hero::before {
+  background-image:
+    radial-gradient(ellipse 52% 49% at 11% 62%, #ffac76, #ee798777 54%, transparent),
+    linear-gradient(transparent, #312d67 23%, #756dc0 41%, #ba9fd4 54%, #ffcb99 67%);
+  background-size: max(100%, var(--landscape-min-width)) max(9.5rem, 27vw);
+  background-position: left bottom;
+  background-repeat: no-repeat;
+}
 .hero-copy { grid-area: 1 / 2; display: grid; align-content: center; gap: clamp(1rem, 1.4vw, 1.5rem); padding-top: clamp(2rem, 3.5vw, 4rem); min-width: 0; }
 .hero-copy h1 { margin: 0; font-size: clamp(2.1rem, 10.2vw, 5rem); font-weight: 800; line-height: 1.02; letter-spacing: -0.035em; }
 .hero-copy h1 span { color: var(--sl-color-accent); }
@@ -80,7 +90,7 @@
 
 /* On narrow screens the landscape separates the introduction from the demo. */
 .hero-landscape { grid-area: 2 / 1 / 3 / -1; overflow: clip; padding-top: 1.5rem; pointer-events: none; }
-.hero-landscape img { display: block; width: 100%; min-width: 35rem; height: max(8rem, 22.5vw); object-fit: cover; object-position: left bottom; }
+.hero-landscape img { display: block; width: 100%; min-width: var(--landscape-min-width); height: max(8rem, 22.5vw); object-fit: cover; object-position: left bottom; }
 
 @media (max-width: 39.99rem) {
   .action { min-height: 44px; padding-inline: 1rem; }
