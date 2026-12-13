@@ -25,12 +25,14 @@ use crate::native::hooks::{RegionBailoutHook, RegionBailoutKind};
 use crate::opcode::Prepared as EnginePrepared;
 use flick_vm_core::Heap;
 
-const HEAVY_BOUNDARY_NODES: usize = 1024;
+const HEAVY_BOUNDARY_NODES: usize = 64;
 
 pub(crate) enum RegionRunOutcome {
     Completed {
         result: RegVal,
         remaining_fuel: u64,
+        fuel_consumed: u64,
+        boundary_nodes: usize,
         heavy_boundary: bool,
     },
     Bailout {
@@ -82,6 +84,8 @@ pub(crate) fn execute_region_entry(
     };
     let acquired = handle.with_execution(&mut |exec: &mut dyn RegionExecution| {
         exec.host_data_mut().reset();
+        exec.host_data_mut().node_budget =
+            (hook == RegionBailoutHook::None).then_some(HEAVY_BOUNDARY_NODES);
         let fuel_i64 = if fuel == u64::MAX {
             i64::MAX
         } else {
@@ -211,20 +215,24 @@ pub(crate) fn execute_region_entry(
             }
         };
 
+        let end_fuel = exec.fuel().max(0);
+        let fuel_consumed = u64::try_from(fuel_i64.saturating_sub(end_fuel)).unwrap_or(0);
         let remaining_fuel = if fuel == u64::MAX {
             u64::MAX
         } else {
-            u64::try_from(exec.fuel().max(0)).unwrap_or(0)
+            u64::try_from(end_fuel).unwrap_or(0)
         };
+        let boundary_nodes = exec
+            .host_data()
+            .boundary_nodes
+            .saturating_add(unmarshal_nodes);
 
         outcome = RegionRunOutcome::Completed {
             result,
             remaining_fuel,
-            heavy_boundary: exec
-                .host_data()
-                .boundary_nodes
-                .saturating_add(unmarshal_nodes)
-                > HEAVY_BOUNDARY_NODES,
+            fuel_consumed,
+            boundary_nodes,
+            heavy_boundary: boundary_nodes > HEAVY_BOUNDARY_NODES,
         };
     });
 

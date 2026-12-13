@@ -114,7 +114,13 @@ fn marshal_value<'a>(
     while let Some(task) = work.pop() {
         match task {
             MarshalWork::Visit(val) => {
-                host.host_data_mut().boundary_nodes += 1;
+                let data = host.host_data_mut();
+                data.boundary_nodes += 1;
+                if let Some(budget) = data.node_budget
+                    && data.boundary_nodes > budget
+                {
+                    return Err(RegionBailoutKind::Guard);
+                }
                 match val {
                     Value::Unit => results.push(val_unit()),
                     Value::Bool(b) => results.push(val_bool(*b)),
@@ -135,15 +141,16 @@ fn marshal_value<'a>(
                         if heap.cell_contents(execution, handle).is_err() {
                             return Err(RegionBailoutKind::CellIdentity);
                         }
-                        if let Some(pos) = host.host_data().ext_cells.iter().position(|c| {
-                            c.id() == handle.id() && c.execution() == handle.execution()
-                        }) {
-                            results.push(val_external_cell(pos as u32));
+                        let key = (handle.id(), handle.execution());
+                        if let Some(&pos) = host.host_data().ext_cell_ids.get(&key) {
+                            results.push(val_external_cell(pos));
                         } else {
-                            let idx = host.host_data().ext_cells.len() as u32;
-                            host.host_data_mut()
-                                .ext_cells
+                            let idx = u32::try_from(host.host_data().ext_cells.len())
+                                .map_err(|_| RegionBailoutKind::ArenaLimit)?;
+                            let data = host.host_data_mut();
+                            data.ext_cells
                                 .push(CellHandle::from_raw(handle.id(), handle.execution()));
+                            data.ext_cell_ids.insert(key, idx);
                             results.push(val_external_cell(idx));
                         }
                     }

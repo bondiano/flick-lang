@@ -9,10 +9,11 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use flick_vm_core::CellHandle;
+use flick_vm_core::{CellHandle, ObjectId};
 
 use super::MAX_INPUTS;
 use super::hooks::RegionBailoutKind;
@@ -46,30 +47,36 @@ pub trait LoopInstance: fmt::Debug + Send + Sync {
 pub struct RegionHostData {
     pub(crate) tables: Arc<RegionTables>,
     pub(crate) ext_cells: Vec<CellHandle>,
+    pub(crate) ext_cell_ids: HashMap<(ObjectId, usize), u32>,
     pub(crate) extra_tags: Vec<String>,
     pub(crate) extra_record_fields: Vec<String>,
     pub(crate) boundary_nodes: usize,
+    pub(crate) node_budget: Option<usize>,
 }
 
 impl RegionHostData {
     /// Creates fresh host state backed by the region's immutable interned tables.
     #[must_use]
-    pub const fn new(tables: Arc<RegionTables>) -> Self {
+    pub fn new(tables: Arc<RegionTables>) -> Self {
         Self {
             tables,
             ext_cells: Vec::new(),
+            ext_cell_ids: HashMap::new(),
             extra_tags: Vec::new(),
             extra_record_fields: Vec::new(),
             boundary_nodes: 0,
+            node_budget: None,
         }
     }
 
     /// Clears transient per-invocation boundary tables before a region entry call.
     pub(crate) fn reset(&mut self) {
         self.ext_cells.clear();
+        self.ext_cell_ids.clear();
         self.extra_tags.clear();
         self.extra_record_fields.clear();
         self.boundary_nodes = 0;
+        self.node_budget = None;
     }
 }
 
