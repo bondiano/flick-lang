@@ -1,0 +1,24 @@
+// The same zero-based input and threshold as the embedded sensor workload.
+module Memory exposing (scan)
+
+import Bytes
+import List
+
+count : Bytes.Bytes -> Int -> Int -> Int
+let rec count bytes i total =
+  if i == Bytes.length bytes then
+    total
+  else
+    match Bytes.get i bytes with
+    | Some value -> count bytes (i + 1) (if value >= 128 then total + 1 else total)
+    | None -> -3
+
+// -1 is an invalid range. Packing or reading a valid range must never fail.
+scan : Int -> Int -> Int
+let scan start end =
+  match Bytes.from_list (List.initialize 64 (fun i -> (73 * i + 19) % 256)) with
+  | Err _ -> -2
+  | Ok bytes ->
+    match Bytes.slice start end bytes with
+    | None -> -1
+    | Some part -> count part 0 0

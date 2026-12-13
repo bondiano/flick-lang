@@ -51,6 +51,14 @@ wasm-backend-tests: backend-fixtures backend-test-runtimes
 wasm-default-backend: backend-test-runtimes
     cargo test -p flick --release --features wasm-plugins --test default_backend -- --include-ignored
 
+# Independent byte-range oracle on core Wasm, WIT, Go, both JS adapters and VM tiers.
+memory-contract mode="full": e2e-compiler
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    cargo build --profile e2e -p flick-wasm-profile --example memory_contract
+    node --test tools/memory-contract/*.test.mjs
+    node tools/memory-contract/index.mjs {{mode}}
+
 # tests/kernel on both JS runtimes, as a Go executable, and on flick-vm's shared
 # primitive library, in debug and release, then the tests/language modules
 # tests/kernel/language.txt lists (`just language` runs them in debug).
