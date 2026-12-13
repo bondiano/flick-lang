@@ -43,6 +43,8 @@ UInt32
 UInt64
 Float32
 Bytes
+Buffer
+Buffer.Local
 Fln.Lex.Text
 Fln.Lex.Strings
 Fln.Lex

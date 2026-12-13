@@ -1,0 +1,31 @@
+module App.Bounded exposing (..)
+
+import Buffer exposing (Buffer, Fin, Managed, Size)
+import Buffer.Local
+
+four : Size 4
+let four = Buffer.double (Buffer.next Buffer.one)
+
+read_at : Buffer m n a -> Fin n -> Option a
+let read_at b i = Buffer.read i b
+
+prefix : Option (Buffer Managed 4 Int)
+let prefix = Buffer.from_list four [10, 20]
+
+last : Option (Fin 4)
+let last = Buffer.fin four 3
+
+bounded : Int -> Option (Option Int)
+let bounded n = Buffer.with_size n Buffer.size
+
+snapshot : Unit -> Option (List Int)
+let snapshot () = mut {
+  match Buffer.Local.make four 0 0 with
+  | None -> None
+  | Some b ->
+    let _ = Buffer.Local.fill b 0 2 7
+    Some (Buffer.Local.freeze b)
+}
+
+built : Option (Buffer Managed 4 Int)
+let built = Buffer.Local.build four 0 0 (fun b -> ignore (Buffer.Local.fill b 0 2 7))
