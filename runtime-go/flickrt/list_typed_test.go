@@ -168,3 +168,66 @@ func TestTypedListOpsMatchErasedRuntime(t *testing.T) {
 		t.Fatalf("ListSortOrdered mismatch: sorted=%v xs=%v", sorted, xs)
 	}
 }
+
+func TestListGetValueO1ZeroAlloc(t *testing.T) {
+	ints := Value([]Value{int32(10), int32(20), int32(30)})
+	if got := ListGetValueInt(1, ints); !got.Ok || got.Val != 20 {
+		t.Fatalf("ListGetValueInt(1): got %+v", got)
+	}
+	if got := ListGetValueInt(-1, ints); got.Ok {
+		t.Fatalf("ListGetValueInt(-1): got %+v", got)
+	}
+	if got := ListGetValueInt(3, ints); got.Ok {
+		t.Fatalf("ListGetValueInt(3): got %+v", got)
+	}
+
+	floats := Value([]Value{float64(1.5), float64(2.5)})
+	if got := ListGetValueFloat(0, floats); !got.Ok || got.Val != 1.5 {
+		t.Fatalf("ListGetValueFloat(0): got %+v", got)
+	}
+	if got := ListGetValueFloat(2, floats); got.Ok {
+		t.Fatalf("ListGetValueFloat(2): got %+v", got)
+	}
+
+	strs := Value([]Value{"a", "b"})
+	if got := ListGetValueString(1, strs); !got.Ok || got.Val != "b" {
+		t.Fatalf("ListGetValueString(1): got %+v", got)
+	}
+
+	bools := Value([]Value{false, true})
+	if got := ListGetValueBool(0, bools); got != OptBoolFalse {
+		t.Fatalf("ListGetValueBool(0): got %v", got)
+	}
+	if got := ListGetValueBool(1, bools); got != OptBoolTrue {
+		t.Fatalf("ListGetValueBool(1): got %v", got)
+	}
+	if got := ListGetValueBool(2, bools); got != OptBoolNone {
+		t.Fatalf("ListGetValueBool(2): got %v", got)
+	}
+
+	refs := Value([]Value{Unit})
+	if got := ListGetValueRef(0, refs); !got.IsSome() || got.Unwrap() != Unit {
+		t.Fatalf("ListGetValueRef(0): got %+v", got)
+	}
+	if got := ListGetValueRef(1, refs); got.IsSome() {
+		t.Fatalf("ListGetValueRef(1): got %+v", got)
+	}
+
+	anys := Value([]Value{int64(42)})
+	if got := ListGetValueAny(0, anys); !got.Ok || got.Val.(int64) != 42 {
+		t.Fatalf("ListGetValueAny(0): got %+v", got)
+	}
+
+	ords := Value([]Value{LT, GT})
+	if got := ListGetValueOpt(1, ords, AsOrdering); !got.Ok || got.Val != 1 {
+		t.Fatalf("ListGetValueOpt(1): got %+v", got)
+	}
+
+	var sink Opt[int32]
+	allocs := testing.AllocsPerRun(100, func() {
+		sink = ListGetValueInt(1, ints)
+	})
+	if !sink.Ok || sink.Val != 20 || allocs != 0 {
+		t.Fatalf("ListGetValueInt allocs=%v sink=%+v", allocs, sink)
+	}
+}

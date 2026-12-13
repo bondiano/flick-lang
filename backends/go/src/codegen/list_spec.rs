@@ -246,6 +246,7 @@ impl<'a> Gen<'a> {
             self.fiber.take(),
             self.returns.take(),
             self.go_types.clone(),
+            self.local_funcs.clone(),
         );
         let (mut stmts, ord) = self.block(|g| {
             for (param, raw_arg) in params.iter().zip([pa, pb]) {
@@ -281,6 +282,7 @@ impl<'a> Gen<'a> {
             self.fiber,
             self.returns,
             self.go_types,
+            self.local_funcs,
         ) = saved;
         stmts.push(statement(a, docvec![a, "return (", ord.doc, " < 0)"]).into());
         stmts
