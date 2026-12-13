@@ -338,6 +338,7 @@ let main () =
     for forbidden in [
         "hamt.go",
         "hamt_typed.go",
+        "hamt_typed_transient.go",
         "hash.go",
         "hash_codec.go",
         "hashmap.go",

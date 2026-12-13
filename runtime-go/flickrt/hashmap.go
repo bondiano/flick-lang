@@ -57,20 +57,12 @@ func fromEntries(fb *Fiber, t *table, entries Value) *table {
 	if len(items) == 0 {
 		return t
 	}
-	token := new(editToken)
-	root, size := t.root, t.size
+	s := t.transient()
 	for _, kv := range items {
 		pair := kv.([]Value)
-		var added bool
-		root, added = root.withTransient(fb, t.w, entry{pair[0], pair[1], t.w.of(fb, pair[0])}, 0, false, token)
-		if added {
-			size++
-		}
+		s.set(fb, pair[0], pair[1], s.w.of(fb, pair[0]), false)
 	}
-	if root == t.root && size == t.size {
-		return t
-	}
-	return &table{t.w, root, size}
+	return s.finish()
 }
 
 // HashMapUnion is `a` with the entries of `b`, which win.
@@ -79,49 +71,44 @@ func HashMapUnion(fb *Fiber, a, b Value) Value {
 	if !ok {
 		return a.(hashMapAny).mapUnion(fb, b)
 	}
-	t := hm.table
-	token := new(editToken)
-	root, size := t.root, t.size
+	s := hm.table.transient()
 	mapEach(b, func(k, v Value, _ int32) bool {
-		var added bool
-		root, added = root.withTransient(fb, t.w, entry{k, v, t.w.of(fb, k)}, 0, false, token)
-		if added {
-			size++
-		}
+		s.set(fb, k, v, s.w.of(fb, k), false)
 		return true
 	})
-	if root == t.root && size == t.size {
+	out := s.finish()
+	if out == hm.table {
 		return a
 	}
-	return mapOf(&table{t.w, root, size})
+	return mapOf(out)
 }
 
 func HashMapRehash(fb *Fiber, w, m Value) Value {
-	out := empty(w)
+	s := empty(w).transient()
 	mapEach(m, func(k, v Value, _ int32) bool {
-		out.putMut(fb, k, v, out.w.of(fb, k), false)
+		s.set(fb, k, v, s.w.of(fb, k), false)
 		return true
 	})
-	return mapOf(out)
+	return mapOf(s.finish())
 }
 
 func HashMapFromList(fb *Fiber, w, entries Value) Value {
-	out := empty(w)
+	s := empty(w).transient()
 	for _, kv := range List(entries) {
 		pair := kv.([]Value)
-		out.putMut(fb, pair[0], pair[1], out.w.of(fb, pair[0]), false)
+		s.set(fb, pair[0], pair[1], s.w.of(fb, pair[0]), false)
 	}
-	return mapOf(out)
+	return mapOf(s.finish())
 }
 
 // HashMapFromSeq consumes a finite sequence of `[key, value]` pairs once in order without a temporary list.
 func HashMapFromSeq(fb *Fiber, w, entries Value) Value {
-	out := empty(w)
+	s := empty(w).transient()
 	for kv := range Iter(fb, entries) {
 		pair := kv.([]Value)
-		out.putMut(fb, pair[0], pair[1], out.w.of(fb, pair[0]), false)
+		s.set(fb, pair[0], pair[1], s.w.of(fb, pair[0]), false)
 	}
-	return mapOf(out)
+	return mapOf(s.finish())
 }
 
 func HashMapHas(fb *Fiber, k, m Value) Value {
@@ -208,11 +195,13 @@ func HashMapModifyHash(fb *Fiber, k, h, f, m Value) Value {
 
 func HashMapModify(fb *Fiber, k, f, m Value) Value {
 	if hm, ok := m.(HashMap); ok {
-		h := hm.w.of(fb, k)
-		if v, ok := hm.get(fb, k, h); ok {
-			return mapOf(hm.set(fb, k, Apply(fb, f, v), h, false))
+		root, found := hm.root.modifyTransient(fb, hm.w, k, hm.w.of(fb, k), 0, func(fb *Fiber, v Value) Value {
+			return Apply(fb, f, v)
+		}, nil)
+		if !found {
+			return m
 		}
-		return m
+		return mapOf(&table{hm.w, root, hm.size})
 	}
 	tm := m.(hashMapAny)
 	if v, ok := tm.mapGet(fb, k); ok {
@@ -230,20 +219,15 @@ func HashMapRemoveMany(fb *Fiber, ks, m Value) Value {
 	if !ok {
 		return m.(hashMapAny).mapRemoveMany(fb, keys)
 	}
-	t := hm.table
-	token := new(editToken)
-	root, size := t.root, t.size
+	s := hm.table.transient()
 	for _, k := range keys {
-		var removed bool
-		root, removed = root.withoutTransient(fb, t.w, k, t.w.of(fb, k), 0, token)
-		if removed {
-			size--
-		}
+		s.deleteKey(fb, k, s.w.of(fb, k))
 	}
-	if root == t.root && size == t.size {
+	out := s.finish()
+	if out == hm.table {
 		return m
 	}
-	return mapOf(&table{t.w, root, size})
+	return mapOf(out)
 }
 
 func HashMapSetMany(fb *Fiber, entries, m Value) Value {
@@ -259,15 +243,14 @@ func HashMapSetMany(fb *Fiber, entries, m Value) Value {
 
 // mappedValues builds a new dynamic table by transforming each entry of `m` in walk order.
 func mappedValues(m Value, f func(k, v Value) (Value, bool)) *table {
-	out := empty(mapWitness(m))
+	s := empty(mapWitness(m)).transient()
 	mapEach(m, func(k, v Value, h int32) bool {
 		if nv, ok := f(k, v); ok {
-			out.root, _ = out.root.withMut(nil, nil, entry{k, nv, h}, 0, false)
-			out.size++
+			s.putUnique(entry{k, nv, h})
 		}
 		return true
 	})
-	return out
+	return s.finish()
 }
 
 func HashMapMap(fb *Fiber, f, m Value) Value {
@@ -276,16 +259,16 @@ func HashMapMap(fb *Fiber, f, m Value) Value {
 
 // HashMapFlatMap is the union of what `f` makes of each entry, in order.
 func HashMapFlatMap(fb *Fiber, f, m Value) Value {
-	out := empty(mapWitness(m))
+	s := empty(mapWitness(m)).transient()
 	mapEach(m, func(k, v Value, _ int32) bool {
 		inner := Apply2(fb, f, v, k)
 		mapEach(inner, func(ik, iv Value, _ int32) bool {
-			out.putMut(fb, ik, iv, out.w.of(fb, ik), false)
+			s.set(fb, ik, iv, s.w.of(fb, ik), false)
 			return true
 		})
 		return true
 	})
-	return mapOf(out)
+	return mapOf(s.finish())
 }
 
 func HashMapReduce(fb *Fiber, zero, f, m Value) Value {

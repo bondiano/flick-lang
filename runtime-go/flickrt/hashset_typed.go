@@ -90,23 +90,18 @@ func (s *typedSet[K]) setUnion(fb *Fiber, other Value) Value {
 		if os.size == 0 {
 			return s
 		}
-		token := new(editToken)
-		root, size := s.root, s.size
+		sess := newTypedSession(s.root, s.size)
 		os.root.each(func(k K, _ struct{}, h int32) bool {
-			var added bool
-			root, added = root.withTransient(tentry[K, struct{}]{key: k, hash: h}, 0, true, token)
-			if added {
-				size++
-			}
+			sess.set(k, struct{}{}, h, true)
 			return true
 		})
-		if root == s.root && size == s.size {
+		root, size, changed := sess.finish()
+		if !changed {
 			return s
 		}
 		return &typedSet[K]{meta: s.meta, root: root, size: size}
 	}
-	token := new(editToken)
-	root, size := s.root, s.size
+	sess := newTypedSession(s.root, s.size)
 	fallback := false
 	setEach(other, func(k Value, _ int32) bool {
 		tk, ok := s.meta.fromKeyValue(k)
@@ -114,17 +109,14 @@ func (s *typedSet[K]) setUnion(fb *Fiber, other Value) Value {
 			fallback = true
 			return false
 		}
-		var added bool
-		root, added = root.withTransient(tentry[K, struct{}]{key: tk, hash: s.meta.hash(tk)}, 0, true, token)
-		if added {
-			size++
-		}
+		sess.set(tk, struct{}{}, s.meta.hash(tk), true)
 		return true
 	})
+	root, size, changed := sess.finish()
 	if fallback {
 		return HashSetUnion(fb, setOf(s.setToTable()), other)
 	}
-	if root == s.root && size == s.size {
+	if !changed {
 		return s
 	}
 	return &typedSet[K]{meta: s.meta, root: root, size: size}
@@ -144,13 +136,12 @@ func (s *typedSet[K]) setEach(f func(k Value, h int32) bool) bool {
 }
 
 func (s *typedSet[K]) setToTable() *table {
-	out := &table{w: s.meta.w}
+	sess := empty(s.meta.w).transient()
 	s.root.each(func(k K, _ struct{}, h int32) bool {
-		out.root, _ = out.root.withMut(nil, nil, entry{s.meta.toKeyValue(k), Unit, h}, 0, false)
-		out.size++
+		sess.putUnique(entry{s.meta.toKeyValue(k), Unit, h})
 		return true
 	})
-	return out
+	return sess.finish()
 }
 
 // HashSetEmptyInt creates an empty typed int32 HashSet.
@@ -283,29 +274,25 @@ func HashSetMemberComparable[K comparable](fb *Fiber, x K, s Value, boxK func(K)
 
 // HashSetFromListSlice builds a HashSet directly from a typed Go slice.
 func HashSetFromListSlice[K any](fb *Fiber, w Value, xs []K, boxK func(K) Value) Value {
-	t := empty(w)
+	s := empty(w).transient()
 	for _, x := range xs {
 		var bx Value = x
 		if boxK != nil {
 			bx = boxK(x)
 		}
-		t.putMut(fb, bx, Unit, t.w.of(fb, bx), true)
+		s.set(fb, bx, Unit, s.w.of(fb, bx), true)
 	}
-	return setOf(t)
+	return setOf(s.finish())
 }
 
 // HashSetFromListIntSlice builds a typed int32 HashSet when `w` is canonical `EqHashInt`.
 func HashSetFromListIntSlice(fb *Fiber, w Value, xs []int32) Value {
 	if wi, ok := w.(*Witness); ok && wi.kind == witnessInt {
-		var root *tnode[int32, struct{}]
-		var size int32
+		sess := newTypedSession[int32, struct{}](nil, 0)
 		for _, x := range xs {
-			var added bool
-			root, added = root.withMut(tentry[int32, struct{}]{key: x, hash: optimize(x)}, 0, true)
-			if added {
-				size++
-			}
+			sess.set(x, struct{}{}, optimize(x), true)
 		}
+		root, size, _ := sess.finish()
 		return &typedSet[int32]{meta: intSetMeta, root: root, size: size}
 	}
 	return HashSetFromListSlice(fb, w, xs, nil)
@@ -314,15 +301,11 @@ func HashSetFromListIntSlice(fb *Fiber, w Value, xs []int32) Value {
 // HashSetFromListStringSlice builds a typed string HashSet when `w` is canonical `EqHashString`.
 func HashSetFromListStringSlice(fb *Fiber, w Value, xs []string) Value {
 	if wi, ok := w.(*Witness); ok && wi.kind == witnessString {
-		var root *tnode[string, struct{}]
-		var size int32
+		sess := newTypedSession[string, struct{}](nil, 0)
 		for _, x := range xs {
-			var added bool
-			root, added = root.withMut(tentry[string, struct{}]{key: x, hash: hashString(x)}, 0, true)
-			if added {
-				size++
-			}
+			sess.set(x, struct{}{}, hashString(x), true)
 		}
+		root, size, _ := sess.finish()
 		return &typedSet[string]{meta: stringSetMeta, root: root, size: size}
 	}
 	return HashSetFromListSlice(fb, w, xs, nil)
@@ -332,15 +315,11 @@ func HashSetFromListStringSlice(fb *Fiber, w Value, xs []string) Value {
 func HashSetFromListComparableSlice[K comparable](fb *Fiber, w Value, xs []K, boxK func(K) Value) Value {
 	if wi, ok := w.(*Witness); ok && wi.kind == witnessComparable {
 		if kc, ok := wi.codec.(*keyCodec[K]); ok {
-			var root *tnode[K, struct{}]
-			var size int32
+			sess := newTypedSession[K, struct{}](nil, 0)
 			for _, x := range xs {
-				var added bool
-				root, added = root.withMut(tentry[K, struct{}]{key: x, hash: kc.hash(x)}, 0, true)
-				if added {
-					size++
-				}
+				sess.set(x, struct{}{}, kc.hash(x), true)
 			}
+			root, size, _ := sess.finish()
 			return &typedSet[K]{meta: newComparableSetMeta[K](kc, wi), root: root, size: size}
 		}
 	}

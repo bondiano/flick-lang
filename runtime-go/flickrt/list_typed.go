@@ -283,20 +283,11 @@ func ListConsSlice[T any](x T, xs []T) []T {
 }
 
 func ListAppendSlice[T any](x T, xs []T) []T {
-	out := make([]T, len(xs)+1)
-	copy(out, xs)
-	out[len(xs)] = x
-	return out
+	return listAppendGrow(x, xs)
 }
 
 func ListConcatSlice[T any](a, b []T) []T {
-	if len(a) == 0 && len(b) == 0 {
-		return []T{}
-	}
-	out := make([]T, len(a)+len(b))
-	copy(out, a)
-	copy(out[len(a):], b)
-	return out
+	return listConcatGrow(a, b)
 }
 
 func ListConcatAllSlice[T any](xss [][]T) []T {

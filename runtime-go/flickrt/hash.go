@@ -102,12 +102,73 @@ func (t *table) set(fb *Fiber, k, v Value, h int32, keep bool) *table {
 	return &table{t.w, root, size}
 }
 
-func (t *table) putMut(fb *Fiber, k, v Value, h int32, keep bool) {
-	root, added := t.root.withMut(fb, t.w, entry{k, v, h}, 0, keep)
-	t.root = root
-	if added {
-		t.size++
+// tableSession runs a sequence of updates over a dynamic HAMT `*table` using a
+// single editToken. Nodes created in this session mutate in place; shared nodes
+// from the starting table are copied at most once. Calling finish closes the
+// token in O(1) so all its nodes become shared and immutable.
+type tableSession struct {
+	w     *Witness
+	root  *hnode
+	size  int32
+	orig  *table
+	token *editToken
+}
+
+func (t *table) transient() tableSession {
+	return tableSession{
+		w:     t.w,
+		root:  t.root,
+		size:  t.size,
+		orig:  t,
+		token: newEditToken(),
 	}
+}
+
+func (s *tableSession) checkOpen() {
+	if s.token.done {
+		panic(Defect{"transient session already finished"})
+	}
+}
+
+func (s *tableSession) set(fb *Fiber, k, v Value, h int32, keep bool) {
+	s.checkOpen()
+	var added bool
+	s.root, added = s.root.withTransient(fb, s.w, entry{k, v, h}, 0, keep, s.token)
+	if added {
+		s.size++
+	}
+}
+
+// putUnique inserts an entry whose key is known not to exist in the session yet.
+func (s *tableSession) putUnique(e entry) {
+	s.checkOpen()
+	s.root, _ = s.root.withTransient(nil, nil, e, 0, false, s.token)
+	s.size++
+}
+
+func (s *tableSession) deleteKey(fb *Fiber, k Value, h int32) {
+	s.checkOpen()
+	var removed bool
+	s.root, removed = s.root.withoutTransient(fb, s.w, k, h, 0, s.token)
+	if removed {
+		s.size--
+	}
+}
+
+func (s *tableSession) modify(fb *Fiber, k Value, h int32, f func(*Fiber, Value) Value) bool {
+	s.checkOpen()
+	var found bool
+	s.root, found = s.root.modifyTransient(fb, s.w, k, h, 0, f, s.token)
+	return found
+}
+
+// finish closes the session in O(1) and returns a persistent *table.
+func (s *tableSession) finish() *table {
+	s.token.finish()
+	if s.orig != nil && s.root == s.orig.root && s.size == s.orig.size {
+		return s.orig
+	}
+	return &table{w: s.w, root: s.root, size: s.size}
 }
 
 func (t *table) deleteKey(fb *Fiber, k Value) *table {
@@ -138,15 +199,14 @@ func (t *table) all() []entry {
 // kept is the table of the entries `keep` keeps, each as it gives it, in
 // the same order.
 func (t *table) kept(keep func(entry) (entry, bool)) *table {
-	out := empty(t.w)
+	s := empty(t.w).transient()
 	t.root.each(func(e entry) bool {
 		if e, ok := keep(e); ok {
-			out.root, _ = out.root.withMut(nil, nil, e, 0, false)
-			out.size++
+			s.putUnique(e)
 		}
 		return true
 	})
-	return out
+	return s.finish()
 }
 
 func empty(w Value) *table { return &table{w: w.(*Witness)} }
@@ -163,7 +223,9 @@ type hashMapAny interface {
 	mapRemove(fb *Fiber, k Value) Value
 	mapUnion(fb *Fiber, other Value) Value
 	mapRemoveMany(fb *Fiber, keys []Value) Value
+	mapRemoveManyIter(fb *Fiber, n int, at func(int) Value) Value
 	mapSetMany(fb *Fiber, items []Value) Value
+	mapSetManyIter(fb *Fiber, n int, at func(int) (Value, Value)) Value
 	mapFilter(fb *Fiber, f Value) Value
 	mapEach(f func(k, v Value, h int32) bool) bool
 	mapToTable() *table
@@ -294,20 +356,20 @@ func HashSetInsert(fb *Fiber, x, s Value) Value {
 }
 
 func HashSetFromList(fb *Fiber, w, xs Value) Value {
-	t := empty(w)
+	s := empty(w).transient()
 	for _, x := range List(xs) {
-		t.putMut(fb, x, Unit, t.w.of(fb, x), true)
+		s.set(fb, x, Unit, s.w.of(fb, x), true)
 	}
-	return setOf(t)
+	return setOf(s.finish())
 }
 
 // HashSetFromSeq consumes a finite sequence once in order without a temporary list.
 func HashSetFromSeq(fb *Fiber, w, xs Value) Value {
-	t := empty(w)
+	s := empty(w).transient()
 	for x := range Iter(fb, xs) {
-		t.putMut(fb, x, Unit, t.w.of(fb, x), true)
+		s.set(fb, x, Unit, s.w.of(fb, x), true)
 	}
-	return setOf(t)
+	return setOf(s.finish())
 }
 
 func HashSetRemove(fb *Fiber, x, s Value) Value {
@@ -342,30 +404,25 @@ func HashSetUnion(fb *Fiber, a, b Value) Value {
 	if !ok {
 		return a.(hashSetAny).setUnion(fb, b)
 	}
-	t := hs.table
-	token := new(editToken)
-	root, size := t.root, t.size
+	s := hs.table.transient()
 	setEach(b, func(k Value, _ int32) bool {
-		var added bool
-		root, added = root.withTransient(fb, t.w, entry{k, Unit, t.w.of(fb, k)}, 0, true, token)
-		if added {
-			size++
-		}
+		s.set(fb, k, Unit, s.w.of(fb, k), true)
 		return true
 	})
-	if root == t.root && size == t.size {
+	out := s.finish()
+	if out == hs.table {
 		return a
 	}
-	return setOf(&table{t.w, root, size})
+	return setOf(out)
 }
 
 func HashSetRehash(fb *Fiber, w, s Value) Value {
-	t := empty(w)
+	sess := empty(w).transient()
 	setEach(s, func(k Value, _ int32) bool {
-		t.putMut(fb, k, Unit, t.w.of(fb, k), true)
+		sess.set(fb, k, Unit, sess.w.of(fb, k), true)
 		return true
 	})
-	return setOf(t)
+	return setOf(sess.finish())
 }
 
 func filterSet(s Value, keep func(Value) bool) Value {
@@ -396,13 +453,13 @@ func HashSetIsSubset(fb *Fiber, that, s Value) Value {
 }
 
 func HashSetMap(fb *Fiber, w, f, s Value) Value {
-	t := empty(w)
+	sess := empty(w).transient()
 	setEach(s, func(k Value, _ int32) bool {
 		y := Apply(fb, f, k)
-		t.putMut(fb, y, Unit, t.w.of(fb, y), true)
+		sess.set(fb, y, Unit, sess.w.of(fb, y), true)
 		return true
 	})
-	return setOf(t)
+	return setOf(sess.finish())
 }
 
 func HashSetFilter(fb *Fiber, f, s Value) Value {

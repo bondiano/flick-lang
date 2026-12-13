@@ -117,23 +117,18 @@ func (m *typedMap[K, V]) mapUnion(fb *Fiber, other Value) Value {
 		if om.size == 0 {
 			return m
 		}
-		token := new(editToken)
-		root, size := m.root, m.size
+		sess := newTypedSession(m.root, m.size)
 		om.root.each(func(k K, v V, h int32) bool {
-			var added bool
-			root, added = root.withTransient(tentry[K, V]{key: k, value: v, hash: h}, 0, false, token)
-			if added {
-				size++
-			}
+			sess.set(k, v, h, false)
 			return true
 		})
-		if root == m.root && size == m.size {
+		root, size, changed := sess.finish()
+		if !changed {
 			return m
 		}
 		return &typedMap[K, V]{meta: m.meta, root: root, size: size}
 	}
-	token := new(editToken)
-	root, size := m.root, m.size
+	sess := newTypedSession(m.root, m.size)
 	fallback := false
 	mapEach(other, func(k, v Value, _ int32) bool {
 		tk, okK := m.meta.fromKeyValue(k)
@@ -142,59 +137,65 @@ func (m *typedMap[K, V]) mapUnion(fb *Fiber, other Value) Value {
 			fallback = true
 			return false
 		}
-		var added bool
-		root, added = root.withTransient(tentry[K, V]{key: tk, value: tv, hash: m.meta.hash(tk)}, 0, false, token)
-		if added {
-			size++
-		}
+		sess.set(tk, tv, m.meta.hash(tk), false)
 		return true
 	})
+	root, size, changed := sess.finish()
 	if fallback {
 		return HashMapUnion(fb, mapOf(m.mapToTable()), other)
 	}
-	if root == m.root && size == m.size {
+	if !changed {
 		return m
 	}
 	return &typedMap[K, V]{meta: m.meta, root: root, size: size}
 }
 
-func (m *typedMap[K, V]) mapRemoveMany(_ *Fiber, keys []Value) Value {
-	token := new(editToken)
-	root, size := m.root, m.size
-	for _, k := range keys {
-		tk, ok := m.meta.fromKeyValue(k)
+func (m *typedMap[K, V]) mapRemoveMany(fb *Fiber, keys []Value) Value {
+	return m.mapRemoveManyIter(fb, len(keys), func(i int) Value { return keys[i] })
+}
+
+func (m *typedMap[K, V]) mapRemoveManyIter(_ *Fiber, n int, at func(int) Value) Value {
+	sess := newTypedSession(m.root, m.size)
+	for i := range n {
+		tk, ok := m.meta.fromKeyValue(at(i))
 		if !ok {
 			continue
 		}
-		var removed bool
-		root, removed = root.withoutTransient(tk, m.meta.hash(tk), 0, token)
-		if removed {
-			size--
-		}
+		sess.deleteKey(tk, m.meta.hash(tk))
 	}
-	if root == m.root && size == m.size {
+	root, size, changed := sess.finish()
+	if !changed {
 		return m
 	}
 	return &typedMap[K, V]{meta: m.meta, root: root, size: size}
 }
 
 func (m *typedMap[K, V]) mapSetMany(fb *Fiber, items []Value) Value {
-	token := new(editToken)
-	root, size := m.root, m.size
-	for _, kv := range items {
-		pair := kv.([]Value)
-		tk, okK := m.meta.fromKeyValue(pair[0])
-		tv, okV := unboxValAny[V](pair[1])
+	return m.mapSetManyIter(fb, len(items), func(i int) (Value, Value) {
+		pair := items[i].([]Value)
+		return pair[0], pair[1]
+	})
+}
+
+func (m *typedMap[K, V]) mapSetManyIter(fb *Fiber, n int, at func(int) (Value, Value)) Value {
+	sess := newTypedSession(m.root, m.size)
+	for i := range n {
+		k, v := at(i)
+		tk, okK := m.meta.fromKeyValue(k)
+		tv, okV := unboxValAny[V](v)
 		if !okK || !okV {
-			return mapOf(fromEntries(fb, m.mapToTable(), items))
+			sess.finish()
+			ts := m.mapToTable().transient()
+			for j := range n {
+				jk, jv := at(j)
+				ts.set(fb, jk, jv, ts.w.of(fb, jk), false)
+			}
+			return mapOf(ts.finish())
 		}
-		var added bool
-		root, added = root.withTransient(tentry[K, V]{key: tk, value: tv, hash: m.meta.hash(tk)}, 0, false, token)
-		if added {
-			size++
-		}
+		sess.set(tk, tv, m.meta.hash(tk), false)
 	}
-	if root == m.root && size == m.size {
+	root, size, changed := sess.finish()
+	if !changed {
 		return m
 	}
 	return &typedMap[K, V]{meta: m.meta, root: root, size: size}
@@ -214,13 +215,12 @@ func (m *typedMap[K, V]) mapEach(f func(k, v Value, h int32) bool) bool {
 }
 
 func (m *typedMap[K, V]) mapToTable() *table {
-	out := &table{w: m.meta.w}
+	s := empty(m.meta.w).transient()
 	m.root.each(func(k K, v V, h int32) bool {
-		out.root, _ = out.root.withMut(nil, nil, entry{m.meta.toKeyValue(k), v, h}, 0, false)
-		out.size++
+		s.putUnique(entry{m.meta.toKeyValue(k), v, h})
 		return true
 	})
-	return out
+	return s.finish()
 }
 
 // HashMapEmptyInt creates an empty typed HAMT map with canonical int32 keys.
