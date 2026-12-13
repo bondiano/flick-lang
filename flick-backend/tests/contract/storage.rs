@@ -84,6 +84,14 @@ fn a_matching_storage_class_cannot_hide_a_dropped_or_unsupported_range_requireme
     // remains a root even with no incoming reference or lang-item role.
     program.modules[0].builtin = true;
     assert!(program.storage_requirements().is_empty());
+    request.modules[0].role = flick_backend::ModuleRole::Builtin;
+    let entry = request.entries.pop().expect("explicit main");
+    assert!(flick_backend::storage_requirements(&request, &program).is_empty());
+    request.entries.push(entry);
+    assert_eq!(
+        flick_backend::storage_requirements(&request, &program).get("memory.alignment"),
+        Some(&span)
+    );
     request.program = program.to_cbor();
     let cap = |name: &str| Capability {
         name: name.into(),

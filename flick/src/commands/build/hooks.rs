@@ -225,9 +225,24 @@ fn check_contract(given: &Program, program: &Program, problems: &mut Vec<String>
 
 #[cfg(test)]
 mod tests {
+    use flick_core::build;
     use flick_plugin::Artifact;
 
     use super::unmapped;
+
+    #[test]
+    fn a_plugin_cannot_hide_a_module_by_marking_it_builtin() {
+        let mut module = build::builtin_modules()[0].clone();
+        module.builtin = false;
+        let given = super::Program::new("test", vec![module], vec![], &|_| "App.fl".into());
+        let mut changed = given.clone();
+        changed.modules[0].builtin = true;
+        let mut problems = vec![];
+        super::check_contract(&given, &given, &mut problems);
+        assert!(problems.is_empty());
+        super::check_contract(&given, &changed, &mut problems);
+        assert!(matches!(problems.as_slice(), [problem] if problem.contains("built-in roles")));
+    }
 
     fn file(path: &str, contents: &str) -> Artifact {
         Artifact {
