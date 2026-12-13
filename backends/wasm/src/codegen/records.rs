@@ -68,6 +68,7 @@ impl Body {
         };
         self.expr(genr, left, false)?;
         let first = self.save(ValType::I64);
+        self.own(first, super::ownership::Kind::Pointer);
         self.lower(genr, right)?;
         let second = self.save(ValType::I64);
         let TypeRepr::Record(a) = genr.layout(typed(left)?)?.repr else {
@@ -125,6 +126,7 @@ impl Body {
         if !after_fields {
             self.expr(genr, record, false)?;
             self.op(I::LocalSet(original));
+            self.own(original, super::ownership::Kind::Pointer);
         }
         let mut replacements = BTreeMap::new();
         for (label, expr) in fields {
@@ -174,6 +176,11 @@ impl Body {
         self.ops([I::LocalGet(source), I::I32WrapI64, I::Call(genr.release)]);
         if old_edges.is_some() {
             self.op(I::End);
+        }
+        // While evaluating replacements, failure must release the source.
+        // On success the reference has already moved or been released.
+        if self.owns(source) {
+            self.ops([I::I64Const(0), I::LocalSet(source)]);
         }
     }
 

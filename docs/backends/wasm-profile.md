@@ -29,7 +29,24 @@ the pages it has grown. [Ownership and cycle policy](../formal/memory.md) ·
 The shared memory model permits cycles through root-arena-owned `Ref` cells.
 Its close protocol settles children and hooks, runs finalizers in LIFO order,
 then detaches all cell payloads before dropping them and retiring storage.
-The direct seed continues to reject local storage. [Memory model](../formal/memory.md#5-cycles-through-ref)
+The direct backend rejects root-arena `Ref` operations. [Memory model](../formal/memory.md#5-cycles-through-ref)
+
+The `storage.local` capability covers lexical `mut` blocks, region
+parameters, plain and mutable fields of local records, and `Local.Array`.
+Each mutable slot holds one value and, for managed children, a pointer to
+an edge in the owner's list. Replacing a managed value retains the new child
+before releasing the old one. A write can create a cycle through a captured
+local handle. The first write to each managed slot registers its backing
+for cleanup. Nested blocks may write through outer handles, so the outermost
+active region detaches these slots on return or unwind. List conversions
+copy element values into independent backing storage and preserve the
+identity of local handles.
+
+The checked array API validates indices before accessing a slot. A failing
+call moves its error to the nearest synchronous `try` handler and releases
+temporaries on the way out. Handlers run with the enclosing region still
+live. Local storage adds no support for suspension, atomic access or
+ownership transfer.
 
 Raw core exports borrow arguments for the call. A complex result carries one
 ownership token for its managed storage, even if it aliases a managed argument

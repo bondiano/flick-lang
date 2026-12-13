@@ -5,6 +5,7 @@ mod body;
 mod closure;
 mod convert;
 mod equality;
+mod failure;
 mod intrinsic;
 mod module;
 mod numeric;
@@ -15,6 +16,7 @@ mod pattern;
 mod records;
 mod runtime;
 mod show;
+mod storage;
 mod variants;
 
 #[cfg(test)]
@@ -73,12 +75,14 @@ fn specialized(program: &Program, roots: &[(String, String)]) -> Result<Speciali
 
 /// Check every reachable definition using the same lowering rules as the emitter.
 pub fn check(program: &Program, roots: &[(String, String)]) -> Result<()> {
-    let specialized = specialized(program, roots)?;
-    module::Generator::build(program, &specialized).map(drop)
+    let program = storage::for_layout(program);
+    let specialized = specialized(&program, roots)?;
+    module::Generator::build(&program, &specialized).map(drop)
 }
 
 /// Emit a core module with each selected root exported as `Module.name`.
 pub fn emit(program: &Program, roots: &[(String, String)]) -> Result<Vec<u8>> {
-    let specialized = specialized(program, roots)?;
-    module::Generator::build(program, &specialized)?.encode()
+    let program = storage::for_layout(program);
+    let specialized = specialized(&program, roots)?;
+    module::Generator::build(&program, &specialized)?.encode()
 }

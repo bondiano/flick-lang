@@ -315,15 +315,44 @@ fn one_million_saturated_tail_calls_preserve_the_stack_and_arena() {
 }
 
 #[test]
+fn unused_builtin_storage_does_not_change_the_wasm_profile() {
+    let one = expr(ExprKind::Lit(Lit::Int(1)), int());
+    let mut source = program(vec![("entry", one.clone())]);
+    let region = expr(
+        ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            op: flick_ir::StorageOp::Region { region: "s".into() },
+            operands: vec![one],
+        })),
+        int(),
+    );
+    let mut unused = program(vec![("unused", region)]).modules.remove(0);
+    unused.name = "Unused".into();
+    unused.builtin = true;
+    source.modules.push(unused);
+    assert!(source.storage_requirements().is_empty());
+    let roots = [("Example".into(), "entry".into())];
+    super::check(&source, &roots).expect("pure check");
+    emit(&source, &roots).expect("pure emission");
+}
+
+#[test]
 fn unsupported_task_and_storage_report_the_same_span_in_check_and_emission() {
     let value = expr(ExprKind::Lit(Lit::Int(1)), int());
     let task = ExprKind::Task(Box::new(value.clone()));
-    let region = ExprKind::Storage(Box::new(flick_ir::StorageExpr {
-        op: flick_ir::StorageOp::Region { region: "s".into() },
-        operands: vec![value],
-    }));
+    let storage = |op| {
+        ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+            op,
+            operands: vec![value.clone()],
+        }))
+    };
+    let transfer = storage(flick_ir::StorageOp::Transfer);
+    let atomic = storage(flick_ir::StorageOp::Atomic {
+        owner: flick_ir::StorageOwner::Local("s".into()),
+        field: "n".into(),
+        access: flick_ir::AtomicAccess::Load(flick_ir::StorageOrder::Relaxed),
+    });
     let roots = [("Example".into(), "entry".into())];
-    for (kind, name) in [(task, "task"), (region, "storage")] {
+    for (kind, name) in [(task, "task"), (transfer, "storage"), (atomic, "storage")] {
         let source = program(vec![("entry", expr(kind, int()))]);
         let expected = super::CodegenError {
             span: Some(span()),

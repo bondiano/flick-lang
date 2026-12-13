@@ -1,0 +1,153 @@
+module LocalTest exposing (main, probe, snapshot)
+
+type alias Counter = { mut value : Int; step : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n; step = 1 }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + c.step
+
+shared : Int -> Int
+let shared i = mut {
+  let c = counter 40
+  increment c
+  increment c
+  let a = Local.Array.make 2 c
+  try
+    (Local.Array.get a i).value = 7
+    (Local.Array.get a 1).value + Local.Array.length a
+  with
+  | Local.Array.IndexError err -> c.value + err.index + err.length
+}
+
+first : List Int -> Int
+let first xs =
+  match xs with
+  | [] -> -100
+  | [x, ..._] -> x
+
+write : Int -> Int
+let write i = mut {
+  let xs = [3, 5]
+  let a = Local.Array.from_list xs
+  let alias = a
+  let before = Local.Array.to_list a
+  let status =
+    try
+      Local.Array.set alias i 8
+      0
+    with
+    | Local.Array.IndexError e -> 1000 + e.index + e.length
+  status + first xs * 100 + first before * 10 + first (Local.Array.to_list a)
+}
+
+empty : Int -> Int
+let empty n = mut {
+  let a = Local.Array.initialize n (* 10)
+  try Local.Array.get a (n - 1) with
+  | Local.Array.IndexError e -> e.index + e.length
+}
+
+replaced : Int -> Int
+let replaced n = mut {
+  let a = Local.Array.make 2 (counter n)
+  let old = Local.Array.to_list a
+  try
+    Local.Array.set a 0 (counter 90)
+    Local.Array.set a 1 (Local.Array.get a 0)
+    (Local.Array.get a 0).value = 91
+    match old with
+    | [x, ..._] -> x.value * 100 + (Local.Array.get a 1).value
+    | [] -> -1
+  with
+  | Local.Array.IndexError _ -> -2
+}
+
+nested : Int -> Int
+let nested i = mut {
+  let a = Local.Array.make 2 17
+  try
+    try
+      Local.Array.set a 0 (Local.Array.get a i)
+      0
+    with
+    | Local.Array.IndexError _ -> Local.Array.get a (i + 1)
+  with
+  | Local.Array.IndexError e -> e.index + e.length
+}
+
+track : Local s Counter -> Int ->{mut s} Int
+let track c n =
+  c.value = c.value * 10 + n
+  n
+
+ordered : Int -> Int
+let ordered n = mut {
+  let c = counter 0
+  let a = Local.Array.make (track c n) (track c 2)
+  c.value + 100 * Local.Array.length a
+}
+
+read : Local.Array.Array s String -> Int ->{mut s} String
+let read a i =
+  try Local.Array.get a i with
+  | Local.Array.IndexError e -> "invalid " ++ show e.index
+
+strings : Int -> Int
+let strings i = mut {
+  let a = Local.Array.from_list [show i, "other"]
+  try
+    Local.Array.set a 0 "static"
+    Local.Array.set a 1 (read a i)
+    Local.Array.set a 0 (read a 1)
+    if read a 0 == "invalid 2" then 9 else if read a 0 == "static" then 8 else 7
+  with
+  | Local.Array.IndexError _ -> -1
+}
+
+type alias Hook s = { mut hook : Unit ->{mut s} Int; value : Int }
+
+make : Int ->{mut s} Local s (Hook s)
+let make n = { hook = fun () -> n; value = n }
+
+cycle : Int -> Int
+let cycle i = mut {
+  let c = make i
+  c.hook = fun () -> c.value
+  c.hook ()
+}
+
+@export "snapshot"
+snapshot : Int -> List Int
+let snapshot i = mut {
+  let xs = [1, 2]
+  let a = Local.Array.from_list xs
+  let before = Local.Array.to_list a
+  try Local.Array.set a i 7 with
+  | Local.Array.IndexError _ -> ()
+  before ++ Local.Array.to_list a ++ xs
+}
+
+@export "probe"
+probe : Int -> Int
+let probe i =
+  if i < 10 then
+    shared i
+  else if i < 19 then
+    write (i - 11)
+  else if i < 30 then
+    empty (i - 20)
+  else if i < 40 then
+    replaced (i - 30)
+  else if i < 49 then
+    nested (i - 41)
+  else if i < 60 then
+    ordered (i - 50)
+  else if i < 70 then
+    strings (i - 60)
+  else
+    cycle (i - 70)
+
+main : Unit -> Unit
+let main () = ()

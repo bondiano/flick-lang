@@ -296,8 +296,11 @@ impl Body {
         }
         let layout = genr.layout(result)?;
         let (params, kind) = genr.signature_kinds(ty, ctor.arity, span)?;
+        let tag = genr.layout_tag(result)?;
         self.curry(genr, &params, kind, &mut |b, g, args| {
-            b.variant(g, &layout, &ctor.name, args, span)?;
+            let ptr = b.new_value(g, &layout, span)?;
+            b.ops([I::LocalGet(ptr), I::I32Const(tag), I::Call(g.set_layout)]);
+            b.write_variant(g, &layout, &ctor.name, args, span, ptr)?;
             Ok(false)
         })
     }
