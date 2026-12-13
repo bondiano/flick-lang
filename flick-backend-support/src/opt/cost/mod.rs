@@ -1,43 +1,48 @@
-//! Target-specific boundary cost hook and budgets for release inlining.
+//! Unified call-site cost decision engine, budgets, and target hook for release
+//! inlining.
 //!
+//! All release inlining policies — cheap fast paths (small functions,
+//! projections, single-use private callees), target-neutral shape benefits
+//! (single-use lambdas/callback records, known-data scrutinees, taken-apart
+//! results, built-in forwarding wrappers), and target boundary-cost trials
+//! ([`InlineCost`]) — flow through one per-round decision owner ([`CostRound`]).
+//!
+//! Work spent on speculative call-site trials ([`InlineWorkBudget`]) is kept
+//! strictly separate from emitted code-size growth limits ([`InlineBudget`]).
 //! Backends where polymorphic functions compile over an erased runtime value
-//! (such as `flickrt.Value` on Go) implement [`InlineCost`] to report the
-//! boxing and unboxing cost saved by inlining a concrete full application.
-//! The default [`NoInlineCost`] keeps existing JS-calibrated decisions intact.
+//! (such as `flickrt.Value` on Go) implement [`InlineCost`] to contribute
+//! target boundary savings; the default [`NoInlineCost`] keeps JS-calibrated
+//! target-neutral decisions unchanged.
 
-#[cfg(feature = "typed-ir")]
-mod candidates;
-#[cfg(feature = "typed-ir")]
+pub(super) mod candidates;
+mod decision;
 mod helpers;
-#[cfg(feature = "typed-ir")]
 mod pass;
+mod retry;
+mod shape_signal;
 #[cfg(all(test, feature = "typed-ir"))]
 mod tests;
+#[cfg(all(test, feature = "typed-ir"))]
+mod unified_tests;
+
+use std::cell::RefCell;
+use std::collections::HashSet;
 
 use crate::Known;
 use crate::ir::{Expr, Item, ItemKind, Module, Pat};
 use flick_ir::TypeRef;
 
 use super::eval::{EvalConfig, EvalCounters, NoPrimitives, PrimitiveEval};
-use super::inline::Foreign;
 use super::walk::size;
 use super::{Arity, Generics};
-#[cfg(feature = "typed-ir")]
-use candidates::CostLookup;
-#[cfg(feature = "typed-ir")]
+use candidates::CallLookup;
 pub(super) use pass::ItemMode;
-#[cfg(feature = "typed-ir")]
-use pass::{PassEnv, inline_body};
+use pass::{PassEnv, WalkMode, run_walk};
+use retry::InlineRetryTracker;
 
-#[cfg(not(feature = "typed-ir"))]
-#[derive(Clone, Copy)]
-pub(super) enum ItemMode {
-    Value,
-    Destructure,
-    InstanceMethod,
-}
-
-/// Deterministic size budgets governing target-cost-driven release inlining.
+/// Deterministic code-size growth budgets governing cost-driven release inlining.
+///
+/// Strictly separate from speculative decision work limits in [`InlineWorkBudget`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InlineBudget {
     /// Maximum IR nodes permitted in a candidate callee body.
@@ -58,23 +63,78 @@ impl Default for InlineBudget {
     }
 }
 
-/// Per-module IR size and boundary-inlining counters recorded during release optimization.
+/// Deterministic work budget governing speculative call-site trials, strictly
+/// separate from emitted code-size growth limits in [`InlineBudget`].
+///
+/// Cheap fast paths (small callees, projections, single-use private callees)
+/// and target-neutral shape checks do not consume speculative trial work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InlineWorkBudget {
+    /// Maximum speculative call-site trials permitted per module.
+    pub max_trials: u32,
+    /// Maximum cumulative IR nodes processed across speculative trials per module.
+    pub max_trial_work: u32,
+    /// Maximum failed speculative trials permitted for one call site across rounds.
+    pub max_failed_retries: u32,
+}
+
+impl Default for InlineWorkBudget {
+    fn default() -> Self {
+        Self {
+            max_trials: 512,
+            max_trial_work: 16_384,
+            max_failed_retries: 2,
+        }
+    }
+}
+
+/// Per-module IR size, decision-outcome, and work/size budget counters recorded
+/// during release optimization.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ModuleInlineStats {
     /// Total IR expression and pattern nodes in the module before optimization.
     pub ir_nodes_before: u32,
     /// Total IR expression and pattern nodes in the module after optimization.
     pub ir_nodes_after: u32,
-    /// Cumulative IR node growth charged to cost-driven inlining (`<= max_module_growth`).
+    /// Cumulative IR node growth charged to target cost-driven inlining (`<= max_module_growth`).
     pub inline_node_growth: u32,
     /// Configured per-module IR node growth budget.
     pub max_module_growth: u32,
     /// Number of call sites inlined because they reduced target boundary cost.
     pub calls_inlined: u32,
-    /// Number of profitable call sites declined due to per-call or per-module budgets.
+    /// Number of profitable call sites declined due to per-call or per-module size budgets.
     pub calls_declined_budget: u32,
-    /// Total target boundary cost units eliminated across accepted inlinings.
+    /// Total target boundary cost units eliminated across accepted cost-driven inlinings.
     pub boundary_cost_saved: u32,
+    /// Call sites inlined via the cheap small-callee fast path (`<= 8` nodes).
+    pub calls_inlined_small: u32,
+    /// Call sites inlined via single-use private callee deletion (`<= 320` nodes).
+    pub calls_inlined_once: u32,
+    /// Call sites inlined via projection path or cross-module projection summary.
+    pub calls_inlined_projection: u32,
+    /// Call sites inlined via target-neutral shape signals (callable/callback-record,
+    /// known-data scrutinee, taken-apart result, or built-in forwarding wrapper).
+    pub calls_inlined_shaped: u32,
+    /// Speculative call-site trials executed against [`InlineWorkBudget::max_trials`].
+    pub trials_run: u32,
+    /// Cumulative IR nodes processed across speculative trials (gated by [`InlineWorkBudget::max_trial_work`]).
+    pub trial_work_used: u32,
+    /// Speculative trials declined because target boundary savings were zero.
+    pub calls_declined_cost: u32,
+    /// Speculative trials skipped due to module work budget or per-site retry cap.
+    pub calls_declined_work_budget: u32,
+}
+
+impl ModuleInlineStats {
+    /// Total call sites expanded across all unified release inlining policies.
+    #[must_use]
+    pub fn total_calls_inlined(&self) -> u32 {
+        self.calls_inlined
+            .saturating_add(self.calls_inlined_small)
+            .saturating_add(self.calls_inlined_once)
+            .saturating_add(self.calls_inlined_projection)
+            .saturating_add(self.calls_inlined_shaped)
+    }
 }
 
 /// Combined outcome report returned by [`super::optimize_with_cost`].
@@ -82,7 +142,7 @@ pub struct ModuleInlineStats {
 pub struct OptimizeReport {
     /// Bounded concrete evaluation counters.
     pub eval: EvalCounters,
-    /// Per-module IR size and cost-driven inlining statistics.
+    /// Per-module IR size and unified call-site inlining statistics.
     pub inline: ModuleInlineStats,
 }
 
@@ -134,14 +194,19 @@ pub struct CostScope<'a> {
 
 /// Target-specific boundary cost hook for release inlining.
 pub trait InlineCost {
-    /// Whether target-specific boundary cost inlining is enabled.
+    /// Whether target-specific boundary cost trials are enabled.
     fn is_enabled(&self) -> bool {
         false
     }
 
-    /// Size budgets governing cost-driven inlining for this target.
+    /// Code-size growth budgets governing cost-driven inlining for this target.
     fn budget(&self) -> InlineBudget {
         InlineBudget::default()
+    }
+
+    /// Speculative trial work budgets for this target, separate from [`Self::budget`].
+    fn work_budget(&self) -> InlineWorkBudget {
+        InlineWorkBudget::default()
     }
 
     /// Fast pre-check before constructing and simplifying a trial body: returns
@@ -167,7 +232,7 @@ pub trait InlineCost {
     }
 }
 
-/// Default cost hook that keeps all existing JS-calibrated inlining decisions unchanged.
+/// Default cost hook that keeps all JS-calibrated target-neutral decisions unchanged.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoInlineCost;
 
@@ -229,25 +294,58 @@ pub fn module_ir_nodes(module: &Module) -> u32 {
     u32::try_from(total).unwrap_or(u32::MAX)
 }
 
-#[cfg(feature = "typed-ir")]
-pub(super) struct CostRound<'a> {
-    lookup: CostLookup<'a>,
-    budget: InlineBudget,
+/// Per-module speculative trial work and retry state persisted across rounds.
+#[derive(Debug, Default)]
+pub(super) struct InlineWorkState {
+    pub trials_used: u32,
+    pub work_used: u32,
+    pub retries: InlineRetryTracker,
 }
 
-#[cfg(feature = "typed-ir")]
+/// Single per-round expansion owner for all release inlining policies.
+pub(crate) struct CostRound<'a> {
+    lookup: CallLookup<'a>,
+    consumed_once: RefCell<HashSet<String>>,
+    budget: InlineBudget,
+    work_budget: InlineWorkBudget,
+    cost_enabled: bool,
+}
+
 impl<'a> CostRound<'a> {
     pub(super) fn new(
         module_name: &'a str,
         items: &[Item],
         ctx: &'a OptimizeContext<'a>,
-    ) -> Option<Self> {
-        if !ctx.inline_cost.is_enabled() {
-            return None;
-        }
+        preserve_types: bool,
+    ) -> Self {
         let budget = ctx.inline_cost.budget();
-        let lookup = CostLookup::new(module_name, items, ctx, budget);
-        Some(Self { lookup, budget })
+        let work_budget = ctx.inline_cost.work_budget();
+        let cost_enabled =
+            cfg!(feature = "typed-ir") && preserve_types && ctx.inline_cost.is_enabled();
+        let lookup = CallLookup::new(module_name, items, ctx, budget, cost_enabled);
+        Self {
+            lookup,
+            consumed_once: RefCell::default(),
+            budget,
+            work_budget,
+            cost_enabled,
+        }
+    }
+
+    /// Constructs a foreign-only inliner for simplifying materialized evaluator
+    /// closures without touching module-local candidates or stats.
+    pub(crate) fn foreign_only(
+        module_name: &'a str,
+        generics: Generics<'a>,
+        builtin: &'a dyn Fn(&str) -> bool,
+    ) -> Self {
+        Self {
+            lookup: CallLookup::foreign_only(module_name, generics, builtin),
+            consumed_once: RefCell::default(),
+            budget: InlineBudget::default(),
+            work_budget: InlineWorkBudget::default(),
+            cost_enabled: false,
+        }
     }
 
     pub(super) fn mode_of(item: &Item) -> ItemMode {
@@ -258,61 +356,102 @@ impl<'a> CostRound<'a> {
         }
     }
 
+    /// Looks up the field-read path of a known same-module, built-in, or
+    /// cross-module-summary projection.
+    pub(super) fn projection_path(&self, module: &str, name: &str) -> Option<Vec<String>> {
+        self.lookup.projection_path(module, name)
+    }
+
+    /// Runs cheap fast-path call-site decisions (`Projection`, `Small`,
+    /// `SingleUsePrivate`) before projections, loop fusion, lazy hoisting, and
+    /// initial simplification. Spends zero speculative trial budget.
+    #[expect(clippy::too_many_arguments, reason = "internal pass boundary")]
+    pub(super) fn run_fast_paths(
+        &self,
+        body: &mut Expr,
+        mode: ItemMode,
+        ctx: &OptimizeContext<'_>,
+        arities: Arity<'_>,
+        preserve_types: bool,
+        fresh: &mut usize,
+        stats: &mut ModuleInlineStats,
+        work: &mut InlineWorkState,
+    ) -> bool {
+        let env = self.pass_env(ctx, arities, preserve_types);
+        run_walk(body, mode, WalkMode::FastOnly, &env, fresh, stats, work)
+    }
+
+    /// Runs the unified call-site decision pass (fast paths for newly exposed
+    /// calls, target-neutral shape benefits, and target `InlineCost` trials).
     #[expect(clippy::too_many_arguments, reason = "internal pass boundary")]
     pub(super) fn run_body(
         &self,
         body: &mut Expr,
         mode: ItemMode,
         ctx: &OptimizeContext<'_>,
-        foreign: &Foreign<'_>,
         arities: Arity<'_>,
         preserve_types: bool,
         fresh: &mut usize,
         stats: &mut ModuleInlineStats,
+        work: &mut InlineWorkState,
+    ) -> bool {
+        let env = self.pass_env(ctx, arities, preserve_types);
+        run_walk(body, mode, WalkMode::Full, &env, fresh, stats, work)
+    }
+
+    /// Runs external built-in fast-path and shape-driven inlining on a
+    /// materialized evaluator expression (`eval/pass/outcome.rs`).
+    pub(crate) fn run_foreign_only(
+        &self,
+        expr: &mut Expr,
+        arities: Arity<'_>,
+        lang: &Known<'_>,
+        primitives: &dyn PrimitiveEval,
+        preserve_types: bool,
+        fresh: &mut usize,
     ) -> bool {
         let env = PassEnv {
             lookup: &self.lookup,
-            foreign,
+            consumed_once: &self.consumed_once,
+            arities,
+            lang,
+            primitives,
+            inline_cost: &NoInlineCost,
+            cost_enabled: false,
+            budget: self.budget,
+            work_budget: self.work_budget,
+            preserve_types,
+        };
+        let mut scratch_stats = ModuleInlineStats::default();
+        let mut scratch_work = InlineWorkState::default();
+        run_walk(
+            expr,
+            ItemMode::Destructure,
+            WalkMode::ForeignOnly,
+            &env,
+            fresh,
+            &mut scratch_stats,
+            &mut scratch_work,
+        )
+    }
+
+    fn pass_env<'p>(
+        &'p self,
+        ctx: &'p OptimizeContext<'p>,
+        arities: Arity<'p>,
+        preserve_types: bool,
+    ) -> PassEnv<'p> {
+        PassEnv {
+            lookup: &self.lookup,
+            consumed_once: &self.consumed_once,
             arities,
             lang: ctx.lang,
             primitives: ctx.primitives,
             inline_cost: ctx.inline_cost,
+            cost_enabled: self.cost_enabled,
             budget: self.budget,
+            work_budget: self.work_budget,
             preserve_types,
-        };
-        inline_body(body, mode, &env, fresh, stats)
-    }
-}
-
-#[cfg(not(feature = "typed-ir"))]
-pub(super) enum CostRound {}
-
-#[cfg(not(feature = "typed-ir"))]
-impl CostRound {
-    pub(super) fn new(_: &str, _: &[Item], _: &OptimizeContext<'_>) -> Option<Self> {
-        None
-    }
-
-    pub(super) fn mode_of(item: &Item) -> ItemMode {
-        match &item.kind {
-            ItemKind::Value { .. } => ItemMode::Value,
-            ItemKind::Destructure { .. } => ItemMode::Destructure,
-            _ => ItemMode::InstanceMethod,
         }
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "internal pass boundary")]
-    pub(super) fn run_body(
-        &self,
-        _: &mut Expr,
-        _: ItemMode,
-        _: &OptimizeContext<'_>,
-        _: &Foreign<'_>,
-        _: Arity<'_>,
-        _: bool,
-        _: &mut usize,
-        _: &mut ModuleInlineStats,
-    ) -> bool {
-        match *self {}
     }
 }

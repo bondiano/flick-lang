@@ -11,9 +11,9 @@ mod portable {
     use flick_backend_support::opt as portable;
     pub use flick_backend_support::opt::tuple_match;
     pub use flick_backend_support::opt::{
-        Arity, CostScope, Generic, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats,
-        NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, arity, module_ir_nodes,
-        names_only, rename,
+        Arity, CostScope, Generic, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding,
+        ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, arity,
+        module_ir_nodes, names_only, rename,
     };
     #[cfg(feature = "native-project")]
     pub use flick_backend_support::opt::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -167,6 +167,8 @@ mod portable {
 #[cfg(not(target_arch = "wasm32"))]
 pub use portable::*;
 
+#[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]
+mod callsite_cost_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod compose_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]

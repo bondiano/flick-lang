@@ -1,8 +1,6 @@
 //! Materialization, residual simplification, and closure profitability checks
 //! for evaluated outcomes in the release pass (#1052).
 
-use std::collections::HashMap;
-
 use flick_ir::{Dict, Expr, ExprKind};
 
 use super::PassCtx;
@@ -12,7 +10,7 @@ use crate::opt::eval::materialize::{
 };
 use crate::opt::eval::value::{Env, Value};
 use crate::opt::eval::{EvalConfig, StopReason};
-use crate::opt::{devirt, inline, known, shape, simplify_with};
+use crate::opt::{devirt, known, shape, simplify_with};
 
 /// Scratch node cap while materializing unsimplified closure environments.
 const SCRATCH_MAX_NODES: u32 = 512;
@@ -134,27 +132,15 @@ impl<'a> PassCtx<'a, '_> {
 
     #[inline(never)]
     fn simplify_materialized(&mut self, expr: &mut Expr) {
-        let current_module = self.mat_ctx.current_module;
         simplify_with(expr, self.arities, self.lang, self.preserve_types);
-        let empty_cands = HashMap::new();
-        let empty_shaped = HashMap::new();
         for _ in 0..4 {
-            let mut ch = inline::inline(
+            let mut ch = self.inliner.run_foreign_only(
                 expr,
-                current_module,
-                &empty_cands,
-                self.foreign,
-                self.fresh,
+                self.arities,
+                self.lang,
+                self.primitives,
                 self.preserve_types,
-            );
-            ch |= inline::shaped(
-                expr,
-                current_module,
-                &empty_shaped,
-                self.foreign,
                 self.fresh,
-                &mut Vec::new(),
-                self.preserve_types,
             );
             ch |= known::branches(expr, self.fresh)
                 | devirt::named_scrutinees(expr, self.fresh, self.lang, self.preserve_types)

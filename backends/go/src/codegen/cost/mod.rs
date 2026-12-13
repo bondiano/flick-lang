@@ -17,7 +17,9 @@ use std::fmt;
 use std::path::Path;
 
 use flick_backend_support::Known;
-use flick_backend_support::opt::{CostScope, InlineBudget, InlineCost, ModuleInlineStats};
+use flick_backend_support::opt::{
+    CostScope, InlineBudget, InlineCost, InlineWorkBudget, ModuleInlineStats,
+};
 use flick_backend_support::reach::Key;
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Param, Pat};
 
@@ -141,6 +143,7 @@ pub struct GoInlineCost<'a> {
     pub(super) own_fields: own::CtorFields,
     pub(super) callee_costs: RefCell<HashMap<Key, u32>>,
     budget: InlineBudget,
+    work_budget: InlineWorkBudget,
 }
 
 impl<'a> GoInlineCost<'a> {
@@ -171,13 +174,21 @@ impl<'a> GoInlineCost<'a> {
             own_fields,
             callee_costs: RefCell::default(),
             budget: InlineBudget::default(),
+            work_budget: InlineWorkBudget::default(),
         }
     }
 
-    /// Overrides the default [`InlineBudget`].
+    /// Overrides the default [`InlineBudget`] (code-size growth limits).
     #[must_use]
     pub fn with_budget(mut self, budget: InlineBudget) -> Self {
         self.budget = budget;
+        self
+    }
+
+    /// Overrides the default [`InlineWorkBudget`] (speculative trial limits).
+    #[must_use]
+    pub fn with_work_budget(mut self, work_budget: InlineWorkBudget) -> Self {
+        self.work_budget = work_budget;
         self
     }
 }
@@ -252,6 +263,10 @@ impl InlineCost for GoInlineCost<'_> {
 
     fn budget(&self) -> InlineBudget {
         self.budget
+    }
+
+    fn work_budget(&self) -> InlineWorkBudget {
+        self.work_budget
     }
 
     fn may_save_boundary(&self, call: &Expr, scope: &CostScope<'_>) -> bool {
