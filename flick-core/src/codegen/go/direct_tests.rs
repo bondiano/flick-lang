@@ -13,12 +13,14 @@ const WEIGHT: &str = "module App exposing (main)\n\nimport Host\nimport Platform
 fn a_method_of_a_known_instance_is_a_function_called_directly() {
     let go = app(&format!(
         "{WEIGHT}type Chain = End | Step Chain\n  deriving Show\n\n\
+         type Wide = Wide String String String String String\n  deriving Show\n\n\
          main : Unit ->{{Host.Console; AppError}} Unit\n\
-         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show () ++ show LT)\n"
+         let main () = Platform.stdout_line (show (weight Green) ++ show Red ++ show (Step End) ++ show (Wide \"a\" \"b\" \"c\" \"d\" \"e\") ++ show () ++ show LT)\n"
     ));
     // a method written in the instance, a derived one on an erased ADT, a
-    // derived one on a by-value closed ADT, a non-scalar core one, and
-    // scalar/Ordering core ones lowered straight to typed runtime helpers
+    // derived one on a by-value closed ADT, a derived one on a recursive
+    // pointer ADT, a non-scalar core one, and scalar/Ordering core ones
+    // lowered straight to typed runtime helpers
     let written = "F_App__Weight_x20_Color_x24_weight";
     assert!(
         go.contains(&format!(
@@ -32,11 +34,16 @@ fn a_method_of_a_known_instance_is_a_function_called_directly() {
     );
     // by-value closed ADT derived `Show` lowers directly to its typed helper
     assert!(go.contains("Show_A_App__Color(A_App__Color{})"), "{go}");
-    // recursive (erased) ADT derived `Show` calls its direct Go function
+    // recursive pointer ADT derived `Show` lowers directly to its typed helper
+    assert!(
+        go.contains("Show_AR_App__Chain(&AR_App__Chain{f0: (*AR_App__Chain)(nil)})"),
+        "{go}"
+    );
+    // oversized erased ADT derived `Show` calls its direct Go function
     let flat = go.replace(char::is_whitespace, "");
     assert!(
         flat.contains(
-            "F_App__Show_x20_Chain_x24_show(fb,New_T_App__Step(flickrt.Value(T_App__End{}))"
+            "F_App__Show_x20_Wide_x24_show(fb,New_T_App__Wide(\"a\",\"b\",\"c\",\"d\",\"e\")"
         ),
         "{go}"
     );

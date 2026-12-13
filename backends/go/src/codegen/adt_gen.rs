@@ -1,4 +1,5 @@
-//! Eligibility, layout selection, and expression emission for by-value closed ADTs.
+//! Eligibility, layout selection, and expression emission for closed ADTs
+//! (by-value structs for nonrecursive ADTs, typed Go pointers for recursive ADTs).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -8,7 +9,8 @@ use flick_ir::{Constructor, IrType, Lang, Rep, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, docvec};
 
 use super::Gen;
-use super::adt::{AdtField, AdtOps, AdtShape, AdtSlot, AdtVariant, struct_size_align};
+use super::adt::{AdtField, AdtOps, AdtRepr, AdtShape, AdtSlot, AdtVariant, struct_size_align};
+use super::adt_ptr::{concrete_type_hash, select_ptr_repr};
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, Typed, Want, unfold_head};
 use super::layout::{Code, list};
 use super::own;
@@ -25,7 +27,7 @@ fn check_template<'a>(
     decls: &TypeDecls<'a>,
     module: &str,
     name: &str,
-) -> Option<(&'a TypeDecl, Option<&'a str>, bool)> {
+) -> Option<(&'a TypeDecl, Option<&'a str>, bool, bool)> {
     if lang.is(Lang::Option, module, name)
         || is_ordering_type(lang, module, name)
         || lang.is(Lang::Errors, module, name)
@@ -56,10 +58,8 @@ fn check_template<'a>(
             return None;
         }
     }
-    if is_recursive_decl(decls, module, name) {
-        return None;
-    }
-    Some((decl, info.package, is_result))
+    let is_recursive = is_recursive_decl(decls, module, name);
+    Some((decl, info.package, is_result, is_recursive))
 }
 
 /// Checks whether `(start_mod, start_name)` reaches itself through constructor
@@ -203,7 +203,7 @@ fn variant_tag(
 
 impl AdtShape {
     /// Whether `ty` names a parameterized eligible ADT template that could
-    /// instantiate to a by-value `AdtShape` under some type substitution.
+    /// instantiate to a closed `AdtShape` under some type substitution.
     pub(super) fn could_be_adt_under_subst(lang: &Known, decls: &TypeDecls, ty: &IrType) -> bool {
         let Ok(unfolded) = unfold_head(decls, ty) else {
             return true;
@@ -211,13 +211,32 @@ impl AdtShape {
         let IrType::Named { module, name, .. } = &*unfolded else {
             return false;
         };
-        let Some((decl, _, _)) = check_template(lang, decls, module, name) else {
+        let Some((decl, _, _, _)) = check_template(lang, decls, module, name) else {
             return false;
         };
         !decl.params.is_empty()
     }
 
-    /// Computes the by-value closed ADT representation for `ty` when eligible.
+    /// Whether `ty` names a parameterized recursive eligible ADT template that
+    /// could instantiate to a pointer `AdtShape` under some type substitution.
+    pub(super) fn could_be_ptr_adt_under_subst(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+    ) -> bool {
+        let Ok(unfolded) = unfold_head(decls, ty) else {
+            return true;
+        };
+        let IrType::Named { module, name, .. } = &*unfolded else {
+            return false;
+        };
+        let Some((decl, _, _, is_recursive)) = check_template(lang, decls, module, name) else {
+            return false;
+        };
+        is_recursive && !decl.params.is_empty()
+    }
+
+    /// Computes the closed ADT representation for `ty` when eligible.
     ///
     /// Substitution-invariant: every type argument and every constructor field
     /// is concrete and agreement-invariant, so `of(σ(T)) == of(T)` whenever
@@ -239,7 +258,7 @@ impl AdtShape {
         let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };
-        let (decl, package, is_result) = check_template(lang, decls, module, name)?;
+        let (decl, package, is_result, is_recursive) = check_template(lang, decls, module, name)?;
         if args.len() != decl.params.len() {
             return None;
         }
@@ -250,6 +269,55 @@ impl AdtShape {
             return None;
         }
 
+        if !is_recursive {
+            return Self::build_variants(
+                lang,
+                decls,
+                module,
+                name,
+                decl,
+                package,
+                is_result,
+                &AdtRepr::Value,
+                args,
+                depth,
+            )
+            .map(|(variants, slots)| AdtShape {
+                module: module.clone(),
+                name: name.clone(),
+                parameterized: !decl.params.is_empty(),
+                is_result,
+                repr: AdtRepr::Value,
+                variants,
+                slots,
+                group: None,
+                group_index: 0,
+            });
+        }
+
+        let type_hash = concrete_type_hash(decls, module, name, args);
+        let repr = select_ptr_repr(decl, type_hash);
+        Self::of_ptr_depth(
+            lang, decls, module, name, decl, package, is_result, &repr, args, depth, type_hash,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "constructs variants and pooled slots from unpacked declaration metadata"
+    )]
+    pub(super) fn build_variants(
+        lang: &Known,
+        decls: &TypeDecls,
+        module: &str,
+        name: &str,
+        decl: &TypeDecl,
+        package: Option<&str>,
+        is_result: bool,
+        repr: &AdtRepr,
+        args: &[TypeRef],
+        depth: usize,
+    ) -> Option<(Vec<AdtVariant>, Vec<AdtSlot>)> {
         let subst: Vec<(&str, &TypeRef)> = decl
             .params
             .iter()
@@ -274,7 +342,12 @@ impl AdtShape {
             raw_variants.push((ctor.name.clone(), tag, field_slots));
         }
 
-        let slots = pool_adt_slots(&raw_variants)?;
+        let is_pointer = !matches!(repr, AdtRepr::Value);
+        let has_disc = match repr {
+            AdtRepr::Value | AdtRepr::PtrTagged { .. } => raw_variants.len() > 1,
+            AdtRepr::PtrNil { .. } => false,
+        };
+        let slots = pool_adt_slots(&raw_variants, is_pointer, has_disc)?;
 
         let mut variants = Vec::with_capacity(raw_variants.len());
         for (vname, tag, fslots) in raw_variants {
@@ -301,18 +374,15 @@ impl AdtShape {
             });
         }
 
-        Some(AdtShape {
-            module: module.clone(),
-            name: name.clone(),
-            parameterized: !decl.params.is_empty(),
-            is_result,
-            variants,
-            slots,
-        })
+        Some((variants, slots))
     }
 }
 
-fn pool_adt_slots(raw_variants: &[(String, String, Vec<AdtSlot>)]) -> Option<Vec<AdtSlot>> {
+fn pool_adt_slots(
+    raw_variants: &[(String, String, Vec<AdtSlot>)],
+    is_pointer: bool,
+    has_discriminant: bool,
+) -> Option<Vec<AdtSlot>> {
     let mut max_counts: BTreeMap<AdtSlot, usize> = BTreeMap::new();
     for (_, _, fslots) in raw_variants {
         let mut per_variant: BTreeMap<AdtSlot, usize> = BTreeMap::new();
@@ -333,8 +403,8 @@ fn pool_adt_slots(raw_variants: &[(String, String, Vec<AdtSlot>)]) -> Option<Vec
         }
     }
     slots.sort_by(|a, b| a.layout_rank().cmp(&b.layout_rank()).then_with(|| a.cmp(b)));
-    let (size, _) = struct_size_align(&slots, raw_variants.len() > 1);
-    (size <= MAX_ADT_BYTES).then_some(slots)
+    let (size, _) = struct_size_align(&slots, has_discriminant);
+    (is_pointer || size <= MAX_ADT_BYTES).then_some(slots)
 }
 
 impl<'a> Gen<'a> {
@@ -344,11 +414,11 @@ impl<'a> Gen<'a> {
     }
 
     pub(super) fn register_adt(&mut self, shape: &AdtShape) {
-        self.adt_shapes.entry(shape.clone()).or_default();
+        super::order::merge_adt_shape(&mut self.adt_shapes, shape, AdtOps::default());
     }
 
     pub(super) fn register_adt_ops(&mut self, shape: &AdtShape, ops: AdtOps) {
-        self.adt_shapes.entry(shape.clone()).or_default().merge(ops);
+        super::order::merge_adt_shape(&mut self.adt_shapes, shape, ops);
     }
 
     /// Resolves the target `AdtShape` and variant index for constructing `c`
@@ -372,7 +442,7 @@ impl<'a> Gen<'a> {
         Some((shape, vi))
     }
 
-    /// Emits a saturated closed ADT constructor as a Go value composite literal.
+    /// Emits a saturated closed ADT constructor as a Go value struct or typed pointer.
     pub(super) fn adt_con_call(
         &mut self,
         shape: &AdtShape,
@@ -381,7 +451,14 @@ impl<'a> Gen<'a> {
     ) -> Typed<'a> {
         let a = self.a;
         self.register_adt(shape);
-        let ty = a.alloc_str(&shape.go_type());
+        if shape.is_nil_variant(vi) {
+            let nil = a.alloc_str(&shape.nil_literal());
+            return Typed {
+                code: Code::leaf(a, nil),
+                ty: Some(GoType::Adt(shape.clone())),
+            };
+        }
+        let stem = a.alloc_str(&shape.go_type_stem());
         let variant = &shape.variants[vi];
         let mut items: Vec<Document<'a>> = Vec::with_capacity(variant.fields.len() + 1);
         if shape.has_discriminant() && (vi != 0 || !variant.fields.is_empty()) {
@@ -410,7 +487,7 @@ impl<'a> Gen<'a> {
                     self.discard_code(*code);
                 } else if !code.atomic {
                     let t = self.temp();
-                    let fty = field.slot.to_go_type();
+                    let fty = shape.slot_go_type(&field.slot);
                     if let Some(gt) = &fty {
                         self.register_go_type(gt);
                     }
@@ -426,10 +503,18 @@ impl<'a> Gen<'a> {
                 items.push(docvec![a, "f", pool, ": ", code.doc]);
             }
         }
+        if matches!(shape.repr, AdtRepr::PtrTagged { .. }) && variant.fields.is_empty() {
+            let singleton = a.alloc_str(&shape.singleton_name(vi));
+            return Typed {
+                code: Code::leaf(a, singleton),
+                ty: Some(GoType::Adt(shape.clone())),
+            };
+        }
+        let prefix = if shape.is_pointer() { "&" } else { "" };
         let doc = if items.is_empty() {
-            docvec![a, ty, "{}"]
+            docvec![a, prefix, stem, "{}"]
         } else {
-            list(a, docvec![a, ty, "{"], items, "}")
+            list(a, docvec![a, prefix, stem, "{"], items, "}")
         };
         Typed {
             code: doc.into(),

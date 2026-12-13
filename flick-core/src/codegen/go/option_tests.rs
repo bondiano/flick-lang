@@ -542,7 +542,7 @@ fn nested_or_pattern_boxes_typed_option_when_outer_or_widens_to_value() {
 import Host
 import Platform
 
-type Node = Wrap (Option Node)
+type Node = Wrap (Option Node) | FunNode (Int -> Int)
 
 direct_nested_or : Option Node -> Option Node
 let direct_nested_or o =

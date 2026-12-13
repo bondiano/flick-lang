@@ -5,7 +5,7 @@ use flick_backend_support::Known;
 use flick_ir::{IrType, Lang, Rep};
 use flick_pretty::{Document, DocumentArena, docvec};
 
-use super::adt::align_up;
+use super::adt::{AdtShape, align_up};
 use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{Code, call};
@@ -30,6 +30,9 @@ pub(super) enum OptPayload {
     /// Concrete payload whose Go type is `flickrt.Value` and may hold `nil`
     /// (for example `Unknown`, `JsValue`, opaque foreign types, or aliases).
     Value,
+    /// Concrete pointer ADT carried as `*AR_...` (`Opt[*AR_...]` distinguishes
+    /// `None` from `Some NilCtor` without boxing).
+    Adt(Box<AdtShape>),
     /// Closed record carried by value as `R_...`.
     Record(Box<RecordShape>),
     /// Concrete tuple carried by value as `Tup_...`.
@@ -50,6 +53,7 @@ impl OptPayload {
             OptPayload::BigInt => "*big.Int".to_owned(),
             OptPayload::Ordering => "int8".to_owned(),
             OptPayload::Value => "flickrt.Value".to_owned(),
+            OptPayload::Adt(a) => a.go_type(),
             OptPayload::Record(r) => r.go_type(),
             OptPayload::Tuple(t) => t.go_type(),
             OptPayload::List(elem) => format!("[]{}", elem.go_type()),
@@ -61,7 +65,7 @@ impl OptPayload {
         match self {
             OptPayload::Ordering => (1, 1),
             OptPayload::Int => (4, 4),
-            OptPayload::Float | OptPayload::BigInt => (8, 8),
+            OptPayload::Float | OptPayload::BigInt | OptPayload::Adt(_) => (8, 8),
             OptPayload::String | OptPayload::Value => (16, 8),
             OptPayload::List(_) => (24, 8),
             OptPayload::Record(r) => r.size_align(),
@@ -216,6 +220,14 @@ impl OptRepr {
                 if NON_NIL_LANG.iter().any(|&l| lang.is(l, module, name)) {
                     return Some(OptRepr::RefSentinel);
                 }
+                if let Some(adt) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
+                    && adt.is_pointer()
+                {
+                    return Some(OptRepr::Flag(OptPayload::Adt(Box::new(adt))));
+                }
+                if AdtShape::could_be_ptr_adt_under_subst(lang, decls, &unfolded) {
+                    return None;
+                }
                 if let Some(info) = decls.get(&(module.as_str(), name.as_str()))
                     && !info.decl.constructors.is_empty()
                     && info.decl.constructors.iter().all(|c| c.rep != Rep::Unboxed)
@@ -229,6 +241,7 @@ impl OptRepr {
 
     pub(super) fn visit_go_types(&self, f: &mut impl FnMut(&GoType)) {
         match self {
+            OptRepr::Flag(OptPayload::Adt(a)) => f(&GoType::Adt((**a).clone())),
             OptRepr::Flag(OptPayload::Record(r)) => f(&GoType::Record((**r).clone())),
             OptRepr::Flag(OptPayload::Tuple(t)) => f(&GoType::Tuple((**t).clone())),
             OptRepr::Flag(OptPayload::List(elem)) => f(elem),
@@ -255,6 +268,7 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::String) => Some(GoType::Scalar(Native::String)),
             OptRepr::Flag(OptPayload::BigInt) => Some(GoType::Scalar(Native::BigInt)),
             OptRepr::Flag(OptPayload::Ordering) => Some(GoType::Ordering),
+            OptRepr::Flag(OptPayload::Adt(a)) => Some(GoType::Adt((**a).clone())),
             OptRepr::Flag(OptPayload::Record(r)) => Some(GoType::Record((**r).clone())),
             OptRepr::Flag(OptPayload::Tuple(t)) => Some(GoType::Tuple((**t).clone())),
             OptRepr::Flag(OptPayload::List(elem)) => Some(GoType::List(elem.clone())),
@@ -270,6 +284,7 @@ impl OptRepr {
             | OptRepr::Flag(
                 OptPayload::Float | OptPayload::BigInt | OptPayload::Value | OptPayload::List(_),
             ) => false,
+            OptRepr::Flag(OptPayload::Adt(a)) => a.is_go_comparable(),
             OptRepr::Flag(OptPayload::Record(r)) => r.is_go_comparable(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.is_go_comparable(),
             OptRepr::Flag(OptPayload::Nested(inner)) => inner.is_go_comparable(),
@@ -285,7 +300,8 @@ impl OptRepr {
                 | OptPayload::Float
                 | OptPayload::String
                 | OptPayload::BigInt
-                | OptPayload::Ordering,
+                | OptPayload::Ordering
+                | OptPayload::Adt(_),
             ) => false,
             OptRepr::Flag(OptPayload::Record(r)) => r.contains_value(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
@@ -298,7 +314,11 @@ impl OptRepr {
         match self {
             OptRepr::RefSentinel
             | OptRepr::Flag(
-                OptPayload::String | OptPayload::BigInt | OptPayload::Value | OptPayload::List(_),
+                OptPayload::String
+                | OptPayload::BigInt
+                | OptPayload::Value
+                | OptPayload::Adt(_)
+                | OptPayload::List(_),
             ) => true,
             OptRepr::BoolSentinel
             | OptRepr::Flag(OptPayload::Int | OptPayload::Float | OptPayload::Ordering) => false,

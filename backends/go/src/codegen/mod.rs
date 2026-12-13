@@ -12,9 +12,13 @@
 
 mod adt;
 mod adt_derive;
+mod adt_derive_match;
 mod adt_emit;
 mod adt_gen;
 mod adt_ops_emit;
+mod adt_ptr;
+#[cfg(test)]
+mod adt_ptr_tests;
 mod apply;
 mod arith;
 mod bigint;

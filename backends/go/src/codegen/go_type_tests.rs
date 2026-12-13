@@ -396,20 +396,6 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
         ],
         foreign_forms: vec![],
     };
-    let chain_decl = TypeDecl {
-        name: "Chain".into(),
-        params: vec![],
-        error: false,
-        alias: None,
-        constructors: vec![
-            tagged_ctor("End", vec![]),
-            tagged_ctor(
-                "Link",
-                vec![int_ty.clone(), named_ir("App", "Chain", vec![])],
-            ),
-        ],
-        foreign_forms: vec![],
-    };
     let huge_decl = TypeDecl {
         name: "Huge".into(),
         params: vec![],
@@ -433,7 +419,6 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
 
     let mut decls = TypeDecls::new();
     decls.insert(("App", "Shape"), own_decl(&shape_decl));
-    decls.insert(("App", "Chain"), own_decl(&chain_decl));
     decls.insert(("App", "Huge"), own_decl(&huge_decl));
 
     let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Shape", vec![])))
@@ -447,10 +432,6 @@ fn adt_shape_slot_pooling_and_ineligible_shapes() {
         ]
     );
     assert!(!shape.is_go_comparable());
-    assert_eq!(
-        AdtShape::of(&lang, &decls, Some(&named_ir("App", "Chain", vec![]))),
-        None
-    );
     assert_eq!(
         AdtShape::of(&lang, &decls, Some(&named_ir("App", "Huge", vec![]))),
         None

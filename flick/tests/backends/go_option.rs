@@ -13,7 +13,7 @@ const ALLOC_FLICK: &str = r#"module App exposing (main)
 import Host
 import Platform
 
-type Mark = Mark Int (Option Mark)
+type Mark = Mark Int (Option Mark) | Opaque Unknown
 
 opt_int_step : Bool -> Int -> Int
 let opt_int_step ok n =
@@ -35,6 +35,7 @@ let opt_ref_step ok m =
   let o : Option Mark = if ok then Some m else None
   match o with
   | Some (Mark n _) -> n + 1
+  | Some (Opaque _) -> 0
   | None -> 0
 
 opt_nested_step : Int -> Int -> Int

@@ -1,6 +1,6 @@
 //! Typed Go representations beyond erased `flickrt.Value`: native Go scalars,
 //! typed `Ordering`, allocation-free concrete `Option` layouts, closed record
-//! value structs, concrete tuple value structs, and by-value closed ADT structs.
+//! value structs, concrete tuple value structs, and closed ADT structs / pointers.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -143,8 +143,9 @@ pub(super) enum GoType {
     /// Closed record shape struct carried by value: implements `flickrt.RecordView`
     /// with value receivers, so already valid as a `flickrt.Value` without conversion.
     Record(RecordShape),
-    /// Closed nonrecursive ADT (including concrete `Result`) carried by value:
-    /// must be converted via `Box_A_*` before entering a `flickrt.Value` slot.
+    /// Closed ADT (by-value struct `A_...` for nonrecursive ADTs, typed Go
+    /// pointer `*AR_...` for recursive ADTs): converted via `Box_A*` / `Box_AR*`
+    /// before entering a `flickrt.Value` slot.
     Adt(AdtShape),
     /// Concrete non-empty tuple `(T0, T1, ...)` carried by value as `Tup_...`:
     /// converted via `Box_Tup_*` / `As_Tup_*` to/from `[]flickrt.Value` at boundaries.

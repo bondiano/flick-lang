@@ -178,11 +178,9 @@ impl<'a> Gen<'a> {
                     && let Some(vi) = shape.variant_index(c)
                 {
                     self.register_adt(&shape);
-                    return if shape.has_discriminant() {
-                        docvec![a, "(", subject, ".tag == ", vi, ")"]
-                    } else {
-                        a.text("true")
-                    };
+                    return shape
+                        .variant_test_doc(a, subject, vi)
+                        .unwrap_or_else(|| a.text("true"));
                 }
                 if let Some(opt_con) = self.opt_con(c) {
                     return match opt_con {

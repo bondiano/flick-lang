@@ -218,8 +218,8 @@ impl<'a> Gen<'a> {
         if let Some(GoType::Adt(shape)) = subject_ty {
             if let Some(vi) = shape.variant_index(c) {
                 self.register_adt(&shape);
-                if shape.has_discriminant() {
-                    t.conds.push(docvec![a, "(", subject, ".tag == ", vi, ")"]);
+                if let Some(cond) = shape.variant_test_doc(a, subject, vi) {
+                    t.conds.push(cond);
                 }
                 for (i, arg) in args.iter().enumerate() {
                     let path = match shape.slot_index(vi, i) {

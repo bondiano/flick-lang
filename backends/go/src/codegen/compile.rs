@@ -119,10 +119,13 @@ fn inline_value_hoisted_constants<'a>(
         } = &item.kind
             && name.starts_with("$c_")
             && dicts.is_empty()
-            && matches!(
-                go_type::GoType::of(lang, decls, ty.as_deref().or(body.ty.as_deref())),
-                Some(go_type::GoType::Opt(_) | go_type::GoType::Adt(_))
-            )
+            && match go_type::GoType::of(lang, decls, ty.as_deref().or(body.ty.as_deref())) {
+                Some(go_type::GoType::Opt(_)) => true,
+                Some(go_type::GoType::Adt(s)) => {
+                    !s.is_pointer() || matches!(body.kind, ExprKind::Con(_))
+                }
+                _ => false,
+            }
         {
             inlinable.insert(name.as_str(), body);
         }

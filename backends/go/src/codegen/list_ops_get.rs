@@ -60,6 +60,11 @@ pub(super) fn emit_get_value_opt<'a>(
             "flickrt.ListGetValueOpt",
             [idx, xs, a.text("flickrt.AsBigInt")],
         )),
+        OptRepr::Flag(OptPayload::Adt(adt)) => Code::call(call(
+            a,
+            "flickrt.ListGetValueOpt",
+            [idx, xs, a.text(a.alloc_str(&adt.unbox_fn()))],
+        )),
         OptRepr::Flag(OptPayload::Record(r)) => Code::call(call(
             a,
             "flickrt.ListGetValueOpt",

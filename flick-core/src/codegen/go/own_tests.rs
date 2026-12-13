@@ -68,9 +68,9 @@ let main () = Platform.stdout_line (show (allowed (constructor () 1)))
 fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         type Shape = Dot | Circle Float | Rect Float Float | Group (List Shape)\n\n\
+         type Shape = Dot | Circle Float | Rect Float Float | Group (Int -> Int)\n\n\
          area : Shape -> Float\n\
-         let rec area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
+         let area shape =\n  match shape with\n  | Dot -> 0.0\n  | Circle r -> r\n  | Rect w h -> w * h\n  | Group _ -> 0.0\n\n\
          poly : a -> a\n\
          let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
@@ -121,11 +121,11 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
 fn a_record_under_a_constructor_lies_in_its_value() {
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         type Shape = Dot | Box { w : Int; h : Int; name : String } | Group (List Shape)\n\n\
+         type Shape = Dot | Box { w : Int; h : Int; name : String } | Group (Int -> Int)\n\n\
          area : Shape -> Int\n\
          let area shape =\n  match shape with\n  | Dot -> 0\n  | Box { w; h } -> w * h\n  | Group _ -> 0\n\n\
          wider : Shape -> Shape\n\
-         let wider shape =\n  match shape with\n  | Dot -> Dot\n  | Box box -> Box { ...box; h = box.h + 1 }\n  | Group xs -> Group xs\n\n\
+         let wider shape =\n  match shape with\n  | Dot -> Dot\n  | Box box -> Box { ...box; h = box.h + 1 }\n  | Group f -> Group f\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () =\n  let r = { w = 1; h = 1; name = \"r\" }\n  \
          Platform.stdout_line (show (area (wider (Box { name = \"a\"; h = 2; w = 3 })), area (Box r)))\n",
@@ -237,20 +237,23 @@ fn wildcard_tailrec_carry_is_a_valid_go_local() {
 fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison() {
     let out = build(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\n\
-         type Tree = Leaf | Node Tree Int Tree\n\n\
+         type Tree = Leaf | Node Tree Int Tree\n  deriving Show\n\n\
+         type Erased = EEmpty | EFun (Int -> Int)\n\n\
          depth : Tree -> Int\n\
          let rec depth tree =\n  match tree with\n  | Leaf -> 0\n  | Node l _ r -> 1 + depth l + depth r\n\n\
+         is_empty : Erased -> Bool\n\
+         let is_empty e =\n  match e with\n  | EEmpty -> true\n  | EFun _ -> false\n\n\
          poly : a -> a\n\
          let poly x = x\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
-         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), poly (None : Option Int), poly LT))\n",
+         let main () = Platform.stdout_line (show (depth (Node Leaf 1 Leaf), poly Leaf, is_empty EEmpty, poly (None : Option Int), poly LT))\n",
     );
     assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
     let file = |name: &str| {
         let found = out.files.iter().find(|(file, _)| file.ends_with(name));
         found.map(|(_, go)| go.as_str()).expect(name)
     };
-    let (go, types) = (file("m_App.go"), file("own_types.go"));
+    let (go, types, adts) = (file("m_App.go"), file("own_types.go"), file("adt_types.go"));
     // Zero-size type declared once with TagName, empty Fields, Is_T, and Owned registration.
     assert!(types.contains("type T_App__Leaf struct{}"), "{types}");
     assert!(
@@ -266,12 +269,22 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
         "{types}"
     );
     assert!(types.contains("var _ = flickrt.Owned(\"Leaf#"), "{types}");
-    // Construction uses T{} as flickrt.Value, not flickrt.Nullary.
-    assert!(go.contains("flickrt.Value(T_App__Leaf{})"), "{go}");
+    assert!(types.contains("type T_App__EEmpty struct{}"), "{types}");
+    // Typed recursive Tree uses nil / *AR_App__Tree on typed paths and boxes nil to T_App__Leaf{}.
+    assert!(go.contains("(l_tree == nil)"), "{go}");
+    assert!(
+        go.contains("As_AR_App__Tree(F_App__poly(fb, flickrt.Value(T_App__Leaf{})))"),
+        "{go}"
+    );
+    assert!(
+        adts.contains("return flickrt.Value(T_App__Leaf{})"),
+        "{adts}"
+    );
+    // Erased constructor uses T{} as flickrt.Value and Is_T_*, not flickrt.Nullary / IsData.
+    assert!(go.contains("flickrt.Value(T_App__EEmpty{})"), "{go}");
+    assert!(go.contains("Is_T_App__EEmpty(l_e)"), "{go}");
     assert!(!go.contains("flickrt.Nullary(\"Leaf#"), "{go}");
-    // Match tests Go types with no string comparison.
-    assert!(go.contains("Is_T_App__Leaf(l_tree)"), "{go}");
-    assert!(go.contains("Is_T_App__Node(l_tree)"), "{go}");
+    assert!(!go.contains("flickrt.Nullary(\"EEmpty#"), "{go}");
     assert!(!go.contains("flickrt.IsData("), "{go}");
     assert!(!go.contains("flickrt.IsTag("), "{go}");
     assert!(!go.contains("\"Leaf#"), "{go}");

@@ -1,0 +1,331 @@
+// Recursive closed ADTs: Shape 1 (nil-represented nullary + 1 payload, both
+// positional and record-over-constructor), Shape 2 (multi-constructor /
+// multi-payload with shared singletons), Option safety (Some Leaf vs None),
+// polymorphic crossing, derived Eq/Ord/Hash/Show, custom instances, JSON
+// codecs, parameterized recursion, and mutually recursive closed ADTs.
+module Language.RecursiveAdt exposing (tests)
+
+import Codec
+import HashMap
+import Json
+import List
+import Option
+import Schema
+import Test
+
+type Tree = Leaf | Node Tree Int Int Tree
+  deriving Eq, Ord, Hash, Show, Schema
+
+type RTree = RLeaf | RNode { left : RTree; key : Int; value : Int; right : RTree }
+  deriving Eq, Ord, Hash, Show, Schema
+
+type RevTree = RevNode RevTree Int RevTree | RevLeaf
+  deriving Eq, Ord, Hash, Show
+
+type Expr = Lit Int | Neg Expr | Add Expr Expr | Mul Expr Expr
+  deriving Eq, Ord, Hash, Show, Schema
+
+type Stmt = Nop | Assign String Int | Seq (List Stmt)
+  deriving Eq, Ord, Hash, Show
+
+type FTree = FLeaf | FNode FTree Float FTree
+  deriving Eq, Ord, Hash, Show
+
+type CustomTree = CLeaf | CNode CustomTree Int CustomTree
+
+instance Eq CustomTree =
+  let eq a b =
+    match (a, b) with
+    | (CLeaf, CLeaf) -> true
+    | (CNode _ x _, CNode _ y _) -> x == y
+    | _ -> false
+
+instance Show CustomTree =
+  let show t =
+    match t with
+    | CLeaf -> "custom-leaf"
+    | CNode _ x _ -> "custom-node-" ++ show x
+
+type Even = EZero | ESucc Odd
+  deriving Eq, Ord, Hash, Show
+
+type Odd = OSucc Even
+  deriving Eq, Ord, Hash, Show
+
+type MExpr = MNum Int | MBlock MBlock
+  deriving Eq, Show
+
+type MBlock = MEmpty | MSeq (List MExpr)
+  deriving Eq, Show
+
+type Chain a = End | Link a (Chain a)
+  deriving Eq, Ord, Hash, Show
+
+id_poly : a -> a
+let id_poly x = Option.with_default x (Some x)
+
+insert : Int -> Int -> Tree -> Tree
+let rec insert key value tree =
+  match tree with
+  | Leaf -> Node Leaf key value Leaf
+  | Node l k v r ->
+    if key < k then
+      Node (insert key value l) k v r
+    else if key > k then
+      Node l k v (insert key value r)
+    else
+      Node l k value r
+
+find : Int -> Tree -> Option Int
+let rec find key tree =
+  match tree with
+  | Leaf -> None
+  | Node l k v r -> if key < k then find key l else if key > k then find key r else Some v
+
+r_insert : Int -> Int -> RTree -> RTree
+let rec r_insert key value tree =
+  match tree with
+  | RLeaf -> RNode { left = RLeaf; key = key; value = value; right = RLeaf }
+  | RNode node ->
+    if key < node.key then
+      RNode { ...node; left = r_insert key value node.left }
+    else if key > node.key then
+      RNode { ...node; right = r_insert key value node.right }
+    else
+      RNode { ...node; value = value }
+
+r_find : Int -> RTree -> Option Int
+let rec r_find key tree =
+  match tree with
+  | RLeaf -> None
+  | RNode node ->
+    if key < node.key then
+      r_find key node.left
+    else if key > node.key then
+      r_find key node.right
+    else
+      Some node.value
+
+eval_expr : Expr -> Int
+let rec eval_expr e =
+  match e with
+  | Lit n -> n
+  | Neg x -> 0 - eval_expr x
+  | Add a b -> eval_expr a + eval_expr b
+  | Mul a b -> eval_expr a * eval_expr b
+
+depth_nested : Tree -> Int
+let depth_nested t =
+  match t with
+  | Leaf -> 0
+  | Node Leaf _ _ Leaf -> 1
+  | Node (Node _ _ _ _) _ _ Leaf -> 2
+  | Node Leaf _ _ (Node _ _ _ _) -> 2
+  | Node _ _ _ _ -> 3
+
+rec {
+  even_to_int : Even -> Int
+  let even_to_int e =
+    match e with
+    | EZero -> 0
+    | ESucc o -> 1 + odd_to_int o
+
+  odd_to_int : Odd -> Int
+  let odd_to_int o =
+    match o with
+    | OSucc e -> 1 + even_to_int e
+}
+
+sum_mexpr : MExpr -> Int
+let rec sum_mexpr e =
+  match e with
+  | MNum n -> n
+  | MBlock MEmpty -> 0
+  | MBlock (MSeq xs) -> List.fold_left (fun acc x -> acc + sum_mexpr x) 0 xs
+
+chain_len : Chain a -> Int
+let rec chain_len c =
+  match c with
+  | End -> 0
+  | Link _ rest -> 1 + chain_len rest
+
+roundtrip_json : Schema a -> a -> Option a
+let roundtrip_json s v =
+  let wire = Codec.json s
+  match Codec.encode_result wire v with
+  | Err _ -> None
+  | Ok j ->
+    match Json.parse (Json.stringify j) with
+    | Err _ -> None
+    | Ok u ->
+      match Codec.decode_result wire u with
+      | Ok out -> Some out
+      | Err _ -> None
+
+tests : List Test.Test
+let tests = [
+  Test.test "Shape 1 positional BST and nested patterns" (fun () ->
+    let t = Leaf |> insert 5 50 |> insert 2 20 |> insert 8 80 |> insert 2 25
+    let mut cur : Tree = Leaf
+    cur = insert 1 10 cur
+    Test.all [
+      Test.equal (Some 25) (find 2 t),
+      Test.equal (Some 80) (find 8 t),
+      Test.equal None (find 3 t),
+      Test.equal 1 (depth_nested cur),
+      Test.equal 0 (depth_nested Leaf),
+      Test.equal 3 (depth_nested t),
+      Test.equal (Some 10) (find 1 cur),
+    ]
+  ),
+  Test.test "Shape 1 record-over-constructor BST and update" (fun () ->
+    let t = RLeaf |> r_insert 5 50 |> r_insert 2 20 |> r_insert 8 80 |> r_insert 5 55
+    Test.all [
+      Test.equal (Some 55) (r_find 5 t),
+      Test.equal (Some 20) (r_find 2 t),
+      Test.equal None (r_find 9 t),
+      Test.equal true (r_insert 1 1 RLeaf == r_insert 1 1 RLeaf),
+      Test.equal false (r_insert 1 1 RLeaf == r_insert 1 2 RLeaf),
+    ]
+  ),
+  Test.test "Option Tree distinguishes None from Some Leaf and Some RLeaf" (fun () ->
+    let some_leaf : Option Tree = Some Leaf
+    let none_tree : Option Tree = None
+    let some_node : Option Tree = Some (Node Leaf 1 2 Leaf)
+    let some_rleaf : Option RTree = Some RLeaf
+    let none_rtree : Option RTree = None
+    let classify = fun opt ->
+      match opt with
+      | None -> "none"
+      | Some Leaf -> "some-leaf"
+      | Some (Node _ k _ _) -> "some-node-" ++ show k
+    Test.all [
+      Test.equal "none" (classify none_tree),
+      Test.equal "some-leaf" (classify some_leaf),
+      Test.equal "some-node-1" (classify some_node),
+      Test.equal false (some_leaf == none_tree),
+      Test.equal true (some_leaf == Some Leaf),
+      Test.equal true (Option.is_some some_leaf),
+      Test.equal true (Option.is_none none_tree),
+      Test.equal "Some Leaf" (show some_leaf),
+      Test.equal "None" (show none_tree),
+      Test.equal (Some Leaf) (id_poly some_leaf),
+      Test.equal None (id_poly none_tree),
+      Test.equal false (some_rleaf == none_rtree),
+      Test.equal true (some_rleaf == Some RLeaf),
+    ]
+  ),
+  Test.test "polymorphic crossing, show, Eq, Hash, Ord, and JSON round-trip" (fun () ->
+    let t1 = Node (Node Leaf 1 10 Leaf) 2 20 Leaf
+    let t2 = id_poly t1
+    let leaf_rt = id_poly (Leaf : Tree)
+    let rt1 = RNode { left = RLeaf; key = 4; value = 40; right = RLeaf }
+    let tmap = HashMap.insert Leaf "leaf" (HashMap.insert t1 "t1" HashMap.empty)
+    Test.all [
+      Test.equal t1 t2,
+      Test.equal Leaf leaf_rt,
+      Test.equal true (t1 == t2),
+      Test.equal true (leaf_rt == Leaf),
+      Test.equal (hash t1) (hash t2),
+      Test.equal (hash Leaf) (hash leaf_rt),
+      Test.equal "Leaf" (show leaf_rt),
+      Test.equal "Node (Node Leaf 1 10 Leaf) 2 20 Leaf" (show t1),
+      Test.equal LT (compare Leaf t1),
+      Test.equal GT (compare t1 Leaf),
+      Test.equal EQ (compare t1 t2),
+      Test.equal (Some "leaf") (HashMap.get Leaf tmap),
+      Test.equal (Some "t1") (HashMap.get t2 tmap),
+      Test.equal (Some Leaf) (roundtrip_json Tree.schema Leaf),
+      Test.equal (Some t1) (roundtrip_json Tree.schema t1),
+      Test.equal (Some RLeaf) (roundtrip_json RTree.schema RLeaf),
+      Test.equal (Some rt1) (roundtrip_json RTree.schema rt1),
+    ]
+  ),
+  Test.test "Shape 1 with nullary constructor second preserves Ord, Hash, Show, Option" (fun () ->
+    let a = RevNode RevLeaf 1 RevLeaf
+    let b = RevLeaf
+    Test.all [
+      Test.equal LT (compare a b),
+      Test.equal GT (compare b a),
+      Test.equal true (a < b),
+      Test.equal "RevNode RevLeaf 1 RevLeaf" (show a),
+      Test.equal "RevLeaf" (show b),
+      Test.equal (hash a) (hash (id_poly a)),
+      Test.equal (hash b) (hash (id_poly b)),
+      Test.equal false (Some RevLeaf == (None : Option RevTree)),
+      Test.equal (Some RevLeaf) (id_poly (Some RevLeaf)),
+    ]
+  ),
+  Test.test "Shape 2 multi-constructor and multi-payload recursive ADTs" (fun () ->
+    let e = Add (Mul (Lit 3) (Neg (Lit 4))) (Lit 2)
+    let s1 = Seq [Nop, Assign "x" 7, Seq [Nop]]
+    let s2 = Nop
+    let s3 = id_poly s1
+    Test.all [
+      Test.equal (-10) (eval_expr e),
+      Test.equal true (e == id_poly e),
+      Test.equal (hash e) (hash (id_poly e)),
+      Test.equal "Add (Mul (Lit 3) (Neg (Lit 4))) (Lit 2)" (show e),
+      Test.equal (Some e) (roundtrip_json Expr.schema e),
+      Test.equal true (s1 == s3),
+      Test.equal true (s2 == id_poly Nop),
+      Test.equal false ((Some Nop : Option Stmt) == None),
+      Test.equal "Seq [Nop, Assign \"x\" 7, Seq [Nop]]" (show s1),
+      Test.equal LT (compare Nop (Assign "a" 1)),
+    ]
+  ),
+  Test.test "Float semantics (NaN and -0.0) and custom instances are preserved" (fun () ->
+    let nan = 0.0 / 0.0
+    let neg_zero = -1.0 * 0.0
+    let f_nan1 = FNode FLeaf nan FLeaf
+    let f_nan2 = FNode FLeaf nan FLeaf
+    let f_pos = FNode FLeaf 0.0 FLeaf
+    let f_neg = FNode FLeaf neg_zero FLeaf
+    let ct1 = CNode (CNode CLeaf 1 CLeaf) 42 CLeaf
+    let ct2 = CNode CLeaf 42 (CNode CLeaf 99 CLeaf)
+    Test.all [
+      Test.equal true (f_nan1 == f_nan2),
+      Test.equal false (f_nan1 != f_nan2),
+      Test.equal true (f_pos == f_neg),
+      Test.equal false (f_pos != f_neg),
+      Test.equal (hash f_pos) (hash f_neg),
+      Test.equal EQ (compare f_pos f_neg),
+      Test.equal LT (compare f_pos f_nan1),
+      Test.equal (Some 7) (HashMap.get f_nan2 (HashMap.insert f_nan1 7 HashMap.empty)),
+      Test.equal 1 (HashMap.size (HashMap.insert f_neg 2 (HashMap.insert f_pos 1 HashMap.empty))),
+      Test.equal true (ct1 == ct2),
+      Test.equal "custom-node-42" (show ct1),
+      Test.equal "custom-leaf" (show CLeaf),
+    ]
+  ),
+  Test.test "mutually recursive closed ADTs" (fun () ->
+    let e0 = EZero
+    let e2 = ESucc (OSucc EZero)
+    let o3 = OSucc e2
+    let me = MBlock (MSeq [MNum 3, MBlock MEmpty, MBlock (MSeq [MNum 4, MNum 5])])
+    let opt_e0 : Option Even = Some EZero
+    Test.all [
+      Test.equal 0 (even_to_int e0),
+      Test.equal 2 (even_to_int e2),
+      Test.equal 3 (odd_to_int o3),
+      Test.equal true (e2 == id_poly e2),
+      Test.equal true (o3 == id_poly o3),
+      Test.equal "ESucc (OSucc EZero)" (show (id_poly e2)),
+      Test.equal false (opt_e0 == None),
+      Test.equal 12 (sum_mexpr me),
+      Test.equal true (me == id_poly me),
+    ]
+  ),
+  Test.test "parameterized recursive ADT" (fun () ->
+    let c1 : Chain Int = Link 1 (Link 2 (Link 3 End))
+    let c2 : Chain String = Link "a" (Link "b" End)
+    Test.all [
+      Test.equal 3 (chain_len c1),
+      Test.equal 2 (chain_len c2),
+      Test.equal true (c1 == id_poly c1),
+      Test.equal "Link 1 (Link 2 (Link 3 End))" (show c1),
+      Test.equal false ((Some End : Option (Chain Int)) == None),
+      Test.equal (Some (End : Chain Int)) (id_poly (Some End)),
+    ]
+  ),
+]
