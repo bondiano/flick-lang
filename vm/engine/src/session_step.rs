@@ -18,15 +18,16 @@ use flick_vm_stdlib::HostCallbacks;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::{SessionPersistentState, SessionStepStatus};
 
-use super::machine::{End, GlobalState, Machine, MainStage, RegVal, SliceBudget};
-use super::machine_layers::{MemoRestore, Provider};
+use super::machine::{
+    End, GlobalState, Machine, MainStage, MemoRestore, Provider, RegVal, SliceBudget,
+};
 use super::machine_native::NativeRuntime;
-use super::machine_sandbox::{SandboxAbort, SandboxRuntime};
 use super::opcode::Prepared;
 use super::session::{load_persistent_into_machine, save_persistent_from_machine};
 use super::stepper::NativeCode;
 use super::stepper_pins::collect_pinned_codes;
 use super::stepper_state::EngineState;
+use flick_vm_kernel::{SandboxAbort, SandboxRuntime};
 
 /// Configuration for starting a cooperative Engine/native session evaluation.
 pub struct EngineSessionStartSpec<'a> {

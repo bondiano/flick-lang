@@ -1,143 +1,213 @@
-// Cooperative fiber park, yield, interrupt, and wake operations.
+// Fiber parking, yielding, interruption, and wakeup helpers via flick_vm_kernel::fibers_wake.
 
-impl Machine<'_, '_> {
-    fn park_current(&mut self, reason: ParkReason) -> Result<(), Error> {
-        let fid = self.active_fiber;
-        if let Some(rec) = self.fiber_table.get_mut(&fid) {
-            rec.parked = Some(reason);
-        }
-        self.schedule_next(false)
-    }
+impl FiberWakeHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
 
-    fn yield_current(&mut self, front_child: Option<usize>) -> Result<(), Error> {
-        let fid = self.active_fiber;
-        self.run_queue.push_back(fid);
-        if let Some(child) = front_child {
-            self.run_queue.retain(|&id| id != child);
-            self.run_queue.push_front(child);
-        }
-        self.schedule_next(false)
-    }
-
-    fn check_active_interrupt(&mut self) -> Result<bool, Error> {
-        if self.failure.is_some() || self.discard.is_some() || self.mask_depth > 0 {
-            return Ok(false);
-        }
-        let Some(by) = self.interrupt_requested else {
-            return Ok(false);
-        };
-        let cause = self.interrupt_cause(by)?;
-        self.failure = Some(cause);
-        self.failure_elected = true;
-        Ok(true)
-    }
-
-    fn interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
-        let fid = usize::try_from(by).ok();
+    fn w_heap_mut(&mut self) -> &mut Heap {
         self.heap
-            .cause(&[Reason::Interrupt { fiber_id: fid }], &mut self.fuel)
     }
 
-    fn request_interrupt(&mut self, target: usize, by: u64) -> Result<(), Error> {
-        let Some(rec) = self.fiber_table.get(&target) else {
-            return Ok(());
-        };
-        if !matches!(rec.outcome, FiberOutcome::Running) {
-            return Ok(());
-        }
-        let masked = if target == self.active_fiber {
-            self.interrupt_requested.get_or_insert(by);
-            self.mask_depth > 0
-        } else if let Some(ctx) = self.parked_fibers.get_mut(&target) {
+    fn w_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn w_active_fiber(&self) -> usize {
+        self.active_fiber
+    }
+
+    fn w_mask_depth(&self) -> usize {
+        self.mask_depth
+    }
+
+    fn w_has_failure_or_discard(&self) -> bool {
+        self.failure.is_some() || self.discard.is_some()
+    }
+
+    fn w_active_interrupt_requested(&self) -> Option<u64> {
+        self.interrupt_requested
+    }
+
+    fn w_request_active_interrupt_and_is_masked(&mut self, by: u64) -> bool {
+        self.interrupt_requested.get_or_insert(by);
+        self.mask_depth > 0
+    }
+
+    fn w_request_parked_interrupt_and_is_masked(&mut self, target: usize, by: u64) -> bool {
+        if let Some(ctx) = self.parked_fibers.get_mut(&target) {
             ctx.interrupt_requested.get_or_insert(by);
             ctx.mask_depth > 0
         } else {
             false
-        };
-        if masked {
-            return Ok(());
         }
-        let parked = self.fiber_table.get(&target).and_then(|r| r.parked);
-        match parked {
-            Some(ParkReason::Coord { coord_id, .. }) => {
-                self.interrupt_coord_parent(coord_id, target, by)?;
-            }
-            Some(
-                ParkReason::OwnerChildren { .. }
-                | ParkReason::OwnerHook { .. }
-                | ParkReason::TestClock,
-            )
-            | None => {}
-            Some(ParkReason::Sleep { timer_id }) => {
-                self.cancel_timer(timer_id);
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_with_failure(target, cause)?;
-            }
-            Some(ParkReason::MemoWait {
-                target: build_target,
-            }) => {
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_build_failure(target, build_target, cause)?;
-            }
-            Some(ParkReason::Lazy { lazy_id }) => {
-                if let Some(waiters) = self.lazy_waiters.get_mut(&lazy_id) {
-                    waiters.retain(|(fid, _)| *fid != target);
-                }
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_with_failure(target, cause)?;
-            }
-            Some(ParkReason::ForeignAsync { call_id }) => {
-                self.cancel_foreign_call(call_id)?;
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_with_failure(target, cause)?;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            Some(ParkReason::HostTask { id }) => {
-                self.cancel_pending_host_task(id)?;
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_with_failure(target, cause)?;
-            }
-            Some(
-                ParkReason::Deferred { .. }
-                | ParkReason::Fiber { .. }
-                | ParkReason::Never
-                | ParkReason::FiberGroupJoin
-                | ParkReason::FiberGroupEmpty,
-            ) => {
-                let cause = self.interrupt_cause(by)?;
-                self.wake_fiber_with_failure(target, cause)?;
-            }
-        }
-        Ok(())
     }
 
-    fn wake_fiber_with_value(
+    fn w_run_queue_mut(&mut self) -> &mut VecDeque<usize> {
+        &mut self.run_queue
+    }
+
+    fn w_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+        &self.fiber_table
+    }
+
+    fn w_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+        &mut self.fiber_table
+    }
+
+    fn w_owners_mut(&mut self) -> &mut [OwnerState] {
+        &mut self.owners
+    }
+
+    fn w_lazy_waiters_remove_fiber(&mut self, lazy_id: ObjectId, target: usize) {
+        if let Some(waiters) = self.lazy_waiters.get_mut(&lazy_id) {
+            waiters.retain(|(fid, _)| *fid != target);
+        }
+    }
+
+    fn w_schedule_next(&mut self, active_finished: bool) -> Result<(), Error> {
+        self.schedule_next(active_finished)
+    }
+
+    fn w_interrupt_coord_parent(
+        &mut self,
+        coord_id: usize,
+        parent: usize,
+        by: u64,
+    ) -> Result<(), Error> {
+        self.interrupt_coord_parent(coord_id, parent, by)
+    }
+
+    fn w_cancel_timer(&mut self, timer_id: usize) {
+        self.cancel_timer(timer_id);
+    }
+
+    fn w_cancel_foreign_call(&mut self, call_id: u64) -> Result<(), Error> {
+        self.cancel_foreign_call(call_id)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn w_cancel_host_task(&mut self, id: u64) -> Result<(), Error> {
+        self.cancel_pending_host_task(id)
+    }
+
+    fn w_store_active_value(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn w_store_parked_value(
         &mut self,
         target: usize,
         binding: Local,
         val: Value,
     ) -> Result<(), Error> {
-        let Some(rec) = self.fiber_table.get_mut(&target) else {
+        let caller = self.active_fiber;
+        self.switch_to_fiber(target);
+        let res = self.store(binding, val);
+        self.switch_to_fiber(caller);
+        res
+    }
+
+    fn w_set_active_top(&mut self, val: Value) {
+        self.top = Some(val);
+    }
+
+    fn w_set_parked_top(&mut self, target: usize, val: Value) -> Result<(), Error> {
+        let Some(ctx) = self.parked_fibers.get_mut(&target) else {
             return self.heap.drop_value(val);
         };
-        if rec.parked.take().is_none() {
-            return self.heap.drop_value(val);
+        ctx.top = Some(val);
+        Ok(())
+    }
+
+    fn w_set_active_failure(&mut self, cause: CauseToken) -> Result<(), Error> {
+        if let Some(prev) = self.failure.replace(cause) {
+            self.heap.drop_cause(prev)?;
         }
-        if target == self.active_fiber {
-            self.run_queue.push_back(target);
-            return self.store(binding, val);
+        self.failure_elected = true;
+        Ok(())
+    }
+
+    fn w_set_parked_failure(&mut self, target: usize, cause: CauseToken) -> Result<(), Error> {
+        let Some(ctx) = self.parked_fibers.get_mut(&target) else {
+            return self.heap.drop_cause(cause);
+        };
+        if let Some(prev) = ctx.failure.replace(cause) {
+            self.heap.drop_cause(prev)?;
         }
-        if let Some(ctx) = self.parked_fibers.get_mut(&target) {
-            if let Some(frame) = ctx.frames.last_mut() {
-                frame.locals.insert_one(binding, val);
-            } else {
-                ctx.top = Some(val);
+        ctx.failure_elected = true;
+        Ok(())
+    }
+
+    fn w_set_active_provide_result(&mut self, res: PendingProvideResult) {
+        self.pending_provide_result = Some(res);
+    }
+
+    fn w_set_parked_provide_result(
+        &mut self,
+        target: usize,
+        res: PendingProvideResult,
+    ) -> Option<PendingProvideResult> {
+        match self.parked_fibers.get_mut(&target) {
+            Some(ctx) => {
+                ctx.pending_provide_result = Some(res);
+                None
             }
-            self.run_queue.push_back(target);
-            Ok(())
-        } else {
-            self.heap.drop_value(val)
+            None => Some(res),
         }
+    }
+
+    fn w_set_active_resume_close(&mut self, owner: usize) {
+        self.pending_resume_close = Some(owner);
+    }
+
+    fn w_set_parked_resume_close(&mut self, target: usize, owner: usize) -> bool {
+        if let Some(ctx) = self.parked_fibers.get_mut(&target) {
+            ctx.pending_resume_close = Some(owner);
+            true
+        } else {
+            false
+        }
+    }
+
+    fn w_switch_to_fiber(&mut self, target: usize) {
+        self.switch_to_fiber(target);
+    }
+
+    fn w_await_task_top_or_binding(&mut self, binding: Local, task: Value) -> Result<(), Error> {
+        self.scratch.push(task);
+        self.scratch.push(Value::Unit);
+        self.await_task_fresh(Destination::Bind(binding))
+    }
+}
+
+impl Machine<'_, '_> {
+    fn park_current(&mut self, reason: ParkReason) -> Result<(), Error> {
+        fibers_wake::park_current(self, reason)
+    }
+
+    fn yield_current(&mut self, front_child: Option<usize>) -> Result<(), Error> {
+        fibers_wake::yield_current(self, front_child)
+    }
+
+    fn check_active_interrupt(&mut self) -> Result<bool, Error> {
+        fibers_wake::check_active_interrupt(self)
+    }
+
+    fn interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+        fibers_wake::interrupt_cause(self, by)
+    }
+
+    fn request_interrupt(&mut self, target: usize, by: u64) -> Result<(), Error> {
+        fibers_wake::request_interrupt(self, target, by)
+    }
+
+    fn wake_fiber_with_value(
+        &mut self,
+        fiber: usize,
+        binding: Local,
+        val: Value,
+    ) -> Result<(), Error> {
+        fibers_wake::wake_fiber_with_value(self, fiber, binding, val)
     }
 
     fn wake_fiber_build_value(
@@ -146,49 +216,7 @@ impl Machine<'_, '_> {
         target: LayerBuildTarget,
         val: Value,
     ) -> Result<(), Error> {
-        match target {
-            LayerBuildTarget::Local(binding) => self.wake_fiber_with_value(fiber, binding, val),
-            LayerBuildTarget::Top => {
-                let Some(rec) = self.fiber_table.get_mut(&fiber) else {
-                    return self.heap.drop_value(val);
-                };
-                if rec.parked.take().is_none() {
-                    return self.heap.drop_value(val);
-                }
-                if fiber == self.active_fiber {
-                    self.top = Some(val);
-                    self.run_queue.push_back(fiber);
-                    return Ok(());
-                }
-                if let Some(ctx) = self.parked_fibers.get_mut(&fiber) {
-                    ctx.top = Some(val);
-                    self.run_queue.push_back(fiber);
-                    Ok(())
-                } else {
-                    self.heap.drop_value(val)
-                }
-            }
-            LayerBuildTarget::Provide(pid) => {
-                let Some(rec) = self.fiber_table.get_mut(&fiber) else {
-                    return self.heap.drop_value(val);
-                };
-                if rec.parked.take().is_none() {
-                    return self.heap.drop_value(val);
-                }
-                if fiber == self.active_fiber {
-                    self.pending_provide_result = Some(PendingProvideResult::Ready(pid, val));
-                    self.run_queue.push_back(fiber);
-                    return Ok(());
-                }
-                if let Some(ctx) = self.parked_fibers.get_mut(&fiber) {
-                    ctx.pending_provide_result = Some(PendingProvideResult::Ready(pid, val));
-                    self.run_queue.push_back(fiber);
-                    Ok(())
-                } else {
-                    self.heap.drop_value(val)
-                }
-            }
-        }
+        fibers_wake::wake_fiber_build_value(self, fiber, target, val)
     }
 
     fn wake_fiber_build_failure(
@@ -197,79 +225,18 @@ impl Machine<'_, '_> {
         target: LayerBuildTarget,
         cause: CauseToken,
     ) -> Result<(), Error> {
-        match target {
-            LayerBuildTarget::Local(_) | LayerBuildTarget::Top => {
-                self.wake_fiber_with_failure(fiber, cause)
-            }
-            LayerBuildTarget::Provide(pid) => {
-                let Some(rec) = self.fiber_table.get_mut(&fiber) else {
-                    return self.heap.drop_cause(cause);
-                };
-                if rec.parked.take().is_none() {
-                    return self.heap.drop_cause(cause);
-                }
-                if fiber == self.active_fiber {
-                    self.pending_provide_result = Some(PendingProvideResult::Failed(pid, cause));
-                    self.run_queue.push_back(fiber);
-                    return Ok(());
-                }
-                if let Some(ctx) = self.parked_fibers.get_mut(&fiber) {
-                    ctx.pending_provide_result = Some(PendingProvideResult::Failed(pid, cause));
-                    self.run_queue.push_back(fiber);
-                    Ok(())
-                } else {
-                    self.heap.drop_cause(cause)
-                }
-            }
-        }
+        fibers_wake::wake_fiber_build_failure(self, fiber, target, cause)
     }
 
-    fn wake_fiber_with_failure(&mut self, target: usize, cause: CauseToken) -> Result<(), Error> {
-        let Some(rec) = self.fiber_table.get_mut(&target) else {
-            return self.heap.drop_cause(cause);
-        };
-        if rec.parked.take().is_none() {
-            return self.heap.drop_cause(cause);
-        }
-        if target == self.active_fiber {
-            if let Some(prev) = self.failure.replace(cause) {
-                self.heap.drop_cause(prev)?;
-            }
-            self.failure_elected = true;
-            self.run_queue.push_back(target);
-            return Ok(());
-        }
-        if let Some(ctx) = self.parked_fibers.get_mut(&target) {
-            if let Some(prev) = ctx.failure.replace(cause) {
-                self.heap.drop_cause(prev)?;
-            }
-            ctx.failure_elected = true;
-            self.run_queue.push_back(target);
-            Ok(())
-        } else {
-            self.heap.drop_cause(cause)
-        }
+    fn wake_fiber_with_failure(
+        &mut self,
+        target: usize,
+        cause: CauseToken,
+    ) -> Result<(), Error> {
+        fibers_wake::wake_fiber_with_failure(self, target, cause)
     }
 
     fn wake_owner_closer(&mut self, owner: usize) {
-        let Some(closer) = self.owners[owner].close_waiter.take() else {
-            return;
-        };
-        if let Some(rec) = self.fiber_table.get_mut(&closer)
-            && matches!(
-                rec.parked,
-                Some(ParkReason::OwnerChildren { owner: o } | ParkReason::OwnerHook { owner: o })
-                if o == owner
-            )
-        {
-            rec.parked = None;
-            if closer == self.active_fiber {
-                self.pending_resume_close = Some(owner);
-                self.run_queue.push_back(closer);
-            } else if let Some(ctx) = self.parked_fibers.get_mut(&closer) {
-                ctx.pending_resume_close = Some(owner);
-                self.run_queue.push_back(closer);
-            }
-        }
+        fibers_wake::wake_owner_closer(self, owner);
     }
 }

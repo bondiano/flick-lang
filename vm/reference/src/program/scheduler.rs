@@ -6,6 +6,250 @@
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 const LIVE_TIMER_POLL_SLICE_NS: u64 = 1_000_000;
 
+impl SchedulerHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+    type FiberCtx = FiberContext;
+
+    fn s_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn s_active_fiber(&self) -> usize {
+        self.active_fiber
+    }
+
+    fn s_set_active_fiber(&mut self, fid: usize) {
+        self.active_fiber = fid;
+    }
+
+    fn s_quantum_mut(&mut self) -> &mut u32 {
+        &mut self.quantum
+    }
+
+    fn s_virtual_now_ns(&self) -> u64 {
+        self.virtual_now_ns
+    }
+
+    fn s_virtual_now_ns_mut(&mut self) -> &mut u64 {
+        &mut self.virtual_now_ns
+    }
+
+    fn s_next_timer_mut(&mut self) -> &mut usize {
+        &mut self.next_timer
+    }
+
+    fn s_timers_mut(&mut self) -> &mut BTreeMap<(u64, usize), TimerEntry> {
+        &mut self.timers
+    }
+
+    fn s_run_queue_mut(&mut self) -> &mut VecDeque<usize> {
+        &mut self.run_queue
+    }
+
+    fn s_parked_fibers_mut(&mut self) -> &mut BTreeMap<usize, FiberContext> {
+        &mut self.parked_fibers
+    }
+
+    fn s_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+        &self.fiber_table
+    }
+
+    fn s_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+        &mut self.fiber_table
+    }
+
+    fn s_owners_mut(&mut self) -> &mut [OwnerState] {
+        &mut self.owners
+    }
+
+    fn s_root_defects_mut(&mut self) -> &mut Vec<CauseToken> {
+        &mut self.root_defects
+    }
+
+    fn s_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance> {
+        &mut self.test_clock_waiter
+    }
+
+    fn s_fiber_refs(&self) -> &BTreeMap<String, Value> {
+        &self.fiber_refs
+    }
+
+    fn s_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn s_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn s_owner_handle(&self, owner: usize) -> OwnerHandle {
+        self.owner_handle(owner)
+    }
+
+    fn s_is_sync_task_active(&self) -> bool {
+        self.foreign.sync_task_fiber.is_some()
+    }
+
+    fn s_interrupt_requested(&self) -> Option<u64> {
+        self.interrupt_requested
+    }
+
+    fn s_has_modify_or_global_frame(&self) -> bool {
+        self.frames.iter().any(|frame| {
+            matches!(
+                frame.destination,
+                Destination::Modify { .. } | Destination::Initialize { .. }
+            )
+        })
+    }
+
+    fn s_check_active_interrupt(&mut self) -> Result<bool, Error> {
+        self.check_active_interrupt()
+    }
+
+    fn s_deliver_host_interrupt(&mut self) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn s_await_host_interrupt(&mut self) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn s_sync_live_clock(&mut self) -> u64 {
+        self.sync_live_clock()
+    }
+
+    fn s_uses_live_clock(&self) -> bool {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.uses_live_clock()
+        }
+        #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+        {
+            false
+        }
+    }
+
+    fn s_wait_and_fire_live_timer(&mut self) -> Result<bool, Error> {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        {
+            self.wait_and_fire_live_timer()
+        }
+        #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+        {
+            Ok(false)
+        }
+    }
+
+    fn s_yield_on_idle_active(&self) -> bool {
+        self.yield_on_idle
+    }
+
+    fn s_test_clock_mode(&self) -> bool {
+        self.test_clock_mode
+    }
+
+    fn s_has_pending_foreign_work(&self) -> bool {
+        self.has_pending_foreign_work()
+    }
+
+    fn s_has_pending_host_tasks(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.has_pending_host_tasks()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    fn s_try_poll_bridge_nonblocking(&mut self) -> Result<bool, Error> {
+        self.try_poll_bridge_nonblocking()
+    }
+
+    fn s_poll_bridge_with_timer_budget(&mut self) -> Result<bool, Error> {
+        self.poll_bridge_with_timer_budget()
+    }
+
+    fn s_poll_bridge_once(&mut self) -> Result<(), Error> {
+        self.poll_bridge_once()
+    }
+
+    fn s_set_idle_yield(&mut self, active_finished: bool) {
+        self.idle_yield = Some(active_finished);
+    }
+
+    fn s_swap_and_drain_parked(&mut self, mut next_ctx: FiberContext) -> Result<(), Error> {
+        self.swap_fiber_context(&mut next_ctx);
+        let mut roots = Vec::new();
+        self.drain_fiber_ctx_roots(next_ctx, &mut roots);
+        self.heap.drop_values(roots)
+    }
+
+    fn s_switch_to_fiber(&mut self, next_id: usize) {
+        self.switch_to_fiber(next_id);
+    }
+
+    fn s_wake_fiber_with_value(
+        &mut self,
+        fib: usize,
+        binding: Local,
+        val: Value,
+    ) -> Result<(), Error> {
+        self.wake_fiber_with_value(fib, binding, val)
+    }
+
+    fn s_wake_fiber_with_failure(&mut self, fib: usize, cause: CauseToken) -> Result<(), Error> {
+        self.wake_fiber_with_failure(fib, cause)
+    }
+
+    fn s_wake_owner_closer(&mut self, owner: usize) {
+        self.wake_owner_closer(owner);
+    }
+
+    fn s_on_timeout_timer(&mut self, coord_id: usize) -> Result<(), Error> {
+        self.on_timeout_timer(coord_id)
+    }
+
+    fn s_on_group_child_done(
+        &mut self,
+        group_id: usize,
+        entry_key: usize,
+        fid: usize,
+    ) -> Result<(), Error> {
+        self.on_group_child_done(group_id, entry_key, fid)
+    }
+
+    fn s_on_coord_child_done(
+        &mut self,
+        coord_id: usize,
+        idx: usize,
+        fid: usize,
+    ) -> Result<(), Error> {
+        self.on_coord_child_done(coord_id, idx, fid)
+    }
+
+    fn s_on_pending_host_cb(&mut self, fid: usize) -> Result<(), Error> {
+        if let Some(req_id) = self.foreign.pending_host_cbs.remove(&fid) {
+            self.send_async_cb_return(req_id, fid)?;
+        }
+        Ok(())
+    }
+
+    fn s_spawn_supervisor_fiber(
+        &mut self,
+        owner: usize,
+        evidence: OwnerEvidence,
+        callback: Value,
+        cause_val: Value,
+        services: Vec<Value>,
+    ) -> Result<usize, Error> {
+        self.spawn_applied_fiber(owner, Some(evidence), callback, cause_val, services, 1)
+    }
+}
+
 impl Machine<'_, '_> {
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     fn uses_live_clock(&self) -> bool {
@@ -26,211 +270,34 @@ impl Machine<'_, '_> {
     }
 
     fn schedule_next(&mut self, active_finished: bool) -> Result<(), Error> {
-        if self.foreign.sync_task_fiber.is_some() {
-            return Ok(());
-        }
-        loop {
-            if let Some(next_id) = self.run_queue.pop_front() {
-                if !self.parked_fibers.contains_key(&next_id) {
-                    if next_id == self.active_fiber && !active_finished {
-                        self.quantum = FIBER_QUANTUM;
-                        return Ok(());
-                    }
-                    continue;
-                }
-                if active_finished {
-                    let mut next_ctx = self
-                        .parked_fibers
-                        .remove(&next_id)
-                        .expect("next fiber context");
-                    self.swap_fiber_context(&mut next_ctx);
-                    let mut roots = Vec::new();
-                    self.drain_fiber_ctx_roots(next_ctx, &mut roots);
-                    self.heap.drop_values(roots)?;
-                    self.active_fiber = next_id;
-                    self.quantum = FIBER_QUANTUM;
-                } else {
-                    self.switch_to_fiber(next_id);
-                }
-                return Ok(());
-            }
-            if self.try_poll_bridge_nonblocking()? {
-                continue;
-            }
-            if self.yield_on_idle && !self.test_clock_mode {
-                self.sync_live_clock();
-                if self.fire_due_timers()? {
-                    continue;
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                let has_host_tasks = self.has_pending_host_tasks();
-                #[cfg(target_arch = "wasm32")]
-                let has_host_tasks = false;
-                if self.has_pending_foreign_work() || has_host_tasks || !self.timers.is_empty() {
-                    self.idle_yield = Some(active_finished);
-                    return Ok(());
-                }
-            }
-            if self.test_clock_mode {
-                if self.advance_test_clock_step()? {
-                    continue;
-                }
-            } else if self.has_pending_foreign_work() && !self.timers.is_empty() {
-                if self.poll_bridge_with_timer_budget()? {
-                    continue;
-                }
-            } else if self.fire_next_timer()? {
-                continue;
-            }
-            if self.has_pending_foreign_work() {
-                self.poll_bridge_once()?;
-                continue;
-            }
-            if active_finished
-                || self
-                    .fiber_table
-                    .get(&self.active_fiber)
-                    .is_some_and(|r| r.parked.is_some())
-            {
-                return Err(Error::UnsupportedOperation(
-                    "deadlock: no runnable fibers remain",
-                ));
-            }
-            return Ok(());
-        }
-    }
-
-    fn prevent_scheduler_yield_active(&self) -> bool {
-        matches!(
-            self.fiber_refs.get("flick/Scheduler/PreventYield"),
-            Some(Value::Bool(true))
-        )
-    }
-
-    fn active_max_ops_before_yield(&self) -> u32 {
-        match self.fiber_refs.get("flick/Scheduler/MaxOpsBeforeYield") {
-            Some(Value::Int(n)) if *n > 0 => u32::try_from(*n).unwrap_or(FIBER_QUANTUM),
-            _ => FIBER_QUANTUM,
-        }
+        kernel_scheduler::schedule_next(self, active_finished)
     }
 
     fn maybe_quantum_preempt(&mut self) -> Result<(), Error> {
-        if self.foreign.sync_task_fiber.is_some() {
-            return Ok(());
-        }
-        if self.interrupt_requested.is_some()
-            && !self.frames.iter().any(|frame| {
-                matches!(
-                    frame.destination,
-                    Destination::Modify { .. } | Destination::Initialize { .. }
-                )
-            })
-            && self.check_active_interrupt()?
-        {
-            return Ok(());
-        }
-        if self.quantum > 0 {
-            self.quantum -= 1;
-            return Ok(());
-        }
-        self.quantum = self.active_max_ops_before_yield();
-        if self.frames.iter().any(|frame| {
-            matches!(
-                frame.destination,
-                Destination::Modify { .. } | Destination::Initialize { .. }
-            )
-        }) {
-            return Ok(());
-        }
-        if self.check_active_interrupt()? {
-            return Ok(());
-        }
-        if self.prevent_scheduler_yield_active() {
-            return Ok(());
-        }
-        if !self.test_clock_mode && !self.timers.is_empty() {
-            #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-            if self.uses_live_clock() {
-                self.sync_live_clock();
-            } else {
-                self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
-            }
-            #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-            {
-                self.virtual_now_ns = self.virtual_now_ns.saturating_add(QUANTUM_VIRTUAL_NS);
-            }
-            self.fire_due_timers()?;
-            if self.check_active_interrupt()? {
-                return Ok(());
-            }
-        }
-        if !self.run_queue.is_empty() {
-            let fid = self.active_fiber;
-            self.run_queue.push_back(fid);
-            self.schedule_next(false)?;
-        }
-        Ok(())
+        kernel_scheduler::maybe_quantum_preempt(self)
     }
 
     fn register_timer(&mut self, delay_ns: u64, action: TimerAction) -> usize {
-        let id = self.next_timer;
-        self.next_timer = self.next_timer.checked_add(1).expect("timer id overflow");
-        let now_ns = self.sync_live_clock();
-        let deadline_ns = now_ns.saturating_add(delay_ns);
-        self.timers.insert(
-            (deadline_ns, id),
-            TimerEntry {
-                id,
-                deadline_ns,
-                action,
-            },
-        );
-        id
+        kernel_scheduler::register_timer(self, delay_ns, action)
     }
 
     fn cancel_timer(&mut self, timer_id: usize) {
-        let key = self
-            .timers
-            .iter()
-            .find(|(_, entry)| entry.id == timer_id)
-            .map(|(&k, _)| k);
-        if let Some(k) = key {
-            self.timers.remove(&k);
-        }
+        kernel_scheduler::cancel_timer(self, timer_id);
     }
 
+    #[cfg_attr(
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "called by ffi foreign timer polling")
+    )]
     fn fire_due_timers(&mut self) -> Result<bool, Error> {
-        let mut fired = false;
-        while let Some((&(deadline, _), _)) = self.timers.first_key_value() {
-            if deadline > self.virtual_now_ns {
-                break;
-            }
-            let (_, entry) = self.timers.pop_first().expect("first timer");
-            self.dispatch_timer(&entry)?;
-            fired = true;
-        }
-        Ok(fired)
-    }
-
-    fn fire_next_timer(&mut self) -> Result<bool, Error> {
-        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        if self.uses_live_clock() {
-            return self.wait_and_fire_live_timer();
-        }
-        let Some((_, entry)) = self.timers.pop_first() else {
-            return Ok(false);
-        };
-        if entry.deadline_ns > self.virtual_now_ns {
-            self.virtual_now_ns = entry.deadline_ns;
-        }
-        self.dispatch_timer(&entry)?;
-        self.fire_due_timers()?;
-        Ok(true)
+        kernel_scheduler::fire_due_timers(self)
     }
 
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     fn wait_and_fire_live_timer(&mut self) -> Result<bool, Error> {
         use std::thread;
+
+        use flick_vm_core::sandbox::WallDeadline;
 
         loop {
             self.poll_external_interrupt()?;
@@ -270,184 +337,23 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn dispatch_timer(&mut self, entry: &TimerEntry) -> Result<(), Error> {
-        match entry.action {
-            TimerAction::WakeSleep { fiber, binding } => {
-                let matches = self.fiber_table.get(&fiber).is_some_and(|r| {
-                    matches!(r.parked, Some(ParkReason::Sleep { timer_id }) if timer_id == entry.id)
-                });
-                if matches {
-                    self.wake_fiber_with_value(fiber, binding, Value::Unit)?;
-                }
-            }
-            TimerAction::FireTimeout { coord_id } => {
-                self.on_timeout_timer(coord_id)?;
-            }
-        }
-        Ok(())
-    }
-
-    fn advance_test_clock_step(&mut self) -> Result<bool, Error> {
-        let Some(adv) = self.test_clock_waiter.as_ref() else {
-            return Ok(false);
-        };
-        let target_ns = adv.target_ns;
-        if let Some((&(deadline, _), _)) = self.timers.first_key_value()
-            && deadline <= target_ns
-        {
-            if deadline > self.virtual_now_ns {
-                self.virtual_now_ns = deadline;
-            }
-            self.fire_due_timers()?;
-            return Ok(!self.run_queue.is_empty());
-        }
-        let adv = self.test_clock_waiter.take().expect("clock waiter");
-        if target_ns > self.virtual_now_ns {
-            self.virtual_now_ns = target_ns;
-        }
-        self.wake_fiber_with_value(adv.caller_fiber, adv.binding, Value::Unit)?;
-        Ok(!self.run_queue.is_empty())
-    }
-
+    #[cfg_attr(
+        not(all(feature = "ffi", not(target_arch = "wasm32"))),
+        allow(dead_code, reason = "called by ffi foreign child completion")
+    )]
     fn record_child_fiber_completion(
         &mut self,
         fid: usize,
         outcome: FiberOutcome,
     ) -> Result<(), Error> {
-        let Some(rec) = self.fiber_table.get_mut(&fid) else {
-            return self.drop_fiber_outcome(outcome);
-        };
-        let waiters = mem::take(&mut rec.waiters);
-        let supervisor = rec.supervisor.take();
-        let coord_parent = rec.coord_parent.take();
-        let group_watchers = mem::take(&mut rec.group_watchers);
-        let sup_owner = rec.is_supervisor_of.take();
-        let child_owner = rec.owner.take();
-        rec.outcome = outcome;
-
-        if let Some(owner) = sup_owner {
-            if let FiberOutcome::Failure(cause) = &self.fiber_table[&fid].outcome {
-                let dup = self.heap.dup_cause(cause)?;
-                self.root_defects.push(dup);
-            }
-            self.owners[owner].watchers = self.owners[owner].watchers.saturating_sub(1);
-            if self.owners[owner].watchers == 0 {
-                self.wake_owner_closer(owner);
-            }
-        }
-
-        if let Some(owner) = child_owner {
-            self.owners[owner].children.remove(&fid);
-            if let Some(sup) = supervisor {
-                if let FiberOutcome::Failure(cause) = &self.fiber_table[&fid].outcome {
-                    let dup = self.heap.dup_cause(cause)?;
-                    let sup_id = self.spawn_applied_fiber(
-                        sup.owner,
-                        Some(OwnerEvidence::from_owner(&self.owner_handle(sup.owner))),
-                        sup.callback,
-                        dup.into_value(),
-                        sup.services,
-                        1,
-                    )?;
-                    if let Some(srec) = self.fiber_table.get_mut(&sup_id) {
-                        srec.is_supervisor_of = Some(owner);
-                    }
-                } else {
-                    self.heap.drop_value(sup.callback)?;
-                    self.heap.drop_values(sup.services)?;
-                    self.owners[owner].watchers = self.owners[owner].watchers.saturating_sub(1);
-                    if self.owners[owner].watchers == 0 {
-                        self.wake_owner_closer(owner);
-                    }
-                }
-            } else {
-                self.owners[owner].watchers = self.owners[owner].watchers.saturating_sub(1);
-                if self.owners[owner].watchers == 0 {
-                    self.wake_owner_closer(owner);
-                }
-            }
-        } else if let Some(sup) = supervisor {
-            self.heap.drop_value(sup.callback)?;
-            self.heap.drop_values(sup.services)?;
-        }
-
-        for (group_id, entry_key) in group_watchers {
-            self.on_group_child_done(group_id, entry_key, fid)?;
-        }
-        if let Some((coord_id, idx)) = coord_parent {
-            self.on_coord_child_done(coord_id, idx, fid)?;
-        }
-        for waiter in waiters {
-            self.notify_fiber_waiter(fid, waiter)?;
-        }
-        if let Some(req_id) = self.foreign.pending_host_cbs.remove(&fid) {
-            self.send_async_cb_return(req_id, fid)?;
-        }
-        Ok(())
+        scheduler_fibers::record_child_fiber_completion(self, fid, outcome)
     }
 
     fn complete_child_fiber(&mut self, outcome: FiberOutcome) -> Result<(), Error> {
-        let fid = self.active_fiber;
-        self.record_child_fiber_completion(fid, outcome)?;
-        self.schedule_next(true)
-    }
-
-    fn notify_fiber_waiter(&mut self, child_id: usize, waiter: FiberWaiter) -> Result<(), Error> {
-        if let FiberWaitKind::CoordDone { coord_id, index } = waiter.kind {
-            return self.on_coord_child_done(coord_id, index, child_id);
-        }
-        let is_waiting = self.fiber_table.get(&waiter.fiber).is_some_and(
-            |r| matches!(r.parked, Some(ParkReason::Fiber { target }) if target == child_id),
-        );
-        if !is_waiting {
-            return Ok(());
-        }
-        match waiter.kind {
-            FiberWaitKind::Interrupt(binding) => {
-                self.wake_fiber_with_value(waiter.fiber, binding, Value::Unit)
-            }
-            FiberWaitKind::Join(binding) => match &self.fiber_table[&child_id].outcome {
-                FiberOutcome::Success(v) => {
-                    let rep = v.representation();
-                    let dup = self.heap.dup(&rep)?;
-                    self.wake_fiber_with_value(waiter.fiber, binding, dup)
-                }
-                FiberOutcome::Failure(c) => {
-                    let dup = self.heap.dup_cause(c)?;
-                    self.wake_fiber_with_failure(waiter.fiber, dup)
-                }
-                FiberOutcome::Running => Ok(()),
-            },
-            FiberWaitKind::Await(binding) => {
-                let exit = self.fiber_outcome_to_exit(child_id)?;
-                self.wake_fiber_with_value(waiter.fiber, binding, exit)
-            }
-            FiberWaitKind::CoordDone { .. } => unreachable!(),
-        }
+        scheduler_fibers::complete_child_fiber(self, outcome)
     }
 
     fn fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Value, Error> {
-        match &self.fiber_table[&fid].outcome {
-            FiberOutcome::Success(v) => {
-                let rep = v.representation();
-                let dup = self.heap.dup(&rep)?;
-                Ok(self.heap.allocate(Data::Exit(ExitData::Success(dup))))
-            }
-            FiberOutcome::Failure(c) => {
-                let dup = self.heap.dup_cause(c)?;
-                Ok(self
-                    .heap
-                    .allocate(Data::Exit(ExitData::Failure(dup.into_value()))))
-            }
-            FiberOutcome::Running => Err(Error::ExpectedFiber),
-        }
-    }
-
-    fn drop_fiber_outcome(&mut self, outcome: FiberOutcome) -> Result<(), Error> {
-        match outcome {
-            FiberOutcome::Running => Ok(()),
-            FiberOutcome::Success(v) => self.heap.drop_value(v),
-            FiberOutcome::Failure(c) => self.heap.drop_cause(c),
-        }
+        scheduler_fibers::fiber_outcome_to_exit(self, fid)
     }
 }

@@ -8,10 +8,9 @@ use flick_vm_stdlib::runtime::coop as std_coop;
 use flick_vm_core::{Data, DefectSpec, Error, Value};
 use flick_vm_stdlib::primitives;
 
-use super::machine::{ColdEnd, End, Machine, OwnerEvidence, RegVal};
-use super::machine_coords::{AllMode, CachedCellState, CachedEntry};
-use super::machine_fibers::{
-    FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, SupervisorHook, TimerAction,
+use super::machine::{
+    AllMode, CachedCellState, CachedEntry, ColdEnd, End, FiberOutcome, FiberWaitKind, FiberWaiter,
+    Machine, OwnerEvidence, ParkReason, RegVal, SupervisorHook, TimerAction,
 };
 
 impl Machine<'_, '_> {
@@ -352,7 +351,13 @@ impl Machine<'_, '_> {
             None => self.park_current(ParkReason::Never),
             Some(delay_ns) => {
                 let fiber = self.active_fiber;
-                let timer_id = self.register_timer(delay_ns, TimerAction::WakeSleep { fiber, dst });
+                let timer_id = self.register_timer(
+                    delay_ns,
+                    TimerAction::WakeSleep {
+                        fiber,
+                        binding: dst,
+                    },
+                );
                 self.park_current(ParkReason::Sleep { timer_id })
             }
         }

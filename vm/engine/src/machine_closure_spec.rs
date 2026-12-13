@@ -6,8 +6,8 @@ use std::mem;
 use flick_vm_core::{Data, DictionaryValue, Error, Value};
 
 use super::machine::{GlobalState, GuardMode, Machine, RegVal};
-use super::machine_sandbox::SavedHeapLimit;
 use super::opcode::{PoolVal, SpecCaptureSource};
+use flick_vm_kernel::SavedHeapLimit;
 
 fn charge(fuel: &mut u64, amount: usize) -> Result<(), Error> {
     let cost = u64::try_from(amount).unwrap_or(u64::MAX);

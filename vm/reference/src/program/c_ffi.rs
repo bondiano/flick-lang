@@ -4,6 +4,9 @@
 use std::sync::atomic::AtomicU64;
 
 #[cfg(not(target_arch = "wasm32"))]
+use flick_vm_kernel::c_ffi::{FfiHost, exec_ffi_call_staged, invoke_callback_shared};
+
+#[cfg(not(target_arch = "wasm32"))]
 static NEXT_NATIVE_CB_ID: AtomicU64 = AtomicU64::new(1 << 62);
 
 #[cfg(target_arch = "wasm32")]
@@ -15,6 +18,110 @@ impl Machine<'_, '_> {
     pub(super) fn link_native_ffi(&mut self) -> Result<(), Error> {
         let _ = &self.native_ffi;
         Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct RefFfiHost<'m, 'h, 'p> {
+    machine: &'m mut Machine<'h, 'p>,
+    binding: Option<Local>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct RefSavedCbState {
+    scratch: Vec<Value>,
+    pending: Option<Value>,
+    sync_cb_result: Option<(u64, Result<Value, CauseToken>)>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl CallbackInvoker for RefFfiHost<'_, '_, '_> {
+    fn heap_mut(&mut self) -> &mut Heap {
+        self.machine.heap
+    }
+
+    fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome {
+        self.machine.invoke_callback(closure, args)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FfiHost for RefFfiHost<'_, '_, '_> {
+    type SavedState = RefSavedCbState;
+
+    fn capabilities(&self) -> CapabilitySet {
+        self.machine.sandbox.capabilities
+    }
+
+    fn cloned_native_ffi(&self) -> LinkedFfi {
+        self.machine.native_ffi.clone()
+    }
+
+    fn finish_ffi_outcome(&mut self, outcome: FfiCallOutcome) -> Result<(), Error> {
+        match outcome {
+            FfiCallOutcome::Value(val) => {
+                let binding = self.binding.expect("c ffi call binding");
+                self.machine.store(binding, val)
+            }
+            FfiCallOutcome::Defect(spec) => self.machine.raise_defect(spec),
+            FfiCallOutcome::Raised(val) => {
+                self.machine.scratch.push(val);
+                self.machine.raise_ordinary()
+            }
+            FfiCallOutcome::Failed(cause) => {
+                self.machine.failure = Some(cause);
+                self.machine.failure_elected = self.machine.sandbox.abort.is_some();
+                Ok(())
+            }
+        }
+    }
+
+    fn check_callback_stack(&self) -> Result<(), Error> {
+        self.machine.check_stack_depth(1)
+    }
+
+    fn save_callback_state(&mut self) -> Self::SavedState {
+        RefSavedCbState {
+            scratch: mem::take(&mut self.machine.scratch),
+            pending: self.machine.pending.take(),
+            sync_cb_result: self.machine.foreign.sync_cb_result.take(),
+        }
+    }
+
+    fn restore_callback_state(&mut self, saved: Self::SavedState) {
+        self.machine.scratch = saved.scratch;
+        self.machine.pending = saved.pending;
+        self.machine.foreign.sync_cb_result = saved.sync_cb_result;
+    }
+
+    fn push_callback_frame(
+        &mut self,
+        callee: Value,
+        first_arg: Value,
+        remaining_args: VecDeque<Value>,
+        req_id: u64,
+    ) -> Result<(), Error> {
+        self.machine.scratch.extend([callee, first_arg]);
+        self.machine.apply_fresh(Destination::HostSyncCallback {
+            req_id,
+            remaining_args,
+        })
+    }
+
+    fn run_callback_loop(
+        &mut self,
+        req_id: u64,
+        min_frames: usize,
+    ) -> Result<Result<Value, CauseToken>, Error> {
+        self.machine.run_native_callback(req_id, min_frames)
+    }
+
+    fn frame_depth_for_cb(&self) -> usize {
+        self.machine.frames.len()
+    }
+
+    fn release_operands_after_cb(&mut self) -> Result<(), Error> {
+        self.machine.release_operands()
     }
 }
 
@@ -37,27 +144,16 @@ impl Machine<'_, '_> {
         spec: &ForeignCallSpec,
         args: &[Local],
     ) -> Result<(), Error> {
-        self.check_foreign_call_capability(spec)?;
         self.stage(args.iter().copied())?;
         let staged_args = mem::take(&mut self.scratch);
-        let linked = self.native_ffi.clone();
-        let call_res = linked.call(spec, &staged_args, self);
-        let drop_res = self.heap.drop_values(staged_args);
-        let outcome = call_res?;
-        drop_res?;
-        match outcome {
-            FfiCallOutcome::Value(val) => self.store(binding, val),
-            FfiCallOutcome::Defect(spec) => self.raise_defect(spec),
-            FfiCallOutcome::Raised(val) => {
-                self.scratch.push(val);
-                self.raise_ordinary()
-            }
-            FfiCallOutcome::Failed(cause) => {
-                self.failure = Some(cause);
-                self.failure_elected = self.sandbox.abort.is_some();
-                Ok(())
-            }
-        }
+        exec_ffi_call_staged(
+            &mut RefFfiHost {
+                machine: self,
+                binding: Some(binding),
+            },
+            spec,
+            staged_args,
+        )
     }
 
     fn run_native_callback(
@@ -125,59 +221,12 @@ impl CallbackInvoker for Machine<'_, '_> {
         self.heap
     }
 
-    fn invoke_callback(
-        &mut self,
-        closure: &Value,
-        args: Vec<Value>,
-    ) -> CallbackOutcome {
-        let callee = match self.heap.dup(closure) {
-            Ok(c) => c,
-            Err(err) => {
-                let _ = self.heap.drop_values(args);
-                return CallbackOutcome::Fault(err);
-            }
-        };
-        if let Err(err) = self.check_stack_depth(1) {
-            let _ = self.heap.drop_value(callee);
-            let _ = self.heap.drop_values(args);
-            return CallbackOutcome::Fault(err);
-        }
-        let mut arg_queue: VecDeque<Value> = args.into();
-        let first_arg = arg_queue.pop_front().unwrap_or(Value::Unit);
-        let saved_scratch = mem::take(&mut self.scratch);
-        let saved_pending = self.pending.take();
-        let saved_sync_cb = self.foreign.sync_cb_result.take();
-        let min_frames = self.frames.len();
+    fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome {
         let req_id = NEXT_NATIVE_CB_ID.fetch_add(1, Ordering::Relaxed);
-
-        self.scratch.extend([callee, first_arg]);
-        if let Err(err) = self.apply_fresh(Destination::HostSyncCallback {
-            req_id,
-            remaining_args: arg_queue,
-        }) {
-            let _ = self.release_operands();
-            self.scratch = saved_scratch;
-            self.pending = saved_pending;
-            self.foreign.sync_cb_result = saved_sync_cb;
-            return match StepFailure::classify(err) {
-                StepFailure::Language(spec) => CallbackOutcome::Defect(spec),
-                StepFailure::Evaluator(err) => CallbackOutcome::Fault(err),
-            };
-        }
-
-        let run_res = self.run_native_callback(req_id, min_frames);
-        let _ = self.release_operands();
-        self.scratch = saved_scratch;
-        self.pending = saved_pending;
-        self.foreign.sync_cb_result = saved_sync_cb;
-
-        match run_res {
-            Ok(Ok(val)) => CallbackOutcome::Value(val),
-            Ok(Err(cause)) => CallbackOutcome::Failed(cause),
-            Err(err) => match StepFailure::classify(err) {
-                StepFailure::Language(spec) => CallbackOutcome::Defect(spec),
-                StepFailure::Evaluator(err) => CallbackOutcome::Fault(err),
-            },
-        }
+        let mut host = RefFfiHost {
+            machine: self,
+            binding: None,
+        };
+        invoke_callback_shared(&mut host, closure, args, req_id)
     }
 }

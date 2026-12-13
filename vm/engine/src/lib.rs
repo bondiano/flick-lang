@@ -5,11 +5,31 @@
 #![forbid(unsafe_code)]
 
 pub mod block_table;
+mod bridge_arenas;
+mod bridge_async_ends;
+mod bridge_cleanup;
+mod bridge_continuations;
+mod bridge_coords;
+mod bridge_ffi;
+mod bridge_fibers;
+mod bridge_generators;
+mod bridge_groups;
+mod bridge_handlers;
+mod bridge_layers;
+mod bridge_lazy;
+mod bridge_recovery;
+mod bridge_resources;
+mod bridge_scheduler;
+mod bridge_scopes;
+mod bridge_unwind;
+mod bridge_unwind_ends;
 pub mod bytecode_fuzz;
 mod disasm;
 mod disasm_instr;
 mod disasm_instr_opt;
 mod disasm_view;
+mod entry_sandbox;
+mod kernel_bridge;
 mod lean_cert;
 mod lean_cert_instr;
 mod lean_cert_instr_opt;
@@ -19,60 +39,28 @@ mod lean_cert_samples;
 #[cfg(test)]
 mod lean_cert_tests;
 mod machine;
-mod machine_arenas;
-mod machine_async_ends;
 mod machine_attention;
-mod machine_c_ffi;
 mod machine_call;
-mod machine_cleanup;
 mod machine_cli;
 mod machine_closure_spec;
 mod machine_concurrency;
-mod machine_continuations;
-mod machine_coords;
-mod machine_coords_done;
-mod machine_debug;
-mod machine_deferred;
 mod machine_dict;
 mod machine_direct;
 mod machine_drive;
 mod machine_entry;
 mod machine_fast_loop;
-mod machine_fibers;
-mod machine_fibers_wake;
-mod machine_generators;
-mod machine_groups;
-mod machine_groups_stop;
-mod machine_handlers;
-mod machine_layers;
-mod machine_layers_build;
-mod machine_layers_merge;
-mod machine_lazy;
-mod machine_manual_scope;
 mod machine_native;
 #[cfg(feature = "wasm-region-emit")]
 mod machine_native_region;
 mod machine_ops;
 mod machine_ops_cold;
 mod machine_ops_data;
-#[cfg(feature = "vm-plugins")]
-mod machine_plugins;
-mod machine_race;
 mod machine_record_fields;
-mod machine_recovery;
 mod machine_regs;
-mod machine_resources;
-mod machine_sandbox;
-mod machine_sandbox_measured;
-pub mod machine_scalar_handlers;
-mod machine_scheduler;
-mod machine_scope_close;
-mod machine_scopes;
+pub use flick_vm_kernel::scalar_handlers as machine_scalar_handlers;
 mod machine_state;
 mod machine_step_control;
 mod machine_try_fuse;
-mod machine_unwind;
-mod machine_unwind_ends;
 pub mod native;
 pub mod opcode;
 pub mod opcode_meta;
@@ -139,21 +127,18 @@ pub use disasm_view::{
     DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools, DisasmStats, DisasmView,
     inspect_disassembly,
 };
+#[cfg(feature = "vm-plugins")]
+pub use entry_sandbox::{denied, execute_prepared_main_with_plugins, prepare_for_plugins};
+pub use entry_sandbox::{
+    execute_prepared_main_with_persistent_measured, execute_sandboxed_main_program_outcome,
+    execute_sandboxed_main_program_outcome_with_sink,
+    execute_sandboxed_main_program_outcome_with_sink_measured, execute_sandboxed_program_outcome,
+};
 pub use flick_vm_core::TestCaseResult;
 pub use flick_vm_stdlib::test_helpers::{
     DiscoveredTest, OnlyMode, TestRunOptions, TestRunOutcome, format_forbid_only,
 };
 pub use lean_cert::{TranslationCertificate, render_lean_certificates, translation_certificate};
-#[cfg(feature = "vm-plugins")]
-pub use machine_plugins::{denied, execute_prepared_main_with_plugins, prepare_for_plugins};
-pub use machine_sandbox::{
-    execute_sandboxed_main_program_outcome, execute_sandboxed_main_program_outcome_with_sink,
-    execute_sandboxed_program_outcome,
-};
-pub use machine_sandbox_measured::{
-    execute_prepared_main_with_persistent_measured,
-    execute_sandboxed_main_program_outcome_with_sink_measured,
-};
 pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
 pub use opt_closure_spec::MAX_SPEC_FUNCTIONS;
 pub use prepare::{prepare, prepare_rooted, prepare_with_opts};
@@ -623,9 +608,10 @@ fn execute_prepared_inner(
     }
 }
 
+pub use entry_sandbox::{
+    execute_prepared_sandboxed_native, execute_prepared_sandboxed_native_measured,
+};
 pub use machine_native::execute_prepared_native_with_hooks;
-pub use machine_sandbox::execute_prepared_sandboxed_native;
-pub use machine_sandbox_measured::execute_prepared_sandboxed_native_measured;
 pub use session::execute_session_prepared_native;
 pub use test_runner::{execute_prepared_tests_native, execute_prepared_tests_with_options_native};
 

@@ -15,10 +15,10 @@ use serde::{Deserialize, Serialize};
 use flick_vm_core::{Data, Error, Heap, Value};
 
 use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine, RegVal};
-use super::machine_handlers::PerformLookup;
 use super::machine_scalar_handlers::{
     FoldedScalarOp, MAX_SCALAR_SLOTS, UnfoldedScalarOp, eval_folded_ops,
 };
+use super::machine_state::PerformLookup;
 
 /// Speculative side-effect-free stack-register template for integer callees
 /// fused under `try`. Returns `Some((int_result, steps))` on pure integer `Ok`

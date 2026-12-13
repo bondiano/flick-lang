@@ -53,75 +53,91 @@ impl BlockLoc {
     }
 }
 
+use flick_vm_kernel::debug::{
+    DebugHost, debug_saw_failure, debug_stops_before_with, debug_stops_on_failure,
+};
+
+impl DebugHost for Machine<'_, '_> {
+    fn take_debug_run(&mut self) -> Option<Box<DebugRun>> {
+        self.debug.take()
+    }
+
+    fn set_debug_run(&mut self, run: Option<Box<DebugRun>>) {
+        self.debug = run;
+    }
+
+    fn debug_run(&self) -> Option<&DebugRun> {
+        self.debug.as_deref()
+    }
+
+    fn debug_run_mut(&mut self) -> Option<&mut DebugRun> {
+        self.debug.as_deref_mut()
+    }
+
+    fn failure_cause(&self) -> Option<&CauseToken> {
+        self.failure.as_ref()
+    }
+
+    fn debug_heap(&self) -> &Heap {
+        self.heap
+    }
+}
+
 impl Machine<'_, '_> {
     /// Whether the attached debugger stops before the top frame's next
     /// instruction, which has not run then.
     #[inline(never)]
     fn debug_stops_before(&mut self) -> bool {
-        let Some(mut run) = self.debug.take() else {
-            return false;
-        };
-        let program = self.program;
-        let frame = self.frames.last().expect("running frame");
-        let block = frame.block.resolve(program).ok();
-        let instruction = block.and_then(|block| block.instructions.get(frame.at));
-        let operation = match instruction {
-            Some(Instruction::Let {
-                value: Operation::Perform { effect, op, .. },
-                ..
-            }) => Some((effect.as_str(), op.as_str())),
-            _ => None,
-        };
-        let span = instruction.and_then(|_| {
-            let index = frame.block.preorder(program, frame.at);
-            program.op_spans.get(&(frame.block.code, index)).copied()
-        });
-        let function = program.debug.functions.get(&frame.block.code);
-        let site = Site {
-            code: frame.block.code,
-            helper: program.debug.is_helper(frame.block.code),
-            prologue: function.and_then(|function| function.span),
-            entry: frame.block.is_root() && frame.at == 0,
-            span,
-            depth: self.frames.len(),
-            operation,
-        };
-        if instruction.is_none()
-            && run.wants_return()
-            && let Some(Exit::Return(local)) = block.map(|block| &block.exit)
-            && let Ok(value) = frame.locals.peek(*local)
-        {
-            run.set_returned(render_value(self.heap, value).ok());
-        }
-        let frames = &self.frames;
-        let stop = run.before(&site, |depth| {
-            program.debug.is_helper(frames[depth].block.code)
-        });
-        self.debug = Some(run);
-        stop
+        debug_stops_before_with(self, |run, this| {
+            let program = this.program;
+            let frame = this.frames.last().expect("running frame");
+            let block = frame.block.resolve(program).ok();
+            let instruction = block.and_then(|block| block.instructions.get(frame.at));
+            let operation = match instruction {
+                Some(Instruction::Let {
+                    value: Operation::Perform { effect, op, .. },
+                    ..
+                }) => Some((effect.as_str(), op.as_str())),
+                _ => None,
+            };
+            let span = instruction.and_then(|_| {
+                let index = frame.block.preorder(program, frame.at);
+                program.op_spans.get(&(frame.block.code, index)).copied()
+            });
+            let function = program.debug.functions.get(&frame.block.code);
+            let site = Site {
+                code: frame.block.code,
+                helper: program.debug.is_helper(frame.block.code),
+                prologue: function.and_then(|function| function.span),
+                entry: frame.block.is_root() && frame.at == 0,
+                span,
+                depth: this.frames.len(),
+                operation,
+            };
+            if instruction.is_none()
+                && run.wants_return()
+                && let Some(Exit::Return(local)) = block.map(|block| &block.exit)
+                && let Ok(value) = frame.locals.peek(*local)
+            {
+                run.set_returned(render_value(this.heap, value).ok());
+            }
+            let frames = &this.frames;
+            run.before(&site, |depth| {
+                program.debug.is_helper(frames[depth].block.code)
+            })
+        })
     }
 
     /// Tells the attached debugger the cause a failure was elected to.
     fn debug_saw_failure(&mut self) {
-        if let (Some(run), Some(cause)) = (self.debug.as_deref_mut(), self.failure.as_ref()) {
-            run.saw_failure(cause.object_id());
-        }
+        debug_saw_failure(self);
     }
 
     /// Whether the attached debugger stops on the failure raised since the
     /// last step, before it is elected and frames unwind for it.
     #[inline(never)]
     fn debug_stops_on_failure(&mut self) -> Result<bool, Error> {
-        let Some(mut run) = self.debug.take() else {
-            return Ok(false);
-        };
-        let cause = self.failure.as_ref().expect("raised failure");
-        let stop = match raised_defect(self.heap, cause)? {
-            Some(defect) => run.on_failure(cause.object_id(), defect),
-            None => false,
-        };
-        self.debug = Some(run);
-        Ok(stop)
+        debug_stops_on_failure(self)
     }
 }
 
@@ -201,7 +217,7 @@ fn debug_frame(
         Destination::Handle { activation, .. } => (activations.get(activation))
             .map(|activation| DebugHandler {
                 operations: (activation.operations.iter())
-                    .map(|op| format!("{}.{}", op.effect, op.name))
+                    .map(|op| format!("{}.{}", op.key.effect, op.key.name))
                     .collect(),
             })
             .into_iter()
@@ -309,7 +325,8 @@ impl SuspendedSessionEval {
                 debug_frame(heap, program, &self.activations, frame, depth > 0 || raised)
             })
             .collect();
-        let continuations = (self.continuations.values().flatten())
+        let continuations = (self.continuations.values())
+            .filter_map(|slot| slot.continuation.as_ref())
             .map(|continuation| debug_continuation(program, continuation))
             .collect();
         DebugSnapshot {

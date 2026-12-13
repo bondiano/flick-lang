@@ -11,6 +11,8 @@ use flick_core::numeric::{
 };
 use flick_core::opt::{js_number, json_string};
 
+use num_bigint::BigInt;
+
 use crate::hooks::{Fuel, VmHooks, charge};
 use crate::host;
 use flick_vm_core::causes::StoredReason;
@@ -49,6 +51,11 @@ pub use debug_ops::echo;
 mod decimal_ops;
 mod decimal_round;
 mod duration_ops;
+
+/// Allocates a `Duration` object from an unsigned nanosecond count.
+pub fn allocate_duration_nanos(heap: &mut Heap, nanos: u64) -> Value {
+    heap.allocate(Data::Duration(DurationData::Nanos(BigInt::from(nanos))))
+}
 mod fixed_width_ops;
 mod float_ops;
 mod gen_ops;

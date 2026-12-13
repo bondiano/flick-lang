@@ -8,8 +8,8 @@ use flick_vm_core::Error;
 
 use super::machine::{End, Frame, GlobalState, GuardMode, Machine, RegVal};
 use super::machine_fast_loop::{BudgetSync, FastExit};
-use super::machine_sandbox::SavedHeapLimit;
 use super::opcode::{DirectCallOp, MAX_TAIL_ARGS};
+use flick_vm_kernel::SavedHeapLimit;
 
 /// Maximum register count on the stack fast path for [`Instr::ReturnMulti`].
 pub(super) const MAX_FAST_MULTI_RET: usize = 4;

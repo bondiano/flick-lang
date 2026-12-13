@@ -67,7 +67,7 @@ impl Machine<'_, '_> {
             }
         };
         self.heap.drop_value(owner_val)?;
-        let exit_override = match self.extract_opt_value(opt_cause)? {
+        let exit_override = match std_coop::extract_opt_value(self.heap, opt_cause)? {
             Some(cval) => Some(CauseToken::from_cause_value(self.heap, cval)?),
             None => None,
         };
@@ -93,62 +93,18 @@ impl Machine<'_, '_> {
     fn exec_env_run(&mut self, binding: Local) -> Result<(), Error> {
         let task = self.scratch.pop().expect("env_run task");
         let env_val = self.scratch.pop().expect("env_run env");
-        let (svc_reps, ref_reps) = {
-            let Value::Object(tok) = &env_val else {
-                self.heap.drop_values(vec![env_val, task])?;
-                return Err(Error::ExpectedContext);
-            };
-            let Data::CapturedEnv { services, refs } = &self.heap.object(tok.id())?.data else {
-                self.heap.drop_values(vec![env_val, task])?;
-                return Err(Error::ExpectedContext);
-            };
-            (
-                services
-                    .iter()
-                    .map(Value::representation)
-                    .collect::<Vec<_>>(),
-                refs.iter()
-                    .map(|(k, v)| (k.clone(), v.representation()))
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let mut services = Vec::with_capacity(svc_reps.len());
-        for rep in svc_reps {
-            match self.heap.dup(&rep) {
-                Ok(v) => services.push(v),
-                Err(err) => {
-                    self.heap.drop_values(services)?;
-                    self.heap.drop_values(vec![env_val, task])?;
-                    return Err(err);
-                }
-            }
-        }
-        let mut refs = BTreeMap::new();
-        for (k, rep) in ref_reps {
-            match self.heap.dup(&rep) {
-                Ok(v) => {
-                    refs.insert(k, v);
-                }
-                Err(err) => {
-                    self.heap.drop_values(services)?;
-                    self.heap.drop_values(refs.into_values().collect())?;
-                    self.heap.drop_values(vec![env_val, task])?;
-                    return Err(err);
-                }
-            }
-        }
-        self.heap.drop_value(env_val)?;
-        let previous = mem::replace(&mut self.fiber_refs, refs);
+        let env = manual_scope::unpack_captured_env(self.heap, env_val, task)?;
+        let previous = mem::replace(&mut self.fiber_refs, env.refs);
         let inner = Destination::RestoreEnvRefs { previous, binding };
-        let dest = if services.is_empty() {
+        let dest = if env.services.is_empty() {
             inner
         } else {
             Destination::WithServices {
-                services,
+                services: env.services,
                 next: Box::new(inner),
             }
         };
-        self.scratch.extend([task, Value::Unit]);
+        self.scratch.extend([env.task, Value::Unit]);
         self.await_task_fresh(dest)
     }
 }

@@ -242,16 +242,7 @@ impl Machine<'_, '_> {
     }
 
     fn fiber_id_of(&self, val: &Value) -> Result<usize, Error> {
-        let Value::Object(tok) = val else {
-            return Err(Error::ExpectedFiber);
-        };
-        let Data::FiberHandle { execution, id } = &self.heap.object(tok.id())?.data else {
-            return Err(Error::ExpectedFiber);
-        };
-        if *execution != self.execution {
-            return Err(Error::ExpectedFiber);
-        }
-        Ok(*id)
+        fibers::fiber_id_of(self.heap, self.execution, val)
     }
 
     fn exec_fiber_wait(&mut self, kind: FiberWaitKind) -> Result<(), Error> {

@@ -1,11 +1,506 @@
 //! Explicit owned handler activations, parked frames and metered transfers.
-use super::{
-    Activation, BracketOutcome, CapturedContinuation, Data, Destination, Discard, Error,
-    GeneratorRun, InstalledOperation, Invocation, InvocationEnd, Local, Machine, Operation, Reason,
-    ScopeOutcome, Segment, TransferNext, Value, charge, iter, mem,
-};
-use flick_core::ir::memory::HandlerEffect;
+use std::collections::BTreeMap;
+
+use flick_core::ir::memory::{HandlerEffect, MemorySpan};
 use flick_core::types::OpClass;
+use flick_vm_core::CauseToken;
+use flick_vm_kernel::async_ends as kernel_async_ends;
+use flick_vm_kernel::continuations::{
+    self as kernel_continuations, ApplyContinuationSpec, ContinuationHost,
+};
+use flick_vm_kernel::handlers::{
+    self as kernel_handlers, CachedHandlerHit, FallbackLookupCtx, HandlerHost, PerformLookup,
+    PerformSpec, PreparedArm, RefOpKey,
+};
+use flick_vm_kernel::unwind::{self as kernel_unwind, UnwindHost};
+
+use super::{
+    Activation, BracketOutcome, CapturedContinuation, CapturedSlot, Destination, Discard, Error,
+    Exit, Frame, GeneratorRun, Heap, InstalledOperation, Invocation, InvocationEnd,
+    LayerBuildFinishArgs, Local, LoopContinueState, Machine, Operation, OwnerEvidence, Provider,
+    ScopeOutcome, Segment, TransferNext, Value, iter, mem,
+};
+
+impl HandlerHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+    type Frames = Vec<Frame>;
+    type OpKey = RefOpKey;
+    type Scalar = ();
+    type Memo = ();
+
+    fn h_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn h_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn h_fuel_mut(&mut self) -> &mut u64 {
+        &mut self.fuel
+    }
+
+    fn h_scratch_mut(&mut self) -> &mut Vec<Value> {
+        &mut self.scratch
+    }
+
+    fn h_current_owner(&self) -> usize {
+        self.current_owner
+    }
+
+    fn h_set_current_owner(&mut self, owner: usize) {
+        self.current_owner = owner;
+    }
+
+    fn h_current_evidence(&self) -> Option<OwnerEvidence> {
+        self.current_evidence
+    }
+
+    fn h_handler_epoch(&self) -> u64 {
+        0
+    }
+
+    fn h_bump_handler_epoch(&mut self) {}
+
+    fn h_handler_identity(&mut self) -> Result<usize, Error> {
+        self.handler_identity()
+    }
+
+    fn h_frames_len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn h_split_frames(&mut self, at: usize) -> Vec<Frame> {
+        self.frames.split_off(at)
+    }
+
+    fn h_transfer_fuel(&mut self, frames: usize) -> Result<(), Error> {
+        self.transfer_fuel(frames)
+    }
+
+    fn h_drop_val(&mut self, val: Value) -> Result<(), Error> {
+        self.heap.drop_value(val)
+    }
+
+    fn h_dup_val(&mut self, val: &Value) -> Result<Value, Error> {
+        self.heap.dup(&val.representation())
+    }
+
+    fn h_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+        &mut self.activations
+    }
+
+    fn h_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+        &mut self.segments
+    }
+
+    fn h_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+        &mut self.continuations
+    }
+
+    fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+        &mut self.invocations
+    }
+
+    fn h_providers(&self) -> &BTreeMap<usize, Provider> {
+        &self.providers
+    }
+
+    fn h_set_ready(&mut self, id: usize) {
+        self.ready = Some(id);
+    }
+
+    fn h_apply_handle(
+        &mut self,
+        body: Value,
+        activation: usize,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.push(body);
+        self.scratch.push(Value::Unit);
+        self.apply(Destination::Handle {
+            activation,
+            binding,
+        })
+    }
+
+    fn h_lookup_perform(
+        &mut self,
+        effect: &str,
+        op: &str,
+        _op_id: Option<usize>,
+    ) -> Result<PerformLookup, Error> {
+        for at in (0..self.frames.len()).rev() {
+            if let Some(impl_rep) = Self::find_dest_service(
+                self.heap,
+                &self.frames[at].destination,
+                &self.providers,
+                effect,
+                &mut self.fuel,
+            )? {
+                return Ok(PerformLookup::Service(impl_rep));
+            }
+            if let Destination::Handle { activation, .. } = self.frames[at].destination {
+                let handler = &self.activations[&activation];
+                if let Some(op_index) = handler
+                    .operations
+                    .iter()
+                    .position(|cand| cand.key.effect == effect && cand.key.name == op)
+                {
+                    return Ok(PerformLookup::Handler(CachedHandlerHit {
+                        frame_index: at,
+                        activation_id: activation,
+                        op_index,
+                    }));
+                }
+            }
+        }
+        Ok(PerformLookup::None)
+    }
+
+    fn h_handle_result_binding(&self, frame_index: usize) -> Local {
+        let Destination::Handle { binding, .. } = self.frames[frame_index].destination else {
+            unreachable!("handler hit must point at Destination::Handle");
+        };
+        binding
+    }
+
+    fn h_hit_op_spec(&self, hit: CachedHandlerHit) -> (usize, usize, OpClass, usize) {
+        let handler = &self.activations[&hit.activation_id];
+        let op = &handler.operations[hit.op_index];
+        (op.dicts, op.arity, op.class, handler.owner)
+    }
+
+    fn h_prepare_matched_arm(
+        &mut self,
+        hit: CachedHandlerHit,
+        _class: OpClass,
+        _dict_count: usize,
+        _arg_count: usize,
+    ) -> Result<PreparedArm<Value>, Error> {
+        let rep = self.activations[&hit.activation_id].operations[hit.op_index]
+            .function
+            .representation();
+        Ok(PreparedArm {
+            func: self.heap.dup(&rep)?,
+            memo_slot: None,
+        })
+    }
+
+    fn h_is_cutoff_cleanup_frame(&self, frame_index: usize) -> Result<bool, Error> {
+        self.is_cutoff_cleanup_destination(&self.frames[frame_index].destination)
+    }
+
+    fn h_release_operands(&mut self) -> Result<(), Error> {
+        self.release_operands()
+    }
+
+    fn h_set_cutoff_discard(&mut self, frames: Vec<Frame>) {
+        self.discard = Some(Discard {
+            frames,
+            owner: Some(self.current_owner),
+            next: TransferNext::FinishCutoff,
+            aborted: true,
+        });
+    }
+
+    fn h_set_abort_discard(&mut self, frames: Vec<Frame>, owner: usize, invocation_id: usize) {
+        self.discard = Some(Discard {
+            frames,
+            owner: Some(owner),
+            next: TransferNext::Invoke(invocation_id),
+            aborted: true,
+        });
+    }
+
+    fn h_invoke_service_impl(
+        &mut self,
+        impl_rep: &Value,
+        binding: Local,
+        op: &str,
+    ) -> Result<(), Error> {
+        self.invoke_service_impl(impl_rep, binding, op)
+    }
+
+    fn h_fallback_ctx(&mut self) -> FallbackLookupCtx<'_, RefOpKey, Value, (), ()> {
+        FallbackLookupCtx {
+            heap: self.heap,
+            inherited_services: &self.inherited_services,
+            inherited_tail_ops: &self.inherited_tail_ops,
+            fuel: &mut self.fuel,
+        }
+    }
+
+    fn h_op_key_matches(key: &RefOpKey, effect: &str, name: &str, _op_id: Option<usize>) -> bool {
+        key.effect == effect && key.name == name
+    }
+
+    fn h_invoke_inherited_tail_op(&mut self, func: Value, binding: Local) -> Result<(), Error> {
+        self.scratch.insert(0, func);
+        self.apply(Destination::Bind(binding))
+    }
+
+    fn h_root_with(&mut self, effect: &str) -> Result<Option<usize>, Error> {
+        self.root_with(effect)
+    }
+
+    fn h_invoke_provider(
+        &mut self,
+        root: usize,
+        binding: Local,
+        effect: &str,
+        op: &str,
+    ) -> Result<(), Error> {
+        self.invoke_provider(root, binding, effect, op)
+    }
+
+    fn h_host_fallback(
+        &mut self,
+        binding: Local,
+        effect: &str,
+        op_name: &str,
+        _op_id: Option<usize>,
+        _dict_count: usize,
+        _arg_count: usize,
+    ) -> Result<bool, Error> {
+        if self.foreign.bridge_opened {
+            self.foreign_perform_service(binding, effect, op_name)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
+impl ContinuationHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+    type Frames = Vec<Frame>;
+    type End = Destination;
+    type OpKey = RefOpKey;
+    type Scalar = ();
+    type Memo = ();
+
+    fn c_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn c_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn c_current_owner(&self) -> usize {
+        self.current_owner
+    }
+
+    fn c_set_current_owner(&mut self, owner: usize) {
+        self.current_owner = owner;
+    }
+
+    fn c_set_current_evidence(&mut self, ev: Option<OwnerEvidence>) {
+        self.current_evidence = ev;
+    }
+
+    fn c_restore_evidence(&mut self) {
+        self.restore_evidence();
+    }
+
+    fn c_frames_len(&self) -> usize {
+        self.frames.len()
+    }
+
+    fn c_frames_count(frames: &Vec<Frame>) -> usize {
+        frames.len()
+    }
+
+    fn c_restore_frames(&mut self, frames: Vec<Frame>) {
+        self.frames.extend(frames);
+    }
+
+    fn c_drain_captured_roots(&mut self, frames: Vec<Frame>, roots: &mut Vec<Value>) {
+        for frame in frames {
+            self.drain_frame_roots(frame, roots);
+        }
+    }
+
+    fn c_drain_end_roots(&mut self, dest: Destination, roots: &mut Vec<Value>) {
+        self.drain_destination_roots(dest, roots);
+    }
+
+    fn c_set_last_defect_span(&mut self, _span: Option<MemorySpan>) {}
+
+    fn c_handler_epoch(&self) -> u64 {
+        0
+    }
+
+    fn c_set_handler_epoch(&mut self, _epoch: u64) {}
+
+    fn c_bump_handler_epoch(&mut self) {}
+
+    fn c_transfer_fuel(&mut self, frames: usize) -> Result<(), Error> {
+        self.transfer_fuel(frames)
+    }
+
+    fn c_check_stack_depth(&self, extra_frames: usize) -> Result<(), Error> {
+        self.check_stack_depth(extra_frames)
+    }
+
+    fn c_drop_val(&mut self, val: Value) -> Result<(), Error> {
+        self.heap.drop_value(val)
+    }
+
+    fn c_store_val(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn c_take_pending(&mut self) -> Option<Value> {
+        self.pending.take()
+    }
+
+    fn c_set_pending(&mut self, val: Option<Value>) {
+        self.pending = val;
+    }
+
+    fn c_take_pending_handler(&mut self) -> Option<Value> {
+        self.pending_handler.take()
+    }
+
+    fn c_set_pending_handler(&mut self, val: Option<Value>) {
+        self.pending_handler = val;
+    }
+
+    fn c_take_failure_clear_elected(&mut self) -> Option<CauseToken> {
+        let cause = self.failure.take();
+        self.failure_elected = false;
+        cause
+    }
+
+    fn c_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+        &mut self.activations
+    }
+
+    fn c_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+        &mut self.segments
+    }
+
+    fn c_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+        &mut self.continuations
+    }
+
+    fn c_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+        &mut self.invocations
+    }
+
+    fn c_apply_invocation_step(
+        &mut self,
+        callee: Value,
+        arg: Value,
+        id: usize,
+    ) -> Result<(), Error> {
+        self.scratch.extend([callee, arg]);
+        self.apply(Destination::Invocation(id))
+    }
+
+    fn c_apply_discontinue(
+        &mut self,
+        callee: Value,
+        arg: Value,
+        cont_id: usize,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([callee, arg]);
+        self.apply(Destination::Discontinue { cont_id, binding })
+    }
+
+    fn c_apply_handler_return(
+        &mut self,
+        ret: Value,
+        value: Value,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([ret, value]);
+        self.apply(Destination::Bind(binding))
+    }
+
+    fn c_record_tail_unit_memo(&mut self, _slot: Option<(usize, usize)>, _value: &Value) {}
+
+    fn c_should_skip_interrupted_handler(&mut self) -> Result<bool, Error> {
+        Ok(false)
+    }
+
+    fn c_begin_recovery(&mut self, binding: Local) -> Result<(), Error> {
+        self.begin_recovery(binding)
+    }
+
+    fn c_end_is_store(dest: &Destination) -> Option<Local> {
+        let Destination::Bind(binding) = dest else {
+            return None;
+        };
+        Some(*binding)
+    }
+
+    fn c_pop_tail_resume_binding(&mut self, cont_id: usize, binding: Local) -> Option<Local> {
+        let top = self.frames.last()?;
+        if top.block.resolve(self.program).is_ok_and(|blk| {
+            top.at == blk.instructions.len()
+                && matches!(blk.exit, Exit::Return(ret) if ret == binding)
+        }) && top.locals.is_empty()
+            && top.vars.is_empty()
+            && top.iterators.is_empty()
+            && top.recovery_id.is_none()
+            && (matches!(top.destination, Destination::Bind(_))
+                || matches!(top.destination, Destination::Discontinue { cont_id: c, .. } if c == cont_id))
+        {
+            let popped = self.frames.pop().expect("tail-resume frame");
+            match popped.destination {
+                Destination::Bind(outer) | Destination::Discontinue { binding: outer, .. } => {
+                    Some(outer)
+                }
+                _ => unreachable!("matched tail-resume destination"),
+            }
+        } else {
+            None
+        }
+    }
+
+    fn c_retarget_handle_binding(captured: &mut CapturedContinuation, target_binding: Local) {
+        if let Some(bottom) = captured.frames.first_mut()
+            && let Destination::Handle {
+                binding: handle_binding,
+                ..
+            } = &mut bottom.destination
+        {
+            *handle_binding = target_binding;
+        }
+    }
+
+    fn c_set_discontinue_discard(&mut self, frames: Vec<Frame>, binding: Local, value: Value) {
+        self.discard = Some(Discard {
+            frames,
+            owner: Some(self.current_owner),
+            next: TransferNext::DeliverValue { binding, value },
+            aborted: true,
+        });
+    }
+
+    fn c_set_resume_failure_discard(&mut self, frames: Vec<Frame>, cause: Option<CauseToken>) {
+        self.discard = Some(Discard {
+            frames,
+            owner: Some(self.current_owner),
+            next: TransferNext::ResumeRunning {
+                saved_failure: cause,
+                propagate_exit: true,
+            },
+            aborted: true,
+        });
+    }
+
+    fn c_take_discard_roots(&mut self, roots: &mut Vec<Value>) {
+        if let Some(discard) = self.discard.take() {
+            self.drain_discard_roots(discard, roots);
+        }
+    }
+}
 
 impl Machine<'_, '_> {
     pub(super) fn handler_operation(
@@ -34,6 +529,7 @@ impl Machine<'_, '_> {
         }
         Ok(true)
     }
+
     pub(super) fn handler_identity(&mut self) -> Result<usize, Error> {
         let id = self.next_handler;
         self.next_handler = id.checked_add(1).ok_or(Error::HandlerIdentityOverflow)?;
@@ -64,9 +560,8 @@ impl Machine<'_, '_> {
                 .chain(ret)
                 .chain(errors),
         )?;
-        let id = self.handler_identity()?;
         let mut operands = mem::take(&mut self.scratch).into_iter();
-        self.scratch.push(operands.next().expect("handler body"));
+        let body_val = operands.next().expect("handler body");
         let operations = effects
             .iter()
             .flat_map(|effect| {
@@ -74,28 +569,23 @@ impl Machine<'_, '_> {
                     .operations
                     .iter()
                     .map(|op| InstalledOperation {
-                        effect: effect.effect.clone(),
-                        name: op.name.clone(),
+                        key: RefOpKey {
+                            effect: effect.effect.clone(),
+                            name: op.name.clone(),
+                        },
                         class: op.class,
                         dicts: op.dicts,
                         arity: op.arity,
                         function: operands.next().expect("handler operation"),
+                        scalar_arm: None,
+                        unit_memo: None,
                     })
                     .collect::<Vec<_>>()
             })
             .collect();
-        let activation = Activation {
-            operations,
-            ret: ret.map(|_| operands.next().expect("return arm")),
-            errors: errors.map(|_| operands.next().expect("error dispatcher")),
-            owner: self.current_owner,
-        };
-        self.activations.insert(id, activation);
-        self.scratch.push(Value::Unit);
-        self.apply(Destination::Handle {
-            activation: id,
-            binding,
-        })
+        let ret_val = ret.map(|_| operands.next().expect("return arm"));
+        let errors_val = errors.map(|_| operands.next().expect("error dispatcher"));
+        kernel_handlers::exec_handle(self, body_val, operations, ret_val, errors_val, binding)
     }
 
     pub(super) fn perform_handler(
@@ -107,373 +597,75 @@ impl Machine<'_, '_> {
         args: &[Local],
     ) -> Result<(), Error> {
         self.stage(dicts.iter().chain(args).copied())?;
-        let mut selected = None;
-        for at in (0..self.frames.len()).rev() {
-            if let Some(impl_rep) = Self::find_dest_service(
-                self.heap,
-                &self.frames[at].destination,
-                &self.providers,
-                effect,
-                &mut self.fuel,
-            )? {
-                return self.invoke_service_impl(&impl_rep, binding, op);
-            }
-            if let Destination::Handle {
-                activation,
+        kernel_handlers::exec_perform(
+            self,
+            PerformSpec {
                 binding,
-            } = self.frames[at].destination
-            {
-                let handler = &self.activations[&activation];
-                if let Some(operation) = handler
-                    .operations
-                    .iter()
-                    .find(|operation| operation.effect == effect && operation.name == op)
-                {
-                    selected = Some((at, binding, handler.owner, operation));
-                    break;
-                }
-            }
-        }
-        let Some((at, result_binding, outer_owner, operation)) = selected else {
-            return self.perform_fallback(binding, effect, op, dicts.len(), args.len());
-        };
-        if operation.dicts != dicts.len() || operation.arity != args.len() {
-            return Err(Error::OperationArgumentCount {
-                effect: effect.into(),
-                op: op.into(),
-                expected_dicts: operation.dicts,
-                actual_dicts: dicts.len(),
-                expected_args: operation.arity,
-                actual_args: args.len(),
-            });
-        }
-        let class = operation.class;
-        let fn_rep = operation.function.representation();
-        if class == OpClass::Control && self.maybe_cutoff_control(at)? {
-            return Ok(());
-        }
-        let function = self.heap.dup(&fn_rep)?;
-        self.scratch.insert(0, function);
-        self.dispatch_handler_operation(at, binding, result_binding, outer_owner, class)
-    }
-
-    fn perform_fallback(
-        &mut self,
-        binding: Local,
-        effect: &str,
-        op: &str,
-        dict_count: usize,
-        arg_count: usize,
-    ) -> Result<(), Error> {
-        let mut inherited_rep = None;
-        for s in &self.inherited_services {
-            if let Some(imp) =
-                super::layers::lookup_layer_service(self.heap, s, effect, &mut self.fuel)?
-            {
-                inherited_rep = Some(imp.representation());
-                break;
-            }
-        }
-        if let Some(rep) = inherited_rep {
-            return self.invoke_service_impl(&rep, binding, op);
-        }
-        let inherited_op = self
-            .inherited_tail_ops
-            .iter()
-            .find(|candidate| candidate.effect == effect && candidate.name == op)
-            .map(|candidate| {
-                (
-                    candidate.dicts,
-                    candidate.arity,
-                    candidate.function.representation(),
-                )
-            });
-        if let Some((expected_dicts, expected_args, fn_rep)) = inherited_op {
-            if expected_dicts != dict_count || expected_args != arg_count {
-                return Err(Error::OperationArgumentCount {
-                    effect: effect.into(),
-                    op: op.into(),
-                    expected_dicts,
-                    actual_dicts: dict_count,
-                    expected_args,
-                    actual_args: arg_count,
-                });
-            }
-            let function = self.heap.dup(&fn_rep)?;
-            self.scratch.insert(0, function);
-            return self.apply(Destination::Bind(binding));
-        }
-        if let Some(root) = self.root_with(effect)? {
-            return self.invoke_provider(root, binding, effect, op);
-        }
-        if self.foreign.bridge_opened {
-            return self.foreign_perform_service(binding, effect, op);
-        }
-        charge(
-            &mut self.fuel,
-            effect.len().saturating_add(op.len()).saturating_add(1),
-        )?;
-        Err(Error::MissingHandler {
-            effect: effect.into(),
-            op: op.into(),
-        })
-    }
-
-    fn maybe_cutoff_control(&mut self, at: usize) -> Result<bool, Error> {
-        let mut cutoff_at = None;
-        for idx in (at + 1..self.frames.len()).rev() {
-            if self.is_cutoff_cleanup_destination(&self.frames[idx].destination)? {
-                cutoff_at = Some(idx);
-                break;
-            }
-        }
-        let Some(idx) = cutoff_at else {
-            return Ok(false);
-        };
-        self.release_operands()?;
-        self.transfer_fuel(self.frames.len() - (idx + 1))?;
-        let cleanup_frames = self.frames.split_off(idx + 1);
-        self.discard = Some(Discard {
-            frames: cleanup_frames,
-            owner: Some(self.current_owner),
-            next: TransferNext::FinishCutoff,
-            aborted: true,
-        });
-        Ok(true)
-    }
-
-    fn dispatch_handler_operation(
-        &mut self,
-        at: usize,
-        binding: Local,
-        result_binding: Local,
-        outer_owner: usize,
-        class: OpClass,
-    ) -> Result<(), Error> {
-        self.transfer_fuel(self.frames.len() - at)?;
-        let segment_id = self.handler_identity()?;
-        let frames = self.frames.split_off(at);
-        let old_owner = self.current_owner;
-        self.current_owner = outer_owner;
-        let end = match class {
-            OpClass::Tail => {
-                self.segments.insert(
-                    segment_id,
-                    Segment {
-                        frames,
-                        owner: old_owner,
-                        binding,
-                    },
-                );
-                InvocationEnd::Tail(segment_id)
-            }
-            OpClass::Abort => {
-                self.discard = Some(Discard {
-                    frames,
-                    owner: Some(outer_owner),
-                    next: TransferNext::Raise,
-                    aborted: true,
-                });
-                InvocationEnd::Abort(result_binding)
-            }
-            OpClass::Control => {
-                self.continuations.insert(
-                    segment_id,
-                    Some(CapturedContinuation {
-                        frames,
-                        owner: old_owner,
-                        binding,
-                    }),
-                );
-                let cont = self.heap.allocate(Data::Continuation {
-                    execution: self.execution,
-                    id: segment_id,
-                });
-                self.scratch.push(cont);
-                InvocationEnd::Control {
-                    cont_id: segment_id,
-                    binding: result_binding,
-                }
-            }
-        };
-        let invocation = self.handler_identity()?;
-        let mut operands = mem::take(&mut self.scratch).into_iter();
-        self.invocations.insert(
-            invocation,
-            Invocation {
-                callee: operands.next(),
-                arguments: operands.collect(),
-                end,
-                evidence: self.current_evidence,
+                effect,
+                op_name: op,
+                op_id: None,
+                dict_count: dicts.len(),
+                arg_count: args.len(),
+                perform_span: None,
             },
-        );
-        if matches!(class, OpClass::Tail | OpClass::Control) {
-            self.ready = Some(invocation);
-        } else {
-            self.discard.as_mut().expect("abort transfer").next = TransferNext::Invoke(invocation);
-        }
-        Ok(())
+        )
+    }
+
+    pub(super) fn apply_continuation_ref(
+        &mut self,
+        callee: Value,
+        argument: Value,
+        execution: usize,
+        id: usize,
+        destination: Destination,
+    ) -> Result<(), Error> {
+        kernel_continuations::apply_continuation(
+            self,
+            ApplyContinuationSpec {
+                callee,
+                argument,
+                execution,
+                id,
+                end: destination,
+                tail: true,
+            },
+        )
     }
 
     pub(super) fn invoke_step(&mut self, id: usize) -> Result<(), Error> {
-        let invocation = self.invocations.get_mut(&id).expect("pending invocation");
-        self.current_evidence = invocation.evidence;
-        if invocation.arguments.len() == 1
-            && matches!(invocation.end, InvocationEnd::Control { .. })
-        {
-            let mut invocation = self.invocations.remove(&id).expect("final invocation step");
-            self.scratch
-                .push(invocation.callee.take().expect("invocation function"));
-            self.scratch
-                .push(invocation.arguments.pop_front().expect("final argument"));
-            let InvocationEnd::Control { cont_id, binding } = invocation.end else {
-                unreachable!("control invocation matched above")
-            };
-            return self.apply(Destination::Discontinue { cont_id, binding });
-        }
-        if let Some(argument) = invocation.arguments.pop_front() {
-            self.scratch
-                .push(invocation.callee.take().expect("invocation function"));
-            self.scratch.push(argument);
-            self.apply(Destination::Invocation(id))
-        } else {
-            self.pending = invocation.callee.take();
-            let invocation = self.invocations.remove(&id).expect("completed invocation");
-            match invocation.end {
-                InvocationEnd::Tail(segment) => {
-                    let count = self.segments[&segment].frames.len();
-                    self.transfer_fuel(count)?;
-                    let segment = self.segments.remove(&segment).expect("parked tail body");
-                    self.current_owner = segment.owner;
-                    self.frames.extend(segment.frames);
-                    self.restore_evidence();
-                    let value = self.pending.take().expect("tail arm value");
-                    self.store(segment.binding, value)?;
-                }
-                InvocationEnd::Caller(binding) | InvocationEnd::Abort(binding) => {
-                    self.restore_evidence();
-                    let value = self.pending.take().expect("abort arm value");
-                    self.store(binding, value)?;
-                }
-                InvocationEnd::Control { cont_id, binding } => {
-                    self.restore_evidence();
-                    let value = self.pending.take().expect("control arm value");
-                    if let Some(Some(captured)) =
-                        self.continuations.get_mut(&cont_id).map(Option::take)
-                    {
-                        self.discard = Some(Discard {
-                            frames: captured.frames,
-                            owner: Some(self.current_owner),
-                            next: TransferNext::DeliverValue { binding, value },
-                            aborted: true,
-                        });
-                    } else {
-                        self.store(binding, value)?;
-                    }
-                }
-            }
-            Ok(())
-        }
+        kernel_continuations::invoke_step(self, id)
     }
 
-    fn activation_roots(activation: Activation, roots: &mut Vec<Value>) {
-        roots.extend(activation.operations.into_iter().map(|op| op.function));
-        roots.extend(activation.ret);
-        roots.extend(activation.errors);
+    pub(super) fn activation_roots(activation: Activation, roots: &mut Vec<Value>) {
+        kernel_handlers::activation_roots(activation, roots);
     }
 
     pub(super) fn handler_returned(&mut self, id: usize, binding: Local) -> Result<(), Error> {
-        let mut activation = self.activations.remove(&id).expect("completed handler");
-        self.current_owner = activation.owner;
-        self.pending_handler = activation.ret.take();
-        let mut roots = Vec::new();
-        Self::activation_roots(activation, &mut roots);
-        self.heap.drop_values(roots)?;
-        let value = self.pending.take().expect("handler body value");
-        if let Some(ret) = self.pending_handler.take() {
-            self.scratch.extend([ret, value]);
-            self.apply(Destination::Bind(binding))
-        } else {
-            self.store(binding, value)?;
-            Ok(())
-        }
+        kernel_continuations::handler_returned(self, id, binding)
     }
 
     pub(super) fn handler_failed(&mut self, id: usize, binding: Local) -> Result<(), Error> {
-        let mut activation = self.activations.remove(&id).expect("failed handler");
-        self.current_owner = activation.owner;
-        self.pending_handler = activation.errors.take();
-        let mut roots = Vec::new();
-        Self::activation_roots(activation, &mut roots);
-        self.heap.drop_values(roots)?;
-        if self.pending_handler.is_some() {
-            self.begin_recovery(binding)?;
-        }
-        Ok(())
+        kernel_continuations::handler_failed(self, id, binding)
+    }
+
+    pub(super) fn discontinue_returned(
+        &mut self,
+        cont_id: usize,
+        binding: Local,
+    ) -> Result<(), Error> {
+        kernel_continuations::discontinue_returned(self, cont_id, binding)
+    }
+
+    pub(super) fn unwind_discontinue(&mut self, cont_id: usize) {
+        kernel_continuations::unwind_discontinue(self, cont_id);
     }
 
     pub(super) fn invocation_failed(&mut self, id: usize) -> Result<(), Error> {
-        let invocation = self.invocations.remove(&id).expect("failed invocation");
-        let mut roots: Vec<_> = invocation.arguments.into_iter().collect();
-        roots.extend(invocation.callee);
-        self.heap.drop_values(roots)?;
-        match invocation.end {
-            InvocationEnd::Tail(id) => {
-                let segment = self.segments.remove(&id).expect("failed tail segment");
-                let cause = self.failure.take();
-                self.failure_elected = false;
-                self.discard = Some(Discard {
-                    frames: segment.frames,
-                    owner: Some(self.current_owner),
-                    next: TransferNext::ResumeRunning {
-                        saved_failure: cause,
-                        propagate_exit: true,
-                    },
-                    aborted: true,
-                });
-            }
-            InvocationEnd::Control { cont_id, .. } => {
-                if let Some(Some(captured)) = self.continuations.get_mut(&cont_id).map(Option::take)
-                {
-                    let cause = self.failure.take();
-                    self.failure_elected = false;
-                    self.discard = Some(Discard {
-                        frames: captured.frames,
-                        owner: Some(self.current_owner),
-                        next: TransferNext::ResumeRunning {
-                            saved_failure: cause,
-                            propagate_exit: true,
-                        },
-                        aborted: true,
-                    });
-                }
-            }
-            InvocationEnd::Caller(_) | InvocationEnd::Abort(_) => {}
-        }
-        Ok(())
+        kernel_continuations::invocation_failed(self, id)
     }
 
     pub(super) fn cleanup_handlers(&mut self, roots: &mut Vec<Value>) {
-        for activation in mem::take(&mut self.activations).into_values() {
-            Self::activation_roots(activation, roots);
-        }
-        for segment in mem::take(&mut self.segments).into_values() {
-            for frame in segment.frames {
-                self.drain_frame_roots(frame, roots);
-            }
-        }
-        for captured in mem::take(&mut self.continuations).into_values().flatten() {
-            for frame in captured.frames {
-                self.drain_frame_roots(frame, roots);
-            }
-        }
-        if let Some(discard) = self.discard.take() {
-            self.drain_discard_roots(discard, roots);
-        }
-        for invocation in mem::take(&mut self.invocations).into_values() {
-            roots.extend(invocation.callee);
-            roots.extend(invocation.arguments);
-        }
+        kernel_continuations::cleanup_handlers(self, roots);
     }
 }
 

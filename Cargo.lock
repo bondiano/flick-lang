@@ -1288,9 +1288,9 @@ version = "0.3.0"
 dependencies = [
  "flick-core",
  "flick-vm-core",
+ "flick-vm-kernel",
  "flick-vm-stdlib",
  "flick-wasmtime-host",
- "num-bigint",
  "serde",
  "wasm-encoder 0.262.0",
  "wasmparser 0.262.0",
@@ -1315,12 +1315,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-vm-kernel"
+version = "0.3.0"
+dependencies = [
+ "flick-core",
+ "flick-vm-core",
+ "flick-vm-stdlib",
+ "serde",
+]
+
+[[package]]
 name = "flick-vm-reference"
 version = "0.3.0"
 dependencies = [
  "base64",
  "flick-core",
  "flick-vm-core",
+ "flick-vm-kernel",
  "flick-vm-stdlib",
  "num-bigint",
  "regex-automata",

@@ -1,63 +1,122 @@
+impl CleanupHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+    type Frames = Vec<Frame>;
+    type Loop = LoopContinueState;
+    type Code = CodeId;
+
+    fn k_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn k_current_owner(&self) -> usize {
+        self.current_owner
+    }
+
+    fn k_heap(&self) -> &Heap {
+        self.heap
+    }
+
+    fn k_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn k_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn k_scratch_mut(&mut self) -> &mut Vec<Value> {
+        &mut self.scratch
+    }
+
+    fn k_push_scratch(&mut self, val: Value) {
+        self.scratch.push(val);
+    }
+
+    fn k_pop_scratch(&mut self) -> Option<Value> {
+        self.scratch.pop()
+    }
+
+    fn k_take_pending(&mut self) -> Option<Value> {
+        self.pending.take()
+    }
+
+    fn k_set_pending_val(&mut self, val: Value) {
+        self.pending = Some(val);
+    }
+
+    fn k_materialize_val(&mut self, val: Value) -> Value {
+        val
+    }
+
+    fn k_failure_ref(&self) -> Option<&CauseToken> {
+        self.failure.as_ref()
+    }
+
+    fn k_take_failure(&mut self) -> Option<CauseToken> {
+        self.failure.take()
+    }
+
+    fn k_set_failure_unelected(&mut self, cause: CauseToken) {
+        self.failure = Some(cause);
+        self.failure_elected = false;
+    }
+
+    fn k_clear_failure_elected(&mut self) {
+        self.failure_elected = false;
+    }
+
+    fn k_take_discard(&mut self) -> Option<Discard> {
+        self.discard.take()
+    }
+
+    fn k_set_discard(&mut self, discard: Discard) {
+        self.discard = Some(discard);
+    }
+
+    fn k_generators_mut(&mut self) -> &mut CleanupGeneratorMap<Vec<Frame>, CodeId, Local> {
+        &mut self.generators
+    }
+
+    fn k_extend_captured(target: &mut Vec<Frame>, more: Vec<Frame>) {
+        target.extend(more);
+    }
+
+    fn k_drain_captured_roots(&mut self, frames: Vec<Frame>, roots: &mut Vec<Value>) {
+        for gen_frame in frames {
+            self.drain_frame_roots(gen_frame, roots);
+        }
+    }
+
+    fn k_frames_is_empty(frames: &Vec<Frame>) -> bool {
+        frames.is_empty()
+    }
+
+    fn k_release_operands(&mut self) -> Result<(), Error> {
+        self.release_operands()
+    }
+
+    fn k_restore_heap_limit(&mut self) {
+        self.restore_heap_limit();
+    }
+
+    fn k_cleanup_machine(&mut self) -> Result<(), Error> {
+        self.cleanup()
+    }
+}
+
 impl Machine<'_, '_> {
     fn owner_handle(&self, index: usize) -> OwnerHandle {
-        OwnerHandle::from_raw(self.heap.identity, self.execution, index)
+        kernel_evidence::owner_handle(self.heap, self.execution, index)
     }
 
     fn owner_index(&self, value: &Value) -> Result<usize, Error> {
-        let Value::Owner(owner) = value else {
-            return Err(Error::ExpectedOwner);
-        };
-        if owner.heap() != self.heap.identity || owner.execution() != self.execution {
-            return Err(Error::ForeignOwner);
-        }
-        // Selection carries identity; resource admission checks retirement.
-        self.owners.get(owner.index()).ok_or(Error::ForeignOwner)?;
-        Ok(owner.index())
+        kernel_evidence::owner_index(self.heap, self.execution, self.owners.len(), value)
     }
 
     /// Detach every arena slot and unrun finalizer before dropping owners.
     fn close_owner(&mut self, owner: usize) -> Result<(), Error> {
-        let state = &mut self.owners[owner];
-        if state.is_closed() {
-            return Ok(());
-        }
-        state.phase = OwnerPhase::Closed;
-        state.hooks.clear();
-        state.children.clear();
-        state.close_waiter = None;
-        let mut roots = mem::take(&mut state.arenas);
-        let exit_cause = state.exit_cause.take();
-        let finalizers = mem::take(&mut state.finalizers);
-        let mut detached = Vec::new();
-        let mut failure = None;
-        for root in &roots {
-            let Value::Object(token) = root else {
-                failure.get_or_insert(Error::ExpectedArena);
-                continue;
-            };
-            match self
-                .heap
-                .object_mut(token.id())
-                .map(|object| &mut object.data)
-            {
-                Ok(Data::Arena { contents, .. }) => detached.append(contents),
-                Ok(_) => {
-                    failure.get_or_insert(Error::ExpectedArena);
-                }
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
-        if let Some(c) = exit_cause {
-            roots.push(c.into_value());
-        }
-        for fin in finalizers {
-            Self::finalizer_roots(fin, &mut roots);
-        }
-        roots.extend(detached);
-        let released = self.heap.drop_values(roots);
-        failure.map_or(released, Err)
+        scopes::close_owner_sync(self.heap, &mut self.owners, owner)
     }
 
     /// Only owned runtime roots are drained. The heap's occupied slots are
@@ -76,17 +135,12 @@ impl Machine<'_, '_> {
             self.drain_frame_roots(frame, &mut roots);
         }
         self.cleanup_handlers(&mut roots);
-        for slot in mem::take(&mut self.generators).into_values() {
-            match slot.run {
-                GeneratorRun::Fresh { seq, .. } => roots.push(seq),
-                GeneratorRun::Suspended { frames, .. } => {
-                    for frame in frames {
-                        self.drain_frame_roots(frame, &mut roots);
-                    }
-                }
-                GeneratorRun::Running | GeneratorRun::Done => {}
+        let mut gens = mem::take(&mut self.generators);
+        kernel_cleanup::drain_generators(&mut gens, &mut roots, |frames, out| {
+            for frame in frames {
+                self.drain_frame_roots(frame, out);
             }
-        }
+        });
         self.cleanup_recoveries(&mut roots);
         self.cleanup_async_roots(&mut roots);
         self.cleanup_foreign_roots(&mut roots);
@@ -104,67 +158,17 @@ impl Machine<'_, '_> {
                 failure.get_or_insert(error);
             }
         }
-        let mut detached = Vec::new();
-        self.detach_root_cells_and_lazies(&mut detached, &mut failure);
-        roots.extend(mem::take(&mut self.cells));
-        roots.extend(mem::take(&mut self.lazies));
-        roots.extend(detached);
+        kernel_lazy::detach_root_cells_and_lazies::<Self>(
+            self.heap,
+            &mut self.cells,
+            &mut self.lazies,
+            &mut roots,
+            &mut failure,
+        );
         self.host_services.take_http_handlers(&mut roots);
         let released = self.heap.drop_values(roots);
         let _ = self.heap.take_dropped_continuations(self.execution);
         let bridge_res = self.finish_foreign_bridge();
         failure.map_or(released.and(bridge_res), Err)
-    }
-
-    /// Detach ALL cell and lazy slots before releasing any of their values.
-    /// This walks only our explicit roots, never heap reachability.
-    fn detach_root_cells_and_lazies(
-        &mut self,
-        detached: &mut Vec<Value>,
-        failure: &mut Option<Error>,
-    ) {
-        for root in &self.cells {
-            let Value::Object(token) = root else {
-                failure.get_or_insert(Error::ExpectedCell);
-                continue;
-            };
-            match self.heap.detach_mutable_root(token.id(), detached) {
-                Ok(true) => self.heap.record_cell_detached_on_teardown(),
-                Ok(false) => {}
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
-        for root in &self.lazies {
-            let Value::Object(token) = root else {
-                failure.get_or_insert(Error::ExpectedLazy);
-                continue;
-            };
-            match self
-                .heap
-                .object_mut(token.id())
-                .map(|object| &mut object.data)
-            {
-                Ok(Data::Lazy { state, .. }) => {
-                    if let Some(prev) = state.take() {
-                        match prev {
-                            LazyState::Pending(v)
-                            | LazyState::Running { task: v, .. }
-                            | LazyState::RunningLocal { task: Some(v) }
-                            | LazyState::DoneOk(v) => detached.push(v),
-                            LazyState::DoneCause(c) => detached.push(c.into_value()),
-                            LazyState::RunningLocal { task: None } => {}
-                        }
-                    }
-                }
-                Ok(_) => {
-                    failure.get_or_insert(Error::ExpectedLazy);
-                }
-                Err(error) => {
-                    failure.get_or_insert(error);
-                }
-            }
-        }
     }
 }

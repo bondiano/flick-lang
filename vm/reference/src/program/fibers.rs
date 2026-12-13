@@ -1,149 +1,5 @@
 // Cooperative single-threaded fiber contexts, spawn, park/yield, interrupt, and wake.
 
-struct FiberContext {
-    current_owner: usize,
-    current_evidence: Option<OwnerEvidence>,
-    frames: Vec<Frame>,
-    discard: Option<Discard>,
-    ready: Option<usize>,
-    scratch: Vec<Value>,
-    pending: Option<Value>,
-    failure: Option<CauseToken>,
-    failure_elected: bool,
-    pending_handler: Option<Value>,
-    top: Option<Value>,
-    arguments: VecDeque<Value>,
-    inherited_services: Vec<Value>,
-    inherited_tail_ops: Vec<InstalledOperation>,
-    fiber_refs: BTreeMap<String, Value>,
-    mask_depth: usize,
-    interrupt_requested: Option<u64>,
-    seeded_random: Option<usize>,
-    pending_resume_close: Option<usize>,
-    pending_provide_result: Option<PendingProvideResult>,
-    pending_layer_build: Option<(Value, usize, usize)>,
-}
-
-impl FiberContext {
-    fn empty(owner: usize, evidence: Option<OwnerEvidence>) -> Self {
-        Self {
-            current_owner: owner,
-            current_evidence: evidence,
-            frames: Vec::new(),
-            discard: None,
-            ready: None,
-            scratch: Vec::new(),
-            pending: None,
-            failure: None,
-            failure_elected: false,
-            pending_handler: None,
-            top: None,
-            arguments: VecDeque::new(),
-            inherited_services: Vec::new(),
-            inherited_tail_ops: Vec::new(),
-            fiber_refs: BTreeMap::new(),
-            mask_depth: 0,
-            interrupt_requested: None,
-            seeded_random: None,
-            pending_resume_close: None,
-            pending_provide_result: None,
-            pending_layer_build: None,
-        }
-    }
-}
-
-enum FiberOutcome {
-    Running,
-    Success(Value),
-    Failure(CauseToken),
-}
-
-#[derive(Clone, Copy)]
-enum FiberWaitKind {
-    Join(Local),
-    Await(Local),
-    Interrupt(Local),
-    CoordDone { coord_id: usize, index: usize },
-}
-
-#[derive(Clone, Copy)]
-struct FiberWaiter {
-    fiber: usize,
-    kind: FiberWaitKind,
-}
-
-struct SupervisorHook {
-    owner: usize,
-    callback: Value,
-    services: Vec<Value>,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum ParkReason {
-    Deferred { id: usize },
-    Fiber { target: usize },
-    Sleep { timer_id: usize },
-    Never,
-    Coord { coord_id: usize },
-    MemoWait { target: LayerBuildTarget },
-    OwnerChildren { owner: usize },
-    OwnerHook { owner: usize },
-    FiberGroupJoin,
-    FiberGroupEmpty,
-    TestClock,
-    Lazy { lazy_id: ObjectId },
-    #[cfg_attr(
-        not(all(feature = "ffi", not(target_arch = "wasm32"))),
-        allow(dead_code)
-    )]
-    ForeignAsync { call_id: u64 },
-    #[cfg(not(target_arch = "wasm32"))]
-    HostTask { id: u64 },
-}
-
-struct FiberRecord {
-    owner: Option<usize>,
-    outcome: FiberOutcome,
-    parked: Option<ParkReason>,
-    waiters: Vec<FiberWaiter>,
-    supervisor: Option<SupervisorHook>,
-    coord_parent: Option<(usize, usize)>,
-    group_watchers: Vec<(usize, usize)>,
-    is_supervisor_of: Option<usize>,
-}
-
-impl FiberRecord {
-    fn root() -> Self {
-        Self {
-            owner: None,
-            outcome: FiberOutcome::Running,
-            parked: None,
-            waiters: Vec::new(),
-            supervisor: None,
-            coord_parent: None,
-            group_watchers: Vec::new(),
-            is_supervisor_of: None,
-        }
-    }
-}
-
-enum TimerAction {
-    WakeSleep { fiber: usize, binding: Local },
-    FireTimeout { coord_id: usize },
-}
-
-struct TimerEntry {
-    id: usize,
-    deadline_ns: u64,
-    action: TimerAction,
-}
-
-struct TestClockAdvance {
-    caller_fiber: usize,
-    binding: Local,
-    target_ns: u64,
-}
-
 impl Machine<'_, '_> {
     fn swap_fiber_context(&mut self, ctx: &mut FiberContext) {
         mem::swap(&mut self.current_owner, &mut ctx.current_owner);
@@ -199,17 +55,7 @@ impl Machine<'_, '_> {
         for s in &self.inherited_services {
             reps.push(s.representation());
         }
-        let mut owned = Vec::with_capacity(reps.len());
-        for rep in reps {
-            match self.heap.dup(&rep) {
-                Ok(v) => owned.push(v),
-                Err(err) => {
-                    self.heap.drop_values(owned)?;
-                    return Err(err);
-                }
-            }
-        }
-        Ok(owned)
+        fibers::duplicate_service_reps(self.heap, reps)
     }
 
     fn collect_dest_services(
@@ -240,45 +86,11 @@ impl Machine<'_, '_> {
     }
 
     fn snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
-        let mut out = BTreeMap::new();
-        let pairs: Vec<(String, Value)> = self
-            .fiber_refs
-            .iter()
-            .map(|(k, v)| (k.clone(), v.representation()))
-            .collect();
-        for (k, rep) in pairs {
-            match self.heap.dup(&rep) {
-                Ok(v) => {
-                    out.insert(k, v);
-                }
-                Err(err) => {
-                    self.heap.drop_values(out.into_values().collect())?;
-                    return Err(err);
-                }
-            }
-        }
-        Ok(out)
+        fibers::snapshot_fiber_refs(self.heap, &self.fiber_refs)
     }
 
     fn alloc_fiber_id(&mut self) -> usize {
-        let id = self.next_fiber;
-        self.next_fiber = self.next_fiber.checked_add(1).expect("fiber id overflow");
-        id
-    }
-
-    fn runtime_metrics_enabled(&self, services: &[Value]) -> bool {
-        let mut budget = 64u64;
-        for s in services {
-            if let Ok(Some(val)) = layers::lookup_layer_service(
-                self.heap,
-                s,
-                "effect/Metric/RuntimeEnabled",
-                &mut budget,
-            ) {
-                return matches!(val, Value::Bool(true));
-            }
-        }
-        false
+        fibers::alloc_fiber_id(&mut self.next_fiber)
     }
 
     fn snapshot_active_tail_ops(&mut self) -> Result<Vec<InstalledOperation>, Error> {
@@ -290,8 +102,8 @@ impl Machine<'_, '_> {
                 for op in &act.operations {
                     if op.class == OpClass::Tail {
                         specs.push((
-                            op.effect.clone(),
-                            op.name.clone(),
+                            op.key.effect.clone(),
+                            op.key.name.clone(),
                             op.dicts,
                             op.arity,
                             op.function.representation(),
@@ -302,23 +114,24 @@ impl Machine<'_, '_> {
         }
         for op in &self.inherited_tail_ops {
             specs.push((
-                op.effect.clone(),
-                op.name.clone(),
+                op.key.effect.clone(),
+                op.key.name.clone(),
                 op.dicts,
                 op.arity,
                 op.function.representation(),
             ));
         }
-        let mut owned = Vec::with_capacity(specs.len());
+        let mut owned: Vec<InstalledOperation> = Vec::with_capacity(specs.len());
         for (effect, name, dicts, arity, rep) in specs {
             match self.heap.dup(&rep) {
                 Ok(function) => owned.push(InstalledOperation {
-                    effect,
-                    name,
+                    key: RefOpKey { effect, name },
                     class: OpClass::Tail,
                     dicts,
                     arity,
                     function,
+                    scalar_arm: None,
+                    unit_memo: None,
                 }),
                 Err(err) => {
                     self.heap
@@ -348,7 +161,7 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        let track_metric = self.runtime_metrics_enabled(&services);
+        let track_metric = fibers::runtime_metrics_enabled(self.heap, &services);
         let child_id = self.alloc_fiber_id();
         let mut ctx = FiberContext::empty(owner, evidence);
         ctx.inherited_services = services;

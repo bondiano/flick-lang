@@ -38,8 +38,10 @@ impl SuspendedSessionEval {
         for seg in self.segments.values() {
             collect_frames_codes(&seg.frames, &mut out);
         }
-        for cont in self.continuations.values().flatten() {
-            collect_frames_codes(&cont.frames, &mut out);
+        for slot in self.continuations.values() {
+            if let Some(cont) = &slot.continuation {
+                collect_frames_codes(&cont.frames, &mut out);
+            }
         }
         for gen_slot in self.generators.values() {
             match &gen_slot.run {

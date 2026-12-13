@@ -6,61 +6,18 @@ enum RunPoll {
 
 impl Machine<'_, '_> {
     fn finish(&mut self, result: Result<LanguageExit, Error>) -> ProgramOutcome {
-        let outcome = match result.and_then(|exit| self.report_exit(exit)) {
-            Ok(outcome) => outcome,
-            Err(error) => ProgramOutcome::Fault(error),
-        };
-        if let Err(error) = self.cleanup() {
-            let _ = outcome.release(self.heap);
-            self.restore_heap_limit();
-            return ProgramOutcome::Fault(error);
-        }
-        self.restore_heap_limit();
-        outcome
+        kernel_cleanup::finish(self, result)
     }
 
     fn report_exit(&mut self, exit: LanguageExit) -> Result<ProgramOutcome, Error> {
-        match exit {
-            LanguageExit::Success(value) => {
-                self.scratch.push(value);
-                self.heap
-                    .admit_ordinary(self.scratch.last().expect("success root"))?;
-                Ok(ProgramOutcome::Returned(
-                    self.scratch.pop().expect("ordinary success"),
-                ))
-            }
-            LanguageExit::Failure(cause) => {
-                // Root before fallible reporting; only singleton ordinary Fail is canonical Raised.
-                self.failure = Some(cause);
-                if self.reportable_failure()? {
-                    Ok(ProgramOutcome::Raised(self.take_failure_payload()?))
-                } else {
-                    Ok(ProgramOutcome::Failed(
-                        self.failure.take().expect("failure root"),
-                    ))
-                }
-            }
-        }
+        kernel_cleanup::report_exit(self, exit)
     }
 
     fn combine_root_defects(
         &mut self,
         base: Option<CauseToken>,
     ) -> Result<Option<CauseToken>, Error> {
-        let mut acc = base;
-        while !self.root_defects.is_empty() {
-            let defect = self.root_defects.remove(0);
-            acc = Some(match acc {
-                None => defect,
-                Some(prev) => {
-                    let res = primitives::join_causes(self.heap, &prev, &defect, &mut FuelCounter(&mut self.fuel));
-                    self.heap.drop_cause(prev)?;
-                    self.heap.drop_cause(defect)?;
-                    res?
-                }
-            });
-        }
-        Ok(acc)
+        scheduler_fibers::combine_root_defects(self, base)
     }
 
     fn run(&mut self) -> Result<LanguageExit, Error> {

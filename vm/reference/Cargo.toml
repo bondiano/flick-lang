@@ -12,14 +12,15 @@ publish.workspace = true
 workspace = true
 
 [features]
-native-host = ["flick-vm-stdlib/native-host"]
-record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes"]
-ffi = ["native-host", "flick-vm-stdlib/ffi", "dep:base64", "dep:regex-automata", "dep:serde_json"]
-vm-plugins = ["flick-vm-core/vm-plugins"]
+native-host = ["flick-vm-stdlib/native-host", "flick-vm-kernel/native-host"]
+record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes", "flick-vm-kernel/record-shapes"]
+ffi = ["native-host", "flick-vm-stdlib/ffi", "flick-vm-kernel/ffi", "dep:base64", "dep:regex-automata", "dep:serde_json"]
+vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins"]
 
 [dependencies]
 flick-core = { path = "../../flick-core", default-features = false }
 flick-vm-core = { path = "../core" }
+flick-vm-kernel = { path = "../kernel" }
 flick-vm-stdlib = { path = "../stdlib" }
 num-bigint = "0.5.1"
 
