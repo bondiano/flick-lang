@@ -137,21 +137,21 @@ let status m =
       text
         (
           if m.ru then
-            "Это настоящий компилятор, он работает прямо в браузере."
+            "Компилятор проверит код прямо в браузере."
           else
             "This is the real compiler, running in your browser."
         )
   }
   | Asking -> ui {
     div { class_name = "status-text" }
-      text (if m.ru then "Спрашиваем компилятор…" else "Asking the compiler…")
+      text (if m.ru then "Проверяем сигнатуру…" else "Asking the compiler…")
   }
   | Holds -> ui {
     div { class_name = "status-text" }
       text
         (
           if m.ru then
-            "Компилируется. Сигнатура снова говорит правду."
+            "Код компилируется. Сигнатура снова верна."
           else
             "It compiles. The signature tells the truth again."
         )
@@ -185,9 +185,9 @@ let view model m =
     match (asking, m.lying, m.ru) with
     | (true, _, true) -> "Компиляция…"
     | (true, _, false) -> "Compiling…"
-    | (false, true, true) -> "Вернуть как было"
+    | (false, true, true) -> "Вернуть Log"
     | (false, true, false) -> "Put it back"
-    | (false, false, true) -> "Заставить соврать"
+    | (false, false, true) -> "Убрать Log из сигнатуры"
     | (false, false, false) -> "Try to make it lie"
   ui {
     div { class_name = "hero-proof" }

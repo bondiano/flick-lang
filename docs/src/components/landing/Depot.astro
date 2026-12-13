@@ -13,10 +13,10 @@ const text = texts(locale);
 
 // In the sidebar's order, so each takes its section's colour.
 const lines = [
-  { name: text("Tour", "Тур"), href: "/tour/", body: text("Flick one idea at a time, with a program to run beside each one.", "Короткие уроки с программами, которые запускаются прямо в браузере.") },
-  { name: text("Course", "Курс"), href: "/course/", body: text("Exercises that check your answer, three or four a lesson.", "Упражнения с проверкой ответа, по три или четыре на урок.") },
-  { name: text("Get started", "Начало работы"), href: "/start/", body: text("Install Flick and build a first program, step by step.", "Установите Flick и соберите первую программу, шаг за шагом.") },
-  { name: text("Handbook", "Руководство"), href: "/handbook/designing-with-effects/", body: text("Design a program with effects, and write a typed DSL of your own.", "Проектирование с эффектами и свой типизированный DSL.") },
+  { name: text("Tour", "Тур"), href: "/tour/", body: text("Flick one idea at a time, with a program to run beside each one.", "Короткие уроки с примерами, которые можно запустить в браузере.") },
+  { name: text("Course", "Курс"), href: "/course/", body: text("Exercises that check your answer, three or four a lesson.", "В каждом уроке по три-четыре задачи с автопроверкой.") },
+  { name: text("Get started", "Начало работы"), href: "/start/", body: text("Install Flick and build a first program, step by step.", "Как установить Flick и собрать первую программу.") },
+  { name: text("Handbook", "Руководство"), href: "/handbook/designing-with-effects/", body: text("Design a program with effects, and write a typed DSL of your own.", "Как использовать эффекты и создать свой типизированный DSL.") },
   { name: text("Reference", "Справочник"), href: "/reference/syntax/", body: text("Syntax, types, effects, and every block and command.", "Синтаксис, типы, эффекты, все блоки и команды.") },
 ];
 
@@ -38,7 +38,7 @@ const width = (lines.length - 1) * PITCH;
   <div class="depot-head">
     <h2 id="depot-title">{text("End of the line. Change here for the docs", "Конечная. Пересадка на документацию")}</h2>
     <div class="illustrated-stop">
-      <p class="stop-lead">{text("Try the language in the browser with the tour, work through exercises in the course, or install Flick and build your first program locally.", "В туре можно попробовать язык прямо в браузере, а на курсе — решить задачи с автоматической проверкой. Чтобы собрать первую программу у себя на компьютере, откройте «Начало работы».")}</p>
+      <p class="stop-lead">{text("Try the language in the browser with the tour, work through exercises in the course, or install Flick and build your first program locally.", "В туре попробуйте Flick прямо в браузере. На курсе решите задачи с автопроверкой. Чтобы установить Flick и собрать первую программу, откройте «Начало работы».")}</p>
       <img src={`${import.meta.env.BASE_URL}landing/guide.webp`} alt="" loading="lazy" width="600" height="400" />
     </div>
   </div>

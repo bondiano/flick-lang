@@ -18,11 +18,11 @@ const manifest = text(
 ---
 <section class="stop" style={style} aria-labelledby="targets-title">
   <RouteBend from={from} to={to} />
-  <h2 id="targets-title">{text("How Flick picks a backend", "Как Flick выбирает бэкенд")}</h2>
+  <h2 id="targets-title">{text("How Flick picks a backend", "Как выбрать бэкенд")}</h2>
   <div class="split">
     <div class="split-text">
-      <p class="stop-lead" set:html={inlineCode(text("`--target` selects a backend. The VM is built in. The JavaScript, Go and WebAssembly backends are themselves WebAssembly components, pinned by hash in `flick.lock`. Each sees only the checked program and the inputs in its request.", "Флаг `--target` выбирает бэкенд. Виртуальная машина встроена в Flick. Бэкенды для JavaScript, Go и WebAssembly сами представляют собой компоненты WebAssembly. Файл `flick.lock` закрепляет их по хешу. Каждый компонент видит только проверенную программу и данные из запроса."))} />
-      <p class="stop-text" set:html={inlineCode(text("Each backend declares its own options, templates and commands: `flick build --target go --help` lists them, and `[target.go]` keeps them in `flick.toml`. Another backend plugs in the same way, pinned with `[build.backend]`.", "Каждый бэкенд сам объявляет свои опции, шаблоны и команды: `flick build --target go --help` их покажет, а `[target.go]` сохранит в `flick.toml`. Сторонний бэкенд подключается так же и закрепляется через `[build.backend]`."))} />
+      <p class="stop-lead" set:html={inlineCode(text("`--target` selects a backend. The VM is built in. The JavaScript, Go and WebAssembly backends are themselves WebAssembly components, pinned by hash in `flick.lock`. Each sees only the checked program and the inputs in its request.", "Укажите бэкенд флагом `--target`. Виртуальная машина встроена в Flick. Бэкенды для JavaScript, Go и WebAssembly — компоненты WebAssembly. Их хеши записаны в `flick.lock`. Каждый компонент получает только проверенную программу и данные из запроса."))} />
+      <p class="stop-text" set:html={inlineCode(text("Each backend declares its own options, templates and commands: `flick build --target go --help` lists them, and `[target.go]` keeps them in `flick.toml`. Another backend plugs in the same way, pinned with `[build.backend]`.", "У каждого бэкенда свои параметры, шаблоны и команды. Для Go их покажет `flick build --target go --help`. Параметры задайте в разделе `[target.go]` файла `flick.toml`. Сторонний бэкенд укажите в `[build.backend]`."))} />
     </div>
     <Seam
       label={text("From checked IR to JavaScript, Go, WebAssembly or Flick VM bytecode", "Из проверенного IR в JavaScript, Go, WebAssembly или байткод Flick VM")}
@@ -38,9 +38,9 @@ const manifest = text(
   <h3>{text("Where it runs", "Где работает программа")}</h3>
   <div class="split">
     <div class="split-text">
-      <p class="stop-text" set:html={inlineCode(text("On JavaScript, effects run on Flick's own small runtime; the Effect adapter is an option, `runtime = \"effect\"`. What a host gives, the console, the clock, randomness, the environment, the arguments and child processes, is a `Host` service that the signature names, and a test swaps it like any other.", "В JavaScript эффекты работают на собственном небольшом рантайме Flick, а адаптер Effect подключается опцией `runtime = \"effect\"`. То, что даёт хост, — консоль, часы, случайные числа, окружение, аргументы и дочерние процессы — это сервисы `Host`, которые называет сигнатура, и тест подменяет их, как любые другие."))} />
+      <p class="stop-text" set:html={inlineCode(text("On JavaScript, effects run on Flick's own small runtime; the Effect adapter is an option, `runtime = \"effect\"`. What a host gives, the console, the clock, randomness, the environment, the arguments and child processes, is a `Host` service that the signature names, and a test swaps it like any other.", "В JavaScript за эффекты отвечает среда выполнения Flick. Адаптер Effect можно подключить через `runtime = \"effect\"`. Сервисы `Host` дают доступ к консоли, часам, случайным числам, окружению, аргументам и дочерним процессам. Эти сервисы указывают в сигнатуре, а в тестах их можно подменить."))} />
       <Sample name="native" />
-      <p class="stop-text" set:html={inlineCode(text("`@native` gives a function a host's own implementation on one target, over a Flick body that every other target uses. `@when \"js && !browser\"` keeps a whole module to the hosts it can run on.", "`@native` даёт функции собственную реализацию хоста для одной цели поверх тела на Flick, которое используют остальные цели. `@when \"js && !browser\"` ограничивает целый модуль хостами, где он может работать."))} />
+      <p class="stop-text" set:html={inlineCode(text("`@native` gives a function a host's own implementation on one target, over a Flick body that every other target uses. `@when \"js && !browser\"` keeps a whole module to the hosts it can run on.", "`@native` задаёт нативную реализацию функции для выбранной платформы. На остальных используется код на Flick. С `@when \"js && !browser\"` модуль доступен только в JavaScript вне браузера."))} />
     </div>
     <div class="code-panel" set:html={highlight(manifest, "toml")} />
   </div>

@@ -9,16 +9,16 @@ const { locale, style, from, to } = Astro.props;
 const text = texts(locale);
 
 const tiles = [
-  { title: text("Local state, pure outside", "Локальное состояние, чистое снаружи"), body: text("`let mut`, `while`, `for` and labelled `break`. `digits` changes its own variables and is still `Int -> Int`.", "`let mut`, `while`, `for` и `break` с меткой. `digits` меняет свои переменные, но остаётся `Int -> Int`.") },
-  { title: text("Effects you handle yourself", "Свои эффекты"), body: text("An `effect` declares operations, and `try … with` decides what each one does. `Ask` stays in the row until it is handled.", "`effect` объявляет операции, а `try … with` решает, что делает каждая из них. `Ask` остаётся в строке эффектов, пока его не обработают.") },
-  { title: text("Types that know their shape", "Типы, которые знают свою форму"), body: text("Each constructor of a GADT says which type it builds, so `eval` gives an `Int` for `Num` and a `Bool` for `Less`, with no casts.", "Каждый конструктор GADT называет тип, который строит, поэтому `eval` возвращает `Int` для `Num` и `Bool` для `Less`, без приведения типов.") },
-  { title: text("No null", "Без null"), body: text("A missing value is an `Option`. `let … else` leaves the block when the pattern does not match, and `orelse` computes its fallback only on `None`.", "Отсутствующее значение — это `Option`. `let … else` завершает блок, если образец не совпал, а `orelse` вычисляет запасное значение только для `None`.") },
+  { title: text("Local state, pure outside", "Локальное состояние"), body: text("`let mut`, `while`, `for` and labelled `break`. `digits` changes its own variables and is still `Int -> Int`.", "`let mut`, `while`, `for` и `break` с меткой. Функция `digits` меняет локальные переменные и остаётся чистой.") },
+  { title: text("Effects you handle yourself", "Свои эффекты"), body: text("An `effect` declares operations, and `try … with` decides what each one does. `Ask` stays in the row until it is handled.", "В `effect` вы объявляете операции, а в `try … with` задаёте их обработчики. До обработки `Ask` остаётся в строке эффектов.") },
+  { title: text("Types that know their shape", "Тип результата в GADT"), body: text("Each constructor of a GADT says which type it builds, so `eval` gives an `Int` for `Num` and a `Bool` for `Less`, with no casts.", "Каждый конструктор GADT задаёт тип результата. Поэтому `eval` возвращает `Int` для `Num` и `Bool` для `Less` без приведения типов.") },
+  { title: text("No null", "Без null"), body: text("A missing value is an `Option`. `let … else` leaves the block when the pattern does not match, and `orelse` computes its fallback only on `None`.", "Тип `Option` допускает отсутствие значения. Если образец не совпал, `let … else` завершает блок. `orelse` вычисляет запасное значение только для `None`.") },
 ];
 ---
 <section class="stop" style={style} aria-labelledby="language-title">
   <RouteBend from={from} to={to} />
   <h2 id="language-title">{text("The rest is plain code", "Остальное — обычный код")}</h2>
-  <p class="stop-lead">{text("The signature is strict, so the body can be simple: the forms you reach for every day are here, and each of them still keeps to the signature.", "Сигнатура строгая, поэтому тело функции может быть простым: привычные конструкции на месте, и каждая из них соблюдает сигнатуру.")}</p>
+  <p class="stop-lead">{text("The signature is strict, so the body can be simple: the forms you reach for every day are here, and each of them still keeps to the signature.", "В теле функции можно использовать привычные конструкции. Компилятор проверит, что код соответствует сигнатуре.")}</p>
   <div class="tiles">
     {tiles.map(({ title, body }, part) => <article>
       <h3>{title}</h3>
@@ -26,5 +26,5 @@ const tiles = [
       <Sample name="language" part={part} />
     </article>)}
   </div>
-  <p class="stop-text" set:html={inlineCode(text("Also in the language: `defer` and `errdefer`, `lazy { … }`, `result { … }`, holes in strings, `Int8` to `UInt64` and `Float32`, and `deriving Generic`.", "А ещё в языке: `defer` и `errdefer`, `lazy { … }`, `result { … }`, подстановки в строках, целые от `Int8` до `UInt64`, `Float32` и `deriving Generic`."))} />
+  <p class="stop-text" set:html={inlineCode(text("Also in the language: `defer` and `errdefer`, `lazy { … }`, `result { … }`, holes in strings, `Int8` to `UInt64` and `Float32`, and `deriving Generic`.", "В языке также есть `defer`, `errdefer`, `lazy { … }`, `result { … }`, подстановки в строках, целые типы от `Int8` до `UInt64`, `Float32` и `deriving Generic`."))} />
 </section>

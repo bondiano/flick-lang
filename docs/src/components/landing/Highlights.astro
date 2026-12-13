@@ -20,7 +20,7 @@ const wasmAnchor = text("webassembly-build-outputs", "что-собирает-б
       </div>
       <p>{text(
         "By default you get a WASI command. You can also build a component with a typed WIT interface, or a module with a JavaScript loader for Node.js or the browser.",
-        "По умолчанию Flick собирает команду WASI. Можно собрать компонент с типизированным интерфейсом WIT или модуль с загрузчиком на JavaScript для Node.js и браузера.",
+        "По умолчанию Flick собирает команду WASI. Другие варианты — компонент с типизированным интерфейсом WIT и модуль с загрузчиком на JavaScript для Node.js или браузера.",
       )}</p>
       <p set:html={inlineCode(text(
         "The Wasm backend doesn’t yet support `Host.Console`, effect handlers or `mut` regions.",
@@ -36,7 +36,7 @@ const wasmAnchor = text("webassembly-build-outputs", "что-собирает-б
       </div>
       <p>{text(
         "Flick’s own virtual machine runs your program in the compiler process without Node.js or Go. In the browser REPL, inspect the bytecode for a sum with ",
-        "У Flick есть своя виртуальная машина. Она запускает программу прямо в процессе компилятора, без Node.js и Go. Чтобы увидеть байткод сложения, введите в браузерном REPL ",
+        "Виртуальная машина Flick запускает программу в процессе компилятора без Node.js и Go. Чтобы увидеть байткод сложения, введите в браузерном REPL ",
       )}<code>:bc 12 + 6</code>.</p>
       <p set:html={inlineCode(text(
         "`flick build --target vm` saves a `.fvm` image. Add `--exe` for a standalone executable.",
@@ -53,11 +53,11 @@ const wasmAnchor = text("webassembly-build-outputs", "что-собирает-б
       <h3>{text("Two tickets, one total", "Два билета на один поезд")}</h3>
       <p class="stop-lead" set:html={inlineCode(text(
         "An adult ticket costs 12. A child rides on the same train for 6. The spread `...adult` copies the first ticket’s fields so you only have to change the fare.",
-        "Взрослый билет стоит 12, детский — 6. Запись `...adult` копирует поля взрослого билета. Номер поезда тот же, меняется только цена.",
+        "Взрослый билет стоит 12, детский — 6. С помощью `...adult` скопируйте поля взрослого билета и измените только цену.",
       ))} />
       <p class="stop-text" set:html={inlineCode(text(
         "`.fare` is a function that reads the price. Pass it to `List.map`, then use `(+)` to add the two fares. The program prints `18`.",
-        "`.fare` — функция, которая читает цену. Передайте её в `List.map`, а затем сложите цены с помощью `(+)`. Программа напечатает `18`.",
+        "Функция `.fare` возвращает цену билета. Передайте её в `List.map` и сложите цены с помощью `(+)`. Программа выведет `18`.",
       ))} />
       <div class="stop-links">
         <a class="stop-link" href={`${prefix}/tour/sections/`}>{text("Try function sections", "Попробовать секции")} <Icon name="arrow" size={18} /></a>

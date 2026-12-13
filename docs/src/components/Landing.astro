@@ -33,8 +33,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 const origin = Astro.site?.origin ?? "";
 const prefix = `${base}${ru ? "/ru" : ""}`;
 const text = texts(locale);
-const title = text("Flick — Functions that do what they say", "Flick — функции делают то, что говорят");
-const description = text("Flick checks the services and errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и ошибки функций по их сигнатурам. Компилируйте программы в JavaScript, Go или WebAssembly. Запускайте код на встроенной Flick VM.");
+const title = text("Flick — Functions that do what they say", "Flick — сигнатура как контракт");
+const description = text("Flick checks the services and errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и возможные ошибки функций по их сигнатурам. Компилируйте код в JavaScript, Go или WebAssembly либо запускайте его на Flick VM.");
 const heroHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(ru))));
 
 const repository = "https://github.com/bondiano/flick-lang";
@@ -42,26 +42,26 @@ const [loadView] = shown("load_view");
 const signatureLine = (loadView ?? "").split("\n").findIndex((line) => line.startsWith("load_view :")) + 1;
 
 const legend = [
-  { line: "needs", names: [["Users", "users"], ["Log", "log"]], body: text("The services it needs. A call to any other service does not compile.", "Сервисы, которые ей нужны. Вызов любого другого сервиса не скомпилируется.") },
-  { line: "fails", names: [["NotFound", "fails"]], body: text("How it can fail. Handle it with `try`, or it stays in the caller's signature.", "Как она может упасть. Обработайте ошибку через `try`, иначе она останется в сигнатуре вызывающей функции.") },
-  { line: "returns", names: [["UserView", "returns"]], body: text("What it returns. The body gets there with plain calls: no `yield`, no `flatMap`.", "Что она возвращает. Результат вычисляется обычными вызовами функций, без `yield` и `flatMap`.") },
+  { line: "needs", names: [["Users", "users"], ["Log", "log"]], body: text("The services it needs. A call to any other service does not compile.", "Функции нужны оба сервиса. Без `Log` в сигнатуре код не скомпилируется.") },
+  { line: "fails", names: [["NotFound", "fails"]], body: text("How it can fail. Handle it with `try`, or it stays in the caller's signature.", "Пользователь не найден. Обработайте ошибку через `try` или укажите её в сигнатуре вызывающей функции.") },
+  { line: "returns", names: [["UserView", "returns"]], body: text("What it returns. The body gets there with plain calls: no `yield`, no `flatMap`.", "Тип результата. В теле функции достаточно обычных вызовов без `yield` и `flatMap`.") },
 ];
 
 const signatures = [
   {
     name: "TypeScript",
     code: highlight("async function loadView(id: UserId): Promise<UserView> {\n  const user = await users.get(id);\n  log.info(`Loaded ${user.name}`);\n  return toView(user);\n}", "typescript", 1),
-    verdict: text("Says what it returns. What it needs and how it fails live in the body, the docs or your memory.", "Указывает тип результата. Зависимости и возможные ошибки приходится выяснять по реализации или документации либо помнить самому."),
+    verdict: text("Says what it returns. What it needs and how it fails live in the body, the docs or your memory.", "В сигнатуре виден тип результата. О зависимостях и возможных ошибках можно узнать из кода или документации."),
   },
   {
     name: "TypeScript + Effect",
     code: highlight("const loadView = (\n  id: UserId,\n): Effect<UserView, NotFound, Users | Log> =>\n  Effect.gen(function* () {\n    const user = yield* Users.get(id);\n    yield* Log.info(`Loaded ${user.name}`);\n    return toView(user);\n  });", "typescript", 3),
-    verdict: text("Says all of it, in the TypeScript and with the ecosystem you already have. The body is written with `yield*`.", "Описывает результат, зависимости и ошибки средствами TypeScript, сохраняя доступ к его экосистеме. В реализации используется `yield*`."),
+    verdict: text("Says all of it, in the TypeScript and with the ecosystem you already have. The body is written with `yield*`.", "Тип `Effect` описывает результат, ошибки и зависимости. Вы остаётесь в экосистеме TypeScript. В примере для вызовов нужен `yield*`."),
   },
   {
     name: "Flick",
     sample: "compare",
-    verdict: text("Says all of it, and the body is plain calls. The price is a new language and a smaller ecosystem.", "Описывает результат, зависимости и ошибки, а реализация состоит из обычных вызовов. Но придётся освоить новый язык с меньшей экосистемой."),
+    verdict: text("Says all of it, and the body is plain calls. The price is a new language and a smaller ecosystem.", "В сигнатуре те же сведения, а в теле функции — обычные вызовы. Придётся освоить новый язык. Его экосистема меньше, чем у TypeScript."),
   },
 ];
 
@@ -82,7 +82,7 @@ const names: Record<Stop, string> = {
   plugins: text("Plugins", "Плагины"),
   targets: text("Backends", "Бэкенды"),
   host: text("Host libraries", "Библиотеки хоста"),
-  unread: text("Code review", "Чужой код"),
+  unread: text("Code review", "Проверка кода"),
   contracts: text("Contracts", "Контракты"),
   proved: text("Proofs", "Доказательства"),
   depot: text("Docs", "Документация"),
@@ -124,10 +124,10 @@ const names: Record<Stop, string> = {
     <main id="main-content" data-pagefind-body>
       <section class="hero" aria-labelledby="hero-title">
         <div class="hero-copy">
-          <h1 id="hero-title">{text("Functions that", "Функции делают")}<br /><span>{text("do what they say.", "то, что говорят.")}</span></h1>
+          <h1 id="hero-title">{text("Functions that", "Сигнатура —")}<br /><span>{text("do what they say.", "это контракт.")}</span></h1>
           <div class="hero-support">
-            <p>{text("Flick is a language for the browser, server and CLI. A function’s signature tells you which services it needs and how it can fail. The compiler checks both.", "Flick — язык для браузера, сервера и CLI. В сигнатуре функции видны её зависимости и возможные ошибки. Компилятор сверяет их с кодом.")}</p>
-            <p>{text("Compile to JavaScript, Go or ", "Компилируйте в JavaScript, Go или ")}<a href="#wasm-title">WebAssembly</a>{text(". Run code directly on ", ". Запускайте код на встроенной ")}<a href="#vm-title">Flick VM</a>.</p>
+            <p>{text("Flick is a language for the browser, server and CLI. A function’s signature tells you which services it needs and how it can fail. The compiler checks both.", "Flick — язык для браузера, сервера и CLI. В сигнатуре функции указывают её зависимости и возможные ошибки. Компилятор сверяет их с кодом.")}</p>
+            <p>{text("Compile to JavaScript, Go or ", "Компилируйте код в JavaScript, Go или ")}<a href="#wasm-title">WebAssembly</a>{text(". Run code directly on ", " либо запускайте его на встроенной ")}<a href="#vm-title">Flick VM</a>.</p>
           </div>
           <div class="hero-actions">
             <a class="action action-primary" href={`${prefix}/start/getting-started/`}>{text("Get started", "Начать")} <Icon name="arrow" size={20} /></a>
@@ -146,16 +146,16 @@ const names: Record<Stop, string> = {
       <div class="route">
         <Highlights locale={locale} prefix={prefix} />
         <nav class="stop stop-nav" aria-labelledby="stations-title" data-pagefind-ignore>
-          <p id="stations-title">{text("Explore the language", "Дальше о языке")}</p>
+          <p id="stations-title">{text("Explore the language", "Подробнее о языке")}</p>
           <ol>{order.map((stop) => <li><a href={`#${stop}-title`}>{names[stop]}</a></li>)}</ol>
         </nav>
         <section class="stop" style={place("read")} aria-labelledby="read-title">
-          <h2 id="read-title">{text("Read the signature", "Прочитайте сигнатуру")}</h2>
-          <p class="stop-lead" set:html={inlineCode(text("Every named function has one, right above its `let`. It is the whole contract: what the function takes, what it needs, how it can fail and what it returns.", "Она есть у каждой именованной функции, прямо над `let`. Это весь контракт: что функция принимает, что ей нужно, как она может упасть и что возвращает."))} />
+          <h2 id="read-title">{text("Read the signature", "Как читать сигнатуру")}</h2>
+          <p class="stop-lead" set:html={inlineCode(text("Every named function has one, right above its `let`. It is the whole contract: what the function takes, what it needs, how it can fail and what it returns.", "У каждой именованной функции есть сигнатура. В строке над `let` указаны типы аргументов и результата, нужные сервисы и возможные ошибки."))} />
           <div class="read-grid">
             <div class="read-code">
               <Sample name="load_view" focus={signatureLine} />
-              <p class="hover-hint" hidden>{text("Point at a name, or tap it: the compiler, loaded in your browser, says what it is.", "Наведите курсор на имя или коснитесь его — компилятор, загруженный в браузер, подскажет, что это.")}</p>
+              <p class="hover-hint" hidden>{text("Point at a name, or tap it: the compiler, loaded in your browser, says what it is.", "Наведите курсор на имя или коснитесь его, чтобы увидеть подсказку компилятора.")}</p>
             </div>
             <dl class="legend">
               {legend.map(({ line, names, body }) => <div class={`legend-${line}`}>
@@ -164,8 +164,8 @@ const names: Record<Stop, string> = {
               </div>)}
             </dl>
           </div>
-          <h3>{text("Lines end where they are served", "Как предоставляются сервисы и обрабатываются ошибки")}</h3>
-          <p class="stop-text" set:html={inlineCode(text("A service line runs up through every caller until `provide` serves it. An error line runs until `try` handles it. `main` picks the real services in one place, and a test picks its own, without changing the code under test.", "Требование сервиса передаётся по цепочке вызовов, пока `provide` не предоставит его реализацию. Необработанная ошибка остаётся в сигнатурах вызывающих функций до обработки через `try`. В `main` подключаются реализации сервисов для приложения, а в тестах — тестовые, без изменения проверяемого кода."))} />
+          <h3>{text("Lines end where they are served", "Сервисы и ошибки в цепочке вызовов")}</h3>
+          <p class="stop-text" set:html={inlineCode(text("A service line runs up through every caller until `provide` serves it. An error line runs until `try` handles it. `main` picks the real services in one place, and a test picks its own, without changing the code under test.", "В цепочке вызовов сервис указывают в сигнатурах до подключения через `provide`, а ошибку — до обработки через `try`. В `main` и в тестах можно подключить разные реализации сервисов, не меняя `load_view`."))} />
           <div class="edge-grid">
             <div class="edge">
               <ServedMap serves="provide live_users, live_log" handled={true} />
@@ -197,13 +197,13 @@ const names: Record<Stop, string> = {
           <h2 id="app-title">{text("One API contract for client and server", "Один контракт API для клиента и сервера")}</h2>
           <div class="illustrated-stop">
             <div class="split-text">
-              <p class="stop-lead">{text("In Conduit, the RealWorld demo app, a Go server backed by PostgreSQL and a React client share a single Flick package. It defines their API. Use a route that doesn’t exist on either side and the compiler catches it.", "В демоприложении Conduit из проекта RealWorld сервер на Go с базой PostgreSQL и клиент на React используют общий пакет на Flick. В нём описан API. Если в коде клиента или сервера указать несуществующий маршрут, компилятор покажет ошибку.")}</p>
+              <p class="stop-lead">{text("In Conduit, the RealWorld demo app, a Go server backed by PostgreSQL and a React client share a single Flick package. It defines their API. Use a route that doesn’t exist on either side and the compiler catches it.", "В Conduit, примере из проекта RealWorld, сервер на Go с PostgreSQL и клиент на React используют общий пакет Flick с описанием API. Если в коде клиента или сервера указать несуществующий маршрут, компилятор сообщит об ошибке.")}</p>
               <Seam
-                label={text("One contract package, used by the Go server and the React client", "Один пакет с контрактом, его используют Go-сервер и клиент на React")}
+                label={text("One contract package, used by the Go server and the React client", "Общий пакет с контрактом API для сервера на Go и клиента на React")}
                 from="contract"
                 to={[
                   { name: "server", note: ["Go, PostgreSQL"] },
-                  { name: "client", note: [text("React, in the browser", "React, в браузере")] },
+                  { name: "client", note: [text("React, in the browser", "React в браузере")] },
                 ]}
               />
             </div>
@@ -211,16 +211,16 @@ const names: Record<Stop, string> = {
           </div>
           <div class="seams">
             <div class="sign-panel">
-              <p class="sign-caption">{text("A stale column, checked against your migrations", "Проверка столбца по схеме из миграций")}</p>
+              <p class="sign-caption">{text("A stale column, checked against your migrations", "Такого столбца нет в схеме из миграций")}</p>
               <p><span class="sign-fails">std/Q001</span> <code>Users</code> has no column <code>nmae</code></p>
             </div>
             <div class="sign-panel">
-              <p class="sign-caption">{text("A path that disagrees with its parameters", "Несоответствие параметров шаблону пути")}</p>
+              <p class="sign-caption">{text("A path that disagrees with its parameters", "В записи не хватает параметра пути rev")}</p>
               <p><span class="sign-fails">FLICK-C001</span> <code>PathParams "/items/:id/:rev" &#123; id : String &#125;</code> does not hold</p>
             </div>
           </div>
-          <p class="stop-text" set:html={inlineCode(text("`sql` blocks are checked against the migrations in your project, not against a live database. `ui` runs only on JavaScript, and when part of the standard library does not compile to Go yet, the build says so with `FLICK-P012`, never at run time.", "Блоки `sql` сверяются с миграциями проекта, а не с живой базой. `ui` работает только на JavaScript, а если используемая часть стандартной библиотеки ещё не поддерживает Go, компилятор сообщает об этом кодом `FLICK-P012` при сборке, а не во время работы программы."))} />
-          <p class="stop-text" set:html={inlineCode(text("The server passed the official RealWorld API suite. The app ran the frontend suite in its full-stack mode: 75 tests passed, and the 65 that need a separate API or browser mocks do not apply. Both were last run by hand on 2026-11-18, not in CI: `just conduit-api` and `just conduit-e2e`.", "Сервер прошёл официальный набор RealWorld для API. Приложение запустило набор для фронтенда в режиме full-stack: 75 тестов прошли, а 65, которым нужен отдельный API или моки в браузере, в этом режиме не применяются. Оба набора последний раз запускались вручную 18.11.2026, а не в CI: `just conduit-api` и `just conduit-e2e`."))} />
+          <p class="stop-text" set:html={inlineCode(text("`sql` blocks are checked against the migrations in your project, not against a live database. `ui` runs only on JavaScript, and when part of the standard library does not compile to Go yet, the build says so with `FLICK-P012`, never at run time.", "Компилятор проверяет блоки `sql` по миграциям проекта без подключения к базе. Блоки `ui` работают только на JavaScript. При сборке для Go компилятор выдаст ошибку `FLICK-P012`, если вы используете часть стандартной библиотеки без поддержки Go."))} />
+          <p class="stop-text" set:html={inlineCode(text("The server passed the official RealWorld API suite. The app ran the frontend suite in its full-stack mode: 75 tests passed, and the 65 that need a separate API or browser mocks do not apply. Both were last run by hand on 2026-11-18, not in CI: `just conduit-api` and `just conduit-e2e`.", "Сервер прошёл официальные тесты API RealWorld. В режиме full-stack прошли 75 тестов клиентской части. Ещё 65 требуют отдельного API или подмены ответов в браузере, поэтому в этом режиме их не запускают. Последний запуск обоих наборов — 18 ноября 2026 года, вручную, вне CI (`just conduit-api` и `just conduit-e2e`)."))} />
           <a class="stop-link" href={`${repository}/tree/main/examples/conduit`}>{text("Read the Conduit example", "Посмотреть пример Conduit")} <Icon name="arrow" size={18} /></a>
         </section>
 
@@ -232,8 +232,8 @@ const names: Record<Stop, string> = {
           <h2 id="host-title">{text("Use the host, don't rewrite it", "Используйте библиотеки хоста")}</h2>
           <div class="split">
             <div class="split-text">
-              <p class="stop-lead" set:html={inlineCode(text("`flick ffi import <package>` reads an npm package's `.d.ts` and writes the bindings, with a report on every export. The compiler takes a binding's signature on trust, so `flick ffi check` tells you when the declarations change.", "`flick ffi import <package>` читает `.d.ts` пакета npm и пишет привязки, с отчётом по каждому экспорту. Сигнатуру привязки компилятор принимает на веру, поэтому `flick ffi check` сообщает, когда объявления меняются."))} />
-              <p class="stop-text" set:html={inlineCode(text("In the other direction, `flick build --emit-dts` writes TypeScript declarations for Flick modules. In a Go project, `flick go:ffi import` generates bindings from a Go package and reports which exports it can use.", "В обратную сторону `flick build --emit-dts` пишет объявления TypeScript для модулей Flick. В проекте на Go команда `flick go:ffi import` создаёт привязки к пакету Go и сообщает, какие имена удалось импортировать."))} />
+              <p class="stop-lead" set:html={inlineCode(text("`flick ffi import <package>` reads an npm package's `.d.ts` and writes the bindings, with a report on every export. The compiler takes a binding's signature on trust, so `flick ffi check` tells you when the declarations change.", "Команда `flick ffi import &lt;package&gt;` создаёт привязки по файлам `.d.ts` из npm-пакета и отчёт по каждому экспорту. Компилятор доверяет сигнатурам привязок. Изменения в объявлениях выявляет `flick ffi check`."))} />
+              <p class="stop-text" set:html={inlineCode(text("In the other direction, `flick build --emit-dts` writes TypeScript declarations for Flick modules. In a Go project, `flick go:ffi import` generates bindings from a Go package and reports which exports it can use.", "`flick build --emit-dts` создаёт объявления TypeScript для модулей Flick. В проектах на Go команда `flick go:ffi import` создаёт привязки к пакету Go и показывает, какие имена можно импортировать."))} />
             </div>
             <Sample name="lookup" />
           </div>
@@ -241,11 +241,11 @@ const names: Record<Stop, string> = {
 
         <section class="stop" style={place("unread")} aria-labelledby="unread-title">
           <RouteBend from={from("unread")} to={columns.unread} />
-          <h2 id="unread-title">{text("For code you didn't write", "Для кода, который писали не вы")}</h2>
+          <h2 id="unread-title">{text("For code you didn't write", "Как читать чужой код")}</h2>
           <div class="split">
             <div class="split-text">
-              <p class="stop-lead">{text("A teammate, a library or a model wrote it, and now you are reviewing it. The signature tells you what it needs and how it fails before you read the body.", "Код мог написать коллега или модель; он также мог быть взят из библиотеки. Сигнатура позволяет узнать зависимости функции и возможные ошибки до чтения её реализации.")}</p>
-          <p class="stop-text" set:html={inlineCode(text("Mistakes are compile errors with codes. `flick explain FLICK-E002` explains one, and `--diagnostics json` gives tools one event per line. The source stays about as long as the same app in Go and React: 29,979 tokens against 29,778 by GPT's tokenizer on 2026-11-18, for this one app. `node tools/tokens/index.mjs` repeats the count.", "Нарушения контракта выявляются при компиляции. `flick explain FLICK-E002` объясняет сообщение об ошибке, а `--diagnostics json` выводит диагностические события для инструментов, по одному на строку. Исходник остаётся примерно такой же длины, как то же приложение на Go и React: 29 979 токенов против 29 778 по токенизатору GPT на 18.11.2026 для этого одного приложения. `node tools/tokens/index.mjs` повторяет подсчёт."))} />
+              <p class="stop-lead">{text("A teammate, a library or a model wrote it, and now you are reviewing it. The signature tells you what it needs and how it fails before you read the body.", "Код написал коллега, автор библиотеки или языковая модель? Начните с сигнатуры. В ней видны зависимости и возможные ошибки функции.")}</p>
+          <p class="stop-text" set:html={inlineCode(text("Mistakes are compile errors with codes. `flick explain FLICK-E002` explains one, and `--diagnostics json` gives tools one event per line. The source stays about as long as the same app in Go and React: 29,979 tokens against 29,778 by GPT's tokenizer on 2026-11-18, for this one app. `node tools/tokens/index.mjs` repeats the count.", "Если код не соответствует сигнатуре, компилятор укажет на ошибку. Команда `flick explain FLICK-E002` объяснит ошибку из примера. С флагом `--diagnostics json` каждое сообщение выводится отдельной строкой в формате JSON. В коде Conduit токенизатор GPT насчитал 29 979 токенов для Flick и 29 778 для Go и React (18 ноября 2026 года). Повторить подсчёт можно командой `node tools/tokens/index.mjs`."))} />
             </div>
             <div class="sign-panel sign-output">
               <p><span class="sign-fails">error[FLICK-E002]</span>: the signature of <code>load_view</code> does not allow service <code>Log</code>, which its body needs</p>
@@ -259,17 +259,17 @@ const names: Record<Stop, string> = {
 
         <section class="stop" style={place("proved")} aria-labelledby="proved-title">
           <RouteBend from={from("proved")} to={columns.proved} />
-          <h2 id="proved-title">{text("Proved, not promised", "Доказано, а не обещано")}</h2>
+          <h2 id="proved-title">{text("Proved, not promised", "Что доказано в Lean 4")}</h2>
           <div class="split">
             <div class="split-text">
-              <p class="stop-lead">{text("The rules behind this page are checked by a machine, in Lean 4.", "Описанные здесь свойства формальной модели доказаны в Lean 4.")}</p>
-              <p class="stop-text">{text("That covers the core calculus under stated hypotheses, not the whole compiler, and the known differences from the checker are written down. The build fails on a missing proof or a new axiom.", "Доказательства относятся к базовому исчислению при оговорённых гипотезах, а не ко всему компилятору; известные отличия от реализации проверки типов описаны отдельно. Сборка падает на недостающем доказательстве или новой аксиоме.")}</p>
+              <p class="stop-lead">{text("The rules behind this page are checked by a machine, in Lean 4.", "Эти свойства доказаны для формальной модели ядра Flick.")}</p>
+              <p class="stop-text">{text("That covers the core calculus under stated hypotheses, not the whole compiler, and the known differences from the checker are written down. The build fails on a missing proof or a new axiom.", "Доказательства верны при заданных допущениях и не охватывают весь компилятор. Известные отличия модели от реализации проверки типов описаны отдельно. Если не хватает доказательства или добавлена новая аксиома, сборка не пройдёт.")}</p>
             </div>
             <ul class="proved">
-              <li><b>{text("Well-typed programs do not get stuck", "Типизированные программы не застревают")}</b><code>T1</code></li>
+              <li><b>{text("Well-typed programs do not get stuck", "Корректно типизированные программы не застревают")}</b><code>T1</code></li>
               <li><b>{text("Pure code makes only pure steps", "Чистое вычисление состоит только из чистых шагов")}</b><code>T2a</code></li>
-              <li><b>{text("Runtime code keeps to its row", "Эффекты и ошибки вычисления ограничены его строкой эффектов")}</b><code>T2b</code></li>
-              <li><b>{text("Code uses a region only while it is live", "Код обращается к региону, только пока тот не закрыт")}</b><code>T4′</code></li>
+              <li><b>{text("Runtime code keeps to its row", "Возможны только эффекты и ошибки из строки эффектов")}</b><code>T2b</code></li>
+              <li><b>{text("Code uses a region only while it is live", "К региону можно обращаться только до его закрытия")}</b><code>T4′</code></li>
             </ul>
           </div>
           <a class="stop-link" href={`${repository}/blob/main/formal/README.md`}>{text("What exactly is proved", "Что именно доказано")} <Icon name="arrow" size={18} /></a>
