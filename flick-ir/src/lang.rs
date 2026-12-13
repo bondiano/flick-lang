@@ -179,7 +179,6 @@ lang_items! {
     Integer = "integer",
     Floating = "floating",
     // the classes the compiler solves for records, and their types
-    Label = "label",
     Field = "field",
     HasField = "has_field",
     Lacks = "lacks",
