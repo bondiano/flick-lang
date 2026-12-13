@@ -18,6 +18,8 @@ mod prims;
 mod record;
 mod report;
 mod solve;
+mod solve_fundep;
+mod solve_fundep_subsumption;
 mod solve_support;
 mod variance_match;
 mod via;

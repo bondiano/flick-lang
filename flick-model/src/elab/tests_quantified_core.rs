@@ -92,6 +92,7 @@ fn hygienic_binder_freshening_avoids_capture() {
         Class {
             params: vec![Name::from("a"), Name::from("b"), Name::from("c")],
             supers: vec![],
+            fundeps: vec![],
             methods: vec![],
         },
     );
@@ -109,6 +110,7 @@ fn hygienic_binder_freshening_avoids_capture() {
         Class {
             params: vec![Name::from("a"), Name::from("b")],
             supers: vec![mid_super],
+            fundeps: vec![],
             methods: vec![],
         },
     );

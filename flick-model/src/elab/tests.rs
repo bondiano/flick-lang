@@ -99,6 +99,7 @@ fn add_class(
         Class {
             params: param_names,
             supers,
+            fundeps: vec![],
             methods: method_names,
         },
     );
