@@ -1,0 +1,40 @@
+/// Placement and device requirements for typed buffer interfaces. Each location
+/// names the backing range. The descriptor and nested values have their own storage.
+/// Only a trusted host can certify a physical mapping or a peripheral.
+/// `Buffer.Managed` carries no such promise.
+module Memory.Placement exposing (
+  InternalRam,
+  ExternalRam,
+  ReadOnlyFlash,
+  LinearMemory,
+  Aligned,
+  ToDevice,
+  FromDevice,
+  DmaCapable,
+)
+
+/// Internal writable RAM. Device access is a separate capability.
+type InternalRam
+
+/// External RAM, only where the profile supplies it.
+type ExternalRam
+
+/// Read-only flash. A readable range grants no permission to update it.
+type ReadOnlyFlash
+
+/// A range in the guest's WebAssembly linear memory.
+type LinearMemory
+
+/// Evidence for the start of this exact range. Slicing the underlying buffer
+/// produces a new range whose alignment must be checked again.
+type Aligned (boundary : Nat) range
+
+/// A peripheral reads the supplied range.
+type ToDevice
+
+/// A peripheral writes into the supplied range.
+type FromDevice
+
+/// A validated device, direction and range. Ordinary allocation and explicit
+/// copies cannot manufacture a device witness for the destination.
+type DmaCapable device direction range

@@ -11,6 +11,7 @@
 mod error;
 mod host;
 mod marshal;
+pub mod memory;
 mod signature;
 mod value;
 mod vm;

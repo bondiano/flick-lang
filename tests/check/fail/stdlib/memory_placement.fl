@@ -1,0 +1,30 @@
+module App.BadPlacement exposing (..)
+
+import Buffer exposing (Buffer, Managed)
+import Buffer.Local
+import Memory.Placement exposing (Aligned, DmaCapable, InternalRam, ReadOnlyFlash, ToDevice)
+
+type Uart
+
+type alias Frame = Buffer InternalRam 64 UInt8
+
+forge : Frame -> Aligned 32 Frame
+let forge b = Memory.Placement.Aligned b
+
+promote : Buffer Managed 64 UInt8 -> Frame
+let promote b = b
+
+send : Aligned 32 Frame -> DmaCapable Uart ToDevice (Aligned 32 Frame)
+let send b = b
+
+offset : Frame -> Option (Aligned 32 Frame)
+let offset b = Buffer.slice 1 32 b
+
+overwrite : Buffer.Local.Mutable s ReadOnlyFlash 64 UInt8 -> UInt8 ->{mut s} Bool
+let overwrite b x = Buffer.Local.set b 0 x
+
+//~ FLICK-T001 @12:15-12:39 `Memory.Placement.Aligned` is a type
+//~ FLICK-T003 @15:17-15:18 expected `Frame`
+//~ FLICK-T003 @18:14-18:15 expected `DmaCapable Uart ToDevice (Aligned 32 Frame)`
+//~ FLICK-T003 @21:16-21:35 expected `Option (Aligned 32 Frame)`
+//~ FLICK-T003 @24:38-24:39 expected `Mutable s Managed _ _`
