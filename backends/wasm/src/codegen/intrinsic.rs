@@ -12,6 +12,7 @@ use super::{CodegenError, Result};
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Intrinsic {
     Length,
+    FromResult,
     Equal,
     Show,
     Defect,
@@ -81,7 +82,8 @@ impl Intrinsic {
 
     pub fn arity(self) -> usize {
         match self {
-            Self::Show
+            Self::FromResult
+            | Self::Show
             | Self::Defect
             | Self::EncodeUtf8
             | Self::DecodeUtf8
@@ -122,6 +124,7 @@ impl Body {
         span: Span,
     ) -> Result<()> {
         match (op, args) {
+            (Intrinsic::FromResult, [arg]) => self.unwrap_result(g, *arg, params[0], span)?,
             (Intrinsic::Show, [x]) => self.show(g, *x, params[0], span)?,
             (Intrinsic::Defect, [_]) => self.op(I::Unreachable),
             (Intrinsic::Equal, [a, b]) => {

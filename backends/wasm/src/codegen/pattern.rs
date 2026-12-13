@@ -58,7 +58,7 @@ impl Body {
         Ok(())
     }
 
-    fn shadow_pattern(&mut self, pat: &SpecPat) {
+    pub(super) fn shadow_pattern(&mut self, pat: &SpecPat) {
         let mut names = Vec::new();
         binders(pat, &mut names);
         for name in names {
@@ -66,7 +66,7 @@ impl Body {
         }
     }
 
-    fn pattern(
+    pub(super) fn pattern(
         &mut self,
         genr: &mut Generator<'_>,
         pat: &SpecPat,

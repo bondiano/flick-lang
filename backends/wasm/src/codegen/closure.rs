@@ -70,10 +70,14 @@ impl Body {
             }
         }
         let mut arguments = vec![0; n];
+        let mark = self.checkpoint();
         for i in evaluation {
-            self.expr(g, stages[n - 1 - i].0, false)?;
+            let arg = stages[n - 1 - i].0;
+            self.expr(g, arg, false)?;
             arguments[i] = self.save(ValType::I64);
+            self.own(arguments[i], self.value_kind(g, arg)?);
         }
+        self.transfer_since(mark);
         if tail {
             self.clean_tail(g);
         }

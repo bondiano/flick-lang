@@ -2,9 +2,10 @@
 //! their children during a reuse rewrite. Zero-count blocks themselves form
 //! the destruction worklist, so release never needs to allocate or recurse.
 
+use super::super::storage::{SLOT_EDGE, SLOT_NEXT};
 use super::{
     ALLOCATIONS, Body, EDGES, Generator, I, LIVE, LIVE_BYTES, NEXT_DEAD, PAYLOAD, PEAK_BYTES, REFS,
-    REUSES, SIZE, ValType, mem, pool::Pool,
+    REGION, REUSES, SIZE, ValType, mem, pool::Pool,
 };
 use wasm_encoder::BlockType;
 
@@ -35,6 +36,81 @@ impl Generator<'_> {
         ]);
         self.drop_edges = self.internal(1, false, b);
         self.release = self.release_root(pool, retire, drain);
+        self.replace_edge = self.replace_slot_edge(pool, attach, inc, decrement, drain);
+        self.close_region = self.close_local_region();
+    }
+
+    // Only a write after construction can create a cycle. Each such managed
+    // slot keeps its backing alive once. Detach it before retiring that token.
+    fn close_local_region(&mut self) -> u32 {
+        let mut b = Body::new(0);
+        let slot = b.temp(ValType::I32);
+        b.ops([
+            I::Block(BlockType::Empty),
+            I::Loop(BlockType::Empty),
+            I::GlobalGet(REGION),
+            I::LocalTee(slot),
+            I::I32Const(1),
+            I::I32LeU,
+            I::BrIf(1),
+        ]);
+        b.word(slot, SLOT_NEXT);
+        b.ops([
+            I::GlobalSet(REGION),
+            I::I32Const(0),
+            I::LocalGet(slot),
+            I::I32Const(0),
+            I::Call(self.replace_edge),
+            I::LocalGet(slot),
+            I::Call(self.release),
+            I::Br(0),
+            I::End,
+            I::End,
+            I::I32Const(0),
+            I::GlobalSet(REGION),
+        ]);
+        self.internal(0, false, b)
+    }
+
+    // (parent payload, slot address, child payload). The first managed
+    // assignment links an edge to the parent. Thereafter the slot owns that
+    // edge until its parent dies, including when it holds a static value.
+    fn replace_slot_edge(
+        &mut self,
+        pool: &Pool,
+        attach: u32,
+        inc: u32,
+        dec: u32,
+        drain: u32,
+    ) -> u32 {
+        let mut b = Body::new(3);
+        b.ops([I::LocalGet(2), I::Call(pool.owner), I::LocalSet(2)]);
+        b.word(1, SLOT_EDGE);
+        let edge = b.save(ValType::I32);
+        b.ops([I::LocalGet(edge), I::If(BlockType::Empty)]);
+        // Retain first. The same object may be stored back into its slot.
+        b.ops([
+            I::LocalGet(2),
+            I::If(BlockType::Empty),
+            I::LocalGet(2),
+            I::Call(inc),
+            I::End,
+        ]);
+        b.word(edge, NEXT_DEAD);
+        b.set_word(edge, NEXT_DEAD, I::LocalGet(2));
+        b.ops([I::I32Const(0), I::Call(dec), I::Call(drain), I::Else]);
+        b.ops([I::LocalGet(2), I::If(BlockType::Empty)]);
+        b.ops([
+            I::LocalGet(0),
+            I::Call(pool.owner),
+            I::LocalTee(0),
+            I::LocalGet(2),
+            I::Call(attach),
+        ]);
+        b.op(I::LocalGet(1));
+        b.word(0, EDGES);
+        b.ops([I::I32Store(mem(SLOT_EDGE, 2)), I::End, I::End]);
+        self.internal(3, false, b)
     }
 
     fn managed_alloc(&mut self, pool: &Pool) -> u32 {
@@ -177,10 +253,15 @@ impl Generator<'_> {
             I::LocalGet(edge),
             I::I32Eqz,
             I::BrIf(1),
-            I::LocalGet(0),
+            // A mutable slot holding a static value has no managed child.
             I::LocalGet(edge),
             I::I32Load(mem(NEXT_DEAD, 2)),
+            I::LocalTee(1),
+            I::If(BlockType::Empty),
+            I::LocalGet(0),
+            I::LocalGet(1),
             I::Call(attach),
+            I::End,
             I::LocalGet(edge),
             I::I32Load(mem(EDGES, 2)),
             I::LocalSet(edge),
