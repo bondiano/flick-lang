@@ -4,7 +4,7 @@
 #[cfg(feature = "vm-plugins")]
 use std::sync::Arc;
 
-use flick_core::ir::memory::{Name, Program};
+use flick_core::ir::memory::{Function, Name, Program};
 
 pub use flick_vm_core::causes;
 pub use flick_vm_core::dict_labels;
@@ -31,8 +31,8 @@ pub use flick_vm_reference::{
     ExecutionTrace, LeanRule, ReferenceStepResult, SessionHandlerKind, SessionPersistentState,
     SessionRunSpec, SessionStepStatus, SessionSyntheticCodes, SuspendedReference,
     SuspendedSessionEval, TraceEvent, abandon_session_eval, abort_reference_step,
-    allocate_execution_id, execute, lean_rule_for_exit, lean_rule_for_instruction,
-    lean_rule_for_intrinsic, lean_rule_for_operation, shutdown_persistent_state,
+    allocate_execution_id, lean_rule_for_exit, lean_rule_for_instruction, lean_rule_for_intrinsic,
+    lean_rule_for_operation, shutdown_persistent_state,
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 pub use flick_vm_reference::{
@@ -45,6 +45,15 @@ pub use flick_vm_stdlib::{DRAW, HostMode, HostServices, MILLIS, MONOTONIC_NANOS,
 
 use crate::sandbox::SandboxConfig;
 use crate::stdlib::ConsoleSink;
+
+pub fn execute(
+    heap: &mut Heap,
+    function: &Function,
+    arguments: Vec<Value>,
+) -> Result<Value, Error> {
+    crate::ensure_host_installed();
+    flick_vm_reference::execute(heap, function, arguments)
+}
 
 pub fn execute_program_outcome(
     heap: &mut Heap,

@@ -108,6 +108,7 @@ fn accept_ready_worker(
 impl HostBridge {
     /// Spawns a fresh Node 24 worker process and completes the TCP handshake.
     pub fn new() -> Result<Self, Error> {
+        crate::install();
         let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let worker_path = manifest_dir.join("src/host_bridge/worker.mjs");
         let repo_root = manifest_dir

@@ -114,6 +114,7 @@ pub fn link_program(
     program: &Program,
     capabilities: CapabilitySet,
 ) -> Result<LinkedFfi, FfiLinkError> {
+    crate::install();
     let mut specs = Vec::new();
     for func in program.functions.values() {
         collect_native_specs(&func.body, &mut specs);
@@ -135,6 +136,7 @@ pub fn link_specs<'a>(
     specs: impl IntoIterator<Item = &'a ForeignCallSpec>,
     capabilities: CapabilitySet,
 ) -> Result<LinkedFfi, FfiLinkError> {
+    crate::install();
     let specs: Vec<&'a ForeignCallSpec> = specs
         .into_iter()
         .filter(|s| s.native_abi.is_some())

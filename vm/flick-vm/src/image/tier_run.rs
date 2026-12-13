@@ -197,6 +197,7 @@ fn execute_image_main_bytecode_measured(
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<(ExecutionReport, RunStats), ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     if let Some(cfg) = sandbox
@@ -333,6 +334,7 @@ fn execute_image_main_bytecode(
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     if let Some(cfg) = sandbox

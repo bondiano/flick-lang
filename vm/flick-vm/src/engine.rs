@@ -2,20 +2,47 @@
 //! the exact public `flick_vm::engine` API and plugin integration hooks.
 
 use flick_core::ir::memory::{Name, Program};
+use flick_vm_engine::native::compiled::CompiledLoopTable;
+use flick_vm_engine::native::region::CompiledRegionModule;
 
 pub use flick_vm_engine::{
     DEFAULT_SAMPLE_INTERVAL, DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools,
     DisasmScope, DisasmStats, DisasmView, DiscoveredTest, EngineMetrics, MAX_SPEC_FUNCTIONS,
     OnlyMode, PrepareError, PrepareOpts, Prepared, PreparedStats, ProfileData, ProfileFrame,
     RunStats, TestCaseResult, TestRunOptions, TestRunOutcome, TranslationCertificate, block_table,
-    disassemble, format_forbid_only, inspect_disassembly, opcode, opcode_meta, prepare,
-    prepare_rooted, prepare_with_opts, profile, render_lean_certificates, session, session_step,
-    stepper, translation_certificate,
+    disassemble, format_forbid_only, inspect_disassembly, opcode, opcode_meta, profile,
+    render_lean_certificates, session_step, stepper, translation_certificate,
 };
 
-use crate::reference::{Error, Executed, ExecutionReport, Heap, HostMode, Value};
+use crate::reference::{
+    Error, Executed, ExecutionReport, Heap, HostMode, SessionPersistentState, Value,
+};
 use crate::sandbox::SandboxConfig;
 use crate::stdlib::ConsoleSink;
+
+pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    flick_vm_engine::prepare(program, entry)
+}
+
+pub fn prepare_rooted(
+    program: &Program,
+    entry: &Name,
+    root: &Name,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    flick_vm_engine::prepare_rooted(program, entry, root)
+}
+
+pub fn prepare_with_opts(
+    program: &Program,
+    entry: &Name,
+    root: Option<&Name>,
+    opts: PrepareOpts,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    flick_vm_engine::prepare_with_opts(program, entry, root, opts)
+}
 
 pub fn execute_program_outcome(
     heap: &mut Heap,
@@ -462,6 +489,7 @@ pub fn prepare_with_plugins(
     root: Option<&Name>,
     plugins: &Linked,
 ) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
     let prepared = flick_vm_engine::prepare_for_plugins(program, entry, root)?;
     plugins::apply_passes(prepared, plugins).map_err(PrepareError::Plugin)
 }
@@ -487,6 +515,38 @@ pub fn execute_main_with_plugins(
     ))
 }
 
-pub(crate) use flick_vm_engine::execute_prepared_main_with_persistent_measured;
+#[expect(
+    clippy::too_many_arguments,
+    reason = "crate-internal standalone measured image execution facade"
+)]
+pub(crate) fn execute_prepared_main_with_persistent_measured(
+    heap: &mut Heap,
+    image: &Prepared,
+    native: Option<(&CompiledLoopTable, &CompiledRegionModule)>,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    is_warm: bool,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> (ExecutionReport, RunStats) {
+    crate::ensure_host_installed();
+    flick_vm_engine::execute_prepared_main_with_persistent_measured(
+        heap,
+        image,
+        native,
+        execution,
+        persistent,
+        is_warm,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+    )
+}
 
 pub mod native;
+pub mod session;

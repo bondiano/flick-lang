@@ -8,16 +8,38 @@ use flick_vm_engine::native as engine_native;
 pub use engine_native::backend;
 pub use engine_native::{
     BailoutHook, BailoutKind, ExecutionCounters, MAX_INPUTS, NativeExecutionReport,
-    NativeRegionCache, Prepared, RegionBailoutHook, RegionBailoutKind, RegionId, compile_prepared,
-    is_native_regions_enabled, is_region_execution_available, prepare, prepare_rooted, region,
+    NativeRegionCache, Prepared, RegionBailoutHook, RegionBailoutKind, RegionId,
+    is_native_regions_enabled, is_region_execution_available, region,
 };
 
 use crate::engine::{
-    DiscoveredTest, PrepareError, RunStats, TestCaseResult, TestRunOptions, TestRunOutcome,
+    DiscoveredTest, PrepareError, Prepared as EnginePrepared, RunStats, TestCaseResult,
+    TestRunOptions, TestRunOutcome,
 };
-use crate::reference::{Error, Executed, ExecutionReport, Heap, HostMode, Value};
+use crate::reference::{
+    Error, Executed, ExecutionReport, Heap, HostMode, SessionPersistentState, Value,
+};
 use crate::sandbox::SandboxConfig;
-use crate::stdlib::ConsoleSink;
+use crate::stdlib::{ConsoleSink, HostCallbacks};
+
+pub fn prepare(program: &Program, entry: &Name) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::prepare(program, entry)
+}
+
+pub fn prepare_rooted(
+    program: &Program,
+    entry: &Name,
+    root: &Name,
+) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::prepare_rooted(program, entry, root)
+}
+
+pub fn compile_prepared(bytecode: EnginePrepared) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
+    engine_native::compile_prepared(bytecode)
+}
 
 pub fn execute_program_outcome_with_counters(
     heap: &mut Heap,
@@ -347,6 +369,7 @@ pub fn prepare_with_plugins(
     root: Option<&Name>,
     plugins: &Linked,
 ) -> Result<Prepared, PrepareError> {
+    crate::ensure_host_installed();
     let bytecode = super::prepare_with_plugins(program, entry, root, plugins)?;
     #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
     {
@@ -379,4 +402,35 @@ pub fn execute_main_with_plugins(
     ))
 }
 
-pub(crate) use engine_native::execute_session_prepared;
+#[expect(
+    clippy::too_many_arguments,
+    reason = "crate-internal native session execution facade"
+)]
+pub(crate) fn execute_session_prepared(
+    heap: &mut Heap,
+    image: &Prepared,
+    execution: usize,
+    persistent: &mut SessionPersistentState,
+    entry: &Name,
+    arguments: Vec<Value>,
+    fuel: u64,
+    host_mode: HostMode,
+    host_callbacks: Option<&mut (dyn HostCallbacks + 'static)>,
+    hook: BailoutHook,
+    region_hook: RegionBailoutHook,
+) -> NativeExecutionReport {
+    crate::ensure_host_installed();
+    engine_native::execute_session_prepared(
+        heap,
+        image,
+        execution,
+        persistent,
+        entry,
+        arguments,
+        fuel,
+        host_mode,
+        host_callbacks,
+        hook,
+        region_hook,
+    )
+}

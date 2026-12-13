@@ -34,6 +34,7 @@ pub fn load_image_into_session(
     session: &mut VmSession,
     image: &VmImage,
 ) -> Result<LoadReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let cap_roots = image_capability_roots(image);
@@ -239,6 +240,7 @@ fn execute_image_main_opt_sink(
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
 ) -> Result<ExecutionReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let execution = allocate_execution_id();
@@ -268,6 +270,7 @@ pub fn execute_image_program(
     fuel: u64,
     host_mode: HostMode,
 ) -> Result<ExecutionReport, ImageError> {
+    crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
     let execution = allocate_execution_id();
