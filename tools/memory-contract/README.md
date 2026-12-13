@@ -58,7 +58,7 @@ tested with the host mapping API in `cargo test -p flick-vm --lib embed::memory`
 All eight host configurations passed all 29 queries in debug and release on
 macOS arm64 with Flick and flick-vm 0.3.0, IR 0.25.0, Node 24.18.0, Go 1.27.5
 and Wasmtime 48.0.8. The SHA-256 prefixes of the fixture and the Wasm
-component were `f526953735c1` and `be43ad910fa6`.
+component were `f526953735c1` and `eadb68f9d694`.
 
 | Measurement across all queries | Debug | Release |
 | --- | ---: | ---: |
@@ -126,7 +126,7 @@ VM считает выделения и освобождения в управл
 Все 29 запросов прошли в debug и release во всех восьми конфигурациях
 на macOS arm64. Использованы Flick и flick-vm 0.3.0, IR 0.25.0, Node 24.18.0,
 Go 1.27.5 и Wasmtime 48.0.8. Префиксы SHA-256 исходного модуля и компонента
-Wasm — `f526953735c1` и `be43ad910fa6`.
+Wasm — `f526953735c1` и `eadb68f9d694`.
 
 | Измерение за все запросы | Debug | Release |
 | --- | ---: | ---: |
