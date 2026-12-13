@@ -66,6 +66,16 @@ impl Machine<'_, '_> {
             Intrinsic::LayerSucceed | Intrinsic::LayerRun | Intrinsic::LayerMerge => {
                 self.layer_intrinsic(kind, binding)?;
             }
+            Intrinsic::LocalArray(op) => {
+                let value = self.heap.local_array(
+                    self.execution,
+                    &mut self.cells,
+                    op,
+                    &mut self.scratch,
+                    &mut self.fuel,
+                )?;
+                self.primitive_result(binding, value)?;
+            }
             Intrinsic::Async(op) => self.async_intrinsic(op, binding)?,
             Intrinsic::Layer(op) => self.layer_std_intrinsic(op, binding)?,
             Intrinsic::Try => {

@@ -230,6 +230,7 @@ fn is_opaque_data(data: &Data) -> bool {
             | Data::Closure { .. }
             | Data::Task { .. }
             | Data::Continuation { .. }
+            | Data::LocalArray { .. }
             | Data::Cell { .. }
             | Data::Var { .. }
             | Data::Lazy { .. }

@@ -45,6 +45,7 @@ pub const MEMORY_SOURCE_CASES: &[&str] = &[
     "codegen/instance_names",
     "codegen/interpolation",
     "codegen/lift",
+    "codegen/local_array",
     "codegen/patterns",
     "codegen/repeated_superclass",
     "codegen/record_constructor",

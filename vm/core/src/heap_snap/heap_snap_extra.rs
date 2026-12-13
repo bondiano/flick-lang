@@ -369,6 +369,7 @@ pub(super) fn unserializable_data_kind(data: &Data) -> &'static str {
         Data::ReuseToken { .. } => "frame-limited reuse token",
         Data::Var { .. } => "frame-local variable",
         Data::Arena { .. } => "scoped arena",
+        Data::LocalArray { .. } => "local array",
         Data::Iterator { .. } => "sequence iterator",
         _ => "unserializable runtime object",
     }

@@ -446,6 +446,9 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             intrinsic(ids, ctor, *dst, Intrinsic::LayerRun, &[*layer, *body])
         }
         Instr::AsyncOp { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Async(*op), args),
+        Instr::LocalArray { dst, op, args } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::LocalArray(*op), args)
+        }
         Instr::LayerOp { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Layer(*op), args),
         Instr::Recovery { dst, selected } => format!(".{ctor} {dst} {}", opt(*selected)),
         Instr::FromResult { dst, src } => {
