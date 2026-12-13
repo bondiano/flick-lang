@@ -99,7 +99,7 @@ impl Body {
         })?;
         if !owned {
             let kind = self.value_kind(genr, e)?;
-            self.retain_top(genr, kind);
+            self.own_borrowed(genr, kind, e.ty.as_ref(), e.span)?;
         }
         self.clean(genr, mark);
         Ok(())

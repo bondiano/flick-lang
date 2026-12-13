@@ -8,7 +8,7 @@ const LOCAL: &str = include_str!("LocalTest.fl");
 
 // Shared record handles, checked writes via aliases with snapshots, then
 // empty and nonempty initialized arrays. The invalid writes leave 3 in slot 0.
-const PROBES: [(i32, i32); 23] = [
+const PROBES: [(i32, i32); 32] = [
     (-1, 43),
     (0, 9),
     (1, 9),
@@ -37,6 +37,18 @@ const PROBES: [(i32, i32); 23] = [
     (62, 9),
     // The local record owns a closure that captures that same handle.
     (73, 3),
+    // Raise an error from each packed element, the bounds check, and a constructor.
+    (80, 11),
+    (81, 14),
+    (82, 4),
+    (83, 16),
+    (91, 18),
+    // A nested field owns a packed error with a managed string.
+    (107, 42),
+    (108, 2),
+    // Both branches of from_result carry concrete error values.
+    (110, 48),
+    (111, 21),
 ];
 
 fn build_local(root: &Path, profile: &str) {

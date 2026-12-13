@@ -8,6 +8,7 @@ use flick_ir::{BinOp, Num, TypeRef};
 use wasm_encoder::{Instruction as I, ValType};
 
 use super::body::Body;
+use super::intrinsic::Intrinsic;
 use super::module::Generator;
 use super::ownership_plan::OwnershipPlan;
 use super::{Result, aggregate};
@@ -221,6 +222,20 @@ impl Body {
             kind.address(self, local);
             self.op(I::Call(genr.release));
         }
+    }
+
+    pub(super) fn own_kernel_result(
+        &mut self,
+        g: &mut Generator<'_>,
+        intrinsic: Intrinsic,
+        result: &TypeRef,
+    ) -> Result<()> {
+        // FromResult takes ownership inside the selected branch.
+        if intrinsic != Intrinsic::FromResult {
+            let kind = g.kind(result)?;
+            self.retain_top(g, kind);
+        }
+        Ok(())
     }
 
     pub(super) fn retain_top(&mut self, genr: &Generator<'_>, kind: Kind) {
