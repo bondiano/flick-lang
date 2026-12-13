@@ -37,7 +37,7 @@ pub(super) struct Generator<'p> {
     spec: &'p SpecializedProgram,
     pub kernels: BTreeMap<(Intrinsic, TypeRef), u32>,
     pub intrinsics: BTreeMap<SymbolId, Intrinsic>,
-    program: &'p Program,
+    pub program: &'p Program,
     pub equality: BTreeMap<TypeRef, u32>,
     definitions: BTreeMap<SymbolId, u32>,
     pub direct: BTreeMap<SymbolId, (u32, usize)>,
