@@ -16,6 +16,7 @@ impl Env<'_> {
     /// private members. Only the temporary static-expression environment
     /// opens it; the enclosing module is still checked independently.
     pub(super) fn static_lexical(&mut self, interface: &Interface) -> StaticLexical {
+        self.generation = self.generation.wrapping_add(1);
         let mut saved = StaticLexical {
             names: Vec::new(),
             instances: self.instances.len(),
@@ -50,6 +51,7 @@ impl Env<'_> {
     }
 
     pub(super) fn restore_static_lexical(&mut self, interface: &Interface, saved: StaticLexical) {
+        self.generation = self.generation.wrapping_add(1);
         for export in &interface.exports {
             let entity = &export.entity;
             self.types.remove(&entity.module, &entity.name);

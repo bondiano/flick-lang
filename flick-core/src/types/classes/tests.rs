@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 mod fd_coherence;
 mod fd_resolution;
+mod quantified_cache;
 mod quantified_fd;
 mod quantified_fd_cases;
 mod quantified_structural;

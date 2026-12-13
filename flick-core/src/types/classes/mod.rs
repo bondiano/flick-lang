@@ -38,6 +38,10 @@ use super::ty::Type;
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 use crate::types::regions;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(in crate::types) use solve::CacheCounters;
+#[cfg(test)]
+pub(in crate::types) use solve::CacheMode;
 pub use solve::Outcome;
 
 /// The row primitives: the compiler solves them from the fields of known
@@ -167,7 +171,7 @@ impl SolverStats {
         }
     }
 
-    pub fn emit(&self) {
+    pub fn emit(&self, cache: &CacheCounters) {
         if !self.enabled {
             return;
         }
@@ -182,6 +186,10 @@ impl SolverStats {
             counter = "solver.quant_closures",
             count = self.quant_closures.get()
         );
+        tracing::debug!(
+            counter = "solver.closure_cache_hits",
+            count = cache.closure_hits
+        );
         tracing::debug!(counter = "solver.cache_hits", count = self.cache_hits);
         tracing::debug!(counter = "solver.cache_misses", count = self.cache_misses);
         tracing::debug!(
@@ -189,6 +197,19 @@ impl SolverStats {
             count = self.cache_bypassed_quant
         );
         tracing::debug!(counter = "solver.cache_inserts", count = self.cache_inserts);
+        tracing::debug!(
+            counter = "solver.scoped_cache_hits",
+            count = cache.scoped_hits
+        );
+        tracing::debug!(
+            counter = "solver.scoped_cache_misses",
+            count = cache.scoped_misses
+        );
+        tracing::debug!(
+            counter = "solver.scoped_cache_inserts",
+            count = cache.scoped_inserts
+        );
+        tracing::debug!(counter = "solver.cache_evictions", count = cache.evictions);
         tracing::debug!(
             counter = "solver.quant_applications",
             count = self.quant_applications
@@ -213,9 +234,15 @@ pub struct State {
     pub evidence: Vec<(Span, Dict)>,
     /// Solver steps spent on the current definition.
     pub steps: u32,
-    /// Dictionaries of constraints without unknowns or variables, built
-    /// from instances alone.
-    cache: HashMap<Type, Dict>,
+    /// Bounded closure, ground, and canonical-context entailment caches.
+    pub(in crate::types::classes) cache: solve::SolverCache,
+    /// Maximum derivation depth reached inside the active `entail` call
+    /// (preserves `Limits::depth` across cache hits).
+    pub(super) derivation_max_depth: u32,
+    /// Classes touched inside the active ground derivation (used to prove
+    /// non-interference before cross-context ground cache reuse).
+    pub(super) ground_class_trace: Option<Vec<(String, String)>>,
+    pub(super) ground_trace_tainted: bool,
     /// Instance currently being checked for its superclasses; excluded from
     /// lookup so a self-cycle cannot discharge itself.
     pub(super) excluding: Option<(String, String)>,
@@ -243,6 +270,23 @@ impl State {
         {
             Self::default()
         }
+    }
+
+    /// Snapshot of deterministic closure/ground/scoped solver cache counters.
+    #[cfg(test)]
+    pub(in crate::types) fn cache_counters(&self) -> CacheCounters {
+        self.cache.snapshot_counters()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::types) fn emit_stats(&self) {
+        let counters = self.cache.snapshot_counters();
+        self.stats.emit(&counters);
+    }
+
+    #[cfg(test)]
+    pub(in crate::types) fn set_cache_mode(&mut self, mode: CacheMode) {
+        self.cache.mode = mode;
     }
 }
 
