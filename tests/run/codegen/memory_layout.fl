@@ -1,0 +1,41 @@
+module App.Main exposing (main)
+
+import Bytes
+import Host
+import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
+import Platform
+
+fields : List Field
+let fields = [U8, Align 2, U16 Little, U32 Big, Pad 2, U16 Big, U32 Little]
+
+values : List Value
+let values = [V8 171u8, V16 4660u16, V32 2147483903u32, V16 65535u16, V32 305419896u32]
+
+golden : List Int
+let golden = [171, 0, 52, 18, 128, 0, 0, 255, 0, 0, 255, 255, 120, 86, 52, 18]
+
+unpack : Layout.Layout -> List Int -> Option (List Value)
+let unpack layout xs =
+  match Bytes.from_list xs with
+  | Ok bytes -> Layout.decode layout bytes
+  | Err _ -> None
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  match Layout.layout fields with
+  | None -> Platform.stdout_line "missing layout"
+  | Some layout ->
+    Platform.stdout_line (show (Layout.width layout))
+    Platform.stdout_line (show (Option.map Bytes.to_list (Layout.encode layout values)))
+    Platform.stdout_line (show (unpack layout golden == Some values))
+    Platform.stdout_line
+      (show
+        (Option.is_none (Layout.layout [Align 0])
+          && Option.is_none (Layout.layout [Align 3])
+          && Option.is_none (Layout.layout [Pad (-1)])
+          && Option.is_none (Layout.layout [Pad 2147483647, U8])
+          && Option.is_none (Layout.encode layout [V16 1u16])
+          && Option.is_none (Layout.encode layout (values ++ [V8 0u8]))
+          && Option.is_none (unpack layout (List.drop 1 golden))
+          && Option.is_none (unpack layout (golden ++ [0]))
+          && Option.is_none (unpack layout ([171, 1] ++ List.drop 2 golden))))

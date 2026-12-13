@@ -45,6 +45,8 @@ Float32
 Bytes
 Buffer
 Buffer.Local
+Memory.Layout
+Memory.Placement
 Fln.Lex.Text
 Fln.Lex.Strings
 Fln.Lex

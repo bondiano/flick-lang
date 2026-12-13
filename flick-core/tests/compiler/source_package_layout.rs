@@ -32,6 +32,8 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("std", "Duration"),
         ("std", "Fln"),
         ("std", "List"),
+        ("std", "Memory.Layout"),
+        ("std", "Memory.Placement"),
         ("std", "String.Normalize"),
         ("std", "Std.Base"),
         ("stream", "Stream"),
@@ -89,7 +91,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        257,
+        259,
         "the source split preserves every standard-library module outside the core"
     );
 }
