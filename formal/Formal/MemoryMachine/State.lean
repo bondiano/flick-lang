@@ -331,10 +331,11 @@ inductive ContState where
   | discontinued
   deriving Repr, BEq, Inhabited
 
-/-- Root-arena `Ref` cell slot. -/
+/-- A root slot holds either a `Ref` value or the elements of a local array. -/
 structure CellSlot where
   id : CellId
   val : Val
+  elements : Option (List Val)
   deriving Repr, BEq, Inhabited
 
 /-- Single-flight `Lazy` cell status. -/
@@ -493,7 +494,7 @@ def State.setCont (s : State) (cid : ContId) (st : ContState) : State :=
   { s with continuations := (cid, st) :: s.continuations.filter (fun p => p.1 != cid) }
 
 def State.getCell (s : State) (cid : CellId) : Option CellSlot :=
-  s.cells.find? fun c => c.id == cid
+  s.cells.find? fun c => c.id == cid && c.elements.isNone
 
 def State.setCell (s : State) (c : CellSlot) : State :=
   { s with cells := c :: s.cells.filter (fun x => x.id != c.id) }

@@ -238,6 +238,12 @@ pub enum Data {
         execution: usize,
         id: usize,
     },
+    /// A fixed-size contiguous backing. Like a Ref, this is a root, not an
+    /// owning edge in a possibly cyclic graph of mutable local values.
+    LocalArray {
+        execution: usize,
+        fields: Vec<Value>,
+    },
     Cell {
         execution: usize,
         contents: Option<Value>,

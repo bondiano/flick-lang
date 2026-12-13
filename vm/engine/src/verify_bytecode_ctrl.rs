@@ -6,6 +6,7 @@
 
 use std::collections::BTreeSet;
 
+use flick_core::ir::memory::Intrinsic;
 use flick_core::types::OpClass;
 
 use crate::opcode::{CompiledHandlerOp, Instr, MAX_TAIL_ARGS, Prepared};
@@ -133,6 +134,31 @@ pub(super) fn verify_control_and_call_instr(
             op.arity(),
             args.len(),
             &format!("async op {op:?}"),
+        ),
+        // Array operations require execution roots and dynamic fuel. A
+        // generic primitive cannot supply either part of this contract.
+        Instr::Primitive {
+            kind: Intrinsic::LocalArray(_),
+            ..
+        }
+        | Instr::StringPredicate {
+            kind: Intrinsic::LocalArray(_),
+            ..
+        }
+        | Instr::HostIntrinsic {
+            kind: Intrinsic::LocalArray(_),
+            ..
+        } => Err(BytecodeVerifyError::at(
+            func_idx,
+            pc,
+            "local array operation requires its dedicated opcode",
+        )),
+        Instr::LocalArray { op, args, .. } => check_arity(
+            func_idx,
+            pc,
+            op.arity(),
+            args.len(),
+            &format!("local array op {op:?}"),
         ),
         Instr::LayerOp { op, args, .. } => check_arity(
             func_idx,

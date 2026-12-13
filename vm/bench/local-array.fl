@@ -1,0 +1,17 @@
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+written : Int -> Int
+let written n = mut {
+  let a = Local.Array.make n 0
+  try
+    List.each_effect (fun i -> Local.Array.set a i (i + 1)) (List.range 0 n)
+    List.sum (Local.Array.to_list a)
+  with
+  | Local.Array.IndexError _ -> -1
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (written 8000))

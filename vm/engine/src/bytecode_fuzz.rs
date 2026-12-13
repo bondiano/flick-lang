@@ -4,7 +4,9 @@
 use std::collections::BTreeMap;
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{CliIntrinsic, HostServiceIntrinsic, Intrinsic, Name, ValueRep};
+use flick_core::ir::memory::{
+    CliIntrinsic, HostServiceIntrinsic, Intrinsic, LocalArrayIntrinsic, Name, ValueRep,
+};
 use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
@@ -71,6 +73,22 @@ fn with_first_instr(instr: Instr) -> Prepared {
 #[must_use]
 pub fn malformed_bytecode_corpus() -> Vec<(&'static str, Prepared)> {
     let mut cases = Vec::new();
+    cases.push((
+        "local_array_missing_value",
+        with_first_instr(Instr::LocalArray {
+            dst: 0,
+            op: LocalArrayIntrinsic::Store,
+            args: vec![0, 1],
+        }),
+    ));
+    cases.push((
+        "local_array_wrong_opcode",
+        with_first_instr(Instr::Primitive {
+            dst: 0,
+            kind: Intrinsic::LocalArray(LocalArrayIntrinsic::Load),
+            args: vec![0, 1],
+        }),
+    ));
     push_structural_corpus(&mut cases);
     push_table_corpus(&mut cases);
     push_handler_and_record_corpus(&mut cases);

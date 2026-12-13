@@ -37,7 +37,10 @@ pub const fn lean_rule_for_intrinsic(kind: Intrinsic) -> LeanRule {
         Intrinsic::LayerSucceed => LeanRule::IntrinsicLayerSucceed,
         Intrinsic::LayerRun => LeanRule::IntrinsicLayerRun,
         Intrinsic::LayerMerge => LeanRule::IntrinsicLayerMerge,
-        Intrinsic::Async(_) | Intrinsic::Layer(_) | Intrinsic::Queue(_) => LeanRule::OpIntrinsic,
+        Intrinsic::LocalArray(_)
+        | Intrinsic::Async(_)
+        | Intrinsic::Layer(_)
+        | Intrinsic::Queue(_) => LeanRule::OpIntrinsic,
         Intrinsic::PrintLine
         | Intrinsic::Host(_)
         | Intrinsic::HostService(_)

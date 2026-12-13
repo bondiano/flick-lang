@@ -4,7 +4,7 @@ use std::mem;
 
 use flick_core::ir::memory::{
     AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
-    ValueRep,
+    LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -528,6 +528,11 @@ pub enum Instr {
     AsyncOp {
         dst: usize,
         op: AsyncIntrinsic,
+        args: Vec<usize>,
+    },
+    LocalArray {
+        dst: usize,
+        op: LocalArrayIntrinsic,
         args: Vec<usize>,
     },
     LayerOp {

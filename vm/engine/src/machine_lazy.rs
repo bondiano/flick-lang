@@ -306,18 +306,9 @@ impl Machine<'_, '_> {
                 failure.get_or_insert(Error::ExpectedCell);
                 continue;
             };
-            match self.heap.object_mut(token.id()).map(|obj| &mut obj.data) {
-                Ok(Data::Cell { contents, .. }) => {
-                    if let Some(value) = contents.take() {
-                        if matches!(value, Value::Object(_)) {
-                            self.heap.record_detached_cell();
-                        }
-                        detached.push(value);
-                    }
-                }
-                Ok(_) => {
-                    failure.get_or_insert(Error::ExpectedCell);
-                }
+            match self.heap.detach_mutable_root(token.id(), detached) {
+                Ok(true) => self.heap.record_detached_cell(),
+                Ok(false) => {}
                 Err(error) => {
                     failure.get_or_insert(error);
                 }

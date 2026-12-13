@@ -1,7 +1,7 @@
 //! Lean trace-checking certificates for `flick_vm::reference` executions (#979).
 //!
 //! Emits Lean trace certificates for:
-//! 1. All 49 `memory_source.rs` corpus cases;
+//! 1. All 50 `memory_source.rs` corpus cases;
 //! 2. Explicit LIFO finalization, exception unwinding, arena, and handler cases;
 //! 3. Generated `flick_model::generate` programs lowered through Perceus;
 //! 4. Corrupted traces (`target/certs/MemoryBad/*.lean`) that Lean MUST reject.
@@ -173,7 +173,7 @@ fn memory_trace_smoke_and_lifo_order() {
     }
 }
 
-/// Emits Lean trace certificates for ALL 49 `memory_source.rs` corpus cases,
+/// Emits Lean trace certificates for ALL 50 `memory_source.rs` corpus cases,
 /// LIFO finalizer/unwind cases, a batch of generated `flick_model::generate`
 /// programs, and corrupted negative certificates checked by `just model-certs`.
 #[test]
@@ -185,7 +185,7 @@ fn memory_ir_traces_certify_in_lean() {
     let _ = fs::remove_dir_all(&out_dir);
     fs::create_dir_all(&out_dir).expect("create target/certs/Memory");
 
-    // 1. All 49 memory_source.rs corpus cases (one file per small chunk to stay within Lean memory).
+    // 1. All 50 `memory_source.rs` corpus cases (one file per small chunk to stay within Lean memory).
     let mut corpus_traces: Vec<(String, ExecutionTrace)> = Vec::new();
     for case in MEMORY_SOURCE_CASES {
         let modules = run::compile(&root.join(format!("{case}.fl")))

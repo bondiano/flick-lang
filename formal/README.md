@@ -266,7 +266,7 @@ signature and golden certificates.
   Rust by `vm/flick-vm/tests/lean_rules_coverage.rs`), sound trace replay
   (`checkMachineTrace_sound`), and zero-axiom rejection of corrupted traces
   (`corrupted_*_rejected`); `just model-certs` checks emitted Tier 0 traces
-  across all 49 `memory_source.rs` corpus cases, LIFO/unwind cases, generated
+  across all 50 `memory_source.rs` corpus cases, LIFO/unwind cases, generated
   programs, and corrupted negative traces in Lean. `Formal/Bytecode.lean`
   (`Bytecode/{Syntax,Step,Translate,Run}.lean`) models `flick-vm`'s tier 1
   register bytecode on that machine: its instruction set with the eleven fused

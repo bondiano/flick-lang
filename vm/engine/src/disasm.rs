@@ -273,7 +273,8 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
             Some("generators")
         }
         Instr::LazyMake { .. } | Instr::LazyForce { .. } => Some("lazy"),
-        Instr::ArenaMake { .. }
+        Instr::LocalArray { .. }
+        | Instr::ArenaMake { .. }
         | Instr::ArenaAlloc { .. }
         | Instr::ArenaGet { .. }
         | Instr::Within { .. }
