@@ -306,6 +306,21 @@ pub(super) fn expected_primitive_binding(prim: NativePrimitive) -> (&'static str
         ),
         NativePrimitive::ListLength => ("flickrt.ListLength", Types::of(s(Native::Int), &[None])),
         NativePrimitive::ListGet => ("flickrt.ListGet", Types::of(None, &[s(Native::Int), None])),
+        NativePrimitive::ListMap => ("*flickrt.ListMap", Types::default()),
+        NativePrimitive::ListMapIndexed => ("*flickrt.ListMapIndexed", Types::default()),
+        NativePrimitive::ListFilter => ("*flickrt.ListFilter", Types::default()),
+        NativePrimitive::ListFilterMap => ("*flickrt.ListFilterMap", Types::default()),
+        NativePrimitive::ListFlatMap => ("*flickrt.ListFlatMap", Types::default()),
+        NativePrimitive::ListFoldLeft => ("*flickrt.ListFold", Types::default()),
+        NativePrimitive::ListFoldRight => ("*flickrt.ListFoldRight", Types::default()),
+        NativePrimitive::ListAny => (
+            "*flickrt.ListAny",
+            Types::of(s(Native::Bool), &[None, None]),
+        ),
+        NativePrimitive::ListAll => (
+            "*flickrt.ListAll",
+            Types::of(s(Native::Bool), &[None, None]),
+        ),
     }
 }
 

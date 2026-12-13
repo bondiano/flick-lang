@@ -5,6 +5,7 @@ mod definitions;
 mod dicts;
 mod generate;
 mod limits;
+mod list_combinators;
 mod primitives;
 mod primitives_decline;
 

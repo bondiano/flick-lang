@@ -1,4 +1,4 @@
-//! Reviewed native primitive evaluation boundary for portable release IR (#805).
+//! Reviewed native primitive evaluation boundary for portable release IR (#805, #808).
 //!
 //! Resolves only audited pure built-in `ItemKind::Foreign` declarations by
 //! declared built-in module identity, existing `@lang` roles, exact `Foreign`
@@ -7,16 +7,35 @@
 //! functions, and target-divergent edge cases decline cleanly without executing
 //! host JS/Go or loading native libraries.
 
+mod classify;
 mod ops;
 
 use std::rc::Rc;
 
-use flick_ir::{Adapter, Constructor, Foreign, ForeignMode, ItemKind, Lang, Module, Rep, Shape};
+use flick_ir::{Constructor, Foreign, ItemKind, Lang, Module};
 
 use super::value::Value;
 use super::{DictValue, EvalBudget, PrimitiveEval, PrimitiveOutcome, StopReason};
 use crate::{EffectBridge, Known, effects};
+use classify::{
+    BIT_INT_PARSE, BIT_LIST_GET, classify_builtin_foreign, has_required_roles, module_name_count,
+    resolve_option_constructors, slot_of,
+};
 use ops::{StringPred, eval_int_parse, eval_string_length, eval_string_pred, eval_string_slice};
+
+/// Higher-order pure `List` combinators audited for bounded callback evaluation (#808).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ListCombinator {
+    Map,
+    MapIndexed,
+    Filter,
+    FilterMap,
+    FlatMap,
+    FoldLeft,
+    FoldRight,
+    Any,
+    All,
+}
 
 /// Reviewed pure native primitives audited for portable release folding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -37,6 +56,24 @@ pub enum NativePrimitive {
     ListLength,
     /// `List.get : Int -> List a -> Option a` (`flick:rt` `"listGet"`).
     ListGet,
+    /// `List.map : (a -> b) -> List a -> List b` (`flick:rt` `"listMap"`).
+    ListMap,
+    /// `List.map_indexed : (Int -> a -> b) -> List a -> List b` (`flick:rt` `"listMapIndexed"`).
+    ListMapIndexed,
+    /// `List.filter : (a -> Bool) -> List a -> List a` (`flick:rt` `"listFilter"`).
+    ListFilter,
+    /// `List.filter_map : (a -> Option b) -> List a -> List b` (`flick:rt` `"listFilterMap"`).
+    ListFilterMap,
+    /// `List.flat_map : (a -> List b) -> List a -> List b` (`flick:rt` `"listFlatMap"`).
+    ListFlatMap,
+    /// `List.fold_left : (b -> a -> b) -> b -> List a -> b` (`flick:rt` `"listFold"`).
+    ListFoldLeft,
+    /// `List.fold_right : (a -> b -> b) -> b -> List a -> b` (`flick:rt` `"listFoldRight"`).
+    ListFoldRight,
+    /// `List.any : (a -> Bool) -> List a -> Bool` (`flick:rt` `"listAny"`).
+    ListAny,
+    /// `List.all : (a -> Bool) -> List a -> Bool` (`flick:rt` `"listAll"`).
+    ListAll,
 }
 
 impl NativePrimitive {
@@ -49,8 +86,17 @@ impl NativePrimitive {
             NativePrimitive::StringStartsWith
             | NativePrimitive::StringContains
             | NativePrimitive::StringEndsWith
-            | NativePrimitive::ListGet => 2,
-            NativePrimitive::StringSlice => 3,
+            | NativePrimitive::ListGet
+            | NativePrimitive::ListMap
+            | NativePrimitive::ListMapIndexed
+            | NativePrimitive::ListFilter
+            | NativePrimitive::ListFilterMap
+            | NativePrimitive::ListFlatMap
+            | NativePrimitive::ListAny
+            | NativePrimitive::ListAll => 2,
+            NativePrimitive::StringSlice
+            | NativePrimitive::ListFoldLeft
+            | NativePrimitive::ListFoldRight => 3,
         }
     }
 
@@ -65,61 +111,55 @@ impl NativePrimitive {
             NativePrimitive::StringEndsWith => ("flick:String", "flickEndsWith"),
             NativePrimitive::ListLength => ("flick:rt", "listLength"),
             NativePrimitive::ListGet => ("flick:rt", "listGet"),
+            NativePrimitive::ListMap => ("flick:rt", "listMap"),
+            NativePrimitive::ListMapIndexed => ("flick:rt", "listMapIndexed"),
+            NativePrimitive::ListFilter => ("flick:rt", "listFilter"),
+            NativePrimitive::ListFilterMap => ("flick:rt", "listFilterMap"),
+            NativePrimitive::ListFlatMap => ("flick:rt", "listFlatMap"),
+            NativePrimitive::ListFoldLeft => ("flick:rt", "listFold"),
+            NativePrimitive::ListFoldRight => ("flick:rt", "listFoldRight"),
+            NativePrimitive::ListAny => ("flick:rt", "listAny"),
+            NativePrimitive::ListAll => ("flick:rt", "listAll"),
         }
     }
 
-    const fn foreign_arity(self) -> usize {
+    pub(super) const fn foreign_arity(self) -> usize {
         self.arity()
     }
 
-    const fn of_list(self) -> bool {
+    pub(super) const fn of_list(self) -> bool {
         matches!(self, NativePrimitive::ListLength | NativePrimitive::ListGet)
     }
 
-    const fn optional(self) -> bool {
+    pub(super) const fn optional(self) -> bool {
         matches!(self, NativePrimitive::IntParse | NativePrimitive::ListGet)
     }
-}
 
-const BIT_INT_PARSE: u16 = 1 << 0;
-const BIT_STR_LEN: u16 = 1 << 1;
-const BIT_STR_SLICE: u16 = 1 << 2;
-const BIT_STR_STARTS: u16 = 1 << 3;
-const BIT_STR_CONTAINS: u16 = 1 << 4;
-const BIT_STR_ENDS: u16 = 1 << 5;
-const BIT_INST_STARTS: u16 = 1 << 6;
-const BIT_INST_CONTAINS: u16 = 1 << 7;
-const BIT_LIST_LEN: u16 = 1 << 8;
-const BIT_LIST_GET: u16 = 1 << 9;
-
-fn slot_of(module: &str, name: &str, is_instances: bool) -> Option<(u16, NativePrimitive)> {
-    match (module, name) {
-        ("Int", "parse") => Some((BIT_INT_PARSE, NativePrimitive::IntParse)),
-        ("String", "length") => Some((BIT_STR_LEN, NativePrimitive::StringLength)),
-        ("String", "slice") => Some((BIT_STR_SLICE, NativePrimitive::StringSlice)),
-        ("String", "starts_with") => Some((BIT_STR_STARTS, NativePrimitive::StringStartsWith)),
-        ("String", "contains") => Some((BIT_STR_CONTAINS, NativePrimitive::StringContains)),
-        ("String", "ends_with") => Some((BIT_STR_ENDS, NativePrimitive::StringEndsWith)),
-        ("List.Core", "length") => Some((BIT_LIST_LEN, NativePrimitive::ListLength)),
-        ("List.Core", "get") => Some((BIT_LIST_GET, NativePrimitive::ListGet)),
-        (_, "text_starts_with") if is_instances => {
-            Some((BIT_INST_STARTS, NativePrimitive::StringStartsWith))
+    /// Higher-order list combinator kind if this primitive invokes a callback over a list.
+    pub const fn list_combinator(self) -> Option<ListCombinator> {
+        match self {
+            NativePrimitive::ListMap => Some(ListCombinator::Map),
+            NativePrimitive::ListMapIndexed => Some(ListCombinator::MapIndexed),
+            NativePrimitive::ListFilter => Some(ListCombinator::Filter),
+            NativePrimitive::ListFilterMap => Some(ListCombinator::FilterMap),
+            NativePrimitive::ListFlatMap => Some(ListCombinator::FlatMap),
+            NativePrimitive::ListFoldLeft => Some(ListCombinator::FoldLeft),
+            NativePrimitive::ListFoldRight => Some(ListCombinator::FoldRight),
+            NativePrimitive::ListAny => Some(ListCombinator::Any),
+            NativePrimitive::ListAll => Some(ListCombinator::All),
+            _ => None,
         }
-        (_, "text_contains") if is_instances => {
-            Some((BIT_INST_CONTAINS, NativePrimitive::StringContains))
-        }
-        _ => None,
     }
 }
 
 /// Target-validated table of reviewed native primitives built from a program's
 /// declared built-in IR modules.
 ///
-/// Stored as a compact bitmask over the 10 audited built-in declarations so the
+/// Stored as a compact bitmask over audited built-in declarations so the
 /// browser WASM compiler incurs no entry-vector or string-table overhead.
 #[derive(Clone, Default)]
 pub struct ReviewedPrimitives {
-    bits: u16,
+    bits: u32,
     instances_module: Option<Rc<str>>,
     option: Option<(Rc<Constructor>, Rc<Constructor>)>,
 }
@@ -138,7 +178,7 @@ impl ReviewedPrimitives {
     ) -> Self {
         let option = resolve_option_constructors(modules, is_builtin, lang);
         let instances_mod = lang.get(Lang::Instances).map(|(m, _)| m);
-        let mut bits = 0_u16;
+        let mut bits = 0_u32;
         let mut instances_module: Option<Rc<str>> = None;
 
         for module in modules {
@@ -146,7 +186,12 @@ impl ReviewedPrimitives {
                 continue;
             }
             let is_instances = instances_mod == Some(module.name.as_str());
-            if !is_instances && !matches!(module.name.as_str(), "Int" | "String" | "List.Core") {
+            if !is_instances
+                && !matches!(
+                    module.name.as_str(),
+                    "Int" | "String" | "List" | "List.Core"
+                )
+            {
                 continue;
             }
             for item in &module.items {
@@ -246,7 +291,7 @@ pub fn js_target_allows(
 impl PrimitiveEval for ReviewedPrimitives {
     fn arity(&self, module: &str, name: &str, lang: &Known<'_>) -> Option<usize> {
         let prim = self.lookup(module, name)?;
-        // list primitives fold over list literals: an evaluated `Option` is `Option Int`
+        // `ListLength` and `ListGet` fold over list literals via `shape.rs`.
         if prim.of_list()
             || !has_required_roles(prim, module, lang)
             || (prim == NativePrimitive::IntParse && self.option.is_none())
@@ -295,9 +340,17 @@ impl PrimitiveEval for ReviewedPrimitives {
             NativePrimitive::StringEndsWith => {
                 eval_string_pred(StringPred::EndsWith, &args[0], &args[1], budget)
             }
-            NativePrimitive::ListLength | NativePrimitive::ListGet => {
-                PrimitiveOutcome::Stop(StopReason::UnknownOp)
-            }
+            NativePrimitive::ListLength
+            | NativePrimitive::ListGet
+            | NativePrimitive::ListMap
+            | NativePrimitive::ListMapIndexed
+            | NativePrimitive::ListFilter
+            | NativePrimitive::ListFilterMap
+            | NativePrimitive::ListFlatMap
+            | NativePrimitive::ListFoldLeft
+            | NativePrimitive::ListFoldRight
+            | NativePrimitive::ListAny
+            | NativePrimitive::ListAll => PrimitiveOutcome::Stop(StopReason::UnknownOp),
         }
     }
 
@@ -305,171 +358,20 @@ impl PrimitiveEval for ReviewedPrimitives {
         self.lookup(module, name).filter(|p| p.of_list())
     }
 
+    fn list_combinator(
+        &self,
+        module: &str,
+        name: &str,
+        lang: &Known<'_>,
+    ) -> Option<ListCombinator> {
+        let prim = self.lookup(module, name)?;
+        if !has_required_roles(prim, module, lang) {
+            return None;
+        }
+        prim.list_combinator()
+    }
+
     fn option_constructors(&self) -> Option<(&Constructor, &Constructor)> {
         self.option.as_ref().map(|(some, none)| (&**some, &**none))
     }
-}
-
-fn module_name_count(module: &Module, name: &str) -> usize {
-    let mut count = 0_usize;
-    for item in &module.items {
-        if match &item.kind {
-            ItemKind::Foreign(f) => f.name == name,
-            ItemKind::Value { name: n, .. } => n == name,
-            _ => false,
-        } {
-            count += 1;
-        }
-    }
-    count
-}
-
-fn has_required_roles(prim: NativePrimitive, module: &str, lang: &Known<'_>) -> bool {
-    if lang.get(Lang::String).is_none() {
-        return false;
-    }
-    let extra_ok = match prim {
-        NativePrimitive::IntParse
-        | NativePrimitive::StringLength
-        | NativePrimitive::StringSlice => lang.get(Lang::Int).is_some(),
-        NativePrimitive::StringStartsWith
-        | NativePrimitive::StringContains
-        | NativePrimitive::StringEndsWith => lang.get(Lang::Bool).is_some(),
-        NativePrimitive::ListLength | NativePrimitive::ListGet => {
-            lang.get(Lang::Int).is_some() && lang.get(Lang::List).is_some()
-        }
-    };
-    let options_ok = !prim.optional()
-        || (lang.get(Lang::Option).is_some()
-            && lang.get(Lang::Some).is_some()
-            && lang.get(Lang::None).is_some());
-    extra_ok
-        && options_ok
-        && (module == "Int"
-            || module == "String"
-            || module == "List.Core"
-            || lang.get(Lang::Instances).is_some_and(|(m, _)| m == module))
-}
-
-fn has_expected_adapter(a: &Adapter, foreign_arity: usize, prim: NativePrimitive) -> bool {
-    let optional = prim.optional();
-    let result_shape_ok = if optional {
-        matches!(&a.result_shape, Shape::Option(inner) if matches!(**inner, Shape::Data))
-    } else {
-        matches!(a.result_shape, Shape::Data)
-    };
-    let retention_ok = match prim {
-        NativePrimitive::ListLength => {
-            matches!(a.retention, None | Some(flick_ir::Retention::Call))
-        }
-        _ => a.retention.is_none(),
-    };
-    a.words.is_empty()
-        && retention_ok
-        && a.optional.is_empty()
-        && a.owned.is_empty()
-        && !a.result.nullable
-        && !a.result.unit
-        && a.callbacks.len() == foreign_arity
-        && a.callbacks.iter().all(Option::is_none)
-        && a.copies.args.len() == foreign_arity
-        // the list argument, the last, is copied in
-        && (a.copies.args.iter().enumerate())
-            .all(|(i, &c)| c == (prim.of_list() && i + 1 == foreign_arity))
-        && a.copies.result == optional
-        && a.copies.callbacks.len() == foreign_arity
-        && a.copies.callbacks.iter().all(Option::is_none)
-        && a.shapes.len() == foreign_arity
-        && a.shapes.iter().all(|s| matches!(s, Shape::Data))
-        && result_shape_ok
-}
-
-fn classify_builtin_foreign(
-    module: &str,
-    is_instances: bool,
-    foreign: &Foreign,
-    lang: &Known<'_>,
-) -> Option<(u16, NativePrimitive)> {
-    if foreign.source_name.is_some()
-        || foreign.mode != ForeignMode::Pure
-        || foreign.dicts != 0
-        || foreign.catch.is_some()
-    {
-        return None;
-    }
-    let (bit, prim) = slot_of(module, &foreign.name, is_instances)?;
-    let (expected_from, expected_export) = prim.binding();
-    if foreign.binding.module_export() != Some((expected_from, expected_export))
-        || !has_required_roles(prim, module, lang)
-    {
-        return None;
-    }
-    let foreign_arity = prim.foreign_arity();
-    if foreign.arity != foreign_arity
-        || foreign.stages.len() != prim.arity()
-        || foreign.stages.iter().any(|&runtime| runtime)
-    {
-        return None;
-    }
-    has_expected_adapter(&foreign.adapter, foreign_arity, prim).then_some((bit, prim))
-}
-
-fn resolve_option_constructors(
-    modules: &[Module],
-    is_builtin: &dyn Fn(&str) -> bool,
-    lang: &Known<'_>,
-) -> Option<(Rc<Constructor>, Rc<Constructor>)> {
-    let (opt_mod, opt_name) = lang.get(Lang::Option)?;
-    let (some_mod, some_name) = lang.get(Lang::Some)?;
-    let (none_mod, none_name) = lang.get(Lang::None)?;
-    if some_mod != opt_mod || none_mod != opt_mod || some_name == none_name || !is_builtin(opt_mod)
-    {
-        return None;
-    }
-    let owner = modules.iter().find(|m| m.name == opt_mod)?;
-    let mut some = None;
-    let mut none = None;
-    for item in &owner.items {
-        let ItemKind::Constructor(c) = &item.kind else {
-            continue;
-        };
-        let (slot, expected_arity) = if c.name == some_name {
-            (&mut some, 1)
-        } else if c.name == none_name {
-            (&mut none, 0)
-        } else {
-            continue;
-        };
-        if slot.is_some()
-            || c.module != opt_mod
-            || c.ty != opt_name
-            || c.arity != expected_arity
-            || c.rep != Rep::Tagged
-            || c.dicts != 0
-        {
-            return None;
-        }
-        *slot = Some(Rc::new(c.clone()));
-    }
-    #[cfg_attr(not(feature = "typed-ir"), allow(unused_mut))]
-    let mut some = some?;
-    #[cfg_attr(not(feature = "typed-ir"), allow(unused_mut))]
-    let mut none = none?;
-    #[cfg(feature = "typed-ir")]
-    if !some.fields.is_empty()
-        && let Some((int_mod, int_name)) = lang.get(Lang::Int)
-    {
-        let int_ty = flick_ir::TypeRef::new(flick_ir::IrType::Named {
-            module: int_mod.to_owned(),
-            name: int_name.to_owned(),
-            args: Vec::new(),
-        });
-        let s = Rc::make_mut(&mut some);
-        s.fields = vec![int_ty.clone()];
-        s.type_args = vec![int_ty.clone()];
-        let n = Rc::make_mut(&mut none);
-        n.fields.clear();
-        n.type_args = vec![int_ty];
-    }
-    Some((some, none))
 }

@@ -24,7 +24,7 @@ pub use defs::DefTable;
 use machine::Machine;
 pub(crate) use pass::run_module_pass_with_types;
 pub use pass::{RetryTracker, run_module_pass};
-pub use primitives::{NativePrimitive, ReviewedPrimitives, js_target_allows};
+pub use primitives::{ListCombinator, NativePrimitive, ReviewedPrimitives, js_target_allows};
 pub use value::{DictEnv, DictValue, Env, Value};
 
 /// Deterministic resource budgets controlling bounded concrete evaluation.
@@ -233,6 +233,17 @@ pub trait PrimitiveEval {
     /// The reviewed `List.length` or `List.get` that `(module, name)` is,
     /// which the folds of list literals apply instead of the evaluator.
     fn list_primitive(&self, _module: &str, _name: &str) -> Option<NativePrimitive> {
+        None
+    }
+
+    /// Higher-order pure `List` combinator that `(module, name)` represents,
+    /// driven by the CEK machine's explicit continuation stack (#808).
+    fn list_combinator(
+        &self,
+        _module: &str,
+        _name: &str,
+        _lang: &Known<'_>,
+    ) -> Option<ListCombinator> {
         None
     }
 
