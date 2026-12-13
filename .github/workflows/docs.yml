@@ -33,33 +33,107 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      # CI's e2e jobs save this cache; a docs job builds only part of it
-      - uses: Swatinem/rust-cache@v2
+      # Cache built playground WASM outputs by every input to `just docs-wasm`
+      # so commits that leave the browser compiler, VM, and embedded packages
+      # untouched skip toolchain setup and both release WASM builds.
+      - name: Cache playground WASM
+        id: wasm-cache
+        uses: actions/cache@v6
         with:
-          shared-key: e2e
-          save-if: false
-      - uses: taiki-e/install-action@v2
+          path: docs/src/playground/wasm
+          key: >-
+            playground-wasm-${{ runner.os }}-${{ hashFiles(
+              'Cargo.toml',
+              'Cargo.lock',
+              '.cargo/config.toml',
+              'rust-toolchain.toml',
+              'flake.nix',
+              'flake.lock',
+              'justfile',
+              'tools/wasm-dedup/**',
+              'backends/js/package/component.wasm',
+              'backends/js/package/backend.json',
+              'flick-wasm/Cargo.toml',
+              'flick-wasm/src/**',
+              'vm/wasm/Cargo.toml',
+              'vm/wasm/src/**',
+              'vm/flick-vm/Cargo.toml',
+              'vm/flick-vm/src/**',
+              'flick-core/Cargo.toml',
+              'flick-core/build.rs',
+              'flick-core/src/**',
+              'flick-backend/Cargo.toml',
+              'flick-backend/src/**',
+              'flick-backend/wit/**',
+              'flick-backend-support/Cargo.toml',
+              'flick-backend-support/build.rs',
+              'flick-backend-support/src/**',
+              'flick-diagnostics/Cargo.toml',
+              'flick-diagnostics/src/**',
+              'flick-ffi/Cargo.toml',
+              'flick-ffi/src/**',
+              'flick-ir/Cargo.toml',
+              'flick-ir/src/**',
+              'flick-plugin/Cargo.toml',
+              'flick-plugin/src/**',
+              'flick-plugin/wit/**',
+              'flick-plugin/macros/Cargo.toml',
+              'flick-plugin/macros/src/**',
+              'flick-pretty/Cargo.toml',
+              'flick-pretty/src/**',
+              'flick-syntax/Cargo.toml',
+              'flick-syntax/src/**',
+              'plugins/*/Cargo.toml',
+              'plugins/*/src/**',
+              'packages/*/flick.toml',
+              'packages/*/src/modules.txt',
+              'packages/*/src/**/*.fl',
+              'packages/effect-ts/compiler-bindings.json',
+              'packages/effect-ts/compiler-families.json',
+              'packages/effect-ts/rt_bridge_stubs.txt',
+              'runtime/rt_export_files.txt',
+              'runtime/rt_exports.txt',
+              'runtime/rt_stubs.txt',
+              'runtime/rt_unavailable.txt',
+              'runtime-go/flickrt/datetime_intl.go',
+              '!flick-core/src/codegen/go/**'
+            ) }}
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      # Dedicated wasm32-unknown-unknown dependency cache: CI's `e2e` jobs build
+      # only the host target, so saving here keeps `just docs-wasm` warm on `main`.
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: docs-wasm
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
       # `just wasm` tests and runs the deduplication script
-      - uses: actions/setup-node@v7
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
       # the wasm-bindgen CLI `just docs-wasm` installs
-      - uses: actions/cache@v6
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache@v6
         with:
           path: target/tools
           key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+      - if: steps.wasm-cache.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Install the pinned WASM optimizer
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: |
           binaryen=$(nix build --no-link --print-out-paths .#binaryen)
           echo "$binaryen/bin" >> "$GITHUB_PATH"
       - name: Build main playground WASM
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         env:
           FLICK_SKIP_RELEASE_WASM: '1'
         run: just docs-wasm
@@ -181,10 +255,73 @@ jobs:
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
       - run: node --test docs/test/book-chapters.test.ts
-      # what `just docs-wasm` built in `wasm`, which usually finishes before
-      # the compiler above; `needs: wasm` would instead hold this whole job
-      # back, and then queue it for a runner again
+      # Restore cached playground WASM directly when available so runner-queue
+      # lag on `wasm` does not stall `build`; on a miss, fetch `wasm`'s artifact
+      # from this run as before. `deploy` still waits on `wasm` and `wasm-release`.
+      - name: Restore cached playground WASM
+        id: wasm-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: docs/src/playground/wasm
+          key: >-
+            playground-wasm-${{ runner.os }}-${{ hashFiles(
+              'Cargo.toml',
+              'Cargo.lock',
+              '.cargo/config.toml',
+              'rust-toolchain.toml',
+              'flake.nix',
+              'flake.lock',
+              'justfile',
+              'tools/wasm-dedup/**',
+              'backends/js/package/component.wasm',
+              'backends/js/package/backend.json',
+              'flick-wasm/Cargo.toml',
+              'flick-wasm/src/**',
+              'vm/wasm/Cargo.toml',
+              'vm/wasm/src/**',
+              'vm/flick-vm/Cargo.toml',
+              'vm/flick-vm/src/**',
+              'flick-core/Cargo.toml',
+              'flick-core/build.rs',
+              'flick-core/src/**',
+              'flick-backend/Cargo.toml',
+              'flick-backend/src/**',
+              'flick-backend/wit/**',
+              'flick-backend-support/Cargo.toml',
+              'flick-backend-support/build.rs',
+              'flick-backend-support/src/**',
+              'flick-diagnostics/Cargo.toml',
+              'flick-diagnostics/src/**',
+              'flick-ffi/Cargo.toml',
+              'flick-ffi/src/**',
+              'flick-ir/Cargo.toml',
+              'flick-ir/src/**',
+              'flick-plugin/Cargo.toml',
+              'flick-plugin/src/**',
+              'flick-plugin/wit/**',
+              'flick-plugin/macros/Cargo.toml',
+              'flick-plugin/macros/src/**',
+              'flick-pretty/Cargo.toml',
+              'flick-pretty/src/**',
+              'flick-syntax/Cargo.toml',
+              'flick-syntax/src/**',
+              'plugins/*/Cargo.toml',
+              'plugins/*/src/**',
+              'packages/*/flick.toml',
+              'packages/*/src/modules.txt',
+              'packages/*/src/**/*.fl',
+              'packages/effect-ts/compiler-bindings.json',
+              'packages/effect-ts/compiler-families.json',
+              'packages/effect-ts/rt_bridge_stubs.txt',
+              'runtime/rt_export_files.txt',
+              'runtime/rt_exports.txt',
+              'runtime/rt_stubs.txt',
+              'runtime/rt_unavailable.txt',
+              'runtime-go/flickrt/datetime_intl.go',
+              '!flick-core/src/codegen/go/**'
+            ) }}
       - name: Fetch the playground WASM
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -197,7 +334,20 @@ jobs:
             fi
             sleep 20
           done
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Restore cached release playground WASM
+        if: steps.release-tag.outputs.tag != ''
+        id: release-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: docs/public/compiler/release
+          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
       - name: Fetch the release playground WASM
+        if: steps.release-tag.outputs.tag != '' && steps.release-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
