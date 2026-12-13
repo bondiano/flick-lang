@@ -311,10 +311,22 @@ assuming `P̄`, and solving `H`. When unknown types leave another instance or
 quantified assumption possibly matching — including when a structural record or
 tuple instance could otherwise solve the constraint — the solver waits rather
 than committing early, rechecking after refinement (`FLICK-C003` on confirmed
-overlap, `FLICK-C002` if left unresolved). Functional-dependency
-improvement stays strictly equality-based: with `Collection UserSet User`,
-`empty : UserSet` needs no annotation for the element, while strict subtyping
-does not trigger improvement. Two instances whose heads can serve any common
+overlap, `FLICK-C002` if left unresolved). Functional-dependency improvement stays strictly equality-based and
+order-independent: with `Collection UserSet User`, `empty : UserSet` needs no
+annotation for the element, while strict subtyping does not trigger
+improvement. Before committing any functional-dependency refinement, the solver
+collects every quantified assumption and global instance matching the
+determining arguments (and every matching atomic assumption separately): if
+distinct non-subsumed rules determine conflicting outputs for the same
+determining arguments — across quantified assumptions, across a quantified
+assumption and a global instance, across conflicting atomic assumptions, or
+across multiple dependencies targeting the same parameter — the constraint is
+rejected with `FLICK-C003` regardless of given, declaration, or import order,
+whether or not premises are satisfied or the output argument is annotated. If
+unresolved metavariables leave another potentially conflicting candidate open
+on the determining arguments, improvement defers (`FLICK-C002` if left
+unresolved), and failed, conflicting, or unsatisfied improvement trials roll
+back without mutating type variables. Two instances whose heads can serve any common
 constraint under the class's variances — including comparable heads or
 incomparable product heads such as `(Unit ->{Async} Unit, Unit -> Unit)` and
 `(Unit -> Unit, Unit ->{Async} Unit)` — are rejected with `FLICK-C003` in

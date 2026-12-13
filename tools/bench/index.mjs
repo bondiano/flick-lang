@@ -1,10 +1,11 @@
 // Benchmarks of the JS (rt and effect) and Go targets against hand-written JS
 // (`tools/bench/native-js/<name>.mjs`) and Go (`tools/bench/native/<name>/main.go`):
-// each `tools/bench/*.fl`, and each example project of `projects`, is built in
-// release. Counterparts run alternately after a warm-up via `rusage` (least
-// user+sys CPU time and least wall time). JS rt, JS effect, native JS, Flick Go
-// and native Go must print identical stdout, and both `rt / native` and
-// `Go / native` CPU ratios must stay within `tools/bench/budgets.json`.
+// each `tools/bench/*.fl` or `tools/bench/<name>/flick.toml`, and each example
+// project of `projects`, is built in release. Counterparts run alternately after
+// a warm-up via `rusage` (least user+sys CPU time and least wall time). JS rt,
+// JS effect, native JS, Flick Go and native Go must print identical stdout, and
+// both `rt / native` and `Go / native` CPU ratios must stay within
+// `tools/bench/budgets.json`.
 //
 //   node tools/bench/index.mjs target/debug/flick [runs]
 import { spawnSync } from "node:child_process";
@@ -37,6 +38,35 @@ export const parseBudget = (entry, target = "go") => {
   }
   if (target === "js") return { budget: undefined, reason: undefined };
   return parseTargetBudget(entry);
+};
+
+/**
+ * Discovers benchmark programs directly in `dir`: either single-file `<name>.fl`
+ * programs or self-contained project directories `<name>/flick.toml` (used when
+ * a benchmark declares official packages beyond `std`, such as `stream`).
+ */
+export const discoverBenchPrograms = (dir) => {
+  const entries = readdirSync(dir, { withFileTypes: true });
+  const found = [];
+  for (const entry of entries) {
+    if (entry.isFile() && entry.name.endsWith(".fl")) {
+      const name = basename(entry.name, ".fl");
+      found.push({
+        name,
+        kind: "file",
+        input: [join(dir, entry.name)],
+        go: ["--allow-tool", "go"],
+      });
+    } else if (entry.isDirectory() && existsSync(join(dir, entry.name, "flick.toml"))) {
+      found.push({
+        name: entry.name,
+        kind: "project",
+        input: ["--project", join(dir, entry.name)],
+        go: [],
+      });
+    }
+  }
+  return found.sort((a, b) => (a.name === "startup" ? -1 : b.name === "startup" ? 1 : a.name.localeCompare(b.name)));
 };
 
 export const checkNativeCoverage = (programs, nativeGoDirs, nativeJsFiles, budgets) => {
@@ -327,10 +357,8 @@ const main = () => {
   mkdirSync(nativeOut, { recursive: true });
 
   const budgets = JSON.parse(readFileSync(join(here, "budgets.json"), "utf8"));
-  const programs = readdirSync(here)
-    .filter((f) => f.endsWith(".fl"))
-    .map((f) => basename(f, ".fl"))
-    .sort((a, b) => (a === "startup" ? -1 : b === "startup" ? 1 : a.localeCompare(b)));
+  const benchPrograms = discoverBenchPrograms(here);
+  const programs = benchPrograms.map((p) => p.name);
 
   const nativeDirs = existsSync(nativeDir)
     ? readdirSync(nativeDir, { withFileTypes: true })
@@ -364,10 +392,10 @@ const main = () => {
       )
     : null;
   const allJobs = [
-    ...programs.map((name) => ({
+    ...benchPrograms.map(({ name, input, go }) => ({
       name,
-      input: [join(here, `${name}.fl`)],
-      go: ["--allow-tool", "go"],
+      input,
+      go,
       args: [],
       hasNative: true,
       hasNativeJs: true,

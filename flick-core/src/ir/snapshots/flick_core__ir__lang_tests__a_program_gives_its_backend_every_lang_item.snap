@@ -87,7 +87,6 @@ stream Type Stream.Core.Stream in stream
 numeric Type Numeric.Numeric
 integer Type Numeric.Integer
 floating Type Numeric.Floating
-label Type Record.Label
 field Type Record.Field
 has_field Type Record.HasField
 lacks Type Record.Lacks
