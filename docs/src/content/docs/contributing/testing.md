@@ -224,6 +224,8 @@ the rt server to their own budgets alongside `load.json.go.*`.
 
 For matched CLI builds and editor edits, the incremental compilation benchmark compares every sample with a fresh compiler and records runtime output, diagnostics, work counts and timing. [Reproduce the workloads](https://github.com/bondiano/flick-lang/blob/main/tools/perf/incremental/README.md)
 
+`just bench-quantified` (`tools/perf/quantified/`) measures quantified superclass compilation, solver step/cache scaling (depths 1–32, repeated uses, cross-module vs single-module imports, and pass/`FLICK-C001`/`FLICK-C003` cases), portable IR and codegen structural proxies, output bytes, and alternated runtime cost across VM, JS, Go, and Wasm (`wasm/node`) by comparing explicit (`A`), quantified (`B`), concrete (`C`), and existential dynamic (`D`) transformer stacks on an independently verified subtotal (`2500 + 200 = 2700`) and hot-loop workload. Expensive deep sweeps stay opt-in; fast unit and smoke checks run via `node --test tools/perf/quantified.test.mjs`, and baseline samples track follow-up optimizations (#1977, #1978, #1979). [Suite protocol](https://github.com/bondiano/flick-lang/blob/main/tools/perf/quantified/README.md) · [Baseline results](https://github.com/bondiano/flick-lang/blob/main/tools/perf/quantified/results/README.md)
+
 The build metrics copy `examples/mtl` to `target/perf/build-mtl` and build it
 for JS once to fill the caches. `build.mtl.miss` is the median wall time of five
 fresh `flick build --target js` processes, each after a comment line is appended

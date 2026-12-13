@@ -414,6 +414,14 @@ bench-kernel:
     pnpm -C runtime build
     node tools/bench/kernel.mjs
 
+# Quantified constraint benchmark suite (#1982): compile-time, solver, IR/codegen proxies, and VM/JS/Go/Wasm runtime (opt-in; pass `--smoke` for quick check)
+bench-quantified *args:
+    cargo build --release -p flick
+    cargo build --release -p flick-vm --bin flick-vm
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    node tools/perf/quantified/run.mjs target/release/flick {{args}}
+
 # Run the runtime cases `runs` times each on both targets with random interleavings
 # (FLICK_STRESS) and check every trace against λRT; prefixes pick other portable cases. Not in CI
 stress runs="20" +prefixes="runtime/":

@@ -6,10 +6,14 @@ mod instances;
 mod overlay;
 
 use std::mem;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 use super::assumes;
 use super::matching::{Match, Subst};
 use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, which};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::clock::micros;
 use crate::numeric::{Num, default_num};
 use crate::types::Checker;
 use crate::types::env::Instance;
@@ -70,6 +74,26 @@ impl Checker<'_> {
     /// Solves the constraints that can be solved now; with `report`, every
     /// other one is an error, otherwise it waits for more information.
     pub fn solve_classes(&mut self, report: bool) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = if self.classes.stats.enabled && !self.classes.stats.timing_entail {
+            self.classes.stats.timing_entail = true;
+            Some(Instant::now())
+        } else {
+            None
+        };
+        self.solve_classes_inner(report);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(started) = started {
+            self.classes.stats.entail_micros = self
+                .classes
+                .stats
+                .entail_micros
+                .saturating_add(micros(started.elapsed()));
+            self.classes.stats.timing_entail = false;
+        }
+    }
+
+    fn solve_classes_inner(&mut self, report: bool) {
         self.settle_indices_now(report);
         let mut pending = mem::take(&mut self.classes.wanted);
         if report {
@@ -262,9 +286,26 @@ impl Checker<'_> {
 
     /// Whether `c` follows from `givens` and the instances in scope.
     pub fn entails(&mut self, c: &Type, givens: &[Type]) -> Outcome {
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = if self.classes.stats.enabled && !self.classes.stats.timing_entail {
+            self.classes.stats.timing_entail = true;
+            Some(Instant::now())
+        } else {
+            None
+        };
         let givens = self.closure(givens);
         let c = self.canon(c);
-        self.entail(&c, &givens, &mut Vec::new())
+        let outcome = self.entail(&c, &givens, &mut Vec::new());
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(started) = started {
+            self.classes.stats.entail_micros = self
+                .classes
+                .stats
+                .entail_micros
+                .saturating_add(micros(started.elapsed()));
+            self.classes.stats.timing_entail = false;
+        }
+        outcome
     }
 
     /// A part of a canonical constraint, canonical again once unknowns in
@@ -281,10 +322,22 @@ impl Checker<'_> {
         chain: &mut Vec<Type>,
     ) -> Outcome {
         let limits = self.options.limits;
-        if !super::ownership::is_ownership_constraint(c) {
+        let is_ownership = super::ownership::is_ownership_constraint(c);
+        if !is_ownership {
             self.classes.steps = self.classes.steps.saturating_add(1);
         }
         chain.push(c.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.classes.stats.enabled {
+            self.classes.stats.entail_calls = self.classes.stats.entail_calls.saturating_add(1);
+            if !is_ownership {
+                self.classes.stats.steps = self.classes.stats.steps.saturating_add(1);
+                let depth = chain.len() as u64;
+                if depth > self.classes.stats.max_depth {
+                    self.classes.stats.max_depth = depth;
+                }
+            }
+        }
         let outcome = if self.classes.steps > limits.steps || chain.len() > limits.depth as usize {
             Outcome::Budget(chain.clone())
         } else {
@@ -327,10 +380,29 @@ impl Checker<'_> {
             return Outcome::Solved(dict.clone());
         }
         if self.classes.excluding.is_none()
-            && givens.quant.is_empty()
-            && let Some(dict) = key.as_ref().and_then(|k| self.classes.cache.get(k))
+            && let Some(k) = key.as_ref()
         {
-            return Outcome::Solved(dict.clone());
+            if givens.quant.is_empty() {
+                if let Some(dict) = self.classes.cache.get(k) {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if self.classes.stats.enabled {
+                        self.classes.stats.cache_hits =
+                            self.classes.stats.cache_hits.saturating_add(1);
+                    }
+                    return Outcome::Solved(dict.clone());
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.classes.stats.enabled {
+                    self.classes.stats.cache_misses =
+                        self.classes.stats.cache_misses.saturating_add(1);
+                }
+            } else {
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.classes.stats.enabled {
+                    self.classes.stats.cache_bypassed_quant =
+                        self.classes.stats.cache_bypassed_quant.saturating_add(1);
+                }
+            }
         }
         if self.improve_by_givens(&module, &name, &args, &givens.atomic) {
             let improved = self.canon(c);
@@ -367,6 +439,11 @@ impl Checker<'_> {
             && !assumes(dict)
         {
             self.classes.cache.insert(key, dict.clone());
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.classes.stats.enabled {
+                self.classes.stats.cache_inserts =
+                    self.classes.stats.cache_inserts.saturating_add(1);
+            }
         }
         outcome
     }

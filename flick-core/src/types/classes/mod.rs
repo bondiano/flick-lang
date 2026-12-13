@@ -25,6 +25,8 @@ mod via;
 pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 
@@ -130,6 +132,73 @@ pub struct Wanted {
     pub order: u32,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, Default)]
+pub(in crate::types) struct SolverStats {
+    pub enabled: bool,
+    pub timing_entail: bool,
+    pub entail_micros: u64,
+    pub entail_calls: u64,
+    pub steps: u64,
+    pub closure_calls: Cell<u64>,
+    pub quant_closures: Cell<u64>,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub cache_bypassed_quant: u64,
+    pub cache_inserts: u64,
+    pub quant_applications: u64,
+    pub instance_resolutions: u64,
+    pub max_depth: u64,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl SolverStats {
+    pub fn record_closure(&self, has_quant: bool) {
+        if !self.enabled {
+            return;
+        }
+        self.closure_calls
+            .set(self.closure_calls.get().saturating_add(1));
+        if has_quant {
+            self.quant_closures
+                .set(self.quant_closures.get().saturating_add(1));
+        }
+    }
+
+    pub fn emit(&self) {
+        if !self.enabled {
+            return;
+        }
+        tracing::debug!(micros = self.entail_micros, "frontend entail");
+        tracing::debug!(counter = "solver.entail_calls", count = self.entail_calls);
+        tracing::debug!(counter = "solver.steps", count = self.steps);
+        tracing::debug!(
+            counter = "solver.closure_calls",
+            count = self.closure_calls.get()
+        );
+        tracing::debug!(
+            counter = "solver.quant_closures",
+            count = self.quant_closures.get()
+        );
+        tracing::debug!(counter = "solver.cache_hits", count = self.cache_hits);
+        tracing::debug!(counter = "solver.cache_misses", count = self.cache_misses);
+        tracing::debug!(
+            counter = "solver.cache_bypassed_quant",
+            count = self.cache_bypassed_quant
+        );
+        tracing::debug!(counter = "solver.cache_inserts", count = self.cache_inserts);
+        tracing::debug!(
+            counter = "solver.quant_applications",
+            count = self.quant_applications
+        );
+        tracing::debug!(
+            counter = "solver.instance_resolutions",
+            count = self.instance_resolutions
+        );
+        tracing::debug!(counter = "solver.max_depth", max = self.max_depth);
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct State {
     /// Constraints of the definition being checked, not solved yet.
@@ -154,6 +223,25 @@ pub struct State {
     pub(super) unconditional_dup: HashMap<String, HashSet<String>>,
     pub(super) unconditional_discard: HashMap<String, HashSet<String>>,
     required: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(in crate::types) stats: SolverStats,
+}
+
+impl State {
+    /// Solver state with tracing-gated timing/counter collection active when a
+    /// `DEBUG` subscriber (such as `flick --timings`) is installed.
+    pub(in crate::types) fn for_tracing() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut state = Self::default();
+            state.stats.enabled = tracing::enabled!(tracing::Level::DEBUG);
+            state
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::default()
+        }
+    }
 }
 
 /// What a class declares, with the parameters it is written over.

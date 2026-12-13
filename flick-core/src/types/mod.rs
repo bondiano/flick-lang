@@ -434,7 +434,7 @@ fn checker_in<'a>(
         row_steps: passes::RowSteps::default(),
         top: toplevel::TopLevel::default(),
         options,
-        classes: classes::State::default(),
+        classes: classes::State::for_tracing(),
         typing: Typing::default(),
         predicates: HashMap::new(),
         proofs: proofs::Proofs::default(),
@@ -562,6 +562,10 @@ fn run_in_mode(
         Arc::new(checker.static_declarations(module, interface, &static_results));
     checker.sugar_lints(module.tree);
     let typing = checker.finish_typing_with(context);
+    #[cfg(not(target_arch = "wasm32"))]
+    if !checker.builtin {
+        checker.classes.stats.emit();
+    }
     let mut evidence = checker.classes.evidence;
     evidence.sort_by_key(|(span, _)| (span.start, span.end));
     (checker.diagnostics, typing, evidence)

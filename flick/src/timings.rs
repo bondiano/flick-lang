@@ -4,6 +4,7 @@
 //! the compiler and the commands emit. Without the flag nothing subscribes,
 //! so each of those events costs a disabled callsite.
 
+use std::collections::BTreeMap;
 use std::fmt::{Debug, Write as _};
 use std::io::{self, Write as _};
 use std::mem;
@@ -35,6 +36,8 @@ struct Records {
     phases: Vec<(String, u64)>,
     /// Byte-count metrics collected inside stages.
     metrics: Vec<(String, u64)>,
+    /// Numeric counters collected inside stages: `(label, value, take_max)`.
+    counters: Vec<(String, u64, bool)>,
     specializations: Vec<(String, String, usize, usize)>,
     /// Modules checked, in microseconds.
     modules: Vec<(String, u64)>,
@@ -49,6 +52,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     stages: Vec::new(),
     phases: Vec::new(),
     metrics: Vec::new(),
+    counters: Vec::new(),
     specializations: Vec::new(),
     modules: Vec::new(),
     reasons: Vec::new(),
@@ -145,6 +149,16 @@ impl<S: Subscriber> Layer<S> for Collect {
                 bytes: Some(bytes),
                 ..
             } => records.metrics.push((message, bytes)),
+            Fields {
+                counter: Some(counter),
+                count: Some(count),
+                ..
+            } => records.counters.push((counter, count, false)),
+            Fields {
+                counter: Some(counter),
+                max: Some(max),
+                ..
+            } => records.counters.push((counter, max, true)),
             Fields { .. } => {}
         }
     }
@@ -158,8 +172,11 @@ struct Fields {
     module: Option<String>,
     reason: Option<String>,
     message: Option<String>,
+    counter: Option<String>,
     micros: Option<u64>,
     bytes: Option<u64>,
+    count: Option<u64>,
+    max: Option<u64>,
 }
 
 impl Visit for Fields {
@@ -167,6 +184,8 @@ impl Visit for Fields {
         match field.name() {
             "micros" => self.micros = Some(value),
             "bytes" => self.bytes = Some(value),
+            "count" => self.count = Some(value),
+            "max" => self.max = Some(value),
             _ => {}
         }
     }
@@ -182,6 +201,7 @@ impl Visit for Fields {
             "module" => &mut self.module,
             "reason" => &mut self.reason,
             "message" => &mut self.message,
+            "counter" => &mut self.counter,
             _ => return,
         };
         *slot = Some(format!("{value:?}"));
@@ -194,6 +214,7 @@ struct Report {
     stages: Vec<(String, u64)>,
     phases: Vec<(String, u64)>,
     metrics: Vec<(String, u64)>,
+    counters: Vec<(String, u64)>,
     specializations: Vec<(String, String, usize, usize)>,
     /// The slowest first.
     modules: Vec<(String, u64)>,
@@ -214,10 +235,24 @@ impl Report {
             .collect();
         let mut modules = records.modules;
         modules.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let mut aggregated: BTreeMap<String, u64> = BTreeMap::new();
+        for (label, value, take_max) in records.counters {
+            aggregated
+                .entry(label)
+                .and_modify(|existing| {
+                    *existing = if take_max {
+                        (*existing).max(value)
+                    } else {
+                        existing.saturating_add(value)
+                    };
+                })
+                .or_insert(value);
+        }
         Self {
             stages,
             phases: records.phases,
             metrics: records.metrics,
+            counters: aggregated.into_iter().collect(),
             specializations: records.specializations,
             modules,
             reasons: records.reasons,
@@ -240,6 +275,12 @@ impl Report {
             out.push_str("Sizes\n");
             for (label, bytes) in &self.metrics {
                 let _ = writeln!(out, "{bytes:>10} B   {label}");
+            }
+        }
+        if !self.counters.is_empty() {
+            out.push_str("Counters\n");
+            for (label, count) in &self.counters {
+                let _ = writeln!(out, "{count:>10}     {label}");
             }
         }
         if !self.modules.is_empty() {
@@ -290,6 +331,9 @@ impl Report {
             "metrics": (self.metrics.iter())
                 .map(|(label, bytes)| json!({ "label": label, "bytes": bytes }))
                 .collect::<Vec<_>>(),
+            "counters": (self.counters.iter())
+                .map(|(label, count)| json!({ "label": label, "count": count }))
+                .collect::<Vec<_>>(),
             "specializations": self.specializations.iter().map(|(def,key,hits,builds)| json!({"definition":def,"request":key,"reused":hits,"built":builds})).collect::<Vec<_>>(),
             "modules": timed("module", &self.modules),
             "module-cache": (self.reasons.iter())
@@ -307,6 +351,7 @@ fn collected() -> Records {
         stages: Vec::new(),
         phases: Vec::new(),
         metrics: Vec::new(),
+        counters: Vec::new(),
         specializations: Vec::new(),
         modules: Vec::new(),
         reasons: Vec::new(),
@@ -324,7 +369,11 @@ pub fn report(global: &GlobalArguments) {
     }
     let collected = collected();
     // a watching command that reported its last run has nothing more to say
-    if collected.stages.is_empty() && collected.modules.is_empty() && collected.reasons.is_empty() {
+    if collected.stages.is_empty()
+        && collected.modules.is_empty()
+        && collected.reasons.is_empty()
+        && collected.counters.is_empty()
+    {
         return;
     }
     let report = Report::of(collected, Instant::now());
@@ -360,6 +409,7 @@ mod tests {
             ],
             phases: vec![("built-in modules checked".to_owned(), 1500)],
             metrics: Vec::new(),
+            counters: Vec::new(),
             specializations: Vec::new(),
             modules: vec![("A".to_owned(), 10), ("B".to_owned(), 4000)],
             reasons: vec![
@@ -396,5 +446,47 @@ Build cache missed: `config` differs
         assert_eq!(json["stages"][1]["micros"], 5000);
         assert_eq!(json["module-cache"][1]["module"], "B");
         assert_eq!(json["module-cache"][1]["reason"], "reused");
+    }
+
+    #[test]
+    fn counters_aggregate_sums_and_maximums_deterministically() {
+        let began = Instant::now();
+        let records = Records {
+            stages: vec![("Checking".to_owned(), began)],
+            phases: Vec::new(),
+            metrics: Vec::new(),
+            counters: vec![
+                ("solver.steps".to_owned(), 12, false),
+                ("solver.steps".to_owned(), 8, false),
+                ("solver.max_depth".to_owned(), 4, true),
+                ("solver.max_depth".to_owned(), 9, true),
+                ("solver.max_depth".to_owned(), 6, true),
+            ],
+            specializations: Vec::new(),
+            modules: Vec::new(),
+            reasons: Vec::new(),
+            misses: Vec::new(),
+        };
+        let report = Report::of(records, began + Duration::from_millis(1));
+        assert_eq!(
+            report.counters,
+            vec![
+                ("solver.max_depth".to_owned(), 9),
+                ("solver.steps".to_owned(), 20),
+            ]
+        );
+        assert!(
+            report.human().contains(
+                "Counters\n         9     solver.max_depth\n        20     solver.steps\n"
+            )
+        );
+        let json: serde_json::Value = serde_json::from_str(&report.json()).expect("one object");
+        assert_eq!(
+            json["counters"],
+            serde_json::json!([
+                { "label": "solver.max_depth", "count": 9 },
+                { "label": "solver.steps", "count": 20 }
+            ])
+        );
     }
 }
