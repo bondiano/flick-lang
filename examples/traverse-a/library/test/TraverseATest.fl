@@ -1,0 +1,255 @@
+/// Unit and law tests for `TraverseA` (`List` and `Option` instances).
+module TraverseATest exposing (tests)
+
+import Gen
+import Test
+import TraverseA exposing (TraversableA(..))
+import Validation exposing (Validation)
+
+type alias RawLine = { line : Int; sku : String; units : Int }
+
+type alias Item = { sku : String; units : Int }
+
+type Identity a = Identity a
+  deriving Eq, Show
+
+run_identity : Identity a -> a
+let run_identity (Identity value) = value
+
+instance Functor Identity =
+  let map f (Identity value) = Identity (f value)
+
+instance Applicative Identity =
+  let pure value = Identity value
+  let map2 f (Identity left) (Identity right) = Identity (f left right)
+
+/// Applicative composition `f ∘ Option`, used to verify the Traversable
+/// composition law across `List` and `Option`.
+type ComposeOption (f : Type -> Type) a = ComposeOption (f (Option a))
+
+run_compose_option : ComposeOption f a -> f (Option a)
+let run_compose_option (ComposeOption value) = value
+
+instance Functor f => Functor (ComposeOption f) =
+  let map h (ComposeOption fga) = ComposeOption (map (Option.map h) fga)
+
+instance Applicative f => Applicative (ComposeOption f) =
+  let pure value = ComposeOption (pure (Some value))
+  let map2 h (ComposeOption left) (ComposeOption right) =
+    ComposeOption
+      (map2
+        (fun a b ->
+          match (a, b) with
+          | (Some x, Some y) -> Some (h x y)
+          | _ -> None
+        )
+        left
+        right)
+
+/// Applicative composition `f ∘ Result e`, used to verify the Traversable
+/// composition law with an inner error-carrying applicative.
+type ComposeResult e (f : Type -> Type) a = ComposeResult (f (Result e a))
+
+run_compose_result : ComposeResult e f a -> f (Result e a)
+let run_compose_result (ComposeResult value) = value
+
+instance Functor f => Functor (ComposeResult e f) =
+  let map h (ComposeResult fga) =
+    ComposeResult
+      (map
+        (fun r ->
+          match r with
+          | Err err -> Err err
+          | Ok x -> Ok (h x)
+        )
+        fga)
+
+instance Applicative f => Applicative (ComposeResult e f) =
+  let pure value = ComposeResult (pure (Ok value))
+  let map2 h (ComposeResult left) (ComposeResult right) =
+    ComposeResult
+      (map2
+        (fun a b ->
+          match (a, b) with
+          | (Ok x, Ok y) -> Ok (h x y)
+          | (Err err, _) -> Err err
+          | (_, Err err) -> Err err
+        )
+        left
+        right)
+
+validate_line : RawLine -> Validation (List String) Item
+let validate_line row =
+  let at_line = "line " ++ show row.line ++ ": "
+  let cleaned = String.trim row.sku
+  let sku =
+    if cleaned == "" then
+      Validation.invalid [at_line ++ "missing SKU"]
+    else
+      Validation.valid cleaned
+  let units =
+    if row.units <= 0 then
+      Validation.invalid [at_line ++ "units must be positive"]
+    else
+      Validation.valid row.units
+  do {
+    key <- sku and qty <- units
+    pure { sku = key; units = qty }
+  }
+
+sample : List RawLine
+let sample = [
+  { line = 7; sku = " "; units = 0 },
+  { line = 8; sku = " PEN "; units = 2 },
+  { line = 9; sku = "PAD"; units = -1 },
+]
+
+small_int : Gen.Gen Int
+let small_int = Gen.int (0 - 20) 20
+
+small_ints : Gen.Gen (List Int)
+let small_ints = Gen.list 8 small_int
+
+optional_int : Gen.Gen (Option Int)
+let optional_int =
+  Gen.map (fun (present, n) -> if present then Some n else None) (Gen.pair Gen.bool small_int)
+
+check_positive : Int -> Validation (List String) Int
+let check_positive n =
+  if n >= 0 then Validation.valid (n + 1) else Validation.invalid ["neg:" ++ show n]
+
+keep_even : Int -> Option Int
+let keep_even n = if n % 2 == 0 then Some (n / 2) else None
+
+check_nonzero : Int -> Option Int
+let check_nonzero n = if n == 0 then None else Some (n * 3)
+
+bound_check : Int -> Result String Int
+let bound_check n = if n > 10 then Err ("high:" ++ show n) else Ok (n - 1)
+
+tests : List Test.Test
+let tests = [
+  Test.group "List traversal" [
+    Test.test "empty list gives Ok [] under Validation and Result" (fun () ->
+      let empty : List RawLine = []
+      Test.all [
+        Test.equal (Ok []) (Validation.to_result (traverse_a validate_line empty)),
+        Test.equal (Ok []) (traverse_a (validate_line >> Validation.to_result) empty),
+      ]
+    ),
+    Test.test "valid shipment preserves input order" (fun () ->
+      let valid_rows = [
+        { line = 1; sku = " PEN "; units = 2 },
+        { line = 2; sku = "PAD"; units = 5 },
+        { line = 3; sku = " INK "; units = 1 },
+      ]
+      let expected = [
+        { sku = "PEN"; units = 2 },
+        { sku = "PAD"; units = 5 },
+        { sku = "INK"; units = 1 },
+      ]
+      Test.all [
+        Test.equal (Ok expected) (Validation.to_result (traverse_a validate_line valid_rows)),
+        Test.equal (Ok expected) (traverse_a (validate_line >> Validation.to_result) valid_rows),
+        Test.equal [[1, 2], [1, 20], [10, 2], [10, 20]] (traverse_a ([_1, _1 * 10]) [1, 2]),
+      ]
+    ),
+    Test.test "Validation accumulates errors from lines 7, 7 and 9 in order" (fun () ->
+      Test.equal
+        (Err [
+          "line 7: missing SKU",
+          "line 7: units must be positive",
+          "line 9: units must be positive",
+        ])
+        (Validation.to_result (traverse_a validate_line sample))
+    ),
+    Test.test "Result returns both errors from the first invalid row (line 7)" (fun () ->
+      Test.equal
+        (Err ["line 7: missing SKU", "line 7: units must be positive"])
+        (traverse_a (validate_line >> Validation.to_result) sample)
+    ),
+  ],
+  Test.group "Option traversal" [
+    Test.test "optional valid row returns Ok (Some item)" (fun () ->
+      let row = Some { line = 8; sku = " PEN "; units = 2 }
+      let expected = Ok (Some { sku = "PEN"; units = 2 })
+      Test.all [
+        Test.equal expected (Validation.to_result (traverse_a validate_line row)),
+        Test.equal expected (traverse_a (validate_line >> Validation.to_result) row),
+      ]
+    ),
+    Test.test "absent row returns Ok None" (fun () ->
+      let absent : Option RawLine = None
+      Test.all [
+        Test.equal (Ok None) (Validation.to_result (traverse_a validate_line absent)),
+        Test.equal (Ok None) (traverse_a (validate_line >> Validation.to_result) absent),
+      ]
+    ),
+    Test.test "invalid optional row reports all row errors" (fun () ->
+      let bad = Some { line = 7; sku = " "; units = 0 }
+      let expected = Err ["line 7: missing SKU", "line 7: units must be positive"]
+      Test.all [
+        Test.equal expected (Validation.to_result (traverse_a validate_line bad)),
+        Test.equal expected (traverse_a (validate_line >> Validation.to_result) bad),
+      ]
+    ),
+  ],
+  Test.group "TraversableA laws" [
+    Test.test "identity law holds on concrete List and Option values" (fun () ->
+      let empty : List Int = []
+      let absent : Option Int = None
+      Test.all [
+        Test.equal empty (run_identity (traverse_a Identity empty)),
+        Test.equal [3, 1, 4, 1, 5] (run_identity (traverse_a Identity [3, 1, 4, 1, 5])),
+        Test.equal absent (run_identity (traverse_a Identity absent)),
+        Test.equal (Some 42) (run_identity (traverse_a Identity (Some 42))),
+      ]
+    ),
+    Test.property "identity law holds for arbitrary List" small_ints (fun xs ->
+      Test.equal (Identity xs) (traverse_a Identity xs)
+    ),
+    Test.property "identity law holds for arbitrary Option" optional_int (fun opt ->
+      Test.equal (Identity opt) (traverse_a Identity opt)
+    ),
+    Test.property
+      "composition law holds for List under ComposeOption (Validation (List String))"
+      small_ints
+      (fun xs ->
+        let lhs =
+          run_compose_option
+            (traverse_a (fun x -> ComposeOption (map keep_even (check_positive x))) xs)
+        let rhs = map (traverse_a keep_even) (traverse_a check_positive xs)
+        Test.equal (Validation.to_result rhs) (Validation.to_result lhs)
+      ),
+    Test.property
+      "composition law holds for Option under ComposeOption (Validation (List String))"
+      optional_int
+      (fun opt ->
+        let lhs =
+          run_compose_option
+            (traverse_a (fun x -> ComposeOption (map keep_even (check_positive x))) opt)
+        let rhs = map (traverse_a keep_even) (traverse_a check_positive opt)
+        Test.equal (Validation.to_result rhs) (Validation.to_result lhs)
+      ),
+    Test.property
+      "composition law holds for List under ComposeResult String Option"
+      small_ints
+      (fun xs ->
+        let lhs =
+          run_compose_result
+            (traverse_a (fun x -> ComposeResult (map bound_check (check_nonzero x))) xs)
+        let rhs = map (traverse_a bound_check) (traverse_a check_nonzero xs)
+        Test.equal rhs lhs
+      ),
+    Test.property
+      "composition law holds for Option under ComposeResult String Option"
+      optional_int
+      (fun opt ->
+        let lhs =
+          run_compose_result
+            (traverse_a (fun x -> ComposeResult (map bound_check (check_nonzero x))) opt)
+        let rhs = map (traverse_a bound_check) (traverse_a check_nonzero opt)
+        Test.equal rhs lhs
+      ),
+  ],
+]
