@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 
 use flick_backend_support::specialize::SpecExpr;
 use flick_ir::{
-    Expr, ExprKind, IrType, ItemKind, Program, Span, StorageFieldMode, StorageLayout, StorageOp,
-    StorageOwner, TypeDecl, TypeInterner, TypeRef,
+    Expr, ExprKind, IrType, ItemKind, Program, Span, Stage, StorageFieldMode, StorageLayout,
+    StorageOp, StorageOwner, TypeDecl, TypeInterner, TypeRef,
 };
 use wasm_encoder::{Instruction as I, ValType};
 
@@ -32,12 +32,21 @@ pub(super) fn for_layout(program: &Program) -> Cow<'_, Program> {
     for module in &mut concrete.modules {
         for item in &mut module.items {
             match &mut item.kind {
-                ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
-                    close(body, &mut types);
+                ItemKind::Value {
+                    ty,
+                    type_params,
+                    body,
+                    ..
+                } => {
+                    if let Some(ty) = ty {
+                        *ty = signature(ty, &mut types);
+                    }
+                    close(body, &mut types, Some(type_params));
                 }
+                ItemKind::Destructure { body, .. } => close(body, &mut types, None),
                 ItemKind::Instance { methods, .. } => {
                     for (_, body) in methods {
-                        close(body, &mut types);
+                        close(body, &mut types, None);
                     }
                 }
                 _ => {}
@@ -68,16 +77,98 @@ pub(super) fn for_layout(program: &Program) -> Cow<'_, Program> {
     Cow::Owned(concrete)
 }
 
-fn close(e: &mut Expr, types: &mut TypeInterner) {
-    if let ExprKind::Storage(storage) = &mut e.kind
-        && let StorageOp::Region { region } = &storage.op
-    {
-        let marker = types.named("$wasm-region", region, vec![]);
-        for operand in &mut storage.operands {
-            operand.each_type_ref_mut(&mut |ty| *ty = ty.substitute(&[(region, &marker)], types));
+// A local writer can retain a region binder solely for its effect. Once
+// lowered to a synchronous arrow, that binder must have no remaining use
+// in the value layout. Keep genuine polymorphism and dictionaries intact.
+fn erased_writer(ty: &TypeRef) -> Option<(&str, &TypeRef)> {
+    fn independent(ty: &IrType, region: &str) -> bool {
+        match ty {
+            IrType::Var(name) => return name != region,
+            IrType::Record { tail: Some(_), .. }
+            | IrType::Forall { .. }
+            | IrType::Exists { .. } => return false,
+            _ => {}
         }
+        let mut valid = true;
+        ty.each_child(&mut |child| valid = valid && independent(child, region));
+        valid
     }
-    e.each_child_mut(&mut |child| close(child, types));
+
+    let IrType::Forall {
+        vars,
+        constraints,
+        body,
+    } = &**ty
+    else {
+        return None;
+    };
+    let [region] = vars.as_slice() else {
+        return None;
+    };
+    if !constraints.is_empty()
+        || !matches!(
+            &**body,
+            IrType::Fun {
+                stage: Stage::Sync,
+                ..
+            }
+        )
+    {
+        return None;
+    }
+    independent(body, region).then_some((region, body))
+}
+
+// Only the definition signature drives the specializer's boxed fallback.
+// Keep the original application types so close can identify callback binders.
+pub(super) fn signature(ty: &TypeRef, types: &mut TypeInterner) -> TypeRef {
+    let IrType::Fun {
+        param,
+        stage,
+        result,
+    } = &**ty
+    else {
+        return ty.clone();
+    };
+    let lowered = signature(result, types);
+    let writer = erased_writer(param);
+    if writer.is_none() && result.ptr_eq(&lowered) {
+        return ty.clone();
+    }
+    types.fun(
+        writer.map_or(param, |(_, body)| body).clone(),
+        *stage,
+        lowered,
+    )
+}
+
+fn close(e: &mut Expr, types: &mut TypeInterner, enclosing: Option<&[String]>) {
+    let mut bind = |operand: &mut Expr, region: &str| {
+        let marker = types.named("$wasm-region", region, vec![]);
+        operand.each_type_ref_mut(&mut |ty| *ty = ty.substitute(&[(region, &marker)], types));
+    };
+    match &mut e.kind {
+        ExprKind::Storage(storage) => {
+            if let StorageOp::Region { region } = &storage.op {
+                for operand in &mut storage.operands {
+                    bind(operand, region);
+                }
+            }
+        }
+        // Helpers used in the writer still take the region as a type
+        // argument, even when the lambda was reduced to a section.
+        ExprKind::App { func, arg, .. } => {
+            if let Some(IrType::Fun { param, .. }) = func.ty.as_deref()
+                && let Some((region, _)) = erased_writer(param)
+                && enclosing.is_some_and(|vars| !vars.iter().any(|v| v == region))
+                && matches!(arg.kind, ExprKind::Lambda { .. })
+            {
+                bind(arg, region);
+            }
+        }
+        _ => {}
+    }
+    e.each_child_mut(&mut |child| close(child, types, enclosing));
 }
 
 // [i64 carrier, i32 outgoing edge, i32 next touched slot]

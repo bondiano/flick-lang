@@ -450,3 +450,46 @@ fn empty_list_in_a_generalized_record_survives_a_concrete_use() {
 
 mod operator_section;
 mod variants;
+
+#[test]
+fn only_unused_unconstrained_sync_binders_are_erased_for_wasm_layout() {
+    use flick_ir::{Constraint, TypeInterner};
+
+    let mut types = TypeInterner::new();
+    let bound = types.var("s");
+    let writer = |param, stage, constraints| {
+        TypeRef::new(IrType::Forall {
+            vars: vec!["s".into()],
+            constraints,
+            body: TypeRef::new(IrType::Fun {
+                param,
+                stage,
+                result: int(),
+            }),
+        })
+    };
+    let dictionary = Constraint {
+        module: "Example".into(),
+        class: "Write".into(),
+        args: vec![bound.clone()],
+    };
+    let open = TypeRef::new(IrType::Record {
+        fields: vec![],
+        tail: Some("s".into()),
+    });
+    let element = types.named("Example", "Slot", vec![bound]);
+    for param in [
+        writer(int(), Stage::Pure, vec![]),
+        writer(int(), Stage::Sync, vec![dictionary]),
+        writer(element, Stage::Sync, vec![]),
+        writer(open, Stage::Sync, vec![]),
+    ] {
+        let ty = types.fun(param, Stage::Pure, int());
+        assert_eq!(super::storage::signature(&ty, &mut types), ty);
+    }
+    let param = writer(int(), Stage::Sync, vec![]);
+    let ty = types.fun(param, Stage::Pure, int());
+    let erased = types.fun(int(), Stage::Sync, int());
+    let expected = types.fun(erased, Stage::Pure, int());
+    assert_eq!(super::storage::signature(&ty, &mut types), expected);
+}
