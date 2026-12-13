@@ -85,19 +85,26 @@ let set b i x =
 write : Mutable s Managed n a -> Fin n -> a ->{mut s} Bool
 let write b i x = set b (Buffer.index i) x
 
+// Split the half-open interval to bound the stack even on hosts that
+// cannot turn an effectful tail call into a jump. Visit indices in order.
+write_range : Local.Array.Array s a -> Int -> (Int -> a)^c -> Int -> Int ->{mut s} Unit
+let rec write_range slots start item lo hi =
+  if hi - lo == 1 then
+    try Local.Array.set slots (start + lo) (item lo) with
+    | Local.Array.IndexError _ -> Flick.Defect.defect "Invalid buffer range"
+  else if lo < hi then
+    let mid = lo + (hi - lo) / 2
+    write_range slots start item lo mid
+    write_range slots start item mid hi
+
 // Validate the whole destination before the first write. The source is
-// immutable, so the loop cannot overlap another active writer.
+// immutable, so no earlier write changes a later source element.
 replace : Mutable s Managed n a -> Int -> Int -> (Int -> a)^c ->{mut s} Bool
 let replace b start count item =
   match b with
   | Mutable slots p ->
     if start >= 0 && start <= p.used && count >= 0 && count <= Local.Array.length slots - start then
-      let mut i = 0
-      while i < count do {
-        try Local.Array.set slots (start + i) (item i) with
-        | Local.Array.IndexError _ -> Flick.Defect.defect "Invalid buffer range"
-        i = i + 1
-      }
+      write_range slots start item 0 count
       if start + count > p.used then p.used = start + count
       true
     else
@@ -125,6 +132,13 @@ let freeze b =
     let xs = Local.Array.to_list slots
     if p.used == Local.Array.length slots then xs else List.slice 0 p.used xs
 
+// Instantiate the writer at the buffer's region before running it and
+// taking the snapshot. Only the initialized list leaves the block.
+finish : Mutable s Managed n a -> (Mutable s Managed n a ->{mut s} Unit)^c ->{mut s} List a
+let finish b writer =
+  writer b
+  freeze b
+
 /// Run a local writer, then return its initialized prefix with the original
 /// capacity and fresh managed storage. The writer cannot keep the handle.
 build :
@@ -137,9 +151,7 @@ let build bound used x writer =
   let frozen = mut {
     match make bound used x with
     | None -> None
-    | Some b ->
-      writer b
-      Some (freeze b)
+    | Some b -> Some (finish b writer)
   }
   match frozen with
   | Some xs -> Buffer.from_list bound xs
