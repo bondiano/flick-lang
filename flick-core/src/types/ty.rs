@@ -38,6 +38,8 @@ pub enum Type {
         effects: Option<Box<Effects>>,
         result: Box<Type>,
     },
+    /// `erased W`: compile-time-only witness parameter erased from runtime ABI (#1665).
+    Erased(Box<Type>),
     Tuple(Vec<Type>),
     /// An exact record; open when its row has a tail.
     Record(Row),

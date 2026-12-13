@@ -236,6 +236,7 @@ impl Encoder<'_> {
                 let encoded_body = self.with_existential(binder, |this| this.encode_type(body))?;
                 node(18, [encoded_contract, encoded_body])
             }
+            Type::Erased(inner) => node(19, [self.encode_type(inner)?]),
             Type::Meta(_) => return Err(NonCanonical::UnresolvedMeta),
             Type::Skolem(_) => return Err(NonCanonical::Skolem),
             Type::Error => return Err(NonCanonical::Error),

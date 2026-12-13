@@ -43,6 +43,7 @@ pub(super) fn occurs_free(a: &str, ty: &Type) -> bool {
                 || effects.as_ref().is_some_and(|e| effects_occur_free(a, e))
                 || occurs_free(a, result)
         }
+        Type::Erased(inner) => occurs_free(a, inner),
         Type::Tuple(items) => items.iter().any(|t| occurs_free(a, t)),
         Type::Index(index) => {
             let mut found = false;

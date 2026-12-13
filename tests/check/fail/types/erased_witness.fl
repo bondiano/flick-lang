@@ -1,0 +1,71 @@
+// Erased witness errors: empty batch mismatch, runtime escapes, invalid
+// arguments, branching on erased witnesses, and ineligible witness types.
+module App.ErasedWitnessFail exposing (..)
+
+import Host
+
+kind BatchShape = Empty | Present
+
+type Batch (s : BatchShape) a =
+  | EmptyBatch : Batch Empty a
+  | FilledBatch a (List a) : Batch Present a
+
+type NonEmptyEvidence (s : BatchShape) =
+  | PresentEvidence : NonEmptyEvidence Present
+
+type ShapeTag (s : BatchShape) =
+  | EmptyTag : ShapeTag Empty
+  | PresentTag : ShapeTag Present
+
+type PayloadWit (s : BatchShape) =
+  | PayloadWit Int : PayloadWit Present
+
+minimum : Ord a => erased (NonEmptyEvidence s) -> Batch s a -> a
+let minimum evidence batch =
+  match evidence with
+  | PresentEvidence ->
+    match batch with
+    | FilledBatch first _ -> first
+
+empty_batch : Int
+let empty_batch = minimum PresentEvidence EmptyBatch
+//~ FLICK-T003 @31:43-31:53
+
+escape_return : erased (NonEmptyEvidence s) -> NonEmptyEvidence s
+let escape_return ev = ev
+//~ FLICK-T111 @35:24-35:26
+
+escape_record : erased (NonEmptyEvidence s) -> { w : NonEmptyEvidence s }
+let escape_record ev = { w = ev }
+//~ FLICK-T111 @39:30-39:32
+
+make_ev : Unit -> NonEmptyEvidence Present
+let make_ev () = PresentEvidence
+
+non_witness_arg : Batch Present Int -> Int
+let non_witness_arg batch = minimum (make_ev ()) batch
+//~ FLICK-T111 @46:37-46:49
+
+branch_erased : erased (NonEmptyEvidence s) -> Batch s Int -> Int
+let branch_erased ev _ =
+  match ev with
+  | PresentEvidence -> 1
+  | _ -> 2
+//~ FLICK-T010 @53:5-53:6
+//~ FLICK-T111 @51:3-53:11
+
+multi_ctor : erased (ShapeTag s) -> Int
+//~ FLICK-T111 @57:21-57:33
+let multi_ctor _ = 0
+
+payload_ctor : erased (PayloadWit s) -> Int
+//~ FLICK-T111 @61:23-61:37
+let payload_ctor _ = 0
+
+effectful_erased : erased (NonEmptyEvidence s) ->{Host.Console} Int
+//~ FLICK-T111 @65:20-65:47
+let effectful_erased _ = 0
+
+misplaced_erased : Option (erased (NonEmptyEvidence Present))
+//~ FLICK-T111 @69:28-69:61
+let misplaced_erased = None

@@ -201,7 +201,7 @@ impl<'a> QueryConverter<'a> {
     pub(super) fn convert_type(&mut self, node: &Node) -> Type {
         let children: Vec<&Node> = node.nodes().collect();
         match node.kind {
-            K::ParenType | K::SuspendedType => children
+            K::ParenType | K::SuspendedType | K::ErasedType => children
                 .first()
                 .map_or(Type::Error, |inner| self.convert_type(inner)),
             K::UnitType => Type::lang(Lang::Unit),

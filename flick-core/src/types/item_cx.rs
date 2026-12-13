@@ -54,4 +54,6 @@ struct ItemCx {
     index: type_let::Obligations,
     /// Path-sensitive ownership checking state for this item.
     ownership: ownership::State,
+    /// Active erased-witness admission context (`#1665`).
+    erased: erased::ErasedCx,
 }

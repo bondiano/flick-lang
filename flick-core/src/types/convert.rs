@@ -219,6 +219,7 @@ impl Checker<'_> {
             }
             K::ArrowType => (self.arrow(node, &children, free), Kind::Type),
             K::SuspendedType => self.misplaced_suspension(node, expected, free),
+            K::ErasedType => self.misplaced_erased(node, expected, free),
             K::RecordType => (Type::Record(self.record_type(node, free)), Kind::Type),
             K::RowType => {
                 let expected = self.kinds.resolve(expected);
@@ -345,11 +346,9 @@ impl Checker<'_> {
 
     /// `a -> b`, `a ->{r; e} b`.
     fn arrow(&mut self, node: &Node, children: &[&Node], free: Free) -> Type {
-        let param = self.parameter(children[0], free);
-        let effects = children
-            .iter()
-            .find(|c| c.kind == K::EffectAnnot)
-            .map(|e| Box::new(self.effects(e, free)));
+        let effect_node = children.iter().find(|c| c.kind == K::EffectAnnot).copied();
+        let param = self.parameter(children[0], effect_node.is_some(), free);
+        let effects = effect_node.map(|e| Box::new(self.effects(e, free)));
         let result = children.iter().skip(1).find(|c| is_type(c.kind));
         let result = match result {
             Some(r) if effects.is_none() && self.spaced_effect_arrow(node, r) => Type::Error,

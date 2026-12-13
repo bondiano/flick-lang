@@ -178,7 +178,10 @@ Contextual words are ordinary names everywhere except in one position:
   name at the start of a member of a class (see
   [Declarations](#declarations));
 - `require` and `ensure` at the head of an entry of a function's contract,
-  after the `where` of a `let` (see [Declarations](#declarations)).
+  after the `where` of a `let` (see [Declarations](#declarations));
+- `erased` before a witness type argument followed by `->` in a function
+  signature, `erased (NonEmptyEvidence s) -> ...` (see
+  [Erased witnesses](../types/#erased-witnesses)).
 
 ### In modules
 
@@ -660,7 +663,7 @@ is `FLICK-S014`. Hovering an attribute in the editor shows what it says.
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter
+            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }

@@ -102,6 +102,7 @@ pub(super) fn collect_type_vars(ty: &Type, out: &mut BTreeSet<String>) {
             }
             collect_type_vars(result, out);
         }
+        Type::Erased(inner) => collect_type_vars(inner, out),
         Type::Tuple(items) => {
             for item in items {
                 collect_type_vars(item, out);
@@ -313,6 +314,7 @@ impl Unifier {
             Type::Captured { ty, .. } | Type::Bounded { ty, .. } => self.instantiate(ty, vars),
             Type::Forall { body, .. } => self.instantiate(body, vars),
             Type::Row(_)
+            | Type::Erased(_)
             | Type::Union(_, _)
             | Type::Without { .. }
             | Type::Exists { .. }

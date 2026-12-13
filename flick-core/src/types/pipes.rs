@@ -181,7 +181,9 @@ impl Checker<'_> {
             } => {
                 self.attach_discharged_arrow(&mut param, &mut effects, &result);
                 let subrow_mark = self.cx.subrows.len();
-                if !early {
+                if let Type::Erased(inner) = self.whnf(&param) {
+                    self.check_erased_pipe(&arg, lhs, &inner, call);
+                } else if !early {
                     self.meeting_parameter(rhs, 0, &param, |c| c.expect(&arg, &param, c.span(lhs)));
                 }
                 if let Some(e) = effects {

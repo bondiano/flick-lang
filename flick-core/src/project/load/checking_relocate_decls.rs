@@ -170,6 +170,7 @@ impl Relocation<'_> {
                 }
                 self.ty(result);
             }
+            T::Erased(inner) => self.ty(inner),
             T::Tuple(items) => {
                 for item in items {
                     self.ty(item);

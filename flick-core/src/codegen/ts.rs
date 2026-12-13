@@ -210,6 +210,9 @@ impl Projection<'_> {
                 effects,
                 result,
             } => {
+                if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
+                    return self.ty(result, vars);
+                }
                 let param = self.parameter(param, vars)?;
                 let result = match effects {
                     // a Sync function returns its value, read in the context the runtime set
@@ -263,6 +266,7 @@ impl Projection<'_> {
             Type::Row(_) | Type::Union(..) | Type::Without { .. } => self.row(t, vars),
             Type::Symbol(s) => Ok(names::string(s)),
             Type::Index(_) => Err("a type-level index has no TypeScript form".to_owned()),
+            Type::Erased(_) => Err("an erased witness has no TypeScript form".to_owned()),
             Type::Meta(_) | Type::Skolem(_) | Type::Error => {
                 Err("the type is not fully known".to_owned())
             }

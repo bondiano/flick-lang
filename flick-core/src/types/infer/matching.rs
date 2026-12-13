@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use crate::diagnostics::Severity;
+use crate::diagnostics::{Severity, codes};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -10,6 +10,7 @@ use crate::syntax::patterns::{clause_arity, clause_parameters};
 use crate::types::Checker;
 use crate::types::handle::failed_pattern;
 use crate::types::lang::Lang;
+use crate::types::mutation::Binding;
 use crate::types::patterns::{Pat, is_pattern};
 use crate::types::ty::Type;
 use crate::types::typing::range;
@@ -20,6 +21,17 @@ impl Checker<'_> {
     pub(super) fn clause_function(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let params = vec![None; clause_arity(node)];
         let mut open = self.open_function(&params, expected, node);
+        if open
+            .stages
+            .iter()
+            .any(|(ty, _)| matches!(self.whnf(ty), Type::Erased(_)))
+        {
+            self.error(
+                codes::T111,
+                self.span(node),
+                "an `erased` parameter must be bound by an explicit parameter, not a clause function",
+            );
+        }
         let values = clause_parameters(node)
             .zip(&open.stages)
             .map(|(anchor, (ty, _))| {
@@ -45,13 +57,24 @@ impl Checker<'_> {
 
     pub(super) fn match_expr(&mut self, node: &Node, expected: Option<&Type>) -> Type {
         let mut nodes = node.nodes();
-        let scrutinee = nodes.next().map_or(Type::Error, |s| self.infer(s));
+        let Some(scrutinee_node) = nodes.next() else {
+            return self.match_arms(node, &Type::Error, expected);
+        };
+        if self.erased_local(scrutinee_node).is_some() {
+            return self.check_erased_match(node, scrutinee_node, expected);
+        }
+        let scrutinee = self.infer(scrutinee_node);
         self.match_arms(node, &scrutinee, expected)
     }
 
     /// Check all the written arms against a single subject, including the
     /// implicit product of arguments in a clause function.
-    fn match_arms(&mut self, node: &Node, scrutinee: &Type, expected: Option<&Type>) -> Type {
+    pub(in crate::types) fn match_arms(
+        &mut self,
+        node: &Node,
+        scrutinee: &Type,
+        expected: Option<&Type>,
+    ) -> Type {
         let result = expected.cloned().unwrap_or_else(|| self.fresh());
         let errors = self.diagnostics.len();
         // an inferred `match` takes the type of its first arm
@@ -113,6 +136,7 @@ impl Checker<'_> {
         let mut pat = Pat::Wild;
         let mut guarded = false;
         let mut span = self.span(arm);
+        let erased_arm = mem::replace(&mut self.cx.erased.match_arm, false);
         let frame = self.enter_arm();
         // only the pattern of a `match` arm tells the rows it meets
         let mut rows = self.error_rows.take();
@@ -142,12 +166,19 @@ impl Checker<'_> {
                     let child = failed_pattern(child, self.text).unwrap_or(child);
                     span = self.span(child);
                     self.error_rows = rows.take();
+                    let locals_before = self.cx.locals.len();
                     pat = self.bind_arm_pattern(child, scrutinee);
+                    if erased_arm {
+                        for local in &mut self.cx.locals[locals_before..] {
+                            local.binding = Binding::Erased;
+                        }
+                    }
                     rows = self.error_rows.take();
                 }
                 _ => {}
             }
         }
+        self.cx.erased.match_arm = erased_arm;
         self.error_rows = rows;
         if self.leave_arm(frame) {
             self.typing.dead_arms.insert(range(self.span(arm)));

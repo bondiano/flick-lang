@@ -27,6 +27,7 @@ impl Type {
                 }),
                 result: Box::new(f(result)),
             },
+            Type::Erased(inner) => Type::Erased(Box::new(f(inner))),
             Type::Tuple(items) => Type::Tuple(items.iter().map(&mut *f).collect()),
             Type::Index(index) => Type::Index(Box::new(index.map_types(f))),
             Type::Record(r) => Type::Record(row(r, f)),
@@ -106,6 +107,7 @@ impl Type {
                 }
                 f(result);
             }
+            Type::Erased(inner) => f(inner),
             Type::Tuple(items) => items.iter().for_each(f),
             Type::Index(index) => index.for_each_type(f),
             Type::Record(r) | Type::Row(r) => row(r, f),

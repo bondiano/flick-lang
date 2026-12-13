@@ -31,6 +31,11 @@ impl Decls {
                 };
                 self.index_kinds.insert(path.clone(), ik);
             }
+            if let Form::Adt { constructors, .. } = &def.form {
+                self.erased_witnesses
+                    .adts
+                    .insert(path.clone(), constructors.clone());
+            }
             if let Form::TypeLet { params, .. } = &def.form {
                 self.type_let_params.insert(path.clone(), params.len());
             }
@@ -43,6 +48,13 @@ impl Decls {
                 && let Some(def) = &export.definition
             {
                 record(&export.entity.module, &export.entity.name, def);
+            } else if export.entity.namespace == Namespace::Constructor
+                && let Some(scheme) = &export.scheme
+            {
+                self.erased_witnesses.ctors.insert(
+                    Path::new(&export.entity.module, &export.entity.name),
+                    scheme.clone(),
+                );
             }
         }
         for support in &interface.support_types {

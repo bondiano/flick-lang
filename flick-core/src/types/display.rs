@@ -193,6 +193,7 @@ impl Printer<'_, '_> {
                 effects,
                 result,
             } => self.print_fun(param, effects.as_deref(), result, prec, out),
+            Type::Erased(inner) => self.print_erased(inner, prec, out),
             Type::Tuple(items) => {
                 out.push('(');
                 for (i, item) in items.iter().enumerate() {
@@ -243,16 +244,11 @@ impl Printer<'_, '_> {
                 self.print_forall(vars, constraints, body, out);
             }),
             Type::Exists {
-                scope: _,
                 binder,
                 contract,
                 body,
-            } => parens(prec > Prec::Top, out, &mut |out| {
-                let _ = write!(out, "exists {binder} : ");
-                self.print(contract, Prec::Top, out);
-                out.push_str(". ");
-                self.print(body, Prec::Top, out);
-            }),
+                ..
+            } => self.print_exists(binder, contract, body, prec, out),
         }
     }
 

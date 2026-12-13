@@ -287,6 +287,7 @@ fn mentions_var(ty: &Type, var: &str) -> bool {
                     .as_ref()
                     .is_some_and(|e| mentions_var(&e.services, var) || mentions_var(&e.errors, var))
         }
+        Type::Erased(inner) => mentions_var(inner, var),
         Type::Tuple(items) => items.iter().any(|t| mentions_var(t, var)),
         Type::Record(row) | Type::Row(row) => {
             row.entries.iter().any(|(_, t)| mentions_var(t, var))

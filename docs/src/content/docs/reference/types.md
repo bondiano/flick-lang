@@ -377,3 +377,33 @@ constructor hides is `unknown`. A tag check narrows the value at a call site
 and inside a generic function, where the parameter stays generic. `Int` and
 `Float` are both `number`, and type equality such as `TypeEq a b` is not
 expressed ([limits](../gadts/#limits)).
+
+### Erased witnesses
+
+A pure arrow parameter annotated `erased T` accepts a user-defined GADT or ADT
+witness with a single statically determined, payload-free, constraint-free
+constructor (`FLICK-T111` otherwise). Call sites may pass only that constructor
+or forward an in-scope `erased` parameter; an erased parameter cannot be
+returned, stored in runtime data, passed to a non-erased parameter, or branched
+on at runtime. A single unguarded `match` arm refines indices during type
+checking, and the parameter, call arguments, and match are omitted from IR
+before optimization across VM, JS, Go, and WASM — including across module
+interfaces (`.iface`).
+
+```flick
+kind BatchShape = Empty | Present
+
+type Batch (s : BatchShape) a =
+  | EmptyBatch : Batch Empty a
+  | FilledBatch a (List a) : Batch Present a
+
+type NonEmptyEvidence (s : BatchShape) =
+  | PresentEvidence : NonEmptyEvidence Present
+
+head_value : erased (NonEmptyEvidence s) -> Batch s a -> a
+let head_value evidence batch =
+  match evidence with
+  | PresentEvidence ->
+    match batch with
+    | FilledBatch first _ -> first
+```
