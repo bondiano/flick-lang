@@ -66,6 +66,7 @@ fn superclasses_of_one_class_have_numbered_slots() {
     let class = Class {
         params: Vec::new(),
         supers: vec![sup("Convert"), sup("Convert"), sup("Eq")],
+        fundeps: Vec::new(),
         methods: Vec::new(),
     };
     let slots: Vec<_> = (0..4).map(|i| class.super_slot(i)).collect();
@@ -114,6 +115,7 @@ fn a_default_is_a_getter_of_the_method_type() {
         Class {
             params: vec!["a".into()],
             supers: Vec::new(),
+            fundeps: Vec::new(),
             methods: vec!["start".into()],
         },
     );
@@ -529,6 +531,7 @@ fn a_dictionary_identifies_the_predicate_and_its_last_argument() {
         Class {
             params: vec!["a".into(), "b".into()],
             supers: vec![],
+            fundeps: vec![],
             methods: vec![],
         },
     );
