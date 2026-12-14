@@ -3,10 +3,10 @@ title: "Server functions"
 ---
 
 A `server fn` is a function that runs on the server and that any code,
-the browser included, calls by its name. It is a block of the plugin
-`server` of `std`, which a file imports from `Server`; from one declaration
-the plugin writes the endpoint, the client call and the codecs of what
-crosses the network, so the two sides cannot disagree.
+the browser included, calls by its name. Declare the `rpc` package in
+[project dependencies](../project/#flick-dependencies). The built-in
+`server` plugin generates the endpoint, the client call and the codecs
+from one declaration. Import `Server` to name the service or handler.
 
 ```flick
 module App.Shop exposing (Order, OutOfStock, place)
@@ -20,7 +20,7 @@ type alias Order = { item : String; count : Float }
 type error OutOfStock = OutOfStock String
   deriving Schema
 
-/// Up to three of an item.
+/// count <= 3
 place : Order ->{Server.Server, App.Db.Db; OutOfStock} String
 server fn place order =
   if order.count > 3 then Fail.fail (OutOfStock order.item)
@@ -37,14 +37,13 @@ parameters, the services it needs and its errors. Only the last arrow runs:
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
-place : Order ->{; Rpc.ClientError, OutOfStock} String
+place : Order ->{Async; Rpc.ClientError, OutOfStock} String
 # let place order = order.item
 ```
 
-The call needs no service, so a client entry may reach it
-(`target = "client"`, see `FLICK-E009`), and it
-is a task like any other: `Atom.task (task { place order })`, or the body of
-an action. A declared error comes back as itself; `Rpc.ClientError` says
+The client call can suspend, so it requires `Async`. The server supplies
+`Server.Server` and `App.Db.Db`. A client entry can therefore make the
+call inside an action or a task such as `Atom.task (task { place order })`. A declared error comes back as itself; `Rpc.ClientError` says
 the call did not reach the server or its answer did not decode. A call goes
 to `Server.path` (`/_flick/fn`) at the origin of the innermost
 `Server.with_origin`, and without one at the page's origin in a browser
@@ -76,7 +75,7 @@ server from a variable reads it itself and names `Host.Environment` in its row:
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
-# place : Order ->{; Rpc.ClientError, OutOfStock} String
+# place : Order ->{Async; Rpc.ClientError, OutOfStock} String
 # let place order = order.item
 #
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit

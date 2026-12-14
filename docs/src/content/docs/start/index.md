@@ -6,6 +6,10 @@ description: A short path into Flick. You can stop after any step.
 A short path into Flick. Each step stands on its own, so stop whenever you
 have what you came for.
 
+Prefer to read code first? [Flick in Y Minutes](./flick-in-y-minutes/)
+takes you from your first `let` to effects and server functions. Each section
+links to the relevant language rules and guides.
+
 1. **Try it without installing anything.** The
    [playground](../play/) runs the real compiler in your browser. Press **Run**
    on an example, then break it and read the error.

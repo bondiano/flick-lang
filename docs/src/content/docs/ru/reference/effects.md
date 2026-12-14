@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 0733672dcfbfd885
+source_hash: 234141fbf1f4d11b
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -288,8 +288,9 @@ log_line : String ->{Log} Unit
 `task { body }` создаёт `Eff r e a`, но не запускает вычисление.
 Вызовы из тела определяют строки `r` и `e`. `await t` выполняет `t`
 один раз в текущем файбере и снимает ровно один слой: ожидание
-`Eff r e (Eff r2 e2 a)` даёт `Eff r2 e2 a`. Применение `await`
-к значению, которое не является `Eff`, вызывает `FLICK-T003`.
+`Eff r e (Eff r2 e2 a)` даёт `Eff r2 e2 a`. Оператор `await` также принимает
+[ленивые значения](#lazy) и значения других типов с
+[экземпляром `Awaitable`](#awaitable).
 
 `Effect.void : Eff none none Unit` — холодное вычисление, которое возвращает
 `()`, не требует сервисов и не имеет ожидаемых ошибок. Передавайте его туда,
@@ -319,6 +320,30 @@ let twice job = await job + await job
   модуля и действует там, где функция вызвана по имени. Конвейер `x |> f`
   по-прежнему сначала вычисляет `x`.
 - `~` ставится только на параметр типа `Eff` (`FLICK-T076`).
+
+### `Awaitable`
+
+`await value` вызывает `Awaitable.await value`. В `Awaitable t r e a` тип
+операнда `t` определяет требуемые сервисы `r`, возможные типизированные
+ошибки `e` и тип результата `a`. Во Flick есть экземпляры для `Eff`
+и `Lazy`. Добавим ещё один для `Ready`, который хранит готовое значение.
+
+```flick
+type Ready a = Ready a
+
+instance Awaitable (Ready a) {} {} a =
+  let await (Ready x) = x
+
+unwrap : Awaitable t r e a => t ->{r; e} a
+let unwrap value = await value
+
+answer : Unit ->{} Int
+let answer () = unwrap (Ready 42)
+```
+
+Функция `unwrap` принимает значения всех трёх типов. Для `Int` экземпляра
+`Awaitable` нет, поэтому для `await 42` компилятор выдаст ошибку
+[`E-AWAITABLE-MISSING`](../errors/e-awaitable-missing/).
 
 ## `lazy`
 
@@ -738,7 +763,7 @@ let escaped body =
   let cell = Ref.make zero
   try body () with
   | Emit.emit _ ->
-    // FLICK-G002: `resume` остаётся в ветках своего handler
+    // FLICK-G002: `resume` stays in the arms of its handler
     Ref.set cell resume
     0
 ```

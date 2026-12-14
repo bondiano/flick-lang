@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: 3d479363d8d6a489
+source_hash: 89c49b27e029b480
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -191,7 +191,10 @@ A callback with unknown retention does not accept a scoped handle or a closure c
 
 ## One signature and an explicit mode of the foreign call
 
-The modes are `pure`, `sync`, `async`, `effect` and `blocked` (see [FFI](#ffi)). The full source signature stands above the declaration; `arity`, `this`, `catch`, the nullable mapping, retention and cancellation are set by binding metadata.
+Write the full signature above the declaration. For plain `foreign`, a row
+with `Async` indicates a promise. Without `Async` the call is synchronous.
+See [FFI](#ffi) for `pure`, `effect` and `blocked`. Binding metadata sets
+`arity`, `this`, `catch`, the nullable mapping, retention and cancellation.
 
 ```flick
 # import File exposing (Path)

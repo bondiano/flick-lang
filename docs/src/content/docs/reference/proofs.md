@@ -34,8 +34,9 @@ rules below. `proof` is a keyword only at the start of a declaration, and
 | `holds p` | the `Bool` `p` is `true`, as `equal p true` |
 | `same_type A B` | the two types are the same type |
 
-A parameter `(h : goal)` is a premise: the proof may use `h` as a proof of
-`goal`, and a lemma that has premises needs proofs of them.
+A premise such as `(h : equal x y)` lets a proof use `h` as evidence that
+`x` equals `y`. To apply a lemma with premises, supply a proof of each one.
+Premises may use `equal` or `holds`. A `same_type` premise gives `FLICK-T082`.
 
 ```flick
 is_some : Option a -> Bool
@@ -47,6 +48,36 @@ proof some_is_some (x : a) where holds (is_some (Some x)) = refl
 
 proof lifted (x : a) (y : a) (h : equal x y)
 where equal (Some x) (Some y) = cong (fun z -> Some z) h
+```
+
+### Computed indices
+
+The two sides of `same_type` can use
+[type-level functions](../syntax/#types-rows-and-kinds). Here the proof
+kernel repeats the checker's calculation of `Next 2` and checks each step.
+Both sides reduce to `Page 3`, so `refl` proves the goal.
+
+```flick
+type Page (n : Nat) = Page
+
+type Next : Nat -> Nat
+type let Next n = n + 1
+
+proof third where same_type (Page (Next 2)) (Page 3) = refl
+```
+
+Changing the right side to `Page 4` gives `FLICK-T080`. Even identical
+sides must be well defined. Subtracting one from zero at kind `Nat` falls
+outside the domain of subtraction, so the kernel rejects this goal before
+comparing the types.
+
+```flick fail T082
+type Page (n : Nat) = Page
+
+type Previous : Nat -> Nat
+type let Previous n = n - 1
+
+proof below where same_type (Page (Previous 0)) (Page (Previous 0)) = refl
 ```
 
 ## Rules

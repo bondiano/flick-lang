@@ -1,6 +1,6 @@
 ---
 title: "Доказательства"
-source_hash: 43a2c65c82fdd00e
+source_hash: d9b5782e57452b57
 ---
 
 `proof` формулирует свойство определений модуля и доказывает его.
@@ -36,8 +36,10 @@ proof same where same_type a a = refl
 | `holds p` | `Bool` `p` равен `true`, как `equal p true` |
 | `same_type A B` | два типа — один и тот же тип |
 
-Параметр `(h : goal)` — посылка: доказательство может использовать `h` как
-доказательство `goal`, а лемме с посылками нужны их доказательства.
+Если у леммы есть посылка `(h : equal x y)`, в её доказательстве можно
+использовать `h` как доказательство равенства `x` и `y`. При применении
+леммы нужно доказать каждую посылку. В посылках допустимы `equal` и
+`holds`. За `same_type` в посылке компилятор выдаст `FLICK-T082`.
 
 ```flick
 is_some : Option a -> Bool
@@ -49,6 +51,37 @@ proof some_is_some (x : a) where holds (is_some (Some x)) = refl
 
 proof lifted (x : a) (y : a) (h : equal x y)
 where equal (Some x) (Some y) = cong (fun z -> Some z) h
+```
+
+### Вычисляемые индексы
+
+По обе стороны `same_type` можно использовать
+[функции уровня типов](../syntax/#типы-строки-и-кинды). Здесь ядро
+доказательств заново вычисляет `Next 2` и сверяет ход вычисления с тем,
+что записал модуль проверки типов. Обе стороны сводятся к `Page 3`, поэтому
+достаточно `refl`.
+
+```flick
+type Page (n : Nat) = Page
+
+type Next : Nat -> Nat
+type let Next n = n + 1
+
+proof third where same_type (Page (Next 2)) (Page 3) = refl
+```
+
+Если заменить правую часть на `Page 4`, получим `FLICK-T080`. Даже когда
+обе стороны записаны одинаково, вычисления должны быть определены.
+Вычитание единицы из нуля не определено для `Nat`, поэтому ядро отклоняет
+следующую цель ещё до сравнения типов.
+
+```flick fail T082
+type Page (n : Nat) = Page
+
+type Previous : Nat -> Nat
+type let Previous n = n - 1
+
+proof below where same_type (Page (Previous 0)) (Page (Previous 0)) = refl
 ```
 
 ## Правила

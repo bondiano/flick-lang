@@ -665,8 +665,8 @@ errors itself.
 An entry marked `target = "client"` runs in a browser: nothing its `main`
 reaches may need `Server` (`FLICK-E009`, with the path to it), so its bundle
 holds no server module and no secret. Such code reaches the server through
-a [`server fn`](../server-fn/): the client calls it by name and needs no
-service for it, while a server entry serves it with `Server.handler`.
+a [`server fn`](../server-fn/). The client calls it by name and needs
+`Async`. The server entry serves it with `Server.handler`.
 `flick new --template fullstack` writes such a pair, and `flick dev` runs the
 server entry and Vite for the page:
 
