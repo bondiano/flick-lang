@@ -170,6 +170,7 @@ codes! {
     T108 = Types 108, "one-shot closure capturing a non-duplicable value used as reusable";
     T109 = Types 109, "reading a non-duplicable value through shared or aliased storage";
     T110 = Types 110, "effect continuation `resume` duplicates or drops live ownership obligations";
+    T111 = Types 111, "invalid erased witness annotation, argument, or runtime use";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

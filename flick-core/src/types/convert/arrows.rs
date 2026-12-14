@@ -15,8 +15,24 @@ use crate::types::ty::Type;
 
 impl Checker<'_> {
     /// The parameter `node` of an arrow. `~T` is `T`, which must be an `Eff`
-    /// (`FLICK-T076` otherwise).
-    pub(super) fn parameter(&mut self, node: &Node, free: Free) -> Type {
+    /// (`FLICK-T076` otherwise). `erased T` wraps an eligible user-defined
+    /// witness type on a pure arrow (`FLICK-T111` otherwise).
+    pub(super) fn parameter(&mut self, node: &Node, effectful: bool, free: Free) -> Type {
+        if node.kind == K::ErasedType {
+            let Some(inner) = node.nodes().next() else {
+                return Type::Error;
+            };
+            if effectful {
+                self.error(
+                    codes::T111,
+                    self.span(node),
+                    "an `erased` witness parameter requires a pure arrow `->`, not an effectful arrow",
+                );
+            }
+            let ty = self.ty(inner, &Kind::Type, free);
+            self.validate_erased_witness_type(&ty, self.span(inner));
+            return Type::Erased(Box::new(ty));
+        }
         let inner = (node.kind == K::SuspendedType)
             .then(|| node.nodes().next())
             .flatten();
@@ -32,6 +48,21 @@ impl Checker<'_> {
             self.error(codes::T076, self.span(node), message);
         }
         ty
+    }
+
+    /// `erased T` other than as the parameter of a pure arrow: `FLICK-T111`.
+    pub(super) fn misplaced_erased(
+        &mut self,
+        node: &Node,
+        expected: &Kind,
+        free: Free,
+    ) -> (Type, Kind) {
+        let message = "`erased` marks a witness parameter of a pure function, left of its `->`";
+        self.error(codes::T111, self.span(node), message);
+        match node.nodes().next() {
+            Some(inner) => (self.ty(inner, expected, free), expected.clone()),
+            None => (Type::Error, Kind::Type),
+        }
     }
 
     /// `~T` other than as the parameter of an arrow: `FLICK-T076`, and `T`.

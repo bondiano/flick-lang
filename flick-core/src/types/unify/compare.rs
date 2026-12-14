@@ -329,6 +329,7 @@ impl Checker<'_> {
                 self.unify(p1, p2)?;
                 self.unify(r1, r2)
             }
+            (Type::Erased(x), Type::Erased(y)) => self.unify(x, y),
             (Type::Tuple(x), Type::Tuple(y)) if x.len() == y.len() => {
                 x.iter().zip(y).try_for_each(|(x, y)| self.unify(x, y))
             }

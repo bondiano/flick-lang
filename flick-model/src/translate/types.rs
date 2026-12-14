@@ -15,7 +15,9 @@ use crate::syntax::{Name, Path};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 mod contracts;
+pub mod erased;
 pub(crate) mod index;
+use erased::ErasedWitnesses;
 use index::GAP;
 mod record_queries;
 #[cfg(test)]
@@ -88,6 +90,7 @@ pub(crate) struct Types<'a> {
     vars: Vec<(Rc<str>, Kind)>,
     /// How many parameters each `type let` takes, when known.
     lets: Option<&'a HashMap<Path, usize>>,
+    erased: Option<&'a ErasedWitnesses>,
     lacks: Vec<record_queries::Absence>,
 }
 
@@ -97,6 +100,7 @@ impl<'a> Types<'a> {
             params,
             vars: Vec::new(),
             lets: None,
+            erased: None,
             lacks: Vec::new(),
         }
     }
@@ -107,11 +111,18 @@ impl<'a> Types<'a> {
         self
     }
 
+    /// Translation that erases `erased W -> ...` witness parameter stages.
+    pub fn with_erased(mut self, erased: &'a ErasedWitnesses) -> Self {
+        self.erased = Some(erased);
+        self
+    }
+
     fn under(&self, vars: &[Binder], constraints: &[fc::Type]) -> Self {
         let mut inner = Self {
             params: self.params,
             vars: self.vars.clone(),
             lets: self.lets,
+            erased: self.erased,
             lacks: self
                 .lacks
                 .iter()
@@ -129,6 +140,14 @@ impl<'a> Types<'a> {
     }
     /// Class constraints pass dictionaries; Outlives stays in Θ.
     pub fn scheme(&self, t: &fc::Type) -> Scheme {
+        let owned;
+        let t = match self.erased {
+            Some(erased) => {
+                owned = erased.erase(t);
+                &owned
+            }
+            None => t,
+        };
         match t {
             fc::Type::Forall {
                 vars,

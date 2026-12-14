@@ -61,7 +61,7 @@ impl Checker<'_> {
         // a number, or a type that holds the variable, may still be what a
         // waiting call reduces to: decide it once the call reduces
         let head = self.whnf(&t);
-        if is_storage_slot(&head) {
+        if is_storage_slot(&head) || matches!(head, Type::Erased(_)) {
             return Err(Mismatch::Types(variable, t));
         }
         if waits(&head)

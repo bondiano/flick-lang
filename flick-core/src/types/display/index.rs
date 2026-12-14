@@ -8,6 +8,37 @@ use crate::types::lang;
 use crate::types::ty::{Builtin, Fun, Index, Type};
 
 impl Printer<'_, '_> {
+    pub(super) fn print_erased(&self, inner: &Type, prec: Prec, out: &mut String) {
+        if prec >= Prec::Arg {
+            out.push('(');
+        }
+        out.push_str("erased ");
+        self.print(inner, Prec::Arg, out);
+        if prec >= Prec::Arg {
+            out.push(')');
+        }
+    }
+
+    pub(super) fn print_exists(
+        &self,
+        binder: &str,
+        contract: &Type,
+        body: &Type,
+        prec: Prec,
+        out: &mut String,
+    ) {
+        if prec > Prec::Top {
+            out.push('(');
+        }
+        let _ = write!(out, "exists {binder} : ");
+        self.print(contract, Prec::Top, out);
+        out.push_str(". ");
+        self.print(body, Prec::Top, out);
+        if prec > Prec::Top {
+            out.push(')');
+        }
+    }
+
     pub(super) fn print_index(&self, index: &Index, prec: Prec, out: &mut String) {
         let applied = |head: &str, args: &[&Type], out: &mut String| {
             if args.is_empty() {

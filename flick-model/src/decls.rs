@@ -13,6 +13,7 @@ use flick_core::types::{self as fc, Form, default_method};
 
 use crate::syntax::{Name, Path};
 use crate::translate::instance;
+use crate::translate::types::erased::ErasedWitnesses;
 use crate::translate::types::{Types, binders};
 use crate::type_let;
 use crate::type_let::kinds::{IndexKind, KindDecl, PositivityError};
@@ -141,6 +142,8 @@ pub struct Decls {
     pub recursive_type_lets: HashSet<Path>,
     /// The body of each `type let` the model can reduce.
     pub type_lets: HashMap<Path, type_let::Body>,
+    /// ADT constructor inventory for erasing `erased W -> ...` witness stages.
+    pub(crate) erased_witnesses: ErasedWitnesses,
 }
 
 /// The arity of a constructor's scheme: its arrows.
@@ -180,6 +183,7 @@ impl Decls {
                     if let Some(t) = &export.scheme {
                         let scheme = Types::new(&self.params)
                             .with_lets(&self.type_let_params)
+                            .with_erased(&self.erased_witnesses)
                             .scheme(t);
                         self.values.insert(path, scheme);
                     }
@@ -207,7 +211,9 @@ impl Decls {
     }
 
     fn add_type_export(&mut self, path: Path, form: &Form) {
-        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
+        let tr = Types::new(&self.params)
+            .with_lets(&self.type_let_params)
+            .with_erased(&self.erased_witnesses);
         match form {
             Form::Adt { constructors, .. } => {
                 let names = constructors
@@ -224,7 +230,7 @@ impl Decls {
                 opaque,
             } => {
                 let vars: Vec<Name> = params.iter().map(|p| Name::from(p.as_str())).collect();
-                let body_ty = tr.ty(body);
+                let body_ty = tr.ty(&self.erased_witnesses.erase(body));
                 if !opaque {
                     self.transparent_aliases
                         .insert(path.clone(), (vars.clone(), body_ty.clone()));
@@ -298,7 +304,9 @@ impl Decls {
     }
 
     fn add_support_instances_and_locals(&mut self, interface: &Interface) {
-        let tr = Types::new(&self.params).with_lets(&self.type_let_params);
+        let tr = Types::new(&self.params)
+            .with_lets(&self.type_let_params)
+            .with_erased(&self.erased_witnesses);
         for support in &interface.support_types {
             if let Form::ModuleContract { requirements } = &support.definition.form {
                 let path = Path::new(&support.entity.module, &support.entity.name);

@@ -1,6 +1,6 @@
 ---
 title: "Кинды и типы"
-source_hash: bbeba33ca34c164b
+source_hash: 97bb74790f5de622
 ---
 
 После разрешения имён компилятор проверяет типы в каждом модуле без
@@ -399,3 +399,34 @@ let coerce a b x =
 функции, где параметр остаётся обобщённым. `Int` и `Float` оба `number`, а
 равенство типов вроде `TypeEq a b` не выражается
 ([ограничения](../gadts/#ограничения)).
+
+### Стираемые свидетели
+
+Параметр чистой стрелки с аннотацией `erased T` принимает пользовательский
+свидетель GADT или ADT с единственным статически определённым конструктором без
+полей полезной нагрузки и без ограничений классов типов (иначе `FLICK-T111`). В
+месте вызова допускается передавать только этот конструктор либо пробрасывать
+`erased`-параметр из области видимости; стираемый параметр нельзя возвращать,
+сохранять в исполняемых данных, передавать в обычный параметр или использовать
+для ветвления во время исполнения. Единственная ветвь `match` без `when`
+уточняет индексы при проверке типов, а сам параметр, аргументы вызовов и `match`
+исключаются из IR ещё до оптимизации для VM, JS, Go и WASM — в том числе через
+интерфейсы модулей (`.iface`).
+
+```flick
+kind BatchShape = Empty | Present
+
+type Batch (s : BatchShape) a =
+  | EmptyBatch : Batch Empty a
+  | FilledBatch a (List a) : Batch Present a
+
+type NonEmptyEvidence (s : BatchShape) =
+  | PresentEvidence : NonEmptyEvidence Present
+
+head_value : erased (NonEmptyEvidence s) -> Batch s a -> a
+let head_value evidence batch =
+  match evidence with
+  | PresentEvidence ->
+    match batch with
+    | FilledBatch first _ -> first
+```

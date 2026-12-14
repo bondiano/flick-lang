@@ -102,6 +102,7 @@ pub(super) fn collect_external_type_modules(ty: &Type, out: &mut BTreeSet<String
                 collect_external_type_modules(&eff.errors, out);
             }
         }
+        Type::Erased(inner) => collect_external_type_modules(inner, out),
         Type::Tuple(items) => {
             for item in items {
                 collect_external_type_modules(item, out);

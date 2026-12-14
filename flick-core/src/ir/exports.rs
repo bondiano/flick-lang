@@ -116,8 +116,14 @@ fn sync_stages(scheme: &Type) -> Option<usize> {
             Type::Forall { body, .. } => ty = body,
             Type::Captured { ty: inner, .. } | Type::Bounded { ty: inner, .. } => ty = inner,
             Type::Fun {
-                effects, result, ..
+                param,
+                effects,
+                result,
             } => {
+                if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
+                    ty = result;
+                    continue;
+                }
                 stages += 1;
                 match effects {
                     None => ty = result,

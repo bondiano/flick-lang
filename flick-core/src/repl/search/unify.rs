@@ -178,6 +178,7 @@ impl Matcher {
                 }
             }
             Type::Forall { body, .. } => self.lower_cand(body, in_capture),
+            Type::Erased(inner) => self.lower_cand(inner, false),
             Type::Exists { .. }
             | Type::Index(_)
             | Type::Meta(_)
@@ -236,6 +237,7 @@ impl Matcher {
                 }
             }
             Type::Forall { body, .. } => self.lower_query(body),
+            Type::Erased(inner) => self.lower_query(inner),
             Type::Exists { .. }
             | Type::Index(_)
             | Type::Meta(_)

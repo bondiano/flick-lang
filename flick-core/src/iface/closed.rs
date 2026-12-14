@@ -101,6 +101,7 @@ fn type_is_closed(ty: &Type) -> bool {
                 })
                 && type_is_closed(result)
         }
+        Type::Erased(inner) => type_is_closed(inner),
         Type::Tuple(items) => items.iter().all(type_is_closed),
         Type::Record(row) | Type::Row(row) => row_is_closed(row),
         Type::Union(left, right) => type_is_closed(left) && type_is_closed(right),

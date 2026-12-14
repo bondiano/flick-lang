@@ -208,6 +208,15 @@ impl Checker<'_> {
                 effects,
                 result,
             } => {
+                if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
+                    return Type::Fun {
+                        param: param.clone(),
+                        effects: None,
+                        result: Box::new(
+                            self.rows_of_stages(result, held, kinds, fresh, depth, quantify),
+                        ),
+                    };
+                }
                 let param = self.rows_of_param(param, kinds, fresh, quantify);
                 let mut held = held.clone();
                 let mut reached = self.parameter_captures(&param);
