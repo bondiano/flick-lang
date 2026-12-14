@@ -1,17 +1,63 @@
 //! Fast-path Go runtime call lowerings (`Queue.offer_all` for `List.range` and
 //! typed slices, typed `Ref Int` get/set, and fused `Stream` pipeline entry).
 
-use flick_ir::{Expr, ExprKind, Stage};
+use flick_ir::{Expr, ExprKind, IrType, Lang, Stage};
 use flick_pretty::Document;
 
-use super::Gen;
 use super::arith::Native;
-use super::go_type::{GoType, Typed, Want};
+use super::go_type::{GoType, Typed, Want, unfold_head};
 use super::layout::{Code, call};
 use super::stream_fuse::{StreamSink, peel_call};
+use super::{Gen, RefSync};
 
 fn is_queue_slice_direct(elem: &GoType) -> bool {
     matches!(elem, GoType::Scalar(_) | GoType::Record(_))
+}
+
+fn ref_scalar_names(n: Native, local: bool) -> Option<(&'static str, &'static str, &'static str)> {
+    match (n, local) {
+        (Native::Int, false) => Some((
+            "flickrt.RefMakeInt",
+            "flickrt.RefGetInt",
+            "flickrt.RefSetInt",
+        )),
+        (Native::Int, true) => Some((
+            "flickrt.RefMakeIntLocal",
+            "flickrt.RefGetIntLocal",
+            "flickrt.RefSetIntLocal",
+        )),
+        (Native::Int64, false) => Some((
+            "flickrt.RefMakeInt64",
+            "flickrt.RefGetInt64",
+            "flickrt.RefSetInt64",
+        )),
+        (Native::Int64, true) => Some((
+            "flickrt.RefMakeInt64Local",
+            "flickrt.RefGetInt64Local",
+            "flickrt.RefSetInt64Local",
+        )),
+        (Native::Float, false) => Some((
+            "flickrt.RefMakeFloat",
+            "flickrt.RefGetFloat",
+            "flickrt.RefSetFloat",
+        )),
+        (Native::Float, true) => Some((
+            "flickrt.RefMakeFloatLocal",
+            "flickrt.RefGetFloatLocal",
+            "flickrt.RefSetFloatLocal",
+        )),
+        (Native::Bool, false) => Some((
+            "flickrt.RefMakeBool",
+            "flickrt.RefGetBool",
+            "flickrt.RefSetBool",
+        )),
+        (Native::Bool, true) => Some((
+            "flickrt.RefMakeBoolLocal",
+            "flickrt.RefGetBoolLocal",
+            "flickrt.RefSetBoolLocal",
+        )),
+        _ => None,
+    }
 }
 
 impl<'a> Gen<'a> {
@@ -45,9 +91,9 @@ impl<'a> Gen<'a> {
                 && self.input.own_module("Ref").is_none()
                 && args.len() == 1
                 && self.foreign_module_export("Ref", name, 0) == Some(("flick:rt", "refGet"))
-                && self.go_type_of(e.ty.as_deref()) == Some(GoType::Scalar(Native::Int))
+                && let Some(n) = self.ref_get_scalar(args[0].0, e)
             {
-                return Some(GoType::Scalar(Native::Int));
+                return Some(GoType::Scalar(n));
             }
         }
         if !self.specialized {
@@ -189,8 +235,33 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn try_typed_ref_call(&mut self, e: &Expr) -> Option<Typed<'a>> {
-        let (head, args) = peel_call(e);
+    fn ref_elem_scalar(&self, ty: Option<&IrType>) -> Option<Native> {
+        let decls = self.decls?;
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        let IrType::Named { module, name, args } = unfolded.as_ref() else {
+            return None;
+        };
+        if !self.input.lang.is(Lang::Ref, module, name) || args.len() != 1 {
+            return None;
+        }
+        match self.go_type_of(Some(&args[0]))? {
+            GoType::Scalar(n) if ref_scalar_names(n, false).is_some() => Some(n),
+            _ => None,
+        }
+    }
+
+    fn ref_get_scalar(&self, r: &Expr, e: &Expr) -> Option<Native> {
+        if let Some(n) = self.ref_elem_scalar(r.ty.as_deref()) {
+            return Some(n);
+        }
+        match self.go_type_of(e.ty.as_deref())? {
+            GoType::Scalar(n) if ref_scalar_names(n, false).is_some() => Some(n),
+            _ => None,
+        }
+    }
+
+    fn try_typed_ref_call(&mut self, expr: &Expr) -> Option<Typed<'a>> {
+        let (head, args) = peel_call(expr);
         let ExprKind::Global { module, name, .. } = &head.kind else {
             return None;
         };
@@ -198,37 +269,124 @@ impl<'a> Gen<'a> {
             return None;
         }
         let (_, export) = self.foreign_module_export("Ref", name, 0)?;
-        let a = self.a;
-        let int_gt = GoType::Scalar(Native::Int);
+        let local = self.ref_sync == RefSync::SingleFiber;
         match (export, args.as_slice()) {
-            ("refGet", [(r, _, _)]) if self.go_type_of(e.ty.as_deref()) == Some(int_gt.clone()) => {
-                let rv = self.expr(r);
-                Some(Typed {
-                    code: Code::call(call(a, "flickrt.RefGetInt", [rv.doc])),
-                    ty: Some(int_gt),
-                })
-            }
-            ("refSet", [(r, Stage::Pure, _), (v, _, v_first)])
-                if self.go_type_of(v.ty.as_deref()) == Some(int_gt.clone())
-                    || self.predict_go_type(v, &[]) == Some(int_gt.clone()) =>
-            {
-                let (r_d, v_d) = if *v_first {
-                    let v_raw = self.eval(v, Want::Exact(&int_gt));
-                    let vv = self.spill_typed(v_raw);
-                    let rv = self.expr(r);
-                    (rv.doc, vv.code.doc)
-                } else {
-                    let r_raw = self.expr(r);
-                    let rv = self.spill(r_raw);
-                    let vv = self.expr_into(v, Some(&int_gt));
-                    (rv.doc, vv.doc)
-                };
-                Some(Typed {
-                    code: Code::call(call(a, "flickrt.RefSetInt", [r_d, v_d])),
-                    ty: None,
-                })
+            ("refMake", [(val_expr, _, _)]) => self.try_typed_ref_make(expr, val_expr, local),
+            ("refGet", [(cell_expr, _, _)]) => self.try_typed_ref_get(expr, cell_expr, local),
+            ("refSet", [(cell_expr, Stage::Pure, _), (val_expr, _, val_first)]) => {
+                self.try_typed_ref_set(cell_expr, val_expr, *val_first, local)
             }
             _ => None,
         }
+    }
+
+    fn try_typed_ref_make(
+        &mut self,
+        call_expr: &Expr,
+        val_expr: &Expr,
+        local: bool,
+    ) -> Option<Typed<'a>> {
+        let arena = self.a;
+        if let Some(native) = self.ref_elem_scalar(call_expr.ty.as_deref()) {
+            let (make_fn, _, _) = ref_scalar_names(native, local)?;
+            let gt = GoType::Scalar(native);
+            let val_doc = self.expr_into(val_expr, Some(&gt));
+            return Some(Typed {
+                code: Code::call(call(arena, make_fn, [val_doc.doc])),
+                ty: None,
+            });
+        }
+        if local {
+            let val_doc = self.expr(val_expr);
+            return Some(Typed {
+                code: Code::call(call(arena, "flickrt.RefMakeLocal", [val_doc.doc])),
+                ty: None,
+            });
+        }
+        None
+    }
+
+    fn try_typed_ref_get(
+        &mut self,
+        call_expr: &Expr,
+        ref_expr: &Expr,
+        local: bool,
+    ) -> Option<Typed<'a>> {
+        let arena = self.a;
+        if let Some(native) = self.ref_get_scalar(ref_expr, call_expr) {
+            let (_, get_fn, _) = ref_scalar_names(native, local)?;
+            let ref_doc = self.expr(ref_expr);
+            return Some(Typed {
+                code: Code::call(call(arena, get_fn, [ref_doc.doc])),
+                ty: Some(GoType::Scalar(native)),
+            });
+        }
+        if local {
+            let ref_doc = self.expr(ref_expr);
+            return Some(Typed {
+                code: Code::call(call(arena, "flickrt.RefGetLocal", [ref_doc.doc])),
+                ty: None,
+            });
+        }
+        None
+    }
+
+    fn try_typed_ref_set(
+        &mut self,
+        cell_expr: &Expr,
+        val_expr: &Expr,
+        val_first: bool,
+        local: bool,
+    ) -> Option<Typed<'a>> {
+        let arena = self.a;
+        let scalar = self.ref_elem_scalar(cell_expr.ty.as_deref()).or_else(|| {
+            if cell_expr.ty.is_some() {
+                return None;
+            }
+            match self
+                .go_type_of(val_expr.ty.as_deref())
+                .or_else(|| self.predict_go_type(val_expr, &[]))?
+            {
+                GoType::Scalar(native) if ref_scalar_names(native, false).is_some() => Some(native),
+                _ => None,
+            }
+        });
+        if let Some(native) = scalar {
+            let (_, _, set_fn) = ref_scalar_names(native, local)?;
+            let gt = GoType::Scalar(native);
+            let (cell_doc, val_doc) = if val_first {
+                let val_raw = self.eval(val_expr, Want::Exact(&gt));
+                let val_sp = self.spill_typed(val_raw);
+                let cell_raw = self.expr(cell_expr);
+                (cell_raw.doc, val_sp.code.doc)
+            } else {
+                let cell_raw = self.expr(cell_expr);
+                let cell_sp = self.spill(cell_raw);
+                let val_raw = self.expr_into(val_expr, Some(&gt));
+                (cell_sp.doc, val_raw.doc)
+            };
+            return Some(Typed {
+                code: Code::call(call(arena, set_fn, [cell_doc, val_doc])),
+                ty: None,
+            });
+        }
+        if local {
+            let (cell_doc, val_doc) = if val_first {
+                let val_raw = self.expr(val_expr);
+                let val_sp = self.spill(val_raw);
+                let cell_raw = self.expr(cell_expr);
+                (cell_raw.doc, val_sp.doc)
+            } else {
+                let cell_raw = self.expr(cell_expr);
+                let cell_sp = self.spill(cell_raw);
+                let val_raw = self.expr(val_expr);
+                (cell_sp.doc, val_raw.doc)
+            };
+            return Some(Typed {
+                code: Code::call(call(arena, "flickrt.RefSetLocal", [cell_doc, val_doc])),
+                ty: None,
+            });
+        }
+        None
     }
 }
