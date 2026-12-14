@@ -81,8 +81,15 @@ structure HandlerEffect where
   ops : List HandlerOp
   deriving DecidableEq, Repr, BEq, Inhabited
 
+/-- The six checked local array primitives. Dynamic bounds errors are
+handled in Flick before a load or store reaches this machine. -/
+inductive LocalArrayOp where
+  | make | fromList | length | load | store | toList
+  deriving DecidableEq, Repr, BEq, Inhabited
+
 /-- Semantic classification of `flick_ir::memory::Intrinsic` for operational stepping. -/
 inductive IntrinsicKind where
+  | localArray (op : LocalArrayOp)
   | refMake
   | refGet
   | refSet
@@ -396,7 +403,7 @@ def IntrinsicKind.ruleName : IntrinsicKind → RuleName
   | .fiberJoin => .fiber_join
   | .fiberYield => .fiber_yield
   | .fiberInterrupt => .fiber_interrupt
-  | .asyncOther _ => .op_intrinsic
+  | .asyncOther _ | .localArray _ => .op_intrinsic
   | .hostPrint | .hostPrimitive _ | .hostService _ | .cli _ => .host_call
   | .pure _ => .intrinsic_pure
 

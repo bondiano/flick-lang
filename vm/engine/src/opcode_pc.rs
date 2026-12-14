@@ -126,6 +126,7 @@ impl Instr {
             | Self::LayerMerge { .. }
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
+            | Self::LocalArray { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }
@@ -276,6 +277,7 @@ impl Instr {
             | Self::LayerMerge { .. }
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
+            | Self::LocalArray { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }

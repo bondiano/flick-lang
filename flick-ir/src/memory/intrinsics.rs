@@ -176,6 +176,28 @@ pub enum Intrinsic {
     Cli(CliIntrinsic),
     /// Native O(1) amortized ring-buffer `Queue` primitives (`packages/std/src/Queue.fl`).
     Queue(QueueIntrinsic),
+    /// Fixed-length slots owned by the execution of a checked mutable region.
+    LocalArray(LocalArrayIntrinsic),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalArrayIntrinsic {
+    Make,
+    FromList,
+    Length,
+    Load,
+    Store,
+    ToList,
+}
+
+impl LocalArrayIntrinsic {
+    pub const fn arity(self) -> usize {
+        match self {
+            Self::FromList | Self::Length | Self::ToList => 1,
+            Self::Make | Self::Load => 2,
+            Self::Store => 3,
+        }
+    }
 }
 
 /// The owned operand order is the original binding order, including class

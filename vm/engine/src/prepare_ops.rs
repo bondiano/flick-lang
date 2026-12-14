@@ -511,6 +511,9 @@ impl Lowering<'_> {
             (Intrinsic::LayerRun, [layer, body]) => {
                 Ok(Self::translate_layer_run(*layer, *body, dst, tokens))
             }
+            (Intrinsic::LocalArray(op), _) => {
+                Ok(Self::translate_local_array(op, args, dst, tokens))
+            }
             (Intrinsic::Async(op), _) => Ok(Self::translate_async_op(op, args, dst, tokens)),
             (Intrinsic::Layer(op), _) => Ok(Self::translate_layer_op(op, args, dst, tokens)),
             _ => Err(unsupported(code, format!("Intrinsic::{kind:?}"), span)),

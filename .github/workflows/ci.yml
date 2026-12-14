@@ -223,13 +223,15 @@ jobs:
           node-version-file: .tool-versions
           cache: pnpm
       - run: just e2e-tests
-      # the primitive kernel's suite; e2e-js is near its time limit
       - run: just kernel
+      - run: just memory-contract smoke
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: junit-${{ github.job }}
-          path: target/nextest/ci/junit.xml
+          path: |
+            target/nextest/ci/junit.xml
+            target/memory-contract/run-*/report.json
 
   # the cases of tests/run in shards: each runs all its passes, so the
   # comparisons between the targets and profiles of a case stay in one job

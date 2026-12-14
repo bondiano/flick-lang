@@ -445,6 +445,7 @@ fn release_data_children(data: Data, pending: &mut Vec<Value>) {
         }
         Data::CauseReason(reason) => pending.extend(reason.into_value()),
         Data::Tagged { fields, .. }
+        | Data::LocalArray { fields, .. }
         | Data::Closure {
             captures: fields, ..
         }
