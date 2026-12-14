@@ -4,6 +4,7 @@
 use flick_core::ir::ForeignMode;
 
 use flick_vm_core::plugins_abi::plugin_of;
+use flick_vm_kernel::plugins::invoke_plugin_call;
 
 impl Machine<'_, '_> {
     fn plugin_call(
@@ -15,12 +16,16 @@ impl Machine<'_, '_> {
         self.check_foreign_call_capability(spec)?;
         let plugin = plugin_of(spec.from.as_deref()).unwrap_or_default();
         self.stage(args.iter().copied())?;
-        let plugins = self
-            .plugins
-            .as_ref()
-            .ok_or_else(|| Error::Plugin(format!("`{plugin}` is not linked to this run")))?;
         let intrinsic = spec.mode == ForeignMode::Pure;
-        let value = plugins.call(self.heap, plugin, &spec.name, intrinsic, &self.scratch)?;
+        let value = invoke_plugin_call(
+            self.sandbox.capabilities,
+            self.plugins.as_deref(),
+            self.heap,
+            plugin,
+            &spec.name,
+            intrinsic,
+            &self.scratch,
+        )?;
         self.primitive_result(binding, value)
     }
 }

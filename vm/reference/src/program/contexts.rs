@@ -172,46 +172,27 @@ impl Machine<'_, '_> {
         match kind {
             Intrinsic::RefMake => {
                 let contents = self.scratch.pop().expect("cell initial contents");
-                let root = self.heap.allocate(Data::Cell {
-                    execution: self.execution,
-                    contents: Some(contents),
-                });
-                let id = root.object_id().expect("allocated cell root");
-                self.cells.push(root);
-                self.store(
-                    binding,
-                    Value::Cell(CellHandle::from_raw(id, self.execution)),
-                )?;
+                let value = arenas::ref_make(self.heap, self.execution, &mut self.cells, contents);
+                self.store(binding, value)?;
             }
             Intrinsic::RefGet => {
-                let Value::Cell(cell) = &self.scratch[0] else {
-                    return Err(Error::ExpectedCell);
-                };
-                let current = self
-                    .heap
-                    .cell_contents(self.execution, cell)?
-                    .representation();
-                let value = self.heap.dup(&current)?;
+                let value = arenas::ref_get(self.heap, self.execution, &self.scratch[0])?;
                 self.primitive_result(binding, value)?;
             }
             Intrinsic::RefSet => {
-                let Value::Cell(cell) = &self.scratch[0] else {
-                    return Err(Error::ExpectedCell);
-                };
-                let contents = self.heap.cell_contents_mut(self.execution, cell)?;
                 let replacement = self.scratch.pop().expect("replacement contents");
-                let old = mem::replace(contents, replacement);
+                let old =
+                    arenas::ref_set(self.heap, self.execution, &self.scratch[0], replacement)?;
                 self.scratch.push(old);
                 self.primitive_result(binding, Value::Unit)?;
             }
             Intrinsic::RefSame => {
-                let (Value::Cell(left), Value::Cell(right)) = (&self.scratch[0], &self.scratch[1])
-                else {
-                    return Err(Error::ExpectedCell);
-                };
-                self.heap.cell_contents(self.execution, left)?;
-                self.heap.cell_contents(self.execution, right)?;
-                let same = left == right;
+                let same = arenas::ref_same(
+                    self.heap,
+                    self.execution,
+                    &self.scratch[0],
+                    &self.scratch[1],
+                )?;
                 self.primitive_result(binding, Value::Bool(same))?;
             }
             Intrinsic::RefModify => self.modify(binding)?,

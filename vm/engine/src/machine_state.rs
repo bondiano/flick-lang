@@ -5,15 +5,81 @@ use std::collections::BTreeMap;
 use std::collections::VecDeque;
 use std::mem;
 
-use flick_vm_core::{
-    CauseToken, CellHandle, Error, LazyHandle, ObjectId, ObjectToken, OwnerHandle, Value, VarHandle,
+use flick_vm_core::{CellHandle, Error, LazyHandle, ObjectId, ObjectToken, Value, VarHandle};
+use flick_vm_kernel::fibers::FiberContext as KernelFiberContext;
+use flick_vm_kernel::handlers::{
+    Activation as KActivation, CapturedContinuation as KCapturedContinuation,
+    CapturedSlot as KCapturedSlot, InstalledOperation as KInstalledOperation,
+    Invocation as KInvocation, InvocationEnd as KInvocationEnd, Segment as KSegment,
 };
+pub(super) use flick_vm_kernel::handlers::{CachedHandlerHit, PerformLookup};
+pub(super) use flick_vm_kernel::unwind::{Discard as KDiscard, TransferNext as KTransferNext};
+use flick_vm_kernel::{
+    AllMode as KAllMode, BracketOutcome as KBracketOutcome, CachedCellState as KCachedCellState,
+    CachedEntry as KCachedEntry, ClosingScopeState as KClosingScopeState,
+    CoordState as KCoordState, DeferredState as KDeferredState,
+    FiberGroupState as KFiberGroupState, FiberOutcome as KFiberOutcome,
+    FiberRecord as KFiberRecord, FiberWaitKind as KFiberWaitKind, FiberWaiter as KFiberWaiter,
+    Finalizer as KFinalizer, GeneratorRun as KGeneratorRun, GeneratorSlot as KGeneratorSlot,
+    KernelValue, LayerBuildTarget as KLayerBuildTarget, MemoMapState as KMemoMapState,
+    OwnerState as KOwnerState, ParkReason as KParkReason, PendingProvide as KPendingProvide,
+    RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
+    SupervisorHook as KSupervisorHook, TestClockAdvance as KTestClockAdvance,
+    TimerAction as KTimerAction, TimerEntry as KTimerEntry,
+};
+pub(super) use flick_vm_kernel::{MemoRestore, OwnerEvidence, PendingProvideResult, Provider};
 use flick_vm_stdlib::cli::CliRunState;
 
-use super::machine_layers::LayerBuildTarget;
-use super::machine_scopes::{BracketOutcome, ClosingScopeState};
-use super::machine_unwind::Discard;
+use super::machine_try_fuse::UnitArmMemo;
 use super::opcode::Immediate;
+use super::opt_scalar_handlers::FoldedScalarArm;
+
+#[derive(Default)]
+pub(super) struct CapturedFrames {
+    pub(super) frames: Vec<Frame>,
+    pub(super) registers: Vec<RegVal>,
+}
+
+pub(super) type TransferNext = KTransferNext<CapturedFrames, RegVal, usize, LoopState>;
+pub(super) type Discard = KDiscard<CapturedFrames, RegVal, usize, LoopState>;
+
+pub(super) type InstalledOperation =
+    KInstalledOperation<usize, RegVal, FoldedScalarArm, UnitArmMemo>;
+pub(super) type Activation = KActivation<InstalledOperation, RegVal>;
+pub(super) type Segment = KSegment<CapturedFrames, usize>;
+pub(super) type CapturedContinuation = KCapturedContinuation<CapturedFrames, usize>;
+pub(super) type CapturedSlot = KCapturedSlot<CapturedFrames, usize>;
+pub(super) type InvocationEnd = KInvocationEnd<usize>;
+pub(super) type Invocation = KInvocation<RegVal, usize>;
+
+pub(super) type Finalizer = KFinalizer<RegVal>;
+pub(super) type OwnerState = KOwnerState<RegVal>;
+pub(super) type BracketOutcome = KBracketOutcome<RegVal>;
+pub(super) type ScopeOutcome = KScopeOutcome<RegVal, usize, Discard>;
+pub(super) type ClosingScopeState = KClosingScopeState<RegVal, usize, Discard>;
+pub(super) type RecoveryState = KRecoveryState<usize>;
+pub(super) type LayerBuildTarget = KLayerBuildTarget<usize>;
+pub(super) type FiberContext =
+    KernelFiberContext<RegVal, Frame, Discard, InstalledOperation, Vec<RegVal>>;
+pub(super) type FiberOutcome = KFiberOutcome;
+pub(super) type FiberWaitKind = KFiberWaitKind<usize>;
+pub(super) type FiberWaiter = KFiberWaiter<usize>;
+pub(super) type SupervisorHook = KSupervisorHook;
+pub(super) type ParkReason = KParkReason<usize>;
+pub(super) type FiberRecord = KFiberRecord<usize>;
+pub(super) type TimerAction = KTimerAction<usize>;
+pub(super) type TimerEntry = KTimerEntry<usize>;
+pub(super) type TestClockAdvance = KTestClockAdvance<usize>;
+pub(super) type FiberGroupState = KFiberGroupState<usize>;
+pub(super) type DeferredState = KDeferredState<usize>;
+pub(super) type CachedEntry = KCachedEntry;
+pub(super) type CachedCellState = KCachedCellState;
+pub(super) type AllMode = KAllMode;
+pub(super) type CoordState = KCoordState<usize>;
+pub(super) type GeneratorRun = KGeneratorRun<CapturedFrames, usize, usize>;
+pub(super) type GeneratorSlot = KGeneratorSlot<CapturedFrames, usize, usize>;
+pub(super) type PendingProvide = KPendingProvide<usize>;
+pub(super) type MemoMapState = KMemoMapState<usize>;
 
 /// Compact register value stored directly in the flat register stack (`#1819`).
 ///
@@ -216,33 +282,79 @@ pub(super) struct LoopState {
     pub(super) dst: usize,
 }
 
-/// Copyable lexical owner evidence metadata, never a copyable ownership token.
-#[derive(Clone, Copy)]
-pub(super) struct OwnerEvidence {
-    pub(super) heap: usize,
-    pub(super) execution: usize,
-    pub(super) index: usize,
-}
+impl KernelValue for RegVal {
+    #[inline]
+    fn unit() -> Self {
+        Self::Unit
+    }
 
-impl OwnerEvidence {
-    pub(super) fn from_owner(owner: &OwnerHandle) -> Self {
-        Self {
-            heap: owner.heap(),
-            execution: owner.execution(),
-            index: owner.index(),
+    #[inline]
+    fn from_bool(b: bool) -> Self {
+        Self::Bool(b)
+    }
+
+    #[inline]
+    fn from_int(n: i32) -> Self {
+        Self::Int(n)
+    }
+
+    #[inline]
+    fn from_float(f: f64) -> Self {
+        Self::Float(f)
+    }
+
+    #[inline]
+    fn reuse_null() -> Self {
+        Self::ReuseNull
+    }
+
+    #[inline]
+    fn from_value(value: Value) -> Self {
+        Self::from_value(value)
+    }
+
+    #[inline]
+    fn try_as_value_rep(&self) -> Option<Value> {
+        self.value_rep().ok()
+    }
+
+    #[inline]
+    fn as_bool(&self) -> Option<bool> {
+        match self {
+            Self::Bool(b) => Some(*b),
+            _ => None,
         }
     }
 
-    pub(super) fn value(self) -> Value {
-        Value::Owner(OwnerHandle::from_raw(self.heap, self.execution, self.index))
+    #[inline]
+    fn as_int(&self) -> Option<i32> {
+        match self {
+            Self::Int(n) => Some(*n),
+            _ => None,
+        }
     }
-}
 
-pub(super) struct RecoveryState {
-    pub(super) original: CauseToken,
-    pub(super) dst: usize,
-    pub(super) owner: usize,
-    pub(super) evidence: Option<OwnerEvidence>,
+    #[inline]
+    fn as_object_id(&self) -> Option<ObjectId> {
+        self.object_id()
+    }
+
+    #[inline]
+    fn needs_heap_drop(&self) -> bool {
+        self.needs_heap_drop()
+    }
+
+    #[inline]
+    fn clone_rep(&self) -> Self {
+        self.clone_rep()
+    }
+
+    #[inline]
+    fn push_roots(self, roots: &mut Vec<Value>) {
+        if self.needs_heap_drop() {
+            roots.push(self.into_non_closure_value());
+        }
+    }
 }
 
 /// Cold/large frame completion actions stored behind [`End::Cold`] to keep

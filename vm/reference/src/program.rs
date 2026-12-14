@@ -11,24 +11,29 @@ use flick_core::types::OpClass;
 
 use flick_core::ir::memory::{
     self, Block, CellLayout, CliIntrinsic, CodeId, DebugIntrinsic, DebugSite, Exit, HostPrimitive,
-    HostServiceIntrinsic, Instruction, Intrinsic, Local, Name, Operation, Program, ValueRep,
+    HostServiceIntrinsic, Instruction, Intrinsic, LayerIntrinsic, Local, Name, Operation, Program,
+    ValueRep,
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::ClosureParts;
-use flick_vm_core::causes::{self, StepFailure};
+use flick_vm_core::causes::StepFailure;
+#[cfg(test)]
+use flick_vm_core::charge_fuel_u64 as charge;
 use flick_vm_core::debug::{
     DebugContinuation, DebugFrame, DebugHandler, DebugRun, DebugSnapshot, DebugValue, FrameNames,
-    Site, StopReason, preview, raised_defect,
+    Site, StopReason, preview,
 };
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
+#[cfg(test)]
+use flick_vm_core::{ArenaHandle, ArenaView};
 use flick_vm_core::{
-    ArenaHandle, ArenaView, CauseToken, CellHandle, Data, DefectSpec, DurationData, Error,
-    Executed, ExecutionReport, ExitData, FuelCounter, Heap, IteratorHandle, IteratorState,
-    LanguageExit, LayerData, LazyHandle, LazyState, ObjectId, ObjectToken, OwnerHandle,
-    ProgramOutcome, Reason, SeqData, TestCaseResult, Value, VarHandle, charge_fuel_u64 as charge,
-    next_execution_id, patterns, tagged_boundary,
+    CauseToken, CellHandle, Data, DefectSpec, Error, Executed, ExecutionReport, ExitData,
+    FuelCounter, Heap, IteratorHandle, LanguageExit, LazyHandle, LazyState, ObjectId, OwnerHandle,
+    ProgramOutcome, Reason, SeqData, TestCaseResult, Value, VarHandle, next_execution_id, patterns,
 };
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+use flick_vm_core::{LayerData, ObjectToken};
 use flick_vm_stdlib::cli::{self as std_cli, CliRunState, CliStep};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 #[cfg(not(target_arch = "wasm32"))]
@@ -44,9 +49,8 @@ use flick_vm_stdlib::foreign_bridge::ForeignBridge;
 use flick_vm_stdlib::foreign_bridge::default_host_runtime;
 use flick_vm_stdlib::format::render_value;
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-use flick_vm_stdlib::runtime::coop::HOST_CTX_KEY;
-use flick_vm_stdlib::runtime::coop::MEMO_REF_KEY;
-use flick_vm_stdlib::runtime::{context as std_context, coop as std_coop, layers as std_layers};
+use flick_vm_stdlib::runtime::coop::{HOST_CTX_KEY, MEMO_REF_KEY};
+use flick_vm_stdlib::runtime::{coop as std_coop, layers as std_layers};
 use flick_vm_stdlib::session_types::{
     SessionHandlerKind, SessionPersistentState, SessionRunSpec, SessionStepStatus,
     SessionSyntheticCodes,
@@ -54,10 +58,98 @@ use flick_vm_stdlib::session_types::{
 use flick_vm_stdlib::test_helpers::{self, DiscoveredTest, TestRunOptions, TestRunOutcome};
 use flick_vm_stdlib::{
     self as stdlib, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostContext,
-    HostMode, HostServices, QUANTUM_VIRTUAL_NS, primitives,
+    HostMode, HostServices, primitives,
 };
 
 use crate::standalone::{Locals, peek, take};
+use flick_vm_kernel::async_ends::{self as kernel_async_ends, AsyncEndHost};
+use flick_vm_kernel::cleanup::{self as kernel_cleanup, CleanupGeneratorMap, CleanupHost};
+use flick_vm_kernel::continuations::drain_dropped_continuations;
+use flick_vm_kernel::coords::{self, CoordHost};
+use flick_vm_kernel::deferred::{self, DeferredHost};
+use flick_vm_kernel::fiber_groups::{self, FiberGroupHost};
+use flick_vm_kernel::fibers::{self, FiberContext as KernelFiberContext};
+use flick_vm_kernel::fibers_wake::{self, FiberWakeHost};
+use flick_vm_kernel::generators::{self, SeqNextStep, SeqSourceKind};
+use flick_vm_kernel::handlers::{
+    Activation as KActivation, CapturedContinuation as KCapturedContinuation,
+    CapturedSlot as KCapturedSlot, InstalledOperation as KInstalledOperation,
+    Invocation as KInvocation, InvocationEnd as KInvocationEnd, RefOpKey, Segment as KSegment,
+};
+use flick_vm_kernel::layers::LayerBuildFinishArgs;
+use flick_vm_kernel::lazy::{self as kernel_lazy, LazyHost};
+use flick_vm_kernel::resources::{self as kernel_resources, ResourceHost};
+use flick_vm_kernel::scheduler::{self as kernel_scheduler, SchedulerHost};
+use flick_vm_kernel::scope_close::{self, ScopeCloseHost};
+use flick_vm_kernel::unwind::{
+    self as kernel_unwind, Discard as KDiscard, TransferNext as KTransferNext,
+    classify_option_value,
+};
+use flick_vm_kernel::{
+    AllMode as KAllMode, BracketOutcome as KBracketOutcome, CachedCellState as KCachedCellState,
+    CachedEntry as KCachedEntry, ClosingScopeState as KClosingScopeState,
+    CoordState as KCoordState, DeferredState as KDeferredState,
+    FiberGroupState as KFiberGroupState, FiberOutcome as KFiberOutcome,
+    FiberRecord as KFiberRecord, FiberWaitKind as KFiberWaitKind, FiberWaiter as KFiberWaiter,
+    Finalizer as KFinalizer, GeneratorRun as KGeneratorRun, GeneratorSlot as KGeneratorSlot,
+    LayerBuildTarget as KLayerBuildTarget, MemoMapState as KMemoMapState, MemoRestore,
+    OwnerEvidence, OwnerState as KOwnerState, ParkReason as KParkReason,
+    PendingProvide as KPendingProvide, PendingProvideResult, Provider,
+    RecoveryState as KRecoveryState, ScopeOutcome as KScopeOutcome,
+    SupervisorHook as KSupervisorHook, TestClockAdvance as KTestClockAdvance,
+    TimerAction as KTimerAction, TimerEntry as KTimerEntry,
+};
+use flick_vm_kernel::{
+    arenas, coords_done, evidence as kernel_evidence, fiber_groups_stop, manual_scope, race,
+    recovery as kernel_recovery, scheduler_fibers, scope_finalizers, scopes,
+};
+
+#[cfg(test)]
+use flick_vm_kernel::OwnerPhase;
+
+type Finalizer = KFinalizer<Value>;
+type OwnerState = KOwnerState<Value>;
+type BracketOutcome = KBracketOutcome<Value>;
+type ScopeOutcome = KScopeOutcome<Value, Local, Discard>;
+type ClosingScopeState = KClosingScopeState<Value, Local, Discard>;
+type RecoveryState = KRecoveryState<Local>;
+type LayerBuildTarget = KLayerBuildTarget<Local>;
+type FiberContext = KernelFiberContext<Value, Frame, Discard, InstalledOperation, ()>;
+type FiberOutcome = KFiberOutcome;
+type FiberWaitKind = KFiberWaitKind<Local>;
+type FiberWaiter = KFiberWaiter<Local>;
+type SupervisorHook = KSupervisorHook;
+type ParkReason = KParkReason<Local>;
+type FiberRecord = KFiberRecord<Local>;
+type TimerAction = KTimerAction<Local>;
+type TimerEntry = KTimerEntry<Local>;
+type TestClockAdvance = KTestClockAdvance<Local>;
+type FiberGroupState = KFiberGroupState<Local>;
+type DeferredState = KDeferredState<Local>;
+type CachedEntry = KCachedEntry;
+type CachedCellState = KCachedCellState;
+type AllMode = KAllMode;
+type CoordState = KCoordState<Local>;
+type GeneratorRun = KGeneratorRun<Vec<Frame>, CodeId, Local>;
+type GeneratorSlot = KGeneratorSlot<Vec<Frame>, CodeId, Local>;
+type PendingProvide = KPendingProvide<Local>;
+type MemoMapState = KMemoMapState<Local>;
+type InstalledOperation = KInstalledOperation<RefOpKey, Value, (), ()>;
+type Activation = KActivation<InstalledOperation, Value>;
+type Segment = KSegment<Vec<Frame>, Local>;
+type CapturedContinuation = KCapturedContinuation<Vec<Frame>, Local>;
+type CapturedSlot = KCapturedSlot<Vec<Frame>, Local>;
+type InvocationEnd = KInvocationEnd<Local>;
+type Invocation = KInvocation<Value, Local>;
+type TransferNext = KTransferNext<Vec<Frame>, Value, Local, LoopContinueState>;
+type Discard = KDiscard<Vec<Frame>, Value, Local, LoopContinueState>;
+
+struct LoopContinueState {
+    id: String,
+    code: CodeId,
+    args: Vec<Value>,
+    binding: Local,
+}
 
 #[path = "dictionaries.rs"]
 mod dictionaries;
@@ -67,10 +159,8 @@ mod evidence;
 mod handlers;
 #[path = "layers.rs"]
 mod layers;
-use layers::{MemoRestore, Provider};
 #[path = "recovery.rs"]
 mod recovery;
-use recovery::RecoveryState;
 
 include!("program/entrypoints.rs");
 
@@ -298,11 +388,6 @@ enum Destination {
     DiscardFinalizer,
 }
 
-enum BracketOutcome {
-    Success(Value),
-    Failure(CauseToken),
-}
-
 #[derive(Clone, PartialEq, Eq)]
 enum MainStage {
     /// The root layer is evaluated; `eager_inits` and `main`, named here, come next.
@@ -320,28 +405,6 @@ enum MainStage {
     Done,
 }
 
-/// Copyable context metadata, never a copyable language ownership token.
-#[derive(Clone, Copy)]
-struct OwnerEvidence {
-    heap: usize,
-    execution: usize,
-    index: usize,
-}
-
-impl OwnerEvidence {
-    fn from_owner(owner: &OwnerHandle) -> Self {
-        Self {
-            heap: owner.heap(),
-            execution: owner.execution(),
-            index: owner.index(),
-        }
-    }
-
-    fn value(self) -> Value {
-        Value::Owner(OwnerHandle::from_raw(self.heap, self.execution, self.index))
-    }
-}
-
 struct Frame {
     recovery_id: Option<usize>,
     block: BlockLoc,
@@ -351,105 +414,6 @@ struct Frame {
     iterators: Vec<Value>,
     destination: Destination,
     evidence: Option<OwnerEvidence>,
-}
-
-struct InstalledOperation {
-    effect: String,
-    name: String,
-    class: OpClass,
-    dicts: usize,
-    arity: usize,
-    function: Value,
-}
-
-struct Activation {
-    operations: Vec<InstalledOperation>,
-    ret: Option<Value>,
-    errors: Option<Value>,
-    owner: usize,
-}
-
-struct Segment {
-    frames: Vec<Frame>,
-    owner: usize,
-    binding: Local,
-}
-
-struct CapturedContinuation {
-    frames: Vec<Frame>,
-    owner: usize,
-    binding: Local,
-}
-
-enum GeneratorRun {
-    Fresh {
-        seq: Value,
-        code: CodeId,
-    },
-    Suspended {
-        frames: Vec<Frame>,
-        owner: usize,
-        yield_binding: Local,
-    },
-    Running,
-    Done,
-}
-
-struct GeneratorSlot {
-    run: GeneratorRun,
-    remaining: Option<usize>,
-}
-
-enum InvocationEnd {
-    Caller(Local),
-    Tail(usize),
-    Abort(Local),
-    Control { cont_id: usize, binding: Local },
-}
-
-struct Invocation {
-    callee: Option<Value>,
-    arguments: VecDeque<Value>,
-    end: InvocationEnd,
-    evidence: Option<OwnerEvidence>,
-}
-
-enum TransferNext {
-    Invoke(usize),
-    Raise,
-    LoopContinue {
-        id: String,
-        code: CodeId,
-        args: Vec<Value>,
-        binding: Local,
-    },
-    DeliverValue {
-        binding: Local,
-        value: Value,
-    },
-    ReturnNone {
-        binding: Local,
-    },
-    ResumeRunning {
-        saved_failure: Option<CauseToken>,
-        propagate_exit: bool,
-    },
-    FinishGenerateStrict {
-        binding: Local,
-        items: Vec<Value>,
-    },
-    DeliverNone {
-        binding: Local,
-    },
-    FinishCutoff,
-    Chain(Box<Discard>),
-}
-
-struct Discard {
-    frames: Vec<Frame>,
-    owner: Option<usize>,
-    next: TransferNext,
-    aborted: bool,
 }
 
 struct Machine<'p, 'h> {
@@ -469,7 +433,7 @@ struct Machine<'p, 'h> {
     activations: BTreeMap<usize, Activation>,
     providers: BTreeMap<usize, Provider>,
     segments: BTreeMap<usize, Segment>,
-    continuations: BTreeMap<usize, Option<CapturedContinuation>>,
+    continuations: BTreeMap<usize, CapturedSlot>,
     generators: BTreeMap<usize, GeneratorSlot>,
     invocations: BTreeMap<usize, Invocation>,
     discard: Option<Discard>,
@@ -611,10 +575,7 @@ include!("program/async_dests.rs");
 include!("program/async_dests_unwind.rs");
 include!("program/fiber_groups.rs");
 include!("program/fiber_groups_stop.rs");
-include!("program/context_ops.rs");
 include!("program/manual_scope.rs");
-include!("program/layer_build.rs");
-include!("program/layer_merge.rs");
 include!("program/test_runner.rs");
 include!("program/session_hooks.rs");
 include!("program/hotswap_step.rs");

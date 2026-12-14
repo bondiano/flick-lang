@@ -31,18 +31,7 @@ impl Machine<'_, '_> {
                 binding,
             } => self.handler_returned(activation, binding)?,
             Destination::Discontinue { cont_id, binding } => {
-                let value = self.pending.take().expect("control arm result");
-                if let Some(Some(captured)) = self.continuations.get_mut(&cont_id).map(Option::take)
-                {
-                    self.discard = Some(Discard {
-                        frames: captured.frames,
-                        owner: Some(self.current_owner),
-                        next: TransferNext::DeliverValue { binding, value },
-                        aborted: true,
-                    });
-                } else {
-                    self.store(binding, value)?;
-                }
+                self.discontinue_returned(cont_id, binding)?;
             }
             Destination::Invocation(id) => {
                 self.invocations
@@ -60,9 +49,7 @@ impl Machine<'_, '_> {
                 self.store(binding, value)?;
             }
             Destination::CaptureExit { binding } => {
-                let value = self.pending.take().expect("exit result");
-                let exit = self.heap.allocate(Data::Exit(ExitData::Success(value)));
-                self.store(binding, exit)?;
+                kernel_resources::deliver_capture_exit(self, binding)?;
             }
             Destination::Initialize { name, binding } => {
                 let value = self.pending.take().expect("returned token");
@@ -243,86 +230,28 @@ impl Machine<'_, '_> {
     fn returned_resource_destination(&mut self, destination: Destination) -> Result<(), Error> {
         match destination {
             Destination::LazyComplete { lazy, binding } => {
-                let value = self.pending.take().expect("lazy result");
-                let cached = match self.heap.dup(&value) {
-                    Ok(dup) => dup,
-                    Err(err) => {
-                        self.heap.drop_value(value)?;
-                        return Err(err);
-                    }
-                };
-                let rep = cached.representation();
-                let slot = self.heap.lazy_state_mut(self.execution, &lazy)?;
-                let prev = slot.replace(LazyState::DoneOk(cached));
-                if let Some(
-                    LazyState::Running { task, .. } | LazyState::RunningLocal { task: Some(task) },
-                ) = prev
-                {
-                    self.heap.drop_value(task)?;
-                }
-                self.store(binding, value)?;
-                if let Some(waiters) = self.lazy_waiters.remove(&lazy.id()) {
-                    for (wfib, wbind) in waiters {
-                        let dup = self.heap.dup(&rep)?;
-                        self.wake_fiber_with_value(wfib, wbind, dup)?;
-                    }
-                }
+                kernel_lazy::complete_lazy_ok(self, &lazy, binding)?;
             }
             Destination::AcquireRegister {
                 owner,
                 release,
                 binding,
             } => {
-                let value = self.pending.take().expect("acquired resource");
-                let dup = match self.heap.dup(&value) {
-                    Ok(dup) => dup,
-                    Err(err) => {
-                        self.heap.drop_values(vec![value, release])?;
-                        return Err(err);
-                    }
-                };
-                let services = self.snapshot_active_services()?;
-                self.owners[owner].finalizers.push(Finalizer::Release {
-                    value: dup,
-                    release_fn: release,
-                    services,
-                });
-                self.store(binding, value)?;
+                kernel_resources::deliver_acquire_register(self, owner, release, binding)?;
             }
             Destination::BracketUse {
                 use_fn,
                 release_fn,
                 binding,
             } => {
-                let resource = self.pending.take().expect("bracket acquired resource");
-                let saved = match self.heap.dup(&resource) {
-                    Ok(dup) => dup,
-                    Err(err) => {
-                        self.heap.drop_values(vec![resource, use_fn, release_fn])?;
-                        return Err(err);
-                    }
-                };
-                self.scratch.extend([use_fn, resource]);
-                self.apply(Destination::BracketRelease {
-                    resource: saved,
-                    release_fn,
-                    binding,
-                })?;
+                kernel_resources::deliver_bracket_use(self, use_fn, release_fn, binding)?;
             }
             Destination::BracketRelease {
                 resource,
                 release_fn,
                 binding,
             } => {
-                let value = self.pending.take().expect("bracket use result");
-                let saved_mask = self.mask_depth;
-                self.mask_depth += 1;
-                self.scratch.extend([release_fn, resource]);
-                self.apply_fresh(Destination::BracketFinish {
-                    outcome: BracketOutcome::Success(value),
-                    saved_mask,
-                    binding,
-                })?;
+                kernel_resources::deliver_bracket_release(self, resource, release_fn, binding)?;
             }
             Destination::BracketFinish {
                 outcome,

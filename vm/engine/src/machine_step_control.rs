@@ -9,8 +9,7 @@ use flick_vm_core::{CauseToken, Data, Error, ExitData, ObjectId, Reason, Value};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::{self as stdlib, HostContext};
 
-use super::machine::{ColdEnd, End, GlobalOrigin, Machine, RegVal};
-use super::machine_coords::CachedEntry;
+use super::machine::{CachedEntry, ColdEnd, End, GlobalOrigin, Machine, RegVal};
 
 enum AwaitTaskKind {
     Code(memory::CodeId),

@@ -95,7 +95,7 @@ pub struct SuspendedSessionEval {
     activations: BTreeMap<usize, Activation>,
     providers: BTreeMap<usize, Provider>,
     segments: BTreeMap<usize, Segment>,
-    continuations: BTreeMap<usize, Option<CapturedContinuation>>,
+    continuations: BTreeMap<usize, CapturedSlot>,
     generators: BTreeMap<usize, GeneratorSlot>,
     invocations: BTreeMap<usize, Invocation>,
     discard: Option<Discard>,

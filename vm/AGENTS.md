@@ -3,14 +3,17 @@
 The virtual machine for Flick's ownership IR (`flick-ir/src/memory/`), its C99
 and WebAssembly embedders, test fixtures, verification tools, and benchmarks.
 Public crate and binary names stay `flick-vm`, `flick-vm-c`, `flick-vm-wasm`,
-and `flick-test-vm-fixture`; `flick-vm` itself is a facade over five focused
-internal workspace crates (`flick-vm-core`, `flick-vm-stdlib`,
+and `flick-test-vm-fixture`; `flick-vm` itself is a facade over six focused
+internal workspace crates (`flick-vm-core`, `flick-vm-stdlib`, `flick-vm-kernel`,
 `flick-vm-reference`, `flick-vm-engine`, `flick-vm-host`) with Cargo-enforced
 acyclic boundaries.
 
 The VM splits into shared value/heap/sandbox data (`core`), a tier-neutral
-standard primitive/runtime/CLI library (`stdlib`), two independent execution
-tiers — Reference (`reference`), the reference-counted executor specified in
+standard primitive/runtime/CLI library (`stdlib`), one shared semantic kernel
+(`kernel`: fibers, groups, handlers/continuations, layers, scopes/arenas,
+generators, coords/race, recovery, unwind/async ends, scheduler/cleanup, lazy
+cells/resources, c_ffi/plugins, debugger/sandbox hooks), two execution tiers —
+Reference (`reference`), the reference-counted executor specified in
 [docs/formal/memory.md](../docs/formal/memory.md) and the oracle of every
 differential test, and the Engine (`engine`), which runs verified register
 bytecode interpreted or with native code (`engine::native`) — plus native OS
@@ -23,6 +26,8 @@ facade (`flick-vm`).
 flick-vm-core (forbid(unsafe_code), wasm32-clean)
   ▲
 flick-vm-stdlib (forbid(unsafe_code), wasm32-clean)
+  ▲
+flick-vm-kernel (forbid(unsafe_code), wasm32-clean)
   ▲                      ▲
 flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 (forbid(unsafe_code),   native-regions non-wasm32; forbid(unsafe_code))
@@ -54,12 +59,22 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   safe `ffi_abi` + `ffi_layout`, `foreign_bridge` (`ForeignBridge`,
   `HostRuntime` hook registration), and pure/deterministic `host` fallback +
   `NativeHostOps` seam. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
+- `kernel/` (`flick-vm-kernel`) — shared runtime semantic kernel parameterized over
+  representation/host traits (`value`, `observer`, `evidence`, `arenas`,
+  `fibers`, `fibers_wake`, `fiber_groups`, `fiber_groups_stop`, `handlers`,
+  `scalar_handlers`, `continuations`, `layers`, `layer_context`, `layer_build`,
+  `layer_merge`, `scopes`, `scope_close`, `scope_finalizers`, `manual_scope`,
+  `deferred`, `generators`, `race`, `coords`, `coords_done`, `recovery`,
+  `unwind`, `async_ends`, `lazy`, `resources`, `scheduler`, `scheduler_fibers`,
+  `cleanup`, `c_ffi`, `plugins`, `debug`, `sandbox`). Depends only on
+  `flick-vm-core` and `flick-vm-stdlib`; strictly `#![forbid(unsafe_code)]` and
+  `wasm32`-clean.
 - `reference/` (`flick-vm-reference`) — Reference: the AST/CFG reference-counted
   executor (`program/*`, including `program/embed_step.rs` and
   `program/debugger.rs`), `lean_rules/*`, `standalone.rs`, `dictionaries`,
   `evidence`, `handlers`, `layers`, `recovery`, and `reuse`. Depends only on
-  `flick-vm-core` and `flick-vm-stdlib`; strictly `#![forbid(unsafe_code)]` and
-  `wasm32`-clean.
+  `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel`; strictly
+  `#![forbid(unsafe_code)]` and `wasm32`-clean.
 - `engine/` (`flick-vm-engine`) — the Engine: register bytecode compiler
   (`prepare.rs`, `prepare_ops.rs`, `prepare_ops_data.rs`, `prepare_fuse.rs`,
   `block_table.rs`), eight guarded preparation passes (closed-dictionary
@@ -71,16 +86,17 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   single authoritative opcode metadata table and exhaustive structural
   visitors/remappers (`opcode_meta.rs`, `opcode_visit.rs`, `opcode_pc.rs`,
   `opcode_refs.rs`, `opcode_remap.rs`, `opcode_sample.rs`), bytecode verifier
-  and fuzzer (`verify_bytecode*`, `bytecode_fuzz.rs`), register machine
-  (`machine*.rs`, `stepper_loop.rs`, `worker_support.rs`), bytecode test runner
-  (`test_runner.rs`, `test_runner/`), Lean recomputation certificates of the
-  unfused translation (`lean_cert.rs`, `lean_cert_instr.rs`, `lean_cert_ir.rs`,
-  `lean_cert_tests.rs`), and `native/` — native integer loop and pure region
-  emitter/executor (`wasm-region-emit` pure-Rust `wasm-encoder`,
-  `wasm32`-compatible; `native-regions` native `wasmtime` + Cranelift +
-  `wasmparser` validation on non-`wasm32`; hot plugin intrinsic splicing in
-  `native/region/hot.rs`). Depends only on `flick-vm-core` and
-  `flick-vm-stdlib`; strictly `#![forbid(unsafe_code)]`.
+  and fuzzer (`verify_bytecode*`, `bytecode_fuzz.rs`), register machine and
+  kernel bridges (`machine*.rs`, `bridge_*.rs`, `stepper_loop.rs`,
+  `worker_support.rs`), bytecode test runner (`test_runner.rs`, `test_runner/`),
+  Lean recomputation certificates of the unfused translation (`lean_cert.rs`,
+  `lean_cert_instr.rs`, `lean_cert_ir.rs`, `lean_cert_tests.rs`), and
+  `native/` — native integer loop and pure region emitter/executor
+  (`wasm-region-emit` pure-Rust `wasm-encoder`, `wasm32`-compatible;
+  `native-regions` native `wasmtime` + Cranelift + `wasmparser` validation on
+  non-`wasm32`; hot plugin intrinsic splicing in `native/region/hot.rs`). Depends
+  only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel`; strictly
+  `#![forbid(unsafe_code)]`.
 - `host/` (`flick-vm-host`) — native OS host services (`host/*`), HTTP server
   (`host/http*.rs`, plus worker VM certification and execution in
   `http_certify.rs` and `http_worker.rs`), SQLite (`host/sqlite*.rs` under
@@ -134,10 +150,10 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 ## Rules
 
 - Keep every `.rs` file across all VM crates
-  (`vm/{core,stdlib,reference,engine,host,flick-vm}`) at or below 20,000 bytes
+  (`vm/{core,stdlib,kernel,reference,engine,host,flick-vm}`) at or below 20,000 bytes
   (`flick-vm/tests/c_ffi_safety.rs` enforces this); split at coherent module
   boundaries rather than growing monolithic files.
-- Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,reference,engine,flick-vm}`.
+- Keep `#![forbid(unsafe_code)]` across `vm/{core,stdlib,kernel,reference,engine,flick-vm}`.
   Inside `vm/host/src/`, isolate all `unsafe` blocks strictly to
   `vm/host/src/ffi/raw.rs` with an adjacent `// SAFETY:` comment
   (`flick-vm/tests/c_ffi_safety.rs` enforces this). In `vm/c/`, keep an adjacent
@@ -145,11 +161,14 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `#[unsafe(no_mangle)] pub extern "C" fn` in `catch_unwind` (`ffi_status`,
   `ffi_ptr`, `ffi_or`), keep `include/flick_vm.h` strictly C99-clean and 1-to-1
   with exported symbols, and never include `flick-vm-c` in `wasm32` builds.
-- Preserve the acyclic crate graph: `flick-vm-reference` and `flick-vm-engine`
-  depend only on `flick-vm-core` and `flick-vm-stdlib` (never on each other or
-  on `flick-vm-host`). All std primitives, cooperative context/layer helpers,
-  and host seams belong under `vm/stdlib/` (with native OS services under
-  `vm/host/`), never duplicated inside `vm/reference/` or `vm/engine/`.
+- Preserve the acyclic crate graph: `flick-vm-kernel` depends only on
+  `flick-vm-core` and `flick-vm-stdlib`, and `flick-vm-reference` and
+  `flick-vm-engine` depend only on `flick-vm-core`, `flick-vm-stdlib`, and
+  `flick-vm-kernel` (never on each other or on `flick-vm-host`). All std
+  primitives, cooperative context/layer helpers, and host seams belong under
+  `vm/stdlib/` (and shared execution semantics under `vm/kernel/`, with native
+  OS services under `vm/host/`), never duplicated inside `vm/reference/` or
+  `vm/engine/`.
 - `flick-vm-reference` executes explicit `dup`/`drop`/`reuse` instructions as
   written. `Heap::finish` checks for zero live slots and never sweeps leaks.
 - Describe every Engine instruction once in `vm/engine/src/opcode_meta.rs`
@@ -185,7 +204,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 
 - `cargo test -p flick-vm -- --include-ignored`
 - `cargo test -p flick-vm --all-features`
-- `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
+- `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-kernel -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
 - `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins`, and
   `just check-component vm-fixture` after changing `tests/plugin-fixture/plugin`
 - `cargo test -p flick-vm-c`, `cargo clippy -p flick-vm-c --all-targets -- -D warnings`,

@@ -19,24 +19,22 @@ use flick_vm_stdlib::{
 };
 
 use super::machine_attention::AttentionState;
-use super::machine_coords::{CachedCellState, CoordState, DeferredState};
-use super::machine_fibers::{FiberContext, FiberRecord, TestClockAdvance, TimerEntry};
-use super::machine_generators::GeneratorSlot;
-use super::machine_groups::FiberGroupState;
-use super::machine_handlers::{
-    Activation, CachedHandlerHit, CapturedSlot, InstalledOperation, Invocation, Segment,
-};
-use super::machine_layers::{PendingProvide, Provider};
-use super::machine_layers_build::MemoMapState;
 use super::machine_native::NativeRuntime;
 use super::machine_record_fields::ReadCaches;
-use super::machine_sandbox::SandboxRuntime;
-use super::machine_scopes::{ClosingScopeState, OwnerState};
 pub(super) use super::machine_state::{
-    ColdEnd, End, Frame, GlobalState, LoopState, MainStage, OwnerEvidence, RecoveryState, RegVal,
+    Activation, AllMode, BracketOutcome, CachedCellState, CachedEntry, CachedHandlerHit,
+    CapturedContinuation, CapturedFrames, CapturedSlot, ClosingScopeState, ColdEnd, CoordState,
+    DeferredState, Discard, End, FiberContext, FiberGroupState, FiberOutcome, FiberRecord,
+    FiberWaitKind, FiberWaiter, Finalizer, Frame, GeneratorRun, GeneratorSlot, GlobalState,
+    InstalledOperation, Invocation, InvocationEnd, LayerBuildTarget, LoopState, MainStage,
+    MemoMapState, MemoRestore, OwnerEvidence, OwnerState, ParkReason, PendingProvide,
+    PendingProvideResult, Provider, RecoveryState, RegVal, ScopeOutcome, Segment, SupervisorHook,
+    TestClockAdvance, TimerAction, TimerEntry, TransferNext,
 };
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
+pub(super) use flick_vm_core::OwnerHandle;
+use flick_vm_kernel::SandboxRuntime;
 
 #[cfg(feature = "vm-plugins")]
 pub type LinkedPlugins = Arc<dyn PluginInvoker>;

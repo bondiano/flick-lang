@@ -12,8 +12,8 @@ publish.workspace = true
 workspace = true
 
 [features]
-native-host = ["flick-vm-stdlib/native-host"]
-record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes"]
+native-host = ["flick-vm-stdlib/native-host", "flick-vm-kernel/native-host"]
+record-shapes = ["flick-vm-core/record-shapes", "flick-vm-stdlib/record-shapes", "flick-vm-kernel/record-shapes"]
 wasm-region-emit = ["dep:wasm-encoder"]
 native-regions = [
     "wasm-region-emit",
@@ -21,13 +21,13 @@ native-regions = [
     "dep:wasmtime",
     "dep:flick-wasmtime-host",
 ]
-vm-plugins = ["flick-vm-core/vm-plugins"]
+vm-plugins = ["flick-vm-core/vm-plugins", "flick-vm-kernel/vm-plugins"]
 
 [dependencies]
 flick-core = { path = "../../flick-core", default-features = false }
 flick-vm-core = { path = "../core" }
+flick-vm-kernel = { path = "../kernel" }
 flick-vm-stdlib = { path = "../stdlib" }
-num-bigint = "0.5.1"
 serde = { version = "1.0.229", features = ["derive"] }
 wasm-encoder = { version = "=0.262.0", default-features = false, optional = true }
 

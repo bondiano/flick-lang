@@ -13,10 +13,7 @@ use std::sync::atomic::AtomicBool;
 use flick_vm_core::debug::DebugRun;
 use flick_vm_core::{CauseToken, Value};
 
-use super::machine_fibers::FiberContext;
-use super::machine_layers::PendingProvideResult;
-use super::machine_state::RegVal;
-use super::machine_unwind::Discard;
+use super::machine_state::{Discard, FiberContext, PendingProvideResult, RegVal};
 
 pub(super) const ATTN_PENDING_RESUME_CLOSE: u32 = 1 << 0;
 pub(super) const ATTN_PENDING_PROVIDE_RESULT: u32 = 1 << 1;
@@ -215,6 +212,19 @@ impl AttentionState {
         let val = self.failure.take();
         self.mask &= !ATTN_FAILURE;
         val
+    }
+
+    #[inline]
+    pub(super) fn failure_and_elected_mut<'a>(
+        &'a mut self,
+        elected: &'a mut bool,
+    ) -> (&'a mut Option<CauseToken>, &'a mut bool) {
+        (&mut self.failure, elected)
+    }
+
+    #[inline]
+    pub(super) fn sync_failure_bit(&mut self) {
+        self.set_bit(ATTN_FAILURE, self.failure.is_some());
     }
 
     // ---- discard ----

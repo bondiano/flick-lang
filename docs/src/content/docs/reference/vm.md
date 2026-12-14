@@ -145,14 +145,15 @@ let main () =
 
 ### Workspace crates
 
-`flick-vm` is a facade crate that re-exports the public VM API and forwards all Cargo features above over five internal workspace crates with Cargo-enforced acyclic boundaries:
+`flick-vm` is a facade crate that re-exports the public VM API and forwards all Cargo features above over six internal workspace crates with Cargo-enforced acyclic boundaries:
 
 | Crate | Path | Responsibility and safety boundary |
 | - | - | - |
 | `flick-vm-core` | `vm/core/` | Shared values, reference-counted `Heap`, causes, record shapes, heap snapshots, debugger state, and sandbox capability/limit types (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-stdlib` | `vm/stdlib/` | Tier-neutral hooks, pure primitives, CLI command engine, cooperative runtime helpers, safe FFI ABI types, and pure/deterministic host seams (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
-| `flick-vm-reference` | `vm/reference/` | Reference AST/CFG executor and Lean rule tracing; depends only on `flick-vm-core` and `flick-vm-stdlib` (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
-| `flick-vm-engine` | `vm/engine/` | Engine register bytecode compiler, preparation passes, verifier, register machine, and `native/` emitter/Cranelift backend; depends only on `flick-vm-core` and `flick-vm-stdlib` (`#![forbid(unsafe_code)]`, `wasm32`-clean under `wasm-region-emit`). |
+| `flick-vm-kernel` | `vm/kernel/` | Shared runtime semantic kernel (fibers, groups, handlers, continuations, layers, scopes/arenas, generators, coordinators, recovery, unwinding, lazy cells, resources, scheduler, cleanup, debugger, sandbox, and foreign-call hooks) parameterized over tier representation traits (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
+| `flick-vm-reference` | `vm/reference/` | Reference AST/CFG executor and Lean rule tracing; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
+| `flick-vm-engine` | `vm/engine/` | Engine register bytecode compiler, preparation passes, verifier, register machine, and `native/` emitter/Cranelift backend; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean under `wasm-region-emit`). |
 | `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and Unix C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Public facade, `VmSession`, `.fvm` image codec/verifier, `--attach`, `embed`, `repl_host`, `plugins`, Quickbin packaging, and standalone `flick-vm` executable (`#![forbid(unsafe_code)]`). |
 

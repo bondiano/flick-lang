@@ -1,101 +1,167 @@
-impl Machine<'_, '_> {
-    /// Internal abort/discontinuation cannot be intercepted by ordinary Try.
-    pub(super) fn discard_step(&mut self) -> Result<(), Error> {
-        let frame = self.discard.as_mut().expect("active transfer").frames.pop();
-        let Some(mut frame) = frame else {
-            return self.finish_discard();
-        };
+impl UnwindHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+    type Frames = Vec<Frame>;
+    type Frame = Frame;
+    type End = Destination;
+    type Loop = LoopContinueState;
+
+    fn u_heap(&self) -> &Heap {
         self.heap
-            .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
-        let gen_frames = self.release_frame_resources(&mut frame)?;
-        if !gen_frames.is_empty() {
+    }
+
+    fn u_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn u_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn u_current_owner_mut(&mut self) -> &mut usize {
+        &mut self.current_owner
+    }
+
+    fn u_restore_evidence(&mut self) {
+        self.restore_evidence();
+    }
+
+    fn u_bump_handler_epoch(&mut self) {}
+
+    fn u_restore_frames(&mut self, frames: Vec<Frame>) {
+        self.frames.extend(frames);
+    }
+
+    fn u_drain_captured_roots(&mut self, mut frames: Vec<Frame>, roots: &mut Vec<Value>) {
+        for frame in frames.drain(..) {
+            self.drain_frame_roots(frame, roots);
+        }
+    }
+
+    fn u_drain_loop_roots(state: LoopContinueState, roots: &mut Vec<Value>) {
+        roots.extend(state.args);
+    }
+
+    fn u_invocations_remove(&mut self, id: usize) -> Option<Invocation> {
+        self.invocations.remove(&id)
+    }
+
+    fn u_take_discard(&mut self) -> Option<Discard> {
+        self.discard.take()
+    }
+
+    fn u_set_discard(&mut self, discard: Discard) {
+        self.discard = Some(discard);
+    }
+
+    fn u_pop_discard_frame(&mut self) -> Option<Frame> {
+        self.discard.as_mut().expect("active transfer").frames.pop()
+    }
+
+    fn u_extend_discard_frames(&mut self, frames: Vec<Frame>) {
+        if !frames.is_empty() {
             self.discard
                 .as_mut()
                 .expect("active transfer")
                 .frames
-                .extend(gen_frames);
+                .extend(frames);
         }
-        self.discard_frame_destination(frame.destination)
     }
 
-    fn finish_discard(&mut self) -> Result<(), Error> {
-        let discard = self.discard.take().expect("completed transfer");
-        if let Some(owner) = discard.owner {
-            self.current_owner = owner;
-        }
-        match discard.next {
-            TransferNext::Invoke(id) => {
-                self.ready = Some(id);
-            }
-            TransferNext::Raise => {}
-            TransferNext::LoopContinue {
-                id,
-                code,
-                args,
-                binding,
-            } => {
-                self.restore_evidence();
-                for arg in &args {
-                    match self.heap.dup(arg) {
-                        Ok(dup) => self.scratch.push(dup),
-                        Err(err) => {
-                            self.heap.drop_values(args)?;
-                            return Err(err);
-                        }
-                    }
-                }
-                self.call(
-                    code,
-                    Destination::Loop {
-                        id,
-                        code,
-                        args,
-                        binding,
-                    },
-                )?;
-            }
-            TransferNext::DeliverValue { binding, value } => {
-                self.restore_evidence();
-                self.store(binding, value)?;
-            }
-            TransferNext::ReturnNone { binding } | TransferNext::DeliverNone { binding } => {
-                self.restore_evidence();
-                let none = self.heap.construct("Prelude.Option.None", vec![])?;
-                self.store(binding, none)?;
-            }
-            TransferNext::ResumeRunning { saved_failure, .. } => {
-                self.restore_evidence();
-                if let Some(cause) = saved_failure {
-                    if let Some(existing) = self.failure.take() {
-                        self.heap.drop_cause(existing)?;
-                    }
-                    self.failure = Some(cause);
-                    self.failure_elected = false;
+    fn u_discard_frame_locals_and_resources(
+        &mut self,
+        frame: &mut Frame,
+        roots: &mut Vec<Value>,
+    ) -> Result<Vec<Frame>, Error> {
+        roots.extend(mem::take(&mut frame.locals).into_values_vec());
+        self.release_frame_resources(frame)
+    }
+
+    fn u_take_frame_end(frame: Frame) -> Destination {
+        frame.destination
+    }
+
+    fn u_discard_frame_end(
+        &mut self,
+        destination: Destination,
+        roots: Vec<Value>,
+    ) -> Result<(), Error> {
+        self.discard_frame_destination_with_roots(destination, roots)
+    }
+
+    fn u_take_failure(&mut self) -> Option<CauseToken> {
+        self.failure.take()
+    }
+
+    fn u_replace_failure(&mut self, cause: CauseToken) -> Option<CauseToken> {
+        self.failure.replace(cause)
+    }
+
+    fn u_set_failure(&mut self, cause: CauseToken, elected: bool) {
+        self.failure = Some(cause);
+        self.failure_elected = elected;
+    }
+
+    fn u_set_ready(&mut self, id: usize) {
+        self.ready = Some(id);
+    }
+
+    fn u_restart_loop(&mut self, state: LoopContinueState) -> Result<(), Error> {
+        for arg in &state.args {
+            match self.heap.dup(arg) {
+                Ok(dup) => self.scratch.push(dup),
+                Err(err) => {
+                    self.heap.drop_values(state.args)?;
+                    return Err(err);
                 }
             }
-            TransferNext::FinishGenerateStrict { binding, items } => {
-                self.restore_evidence();
-                let list = self.heap.construct("$list", items)?;
-                self.store(binding, list)?;
-            }
-            TransferNext::FinishCutoff => {
-                let mut frame = self.frames.pop().expect("cutoff cleanup frame");
-                self.heap
-                    .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
-                let gen_frames = self.release_frame_resources(&mut frame)?;
-                self.restore_evidence();
-                self.complete_cutoff_destination(frame.destination)?;
-                self.queue_discard_frames(gen_frames);
-            }
-            TransferNext::Chain(next_discard) => {
-                self.discard = Some(*next_discard);
-            }
         }
+        self.call(
+            state.code,
+            Destination::Loop {
+                id: state.id,
+                code: state.code,
+                args: state.args,
+                binding: state.binding,
+            },
+        )
+    }
+
+    fn u_store_val(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn u_store_value(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn u_complete_cutoff_frame(&mut self) -> Result<(), Error> {
+        let mut frame = self.frames.pop().expect("cutoff cleanup frame");
+        self.heap
+            .drop_values(mem::take(&mut frame.locals).into_values_vec())?;
+        let gen_frames = self.release_frame_resources(&mut frame)?;
+        self.restore_evidence();
+        self.complete_cutoff_destination(frame.destination)?;
+        self.queue_discard_frames(gen_frames);
         Ok(())
+    }
+}
+
+impl Machine<'_, '_> {
+    /// Internal abort/discontinuation cannot be intercepted by ordinary Try.
+    pub(super) fn discard_step(&mut self) -> Result<(), Error> {
+        kernel_unwind::discard_step(self)
     }
 
     fn discard_frame_destination(&mut self, destination: Destination) -> Result<(), Error> {
-        let mut roots = Vec::new();
+        self.discard_frame_destination_with_roots(destination, Vec::new())
+    }
+
+    fn discard_frame_destination_with_roots(
+        &mut self,
+        destination: Destination,
+        mut roots: Vec<Value>,
+    ) -> Result<(), Error> {
         match destination {
             Destination::RecoverySelection { id } => self.abandon_recovery(id)?,
             Destination::RecoveryBody {
@@ -119,7 +185,10 @@ impl Machine<'_, '_> {
                 Self::activation_roots(activation, &mut roots);
             }
             Destination::Discontinue { cont_id, .. } => {
-                if let Some(Some(captured)) = self.continuations.get_mut(&cont_id).map(Option::take)
+                if let Some(captured) = self
+                    .continuations
+                    .get_mut(&cont_id)
+                    .and_then(|slot| slot.continuation.take())
                 {
                     self.discard
                         .as_mut()
@@ -138,29 +207,8 @@ impl Machine<'_, '_> {
             Destination::CloseScope {
                 owner, previous, ..
             } => {
-                if self.owner_needs_async_close(owner) {
-                    self.heap.drop_values(roots)?;
-                    let aborted = self.discard.as_ref().expect("active transfer").aborted;
-                    let exit_override = if aborted {
-                        Some(
-                            self.heap
-                                .cause(&[Reason::Fail(&Value::Unit)], &mut self.fuel)?,
-                        )
-                    } else {
-                        None
-                    };
-                    let paused = self.discard.take().expect("active transfer");
-                    return self.begin_close_scope_with_override(
-                        owner,
-                        previous,
-                        ScopeOutcome::Discard(Box::new(paused)),
-                        exit_override,
-                        false,
-                    );
-                }
-                self.close_mirrored_owner(owner)?;
-                self.close_owner(owner)?;
-                self.current_owner = previous;
+                self.heap.drop_values(roots)?;
+                return kernel_async_ends::discard_close_scope(self, owner, previous);
             }
             Destination::ClosingScope { state } => {
                 let owner = state.owner;
@@ -186,13 +234,16 @@ impl Machine<'_, '_> {
             Destination::LazyComplete { lazy, .. } => {
                 self.reset_lazy_or_handoff(&lazy)?;
             }
-            other => return self.discard_cleanup_destination(other),
+            other => return self.discard_cleanup_destination(other, roots),
         }
         self.heap.drop_values(roots)
     }
 
-    fn discard_cleanup_destination(&mut self, destination: Destination) -> Result<(), Error> {
-        let mut roots = Vec::new();
+    fn discard_cleanup_destination(
+        &mut self,
+        destination: Destination,
+        mut roots: Vec<Value>,
+    ) -> Result<(), Error> {
         match destination {
             Destination::AcquireRegister { release, .. } => roots.push(release),
             Destination::BracketUse {
@@ -260,8 +311,8 @@ impl Machine<'_, '_> {
                 interruptible,
                 decide,
                 ..
-            } => return self.discard_on_exit_decide(interruptible, decide, roots),
-            other => return self.discard_env_destination(other),
+            } => return kernel_async_ends::discard_on_exit_decide(self, interruptible, decide, roots),
+            other => return self.discard_env_destination(other, roots),
         }
         self.heap.drop_values(roots)
     }
@@ -283,43 +334,11 @@ impl Machine<'_, '_> {
         })
     }
 
-    fn discard_on_exit_decide(
+    fn discard_env_destination(
         &mut self,
-        interruptible: bool,
-        decide: Value,
-        roots: Vec<Value>,
+        destination: Destination,
+        mut roots: Vec<Value>,
     ) -> Result<(), Error> {
-        let paused = self.discard.take().expect("active transfer");
-        self.heap.drop_values(roots)?;
-        let exit_val = if let Some(cause) = Self::peek_discard_exit_cause(&paused.next) {
-            let dup = match self.heap.dup_cause(cause) {
-                Ok(dup) => dup,
-                Err(err) => {
-                    self.discard = Some(paused);
-                    self.scratch.push(decide);
-                    return Err(err);
-                }
-            };
-            self.heap
-                .allocate(Data::Exit(super::ExitData::Failure(dup.into_value())))
-        } else {
-            self.heap
-                .allocate(Data::Exit(super::ExitData::Success(Value::Unit)))
-        };
-        let saved_mask = self.mask_depth;
-        if !interruptible {
-            self.mask_depth += 1;
-        }
-        self.scratch.extend([decide, exit_val]);
-        self.apply_fresh(Destination::OnExitDiscardRunFin {
-            saved_mask,
-            masked: !interruptible,
-            paused: Box::new(paused),
-        })
-    }
-
-    fn discard_env_destination(&mut self, destination: Destination) -> Result<(), Error> {
-        let mut roots = Vec::new();
         match destination {
             Destination::CatchCause { handler, .. }
             | Destination::ProvideContext {
@@ -359,20 +378,25 @@ impl Machine<'_, '_> {
             }
             Destination::LayerBuildFinish {
                 inner_owner,
+                parent_scope,
                 prev_owner,
                 prev_ev,
                 prev_memo,
                 memo_entry,
+                or_die,
                 target,
-                ..
             } => {
                 return self.discard_layer_build_finish(
-                    inner_owner,
-                    prev_owner,
-                    prev_ev,
-                    prev_memo,
-                    memo_entry,
-                    target,
+                    LayerBuildFinishArgs {
+                        inner_owner,
+                        parent_scope,
+                        prev_owner,
+                        prev_ev,
+                        prev_memo,
+                        memo_entry,
+                        or_die,
+                        target,
+                    },
                     roots,
                 );
             }
@@ -398,41 +422,15 @@ impl Machine<'_, '_> {
         outcome: BracketOutcome,
         roots: &mut Vec<Value>,
     ) -> Result<Option<super::CauseToken>, Error> {
-        match outcome {
-            BracketOutcome::Success(v) => {
-                roots.push(v);
-                Ok(None)
-            }
-            BracketOutcome::Failure(cause) => {
-                let has_die = self
-                    .heap
-                    .cause_reasons(&cause)?
-                    .any(|r| matches!(r, super::Reason::Die(_)));
-                if has_die {
-                    Ok(Some(cause))
-                } else {
-                    roots.push(cause.into_value());
-                    Ok(None)
-                }
-            }
-        }
+        kernel_unwind::take_defect_outcome(self.heap, outcome, roots)
     }
 
     fn escalate_discard_defect(
         &mut self,
         cause: super::CauseToken,
-        mut roots: Vec<Value>,
+        roots: Vec<Value>,
     ) -> Result<(), Error> {
-        if let Some(mut discard) = self.discard.take() {
-            self.drain_transfer_next_roots(&mut discard.next, &mut roots);
-            self.frames.extend(discard.frames);
-            self.restore_evidence();
-        }
-        if let Some(prev) = self.failure.replace(cause) {
-            roots.push(prev.into_value());
-        }
-        self.failure_elected = true;
-        self.heap.drop_values(roots)
+        kernel_unwind::escalate_discard_defect(self, cause, roots)
     }
 
     fn discard_bracket_release(
@@ -467,7 +465,10 @@ impl Machine<'_, '_> {
                     .extend(segment.frames);
             }
             InvocationEnd::Control { cont_id, .. } => {
-                if let Some(Some(captured)) = self.continuations.get_mut(&cont_id).map(Option::take)
+                if let Some(captured) = self
+                    .continuations
+                    .get_mut(&cont_id)
+                    .and_then(|slot| slot.continuation.take())
                 {
                     self.discard
                         .as_mut()
