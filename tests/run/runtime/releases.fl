@@ -4,6 +4,7 @@
 // outcome reaches the caller.
 module App.Main exposing (main)
 
+import Deferred
 import Host
 import Platform
 
@@ -28,25 +29,28 @@ let slow_scope () = scope {
   "never"
 }
 
-waiting : Eff {Async} {Oops} Float
-let waiting = task {
+waiting : Deferred.Deferred none Unit -> Eff {Async} {Oops} Float
+let waiting opened = task {
   scope {
     let file = open_raw "in parallel"
+    ignore (Deferred.succeed () opened)
     sleep 1000
     1
   }
 }
 
-failing_soon : Eff {Async} {Oops} Float
-let failing_soon = task {
-  sleep 5
+fail_after_open : Deferred.Deferred none Unit -> Eff {Async} {Oops} Float
+let fail_after_open opened = task {
+  Deferred.await_ opened
   Fail.fail (Oops "sibling failed")
 }
 
 race_sibling : Unit ->{Async} String
 let race_sibling () =
+  // Interrupt a scope that owns the resource even if its sibling starts first.
+  let opened : Deferred.Deferred none Unit = Deferred.make ()
   try
-    let (a, b) = parallel waiting failing_soon
+    let (a, b) = parallel (waiting opened) (fail_after_open opened)
     "both ended"
   with
   | Oops text -> text
