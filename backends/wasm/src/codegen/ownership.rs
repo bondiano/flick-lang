@@ -8,6 +8,7 @@ use flick_ir::{BinOp, Num, TypeRef};
 use wasm_encoder::{Instruction as I, ValType};
 
 use super::body::Body;
+use super::intrinsic::Intrinsic;
 use super::module::Generator;
 use super::ownership_plan::OwnershipPlan;
 use super::{Result, aggregate};
@@ -44,12 +45,21 @@ impl Kind {
 #[derive(Clone, Copy)]
 enum Root {
     Allocation(u32),
+    Region(u32),
     Value(u32, Kind),
 }
 
 impl Root {
     fn release(self, body: &mut Body, genr: &Generator<'_>) {
         match self {
+            Self::Region(outermost) => {
+                body.ops([
+                    I::LocalGet(outermost),
+                    I::If(wasm_encoder::BlockType::Empty),
+                    I::Call(genr.close_region),
+                    I::End,
+                ]);
+            }
             Self::Allocation(local) => {
                 body.ops([
                     I::LocalGet(local),
@@ -117,6 +127,22 @@ impl Body {
             .unwrap_or_default()
     }
 
+    pub(super) fn enter_region(&mut self) {
+        use super::runtime::REGION;
+        // A nested region may still write through a handle belonging to
+        // its caller. Defer detachment until no local handles can be live.
+        self.ops([I::GlobalGet(REGION), I::I32Eqz]);
+        let outermost = self.save(ValType::I32);
+        self.ops([
+            I::LocalGet(outermost),
+            I::If(wasm_encoder::BlockType::Empty),
+            I::I32Const(1),
+            I::GlobalSet(REGION),
+            I::End,
+        ]);
+        self.ownership.roots.push(Root::Region(outermost));
+    }
+
     pub(super) fn save_allocation(&mut self) -> u32 {
         let local = self.save(ValType::I32);
         self.ownership.roots.push(Root::Allocation(local));
@@ -168,10 +194,20 @@ impl Body {
     }
 
     pub(super) fn clean_tail(&mut self, genr: &Generator<'_>) {
-        for i in (0..self.checkpoint()).rev() {
+        self.clean_branch(genr, 0);
+    }
+
+    // Keep roots in the compilation environment on the non-failing branch.
+    pub(super) fn clean_branch(&mut self, genr: &Generator<'_>, since: usize) {
+        for i in (since..self.checkpoint()).rev() {
             let root = self.ownership.roots[i];
             root.release(self, genr);
         }
+    }
+
+    // Argument evaluation succeeded. The call consumes all staged tokens.
+    pub(super) fn transfer_since(&mut self, mark: usize) {
+        self.ownership.roots.truncate(mark);
     }
 
     pub(super) fn retain_value(&mut self, genr: &Generator<'_>, local: u32, kind: Kind) {
@@ -186,6 +222,20 @@ impl Body {
             kind.address(self, local);
             self.op(I::Call(genr.release));
         }
+    }
+
+    pub(super) fn own_kernel_result(
+        &mut self,
+        g: &mut Generator<'_>,
+        intrinsic: Intrinsic,
+        result: &TypeRef,
+    ) -> Result<()> {
+        // FromResult takes ownership inside the selected branch.
+        if intrinsic != Intrinsic::FromResult {
+            let kind = g.kind(result)?;
+            self.retain_top(g, kind);
+        }
+        Ok(())
     }
 
     pub(super) fn retain_top(&mut self, genr: &Generator<'_>, kind: Kind) {

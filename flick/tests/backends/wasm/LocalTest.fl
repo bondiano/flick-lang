@@ -1,0 +1,252 @@
+module LocalTest exposing (main, probe, snapshot)
+
+type alias Counter = { mut value : Int; step : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter n = { value = n; step = 1 }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + c.step
+
+shared : Int -> Int
+let shared i = mut {
+  let c = counter 40
+  increment c
+  increment c
+  let a = Local.Array.make 2 c
+  try
+    (Local.Array.get a i).value = 7
+    (Local.Array.get a 1).value + Local.Array.length a
+  with
+  | Local.Array.IndexError err -> c.value + err.index + err.length
+}
+
+first : List Int -> Int
+let first xs =
+  match xs with
+  | [] -> -100
+  | [x, ..._] -> x
+
+write : Int -> Int
+let write i = mut {
+  let xs = [3, 5]
+  let a = Local.Array.from_list xs
+  let alias = a
+  let before = Local.Array.to_list a
+  let status =
+    try
+      Local.Array.set alias i 8
+      0
+    with
+    | Local.Array.IndexError e -> 1000 + e.index + e.length
+  status + first xs * 100 + first before * 10 + first (Local.Array.to_list a)
+}
+
+empty : Int -> Int
+let empty n = mut {
+  let a = Local.Array.initialize n (* 10)
+  try Local.Array.get a (n - 1) with
+  | Local.Array.IndexError e -> e.index + e.length
+}
+
+replaced : Int -> Int
+let replaced n = mut {
+  let a = Local.Array.make 2 (counter n)
+  let old = Local.Array.to_list a
+  try
+    Local.Array.set a 0 (counter 90)
+    Local.Array.set a 1 (Local.Array.get a 0)
+    (Local.Array.get a 0).value = 91
+    match old with
+    | [x, ..._] -> x.value * 100 + (Local.Array.get a 1).value
+    | [] -> -1
+  with
+  | Local.Array.IndexError _ -> -2
+}
+
+nested : Int -> Int
+let nested i = mut {
+  let a = Local.Array.make 2 17
+  try
+    try
+      Local.Array.set a 0 (Local.Array.get a i)
+      0
+    with
+    | Local.Array.IndexError _ -> Local.Array.get a (i + 1)
+  with
+  | Local.Array.IndexError e -> e.index + e.length
+}
+
+track : Local s Counter -> Int ->{mut s} Int
+let track c n =
+  c.value = c.value * 10 + n
+  n
+
+ordered : Int -> Int
+let ordered n = mut {
+  let c = counter 0
+  let a = Local.Array.make (track c n) (track c 2)
+  c.value + 100 * Local.Array.length a
+}
+
+read : Local.Array.Array s String -> Int ->{mut s} String
+let read a i =
+  try Local.Array.get a i with
+  | Local.Array.IndexError e -> "invalid " ++ show e.index
+
+strings : Int -> Int
+let strings i = mut {
+  let a = Local.Array.from_list [show i, "other"]
+  try
+    Local.Array.set a 0 "static"
+    Local.Array.set a 1 (read a i)
+    Local.Array.set a 0 (read a 1)
+    if read a 0 == "invalid 2" then 9 else if read a 0 == "static" then 8 else 7
+  with
+  | Local.Array.IndexError _ -> -1
+}
+
+type alias Hook s = { mut hook : Unit ->{mut s} Int; value : Int }
+
+make : Int ->{mut s} Local s (Hook s)
+let make n = { hook = fun () -> n; value = n }
+
+cycle : Int -> Int
+let cycle i = mut {
+  let c = make i
+  c.hook = fun () -> c.value
+  c.hook ()
+}
+
+packed : Int -> Int
+let packed i = mut {
+  let a =
+    Local.Array.from_list [
+      Local.Array.IndexError { index = i; length = 11 },
+      Local.Array.IndexError { index = i; length = 13 },
+    ]
+  try
+    if i == 3 then
+      let restored = Local.Array.from_list (Local.Array.to_list a)
+      Fail.fail (Local.Array.get restored 1)
+    else
+      Fail.fail (Local.Array.get a i)
+  with
+  | Local.Array.IndexError err -> err.index + err.length
+}
+
+direct : Int -> Int
+let direct i = mut {
+  try Fail.fail (Local.Array.IndexError { index = i; length = 17 }) with
+  | Local.Array.IndexError err -> err.index + err.length
+}
+
+type error Notice = Notice String
+
+checked : Int -> Result Local.Array.IndexError Notice
+let checked i =
+  if i == 0 then Ok (Notice (show i)) else Err (Local.Array.IndexError { index = i; length = 20 })
+
+unwrapped : Int -> Int
+let unwrapped i = mut {
+  try Fail.fail (from_result (checked i)) with
+  | Local.Array.IndexError err -> err.index + err.length
+  | Notice text -> if text == show i then 48 else -3
+}
+
+saved : Int -> Int
+let saved i = mut {
+  let xs = [Notice "first", Notice (show i)]
+  let a = Local.Array.make 1 1
+  try
+    let key = Local.Array.get a (i - 7)
+    match xs with
+    | [_, item, ..._] ->
+      let wrapped = { key = key; issue = item }
+      Fail.fail wrapped.issue
+    | _ -> -1
+  with
+  | Local.Array.IndexError err -> err.index + err.length
+  | Notice text -> if text == show i then 42 else -2
+}
+
+opaque type Slot (s : Region) a = Slot (Local.Array.Array s a)
+
+put : Slot s a -> a ->{mut s} Unit
+let put slot x =
+  match slot with
+  | Slot xs ->
+    try Local.Array.set xs 0 x with
+    | Local.Array.IndexError _ -> ()
+
+finish : Slot s a -> (Slot s a ->{mut s} Unit)^c ->{mut s} List a
+let finish slot writer =
+  writer slot
+  match slot with
+  | Slot xs -> Local.Array.to_list xs
+
+build : a -> (forall s. Slot s a ->{mut s} Unit)^c -> List a
+let build x writer = mut {
+  let slot = Slot (Local.Array.make 1 x)
+  finish slot writer
+}
+
+writers : Int -> Int
+let writers i =
+  let before = build i (fun _ -> ())
+  let changed =
+    build 0 (fun slot ->
+      put slot i
+      put slot (i + 1)
+    )
+  let text = build "old" (put _ (show i))
+  if text == [show i] then first before * 10 + first changed else -1
+
+@export "snapshot"
+snapshot : Int -> List Int
+let snapshot i = mut {
+  let xs = [1, 2]
+  let a = Local.Array.from_list xs
+  let before = Local.Array.to_list a
+  try Local.Array.set a i 7 with
+  | Local.Array.IndexError _ -> ()
+  before ++ Local.Array.to_list a ++ xs
+}
+
+@export "probe"
+probe : Int -> Int
+let probe i =
+  if i < 10 then
+    shared i
+  else if i < 19 then
+    write (i - 11)
+  else if i < 30 then
+    empty (i - 20)
+  else if i < 40 then
+    replaced (i - 30)
+  else if i < 49 then
+    nested (i - 41)
+  else if i < 60 then
+    ordered (i - 50)
+  else if i < 70 then
+    strings (i - 60)
+  else if i < 80 then
+    cycle (i - 70)
+  else
+    failures i
+
+failures : Int -> Int
+let failures i =
+  if i < 90 then
+    packed (i - 80)
+  else if i < 100 then
+    direct (i - 90)
+  else if i < 110 then
+    saved (i - 100)
+  else if i < 120 then
+    unwrapped (i - 110)
+  else
+    writers (i - 120)
+
+main : Unit -> Unit
+let main () = ()

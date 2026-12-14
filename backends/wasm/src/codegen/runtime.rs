@@ -34,6 +34,9 @@ const ALLOCATIONS: u32 = 5;
 const REUSES: u32 = 6;
 const PEAK_BYTES: u32 = 7;
 const IN_PLACE_REUSES: u32 = 8;
+pub(super) const FAILURE: u32 = 9;
+// Zero denotes no active region. One terminates the intrusive slot list.
+pub(super) const REGION: u32 = 10;
 
 const EMPTY_MARK: i32 = 1;
 // A zero count distinguishes unowned pool slots (free, canonical or edge)
@@ -50,7 +53,7 @@ const LARGE_PAGES: u64 = 24;
 const HEADER_BYTES: i32 = 32;
 
 pub(super) fn globals(globals: &mut GlobalSection, end: u32) {
-    for index in 0..=IN_PLACE_REUSES {
+    for index in 0..=REGION {
         let initial = match index {
             ARENA_HEAD => EMPTY_MARK,
             STATIC_END => end.cast_signed(),

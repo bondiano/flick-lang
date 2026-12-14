@@ -18,6 +18,8 @@ pub(super) struct Body {
     instructions: Vec<I<'static>>,
     pub names: BTreeMap<String, u32>,
     pub ownership: Ownership,
+    pub(super) depth: u32,
+    pub(super) handler: Option<(u32, usize)>,
 }
 
 pub(super) fn mem(offset: u64, align: u32) -> MemArg {
@@ -37,11 +39,18 @@ impl Body {
     }
 
     pub fn op(&mut self, instr: I<'static>) {
+        match instr {
+            I::If(_) | I::Block(_) | I::Loop(_) => self.depth += 1,
+            I::End => self.depth -= 1,
+            _ => {}
+        }
         self.instructions.push(instr);
     }
 
     pub fn ops<const N: usize>(&mut self, instrs: [I<'static>; N]) {
-        self.instructions.extend(instrs);
+        for instr in instrs {
+            self.op(instr);
+        }
     }
 
     pub fn temp(&mut self, ty: ValType) -> u32 {
@@ -58,7 +67,8 @@ impl Body {
     }
 
     pub fn finish(mut self) -> Function {
-        self.op(I::End);
+        debug_assert_eq!(self.depth, 0);
+        self.instructions.push(I::End);
         let mut func = Function::new_with_locals_types(self.locals);
         for instruction in self.instructions {
             func.instruction(&instruction);
@@ -89,7 +99,7 @@ impl Body {
         })?;
         if !owned {
             let kind = self.value_kind(genr, e)?;
-            self.retain_top(genr, kind);
+            self.own_borrowed(genr, kind, e.ty.as_ref(), e.span)?;
         }
         self.clean(genr, mark);
         Ok(())
@@ -116,6 +126,11 @@ impl Body {
             E::Lambda { params, body } => self.lambda(genr, params, body, e.ty.as_ref(), None)?,
             E::App { .. } => {
                 self.application(genr, e, tail)?;
+                return Ok(true);
+            }
+            E::Storage(op, args) => return self.storage(genr, e, op, args, tail),
+            E::Handle(h) => {
+                self.handle_failure(genr, h, e.span, tail)?;
                 return Ok(true);
             }
             E::Block(statements, result) => {
@@ -173,15 +188,7 @@ impl Body {
                     self.foreign(genr, target, super::aggregate::typed(e)?, e.span)?;
                 }
             }
-            E::Loop { condition, body } => {
-                self.ops([I::Block(BlockType::Empty), I::Loop(BlockType::Empty)]);
-                self.lower(genr, condition)?;
-                self.ops([I::I64Eqz, I::BrIf(1)]);
-                let iteration = self.checkpoint();
-                self.lower(genr, body)?;
-                self.clean(genr, iteration);
-                self.ops([I::Drop, I::Br(0), I::End, I::End, I::I64Const(0)]);
-            }
+            E::Loop { condition, body } => self.emit_loop(genr, condition, body)?,
             E::Box { expr, .. } | E::Unbox { expr, .. } => {
                 self.expr(genr, expr, tail)?;
                 return Ok(true);
@@ -194,6 +201,22 @@ impl Body {
             }
         }
         Ok(false)
+    }
+
+    fn emit_loop(
+        &mut self,
+        genr: &mut Generator<'_>,
+        condition: &SpecExpr,
+        body: &SpecExpr,
+    ) -> Result<()> {
+        self.ops([I::Block(BlockType::Empty), I::Loop(BlockType::Empty)]);
+        self.lower(genr, condition)?;
+        self.ops([I::I64Eqz, I::BrIf(1)]);
+        let iteration = self.checkpoint();
+        self.lower(genr, body)?;
+        self.clean(genr, iteration);
+        self.ops([I::Drop, I::Br(0), I::End, I::End, I::I64Const(0)]);
+        Ok(())
     }
 
     fn application(
@@ -226,10 +249,14 @@ impl Body {
         } else {
             (function, argument)
         };
+        let mark = self.checkpoint();
+        let first_kind = self.value_kind(genr, first)?;
         self.expr(genr, first, false)?;
         let first = self.save(ValType::I64);
+        self.own(first, first_kind);
         self.expr(genr, second, false)?;
         let second = self.save(ValType::I64);
+        self.transfer_since(mark);
         let (closure, arg) = if *arg_first {
             (second, first)
         } else {
@@ -239,6 +266,14 @@ impl Body {
             self.clean_tail(genr);
         }
         self.apply(closure, arg, tail);
+        if !tail && *stage == Stage::Runtime {
+            self.ops([
+                I::GlobalGet(super::runtime::FAILURE),
+                I::If(BlockType::Empty),
+            ]);
+            self.propagate(genr);
+            self.op(I::End);
+        }
         Ok(())
     }
 

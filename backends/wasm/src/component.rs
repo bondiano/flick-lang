@@ -107,6 +107,7 @@ impl Backend for Wasm {
             modes: vec![Mode::WholeProgram],
             capabilities: [
                 CHECK_TARGET_CAPABILITY,
+                "storage.local",
                 "flick.build-only.browser",
                 "flick.build-only.component",
                 "flick.launch-runtime.node.node",

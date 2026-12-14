@@ -37,7 +37,7 @@ pub(super) struct Generator<'p> {
     spec: &'p SpecializedProgram,
     pub kernels: BTreeMap<(Intrinsic, TypeRef), u32>,
     pub intrinsics: BTreeMap<SymbolId, Intrinsic>,
-    program: &'p Program,
+    pub program: &'p Program,
     pub equality: BTreeMap<TypeRef, u32>,
     definitions: BTreeMap<SymbolId, u32>,
     pub direct: BTreeMap<SymbolId, (u32, usize)>,
@@ -50,6 +50,8 @@ pub(super) struct Generator<'p> {
     pub retain: u32,
     pub release: u32,
     pub link: u32,
+    pub replace_edge: u32,
+    pub close_region: u32,
     pub try_reuse: u32,
     pub drop_edges: u32,
     pub set_layout: u32,
@@ -78,6 +80,8 @@ impl<'p> Generator<'p> {
             retain: 0,
             release: 0,
             link: 0,
+            replace_edge: 0,
+            close_region: 0,
             try_reuse: 0,
             drop_edges: 0,
             set_layout: 0,
@@ -173,6 +177,22 @@ impl<'p> Generator<'p> {
                     foreign.module, foreign.name
                 ),
             };
+            if f.mode == flick_ir::ForeignMode::Effect
+                && f.arity == 1
+                && f.adapter.words.is_empty()
+                && f.catch.is_none()
+                && f.dicts == 0
+                && f.binding.module_export() == Some(("flick:rt", "fromResult"))
+                && self.program.lang.iter().any(|role| {
+                    role.lang == flick_ir::Lang::FromResult.name()
+                        && role.module == foreign.module
+                        && role.name == foreign.name
+                })
+            {
+                self.intrinsics
+                    .insert(foreign.symbol.clone(), Intrinsic::FromResult);
+                continue;
+            }
             let intrinsic = match f.binding.global_name() {
                 Some("Number") => Some(Intrinsic::Convert(Primitive::Float)),
                 _ => f
@@ -271,6 +291,26 @@ impl<'p> Generator<'p> {
         }
         if let Some((function, _)) = direct {
             body.op(I::Call(function));
+        }
+        // The core ABI has no error channel. Checked local calls handle
+        // their failures in Flick. Never expose a dummy result or leave a
+        // pending error in the instance if an unchecked root violates that.
+        if self
+            .intrinsics
+            .values()
+            .any(|op| *op == Intrinsic::FromResult)
+        {
+            let failure = super::runtime::FAILURE;
+            body.ops([
+                I::GlobalGet(failure),
+                I::If(wasm_encoder::BlockType::Empty),
+                I::GlobalGet(failure),
+                I::Call(self.release),
+                I::I32Const(0),
+                I::GlobalSet(failure),
+                I::Unreachable,
+                I::End,
+            ]);
         }
         body.native(native_result);
         let index = self.reserve(
@@ -389,7 +429,10 @@ impl<'p> Generator<'p> {
 
     pub fn synchronous_call(&self, e: &SpecExpr) -> bool {
         match &e.kind {
-            E::CallForeign { target, .. } => self.imports.contains_key(target),
+            E::CallForeign { target, .. } => {
+                self.imports.contains_key(target)
+                    || self.intrinsics.get(target) == Some(&Intrinsic::FromResult)
+            }
             E::CallDirect { target, .. } | E::CallFallback { target, .. } => {
                 self.definitions.contains_key(target)
             }
