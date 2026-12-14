@@ -1,0 +1,13 @@
+module RequiresExternal exposing (main)
+
+import Buffer exposing (Buffer)
+import Memory.Placement exposing (ExternalRam)
+
+needs_external : Buffer ExternalRam 1 Int -> Int
+let needs_external = Buffer.length
+
+main : Unit -> Unit
+let main () =
+  match Buffer.exact Buffer.one [19] with
+  | None -> ()
+  | Some frame -> ignore (needs_external frame)

@@ -1,4 +1,4 @@
-//! Run the same range queries as the core Wasm host through WIT.
+//! Run the same memory queries as the core Wasm host through WIT.
 use std::env;
 use std::io::{self, BufRead};
 
@@ -13,13 +13,14 @@ fn main() -> Result<()> {
     let component = Component::from_file(&engine, path)?;
     let mut store = Store::new(&engine, ());
     let guest = Linker::new(&engine).instantiate(&mut store, &component)?;
-    let scan = guest.get_typed_func::<(i32, i32), (i32,)>(&mut store, "scan")?;
     for line in io::stdin().lock().lines() {
         let line = line?;
-        let (start, end) = line
-            .split_once(' ')
-            .ok_or_else(|| format_err!("expected two endpoints"))?;
-        let (result,) = scan.call(&mut store, (start.parse()?, end.parse()?))?;
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let [name, a, b] = fields.as_slice() else {
+            return Err(format_err!("expected operation and two integers"));
+        };
+        let operation = guest.get_typed_func::<(i32, i32), (i32,)>(&mut store, name)?;
+        let (result,) = operation.call(&mut store, (a.parse()?, b.parse()?))?;
         println!("{result}");
     }
     Ok(())
