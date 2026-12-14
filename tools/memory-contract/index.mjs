@@ -1,0 +1,172 @@
+// Compile one Flick module with the checkout's actual CLI and pinned backends.
+// Each host compares results with vectors.mjs, never with another backend.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseVmStats } from "../../vm/bench/perf/vm-benches.mjs";
+import { vectors } from "./vectors.mjs";
+
+const mode = process.argv[2] ?? "full";
+assert(["smoke", "full"].includes(mode), "usage: just memory-contract [smoke|full]");
+const smoke = mode === "smoke";
+const root = resolve(import.meta.dirname, "../..");
+const bin = join(root, "target/e2e");
+const work = join(root, "target/memory-contract");
+mkdirSync(work, { recursive: true });
+const dir = mkdtempSync(join(work, "run-"));
+const env = { ...process.env, FLICK_STD_PATH: join(root, "packages/std"), FLICK_BACKENDS_PATH: join(root, "backends") };
+delete env.FLICK_BACKENDS_INDEX;
+const run = (cmd, args, options) => execFileSync(cmd, args, { cwd: dir, env, encoding: "utf8", ...options }).trim();
+const compiler = join(bin, "flick");
+const digest = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+// A JS launcher imports the emitted modules. Hash the entire program, in path order.
+function artifactHash(file) {
+  if (!file.endsWith(".js")) return digest(file);
+  const base = dirname(file);
+  const hash = createHash("sha256");
+  for (const path of readdirSync(base, { recursive: true }).filter(p => p.endsWith(".js")).sort()) {
+    hash.update(path).update("\0").update(digest(join(base, path)));
+  }
+  return hash.digest("hex");
+}
+const cases = smoke ? vectors.slice(0, 6) : vectors;
+const output = cases.map(([, , expected]) => expected).join("\n");
+const report = {
+  mode, cases, compiler: run(compiler, ["--version"]), node: process.version, go: run("go", ["version"]),
+  vm: run(join(bin, "flick-vm"), ["--version"]),
+  runtime: JSON.parse(readFileSync(join(root, "runtime/package.json"))).version,
+  effect: JSON.parse(readFileSync(join(root, "packages/effect-ts/package.json"))).version,
+  fixture: digest(join(import.meta.dirname, "Memory.fl")), components: {}, results: [],
+};
+for (const name of ["js", "go", "wasm"]) {
+  const pkg = join(root, "backends", name, "package");
+  const { identity, sha256, ir } = JSON.parse(readFileSync(join(pkg, "backend.json")));
+  assert.equal(digest(join(pkg, "component.wasm")), sha256, name);
+  report.components[name] = { ...identity, sha256, ir };
+}
+
+function project(name, config, entry) {
+  const cwd = join(dir, name);
+  mkdirSync(join(cwd, "src"), { recursive: true });
+  copyFileSync(join(import.meta.dirname, "Memory.fl"), join(cwd, "src/Memory.fl"));
+  writeFileSync(join(cwd, "src/Entry.fl"), entry);
+  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.3.0"\n`);
+  return cwd;
+}
+
+const consoleApp = project("console", `kind = "app"
+entry = "Entry"
+[tools]
+"flick/go" = ["go"]`, `module Entry exposing (main)
+import Host
+import Memory
+import Platform
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+${cases.map(([a, b]) => `  Platform.stdout_line (show (Memory.scan (${a}) (${b})))`).join("\n")}
+`);
+const scan = `import Memory
+@export "scan"
+scan : Int -> Int -> Int
+let scan start end = Memory.scan start end
+`;
+const core = project("core", `kind = "app"
+entry = "Entry"
+[build]
+environment = "wasm/node"`, `module Entry exposing (main, scan)
+${scan}
+main : Unit -> Unit
+let main () = ()
+`);
+const wit = project("wit", `kind = "lib"
+[build]
+environment = "wasm/component"
+[target.wasm]
+wit = "world.wit"`, `module Entry exposing (scan)\n${scan}`);
+writeFileSync(join(wit, "world.wit"), "package flick:memory; world probe { export scan: func(start: s32, end: s32) -> s32; }\n");
+
+function build(cwd, profile, name, args, file) {
+  const dest = join(cwd, `${name}-${profile}`);
+  run(compiler, ["build", "--offline", "--quiet", "--profile", profile, "--out-dir", dest, ...args], { cwd });
+  return join(dest, file);
+}
+
+function record(profile, target, artifact, actual, counters = {}) {
+  assert.equal(actual, output, `${target} ${profile}: range results`);
+  const metrics = {
+    allocationRequests: null, backingGrowthBytes: null, copiedBytes: null,
+    retainedBytes: null, peakLiveBytes: null, ...counters,
+  };
+  report.results.push({ profile, target, artifact: artifactHash(artifact), metrics });
+  console.log(`${target} ${profile}: ${cases.length} ranges passed`);
+}
+
+// Include process launch and host startup. These are observations, never a CI threshold.
+function hostRun(cmd, args, options) {
+  const start = performance.now();
+  const actual = run(cmd, args, options);
+  return [actual, { processWallMs: performance.now() - start }];
+}
+
+async function wasm(profile) {
+  const file = build(core, profile, "core", [], "program.wasm");
+  const { instance: { exports: guest } } = await WebAssembly.instantiate(readFileSync(file));
+  const before = guest.memory.buffer.byteLength;
+  const live = guest.flick_heap_live_bytes();
+  const objects = guest.flick_heap_live_objects();
+  const allocations = guest.flick_heap_allocations();
+  const start = performance.now();
+  const results = cases.map(([a, b]) => {
+    const value = guest["Entry.scan"](a, b);
+    assert.equal(guest.flick_heap_live_objects(), objects, "guest leaked an object");
+    assert.equal(guest.flick_heap_live_bytes(), live, "guest retained a payload");
+    return value;
+  });
+  record(profile, "wasm-core", file, results.join("\n"), {
+    guestCallsWallMs: performance.now() - start,
+    allocationRequests: guest.flick_heap_allocations() - allocations,
+    backingGrowthBytes: guest.memory.buffer.byteLength - before,
+    retainedBytes: guest.flick_heap_live_bytes() - live,
+    peakLiveBytes: guest.flick_heap_peak_live_bytes(),
+  });
+  const component = build(wit, profile, "wit", [], "component.wasm");
+  const input = cases.map(([a, b]) => `${a} ${b}\n`).join("");
+  record(profile, "wasm-wit", component, ...hostRun(join(bin, "examples/memory_contract"), [component], { input }));
+}
+
+function vm(profile) {
+  const image = build(consoleApp, profile, "vm", ["--target", "vm"], "main.fvm");
+  const modes = [["reference"], ["engine", "off"]];
+  if (!smoke) modes.push(["engine", "on"]);
+  for (const [tier, native] of modes) {
+    const name = `vm-${tier}${native ? "-" + native : ""}`;
+    const path = join(dir, `${name}-${profile}.json`);
+    const args = ["run", "--vm-tier", tier, "--stats-json", path];
+    if (native) args.push("--native", native);
+    const [actual, timing] = hostRun(join(bin, "flick-vm"), [...args, image]);
+    const stats = parseVmStats(name, readFileSync(path, "utf8"));
+    assert.equal(stats.tier, tier);
+    assert.equal(stats.native, native === "on");
+    record(profile, name, image, actual, {
+      ...timing, allocationRequests: stats.allocations, frees: stats.frees,
+      nativeCalls: stats.native_calls, regionCalls: stats.region_calls,
+    });
+  }
+}
+
+for (const profile of smoke ? ["debug"] : ["debug", "release"]) {
+  await wasm(profile);
+  vm(profile);
+  for (const runtime of ["rt", "effect"]) {
+    const name = `js-${runtime}`;
+    const file = build(consoleApp, profile, name, ["--target", "js", "--runtime", runtime], "flick-main.js");
+    record(profile, name, file, ...hostRun(process.execPath, [file]));
+  }
+  const go = build(consoleApp, profile, "go", ["--target", "go"], process.platform === "win32" ? "flick-main.exe" : "flick-main");
+  record(profile, "go", go, ...hostRun(go, []));
+}
+const path = join(dir, "report.json");
+writeFileSync(path, JSON.stringify(report, null, 2) + "\n");
+console.log(`Memory contract report: ${path}`);
