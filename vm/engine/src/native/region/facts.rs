@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_core::ir::{Lit, Pat, Rep};
+use flick_core::ir::memory::{FixedWidthIntrinsic as Fw, Intrinsic, ListIntrinsic};
+use flick_core::ir::{BinOp, Lit, Pat, Rep};
+use flick_core::numeric::Num;
 
 use super::select::RegionPlan;
+use super::select_pure::{compute_unboxed_i64, is_unboxed_i64_producer_fw};
 use crate::opcode::{Immediate, Instr, Prepared as EnginePrepared};
 use crate::opcode_meta::ControlFlow;
 
@@ -16,6 +19,7 @@ pub(crate) enum ValueFact {
     Unit,
     Bool,
     Int,
+    Int64,
     Float,
     Closure { code: usize },
     Tagged { tag: usize, fields: Vec<ValueFact> },
@@ -42,9 +46,18 @@ pub(crate) struct RegionFacts {
     pub(crate) devirtualized_apply: BTreeMap<(usize, usize), usize>,
     pub(crate) param_facts: BTreeMap<usize, Vec<FactOpt>>,
     pub(crate) return_facts: BTreeMap<usize, FactOpt>,
+    pub(crate) unboxed_i64: BTreeMap<usize, Vec<bool>>,
 }
 
 impl RegionFacts {
+    pub(crate) fn is_unboxed_i64(&self, code: usize, slot: usize) -> bool {
+        self.unboxed_i64
+            .get(&code)
+            .and_then(|slots| slots.get(slot))
+            .copied()
+            .unwrap_or(false)
+    }
+
     pub(crate) fn analyze(bytecode: &EnginePrepared, plan: &RegionPlan) -> Self {
         let mut facts = Self::default();
         let escaping = collect_escaping_closures(bytecode, plan);
@@ -75,6 +88,9 @@ impl RegionFacts {
 
         for &code in &plan.pure_funcs {
             let _ = analyze_function(bytecode, plan, code, &mut facts, true);
+            facts
+                .unboxed_i64
+                .insert(code, compute_unboxed_i64(&bytecode.functions[code]));
         }
         facts
     }
@@ -260,7 +276,51 @@ fn step_instr(
                 Immediate::Unit => ValueFact::Unit,
                 Immediate::Bool(_) => ValueFact::Bool,
                 Immediate::Int(_) => ValueFact::Int,
+                Immediate::Int64(_) => ValueFact::Int64,
                 Immediate::Float(_) => ValueFact::Float,
+                _ => ValueFact::Unknown,
+            });
+        }
+        Instr::Binary { dst, op, .. } | Instr::Compute { dst, op, .. } => {
+            slots[*dst] = Some(match op {
+                BinOp::Arith(_, Num::Int) => ValueFact::Int,
+                BinOp::Arith(_, Num::Int64) => ValueFact::Int64,
+                BinOp::Arith(_, Num::Float) => ValueFact::Float,
+                BinOp::Eq
+                | BinOp::NotEq
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::And
+                | BinOp::Or
+                | BinOp::Same
+                | BinOp::NotSame => ValueFact::Bool,
+                _ => ValueFact::Unknown,
+            });
+        }
+        Instr::Neg { dst, num, .. } => {
+            slots[*dst] = Some(match num {
+                Num::Int => ValueFact::Int,
+                Num::Int64 => ValueFact::Int64,
+                Num::Float => ValueFact::Float,
+                _ => ValueFact::Unknown,
+            });
+        }
+        Instr::Primitive { dst, kind, .. } => {
+            slots[*dst] = Some(match kind {
+                Intrinsic::FixedWidth(fw) if is_unboxed_i64_producer_fw(*fw) => ValueFact::Int64,
+                Intrinsic::FixedWidth(Fw::ToInt32)
+                | Intrinsic::Int(_)
+                | Intrinsic::IntUnsafeDiv
+                | Intrinsic::IntUnsafeRem
+                | Intrinsic::StringLength
+                | Intrinsic::List(ListIntrinsic::Length) => ValueFact::Int,
+                Intrinsic::FixedWidth(Fw::ToFloat64)
+                | Intrinsic::NumberToFloat
+                | Intrinsic::FloatMin
+                | Intrinsic::FloatMax => ValueFact::Float,
+                Intrinsic::StringStartsWith | Intrinsic::StringIncludes => ValueFact::Bool,
                 _ => ValueFact::Unknown,
             });
         }
@@ -404,7 +464,7 @@ fn step_instr(
                 slots[*dst] = Some(ValueFact::Unknown);
             }
         }
-        Instr::MatchFlag { dst, .. } | Instr::Not { dst, .. } => {
+        Instr::MatchFlag { dst, .. } | Instr::Not { dst, .. } | Instr::RefSame { dst, .. } => {
             slots[*dst] = Some(ValueFact::Bool);
         }
         Instr::Return { value } => {
