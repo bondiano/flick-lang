@@ -7,11 +7,49 @@ use crate::diagnostics::codes;
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst};
 use crate::types::classes::solve_fundep::FdAnalysis;
-use crate::types::classes::{Dict, split, vars};
+use crate::types::classes::{Dict, RECORD_CLASSES, split, vars, which};
 use crate::types::env::Instance;
+use crate::types::lang::{self, Lang};
 use crate::types::ty::Type;
 
+enum InstanceStep<'a> {
+    Done(Box<Outcome>),
+    Quant(&'a QuantGiven, Box<Subst>),
+    Context(Box<(Instance, Subst)>),
+}
+
 impl Checker<'_> {
+    #[inline(never)]
+    pub(super) fn entail_builtin_class(
+        &mut self,
+        c: &Type,
+        class: (&str, &str),
+        args: &[Type],
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> Option<Box<Outcome>> {
+        let (module, name) = class;
+        let outcome = if let Some(prim) = which(&RECORD_CLASSES, module, name) {
+            self.primitive(c, prim, args, givens, chain)
+        } else if lang::is(Lang::Detached, module, name) {
+            self.detached(c, args, &givens.atomic, Lang::Detached)
+        } else if lang::is(Lang::NoControl, module, name) {
+            self.detached(c, args, &givens.atomic, Lang::NoControl)
+        } else if let Some(own) = Self::is_ownership_class(module, name) {
+            self.solve_ownership(c, args, &givens.atomic, own)
+        } else if Self::structural(module, name)
+            && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
+        {
+            if let Some(conflict) = self.structural_quant_conflict(c, class, args, givens) {
+                conflict
+            } else {
+                self.structural_instance(c, givens, chain)
+            }
+        } else {
+            return None;
+        };
+        Some(Box::new(outcome))
+    }
     pub(super) fn structural_quant_conflict(
         &mut self,
         c: &Type,
@@ -66,21 +104,26 @@ impl Checker<'_> {
         givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
-        let excluding = self.classes.excluding.clone();
-        let instances: Vec<Instance> = self
-            .env
-            .instances()
-            .filter(|i| {
-                split(&i.head).is_some_and(|(k, _)| k == class)
-                    && !excluding
-                        .as_ref()
-                        .is_some_and(|(m, n)| m == &i.module && n == &i.name)
-            })
-            .cloned()
-            .collect();
+        match self.select_instance_step(c, class, args, givens, chain) {
+            InstanceStep::Done(outcome) => *outcome,
+            InstanceStep::Quant(q, subst) => self.by_quant_premises(q, &subst, givens, chain),
+            InstanceStep::Context(step) => self.by_context(&step.0, &step.1, givens, chain),
+        }
+    }
+
+    #[inline(never)]
+    fn select_instance_step<'a>(
+        &mut self,
+        c: &Type,
+        class: (&str, &str),
+        args: &[Type],
+        givens: &'a ClosedGivens,
+        chain: &mut Vec<Type>,
+    ) -> InstanceStep<'a> {
+        let mut instances = self.class_instances(class);
         let signs = self.class_variances(class.0, class.1, args.len());
         let mut unknown = false;
-        let mut quant_matched: Vec<(&QuantGiven, Subst)> = Vec::new();
+        let mut quant_matched: Vec<(&'a QuantGiven, Subst)> = Vec::new();
         for q in &givens.quant {
             if split(&q.head).is_none_or(|(k, _)| k != class) {
                 continue;
@@ -92,8 +135,8 @@ impl Checker<'_> {
                 Match::No => {}
             }
         }
-        let mut inst_matched: Vec<(&Instance, Subst)> = Vec::new();
-        for instance in &instances {
+        let mut inst_matched: Vec<(usize, Subst)> = Vec::new();
+        for (idx, instance) in instances.iter().enumerate() {
             let mut subst = Subst::new();
             match self.match_head_variance_with_signs(
                 &signs,
@@ -102,7 +145,7 @@ impl Checker<'_> {
                 args,
                 &mut subst,
             ) {
-                Match::Yes => inst_matched.push((instance, subst)),
+                Match::Yes => inst_matched.push((idx, subst)),
                 Match::Unknown => unknown = true,
                 Match::No => {}
             }
@@ -117,18 +160,12 @@ impl Checker<'_> {
         // quantified givens matching the same head AND (b) a quantified given
         // overlapping a matching global instance (`FLICK-C003`).
         if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
-            let mut paths: Vec<String> = quant_matched
-                .iter()
-                .map(|(q, _)| format!("quantified constraint `{}`", self.show_quant(q)))
-                .collect();
-            paths.extend(
-                inst_matched
-                    .iter()
-                    .map(|(i, _)| format!("instance `{}`", i.name)),
-            );
-            paths.sort();
-            paths.dedup();
-            return Outcome::Conflict(c.clone(), paths);
+            return InstanceStep::Done(Box::new(self.overlap_conflict_outcome(
+                c,
+                &quant_matched,
+                &instances,
+                &inst_matched,
+            )));
         }
         // Equality-based functional-dependency coherence across all quantified
         // givens and global instances together before committing any match or
@@ -138,7 +175,14 @@ impl Checker<'_> {
                 paths,
                 globals_only,
                 global_names,
-            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names),
+            } => {
+                return InstanceStep::Done(Box::new(self.fd_conflict_outcome(
+                    c,
+                    paths,
+                    globals_only,
+                    &global_names,
+                )));
+            }
             FdAnalysis::Ok {
                 improvements,
                 unknown: fd_unknown,
@@ -150,34 +194,72 @@ impl Checker<'_> {
         // Only commit when a unique evidence path matches and no other candidate
         // is still `Unknown`, so refining a metavariable can never silently
         // switch the chosen dictionary.
-        if quant_matched.len() == 1 && !unknown {
-            let (q, subst) = &quant_matched[0];
-            return self.by_quant_premises(q, subst, givens, chain);
+        if !unknown
+            && quant_matched.len() == 1
+            && let Some((q, subst)) = quant_matched.pop()
+        {
+            return InstanceStep::Quant(q, Box::new(subst));
         }
-        if inst_matched.len() == 1 && !unknown {
-            let (instance, subst) = &inst_matched[0];
-            return self.by_context(instance, subst, givens, chain);
+        if !unknown
+            && inst_matched.len() == 1
+            && let Some((idx, subst)) = inst_matched.pop()
+        {
+            let instance = instances.swap_remove(idx);
+            return InstanceStep::Context(Box::new((instance, subst)));
         }
         if inst_matched.len() > 1 {
-            if self.already_reported_overlap(&inst_matched) {
-                return Outcome::Solved(Dict::Error);
+            if self.already_reported_overlap(&instances, &inst_matched) {
+                return InstanceStep::Done(Box::new(Outcome::Solved(Dict::Error)));
             }
             unknown = true;
         }
         if let Some(outcome) = self.apply_fd_improvements(c, args, &fd_improvements, givens, chain)
         {
-            return outcome;
+            return InstanceStep::Done(Box::new(outcome));
         }
         // an assumption may still apply once the unknown types are known
         unknown |= givens
             .atomic
             .iter()
             .any(|(g, _)| self.given_serves(c, g) == Match::Unknown);
-        if unknown {
+        InstanceStep::Done(Box::new(if unknown {
             Outcome::Stuck
         } else {
             Outcome::Missing(c.clone(), None)
-        }
+        }))
+    }
+
+    fn class_instances(&self, class: (&str, &str)) -> Vec<Instance> {
+        let excluding = self.classes.excluding.as_ref();
+        self.env
+            .instances()
+            .filter(|i| {
+                split(&i.head).is_some_and(|(k, _)| k == class)
+                    && !excluding.is_some_and(|(m, n)| m == &i.module && n == &i.name)
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn overlap_conflict_outcome(
+        &self,
+        c: &Type,
+        quant_matched: &[(&QuantGiven, Subst)],
+        instances: &[Instance],
+        inst_matched: &[(usize, Subst)],
+    ) -> Outcome {
+        let mut paths: Vec<String> = quant_matched
+            .iter()
+            .map(|(q, _)| format!("quantified constraint `{}`", self.show_quant(q)))
+            .collect();
+        paths.extend(
+            inst_matched
+                .iter()
+                .map(|(idx, _)| format!("instance `{}`", instances[*idx].name)),
+        );
+        paths.sort();
+        paths.dedup();
+        Outcome::Conflict(c.clone(), paths)
     }
 
     fn fd_conflict_outcome(
@@ -199,14 +281,18 @@ impl Checker<'_> {
         Outcome::Conflict(c.clone(), paths)
     }
 
-    fn already_reported_overlap(&self, inst_matched: &[(&Instance, Subst)]) -> bool {
+    fn already_reported_overlap(
+        &self,
+        instances: &[Instance],
+        inst_matched: &[(usize, Subst)],
+    ) -> bool {
         // Two sibling imported instances can both match only after
         // `imported_conflicts` has already reported `FLICK-C003`; avoid
         // cascading a misleading `FLICK-C002` at every call site.
-        inst_matched.iter().any(|(instance, _)| {
+        inst_matched.iter().any(|(idx, _)| {
             self.diagnostics
                 .iter()
-                .any(|d| d.code == codes::C003 && d.message.contains(&instance.name))
+                .any(|d| d.code == codes::C003 && d.message.contains(&instances[*idx].name))
         })
     }
 

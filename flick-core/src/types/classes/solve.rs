@@ -22,7 +22,7 @@ use cache::{ContextSummary, EntailCacheBegin};
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
 
 use super::matching::{Match, Subst};
-use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, which};
+use super::{Dict, Wanted, has_metas, split};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::clock::micros;
 use crate::numeric::{Num, default_num};
@@ -432,7 +432,7 @@ impl Checker<'_> {
         }
         let cache_state =
             match self.begin_entail_cache(c, (&module, &name), givens, chain.len(), start_depth) {
-                EntailCacheBegin::Hit(outcome) => return outcome,
+                EntailCacheBegin::Hit(dict) => return Outcome::Solved(*dict),
                 EntailCacheBegin::Miss(state) => state,
             };
         let outcome = match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain)
@@ -440,26 +440,12 @@ impl Checker<'_> {
             super::solve_support::AtomicFdResult::Conflict(paths) => {
                 Outcome::Conflict(c.clone(), paths)
             }
-            super::solve_support::AtomicFdResult::Improved(outcome) => outcome,
+            super::solve_support::AtomicFdResult::Improved(outcome) => *outcome,
             super::solve_support::AtomicFdResult::None => {
-                if let Some(prim) = which(&RECORD_CLASSES, &module, &name) {
-                    self.primitive(c, prim, &args, givens, chain)
-                } else if lang::is(Lang::Detached, &module, &name) {
-                    self.detached(c, &args, &givens.atomic, Lang::Detached)
-                } else if lang::is(Lang::NoControl, &module, &name) {
-                    self.detached(c, &args, &givens.atomic, Lang::NoControl)
-                } else if let Some(own) = Self::is_ownership_class(&module, &name) {
-                    self.solve_ownership(c, &args, &givens.atomic, own)
-                } else if Self::structural(&module, &name)
-                    && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
+                if let Some(outcome) =
+                    self.entail_builtin_class(c, (&module, &name), &args, givens, chain)
                 {
-                    if let Some(conflict) =
-                        self.structural_quant_conflict(c, (&module, &name), &args, givens)
-                    {
-                        conflict
-                    } else {
-                        self.structural_instance(c, givens, chain)
-                    }
+                    *outcome
                 } else {
                     self.by_instance(c, (&module, &name), &args, givens, chain)
                 }

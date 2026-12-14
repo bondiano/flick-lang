@@ -20,7 +20,7 @@ pub(super) enum AtomicFdResult {
     Conflict(Vec<String>),
     /// Applied a unique, justified atomic-given improvement and re-entailed the
     /// refined constraint (rolled back on `Missing`/`Conflict`/`Budget`).
-    Improved(Outcome),
+    Improved(Box<Outcome>),
     /// No atomic-given FD improvement applied.
     None,
 }
@@ -280,7 +280,9 @@ impl Checker<'_> {
                 }
             }
         }) {
-            Ok(outcome) | Err(ImproveTrial::Rollback(outcome)) => AtomicFdResult::Improved(outcome),
+            Ok(outcome) | Err(ImproveTrial::Rollback(outcome)) => {
+                AtomicFdResult::Improved(Box::new(outcome))
+            }
             Err(ImproveTrial::NoChange) => AtomicFdResult::None,
         }
     }

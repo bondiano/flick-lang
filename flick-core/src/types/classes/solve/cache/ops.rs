@@ -39,7 +39,7 @@ struct EntailCacheState {
 pub(in crate::types::classes::solve) struct EntailCacheGuard(Box<EntailCacheState>);
 
 pub(in crate::types::classes::solve) enum EntailCacheBegin {
-    Hit(Outcome),
+    Hit(Box<Dict>),
     Miss(Option<EntailCacheGuard>),
 }
 
@@ -79,7 +79,7 @@ impl Checker<'_> {
         if let Some(ctx) = ctx_summary.as_ref()
             && let Some(dict) = self.try_ground_hit(c, ctx, chain_len, start_depth)
         {
-            return EntailCacheBegin::Hit(Outcome::Solved(dict));
+            return EntailCacheBegin::Hit(Box::new(dict));
         }
 
         let scoped_probe = if !is_ownership && !is_detached && !is_record_prim {
@@ -89,7 +89,7 @@ impl Checker<'_> {
         };
         if let Some(probe) = scoped_probe.as_ref() {
             if let Some(dict) = self.try_scoped_hit(probe, chain_len, start_depth) {
-                return EntailCacheBegin::Hit(Outcome::Solved(dict));
+                return EntailCacheBegin::Hit(Box::new(dict));
             }
             #[cfg(any(test, not(target_arch = "wasm32")))]
             self.record_scoped_miss();
