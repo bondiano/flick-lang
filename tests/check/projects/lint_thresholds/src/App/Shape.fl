@@ -60,3 +60,4 @@ let outer n =
 
 wrapped : Int -> Int -> Int
 let wrapped = (fun a b -> if a > b then a else b)
+//~ FLICK-T097 @62:15-62:50 is shorter with `(if _1 > _2 then _1 else _2)`
