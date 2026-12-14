@@ -107,7 +107,7 @@ fn eval_param(
     hooks: Fuel<'_>,
 ) -> Result<Value, Error> {
     let label = heap.label_str(&args[3])?.to_owned();
-    let (aliases, help) = if flag {
+    let (aliases, help_value) = if flag {
         (
             read_string_list(heap, heap.named_field(&args[4], "aliases")?, hooks)?,
             heap.named_field(&args[4], "help")?,
@@ -115,7 +115,7 @@ fn eval_param(
     } else {
         (Vec::new(), &args[4])
     };
-    let help_text = heap.string(help)?.to_owned();
+    let help_text = heap.string(help_value)?.to_owned();
     let multi = expect_multi(heap, &args[5])?;
     charge(hooks, label.len().saturating_add(help_text.len()))?;
     let mut spec = clone_spec_value(heap, &args[6], hooks)?;
