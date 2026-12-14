@@ -2,7 +2,10 @@
 //! Layout evidence uses reserved IR type constructors so substitution and type-table
 //! interning preserve both the owner and every slot mode through polymorphic calls.
 
-use std::collections::BTreeSet;
+mod evidence;
+mod requirements;
+
+pub use evidence::*;
 
 use serde::{Deserialize, Serialize};
 
@@ -148,6 +151,9 @@ pub enum StorageOp {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StorageExpr {
+    /// An operation-local request, never proof that a physical address is valid.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Box<MemoryEvidence>>,
     pub op: StorageOp,
     pub operands: Vec<Expr>,
 }
@@ -454,93 +460,3 @@ pub const PRIVATE_STORAGE_CAPABILITIES: [&str; 5] = [
     "storage.atomic",
 ];
 pub const STORAGE_CAPABILITY_VERSION: &str = "0.1.0";
-
-impl crate::Module {
-    /// Enumerate storage instructions in this module that are not supported on
-    /// single-owner private storage handles (e.g. `Shared`, RMW atomics,
-    /// `Publication`, `Transfer`).
-    pub fn each_unsupported_private_storage(&self, mut f: impl FnMut(&'static str, crate::Span)) {
-        fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
-            if let crate::ExprKind::Storage(storage) = &expr.kind {
-                if !storage.op.is_private_operation() {
-                    f(storage.op.capability(), expr.span);
-                }
-                if matches!(storage.op, StorageOp::Alloc { .. })
-                    && let Some(layout) = expr.ty.as_deref().and_then(StorageLayout::from_type)
-                {
-                    for (_, ty) in layout.fields {
-                        if slot_type(ty).0 == StorageFieldMode::Publication {
-                            f("storage.publication", expr.span);
-                        }
-                    }
-                }
-            }
-            expr.each_child(&mut |child| walk(child, f));
-        }
-        for item in &self.items {
-            item.each_body(&mut |body| walk(body, &mut f));
-        }
-    }
-
-    /// Enumerate instruction requirements and source locations from the actual IR.
-    pub fn each_storage_requirement(&self, mut f: impl FnMut(&'static str, crate::Span)) {
-        fn walk(expr: &Expr, f: &mut dyn FnMut(&'static str, crate::Span)) {
-            if let crate::ExprKind::Storage(storage) = &expr.kind {
-                f(storage.op.capability(), expr.span);
-                if matches!(storage.op, StorageOp::Alloc { .. })
-                    && let Some(layout) = expr.ty.as_deref().and_then(StorageLayout::from_type)
-                {
-                    for (_, ty) in layout.fields {
-                        match slot_type(ty).0 {
-                            StorageFieldMode::Atomic => f("storage.atomic", expr.span),
-                            StorageFieldMode::Publication => f("storage.publication", expr.span),
-                            StorageFieldMode::Plain | StorageFieldMode::Mutable => {}
-                        }
-                    }
-                }
-            }
-            expr.each_child(&mut |child| walk(child, f));
-        }
-        for item in &self.items {
-            item.each_body(&mut |body| walk(body, &mut f));
-        }
-    }
-}
-
-impl crate::Program {
-    /// The storage capabilities of the modules the program runs: a built-in
-    /// module it never reaches demands none. The host and request validation
-    /// both count them so.
-    pub fn storage_requirements(&self) -> BTreeSet<&'static str> {
-        let mut names = BTreeSet::new();
-        let reached = self.reached_modules();
-        for (module, _) in self.modules.iter().zip(reached).filter(|(_, r)| *r) {
-            module.each_storage_requirement(|name, _| {
-                names.insert(name);
-            });
-        }
-        names
-    }
-
-    /// Returns the first capability name in this program that is not supported
-    /// on single-owner private storage handles (`Local`, `Confined`,
-    /// `Exclusive`), checking both required capabilities and unsupported
-    /// operations (such as `Shared` storage, atomic RMW/stores, `Publication`,
-    /// or `Transfer`).
-    pub fn unsupported_private_storage(&self) -> Option<&'static str> {
-        if let Some(name) = self
-            .storage_requirements()
-            .into_iter()
-            .find(|name| !PRIVATE_STORAGE_CAPABILITIES.contains(name))
-        {
-            return Some(name);
-        }
-        let mut unsupported = None;
-        for module in &self.modules {
-            module.each_unsupported_private_storage(|name, _| {
-                unsupported.get_or_insert(name);
-            });
-        }
-        unsupported
-    }
-}

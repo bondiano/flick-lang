@@ -217,6 +217,14 @@ so importers preserve hidden storage for `@stores` native types on every target
 whether exported opaque or with constructors. Rebuild packages that supply
 version 50 or older interfaces.
 
+Schema 52 records memory requirements and preferences, including those of helpers in the optional
+`memory` list of a value summary. Each entry carries a version, the storage
+operation with its owner, and the range it addresses. A reader rejects stale
+versions and malformed requests. A mandatory property affects the dependency
+fingerprint. The backend still checks reached instructions, and the host
+checks the actual address and permissions at use time. Rebuild packages that
+supply version 51 or earlier interfaces.
+
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every
 constructor pattern has as many fields as its constructor. A parameter's

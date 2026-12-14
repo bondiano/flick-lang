@@ -128,7 +128,7 @@ impl Body {
                 self.application(genr, e, tail)?;
                 return Ok(true);
             }
-            E::Storage(op, args) => return self.storage(genr, e, op, args, tail),
+            E::Storage(op, args, _) => return self.storage(genr, e, op, args, tail),
             E::Handle(h) => {
                 self.handle_failure(genr, h, e.span, tail)?;
                 return Ok(true);
@@ -385,7 +385,7 @@ fn kind_name(kind: &E) -> &'static str {
     match kind {
         E::Await(_) => "await",
         E::Task(_) => "task",
-        E::Storage(_, _) => "storage",
+        E::Storage(_, _, _) => "storage",
         E::Handle(_) => "handler",
         E::Perform { .. } => "perform",
         E::Generate { .. } => "generator",

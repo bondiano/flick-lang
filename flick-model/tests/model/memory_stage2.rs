@@ -290,6 +290,7 @@ let write n = mut {
     let entry = Name::new("App.Array", "write");
     for release in [false, true] {
         let program = compile_counted(source, release, &entry);
+        assert_array_evidence(&program);
         for engine in [false, true] {
             let capacity = 4096 * 16;
             for (bytes, fuel, expected) in [
@@ -335,4 +336,38 @@ let write n = mut {
             }
         }
     }
+}
+
+fn assert_array_evidence(program: &Program) {
+    use flick_ir::{MemoryProperty, MemoryRange, StorageOp};
+    program
+        .validate_evidence()
+        .expect("valid instruction sites");
+    let mut make = false;
+    let mut load = false;
+    let mut store = false;
+    for (site, evidence) in &program.op_evidence {
+        assert!(program.op_spans.contains_key(site));
+        match &evidence.operation {
+            StorageOp::ArrayMake { .. } => {
+                assert_eq!(evidence.range, MemoryRange::Result);
+                make = true;
+            }
+            StorageOp::ArrayLoad { .. } => {
+                assert_eq!(evidence.range, MemoryRange::Element);
+                assert!(evidence.required.contains(&MemoryProperty::Readable));
+                load = true;
+            }
+            StorageOp::ArrayStore { .. } => {
+                assert_eq!(evidence.range, MemoryRange::Element);
+                assert!(evidence.required.contains(&MemoryProperty::Writable));
+                store = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(
+        make && load && store,
+        "array payload requests survive lowering"
+    );
 }

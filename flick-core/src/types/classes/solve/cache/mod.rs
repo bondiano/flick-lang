@@ -508,3 +508,33 @@ pub(in crate::types::classes::solve) enum ClosureProbe {
     Hit(Rc<ClosedGivens>),
     Miss(ClosureKey),
 }
+
+#[test]
+fn erased_witness_keys_preserve_the_wrapper_and_visit_the_inner_type() {
+    let erased = |ty| Type::Erased(Box::new(ty));
+    let witness = erased(Type::Skolem(42));
+    assert!(walk::is_strictly_ground(&erased(Type::Tuple(vec![]))));
+    assert!(!walk::is_strictly_ground(&witness));
+    assert!(!is_cacheable_type(&erased(Type::Error), &mut 2));
+    assert!(!is_cacheable_type(&witness, &mut 1));
+
+    let mut ids = Vec::new();
+    assert!(walk::collect_cacheable_skolems(&witness, &mut ids, &mut 2));
+    assert_eq!(ids, [42]);
+    let mut canonical = Vec::new();
+    assert_eq!(
+        remap::remap_skolems(&witness, &mut canonical, &mut 2),
+        Some(erased(Type::Skolem(0)))
+    );
+    assert_eq!(canonical, ids);
+}
+
+#[test]
+fn scoped_cache_skips_oversized_goals_at_the_node_limit() {
+    // The L4 alias in tests/check/fail/classes/resolution.fl expands to 256 lists.
+    let list = Type::con("Std", "List");
+    let goal = (0..256).fold(Type::Skolem(42), |arg, _| Type::app(list.clone(), arg));
+    let mut budget = MAX_GOAL_NODES;
+    assert!(remap::remap_skolems(&goal, &mut Vec::new(), &mut budget).is_none());
+    assert_eq!(budget, 0);
+}

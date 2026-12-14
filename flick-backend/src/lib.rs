@@ -8,6 +8,8 @@ mod handshake;
 pub mod host;
 mod inputs;
 mod request;
+mod storage;
+pub use storage::{check_storage, storage_requirements};
 mod validate;
 mod value_abi;
 mod wit;

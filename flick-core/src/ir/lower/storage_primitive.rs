@@ -62,7 +62,11 @@ impl Lower<'_> {
             .collect();
         let local = params.last().is_some_and(|(_, _, s)| *s != Stage::Pure);
         let mut body = Expr::with_ty(
-            ExprKind::Storage(Box::new(StorageExpr { op, operands })),
+            ExprKind::Storage(Box::new(StorageExpr {
+                evidence: flick_ir::MemoryEvidence::access(&op).map(Box::new),
+                op,
+                operands,
+            })),
             span,
             ty.clone(),
         );
@@ -71,6 +75,7 @@ impl Lower<'_> {
                 region: REGION.to_owned(),
             };
             let storage = StorageExpr {
+                evidence: None,
                 op: region,
                 operands: vec![body],
             };

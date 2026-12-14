@@ -14,7 +14,7 @@ use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BinOp, Lit, Num, Pat};
+use crate::{BinOp, Lit, MemoryEvidence, Num, Pat};
 
 mod pattern;
 pub use pattern::pattern_bindings;
@@ -27,6 +27,7 @@ pub use handlers::{HandlerEffect, HandlerOperation};
 mod intrinsics;
 pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic, LocalArrayIntrinsic};
 mod debug_info;
+mod evidence;
 pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
 
 pub type Local = u32;
@@ -63,33 +64,39 @@ pub struct MemorySpan {
     pub end: u32,
 }
 
-mod op_spans_serde {
+mod op_metadata_serde {
     use std::collections::BTreeMap;
 
+    use serde::de::Error as _;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-    use super::{CodeId, MemorySpan};
+    use super::CodeId;
 
-    pub(super) fn serialize<S>(
-        spans: &BTreeMap<(CodeId, usize), MemorySpan>,
+    pub(super) fn serialize<S, T: Serialize>(
+        sites: &BTreeMap<(CodeId, usize), T>,
         serializer: S,
     ) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        let entries: Vec<((CodeId, usize), MemorySpan)> =
-            spans.iter().map(|(&key, &span)| (key, span)).collect();
+        let entries: Vec<_> = sites.iter().collect();
         entries.serialize(serializer)
     }
 
-    pub(super) fn deserialize<'de, D>(
+    pub(super) fn deserialize<'de, D, T: Deserialize<'de>>(
         deserializer: D,
-    ) -> Result<BTreeMap<(CodeId, usize), MemorySpan>, D::Error>
+    ) -> Result<BTreeMap<(CodeId, usize), T>, D::Error>
     where
         D: Deserializer<'de>,
     {
-        let entries = Vec::<((CodeId, usize), MemorySpan)>::deserialize(deserializer)?;
-        Ok(entries.into_iter().collect())
+        let entries = Vec::<((CodeId, usize), T)>::deserialize(deserializer)?;
+        let mut sites = BTreeMap::new();
+        for (site, value) in entries {
+            if sites.insert(site, value).is_some() {
+                return Err(D::Error::custom("duplicate operation metadata site"));
+            }
+        }
+        Ok(sites)
     }
 }
 
@@ -102,9 +109,17 @@ pub struct Program {
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",
-        with = "op_spans_serde"
+        with = "op_metadata_serde"
     )]
     pub op_spans: BTreeMap<(CodeId, usize), MemorySpan>,
+    /// Storage requests keyed like `op_spans`, after ownership insertion.
+    /// These describe source obligations, not runtime address proofs.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "op_metadata_serde"
+    )]
+    pub op_evidence: BTreeMap<(CodeId, usize), MemoryEvidence>,
     /// Optional source names for a debugger; see [`DebugInfo`].
     #[serde(default, skip_serializing_if = "DebugInfo::is_empty")]
     pub debug: DebugInfo,

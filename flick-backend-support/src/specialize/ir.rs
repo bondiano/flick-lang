@@ -195,7 +195,11 @@ pub enum SpecExprKind {
     Await(Box<SpecExpr>),
     Task(Box<SpecExpr>),
     Within(String, Box<SpecExpr>),
-    Storage(StorageOp, Vec<SpecExpr>),
+    Storage(
+        StorageOp,
+        Vec<SpecExpr>,
+        Option<Box<flick_ir::MemoryEvidence>>,
+    ),
     ReadOwnerEvidence,
     WithOwnerEvidence(Box<SpecExpr>, Box<SpecExpr>),
     Handle(Box<SpecHandler>),

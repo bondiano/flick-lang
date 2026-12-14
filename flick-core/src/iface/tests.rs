@@ -315,3 +315,39 @@ fn native_stores_round_trips_without_hidden_field_collision() {
         assert!(matches!(def.typing(), Form::Nominal { hidden: true, .. }));
     }
 }
+
+#[test]
+fn published_memory_requirements_round_trip_and_change_the_fingerprint() {
+    use flick_ir::{MemoryEvidence, MemoryProperty, StorageOp, StorageOwner};
+    let mut interface = interface_of("module App.Shapes exposing (answer)\nlet answer = 42\n");
+    let op = StorageOp::ArrayLoad {
+        owner: StorageOwner::Local("s".into()),
+    };
+    let mut request = MemoryEvidence::access(&op).expect("a range");
+    request.required.push(MemoryProperty::Alignment(32));
+    let before = fingerprint(&interface).expect("initial fingerprint");
+    interface.abi = Some(Abi {
+        values: vec![Summary {
+            name: "answer".into(),
+            memory: vec![request],
+            stages: String::new(),
+            dicts: 0,
+            partial: false,
+        }],
+        ..Abi::default()
+    });
+    let wire = write(&interface).expect("publish");
+    assert_ne!(
+        before,
+        fingerprint(&interface).expect("fingerprint with memory")
+    );
+    assert_eq!(read(wire.as_bytes(), "App.Shapes"), Ok(interface.clone()));
+    let value = &mut interface.abi.as_mut().expect("ABI").values[0];
+    value.memory[0].version += 1;
+    let stale = write(&interface).expect("serialize stale fixture");
+    assert!(
+        read(stale.as_bytes(), "App.Shapes")
+            .expect_err("unknown evidence version")
+            .contains("invalid memory requirement")
+    );
+}

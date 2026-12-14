@@ -14,18 +14,30 @@ impl Program {
     /// module refers to by a global or a dictionary, directly or through
     /// other built-ins.
     pub fn reached_modules(&self) -> Vec<bool> {
-        let index: HashMap<&str, usize> = (self.modules.iter().enumerate())
+        let modules: Vec<_> = self.modules.iter().collect();
+        Self::reached_from(&modules, self.lang.iter().map(|item| item.module.as_str()))
+    }
+
+    /// The same closure for consumers of borrowed modules such as VM lowering.
+    /// Explicit roots include built-in entry points even when no user module refers to them.
+    pub fn reached_from<'a>(
+        modules: &[&Module],
+        roots: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<bool> {
+        let index: HashMap<&str, usize> = modules
+            .iter()
+            .enumerate()
             .map(|(i, m)| (m.name.as_str(), i))
             .collect();
-        let mut reached: Vec<bool> = self.modules.iter().map(|m| !m.builtin).collect();
-        for item in &self.lang {
-            if let Some(&i) = index.get(item.module.as_str()) {
+        let mut reached: Vec<bool> = modules.iter().map(|m| !m.builtin).collect();
+        for name in roots {
+            if let Some(&i) = index.get(name) {
                 reached[i] = true;
             }
         }
         let mut pending: Vec<usize> = (0..reached.len()).filter(|&i| reached[i]).collect();
         while let Some(i) = pending.pop() {
-            referred(&self.modules[i], &mut |name| {
+            referred(modules[i], &mut |name| {
                 if let Some(&j) = index.get(name)
                     && !reached[j]
                 {
@@ -130,6 +142,7 @@ mod tests {
     /// of the program's own unless `store_builtin`.
     fn program(main: Expr, store_builtin: bool) -> Program {
         let length = at(ExprKind::Storage(Box::new(StorageExpr {
+            evidence: None,
             op: StorageOp::ArrayLength,
             operands: vec![at(ExprKind::Lit(Lit::Unit))],
         })));
@@ -144,6 +157,21 @@ mod tests {
             ],
             lang: Vec::new(),
         }
+    }
+
+    #[test]
+    fn unavailable_operations_in_an_unused_builtin_do_not_reject_private_storage() {
+        let mut p = program(at(ExprKind::Lit(Lit::Unit)), true);
+        let ItemKind::Value { body, .. } = &mut p.modules[2].items[0].kind else {
+            unreachable!()
+        };
+        let ExprKind::Storage(operation) = &mut body.kind else {
+            unreachable!()
+        };
+        operation.op = StorageOp::Transfer;
+        assert_eq!(p.unsupported_private_storage(), None);
+        p.modules[0] = module("Main", false, global("Lib"));
+        assert_eq!(p.unsupported_private_storage(), Some("storage.transfer"));
     }
 
     #[test]

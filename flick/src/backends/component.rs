@@ -400,9 +400,10 @@ impl Package {
             Err(_) => Vec::new(),
         };
         format!(
-            "{:?} {:?} {:?}",
+            "{:?} {:?} {:?} {:?}",
             self.pin,
             runtimes,
+            self.allowed,
             self.tools.iter().map(|t| &t.pin).collect::<Vec<_>>()
         )
     }

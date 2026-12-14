@@ -34,6 +34,12 @@ fn remap_elem(elem: &Elem, skolems: &mut Vec<u32>) -> Option<Elem> {
     }
 }
 
+// Keep large Type temporaries out of each recursive frame. A deeply nested
+// goal must reach the node budget even in an unoptimized checker.
+fn remap_boxed(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Box<Type>> {
+    remap_skolems(ty, skolems, budget).map(Box::new)
+}
+
 fn remap_row(row: &Row, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Row> {
     let mut entries = Vec::with_capacity(row.entries.len());
     for (elem, ty) in &row.entries {
@@ -43,7 +49,7 @@ fn remap_row(row: &Row, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Ro
     }
     Row::sort_entries(&mut entries);
     let tail = match row.tail.as_deref() {
-        Some(t) => Some(Box::new(remap_skolems(t, skolems, budget)?)),
+        Some(t) => Some(remap_boxed(t, skolems, budget)?),
         None => None,
     };
     Some(Row {
@@ -53,22 +59,24 @@ fn remap_row(row: &Row, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Ro
     })
 }
 
+fn remap_many(items: &[Type], skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Vec<Type>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        out.push(remap_skolems(item, skolems, budget)?);
+    }
+    Some(out)
+}
+
 fn remap_index(idx: &Index, skolems: &mut Vec<u32>, budget: &mut usize) -> Option<Index> {
     match idx {
         Index::Int(n) => Some(Index::Int(*n)),
         Index::Char(c) => Some(Index::Char(*c)),
-        Index::List(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(remap_skolems(item, skolems, budget)?);
-            }
-            Some(Index::List(out))
-        }
+        Index::List(items) => remap_many(items, skolems, budget).map(Index::List),
         Index::Cons(h, t) => Some(Index::Cons(
-            Box::new(remap_skolems(h, skolems, budget)?),
-            Box::new(remap_skolems(t, skolems, budget)?),
+            remap_boxed(h, skolems, budget)?,
+            remap_boxed(t, skolems, budget)?,
         )),
-        Index::Succ(n) => Some(Index::Succ(Box::new(remap_skolems(n, skolems, budget)?))),
+        Index::Succ(n) => Some(Index::Succ(remap_boxed(n, skolems, budget)?)),
         Index::Apply { .. } => None,
     }
 }
@@ -101,41 +109,36 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
         Type::Con { .. } | Type::Var(_) | Type::Symbol(_) => Some(ty.clone()),
         Type::Index(idx) => Some(Type::Index(Box::new(remap_index(idx, skolems, budget)?))),
         Type::App { head, arg } => Some(Type::App {
-            head: Box::new(remap_skolems(head, skolems, budget)?),
-            arg: Box::new(remap_skolems(arg, skolems, budget)?),
+            head: remap_boxed(head, skolems, budget)?,
+            arg: remap_boxed(arg, skolems, budget)?,
         }),
         Type::Fun {
             param,
             effects,
             result,
         } => {
-            let param = Box::new(remap_skolems(param, skolems, budget)?);
+            let param = remap_boxed(param, skolems, budget)?;
             let effects = match effects.as_deref() {
                 Some(e) => Some(Box::new(remap_effects(e, skolems, budget)?)),
                 None => None,
             };
-            let result = Box::new(remap_skolems(result, skolems, budget)?);
+            let result = remap_boxed(result, skolems, budget)?;
             Some(Type::Fun {
                 param,
                 effects,
                 result,
             })
         }
-        Type::Tuple(items) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                out.push(remap_skolems(item, skolems, budget)?);
-            }
-            Some(Type::Tuple(out))
-        }
+        Type::Erased(inner) => Some(Type::Erased(remap_boxed(inner, skolems, budget)?)),
+        Type::Tuple(items) => remap_many(items, skolems, budget).map(Type::Tuple),
         Type::Record(row) => Some(Type::Record(remap_row(row, skolems, budget)?)),
         Type::Row(row) => Some(Type::Row(remap_row(row, skolems, budget)?)),
         Type::Union(a, b) => Some(Type::Union(
-            Box::new(remap_skolems(a, skolems, budget)?),
-            Box::new(remap_skolems(b, skolems, budget)?),
+            remap_boxed(a, skolems, budget)?,
+            remap_boxed(b, skolems, budget)?,
         )),
         Type::Without { row, gone } => {
-            let row = Box::new(remap_skolems(row, skolems, budget)?);
+            let row = remap_boxed(row, skolems, budget)?;
             let mut remapped_gone = Vec::with_capacity(gone.len());
             for e in gone {
                 remapped_gone.push(remap_elem(e, skolems)?);
@@ -151,31 +154,24 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
             value,
             elided,
         } => Some(Type::Captured {
-            ty: Box::new(remap_skolems(ty, skolems, budget)?),
-            captures: Box::new(remap_skolems(captures, skolems, budget)?),
+            ty: remap_boxed(ty, skolems, budget)?,
+            captures: remap_boxed(captures, skolems, budget)?,
             value: *value,
             elided: *elided,
         }),
         Type::Bounded { ty, captures } => Some(Type::Bounded {
-            ty: Box::new(remap_skolems(ty, skolems, budget)?),
-            captures: Box::new(remap_skolems(captures, skolems, budget)?),
+            ty: remap_boxed(ty, skolems, budget)?,
+            captures: remap_boxed(captures, skolems, budget)?,
         }),
         Type::Forall {
             vars,
             constraints,
             body,
-        } => {
-            let mut out = Vec::with_capacity(constraints.len());
-            for c in constraints {
-                out.push(remap_skolems(c, skolems, budget)?);
-            }
-            let body = Box::new(remap_skolems(body, skolems, budget)?);
-            Some(Type::Forall {
-                vars: vars.clone(),
-                constraints: out,
-                body,
-            })
-        }
+        } => Some(Type::Forall {
+            vars: vars.clone(),
+            constraints: remap_many(constraints, skolems, budget)?,
+            body: remap_boxed(body, skolems, budget)?,
+        }),
         Type::Exists {
             scope,
             binder,
@@ -184,8 +180,8 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
         } => Some(Type::Exists {
             scope: *scope,
             binder: binder.clone(),
-            contract: Box::new(remap_skolems(contract, skolems, budget)?),
-            body: Box::new(remap_skolems(body, skolems, budget)?),
+            contract: remap_boxed(contract, skolems, budget)?,
+            body: remap_boxed(body, skolems, budget)?,
         }),
     }
 }

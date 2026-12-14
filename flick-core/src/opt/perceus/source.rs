@@ -487,18 +487,22 @@ fn lower_in<'a>(
     #[cfg(target_arch = "wasm32")]
     let _ = allow_native_c_ffi;
     let mut sources = HashMap::new();
-    for module in module_vec {
-        let mut missing = None;
-        module.each_storage_requirement(|name, span| {
-            if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+    let reached =
+        flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
+    for (module, needed) in module_vec.into_iter().zip(reached) {
+        if needed {
+            let mut missing = None;
+            module.each_storage_requirement(|name, span| {
+                if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+                    missing.get_or_insert_with(|| unsupported(name, span));
+                }
+            });
+            module.each_unsupported_private_storage(|name, span| {
                 missing.get_or_insert_with(|| unsupported(name, span));
+            });
+            if let Some(error) = missing {
+                return Err(error);
             }
-        });
-        module.each_unsupported_private_storage(|name, span| {
-            missing.get_or_insert_with(|| unsupported(name, span));
-        });
-        if let Some(error) = missing {
-            return Err(error);
         }
         for item in &module.items {
             let names = match &item.kind {

@@ -38,10 +38,11 @@ impl BuildCommand {
         };
         let package = project::project_name(host, project).unwrap_or_default();
         let backend = format!(
-            "{} {:?} {} {}",
+            "{} {:?} {} {} {}",
             output.backend.cache_identity(&output.options),
             output.purpose,
             output.target,
+            output.target_overridden,
             output.options.cache_key(),
         );
         let settings = format!(

@@ -3,6 +3,7 @@
 pub(super) fn at_once(body: Expr) -> Expr {
     let (span, ty) = (body.span, body.ty.clone());
     let storage = flick_ir::StorageExpr {
+        evidence: None,
         op: flick_ir::StorageOp::AtOnce,
         operands: vec![body],
     };

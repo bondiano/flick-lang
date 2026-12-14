@@ -14,7 +14,7 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.25.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.26.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
@@ -160,7 +160,32 @@ Consumers of 0.21 IR recompile from source for the new minor version. IR
 none for a role of the language. A backend recognizes an item by its role,
 module and name as before.
 
-In IR 0.25.0, `Program` carries quantified superclass dictionary terms (`Dict::Lambda` and `Dict::Apply`), host-named exports (`Module.exports.host`:
+IR 0.26.0 adds version 1 memory requests to `StorageExpr.evidence`.
+The operation names its owner and field. A result refers to the allocated
+payload, a field to receiver zero, an element to receiver zero and index one,
+and a snapshot to the initialized contents of receiver zero. All operands
+are evaluated once. Bounds and physical facts still need runtime checks.
+A request describes a requirement. It never grants access to a device.
+
+The compiler records access rights on the checked local array primitives.
+A producer can attach a location, power-of-two alignment, fixed-width wire
+layout and stride, a particular device and direction, or allocation freedom.
+`required` contributes to the backend handshake. `preferred` can be ignored.
+The original operation supplies ordinary read or write access. None of the
+standard backends advertises physical placement or allocation freedom.
+Mandatory requests for those properties fail at the introducing source span.
+A backend adding support must validate the exact values, profile and operation
+in both `check-target` and `generate`. No implicit copy or allocation is permitted.
+
+The compiler validates the version, range, access and owner, protects requests
+across plugin transformations and includes both lists in body identities.
+Interface schema 52 records each value’s requests, including those of its helpers. Specialized code keeps
+region substitution consistent and VM memory IR records the request at the
+lowered instruction. The descriptor and compiler versions participate in cache
+identity. Rebuild packages and backend components compiled for IR 0.25.
+The WIT backend ABI remains at 0.1.0.
+
+In IR 0.26.0, `Program` carries quantified superclass dictionary terms (`Dict::Lambda` and `Dict::Apply`), host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,

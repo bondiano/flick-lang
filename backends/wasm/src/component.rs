@@ -83,7 +83,7 @@ impl Backend for Wasm {
                 version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.25.0", "0.26.0"),
+            ir: range("0.26.0", "0.27.0"),
             language: range("0.3.0", "0.4.0"),
             runtime_abis: vec![
                 NamedRange {
@@ -149,6 +149,7 @@ impl Backend for Wasm {
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport> {
         let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
+        flick_backend::check_storage(request, &program, &["storage.local"])?;
         let roots = roots(request)?;
         if let Some(world) = World::requested(request, inputs)? {
             world.check(&program, request)?;
@@ -164,6 +165,7 @@ impl Backend for Wasm {
 
     fn generate(&self, request: &BuildRequest, inputs: &mut dyn Inputs) -> Result<BuildResult> {
         let program = Program::from_cbor(&request.program).map_err(|e| failure(e.to_string()))?;
+        flick_backend::check_storage(request, &program, &["storage.local"])?;
         let core = codegen::emit(&program, &roots(request)?).map_err(unsupported)?;
         let world = World::requested(request, inputs)?;
         outputs::generate(request, &program, core, world.as_ref())

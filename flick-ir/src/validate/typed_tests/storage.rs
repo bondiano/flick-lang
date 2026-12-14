@@ -6,7 +6,11 @@ use crate::{
 use std::collections::BTreeSet;
 
 fn operation(op: StorageOp, operands: Vec<Expr>, ty: Option<TypeRef>) -> Expr {
-    let mut expr = at(ExprKind::Storage(Box::new(StorageExpr { op, operands })));
+    let mut expr = at(ExprKind::Storage(Box::new(StorageExpr {
+        evidence: None,
+        op,
+        operands,
+    })));
     expr.ty = ty;
     expr
 }
@@ -430,4 +434,174 @@ fn open_storage_handle_validates_access_and_rejects_allocation() {
             .iter()
             .any(|e| e.contains("closed storage layout"))
     );
+}
+
+#[test]
+fn memory_requests_survive_round_trips_and_reject_stale_sites() {
+    use crate::{ByteOrder, MemoryEvidence, MemoryPlace, MemoryProperty as P, MemoryRange};
+
+    let owner = StorageOwner::Confined;
+    let (handle, int, _) = fields(owner.clone(), StorageFieldMode::Mutable);
+    let op = StorageOp::Load {
+        owner: owner.clone(),
+        field: "n".into(),
+    };
+    let mut evidence = MemoryEvidence::access(&op).expect("well formed memory fixture");
+    evidence
+        .preferred
+        .push(P::Location(MemoryPlace::ExternalRam));
+    evidence.required.extend([
+        P::Alignment(32),
+        P::Layout {
+            width: 4,
+            stride: 8,
+            order: ByteOrder::Little,
+        },
+        P::NoAlloc,
+    ]);
+    let read = |evidence| {
+        let mut read = operation(op.clone(), vec![cell(&owner, &handle)], Some(int.clone()));
+        let ExprKind::Storage(storage) = &mut read.kind else {
+            unreachable!()
+        };
+        storage.evidence = Some(Box::new(evidence));
+        read
+    };
+    let expr = read(evidence.clone());
+    assert!(
+        errors(expr.clone()).is_empty(),
+        "{:?}",
+        errors(expr.clone())
+    );
+    let p = program(expr);
+    assert!(p.same_memory_requests(&p.clone()));
+    let mut downgraded = evidence.clone();
+    downgraded.required.remove(1);
+    assert!(!p.same_memory_requests(&program(read(downgraded))));
+    assert!(!p.same_memory_requests(&program(unit())));
+    assert_eq!(
+        p.storage_requirements(),
+        BTreeSet::from([
+            "storage.confined",
+            "memory.alignment",
+            "memory.layout",
+            "memory.no-alloc"
+        ])
+    );
+    #[cfg(any(feature = "cbor", feature = "json"))]
+    check_memory_wire(&p);
+
+    let invalid = |evidence| {
+        let expr = read(evidence);
+        assert!(
+            program(expr.clone())
+                .storage_requirements()
+                .contains("memory.invalid-evidence")
+        );
+        assert!(!errors(expr).is_empty());
+    };
+    let mut stale = evidence.clone();
+    stale.version += 1;
+    invalid(stale);
+    let mut wrong_range = evidence.clone();
+    wrong_range.range = MemoryRange::Element;
+    invalid(wrong_range);
+    let mut wrong_owner = evidence.clone();
+    wrong_owner.operation = StorageOp::Load {
+        owner: StorageOwner::Exclusive,
+        field: "n".into(),
+    };
+    invalid(wrong_owner);
+    let mut wrong_field = evidence.clone();
+    wrong_field.operation = StorageOp::Load {
+        owner: owner.clone(),
+        field: "other".into(),
+    };
+    invalid(wrong_field);
+    for property in [
+        P::Alignment(3),
+        P::Layout {
+            width: 4,
+            stride: 2,
+            order: ByteOrder::Little,
+        },
+        P::Location(MemoryPlace::InternalRam),
+    ] {
+        let mut bad = evidence.clone();
+        bad.required[1] = property;
+        invalid(bad);
+    }
+    evidence.required.clear();
+    invalid(evidence);
+}
+
+#[test]
+fn ordinary_write_cannot_certify_flash_or_allocation_freedom() {
+    use crate::{MemoryEvidence, MemoryPlace, MemoryProperty as P};
+    let op = StorageOp::ArrayMake {
+        owner: StorageOwner::Local("s".into()),
+    };
+    let mut request = MemoryEvidence::access(&op).expect("well formed memory fixture");
+    request
+        .required
+        .push(P::Location(MemoryPlace::ReadOnlyFlash));
+    assert!(
+        request
+            .validate(&op)
+            .expect_err("impossible request")
+            .contains("read-only")
+    );
+    request.required[1] = P::NoAlloc;
+    assert!(
+        request
+            .validate(&op)
+            .expect_err("impossible request")
+            .contains("allocating")
+    );
+    request.required.pop();
+    request.rename_region("s", "fresh");
+    assert!(request.validate(&op).is_err());
+    assert!(
+        request
+            .validate(&StorageOp::ArrayMake {
+                owner: StorageOwner::Local("fresh".into())
+            })
+            .is_ok()
+    );
+}
+
+#[cfg(any(feature = "cbor", feature = "json"))]
+fn check_memory_wire(p: &crate::Program) {
+    #[cfg(feature = "cbor")]
+    assert_eq!(
+        crate::Program::from_cbor(&p.to_cbor()).expect("well formed memory fixture"),
+        *p
+    );
+    #[cfg(feature = "json")]
+    assert_eq!(
+        serde_json::from_slice::<crate::Program>(
+            &serde_json::to_vec(p).expect("well formed memory fixture")
+        )
+        .expect("well formed memory fixture"),
+        *p
+    );
+}
+
+#[test]
+fn reading_a_plain_field_does_not_prove_write_access() {
+    use crate::{MemoryEvidence, MemoryProperty};
+    let owner = StorageOwner::Confined;
+    let (handle, int, _) = fields(owner.clone(), StorageFieldMode::Plain);
+    let op = StorageOp::Load {
+        owner: owner.clone(),
+        field: "n".into(),
+    };
+    let mut request = MemoryEvidence::access(&op).expect("reader");
+    request.required.push(MemoryProperty::Writable);
+    let mut read = operation(op, vec![cell(&owner, &handle)], Some(int));
+    let ExprKind::Storage(storage) = &mut read.kind else {
+        unreachable!()
+    };
+    storage.evidence = Some(Box::new(request));
+    assert!(errors(read).iter().any(|e| e.contains("access right")));
 }

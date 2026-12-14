@@ -369,3 +369,101 @@ fn corrupt_artifact_cache_rebuilds_the_clean_output() {
         assert_eq!(fs::read(&entry).expect("repaired entry"), original);
     }
 }
+
+/// The same component pin can have a different cached target contract. A
+/// hit must agree with a fresh preflight under the current descriptor.
+#[cfg(feature = "wasm-backends")]
+#[test]
+fn build_cache_tracks_storage_capabilities_and_profile() {
+    use flick_backend::{Capability, Descriptor};
+
+    let source = r"module App.Main exposing (main)
+
+import Host
+import Platform
+
+answer : Int -> List Int
+let answer seed = mut {
+  let a = Local.Array.make 1 seed
+  Local.Array.to_list a
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (answer 42))
+";
+    let dir = project(
+        "build_storage_contract",
+        &[("flick.toml", APP), ("src/App/Main.fl", source)],
+    );
+    let store = dir.join("store");
+    let build = |profile: &str, success: bool| {
+        let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args([
+                "build",
+                "--offline",
+                "--target",
+                "js",
+                "--timings",
+                "--profile",
+                profile,
+            ])
+            .current_dir(&dir)
+            .env("FLICK_STORE", &store)
+            .output()
+            .expect("build");
+        let log = String::from_utf8(out.stderr).expect("build log");
+        assert_eq!(out.status.success(), success, "{log}");
+        log
+    };
+    let restored = |log: &str| log.contains("Restoring cached artifacts");
+    let module = dir.join("dist/App/Main.js");
+    for profile in ["debug", "release"] {
+        assert!(!restored(&build(profile, true)));
+        let cold = fs::read(&module).expect("cold output");
+        fs::remove_file(&module).expect("require restoration");
+        assert!(restored(&build(profile, true)));
+        assert_eq!(fs::read(&module).expect("warm output"), cold);
+    }
+
+    let (path, mut descriptor) = fs::read_dir(store.join("descriptors"))
+        .expect("descriptor cache")
+        .flatten()
+        .find_map(|file| {
+            let bytes = fs::read(file.path()).ok()?;
+            let d: Descriptor = ciborium::from_reader(bytes.as_slice()).ok()?;
+            (d.identity.id == "flick/js").then(|| (file.path(), d))
+        })
+        .expect("cached JS descriptor");
+    let original = fs::read(&path).expect("original descriptor");
+    let save = |d: &Descriptor| {
+        ciborium::into_writer(d, File::create(&path).expect("descriptor")).expect("encode");
+    };
+    // A changed memory policy is a new target even when it still accepts this program.
+    for version in ["0.1.0", "0.2.0"] {
+        let mut policy = descriptor.clone();
+        policy.capabilities.push(Capability {
+            name: "memory.alignment".into(),
+            version: version.into(),
+        });
+        save(&policy);
+        assert!(!restored(&build("debug", true)));
+    }
+
+    descriptor
+        .capabilities
+        .retain(|c| c.name != "storage.local");
+    save(&descriptor);
+    fs::remove_file(&module).expect("remove successful output");
+    for profile in ["debug", "release"] {
+        let rejected = build(profile, false);
+        assert!(
+            rejected.contains("FLICK-P013")
+                && rejected.contains("storage.local")
+                && rejected.contains("Main.fl"),
+            "{rejected}"
+        );
+        assert!(!restored(&rejected) && !module.exists(), "{rejected}");
+    }
+    fs::write(path, original).expect("restore descriptor");
+    assert!(restored(&build("debug", true)));
+}

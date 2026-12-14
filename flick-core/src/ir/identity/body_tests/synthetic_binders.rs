@@ -97,8 +97,7 @@ fn existential_witness_shadowing_and_nested_or_pattern_invariants() {
 }
 
 #[test]
-fn unbound_refs_region_param_linkage_and_polymorphic_local_fun_invariants() {
-    let mut interner = TypeInterner::new();
+fn unbound_refs_do_not_have_an_identity() {
     let origins = base_origins("Synthetic");
 
     let unbound_loop = mk_value(
@@ -117,6 +116,7 @@ fn unbound_refs_region_param_linkage_and_polymorphic_local_fun_invariants() {
         Vec::new(),
         None,
         mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+            evidence: None,
             op: StorageOp::ArrayMake {
                 owner: StorageOwner::Local("ghost".to_owned()),
             },
@@ -135,13 +135,20 @@ fn unbound_refs_region_param_linkage_and_polymorphic_local_fun_invariants() {
         )),
     );
     assert!(canonical_body(&unbound_within, &origins).is_none());
+}
 
+#[test]
+fn region_param_linkage_and_polymorphic_local_fun_invariants() {
+    let mut interner = TypeInterner::new();
+    let origins = base_origins("Synthetic");
     let mut region_param_choice = |r1: &str, r2: &str, chosen: &str| {
         let body = mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+            evidence: None,
             op: StorageOp::RegionParam {
                 region: chosen.to_owned(),
             },
             operands: vec![mk_expr(ExprKind::Storage(Box::new(StorageExpr {
+                evidence: None,
                 op: StorageOp::ArrayMake {
                     owner: StorageOwner::Local(chosen.to_owned()),
                 },

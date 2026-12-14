@@ -366,6 +366,9 @@ impl SessionProgram {
             .op_spans
             .retain(|&(code, _), _| !remove_set.contains(&code));
         self.program
+            .op_evidence
+            .retain(|&(code, _), _| !remove_set.contains(&code));
+        self.program
             .debug
             .retain_codes(|code| !remove_set.contains(&code));
     }

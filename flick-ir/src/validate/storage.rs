@@ -18,6 +18,9 @@ impl Validator<'_> {
         lambda_entry: bool,
         param_regions: &[String],
     ) {
+        if let Err(problem) = storage.validate_memory() {
+            self.storage_problem(problem);
+        }
         let op = &storage.op;
         let args = &storage.operands;
         if args.len() != op.arity() {

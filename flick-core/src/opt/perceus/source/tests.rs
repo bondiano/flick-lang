@@ -487,3 +487,39 @@ let answer () =
     assert_eq!(agg_matches, 2, "both matches borrow aggregate scrutinees");
     assert_eq!(reuse_ops, 0, "aggregates never emit DropReuse or Reuse");
 }
+
+#[test]
+fn memory_preflight_ignores_unused_builtins_and_rejects_reachable_requests_at_their_span() {
+    use flick_ir::{
+        ExprKind, MemoryEvidence, MemoryPlace, MemoryProperty, StorageExpr, StorageOp, StorageOwner,
+    };
+    let app = lower_text("App", "module App exposing (answer)\nlet answer = 42\n").expect("app");
+    let mut device = lower_text(
+        "Device",
+        "module Device exposing (answer)\nlet answer = 7\n",
+    )
+    .expect("device");
+    device.builtin = true;
+    let body = answer_body(&mut device);
+    let span = body.span;
+    let op = StorageOp::Alloc {
+        owner: StorageOwner::Confined,
+        labels: vec!["word".into()],
+    };
+    let mut evidence = MemoryEvidence::access(&op).expect("allocation");
+    evidence
+        .required
+        .push(MemoryProperty::Location(MemoryPlace::ExternalRam));
+    body.kind = ExprKind::Storage(Box::new(StorageExpr {
+        op,
+        evidence: Some(Box::new(evidence)),
+        operands: vec![body.clone()],
+    }));
+    lower([&app, &device], &memory::Name::new("App", "answer")).expect("unreached module");
+    let error = lower([&app, &device], &memory::Name::new("Device", "answer"))
+        .expect_err("the VM cannot supply external RAM");
+    assert!(
+        matches!(error, super::LowerError::Unsupported { form, span: at }
+        if form.contains("memory.external-ram") && at == span)
+    );
+}

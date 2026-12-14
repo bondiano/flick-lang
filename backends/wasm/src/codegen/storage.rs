@@ -5,7 +5,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
-use flick_backend_support::specialize::SpecExpr;
+use flick_backend_support::specialize::{SpecExpr, SpecExprKind};
 use flick_ir::{
     Expr, ExprKind, IrType, ItemKind, Program, Span, Stage, StorageFieldMode, StorageLayout,
     StorageOp, StorageOwner, TypeDecl, TypeInterner, TypeRef,
@@ -206,6 +206,25 @@ fn slot(ty: &TypeRef, field: &str, write: bool, span: Span) -> Result<u64> {
     Ok(index as u64 * u64::from(SLOT))
 }
 
+fn check_evidence(e: &SpecExpr, op: &StorageOp) -> Result<()> {
+    if let SpecExprKind::Storage(_, _, Some(request)) = &e.kind {
+        request
+            .validate(op)
+            .map_err(|why| CodegenError::at(e.span, why))?;
+        if let Some(name) = request
+            .required
+            .iter()
+            .find_map(flick_ir::MemoryProperty::capability)
+        {
+            return Err(CodegenError::at(
+                e.span,
+                format!("unsupported Wasm memory capability {name}"),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Body {
     pub(super) fn storage(
         &mut self,
@@ -216,6 +235,7 @@ impl Body {
         tail: bool,
     ) -> Result<bool> {
         use StorageOp as S;
+        check_evidence(e, op)?;
         let span = e.span;
         let unsupported = || CodegenError::at(span, "unsupported Wasm seed expression: storage");
         if op.capability() != "storage.local" {

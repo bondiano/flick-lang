@@ -163,6 +163,7 @@ impl Lower<'_> {
             };
             body = Expr::with_ty(
                 ExprKind::Storage(Box::new(flick_ir::StorageExpr {
+                    evidence: None,
                     op,
                     operands: vec![body],
                 })),
