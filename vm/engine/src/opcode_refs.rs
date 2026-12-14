@@ -110,6 +110,7 @@ impl Instr {
             Self::LayerMerge { .. } => InstrKind::LayerMerge,
             Self::LayerRun { .. } => InstrKind::LayerRun,
             Self::AsyncOp { .. } => InstrKind::AsyncOp,
+            Self::LocalArray { .. } => InstrKind::LocalArray,
             Self::LayerOp { .. } => InstrKind::LayerOp,
             Self::Recovery { .. } => InstrKind::Recovery,
             Self::FromResult { .. } => InstrKind::FromResult,
@@ -250,6 +251,7 @@ impl Instr {
             | Self::LayerMerge { .. }
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
+            | Self::LocalArray { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }
@@ -388,6 +390,7 @@ impl Instr {
             | Self::LayerMerge { .. }
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
+            | Self::LocalArray { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }

@@ -22,6 +22,7 @@ use crate::native_handle::NativeHandle;
 use crate::record_shapes::{RecordShapeConfig, ShapeTransitions};
 use crate::sandbox::{Capability, LimitKind};
 
+mod local_array;
 pub mod patterns;
 mod record_fields;
 #[cfg(all(test, feature = "record-shapes"))]

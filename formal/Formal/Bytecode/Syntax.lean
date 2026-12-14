@@ -17,7 +17,7 @@ Rust image numbers its functions densely and maps them back through
 
 Each constructor below mirrors one `tier1::Instr` variant, except that every
 Rust instruction which runs an intrinsic into a destination slot (`Primitive`,
-`StringPredicate`, `HostIntrinsic`, `HostService`, `Cli`, `AsyncOp`, `LayerOp`
+`StringPredicate`, `HostIntrinsic`, `HostService`, `Cli`, `AsyncOp`, `LayerOp`, `LocalArray`
 and the dedicated scope, arena, cell, lazy, layer and sequence instructions)
 is one `intrinsic` instruction carrying its kind and argument slots in
 operand order. `construct` and `reuse` carry dictionaries like Rust's, so they

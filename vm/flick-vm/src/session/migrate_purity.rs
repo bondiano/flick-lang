@@ -98,7 +98,8 @@ fn check_block_purity(block: &Block) -> Result<(), String> {
                         "migration cannot invoke host/IO intrinsic `{kind:?}`"
                     ));
                 }
-                Intrinsic::Async(_)
+                Intrinsic::LocalArray(_)
+                | Intrinsic::Async(_)
                 | Intrinsic::Layer(_)
                 | Intrinsic::LayerRun
                 | Intrinsic::LayerSucceed

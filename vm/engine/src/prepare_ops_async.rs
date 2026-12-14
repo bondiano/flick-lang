@@ -4,7 +4,7 @@
 //! Kept as dedicated `translate_*` functions so the Lean base translation
 //! (`Flick.Bytecode.transOp`) maps 1-to-1 onto each memory-IR operation.
 
-use flick_core::ir::memory::{AsyncIntrinsic, CodeId, LayerIntrinsic, Local};
+use flick_core::ir::memory::{AsyncIntrinsic, CodeId, LayerIntrinsic, Local, LocalArrayIntrinsic};
 
 use super::opcode::Instr;
 use super::prepare::{Lowering, Tokens};
@@ -298,6 +298,19 @@ impl Lowering<'_> {
         tokens: &mut Tokens,
     ) -> Instr {
         Instr::AsyncOp {
+            dst,
+            op,
+            args: tokens.take_all(args),
+        }
+    }
+
+    pub(super) fn translate_local_array(
+        op: LocalArrayIntrinsic,
+        args: &[Local],
+        dst: usize,
+        tokens: &mut Tokens,
+    ) -> Instr {
+        Instr::LocalArray {
             dst,
             op,
             args: tokens.take_all(args),

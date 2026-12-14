@@ -50,7 +50,10 @@ fn data_byte_size(data: &Data) -> usize {
         | Data::Seq(SeqData::Generator { captures, .. }) => {
             captures.iter().map(value_inline_bytes).sum()
         }
-        Data::Arena { contents, .. } => contents.iter().map(value_inline_bytes).sum(),
+        Data::Arena { contents, .. }
+        | Data::LocalArray { fields: contents, .. } => {
+            contents.iter().map(value_inline_bytes).sum()
+        }
         Data::Context(entries) => entries
             .iter()
             .map(|(k, v)| k.len().saturating_add(value_inline_bytes(v)))

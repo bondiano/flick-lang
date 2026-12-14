@@ -7,8 +7,8 @@ use std::fs;
 use std::path::Path;
 
 use flick_core::ir::memory::{
-    Block, Exit, ForeignCallSpec, Function, Global, Instruction, Intrinsic, Name, Operation,
-    Program, ValueRep, WireHint,
+    Block, Exit, ForeignCallSpec, Function, Global, Instruction, Intrinsic, LocalArrayIntrinsic,
+    Name, Operation, Program, ValueRep, WireHint,
 };
 use flick_core::ir::{Adapter, BinOp, ForeignMode, Lit, Pat};
 use flick_core::numeric::Num;
@@ -374,6 +374,7 @@ fn every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax() {
     }
 
     for kind in [
+        Intrinsic::LocalArray(LocalArrayIntrinsic::Store),
         Intrinsic::RefMake,
         Intrinsic::RefGet,
         Intrinsic::RefSet,

@@ -81,7 +81,7 @@ def stepReturn (prog : Program) (s : State) (dest : Dest) (val : Val) : RuleName
               let h3 := match s.getCell cid with
                 | some old => h2.dropVal dropFuelConst old.val
                 | none => h2
-              let s1 := { s.setCell ⟨cid, newVal⟩ with heap := h3 }
+              let s1 := { s.setCell ⟨cid, newVal, none⟩ with heap := h3 }
               (.exit_return, deliverToFrame s1 (some b) resVal)
           | _ =>
               let h' := s.heap.dropVal dropFuelConst (.obj id)

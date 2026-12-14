@@ -92,6 +92,7 @@ pub fn memory_ir_hash() -> ImageHash {
     hasher.update(b"host-http:v1\0");
     hasher.update(b"native-c-ffi:v1\0");
     hasher.update(b"hamt:v1\0");
+    hasher.update(b"local-array:v1\0");
     hasher.update(IFACE_VERSION.to_le_bytes());
     hasher.finalize().into()
 }

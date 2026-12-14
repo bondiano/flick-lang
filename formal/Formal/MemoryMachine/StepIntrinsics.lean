@@ -13,14 +13,71 @@ namespace Flick.MemoryMachine
 def faultDrop (s : State) (vals : List Val) (rule : RuleName) : StepAction :=
   .pure rule ({ s with heap := s.heap.dropVals dropFuelConst vals }.halt (.fault .typeError))
 
+/-- A local array is an execution-owned slot. Its handles do not retain
+the root. The visible fields of an input list become independently owned
+slots; a snapshot retains those fields into a fresh list. List tags and
+physical offsets are abstract here, as in the other list operations. -/
+def applyLocalArray (op : LocalArrayOp) (vs : List Val) (h : Heap)
+    (cells : List CellSlot) (next : CellId) : Option (Heap × List CellSlot × CellId × Val) := do
+  let retain := fun (xs : List Val) => xs.foldl (fun hp x => hp.dupVal dropFuelConst x) h
+  let make := fun (xs : List Val) =>
+    ((retain xs).dropVals dropFuelConst vs, ⟨next, .unit, some xs⟩ :: cells, next + 1, Val.cell next)
+  match op, vs with
+  | .make, [.int n, x] =>
+      guard (0 ≤ n)
+      return make (List.replicate n.toNat x)
+  | .fromList, [.obj id] =>
+      let some ⟨_, .tagged _ n xs _⟩ := h.get id | none
+      guard (n == xs.length)
+      return make xs
+  | _, .cell cid :: args =>
+      let slot ← cells.find? (fun c => c.id == cid)
+      let xs ← slot.elements
+      match op, args with
+      | .length, [] => return (h, cells, next, .int xs.length)
+      | .load, [.int i] =>
+          guard (0 ≤ i)
+          let x ← xs[i.toNat]?
+          return (h.dupVal dropFuelConst x, cells, next, x)
+      | .store, [.int i, x] =>
+          guard (0 ≤ i)
+          let old ← xs[i.toNat]?
+          let updated := { slot with elements := some (xs.set i.toNat x) }
+          return (h.dropVal dropFuelConst old, updated :: cells.filter (fun c => c.id != cid),
+            next, .unit)
+      | .toList, [] =>
+          let (h', out) := (retain xs).alloc (.tagged 0 xs.length xs none)
+          return (h', cells, next, out)
+      | _, _ => none
+  | _, _ => none
+
+/-- Writing through an alias changes the live array alone. A later copy
+of a snapshot still observes the original values and length. -/
+private def arraySnapshotCheck : Option (Val × Val × Val) := do
+  let (h, cs, n, a) ← applyLocalArray .make [.int 2, .int 3] .empty [] 0
+  let (h, cs, n, snapshot) ← applyLocalArray .toList [a] h cs n
+  let (h, cs, n, _) ← applyLocalArray .store [.cell 0, .int 1, .int 7] h cs n
+  let (h, cs, n, after) ← applyLocalArray .load [a, .int 1] h cs n
+  let (h, cs, n, copy) ← applyLocalArray .fromList [snapshot] h cs n
+  let (h, cs, n, before) ← applyLocalArray .load [copy, .int 1] h cs n
+  let (_, _, _, len) ← applyLocalArray .length [copy] h cs n
+  return (after, before, len)
+
+example : arraySnapshotCheck = some (.int 7, .int 3, .int 2) := rfl
+
 /-- Execute a single `Operation::Intrinsic` step. -/
 def stepIntrinsic (prog : Program) (s : State) (f : Frame) (rest : List Frame)
     (binding : Local) (kind : IntrinsicKind) (vals : List Val) : StepAction :=
   let sBase := { s with frames := f :: rest }
   match kind with
+  | .localArray op =>
+      match applyLocalArray op vals sBase.heap sBase.cells sBase.nextCell with
+      | some (heap, cells, nextCell, result) =>
+          .pure .op_intrinsic (storeTop { sBase with heap, cells, nextCell } f rest binding result)
+      | none => faultDrop sBase vals .op_intrinsic
   | .refMake =>
       let cid := sBase.nextCell
-      let s1 := { sBase with cells := ⟨cid, vals.headD .unit⟩ :: sBase.cells, nextCell := cid + 1 }
+      let s1 := { sBase with cells := ⟨cid, vals.headD .unit, none⟩ :: sBase.cells, nextCell := cid + 1 }
       .pure .intrinsic_ref_make (storeTop s1 f rest binding (.cell cid))
   | .refGet =>
       match vals with
@@ -37,7 +94,7 @@ def stepIntrinsic (prog : Program) (s : State) (f : Frame) (rest : List Frame)
           match sBase.getCell cid with
           | some slot =>
               let h' := sBase.heap.dropVal dropFuelConst slot.val
-              .pure .intrinsic_ref_set (storeTop { sBase.setCell ⟨cid, newVal⟩ with heap := h' } f rest binding .unit)
+              .pure .intrinsic_ref_set (storeTop { sBase.setCell ⟨cid, newVal, none⟩ with heap := h' } f rest binding .unit)
           | none => faultDrop sBase [newVal] .intrinsic_ref_set
       | _ => faultDrop sBase vals .intrinsic_ref_set
   | .refModify =>

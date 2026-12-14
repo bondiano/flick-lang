@@ -228,12 +228,8 @@ pub fn reclaim_unloaded(session: &mut VmSession) -> Result<(), ImageError> {
         if !dead_cells.is_empty() || !dead_lazies.is_empty() {
             let mut detached = Vec::new();
             for cell in &dead_cells {
-                if let Some(id) = cell.object_id()
-                    && let Ok(obj) = session.heap.object_mut(id)
-                    && let Data::Cell { contents, .. } = &mut obj.data
-                    && let Some(v) = contents.take()
-                {
-                    detached.push(v);
+                if let Some(id) = cell.object_id() {
+                    let _ = session.heap.detach_mutable_root(id, &mut detached);
                 }
             }
             for lazy in &dead_lazies {

@@ -190,6 +190,7 @@ impl Heap {
 fn push_data_child_refs<'a>(data: &'a Data, out: &mut Vec<&'a Value>) {
     match data {
         Data::Tagged { fields, .. }
+        | Data::LocalArray { fields, .. }
         | Data::Closure {
             captures: fields, ..
         }
