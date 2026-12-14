@@ -288,12 +288,13 @@ fn lint_thresholds_default_and_override() {
         "App.",
     ] {
         assert_eq!(
-            named(invalid, 5).unwrap_err().code,
+            named(invalid, 5).expect_err(invalid).code,
             codes::P005,
             "{invalid}"
         );
     }
-    assert_eq!(named("App.derive", 0).unwrap_err().code, codes::P005);
+    let zero = named("App.derive", 0).expect_err("zero per-function limit");
+    assert_eq!(zero.code, codes::P005);
     let zero = lib("max-nesting = 0\n").expect_err("not positive");
     assert_eq!(zero.code, codes::P005);
     assert!(
