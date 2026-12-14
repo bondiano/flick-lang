@@ -1,13 +1,14 @@
 //! native WebAssembly integer loop dispatch, runtime guards, and clean Engine bailout.
 
-#[cfg(feature = "wasm-region-emit")]
-use std::collections::BTreeSet;
 #[cfg(not(feature = "wasm-region-emit"))]
 use std::marker::PhantomData;
 #[cfg(feature = "wasm-region-emit")]
 use std::mem;
 #[cfg(feature = "wasm-region-emit")]
 use std::sync::atomic::Ordering;
+
+#[cfg(feature = "wasm-region-emit")]
+use super::machine_native_region::RegionBackoffTable;
 
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
@@ -45,11 +46,7 @@ pub(super) struct NativeRuntime<'p> {
     #[cfg(feature = "wasm-region-emit")]
     pub(super) region_hook: RegionBailoutHook,
     #[cfg(feature = "wasm-region-emit")]
-    pub(super) trapped_regions: BTreeSet<usize>,
-    #[cfg(feature = "wasm-region-emit")]
-    pub(super) arena_limited_regions: BTreeSet<usize>,
-    #[cfg(feature = "wasm-region-emit")]
-    pub(super) heavy_boundary_regions: BTreeSet<usize>,
+    pub(super) region_backoff: RegionBackoffTable,
     #[cfg(not(feature = "wasm-region-emit"))]
     _marker: PhantomData<(&'p CompiledLoopTable, &'p CompiledRegionModule)>,
     pub(super) counters: ExecutionCounters,
@@ -69,9 +66,7 @@ impl<'p> NativeRuntime<'p> {
                 regions,
                 hook,
                 region_hook,
-                trapped_regions: BTreeSet::new(),
-                arena_limited_regions: BTreeSet::new(),
-                heavy_boundary_regions: BTreeSet::new(),
+                region_backoff: RegionBackoffTable::default(),
                 counters: ExecutionCounters::default(),
             }
         }

@@ -69,7 +69,7 @@ pub fn charge_fuel_u64(fuel: &mut u64, amount: usize) -> Result<(), Error> {
 /// An allocation's identity includes its heap and generation. Recycled backing
 /// slots increment their generation, so a stale or foreign handle can never
 /// silently name a later allocation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ObjectId {
     heap: usize,
     index: usize,

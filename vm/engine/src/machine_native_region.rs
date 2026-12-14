@@ -9,6 +9,135 @@ use crate::native::region::runtime::{RegionRunOutcome, execute_region_entry};
 use crate::native::{BailoutHook, RegionBailoutHook, RegionBailoutKind};
 use flick_vm_core::sandbox::WallDeadline;
 
+/// Consecutive native bailouts before a region entry is disabled for the run.
+const CONSECUTIVE_BAILOUT_LIMIT: u32 = 3;
+
+/// Minimum calls before evaluating a region entry's overall bailout rate (>= 50%).
+const MIN_CALLS_FOR_BAILOUT_RATE: u64 = 8;
+
+/// Minimum completed calls before evaluating work-to-boundary-copy ratio.
+const MIN_CALLS_FOR_WORK_RATIO: u64 = 4;
+
+/// Minimum average boundary nodes per call before applying the work-to-copy ratio check.
+const MIN_AVG_BOUNDARY_FOR_RATIO: u64 = 32;
+
+/// Minimum Wasm fuel units required per boundary node on medium/large boundaries.
+const WORK_PER_BOUNDARY_NODE: u64 = 2;
+
+/// Minimum calls before disabling a tiny non-loop region whose per-call work
+/// does not amortize Wasm boundary-crossing overhead.
+const MIN_CALLS_FOR_TINY_WORK: u64 = 12_288;
+
+/// Minimum average Wasm fuel consumed per call to keep entering a high-frequency region.
+const MIN_FUEL_PER_CALL: u64 = 48;
+
+const FLAG_DISABLED_BACKOFF: u8 = 1 << 0;
+const FLAG_DISABLED_TRAP: u8 = 1 << 1;
+const FLAG_DISABLED_ARENA: u8 = 1 << 2;
+
+#[derive(Debug, Clone, Default)]
+struct RegionBackoffEntry {
+    calls: u64,
+    bailouts: u64,
+    consecutive_bailouts: u32,
+    total_fuel: u64,
+    total_boundary_nodes: u64,
+}
+
+/// Per-run adaptive backoff state for compiled pure-region entries.
+#[derive(Debug, Default)]
+pub(super) struct RegionBackoffTable {
+    flags: Vec<u8>,
+    entries: Vec<RegionBackoffEntry>,
+}
+
+impl RegionBackoffTable {
+    #[inline]
+    fn is_disabled(&self, code: usize, hook: RegionBailoutHook) -> bool {
+        let Some(&flags) = self.flags.get(code) else {
+            return false;
+        };
+        if flags == 0 {
+            return false;
+        }
+        (hook != RegionBailoutHook::ForceWasmTrap && (flags & FLAG_DISABLED_TRAP) != 0)
+            || (hook != RegionBailoutHook::ForceArenaLimit && (flags & FLAG_DISABLED_ARENA) != 0)
+            || (hook == RegionBailoutHook::None && (flags & FLAG_DISABLED_BACKOFF) != 0)
+    }
+
+    fn ensure_slot(&mut self, code: usize) -> (&mut u8, &mut RegionBackoffEntry) {
+        if code >= self.flags.len() {
+            self.flags.resize(code + 1, 0);
+            self.entries
+                .resize_with(code + 1, RegionBackoffEntry::default);
+        }
+        (&mut self.flags[code], &mut self.entries[code])
+    }
+
+    fn record_completed(
+        &mut self,
+        code: usize,
+        fuel_consumed: u64,
+        boundary_nodes: usize,
+        heavy_boundary: bool,
+        hook: RegionBailoutHook,
+    ) {
+        if hook != RegionBailoutHook::None {
+            return;
+        }
+        let (flags, entry) = self.ensure_slot(code);
+        entry.calls += 1;
+        entry.consecutive_bailouts = 0;
+        entry.total_fuel = entry.total_fuel.saturating_add(fuel_consumed);
+        entry.total_boundary_nodes = entry
+            .total_boundary_nodes
+            .saturating_add(u64::try_from(boundary_nodes).unwrap_or(u64::MAX));
+        if heavy_boundary
+            || (entry.calls >= MIN_CALLS_FOR_WORK_RATIO
+                && entry.total_boundary_nodes
+                    >= entry.calls.saturating_mul(MIN_AVG_BOUNDARY_FOR_RATIO)
+                && entry.total_fuel
+                    < entry
+                        .total_boundary_nodes
+                        .saturating_mul(WORK_PER_BOUNDARY_NODE))
+            || (entry.calls >= MIN_CALLS_FOR_TINY_WORK
+                && entry.total_fuel < entry.calls.saturating_mul(MIN_FUEL_PER_CALL))
+        {
+            *flags |= FLAG_DISABLED_BACKOFF;
+        }
+    }
+
+    fn record_bailout(
+        &mut self,
+        code: usize,
+        kind: RegionBailoutKind,
+        heavy_boundary: bool,
+        hook: RegionBailoutHook,
+    ) {
+        let (flags, entry) = self.ensure_slot(code);
+        if kind == RegionBailoutKind::Trap && hook != RegionBailoutHook::ForceWasmTrap {
+            *flags |= FLAG_DISABLED_TRAP;
+        } else if kind == RegionBailoutKind::ArenaLimit
+            && hook != RegionBailoutHook::ForceArenaLimit
+        {
+            *flags |= FLAG_DISABLED_ARENA;
+        }
+        if hook != RegionBailoutHook::None {
+            return;
+        }
+        entry.calls += 1;
+        entry.bailouts += 1;
+        entry.consecutive_bailouts = entry.consecutive_bailouts.saturating_add(1);
+        if heavy_boundary
+            || entry.consecutive_bailouts >= CONSECUTIVE_BAILOUT_LIMIT
+            || (entry.calls >= MIN_CALLS_FOR_BAILOUT_RATE
+                && entry.bailouts.saturating_mul(2) >= entry.calls)
+        {
+            *flags |= FLAG_DISABLED_BACKOFF;
+        }
+    }
+}
+
 /// Maximum fuel granted to one pure-region Wasm invocation while a wall-clock
 /// deadline is active (~5-20 ms in native/browser Wasm), so wall deadlines are
 /// observed promptly without disabling native code under default sandboxes.
@@ -27,9 +156,12 @@ const COOP_REGION_MIN_FUEL: u64 = 2_000_000;
 impl Machine<'_, '_> {
     #[inline]
     pub(super) fn has_native_region(&self, code: usize) -> bool {
-        self.native
-            .as_ref()
-            .is_some_and(|t2| t2.regions.has_entry(code))
+        let Some(t2) = self.native.as_ref() else {
+            return false;
+        };
+        t2.regions.has_entry(code)
+            && (t2.hook == BailoutHook::None || t2.region_hook != RegionBailoutHook::None)
+            && !t2.region_backoff.is_disabled(code, t2.region_hook)
     }
 
     pub(super) fn record_native_region_bailout(&mut self, kind: RegionBailoutKind) {
@@ -85,12 +217,7 @@ impl Machine<'_, '_> {
             let t2 = self.native.as_ref()?;
             let meta = t2.regions.entry_for(code)?;
             if (t2.hook != BailoutHook::None && t2.region_hook == RegionBailoutHook::None)
-                || (t2.region_hook != RegionBailoutHook::ForceWasmTrap
-                    && t2.trapped_regions.contains(&code))
-                || (t2.region_hook != RegionBailoutHook::ForceArenaLimit
-                    && t2.arena_limited_regions.contains(&code))
-                || (t2.region_hook == RegionBailoutHook::None
-                    && t2.heavy_boundary_regions.contains(&code))
+                || t2.region_backoff.is_disabled(code, t2.region_hook)
                 || meta
                     .integer_loop_candidates
                     .iter()
@@ -163,16 +290,21 @@ impl Machine<'_, '_> {
             RegionRunOutcome::Completed {
                 result,
                 remaining_fuel,
+                fuel_consumed,
+                boundary_nodes,
                 heavy_boundary,
             } => {
                 if let Some(inst) = self.instrumentation.as_deref_mut() {
                     inst.metrics.native_region_entries += 1;
                 }
-                if heavy_boundary
-                    && hook == RegionBailoutHook::None
-                    && let Some(t2) = self.native.as_mut()
-                {
-                    t2.heavy_boundary_regions.insert(code);
+                if let Some(t2) = self.native.as_mut() {
+                    t2.region_backoff.record_completed(
+                        code,
+                        fuel_consumed,
+                        boundary_nodes,
+                        heavy_boundary,
+                        hook,
+                    );
                 }
                 if region_fuel != u64::MAX {
                     let consumed = region_fuel.saturating_sub(remaining_fuel);
@@ -189,21 +321,9 @@ impl Machine<'_, '_> {
                 kind,
                 heavy_boundary,
             } => {
-                if kind == RegionBailoutKind::Trap
-                    && hook != RegionBailoutHook::ForceWasmTrap
-                    && let Some(t2) = self.native.as_mut()
-                {
-                    t2.trapped_regions.insert(code);
-                } else if kind == RegionBailoutKind::ArenaLimit
-                    && hook != RegionBailoutHook::ForceArenaLimit
-                    && let Some(t2) = self.native.as_mut()
-                {
-                    t2.arena_limited_regions.insert(code);
-                } else if heavy_boundary
-                    && hook == RegionBailoutHook::None
-                    && let Some(t2) = self.native.as_mut()
-                {
-                    t2.heavy_boundary_regions.insert(code);
+                if let Some(t2) = self.native.as_mut() {
+                    t2.region_backoff
+                        .record_bailout(code, kind, heavy_boundary, hook);
                 }
                 self.record_native_region_bailout(kind);
                 None
