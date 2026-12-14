@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
-use std::mem;
 
+pub(super) use super::machine_frame::{Frame, MainStage};
 use flick_vm_core::{CellHandle, Error, LazyHandle, ObjectId, ObjectToken, Value, VarHandle};
 use flick_vm_kernel::fibers::FiberContext as KernelFiberContext;
 use flick_vm_kernel::handlers::{
@@ -28,6 +28,7 @@ use flick_vm_kernel::{
     TimerAction as KTimerAction, TimerEntry as KTimerEntry,
 };
 pub(super) use flick_vm_kernel::{MemoRestore, OwnerEvidence, PendingProvideResult, Provider};
+use flick_vm_stdlib::ListSortState;
 use flick_vm_stdlib::cli::CliRunState;
 
 use super::machine_try_fuse::UnitArmMemo;
@@ -502,23 +503,70 @@ pub(super) enum ColdEnd {
 pub(super) enum End {
     Top,
     Store(usize),
-    StoreMulti { dsts: [u32; 4], len: u8 },
-    Global { id: usize, dst: usize },
-    CliStep { state: Box<CliRunState>, dst: usize },
-    FunctionBoundary { dst: usize },
-    GeneratorStep { gen_id: usize, dst: usize },
-    CaptureExit { dst: usize },
-    RecoverySelection { id: usize },
-    RecoveryHelper { id: usize, dst: usize },
-    Handle { activation: usize, dst: usize },
-    Discontinue { cont_id: usize, dst: usize },
+    StoreMulti {
+        dsts: [u32; 4],
+        len: u8,
+    },
+    Global {
+        id: usize,
+        dst: usize,
+    },
+    CliStep {
+        state: Box<CliRunState>,
+        dst: usize,
+    },
+    ListSort {
+        state: Box<ListSortState>,
+        dst: usize,
+    },
+    FunctionBoundary {
+        dst: usize,
+    },
+    GeneratorStep {
+        gen_id: usize,
+        dst: usize,
+    },
+    CaptureExit {
+        dst: usize,
+    },
+    RecoverySelection {
+        id: usize,
+    },
+    RecoveryHelper {
+        id: usize,
+        dst: usize,
+    },
+    Handle {
+        activation: usize,
+        dst: usize,
+    },
+    Discontinue {
+        cont_id: usize,
+        dst: usize,
+    },
     Invocation(usize),
-    LayerRun { provider: usize, dst: usize },
-    ClosingScope { state: Box<ClosingScopeState> },
-    RestoreOwner { previous: usize, dst: usize },
-    OrDie { dst: usize },
-    TimedFinish { start_ns: u64, dst: usize },
-    CachedComplete { cell_id: usize, next: Box<End> },
+    LayerRun {
+        provider: usize,
+        dst: usize,
+    },
+    ClosingScope {
+        state: Box<ClosingScopeState>,
+    },
+    RestoreOwner {
+        previous: usize,
+        dst: usize,
+    },
+    OrDie {
+        dst: usize,
+    },
+    TimedFinish {
+        start_ns: u64,
+        dst: usize,
+    },
+    CachedComplete {
+        cell_id: usize,
+        next: Box<End>,
+    },
     DiscardFinalizer,
     Cold(Box<ColdEnd>),
 }
@@ -542,117 +590,3 @@ impl End {
         }
     }
 }
-
-/// Sparse frame-owned resources allocated only when a frame creates `let mut`
-/// vars, opens iterators, or runs inside a recovery helper.
-#[derive(Default)]
-pub(super) struct FrameExtras {
-    pub(super) vars: Vec<Value>,
-    pub(super) iterators: Vec<Value>,
-    pub(super) recovery_id: Option<usize>,
-}
-
-pub(super) struct Frame {
-    pub(super) code: usize,
-    pub(super) pc: usize,
-    pub(super) base: usize,
-    pub(super) extras: Option<Box<FrameExtras>>,
-    pub(super) evidence: Option<OwnerEvidence>,
-    pub(super) end: End,
-}
-
-impl Frame {
-    #[inline]
-    pub(super) fn new(code: usize, base: usize, evidence: Option<OwnerEvidence>, end: End) -> Self {
-        Self {
-            code,
-            pc: 0,
-            base,
-            extras: None,
-            evidence,
-            end,
-        }
-    }
-
-    #[inline]
-    pub(super) fn with_recovery(
-        code: usize,
-        base: usize,
-        recovery_id: Option<usize>,
-        evidence: Option<OwnerEvidence>,
-        end: End,
-    ) -> Self {
-        let extras = recovery_id.map(|id| {
-            Box::new(FrameExtras {
-                vars: Vec::new(),
-                iterators: Vec::new(),
-                recovery_id: Some(id),
-            })
-        });
-        Self {
-            code,
-            pc: 0,
-            base,
-            extras,
-            evidence,
-            end,
-        }
-    }
-
-    #[inline]
-    pub(super) fn recovery_id(&self) -> Option<usize> {
-        self.extras.as_deref().and_then(|e| e.recovery_id)
-    }
-
-    #[inline]
-    pub(super) fn has_resources(&self) -> bool {
-        self.extras
-            .as_deref()
-            .is_some_and(|e| !e.vars.is_empty() || !e.iterators.is_empty())
-    }
-
-    #[inline]
-    pub(super) fn has_tail_blockers(&self) -> bool {
-        self.extras.as_deref().is_some_and(|e| {
-            !e.vars.is_empty() || !e.iterators.is_empty() || e.recovery_id.is_some()
-        })
-    }
-
-    #[inline]
-    pub(super) fn push_var(&mut self, root: Value) {
-        self.extras
-            .get_or_insert_with(|| Box::new(FrameExtras::default()))
-            .vars
-            .push(root);
-    }
-
-    #[inline]
-    pub(super) fn push_iterator(&mut self, root: Value) {
-        self.extras
-            .get_or_insert_with(|| Box::new(FrameExtras::default()))
-            .iterators
-            .push(root);
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum MainStage {
-    Root { main: usize },
-    RootValue { main: usize },
-    Function,
-    Task,
-    Done,
-}
-
-const _: () = assert!(
-    mem::size_of::<RegVal>() <= 32,
-    "RegVal size regressed above 32 bytes"
-);
-const _: () = assert!(
-    mem::size_of::<End>() <= 24,
-    "End enum size regressed above 24 bytes"
-);
-const _: () = assert!(
-    mem::size_of::<Frame>() <= 96,
-    "Frame size regressed above 96 bytes"
-);

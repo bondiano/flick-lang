@@ -66,12 +66,12 @@ pub(super) fn compare(
         }
         _ => return Err(unsupported("primitive comparison type mismatch")),
     };
-    let name = match order {
-        Ordering::Less => "LT",
-        Ordering::Equal => "EQ",
-        Ordering::Greater => "GT",
+    let tag = match order {
+        Ordering::Less => "Prelude.Ordering.LT",
+        Ordering::Equal => "Prelude.Ordering.EQ",
+        Ordering::Greater => "Prelude.Ordering.GT",
     };
-    heap.construct(&format!("Prelude.Ordering.{name}"), vec![])
+    heap.construct(tag, vec![])
 }
 
 pub(super) fn hash(heap: &Heap, value: &Value, fuel: Fuel<'_>) -> Result<i32, Error> {

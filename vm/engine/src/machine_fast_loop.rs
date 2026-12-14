@@ -8,16 +8,15 @@
 //! and refund `(end_pc - (pc + 1))` on mid-block errors so observable fuel,
 //! quantum, span, and leak-free cleanup contracts remain bit-for-bit exact.
 
-use std::mem;
-
 use flick_core::ir::BinOp;
+use flick_core::ir::memory::Intrinsic;
 use flick_core::numeric::Num;
 
 use flick_vm_core::Error;
 
 use super::block_table::is_straight_line_batchable;
 use super::machine::{End, GuardMode, Machine, RegVal, SliceBudget};
-use super::opcode::{Instr, MAX_TAIL_ARGS};
+use super::opcode::Instr;
 
 /// Exit reason returned by [`Machine::run_fast_batch`] to its outer slow loop.
 pub(super) enum FastExit {
@@ -34,11 +33,19 @@ pub(super) enum FastExit {
 }
 
 pub(super) struct BudgetSync {
-    budget: u64,
-    synced: u64,
-    remaining_max: u64,
+    pub(super) budget: u64,
+    pub(super) synced: u64,
+    pub(super) remaining_max: u64,
     total_steps: u64,
     count_native: bool,
+}
+
+impl BudgetSync {
+    #[inline]
+    pub(super) fn reset(&mut self, next: u64) {
+        self.budget = next;
+        self.synced = next;
+    }
 }
 
 impl Machine<'_, '_> {
@@ -63,7 +70,7 @@ impl Machine<'_, '_> {
     }
 
     #[inline]
-    fn fast_batch_budget(&self, remaining_max: u64) -> u64 {
+    pub(super) fn fast_batch_budget(&self, remaining_max: u64) -> u64 {
         let slice_rem = match self.slice_budget {
             SliceBudget::Unbounded => u64::MAX,
             SliceBudget::Active {
@@ -120,108 +127,16 @@ impl Machine<'_, '_> {
         (sync.total_steps, FastExit::StepError { code, pc, error })
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(
-        not(target_arch = "wasm32"),
-        expect(
-            clippy::inline_always,
-            reason = "hot call argument copy inlined into the batched Engine loop"
-        )
-    )]
-    pub(super) fn take_fast_args(
-        &mut self,
-        base: usize,
-        args: &[usize],
-    ) -> Option<[RegVal; MAX_TAIL_ARGS]> {
-        let mut vals = [const { RegVal::Empty }; MAX_TAIL_ARGS];
-        for (idx, &src) in args.iter().enumerate() {
-            let v = mem::replace(&mut self.registers[base + src], RegVal::Empty);
-            if v.is_occupied() {
-                vals[idx] = v;
-            } else {
-                for prev in (0..idx).rev() {
-                    self.registers[base + args[prev]] =
-                        mem::replace(&mut vals[prev], RegVal::Empty);
-                }
-                return None;
-            }
-        }
-        Some(vals)
-    }
-
     #[inline]
     fn can_fast_store_return(&self) -> bool {
         let frame = self.frames.last().expect("running frame");
         !frame.has_resources() && matches!(frame.end, End::Store(_))
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), inline)]
-    fn finish_fast_store_return(
-        &mut self,
-        reg: RegVal,
-        code: usize,
-        pc: usize,
-        base: usize,
-        sync: &mut BudgetSync,
-    ) -> Option<FastExit> {
-        let admit_err = match &reg {
-            RegVal::Object(tok) => self.heap.admit_ordinary_object(tok.id()),
-            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => reg
-                .value_rep()
-                .and_then(|rep| self.heap.admit_ordinary(&rep)),
-            _ => Ok(()),
-        };
-        if let Err(error) = admit_err {
-            self.pending = Some(reg);
-            self.flush_budget(sync);
-            self.frames.last_mut().expect("running frame").pc = pc + 1;
-            return Some(FastExit::StepError { code, pc, error });
-        }
-        let has_heap_leftover = self.registers[base..].iter().any(RegVal::needs_heap_drop);
-        if has_heap_leftover {
-            return self.finish_fast_store_return_leftover(reg, code, pc, base, sync);
-        }
-        self.registers.truncate(base);
-        let popped = self.frames.pop().expect("returning frame");
-        let End::Store(dst) = popped.end else {
-            unreachable!("verified End::Store");
-        };
-        let caller = self.frames.last().expect("caller frame");
-        let caller_base = caller.base;
-        self.current_evidence = caller.evidence;
-        self.store_raw_at(caller_base, dst, reg);
-        None
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn finish_fast_store_return_leftover(
-        &mut self,
-        reg: RegVal,
-        code: usize,
-        pc: usize,
-        base: usize,
-        sync: &mut BudgetSync,
-    ) -> Option<FastExit> {
-        self.pending = Some(reg);
-        let popped = self.frames.pop().expect("returning frame");
-        let mut leftover = Vec::new();
-        for r in self.registers.drain(base..) {
-            Self::reg_into_roots(r, &mut leftover);
-        }
-        if let Err(error) = self.heap.drop_values(leftover) {
-            self.flush_budget(sync);
-            return Some(FastExit::StepError { code, pc, error });
-        }
-        let reg = self.pending.take().expect("staged return value");
-        let End::Store(dst) = popped.end else {
-            unreachable!("verified End::Store");
-        };
-        let caller = self.frames.last().expect("caller frame");
-        let caller_base = caller.base;
-        self.current_evidence = caller.evidence;
-        self.store_raw_at(caller_base, dst, reg);
-        None
+    #[inline]
+    fn can_fast_list_sort_return(&self) -> bool {
+        let frame = self.frames.last().expect("running frame");
+        !frame.has_resources() && matches!(frame.end, End::ListSort { .. })
     }
 
     /// Runs straight-line blocks and fast control transfers while
@@ -344,6 +259,48 @@ impl Machine<'_, '_> {
                     }
                     continue;
                 }
+                Instr::LoadPool {
+                    dst,
+                    pool_id,
+                    hit_pc,
+                } => {
+                    if let Some(res) = self.try_fast_load_pool(base, *dst, *pool_id, *hit_pc) {
+                        match res {
+                            Ok(next_pc) => {
+                                pc = next_pc;
+                                continue;
+                            }
+                            Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                        }
+                    }
+                }
+                Instr::Global { dst, global } => {
+                    if let Some(res) = self.try_fast_global_at(base, *dst, *global) {
+                        match res {
+                            Ok(()) => {
+                                pc += 1;
+                                continue;
+                            }
+                            Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                        }
+                    }
+                }
+                Instr::Primitive {
+                    dst,
+                    kind: Intrinsic::PrimitiveCompare,
+                    args,
+                } => {
+                    if let Some(res) = self.try_fast_primitive_compare(base, *dst, args, &mut sync)
+                    {
+                        match res {
+                            Ok(()) => {
+                                pc += 1;
+                                continue;
+                            }
+                            Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                        }
+                    }
+                }
                 Instr::Call {
                     dst,
                     code: callee,
@@ -417,6 +374,24 @@ impl Machine<'_, '_> {
                         return (sync.total_steps, exit);
                     }
                     let caller = self.frames.last().expect("caller frame");
+                    code = caller.code;
+                    pc = caller.pc;
+                    base = caller.base;
+                    instrs = image.functions[code].instructions.as_slice();
+                    block_lens = &image.functions[code].block_len;
+                    continue;
+                }
+                Instr::Return { value } if self.can_fast_list_sort_return() => {
+                    let reg = match self.take_reg_at(base, *value) {
+                        Ok(reg) => reg,
+                        Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                    };
+                    if let Some(exit) =
+                        self.finish_fast_list_sort_return(reg, code, pc, base, &mut sync, attn_mask)
+                    {
+                        return (sync.total_steps, exit);
+                    }
+                    let caller = self.frames.last().expect("list sort continuation frame");
                     code = caller.code;
                     pc = caller.pc;
                     base = caller.base;

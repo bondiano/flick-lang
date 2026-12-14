@@ -49,6 +49,8 @@ mod machine_direct;
 mod machine_drive;
 mod machine_entry;
 mod machine_fast_loop;
+mod machine_frame;
+mod machine_list_sort;
 mod machine_native;
 #[cfg(feature = "wasm-region-emit")]
 mod machine_native_region;
@@ -77,6 +79,7 @@ mod opt_closure_body;
 mod opt_closure_hoist;
 mod opt_closure_spec;
 mod opt_const_eval;
+mod opt_direct_binary;
 mod opt_direct_body;
 mod opt_direct_call;
 mod opt_direct_rec;

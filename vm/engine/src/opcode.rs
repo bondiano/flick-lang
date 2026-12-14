@@ -149,6 +149,11 @@ pub enum Instr {
         op: CliIntrinsic,
         args: Vec<usize>,
     },
+    ListSortBy {
+        dst: usize,
+        cmp: usize,
+        list: usize,
+    },
     #[cfg(not(target_arch = "wasm32"))]
     NativeFfi {
         dst: usize,

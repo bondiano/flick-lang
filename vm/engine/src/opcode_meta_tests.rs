@@ -106,6 +106,7 @@ const EXPECTED_WORKER_LOCAL: &[InstrKind] = &[
     InstrKind::Raise,
     InstrKind::Die,
     InstrKind::FailureRethrow,
+    InstrKind::ListSortBy,
     InstrKind::MatchFail,
     InstrKind::Return,
     InstrKind::ReturnUnit,

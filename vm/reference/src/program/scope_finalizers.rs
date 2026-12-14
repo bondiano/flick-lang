@@ -114,6 +114,7 @@ impl Machine<'_, '_> {
             | Destination::RecoveryBody { .. }
             | Destination::RaiseFromCatch
             | Destination::CliStep { .. }
+            | Destination::ListSort { .. }
             | Destination::HostApplyChain { .. }
             | Destination::DiscardFinalizer => false,
         }

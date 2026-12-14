@@ -348,6 +348,11 @@ impl Machine<'_, '_> {
                 state.drain_roots(&mut roots);
                 self.heap.drop_values(roots)
             }
+            End::ListSort { state, .. } => {
+                let mut roots = Vec::new();
+                state.drain_roots(&mut roots);
+                self.heap.drop_values(roots)
+            }
             End::LayerRun { provider, .. } => {
                 let cause = self.attn.take_failure().expect("provider failure cause");
                 self.leave_provider_outcome(provider, ScopeOutcome::Failure(cause))

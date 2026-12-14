@@ -516,7 +516,7 @@ impl Lowering<'_> {
             }
             (Intrinsic::Async(op), _) => Ok(Self::translate_async_op(op, args, dst, tokens)),
             (Intrinsic::Layer(op), _) => Ok(Self::translate_layer_op(op, args, dst, tokens)),
-            _ => Err(unsupported(code, format!("Intrinsic::{kind:?}"), span)),
+            _ => Self::translate_other_intrinsic(code, kind, args, dst, tokens, span),
         }
     }
 }

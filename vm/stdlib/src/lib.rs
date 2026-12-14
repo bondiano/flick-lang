@@ -39,7 +39,10 @@ pub use host::{
     format_uncaught_cause, format_uncaught_raised,
 };
 pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
-pub use primitives::{is_metered_primitive, parse_float, parse_number, show_value};
+pub use primitives::{
+    DirectSortStep, ListSortState, ListSortStep, is_metered_primitive, parse_float, parse_number,
+    resume_direct_sort_by, resume_sort_by, show_value, start_sort_by,
+};
 pub use runtime::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, QUANTUM_VIRTUAL_NS, with_host_interrupt};
 
 /// Evaluates a binary IR operation (`+`, `-`, `*`, `/`, `%`, `**`, `==`, `!=`,

@@ -54,6 +54,7 @@ impl Instr {
             | Self::HostIntrinsic { .. }
             | Self::HostService { .. }
             | Self::Cli { .. }
+            | Self::ListSortBy { .. }
             | Self::Construct { .. }
             | Self::DropReuse { .. }
             | Self::Reuse { .. }
@@ -205,6 +206,7 @@ impl Instr {
             | Self::HostIntrinsic { .. }
             | Self::HostService { .. }
             | Self::Cli { .. }
+            | Self::ListSortBy { .. }
             | Self::Construct { .. }
             | Self::DropReuse { .. }
             | Self::Reuse { .. }

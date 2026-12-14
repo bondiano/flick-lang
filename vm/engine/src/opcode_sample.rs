@@ -116,6 +116,11 @@ impl InstrKind {
                 op: CliIntrinsic::Command,
                 args: args_var(),
             },
+            Self::ListSortBy => Instr::ListSortBy {
+                dst,
+                cmp: s1,
+                list: s2,
+            },
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi => Instr::NativeFfi {
                 dst,

@@ -226,6 +226,7 @@ impl Machine<'_, '_> {
                 roots.extend(items);
             }
             Destination::CliStep { state, .. } => state.drain_roots(&mut roots),
+            Destination::ListSort { state, .. } => state.drain_roots(&mut roots),
             Destination::GeneratorStep { gen_id, .. } => {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {
                     slot.run = GeneratorRun::Done;

@@ -10,12 +10,13 @@ pub use flick_vm_host::HostBridge;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 pub use flick_vm_host::host::http_server::{HttpCounters, http_counters};
 pub use flick_vm_stdlib::{
-    Accounting, ConsoleSink, CountingHooks, DEFAULT_VIRTUAL_NOW_NS, DRAW, FIBER_QUANTUM,
-    FuelCounter, HostCallbacks, HostContext, HostEnv, HostFetchRequest, HostFetchResponse,
-    HostMode, HostServices, MILLIS, MONOTONIC_NANOS, NANOS, QUANTUM_VIRTUAL_NS, Unmetered, VmHooks,
-    eval_binary, eval_binary_slice, eval_neg, eval_not, eval_primitive, eval_string_predicate,
-    format_uncaught_cause, format_uncaught_raised, is_metered_primitive, parse_float, parse_number,
-    show_value, values_equal, with_host_interrupt,
+    Accounting, ConsoleSink, CountingHooks, DEFAULT_VIRTUAL_NOW_NS, DRAW, DirectSortStep,
+    FIBER_QUANTUM, FuelCounter, HostCallbacks, HostContext, HostEnv, HostFetchRequest,
+    HostFetchResponse, HostMode, HostServices, ListSortState, ListSortStep, MILLIS,
+    MONOTONIC_NANOS, NANOS, QUANTUM_VIRTUAL_NS, Unmetered, VmHooks, eval_binary, eval_binary_slice,
+    eval_neg, eval_not, eval_primitive, eval_string_predicate, format_uncaught_cause,
+    format_uncaught_raised, is_metered_primitive, parse_float, parse_number, resume_direct_sort_by,
+    resume_sort_by, show_value, start_sort_by, values_equal, with_host_interrupt,
 };
 pub use flick_vm_stdlib::{hooks, runtime};
 

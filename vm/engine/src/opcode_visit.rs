@@ -155,6 +155,11 @@ impl Instr {
                 layer: left,
                 body: right,
                 ..
+            }
+            | Self::ListSortBy {
+                cmp: left,
+                list: right,
+                ..
             } => {
                 f(*left);
                 f(*right);
@@ -361,6 +366,7 @@ impl Instr {
             | Self::HostIntrinsic { dst, .. }
             | Self::HostService { dst, .. }
             | Self::Cli { dst, .. }
+            | Self::ListSortBy { dst, .. }
             | Self::Construct { dst, .. }
             | Self::DropReuse { dst, .. }
             | Self::Reuse { dst, .. }

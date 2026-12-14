@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::mem;
 
-use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::memory::{Intrinsic, MemorySpan};
 
 use super::opcode::{
     CompiledFunction, Immediate, Instr, MAX_TAIL_ARGS, PoolNodeKind, PoolVal, Prepared, ValueSource,
@@ -288,6 +288,9 @@ fn is_pure_local_op(instr: &Instr) -> bool {
         | Instr::Dictionary { .. }
         | Instr::Method { .. }
         | Instr::Structure { .. } => true,
+        Instr::Primitive { kind, .. } => {
+            matches!(kind, Intrinsic::PrimitiveCompare | Intrinsic::PrimitiveHash)
+        }
         Instr::Compute { left, right, .. } => {
             !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_))
         }
@@ -429,7 +432,7 @@ fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -
         Instr::Closure { captures, .. } => captures.iter().all(|&s| take(s, live)),
         Instr::ClosureSpec(op) => op.captures.iter().all(|&s| take(s, live)),
         Instr::Dictionary { entries, .. } => entries.iter().all(|&(_, s, _)| take(s, live)),
-        Instr::Call { args, .. } | Instr::TailCall { args, .. } => {
+        Instr::Call { args, .. } | Instr::TailCall { args, .. } | Instr::Primitive { args, .. } => {
             args.iter().all(|&s| take(s, live))
         }
         _ => false,

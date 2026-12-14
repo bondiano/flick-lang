@@ -62,6 +62,7 @@ fn format_basic_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
             format!("{mn} r{dst}, {op:?}({})", fmt_regs(args))
         }
         Instr::Cli { dst, op, args } => format!("{mn} r{dst}, {op:?}({})", fmt_regs(args)),
+        Instr::ListSortBy { dst, cmp, list } => format!("{mn} r{dst}, r{cmp}, r{list}"),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { dst, call, args } => {
             let sym = prepared.native_calls.get(*call).map_or_else(

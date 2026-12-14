@@ -142,6 +142,7 @@ impl Instr {
                 HostIntrinsic { slot: [dst, src], copy: [kind], clone: [], vec: [], opt: [] },
                 HostService { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
                 Cli { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
+                ListSortBy { slot: [dst, cmp, list], copy: [], clone: [], vec: [], opt: [] },
                 #[cfg(not(target_arch = "wasm32"))]
                 NativeFfi { slot: [dst], copy: [call], clone: [], vec: [args], opt: [] },
                 #[cfg(feature = "vm-plugins")]

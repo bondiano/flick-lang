@@ -230,6 +230,7 @@ pub const fn const_memory_ir_hash() -> ImageHash {
         b"native-c-ffi:v1\0",
         b"hamt:v1\0",
         b"local-array:v1\0",
+        b"list-sort-by:v1\0",
         &iface_bytes,
     ])
 }

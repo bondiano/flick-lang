@@ -178,6 +178,7 @@ impl Machine<'_, '_> {
             | End::StoreMulti { .. }
             | End::Global { .. }
             | End::CliStep { .. }
+            | End::ListSort { .. }
             | End::FunctionBoundary { .. }
             | End::GeneratorStep { .. }
             | End::RestoreOwner { .. }

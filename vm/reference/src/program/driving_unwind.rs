@@ -105,6 +105,11 @@ impl Machine<'_, '_> {
                 state.drain_roots(&mut roots);
                 self.heap.drop_values(roots)?;
             }
+            Destination::ListSort { state, .. } => {
+                let mut roots = Vec::new();
+                state.drain_roots(&mut roots);
+                self.heap.drop_values(roots)?;
+            }
             Destination::GenerateStrict { items, .. } => self.heap.drop_values(items)?,
             Destination::GeneratorStep { gen_id, .. } => {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {

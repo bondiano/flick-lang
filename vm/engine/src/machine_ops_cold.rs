@@ -67,6 +67,9 @@ impl Machine<'_, '_> {
                 self.exec_host_service(*dst, *op, args)?;
             }
             Instr::Cli { dst, op, args } => self.exec_cli(*dst, *op, args)?,
+            Instr::ListSortBy { dst, cmp, list } => {
+                self.exec_list_sort_by(*dst, *cmp, *list)?;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Instr::NativeFfi { dst, call, args } => self.exec_native_ffi(*dst, *call, args)?,
             #[cfg(feature = "vm-plugins")]

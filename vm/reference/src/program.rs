@@ -58,7 +58,7 @@ use flick_vm_stdlib::session_types::{
 use flick_vm_stdlib::test_helpers::{self, DiscoveredTest, TestRunOptions, TestRunOutcome};
 use flick_vm_stdlib::{
     self as stdlib, ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostContext,
-    HostMode, HostServices, primitives,
+    HostMode, HostServices, ListSortState, ListSortStep, primitives,
 };
 
 use crate::standalone::{Locals, peek, take};
@@ -360,6 +360,10 @@ enum Destination {
     RaiseFromCatch,
     CliStep {
         state: Box<CliRunState>,
+        binding: Local,
+    },
+    ListSort {
+        state: Box<ListSortState>,
         binding: Local,
     },
     #[cfg_attr(

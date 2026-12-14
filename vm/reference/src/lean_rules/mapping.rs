@@ -40,7 +40,8 @@ pub const fn lean_rule_for_intrinsic(kind: Intrinsic) -> LeanRule {
         Intrinsic::LocalArray(_)
         | Intrinsic::Async(_)
         | Intrinsic::Layer(_)
-        | Intrinsic::Queue(_) => LeanRule::OpIntrinsic,
+        | Intrinsic::Queue(_)
+        | Intrinsic::ListSortBy => LeanRule::OpIntrinsic,
         Intrinsic::PrintLine
         | Intrinsic::Host(_)
         | Intrinsic::HostService(_)

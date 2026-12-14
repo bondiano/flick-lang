@@ -75,6 +75,7 @@ pub const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::HostIntrinsic { .. }
         | Instr::HostService { .. }
         | Instr::Cli { .. }
+        | Instr::ListSortBy { .. }
         | Instr::Update { .. }
         | Instr::Match { .. }
         | Instr::MatchFlag { .. }

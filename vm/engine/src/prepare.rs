@@ -324,6 +324,7 @@ pub(super) fn prepare_inner(
         scalar_arms: BTreeMap::new(),
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
+        binary_closures: BTreeMap::new(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
     Ok(prepared)

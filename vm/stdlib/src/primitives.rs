@@ -87,6 +87,7 @@ mod json_schema_jval;
 mod json_schema_to;
 mod list_ops;
 mod list_ops_extra;
+mod list_sort;
 mod numeric;
 mod outcome_ops;
 mod path_ops;
@@ -119,6 +120,10 @@ pub use float_ops::{parse_float, parse_number};
 pub use isaac_ops::{
     IsaacRng, describe_cause_report, duration_sleep_nanos, fails_to_dies_cause,
     without_interrupts_cause,
+};
+pub use list_sort::{
+    DirectSortStep, ListSortState, ListSortStep, resume_direct_sort_by, resume_sort_by,
+    start_sort_by,
 };
 pub use outcome_ops::describe_defect;
 
