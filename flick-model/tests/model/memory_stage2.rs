@@ -265,3 +265,74 @@ fn deep_recursion_and_deep_control_pass_with_zero_leaks() {
         }
     }
 }
+
+#[test]
+fn local_array_writes_fit_one_backing_and_linear_fuel_on_both_tiers() {
+    use flick_vm::engine;
+    use flick_vm::reference::{self, HostMode, LimitKind};
+    use flick_vm::sandbox::SandboxConfig;
+
+    // Enough for the 4096 slots and a few small constants, but not a second
+    // backing. Every update is observed through an alias.
+    let source = r"module App.Array exposing (write)
+write : Int -> Int
+let write n = mut {
+  let a = Local.Array.make n 0
+  let other = a
+  try
+    Local.Array.set a (n - 1) 3
+    Local.Array.set other 0 42
+    Local.Array.get a 0 + Local.Array.get other (n - 1)
+  with
+  | Local.Array.IndexError _ -> -1
+}
+";
+    let entry = Name::new("App.Array", "write");
+    for release in [false, true] {
+        let program = compile_counted(source, release, &entry);
+        for engine in [false, true] {
+            let capacity = 4096 * 16;
+            for (bytes, fuel, expected) in [
+                (capacity + 8192, 8192, None),
+                (
+                    capacity,
+                    8192,
+                    Some(Error::LimitExceeded(LimitKind::HeapMemory)),
+                ),
+                (
+                    capacity + 8192,
+                    4095,
+                    Some(Error::LimitExceeded(LimitKind::Fuel)),
+                ),
+            ] {
+                let mut heap = Heap::new();
+                let mut sandbox = SandboxConfig::default();
+                sandbox.limits.heap_bytes = Some(bytes);
+                sandbox.limits.fuel = Some(fuel);
+                let args = vec![Value::Int(4096)];
+                let host = HostMode::Deterministic;
+                let report = if engine {
+                    engine::execute_sandboxed_program_outcome(
+                        &mut heap, &program, &entry, args, host, &sandbox,
+                    )
+                    .expect("Engine preparation")
+                } else {
+                    reference::execute_sandboxed_program_outcome(
+                        &mut heap, &program, &entry, args, host, &sandbox,
+                    )
+                };
+                match (&report.outcome, &expected) {
+                    (ProgramOutcome::Returned(Value::Int(45)), None) => {
+                        assert!((capacity..=bytes).contains(&heap.peak_live_bytes()));
+                    }
+                    (ProgramOutcome::Fault(actual), Some(error)) => assert_eq!(actual, error),
+                    (got, _) => panic!(
+                        "release={release}, engine={engine}, expected fault={expected:?}, got {got:?}"
+                    ),
+                }
+                report.outcome.release(&mut heap).expect("release outcome");
+                heap.finish().expect("local slots and backing released");
+            }
+        }
+    }
+}

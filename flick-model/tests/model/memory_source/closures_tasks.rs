@@ -93,6 +93,7 @@ fn selected_corpus_cases_run_on_the_counted_path() {
         "codegen/instance_names",
         "codegen/interpolation",
         "codegen/lift",
+        "codegen/local_array",
         "codegen/patterns",
         "codegen/repeated_superclass",
         "codegen/record_constructor",

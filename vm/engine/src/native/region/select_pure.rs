@@ -5,9 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name};
+use flick_core::ir::BinOp;
+use flick_core::ir::memory::{
+    FixedWidthIntrinsic, FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic, Name,
+};
+use flick_core::numeric::{Arith, Num};
 
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{CompiledFunction, Immediate, Instr, Prepared as EnginePrepared, ValueSource};
 use crate::opcode_meta::Purity;
 
 pub(super) fn collect_transitive_deps(
@@ -295,5 +299,222 @@ pub(crate) const fn is_supported_region_primitive(kind: Intrinsic) -> bool {
                     | IntIntrinsic::ShiftRight
                     | IntIntrinsic::ShiftRightUnsigned
             )
+            | Intrinsic::FixedWidth(
+                FixedWidthIntrinsic::ToInt8
+                    | FixedWidthIntrinsic::ToInt16
+                    | FixedWidthIntrinsic::ToInt32
+                    | FixedWidthIntrinsic::ToInt64
+                    | FixedWidthIntrinsic::ToUInt8
+                    | FixedWidthIntrinsic::ToUInt16
+                    | FixedWidthIntrinsic::ToUInt32
+                    | FixedWidthIntrinsic::ToUInt64
+                    | FixedWidthIntrinsic::ToFloat32
+                    | FixedWidthIntrinsic::ToFloat64
+                    | FixedWidthIntrinsic::Int64BitAnd
+                    | FixedWidthIntrinsic::Int64BitOr
+                    | FixedWidthIntrinsic::Int64BitXor
+                    | FixedWidthIntrinsic::Int64BitNot
+                    | FixedWidthIntrinsic::Int64ShiftLeft
+                    | FixedWidthIntrinsic::Int64ShiftRight
+                    | FixedWidthIntrinsic::Int64ShiftRightUnsigned
+            )
     )
+}
+
+const fn is_unboxed_i64_binop(op: BinOp) -> bool {
+    matches!(op, BinOp::Arith(arith, Num::Int64) if !matches!(arith, Arith::Pow))
+}
+
+const fn is_unboxed_i64_cmp(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    )
+}
+
+pub(super) const fn is_unboxed_i64_producer_fw(fw: FixedWidthIntrinsic) -> bool {
+    matches!(
+        fw,
+        FixedWidthIntrinsic::ToInt64
+            | FixedWidthIntrinsic::Int64BitAnd
+            | FixedWidthIntrinsic::Int64BitOr
+            | FixedWidthIntrinsic::Int64BitXor
+            | FixedWidthIntrinsic::Int64BitNot
+            | FixedWidthIntrinsic::Int64ShiftLeft
+            | FixedWidthIntrinsic::Int64ShiftRight
+            | FixedWidthIntrinsic::Int64ShiftRightUnsigned
+    )
+}
+
+const fn is_unboxed_i64_consumer_fw(fw: FixedWidthIntrinsic) -> bool {
+    is_unboxed_i64_producer_fw(fw)
+        || matches!(
+            fw,
+            FixedWidthIntrinsic::ToInt8
+                | FixedWidthIntrinsic::ToInt16
+                | FixedWidthIntrinsic::ToInt32
+                | FixedWidthIntrinsic::ToUInt8
+                | FixedWidthIntrinsic::ToUInt16
+                | FixedWidthIntrinsic::ToUInt32
+                | FixedWidthIntrinsic::ToUInt64
+                | FixedWidthIntrinsic::ToFloat32
+                | FixedWidthIntrinsic::ToFloat64
+        )
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "sound slot-level unboxed Int64 qualification pass"
+)]
+pub(super) fn compute_unboxed_i64(func: &CompiledFunction) -> Vec<bool> {
+    let n = func.slots;
+    let mut cand = vec![true; n];
+    for &p in &func.params {
+        if p < n {
+            cand[p] = false;
+        }
+    }
+    let mut has_writer = vec![false; n];
+    let mut direct_base = vec![false; n];
+    let reject = |cand: &mut [bool], s: usize| {
+        if s < cand.len() {
+            cand[s] = false;
+        }
+    };
+
+    for instr in &func.instructions {
+        instr.for_each_write_slot(|dst| {
+            if dst < n {
+                has_writer[dst] = true;
+            }
+        });
+        match instr {
+            Instr::Literal {
+                dst,
+                value: Immediate::Int64(_),
+            }
+            | Instr::Neg {
+                dst,
+                num: Num::Int64,
+                ..
+            } => {
+                if *dst < n {
+                    direct_base[*dst] = true;
+                }
+            }
+            Instr::Binary { dst, op, .. } | Instr::Compute { dst, op, .. }
+                if is_unboxed_i64_binop(*op) =>
+            {
+                if *dst < n {
+                    direct_base[*dst] = true;
+                }
+            }
+            Instr::Primitive {
+                dst,
+                kind: Intrinsic::FixedWidth(fw),
+                ..
+            } if is_unboxed_i64_producer_fw(*fw) => {
+                if *dst < n {
+                    direct_base[*dst] = true;
+                }
+            }
+            Instr::Dup { .. } | Instr::Move { .. } => {}
+            _ => instr.for_each_write_slot(|dst| reject(&mut cand, dst)),
+        }
+
+        match instr {
+            Instr::Drop { .. }
+            | Instr::Dup { .. }
+            | Instr::Move { .. }
+            | Instr::Neg {
+                num: Num::Int64, ..
+            } => {}
+            Instr::Binary { op, .. } if is_unboxed_i64_binop(*op) || is_unboxed_i64_cmp(*op) => {}
+            Instr::Compute {
+                op, left, right, ..
+            }
+            | Instr::CompareBranch {
+                op, left, right, ..
+            } if matches!(instr, Instr::CompareBranch { .. } if is_unboxed_i64_cmp(*op))
+                || (matches!(instr, Instr::Compute { .. })
+                    && (is_unboxed_i64_binop(*op) || is_unboxed_i64_cmp(*op))) =>
+            {
+                if let ValueSource::Cell(c) = *left {
+                    reject(&mut cand, c);
+                }
+                if let ValueSource::Cell(c) = *right {
+                    reject(&mut cand, c);
+                }
+            }
+            Instr::UpdateCell { var, op, right }
+                if is_unboxed_i64_binop(*op) || is_unboxed_i64_cmp(*op) =>
+            {
+                reject(&mut cand, *var);
+                if let ValueSource::Cell(c) = *right {
+                    reject(&mut cand, c);
+                }
+            }
+            Instr::Primitive {
+                kind: Intrinsic::FixedWidth(fw),
+                args,
+                ..
+            } if is_unboxed_i64_consumer_fw(*fw) => {
+                if matches!(
+                    fw,
+                    FixedWidthIntrinsic::Int64ShiftLeft
+                        | FixedWidthIntrinsic::Int64ShiftRight
+                        | FixedWidthIntrinsic::Int64ShiftRightUnsigned
+                ) {
+                    for &arg in args.iter().skip(1) {
+                        reject(&mut cand, arg);
+                    }
+                }
+            }
+            _ => instr.for_each_read_slot(|s| reject(&mut cand, s)),
+        }
+    }
+
+    for s in 0..n {
+        if !has_writer[s] {
+            cand[s] = false;
+        }
+    }
+    loop {
+        let mut changed = false;
+        for instr in &func.instructions {
+            if let Instr::Dup { src, dst } | Instr::Move { src, dst } = instr
+                && *dst < n
+                && cand[*dst]
+                && (*src >= n || !cand[*src])
+            {
+                cand[*dst] = false;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let mut reachable = direct_base;
+    loop {
+        let mut changed = false;
+        for instr in &func.instructions {
+            if let Instr::Dup { src, dst } | Instr::Move { src, dst } = instr
+                && *src < n
+                && *dst < n
+                && reachable[*src]
+                && !reachable[*dst]
+            {
+                reachable[*dst] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    for s in 0..n {
+        cand[s] &= reachable[s];
+    }
+    cand
 }

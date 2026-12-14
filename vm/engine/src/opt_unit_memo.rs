@@ -414,6 +414,7 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::Cron(_)
         | Intrinsic::Graph(_) => true,
         Intrinsic::PrintLine
+        | Intrinsic::LocalArray(_)
         | Intrinsic::RefMake
         | Intrinsic::RefGet
         | Intrinsic::RefSet

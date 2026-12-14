@@ -25,7 +25,7 @@ pub use foreign::{ForeignCallSpec, WireHint};
 mod handlers;
 pub use handlers::{HandlerEffect, HandlerOperation};
 mod intrinsics;
-pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic};
+pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic, LocalArrayIntrinsic};
 mod debug_info;
 pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
 

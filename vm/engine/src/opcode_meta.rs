@@ -246,6 +246,7 @@ define_opcode_table! {
     LayerMerge => ("layer_merge", Some("intrinsic"), Impure, Local, Never, Dynamic, Fallthrough),
     LayerRun => ("layer_run", Some("intrinsic"), Impure, Local, Never, Dynamic, Call),
     AsyncOp => ("async_op", Some("intrinsic"), Impure, WorkerCond, Never, Dynamic, Call),
+    LocalArray => ("local_array", Some("intrinsic"), Impure, Denied("a local array"), Never, Dynamic, Fallthrough),
     LayerOp => ("layer_op", Some("intrinsic"), Impure, Denied("a dynamic context or scope operation"), Never, Dynamic, Call),
     Recovery => ("recovery", Some("recovery"), Impure, Local, Never, Dynamic, Fallthrough),
     FromResult => ("from_result", Some("intrinsic"), Impure, Local, Never, Fixed(1), Fallthrough),

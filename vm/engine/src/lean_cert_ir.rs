@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Write as _};
 
 use flick_core::ir::memory::{
-    Block, CellLayout, DictionaryEntry, Exit, Function, Instruction, Intrinsic, Local, Name,
-    Operation, ValueRep,
+    Block, CellLayout, DictionaryEntry, Exit, Function, Instruction, Intrinsic, Local,
+    LocalArrayIntrinsic as Array, Name, Operation, ValueRep,
 };
 use flick_core::ir::{Lit, Pat};
 use flick_core::types::OpClass;
@@ -59,6 +59,7 @@ impl LeanIds {
     pub(super) fn intrinsic(&mut self, kind: Intrinsic) -> String {
         let tag = |ids: &mut Self, ctor: &str| format!("(.{ctor} {})", ids.debug(&kind));
         match kind {
+            Intrinsic::LocalArray(op) => format!("(.localArray .{})", array_op(op)),
             Intrinsic::RefMake => ".refMake".into(),
             Intrinsic::RefGet => ".refGet".into(),
             Intrinsic::RefSet => ".refSet".into(),
@@ -480,4 +481,15 @@ pub(super) fn list<T: Display>(items: impl IntoIterator<Item = T>) -> String {
 /// A Lean `Option` literal.
 pub(super) fn opt<T: Display>(value: Option<T>) -> String {
     value.map_or_else(|| "none".into(), |value| format!("(some {value})"))
+}
+
+fn array_op(op: Array) -> &'static str {
+    match op {
+        Array::Make => "make",
+        Array::FromList => "fromList",
+        Array::Length => "length",
+        Array::Load => "load",
+        Array::Store => "store",
+        Array::ToList => "toList",
+    }
 }

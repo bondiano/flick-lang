@@ -10,9 +10,11 @@ use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{
     IMP_PRIM_INTRINSIC, IMP_PRIM_MATCH, IMP_PRIM_RECORD_UPDATE, emit_binary_compute,
-    emit_expect_tag_ptr_kind, emit_load_immediate,
+    emit_binary_compute_into, emit_box_i64, emit_expect_tag_ptr_kind, emit_load_immediate,
+    emit_unbox_i64,
 };
 use super::emit_ops_cmp::{emit_compare_branch, emit_neg_or_not};
+use super::emit_ops_conv::{emit_fixed_width_intrinsic, is_inline_fixed_width};
 use super::emit_ops_data::{
     emit_construct, emit_field, emit_field_slot, emit_project, emit_record,
 };
@@ -29,7 +31,7 @@ use super::layout::{
     RegionIntrinsic, SCRATCH_ARGS_ADDR, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_MASK, TAG_PTR, TAG_SHIFT,
     val_reuse_null, val_unit,
 };
-use crate::opcode::{Instr, ValueSource};
+use crate::opcode::{Immediate, Instr, ValueSource};
 
 #[expect(
     clippy::too_many_lines,
@@ -38,7 +40,13 @@ use crate::opcode::{Instr, ValueSource};
 pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr) {
     match instr {
         Instr::Literal { dst, value } => {
-            emit_load_immediate(em, *value);
+            if em.ctx.facts.is_unboxed_i64(em.code, *dst)
+                && let Immediate::Int64(v) = *value
+            {
+                em.f.instruction(&Instruction::I64Const(v));
+            } else {
+                emit_load_immediate(em, *value);
+            }
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalSet(d));
         }
@@ -57,8 +65,25 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
         Instr::Dup { src, dst } | Instr::Move { src, dst } => {
             let s = em.slot(*src);
             let d = em.slot(*dst);
-            em.f.instruction(&Instruction::LocalGet(s));
-            em.f.instruction(&Instruction::LocalSet(d));
+            match (
+                em.ctx.facts.is_unboxed_i64(em.code, *src),
+                em.ctx.facts.is_unboxed_i64(em.code, *dst),
+            ) {
+                (true, false) => {
+                    em.f.instruction(&Instruction::LocalGet(s));
+                    emit_box_i64(em);
+                    em.f.instruction(&Instruction::LocalSet(d));
+                }
+                (false, true) => {
+                    em.f.instruction(&Instruction::LocalGet(s));
+                    emit_unbox_i64(em);
+                    em.f.instruction(&Instruction::LocalSet(d));
+                }
+                _ => {
+                    em.f.instruction(&Instruction::LocalGet(s));
+                    em.f.instruction(&Instruction::LocalSet(d));
+                }
+            }
         }
         Instr::Drop { .. }
         | Instr::LoadPool { .. }
@@ -71,7 +96,14 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             left,
             right,
         } => {
-            emit_binary_compute(em, *op, ValueSource::Slot(*left), ValueSource::Slot(*right));
+            let unboxed = em.ctx.facts.is_unboxed_i64(em.code, *dst);
+            emit_binary_compute_into(
+                em,
+                *op,
+                ValueSource::Slot(*left),
+                ValueSource::Slot(*right),
+                unboxed,
+            );
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalSet(d));
         }
@@ -81,7 +113,8 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             left,
             right,
         } => {
-            emit_binary_compute(em, *op, *left, *right);
+            let unboxed = em.ctx.facts.is_unboxed_i64(em.code, *dst);
+            emit_binary_compute_into(em, *op, *left, *right, unboxed);
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalSet(d));
         }
@@ -350,7 +383,13 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             emit_intrinsic_call(em, *dst, *kind, &[*needle, *subject]);
         }
         Instr::Primitive { dst, kind, args } => {
-            emit_intrinsic_call(em, *dst, *kind, args);
+            if let Intrinsic::FixedWidth(fw) = *kind
+                && is_inline_fixed_width(fw)
+            {
+                emit_fixed_width_intrinsic(em, *dst, fw, args);
+            } else {
+                emit_intrinsic_call(em, *dst, *kind, args);
+            }
         }
         Instr::HostIntrinsic { dst, kind, src } => {
             emit_intrinsic_call(em, *dst, *kind, &[*src]);

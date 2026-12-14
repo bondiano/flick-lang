@@ -32,26 +32,100 @@ func buildListConcatErased(n int32, items [16][]Value) []Value {
 	return List(acc)
 }
 
-// minDurationPair warms up fn1 and fn2 to steady-state GC pacing, then runs
-// `runs` alternating pairs using per-thread CPU time (wall time on non-Linux)
-// and returns the fastest observed duration for each along with their ratio so
-// single-sample GC or OS scheduler stalls do not distort steady-state scaling.
-func minDurationPair(runs int, fn1, fn2 func()) (time.Duration, time.Duration, float64) {
-	fn1()
-	fn2()
-	best1 := time.Duration(1<<63 - 1)
-	best2 := time.Duration(1<<63 - 1)
+// minDurationPairWith warms up fn1 and fn2 with a discarded pair, then runs
+// `runs` alternating pairs through `measure` and returns the smallest positive
+// reading for each along with their ratio (or ok=false if either side produced
+// no positive reading).
+func minDurationPairWith(measure func(func()) time.Duration, runs int, fn1, fn2 func()) (best1, best2 time.Duration, ratio float64, ok bool) {
+	_ = measure(fn1)
+	_ = measure(fn2)
+	for range runs {
+		if d1 := measure(fn1); d1 > 0 && (best1 == 0 || d1 < best1) {
+			best1 = d1
+		}
+		if d2 := measure(fn2); d2 > 0 && (best2 == 0 || d2 < best2) {
+			best2 = d2
+		}
+	}
+	if best1 <= 0 || best2 <= 0 {
+		return best1, best2, 0, false
+	}
+	return best1, best2, float64(best2) / float64(best1), true
+}
+
+// minDurationPair warms up fn1 and fn2 inside the locked thread timer to reach
+// steady-state GC pacing and warm timer state, then runs `runs` alternating
+// pairs using per-thread CPU time (Linux), per-thread CPU cycles (Windows), or
+// monotonic wall time (other platforms) and returns the fastest positive
+// reading for each along with their ratio so single-sample GC or OS scheduler
+// stalls do not distort steady-state scaling.
+func minDurationPair(t *testing.T, runs int, fn1, fn2 func()) (time.Duration, time.Duration, float64) {
+	t.Helper()
+	var (
+		best1, best2 time.Duration
+		ratio        float64
+		ok           bool
+	)
 	withThreadTimer(func(measure func(func()) time.Duration) {
-		for range runs {
-			if d1 := measure(fn1); d1 > 0 && d1 < best1 {
-				best1 = d1
-			}
-			if d2 := measure(fn2); d2 > 0 && d2 < best2 {
-				best2 = d2
+		best1, best2, ratio, ok = minDurationPairWith(measure, runs, fn1, fn2)
+	})
+	if !ok {
+		t.Fatalf("minDurationPair: no positive duration samples (best1=%v, best2=%v)", best1, best2)
+	}
+	return best1, best2, ratio
+}
+
+func TestMinDurationPairGuards(t *testing.T) {
+	// Warmup readings and non-positive readings must not skew the ratio or
+	// divide by zero.
+	samples := []time.Duration{
+		10 * time.Nanosecond, 999 * time.Nanosecond, // discarded warmup pair
+		0, 0, // ignored zero readings
+		-5 * time.Nanosecond, 400 * time.Nanosecond, // ignored negative + valid
+		200 * time.Nanosecond, 380 * time.Nanosecond,
+		220 * time.Nanosecond, 0,
+	}
+	idx := 0
+	b1, b2, ratio, ok := minDurationPairWith(func(fn func()) time.Duration {
+		fn()
+		d := samples[idx]
+		idx++
+		return d
+	}, 4, func() {}, func() {})
+	if !ok || b1 != 200*time.Nanosecond || b2 != 380*time.Nanosecond || ratio != 1.9 {
+		t.Fatalf("minDurationPairWith got (%v, %v, %.2f, %v), want (200ns, 380ns, 1.90, true)", b1, b2, ratio, ok)
+	}
+
+	// All-zero readings on either side must report ok=false rather than
+	// dividing by zero or returning a misleading sentinel ratio.
+	if _, _, _, ok := minDurationPairWith(func(func()) time.Duration { return 0 }, 3, func() {}, func() {}); ok {
+		t.Fatalf("minDurationPairWith unexpectedly succeeded on all-zero readings")
+	}
+	call := 0
+	if _, _, _, ok := minDurationPairWith(func(func()) time.Duration {
+		call++
+		if call%2 == 1 {
+			return 0
+		}
+		return 100 * time.Nanosecond
+	}, 3, func() {}, func() {}); ok {
+		t.Fatalf("minDurationPairWith unexpectedly succeeded when fn1 had only zero readings")
+	}
+
+	// The active platform thread timer must yield a strictly positive reading
+	// for real work.
+	var got time.Duration
+	withThreadTimer(func(measure func(func()) time.Duration) {
+		for range 10 {
+			if d := measure(func() { _ = buildListAppendTyped(50_000) }); d > 0 {
+				got = d
+				break
 			}
 		}
 	})
-	return best1, best2, float64(best2) / float64(best1)
+	if got <= 0 {
+		t.Fatalf("withThreadTimer returned non-positive reading: %v", got)
+	}
 }
 
 func TestListAppendLinearScaling(t *testing.T) {
@@ -85,7 +159,7 @@ func TestListAppendLinearScaling(t *testing.T) {
 		t.Fatalf("ListAppendSlice allocation scaling not linear: 100k=%.0f B (%.0f), 200k=%.0f B (%.0f)", b1, a1, b2, a2)
 	}
 
-	t1, t2, ratio := minDurationPair(15, func() { _ = buildListAppendTyped(n1) }, func() { _ = buildListAppendTyped(n2) })
+	t1, t2, ratio := minDurationPair(t, 15, func() { _ = buildListAppendTyped(n1) }, func() { _ = buildListAppendTyped(n2) })
 	t.Logf("ListAppendSlice: 100k=%v 200k=%v ratio=%.2fx", t1, t2, ratio)
 	if ratio >= 2.5 {
 		t.Fatalf("ListAppendSlice scaled super-linearly: 100k=%v 200k=%v ratio=%.2fx (want < 2.5x)", t1, t2, ratio)
@@ -108,7 +182,7 @@ func TestListAppendLinearScaling(t *testing.T) {
 		t.Fatalf("ListConcatSlice allocation scaling not linear: 100k=%.0f B (%.0f), 200k=%.0f B (%.0f)", cb1, ca1, cb2, ca2)
 	}
 
-	ct1, ct2, cratio := minDurationPair(15, func() { _ = buildListConcatTyped(n1, typedSingletons) }, func() { _ = buildListConcatTyped(n2, typedSingletons) })
+	ct1, ct2, cratio := minDurationPair(t, 15, func() { _ = buildListConcatTyped(n1, typedSingletons) }, func() { _ = buildListConcatTyped(n2, typedSingletons) })
 	t.Logf("ListConcatSlice: 100k=%v 200k=%v ratio=%.2fx", ct1, ct2, cratio)
 	if cratio >= 2.5 {
 		t.Fatalf("ListConcatSlice scaled super-linearly: 100k=%v 200k=%v ratio=%.2fx (want < 2.5x)", ct1, ct2, cratio)
@@ -123,7 +197,7 @@ func TestListAppendLinearScaling(t *testing.T) {
 		t.Fatalf("ListConcat allocation scaling not linear: 100k=%.0f B (%.0f), 200k=%.0f B (%.0f)", eb1, ea1, eb2, ea2)
 	}
 
-	et1, et2, eratio := minDurationPair(15, func() { _ = buildListConcatErased(n1, erasedSingletons) }, func() { _ = buildListConcatErased(n2, erasedSingletons) })
+	et1, et2, eratio := minDurationPair(t, 15, func() { _ = buildListConcatErased(n1, erasedSingletons) }, func() { _ = buildListConcatErased(n2, erasedSingletons) })
 	t.Logf("ListConcat(erased): 100k=%v 200k=%v ratio=%.2fx", et1, et2, eratio)
 	if eratio >= 2.5 {
 		t.Fatalf("ListConcat scaled super-linearly: 100k=%v 200k=%v ratio=%.2fx (want < 2.5x)", et1, et2, eratio)

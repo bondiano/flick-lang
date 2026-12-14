@@ -188,6 +188,7 @@ impl Instr {
             | Self::Task { captures: args, .. }
             | Self::GenerateStrict { args, .. }
             | Self::AsyncOp { args, .. }
+            | Self::LocalArray { args, .. }
             | Self::LayerOp { args, .. }
             | Self::ReturnMulti { values: args } => {
                 for &slot in args {
@@ -432,6 +433,7 @@ impl Instr {
             | Self::LayerMerge { dst, .. }
             | Self::LayerRun { dst, .. }
             | Self::AsyncOp { dst, .. }
+            | Self::LocalArray { dst, .. }
             | Self::LayerOp { dst, .. }
             | Self::Recovery { dst, .. }
             | Self::FromResult { dst, .. } => Some(*dst),
