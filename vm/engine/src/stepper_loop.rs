@@ -5,11 +5,11 @@ use std::sync::atomic::Ordering;
 use flick_vm_core::debug::DebugRun;
 use flick_vm_core::{Error, LanguageExit};
 
-use super::machine::{End, Machine, MainStage, RegVal};
+use super::machine::{
+    End, FiberOutcome, LayerBuildTarget, Machine, MainStage, PendingProvideResult, RegVal,
+};
 use super::machine_attention::ATTN_MASK_STEP_LOOP;
 use super::machine_fast_loop::FastExit;
-use super::machine_fibers::FiberOutcome;
-use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
 use super::stepper::StepLoopExit;
 
 impl Machine<'_, '_> {

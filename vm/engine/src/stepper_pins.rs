@@ -9,11 +9,10 @@ use std::collections::BTreeSet;
 
 use flick_core::ir::memory::CodeId;
 
-use super::machine::{ColdEnd, End, Frame, LoopState, RegVal};
-use super::machine_generators::GeneratorRun;
-use super::machine_handlers::InstalledOperation;
-use super::machine_scopes::{BracketOutcome, ClosingScopeState, Finalizer, ScopeOutcome};
-use super::machine_unwind::{CapturedFrames, Discard, TransferNext};
+use super::machine::{
+    BracketOutcome, CapturedFrames, ClosingScopeState, ColdEnd, Discard, End, Finalizer, Frame,
+    GeneratorRun, InstalledOperation, LoopState, RegVal, ScopeOutcome, TransferNext,
+};
 use super::opcode::Prepared;
 use super::stepper_state::EngineState;
 

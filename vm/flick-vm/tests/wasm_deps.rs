@@ -65,6 +65,12 @@ fn wasm32_dependency_graph_contains_no_os_runtime_crates() {
             &["--features", "record-shapes"][..],
         ),
         ("flick-vm-stdlib", "default features", &[][..]),
+        ("flick-vm-kernel", "default features", &[][..]),
+        (
+            "flick-vm-kernel",
+            "record-shapes",
+            &["--features", "record-shapes"][..],
+        ),
         ("flick-vm-reference", "default features", &[][..]),
         ("flick-vm-engine", "default features", &[][..]),
         (

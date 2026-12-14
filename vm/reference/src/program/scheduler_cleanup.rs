@@ -61,17 +61,7 @@ impl Machine<'_, '_> {
         for ctx in mem::take(&mut self.parked_fibers).into_values() {
             self.drain_fiber_ctx_roots(ctx, roots);
         }
-        for rec in mem::take(&mut self.fiber_table).into_values() {
-            match rec.outcome {
-                FiberOutcome::Running => {}
-                FiberOutcome::Success(v) => roots.push(v),
-                FiberOutcome::Failure(c) => roots.push(c.into_value()),
-            }
-            if let Some(sup) = rec.supervisor {
-                roots.push(sup.callback);
-                roots.extend(sup.services);
-            }
-        }
+        kernel_cleanup::drain_fiber_outcomes_and_supervisors(&mut self.fiber_table, roots);
         self.cleanup_coords_and_groups(roots);
         self.cleanup_memo_maps(roots);
         #[cfg(not(target_arch = "wasm32"))]

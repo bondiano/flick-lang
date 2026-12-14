@@ -4,17 +4,11 @@ impl Machine<'_, '_> {
         match kind {
             Intrinsic::LazyMake | Intrinsic::LazyMakeLocal => {
                 let task = self.scratch.pop().expect("lazy task");
-                let local_owner = matches!(kind, Intrinsic::LazyMakeLocal).then_some(self.active_fiber);
-                let root = self.heap.allocate(Data::Lazy {
-                    execution: self.execution,
-                    local_owner,
-                    state: Some(LazyState::Pending(task)),
-                });
-                let id = root.object_id().expect("lazy allocation");
-                self.lazies.push(root);
-                self.store(
+                kernel_lazy::make_lazy(
+                    self,
                     binding,
-                    Value::Lazy(LazyHandle::from_raw(id, self.execution)),
+                    task,
+                    matches!(kind, Intrinsic::LazyMakeLocal),
                 )?;
             }
             Intrinsic::LazyForce => self.lazy_force(binding)?,
@@ -36,52 +30,17 @@ impl Machine<'_, '_> {
             Intrinsic::AcquireRelease => {
                 let release = self.scratch.pop().expect("release fn");
                 let acquire = self.scratch.pop().expect("acquire task");
-                let owner = self.current_owner;
-                if self.owners[owner].is_finalizing_or_closed() {
-                    self.scratch.extend([acquire, release]);
-                    self.raise_defect(DefectSpec::arena_owner_closed())?;
-                    return Ok(true);
-                }
-                let saved_mask = self.mask_depth;
-                self.mask_depth += 1;
-                self.scratch.extend([acquire, Value::Unit]);
-                self.await_task_fresh(Destination::RestoreMask {
-                    saved_mask,
-                    check_on_exit: true,
-                    next: Box::new(Destination::AcquireRegister {
-                        owner,
-                        release,
-                        binding,
-                    }),
-                })?;
+                kernel_resources::start_acquire_release(self, acquire, release, binding)?;
             }
             Intrinsic::Bracket => {
                 let release_fn = self.scratch.pop().expect("bracket release");
                 let use_fn = self.scratch.pop().expect("bracket use");
                 let acquire = self.scratch.pop().expect("bracket acquire");
-                let saved_mask = self.mask_depth;
-                self.mask_depth += 1;
-                self.scratch.extend([acquire, Value::Unit]);
-                self.await_task_fresh(Destination::RestoreMask {
-                    saved_mask,
-                    check_on_exit: true,
-                    next: Box::new(Destination::BracketUse {
-                        use_fn,
-                        release_fn,
-                        binding,
-                    }),
-                })?;
+                kernel_resources::start_bracket(self, acquire, use_fn, release_fn, binding)?;
             }
             Intrinsic::Uninterruptible => {
                 let task = self.scratch.pop().expect("masked task");
-                let saved_mask = self.mask_depth;
-                self.mask_depth += 1;
-                self.scratch.extend([task, Value::Unit]);
-                self.await_task_fresh(Destination::RestoreMask {
-                    saved_mask,
-                    check_on_exit: true,
-                    next: Box::new(Destination::Bind(binding)),
-                })?;
+                kernel_resources::start_uninterruptible(self, task, binding)?;
             }
             Intrinsic::SeqOfList => {
                 let list = self.scratch.pop().expect("list for Seq.of_list");
@@ -167,92 +126,12 @@ impl Machine<'_, '_> {
     }
 
     fn lazy_force(&mut self, binding: Local) -> Result<(), Error> {
-        enum LazyAction {
-            Return(Value),
-            FailCause(CauseToken),
-            Wait,
-            Start(Value),
-        }
         let Value::Lazy(handle) = &self.scratch[0] else {
             return Err(Error::ExpectedLazy);
         };
         let handle = LazyHandle::from_raw(handle.id(), handle.execution());
         self.release_operands()?;
-        let active = self.active_fiber;
-        let has_reset_frame = self.has_local_reset_frame();
-        let action = {
-            let (slot, local_owner) = self.heap.lazy_slot_mut(self.execution, &handle)?;
-            match slot {
-                Some(LazyState::DoneOk(value)) => {
-                    let rep = value.representation();
-                    LazyAction::Return(self.heap.dup(&rep)?)
-                }
-                Some(LazyState::DoneCause(cause)) => {
-                    let id = cause.object_id();
-                    LazyAction::FailCause(self.heap.dup_cause_id(id)?)
-                }
-                Some(LazyState::Running { owner, .. }) => {
-                    if *owner == active {
-                        return Err(Error::LazyCycle);
-                    }
-                    LazyAction::Wait
-                }
-                Some(LazyState::RunningLocal { .. }) => {
-                    return Err(Error::LazyCycle);
-                }
-                Some(LazyState::Pending(_)) => {
-                    let Some(LazyState::Pending(task)) = slot.take() else {
-                        unreachable!()
-                    };
-                    if let Some(creator) = local_owner {
-                        if active != creator || has_reset_frame {
-                            let rep = task.representation();
-                            *slot = Some(LazyState::RunningLocal { task: Some(task) });
-                            LazyAction::Start(self.heap.dup(&rep)?)
-                        } else {
-                            // O3 Perceus: move the task out on Pending -> Running
-                            // so the task and its captures are owned uniquely and
-                            // reclaimed immediately instead of kept alive by the cell.
-                            *slot = Some(LazyState::RunningLocal { task: None });
-                            LazyAction::Start(task)
-                        }
-                    } else {
-                        let rep = task.representation();
-                        *slot = Some(LazyState::Running {
-                            task,
-                            owner: active,
-                        });
-                        LazyAction::Start(self.heap.dup(&rep)?)
-                    }
-                }
-                None => return Err(Error::ClosedLazy),
-            }
-        };
-        match action {
-            LazyAction::Return(value) => self.store(binding, value),
-            LazyAction::FailCause(cause) => {
-                if let Some(prev) = self.failure.replace(cause) {
-                    self.heap.drop_cause(prev)?;
-                }
-                self.failure_elected = true;
-                Ok(())
-            }
-            LazyAction::Wait => {
-                self.lazy_waiters
-                    .entry(handle.id())
-                    .or_default()
-                    .push((active, binding));
-                self.park_current(ParkReason::Lazy { lazy_id: handle.id() })
-            }
-            LazyAction::Start(task) => {
-                self.scratch.push(task);
-                self.scratch.push(Value::Unit);
-                self.await_task(Destination::LazyComplete {
-                    lazy: handle,
-                    binding,
-                })
-            }
-        }
+        kernel_lazy::force_lazy(self, binding, handle)
     }
 
     fn register_scope_finalizer(
@@ -260,42 +139,15 @@ impl Machine<'_, '_> {
         binding: Local,
         finalizer: Finalizer,
     ) -> Result<(), Error> {
-        let owner = self.current_owner;
-        if self.owners[owner].is_closed() {
-            Self::finalizer_roots(finalizer, &mut self.scratch);
-            return self.raise_defect(DefectSpec::arena_owner_closed());
-        }
-        if self.owners[owner].is_finalizing() {
-            let exit_cause = match &self.owners[owner].exit_cause {
-                Some(c) => Some(self.heap.dup_cause(c)?),
-                None => None,
-            };
-            let saved_mask = self.mask_depth;
-            self.mask_depth += 1;
-            let next = Destination::RestoreMask {
-                saved_mask,
-                check_on_exit: true,
-                next: Box::new(Destination::Bind(binding)),
-            };
-            let res = self.run_single_finalizer(finalizer, exit_cause.as_ref(), next);
-            if let Some(c) = exit_cause {
-                self.heap.drop_cause(c)?;
-            }
-            return res;
-        }
-        self.owners[owner].finalizers.push(finalizer);
-        self.trace_register_finalizer(owner, LeanRule::IntrinsicScopeAddFinalizer);
-        self.store(binding, Value::Unit)
+        scope_finalizers::register_scope_finalizer(self, binding, finalizer)
     }
 
     pub(super) fn owner_needs_async_close(&self, owner: usize) -> bool {
-        let o = &self.owners[owner];
-        !o.is_closed()
-            && (!o.hooks.is_empty()
-                || !o.children.is_empty()
-                || o.watchers > 0
-                || !o.finalizers.is_empty()
-                || self.foreign.mirrored_owners.contains(&owner))
+        scopes::owner_needs_async_close(
+            &self.owners,
+            owner,
+            self.foreign.mirrored_owners.contains(&owner),
+        )
     }
 
     pub(super) fn begin_close_scope(
@@ -325,34 +177,286 @@ impl Machine<'_, '_> {
         exit_override: Option<CauseToken>,
         elect_on_fail: bool,
     ) -> Result<(), Error> {
-        if !self.owner_needs_async_close(owner) {
-            if !self.owners[owner].is_closed() {
-                self.owners[owner].phase = OwnerPhase::Closing;
-            }
-            if let Some(c) = exit_override {
-                self.heap.drop_cause(c)?;
-            }
-            self.close_mirrored_owner(owner)?;
-            self.close_owner(owner)?;
-            self.current_owner = previous;
-            let resuming_unwind = matches!(outcome, ScopeOutcome::Failure(_));
-            self.trace_retire_owner(owner, previous, resuming_unwind);
-            return self.complete_scope_outcome(outcome, None, elect_on_fail);
-        }
-        self.owners[owner].phase = OwnerPhase::Closing;
-        self.current_owner = owner;
-        let state = Box::new(ClosingScopeState {
+        scope_close::begin_close_scope_with_override(
+            self,
             owner,
             previous,
-            phase: ClosePhase::Hooks,
-            remaining: Vec::new(),
             outcome,
             exit_override,
-            finalizer_failure: None,
             elect_on_fail,
-            saved_mask: self.mask_depth,
-            masked: false,
-        });
-        self.step_close_scope(state)
+        )
+    }
+}
+
+impl LazyHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+
+    fn z_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn z_active_fiber(&self) -> usize {
+        self.active_fiber
+    }
+
+    fn z_heap(&self) -> &Heap {
+        self.heap
+    }
+
+    fn z_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn z_lazies_mut(&mut self) -> &mut Vec<Value> {
+        &mut self.lazies
+    }
+
+    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<ObjectId, Vec<(usize, Local)>> {
+        &mut self.lazy_waiters
+    }
+
+    fn z_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+        &mut self.fiber_table
+    }
+
+    fn z_run_queue_push_back(&mut self, fib: usize) {
+        self.run_queue.push_back(fib);
+    }
+
+    fn z_take_pending(&mut self) -> Value {
+        self.pending.take().expect("lazy result")
+    }
+
+    fn z_materialize_val(&mut self, val: Value) -> Value {
+        val
+    }
+
+    fn z_failure_ref(&self) -> Option<&CauseToken> {
+        self.failure.as_ref()
+    }
+
+    fn z_replace_failure_elected(&mut self, cause: CauseToken) -> Option<CauseToken> {
+        let prev = self.failure.replace(cause);
+        self.failure_elected = true;
+        prev
+    }
+
+    fn z_has_local_reset_frame(&self) -> bool {
+        self.has_local_reset_frame()
+    }
+
+    fn z_park_lazy(&mut self, reason: ParkReason) -> Result<(), Error> {
+        self.park_current(reason)
+    }
+
+    fn z_store_value(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn z_await_lazy_start(
+        &mut self,
+        task: Value,
+        lazy: LazyHandle,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([task, Value::Unit]);
+        self.await_task(Destination::LazyComplete { lazy, binding })
+    }
+
+    fn z_await_lazy_handoff(
+        &mut self,
+        wfib: usize,
+        task: Value,
+        lazy: LazyHandle,
+        binding: Local,
+    ) -> Result<(), Error> {
+        let caller = self.active_fiber;
+        self.switch_to_fiber(wfib);
+        self.scratch.extend([task, Value::Unit]);
+        let res = self.await_task_fresh(Destination::LazyComplete { lazy, binding });
+        self.switch_to_fiber(caller);
+        res
+    }
+
+    fn z_wake_fiber_with_value(&mut self, fib: usize, binding: Local, val: Value) -> Result<(), Error> {
+        self.wake_fiber_with_value(fib, binding, val)
+    }
+
+    fn z_wake_fiber_with_failure(&mut self, fib: usize, cause: CauseToken) -> Result<(), Error> {
+        self.wake_fiber_with_failure(fib, cause)
+    }
+
+    fn z_record_detached_cell(heap: &mut Heap) {
+        heap.record_cell_detached_on_teardown();
+    }
+}
+
+impl ResourceHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+
+    fn rs_heap(&self) -> &Heap {
+        self.heap
+    }
+
+    fn rs_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn rs_current_owner(&self) -> usize {
+        self.current_owner
+    }
+
+    fn rs_owner_is_finalizing_or_closed(&self, owner: usize) -> bool {
+        self.owners[owner].is_finalizing_or_closed()
+    }
+
+    fn rs_push_owner_finalizer(&mut self, owner: usize, fin: Finalizer) {
+        self.owners[owner].finalizers.push(fin);
+    }
+
+    fn rs_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error> {
+        self.snapshot_active_services()
+    }
+
+    fn rs_mask_depth(&self) -> usize {
+        self.mask_depth
+    }
+
+    fn rs_set_mask_depth(&mut self, depth: usize) {
+        self.mask_depth = depth;
+    }
+
+    fn rs_take_pending(&mut self) -> Value {
+        self.pending.take().expect("resource pending value")
+    }
+
+    fn rs_materialize_val(&mut self, val: Value) -> Value {
+        val
+    }
+
+    fn rs_drop_val(&mut self, val: Value) -> Result<(), Error> {
+        self.heap.drop_value(val)
+    }
+
+    fn rs_store_value(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store(binding, val)
+    }
+
+    fn rs_failure_ref(&self) -> Option<&CauseToken> {
+        self.failure.as_ref()
+    }
+
+    fn rs_take_opt_failure(&mut self) -> Option<CauseToken> {
+        self.failure.take()
+    }
+
+    fn rs_clear_failure_elected(&mut self) {
+        self.failure_elected = false;
+    }
+
+    fn rs_skip_interrupted_handler(&mut self) -> Result<bool, Error> {
+        self.skip_interrupted_handler()
+    }
+
+    fn rs_raise_defect(&mut self, spec: DefectSpec) -> Result<(), Error> {
+        self.raise_defect(spec)
+    }
+
+    fn rs_await_acquire_register(
+        &mut self,
+        acquire: Value,
+        saved_mask: usize,
+        owner: usize,
+        release: Value,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([acquire, Value::Unit]);
+        self.await_task_fresh(Destination::RestoreMask {
+            saved_mask,
+            check_on_exit: true,
+            next: Box::new(Destination::AcquireRegister {
+                owner,
+                release,
+                binding,
+            }),
+        })
+    }
+
+    fn rs_await_bracket_use(
+        &mut self,
+        acquire: Value,
+        saved_mask: usize,
+        use_fn: Value,
+        release_fn: Value,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([acquire, Value::Unit]);
+        self.await_task_fresh(Destination::RestoreMask {
+            saved_mask,
+            check_on_exit: true,
+            next: Box::new(Destination::BracketUse {
+                use_fn,
+                release_fn,
+                binding,
+            }),
+        })
+    }
+
+    fn rs_await_uninterruptible(
+        &mut self,
+        task: Value,
+        saved_mask: usize,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([task, Value::Unit]);
+        self.await_task_fresh(Destination::RestoreMask {
+            saved_mask,
+            check_on_exit: true,
+            next: Box::new(Destination::Bind(binding)),
+        })
+    }
+
+    fn rs_apply_bracket_release(
+        &mut self,
+        use_fn: Value,
+        resource: Value,
+        saved_resource: Value,
+        release_fn: Value,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([use_fn, resource]);
+        self.apply(Destination::BracketRelease {
+            resource: saved_resource,
+            release_fn,
+            binding,
+        })
+    }
+
+    fn rs_apply_bracket_finish(
+        &mut self,
+        release_fn: Value,
+        resource: Value,
+        outcome: BracketOutcome,
+        saved_mask: usize,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([release_fn, resource]);
+        self.apply_fresh(Destination::BracketFinish {
+            outcome,
+            saved_mask,
+            binding,
+        })
+    }
+
+    fn rs_apply_catch_defect_handler(
+        &mut self,
+        handler: Value,
+        msg: Value,
+        binding: Local,
+    ) -> Result<(), Error> {
+        self.scratch.extend([handler, msg]);
+        self.apply(Destination::Bind(binding))
     }
 }

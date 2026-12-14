@@ -12,8 +12,7 @@ use flick_vm_stdlib::test_helpers::{
 };
 use flick_vm_stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM};
 
-use super::super::machine::{ColdEnd, End, Machine, MainStage, OwnerEvidence, RegVal};
-use super::super::machine_scopes::OwnerState;
+use super::super::machine::{ColdEnd, End, Machine, MainStage, OwnerEvidence, OwnerState, RegVal};
 use super::super::stepper::StepLoopExit;
 
 impl Machine<'_, '_> {

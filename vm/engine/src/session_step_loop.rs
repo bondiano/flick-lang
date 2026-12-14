@@ -3,13 +3,14 @@
 use flick_vm_core::sandbox::LimitKind;
 use flick_vm_core::{Error, LanguageExit};
 
-use super::machine::{End, Frame, Machine, MainStage, RegVal, SliceBudget};
+use super::machine::{
+    End, FiberOutcome, Frame, LayerBuildTarget, Machine, MainStage, PendingProvideResult, RegVal,
+    SliceBudget,
+};
 use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
 use super::machine_fast_loop::FastExit;
-use super::machine_fibers::FiberOutcome;
-use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
-use super::machine_sandbox::SandboxAbort;
 use super::session_step::SliceExit;
+use flick_vm_kernel::SandboxAbort;
 
 impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]

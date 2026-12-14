@@ -164,7 +164,7 @@ impl SuspendedEngine {
                     operations: activation
                         .operations
                         .iter()
-                        .filter_map(|op| self.image.operations.get(op.op_id))
+                        .filter_map(|op| self.image.operations.get(op.key))
                         .map(|op| format!("{}.{}", op.effect, op.op))
                         .collect(),
                 })

@@ -176,67 +176,12 @@ impl Machine<'_, '_> {
                 self.returned_frame(destination)
             }
             Data::Continuation { execution, id } => {
-                if *execution != self.execution {
-                    return Err(Error::ForeignContinuation);
-                }
+                let execution = *execution;
                 let id = *id;
-                let Destination::Bind(binding) = destination else {
-                    return Err(Error::UnsupportedOperation(
-                        "non-call continuation application",
-                    ));
-                };
-                let arg = self.scratch.pop().expect("resumed argument");
-                self.pending = Some(arg);
+                let argument = self.scratch.pop().expect("resumed argument");
+                let callee = self.scratch.pop().expect("resumed continuation");
                 self.release_operands()?;
-                let Some(mut captured) = self.continuations.get_mut(&id).and_then(Option::take)
-                else {
-                    if let Some(arg) = self.pending.take() {
-                        self.heap.drop_value(arg)?;
-                    }
-                    return Err(Error::ResumeTwice);
-                };
-                if let Err(err) = self
-                    .check_stack_depth(captured.frames.len())
-                    .and_then(|()| self.transfer_fuel(captured.frames.len()))
-                {
-                    self.continuations.insert(id, Some(captured));
-                    return Err(err);
-                }
-                let target_binding = if let Some(top) = self.frames.last()
-                    && top.block.resolve(self.program).is_ok_and(|blk| {
-                        top.at == blk.instructions.len()
-                            && matches!(blk.exit, Exit::Return(ret) if ret == binding)
-                    })
-                    && top.locals.is_empty()
-                    && top.vars.is_empty()
-                    && top.iterators.is_empty()
-                    && top.recovery_id.is_none()
-                    && (matches!(top.destination, Destination::Bind(_))
-                        || matches!(top.destination, Destination::Discontinue { cont_id, .. } if cont_id == id))
-                {
-                    let popped = self.frames.pop().expect("tail-resume frame");
-                    match popped.destination {
-                        Destination::Bind(outer)
-                        | Destination::Discontinue { binding: outer, .. } => outer,
-                        _ => unreachable!("matched tail-resume destination"),
-                    }
-                } else {
-                    binding
-                };
-                if let Some(bottom) = captured.frames.first_mut()
-                    && let Destination::Handle {
-                        binding: handle_binding,
-                        ..
-                    } = &mut bottom.destination
-                {
-                    *handle_binding = target_binding;
-                }
-                self.current_owner = captured.owner;
-                self.frames.extend(captured.frames);
-                self.restore_evidence();
-                let arg = self.pending.take().expect("resumed argument");
-                self.store(captured.binding, arg)?;
-                Ok(())
+                self.apply_continuation_ref(callee, argument, execution, id, destination)
             }
             Data::ForeignHandle { execution, host_id } => {
                 let execution = *execution;
@@ -463,42 +408,12 @@ impl Machine<'_, '_> {
             .insert_one(binding, value);
     }
 
-    fn reportable_failure(&self) -> Result<bool, Error> {
-        Ok(self
-            .heap
-            .ordinary_failure(self.failure.as_ref().expect("failure root"))?
-            .is_some())
-    }
-
-    fn take_failure_payload(&mut self) -> Result<Value, Error> {
-        charge(&mut self.fuel, 1)?;
-        let value = self
-            .heap
-            .ordinary_failure(self.failure.as_ref().expect("failure root"))?
-            .expect("singleton ordinary Fail")
-            .representation();
-        self.pending = Some(self.heap.dup(&value)?);
-        self.heap
-            .drop_cause(self.failure.take().expect("failure root"))?;
-        Ok(self.pending.take().expect("retained typed payload"))
-    }
-
     fn raise_ordinary(&mut self) -> Result<(), Error> {
-        let payload = self.scratch.last().expect("staged typed payload");
-        let cause = self.heap.cause(&[Reason::Fail(payload)], &mut self.fuel)?;
-        self.failure = Some(cause);
-        self.failure_elected = false;
-        self.release_operands()
+        kernel_cleanup::raise_ordinary(self)
     }
 
     fn raise_defect(&mut self, spec: DefectSpec) -> Result<(), Error> {
-        charge(&mut self.fuel, 1)?;
-        self.scratch.push(self.heap.allocate(Data::Defect(spec)));
-        let payload = self.scratch.last().expect("rooted fresh defect");
-        let cause = self.heap.cause(&[Reason::Die(payload)], &mut self.fuel)?;
-        self.failure = Some(cause);
-        self.failure_elected = false;
-        self.release_operands()
+        kernel_cleanup::raise_defect(self, spec)
     }
 
     fn release_operands(&mut self) -> Result<(), Error> {

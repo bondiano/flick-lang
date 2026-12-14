@@ -8,12 +8,13 @@ use flick_vm_core::causes::StepFailure;
 use flick_vm_core::sandbox::LimitKind;
 use flick_vm_core::{Error, LanguageExit, Value};
 
-use super::machine::{End, Frame, Machine, MainStage, RegVal};
+use super::machine::{
+    End, FiberContext, FiberOutcome, Frame, LayerBuildTarget, Machine, MainStage,
+    PendingProvideResult, RegVal,
+};
 use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
 use super::machine_fast_loop::FastExit;
-use super::machine_fibers::{FiberContext, FiberOutcome};
-use super::machine_layers::{LayerBuildTarget, PendingProvideResult};
-use super::machine_sandbox::SandboxAbort;
+use flick_vm_kernel::SandboxAbort;
 
 impl Machine<'_, '_> {
     pub(super) fn run(&mut self) -> Result<LanguageExit, Error> {

@@ -162,12 +162,12 @@ impl Machine<'_, '_> {
             self.discard = Some(Discard {
                 frames,
                 owner: None,
-                next: TransferNext::LoopContinue {
+                next: TransferNext::LoopContinue(LoopContinueState {
                     id,
                     code,
                     args,
                     binding,
-                },
+                }),
                 aborted: false,
             });
         }
@@ -176,46 +176,26 @@ impl Machine<'_, '_> {
 
     fn unwrap_option_op(&mut self, binding: Local, option: Local) -> Result<(), Error> {
         self.stage([option])?;
-        let Value::Object(token) = &self.scratch[0] else {
-            return Err(Error::ExpectedOption);
-        };
-        let (tag, ordinary_fields, total_fields) = match &self.heap.object(token.id())?.data {
-            Data::Tagged {
-                tag,
-                ordinary_fields,
-                fields,
-                ..
-            } => (tag.as_str(), *ordinary_fields, fields.len()),
-            _ => return Err(Error::ExpectedOption),
-        };
-        match (tag, ordinary_fields, total_fields) {
-            ("Prelude.Option.Some", 1, 1) => {
-                let value = self.heap.project(&self.scratch[0], 0)?;
-                self.primitive_result(binding, value)
-            }
-            ("Prelude.Option.None", 0, 0) => {
-                self.release_operands()?;
-                let target = self
-                    .frames
-                    .iter()
-                    .rposition(|frame| {
-                        matches!(frame.destination, Destination::FunctionBoundary { .. })
-                    })
-                    .ok_or(Error::MissingFunctionBoundary)?;
-                let frames = self.frames.split_off(target);
-                let Destination::FunctionBoundary { binding } = frames[0].destination else {
-                    unreachable!("validated function boundary");
-                };
-                self.discard = Some(Discard {
-                    frames,
-                    owner: None,
-                    next: TransferNext::ReturnNone { binding },
-                    aborted: false,
-                });
-                Ok(())
-            }
-            _ => Err(Error::ExpectedOption),
+        if let Some(value) = classify_option_value(self.heap, &self.scratch[0])? {
+            return self.primitive_result(binding, value);
         }
+        self.release_operands()?;
+        let target = self
+            .frames
+            .iter()
+            .rposition(|frame| matches!(frame.destination, Destination::FunctionBoundary { .. }))
+            .ok_or(Error::MissingFunctionBoundary)?;
+        let frames = self.frames.split_off(target);
+        let Destination::FunctionBoundary { binding } = frames[0].destination else {
+            unreachable!("validated function boundary");
+        };
+        self.discard = Some(Discard {
+            frames,
+            owner: None,
+            next: TransferNext::ReturnNone { binding },
+            aborted: false,
+        });
+        Ok(())
     }
 
     fn generate_lazy_op(

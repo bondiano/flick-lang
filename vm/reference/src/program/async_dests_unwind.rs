@@ -55,23 +55,7 @@ impl Machine<'_, '_> {
                 interruptible,
                 decide,
                 binding,
-            } => {
-                let cause = self.failure.take().expect("on_exit failure");
-                let saved_mask = self.mask_depth;
-                if !interruptible {
-                    self.mask_depth += 1;
-                }
-                let dup = self.heap.dup_cause(&cause)?;
-                let exit_val = self
-                    .heap
-                    .allocate(Data::Exit(ExitData::Failure(dup.into_value())));
-                self.scratch.extend([decide, exit_val]);
-                self.apply_fresh(Destination::OnExitRunFin {
-                    outcome: BracketOutcome::Failure(cause),
-                    saved_mask,
-                    binding,
-                })
-            }
+            } => kernel_async_ends::unwind_on_exit_decide(self, interruptible, decide, binding),
             other => self.unwind_context_destination(other),
         }
     }
@@ -79,22 +63,9 @@ impl Machine<'_, '_> {
     fn unwind_context_destination(&mut self, destination: Destination) -> Result<(), Error> {
         match destination {
             Destination::CatchCause { handler, binding } => {
-                if self.skip_interrupted_handler()? {
-                    return self.heap.drop_value(handler);
-                }
-                let cause = self.failure.take().expect("catch_cause failure");
-                self.failure_elected = false;
-                self.scratch.extend([handler, cause.into_value()]);
-                self.apply_fresh(Destination::Bind(binding))
+                kernel_async_ends::unwind_catch_cause(self, handler, binding)
             }
-            Destination::OrDie { .. } => {
-                let cause = self.failure.take().expect("or_die failure");
-                let converted = primitives::fails_to_dies_cause(self.heap, &cause, &mut FuelCounter(&mut self.fuel));
-                self.heap.drop_cause(cause)?;
-                self.failure = Some(converted?);
-                self.failure_elected = true;
-                Ok(())
-            }
+            Destination::OrDie { .. } => kernel_async_ends::unwind_or_die(self),
             Destination::TimedFinish { .. } => Ok(()),
             Destination::CachedComplete { next, .. } => self.fail_destination(*next),
             Destination::ProvideContext { context, .. } => self.heap.drop_value(context),
@@ -103,14 +74,7 @@ impl Machine<'_, '_> {
                 self.fail_destination(*next)
             }
             Destination::RestoreFiberRef { key, previous, .. } => {
-                let old = match previous {
-                    Some(v) => self.fiber_refs.insert(key, v),
-                    None => self.fiber_refs.remove(&key),
-                };
-                if let Some(v) = old {
-                    self.heap.drop_value(v)?;
-                }
-                Ok(())
+                kernel_async_ends::unwind_restore_fiber_ref(self, key, previous)
             }
             Destination::RestoreOwnerEvidence {
                 previous, evidence, ..
@@ -132,22 +96,23 @@ impl Machine<'_, '_> {
             }
             Destination::LayerBuildFinish {
                 inner_owner,
+                parent_scope,
                 prev_owner,
                 prev_ev,
                 prev_memo,
                 memo_entry,
                 or_die,
                 target,
-                ..
-            } => self.complete_layer_build_err(
+            } => self.complete_layer_build_err(LayerBuildFinishArgs {
                 inner_owner,
+                parent_scope,
                 prev_owner,
                 prev_ev,
                 prev_memo,
                 memo_entry,
                 or_die,
                 target,
-            ),
+            }),
             _ => unreachable!("non-async destination"),
         }
     }
@@ -156,29 +121,13 @@ impl Machine<'_, '_> {
         &self,
         dest: &Destination,
     ) -> Result<bool, Error> {
-        let has_int = |c: &CauseToken| -> Result<bool, Error> {
-            Ok(self
-                .heap
-                .cause_reasons(c)?
-                .any(|r| matches!(r, Reason::Interrupt { .. })))
-        };
         match dest {
             Destination::DiscardCleanupDone { .. } | Destination::OnExitDiscardRunFin { .. } => {
                 Ok(true)
             }
-            Destination::ClosingScope { state } => match &state.outcome {
-                ScopeOutcome::Discard(_) => Ok(true),
-                ScopeOutcome::Failure(c)
-                | ScopeOutcome::ChildClose {
-                    inherited_exit: Some(c),
-                    ..
-                } => has_int(c),
-                ScopeOutcome::Normal { .. }
-                | ScopeOutcome::ChildClose {
-                    inherited_exit: None,
-                    ..
-                } => Ok(false),
-            },
+            Destination::ClosingScope { state } => {
+                kernel_async_ends::is_closing_scope_cutoff(self.heap, state)
+            }
             Destination::EnsuringDone {
                 outcome: BracketOutcome::Failure(c),
                 ..
@@ -194,7 +143,7 @@ impl Machine<'_, '_> {
             | Destination::BracketFinish {
                 outcome: BracketOutcome::Failure(c),
                 ..
-            } => has_int(c),
+            } => kernel_async_ends::has_interrupt_reason(self.heap, c),
             _ => Ok(false),
         }
     }

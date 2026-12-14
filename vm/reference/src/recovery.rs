@@ -1,80 +1,164 @@
 //! One executing selector owns the whole cause; result markers never become values.
-use super::{
-    CauseToken, Data, Destination, Error, Local, Machine, OwnerEvidence, Value, charge, mem,
+use std::collections::BTreeMap;
+
+use flick_vm_kernel::recovery::{
+    self as kernel_recovery, RecoveryHost, RecoverySelectorInputs, cleanup_recoveries,
 };
 
-pub(super) struct RecoveryState {
-    original: CauseToken,
-    binding: Local,
-    owner: usize,
-    evidence: Option<OwnerEvidence>,
-}
+use super::{
+    CauseToken, Data, Destination, Error, Heap, Local, Machine, OwnerEvidence, RecoveryState, Value,
+};
 
-impl Machine<'_, '_> {
-    pub(super) fn prepare_failure(&mut self) -> Result<(), Error> {
-        if self.failure_elected {
-            return Ok(());
+impl RecoveryHost for Machine<'_, '_> {
+    type Val = Value;
+    type Binding = Local;
+
+    fn r_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn r_heap(&self) -> &Heap {
+        self.heap
+    }
+
+    fn r_heap_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+
+    fn r_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+        (self.heap, &mut self.fuel)
+    }
+
+    fn r_scratch_mut(&mut self) -> &mut Vec<Value> {
+        &mut self.scratch
+    }
+
+    fn r_current_owner_mut(&mut self) -> &mut usize {
+        &mut self.current_owner
+    }
+
+    fn r_current_evidence_mut(&mut self) -> &mut Option<OwnerEvidence> {
+        &mut self.current_evidence
+    }
+
+    fn r_recoveries(&self) -> &BTreeMap<usize, RecoveryState> {
+        &self.recoveries
+    }
+
+    fn r_recoveries_mut(&mut self) -> &mut BTreeMap<usize, RecoveryState> {
+        &mut self.recoveries
+    }
+
+    fn r_recovery_selector_inputs(&mut self) -> RecoverySelectorInputs<'_, Value, Local> {
+        RecoverySelectorInputs {
+            heap: self.heap,
+            fuel: &mut self.fuel,
+            failure: &mut self.failure,
+            failure_elected: &mut self.failure_elected,
+            recoveries: &mut self.recoveries,
+            next_recovery: &mut self.next_recovery,
+            pending_handler: &mut self.pending_handler,
+            current_owner: self.current_owner,
+            current_evidence: self.current_evidence,
         }
-        let cause = self.failure.as_ref().expect("failure root");
-        // The original stays machine-owned through every partial allocation/duplicate.
-        if let Some(elected) = self.heap.elect_failure(cause, &mut self.fuel)? {
-            let original = self.failure.replace(elected).expect("original failure");
-            self.heap.drop_cause(original)?;
-        }
-        self.failure_elected = true;
+    }
+
+    fn r_executing_recovery_id(&self) -> Option<usize> {
+        self.frames.last().and_then(|frame| frame.recovery_id)
+    }
+
+    fn r_checked_closure_rep(&self, rep: &Value) -> Result<(), Error> {
+        self.check_selected(rep)
+    }
+
+    fn r_drop_val(&mut self, val: Value) -> Result<(), Error> {
+        self.heap.drop_value(val)
+    }
+
+    fn r_store_validated_val(&mut self, binding: Local, val: Value) -> Result<(), Error> {
+        self.store_raw(binding, val);
         Ok(())
     }
 
-    pub(super) fn begin_recovery(&mut self, binding: Local) -> Result<(), Error> {
-        self.prepare_failure()?;
-        let original = self.failure.as_ref().expect("failure root");
-        let has_die = self
-            .heap
-            .cause_reasons(original)?
-            .any(|reason| matches!(reason, super::Reason::Die(_)));
-        if has_die {
-            self.failure_elected = false;
-            self.prepare_failure()?;
-            self.heap
-                .drop_value(self.pending_handler.take().expect("unused selector"))?;
-            return Ok(());
-        }
-        let Some(payload) = self.heap.first_fail(original, &mut self.fuel)? else {
-            self.heap
-                .drop_value(self.pending_handler.take().expect("unused selector"))?;
-            return Ok(());
-        };
-        charge(&mut self.fuel, 1)?;
-        let id = self.next_recovery;
-        self.next_recovery = id.checked_add(1).ok_or(Error::RecoveryIdentityOverflow)?;
-        self.recoveries.insert(
-            id,
-            RecoveryState {
-                original: self.failure.take().expect("eligible whole cause"),
-                binding,
-                owner: self.current_owner,
-                evidence: self.current_evidence,
-            },
-        );
-        // C and selector are machine roots BEFORE duplication/apply/frame installation.
-        charge(&mut self.fuel, 1)?;
-        let argument = self.heap.dup(&payload)?;
-        self.scratch
-            .push(self.pending_handler.take().expect("rooted selector"));
+    fn r_take_pending(&mut self) -> Option<Value> {
+        self.pending.take()
+    }
+
+    fn r_pending_marker_rep(&self) -> Result<Value, Error> {
+        Ok(self
+            .pending
+            .as_ref()
+            .expect("rooted selector result")
+            .representation())
+    }
+
+    fn r_take_opt_failure(&mut self) -> Option<CauseToken> {
+        self.failure.take()
+    }
+
+    fn r_replace_failure(&mut self, cause: CauseToken) -> Option<CauseToken> {
+        self.failure.replace(cause)
+    }
+
+    fn r_set_failure_elected(&mut self, cause: CauseToken) {
+        self.failure = Some(cause);
+        self.failure_elected = true;
+    }
+
+    fn r_is_failure_elected(&self) -> bool {
+        self.failure_elected
+    }
+
+    fn r_failure_ref(&self) -> Option<&CauseToken> {
+        self.failure.as_ref()
+    }
+
+    fn r_has_sandbox_abort(&self) -> bool {
+        self.sandbox.abort.is_some()
+    }
+
+    fn r_interrupt_requested(&self) -> Option<u64> {
+        self.interrupt_requested
+    }
+
+    fn r_mask_depth(&self) -> usize {
+        self.mask_depth
+    }
+
+    fn r_apply_recovery_selection(
+        &mut self,
+        selector: Value,
+        argument: Value,
+        id: usize,
+    ) -> Result<(), Error> {
+        self.scratch.push(selector);
         self.scratch.push(argument);
         self.apply(Destination::RecoverySelection { id })
     }
 
-    fn executing_recovery(&self) -> Result<usize, Error> {
-        let id = self
-            .frames
-            .last()
-            .and_then(|frame| frame.recovery_id)
-            .ok_or(Error::RecoveryOutsideSelection)?;
-        if !self.recoveries.contains_key(&id) {
-            return Err(Error::ForeignRecoveryResult);
-        }
-        Ok(id)
+    fn r_apply_recovery_body(
+        &mut self,
+        body: Value,
+        binding: Local,
+        owner: usize,
+        evidence: Option<OwnerEvidence>,
+    ) -> Result<(), Error> {
+        self.scratch.extend([body, Value::Unit]);
+        self.apply(Destination::RecoveryBody {
+            binding,
+            owner,
+            evidence,
+        })
+    }
+}
+
+impl Machine<'_, '_> {
+    pub(super) fn prepare_failure(&mut self) -> Result<(), Error> {
+        kernel_recovery::prepare_failure(self)
+    }
+
+    pub(super) fn begin_recovery(&mut self, binding: Local) -> Result<(), Error> {
+        kernel_recovery::begin_recovery(self, binding)
     }
 
     fn check_selected(&self, value: &Value) -> Result<(), Error> {
@@ -113,37 +197,8 @@ impl Machine<'_, '_> {
         selected: Option<Local>,
     ) -> Result<(), Error> {
         self.stage(selected)?;
-        let id = self.executing_recovery()?;
-        if selected.is_some() {
-            self.check_selected(self.scratch.last().expect("selected closure root"))?;
-        }
-        charge(&mut self.fuel, 1)?;
-        let selected = selected.map(|_| self.scratch.pop().expect("selected closure root"));
-        let value = self.heap.allocate(Data::RecoveryResult {
-            execution: self.execution,
-            recovery_id: id,
-            selected,
-        });
-        self.store_transport(binding, value, id)
-    }
-
-    fn marker(&self, value: &Value, id: usize) -> Result<Option<Value>, Error> {
-        let Value::Object(token) = value else {
-            return Err(Error::ExpectedRecoveryResult);
-        };
-        let Data::RecoveryResult {
-            execution,
-            recovery_id,
-            selected,
-        } = &self.heap.object(token.id())?.data
-        else {
-            return Err(Error::ExpectedRecoveryResult);
-        };
-        if *execution != self.execution || *recovery_id != id || !self.recoveries.contains_key(&id)
-        {
-            return Err(Error::ForeignRecoveryResult);
-        }
-        Ok(selected.as_ref().map(Value::representation))
+        let selected_val = selected.map(|_| self.scratch.pop().expect("selected closure root"));
+        kernel_recovery::exec_recovery(self, binding, selected_val)
     }
 
     pub(super) fn store_transport(
@@ -152,75 +207,18 @@ impl Machine<'_, '_> {
         value: Value,
         id: usize,
     ) -> Result<(), Error> {
-        self.scratch.push(value);
-        if self.executing_recovery()? != id {
-            return Err(Error::ForeignRecoveryResult);
-        }
-        let value = self.scratch.last().expect("transport root");
-        if let Value::Object(token) = value
-            && matches!(
-                self.heap.object(token.id())?.data,
-                Data::RecoveryResult { .. }
-            )
-        {
-            self.marker(value, id)?;
-        } else {
-            self.heap.admit_ordinary(value)?;
-        }
-        let value = self.scratch.pop().expect("validated transport root");
-        self.store_raw(binding, value);
-        Ok(())
+        kernel_recovery::store_transport(self, binding, value, id)
     }
 
     pub(super) fn complete_recovery(&mut self, id: usize) -> Result<(), Error> {
-        let selected = self.marker(self.pending.as_ref().expect("rooted selector result"), id)?;
-        let hit = selected.is_some();
-        if let Some(selected) = &selected {
-            self.check_selected(selected)?;
-        }
-        // Root the body independently BEFORE releasing wrapper/original/obsolete state.
-        if let Some(selected) = selected {
-            charge(&mut self.fuel, 1)?;
-            self.scratch.push(self.heap.dup(&selected)?);
-        }
-        self.heap
-            .drop_value(self.pending.take().expect("selector result"))?;
-        let state = self
-            .recoveries
-            .remove(&id)
-            .ok_or(Error::ForeignRecoveryResult)?;
-        self.current_owner = state.owner;
-        self.current_evidence = state.evidence;
-        if hit {
-            self.heap.drop_cause(state.original)?;
-            self.scratch.push(Value::Unit);
-            self.apply(Destination::RecoveryBody {
-                binding: state.binding,
-                owner: state.owner,
-                evidence: state.evidence,
-            })?;
-        } else {
-            self.failure = Some(state.original);
-            self.failure_elected = true;
-        }
-        Ok(())
+        kernel_recovery::complete_recovery(self, id)
     }
 
     pub(super) fn abandon_recovery(&mut self, id: usize) -> Result<(), Error> {
-        let state = self
-            .recoveries
-            .remove(&id)
-            .ok_or(Error::ForeignRecoveryResult)?;
-        self.current_owner = state.owner;
-        self.current_evidence = state.evidence;
-        self.heap.drop_cause(state.original)
+        kernel_recovery::abandon_recovery_host(self, id)
     }
 
     pub(super) fn cleanup_recoveries(&mut self, roots: &mut Vec<Value>) {
-        roots.extend(
-            mem::take(&mut self.recoveries)
-                .into_values()
-                .map(|state| state.original.into_value()),
-        );
+        cleanup_recoveries(&mut self.recoveries, roots);
     }
 }

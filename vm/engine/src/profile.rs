@@ -13,8 +13,7 @@ use flick_vm_core::{Data, Error, ExecutionReport, Heap, LanguageExit, ProgramOut
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
-use super::machine::{End, Frame, GlobalState, Machine, RegVal};
-use super::machine_layers::{MemoRestore, Provider};
+use super::machine::{End, Frame, GlobalState, Machine, MemoRestore, Provider, RegVal};
 use super::opcode::{Instr, Prepared};
 use super::session::load_persistent_into_machine;
 

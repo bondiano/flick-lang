@@ -1,0 +1,368 @@
+//! Shared fiber parking, yielding, interruption, and wakeup helpers across
+//! Reference and Engine VMs.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use flick_vm_core::{CauseToken, Error, Heap, ObjectId, Reason, Value};
+
+use crate::async_types::{
+    FiberOutcome, FiberRecord, LayerBuildTarget, ParkReason, PendingProvideResult,
+};
+use crate::scopes::OwnerState;
+
+/// Outcome of delivering a wake notification directly to either the active
+/// fiber or a parked fiber context.
+pub trait FiberWakeHost {
+    type Val;
+    type Binding: Copy;
+
+    fn w_heap_mut(&mut self) -> &mut Heap;
+    fn w_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64);
+    fn w_active_fiber(&self) -> usize;
+    fn w_mask_depth(&self) -> usize;
+    fn w_has_failure_or_discard(&self) -> bool;
+    fn w_active_interrupt_requested(&self) -> Option<u64>;
+    fn w_request_active_interrupt_and_is_masked(&mut self, by: u64) -> bool;
+    fn w_request_parked_interrupt_and_is_masked(&mut self, target: usize, by: u64) -> bool;
+
+    fn w_run_queue_mut(&mut self) -> &mut VecDeque<usize>;
+    fn w_fiber_table(&self) -> &BTreeMap<usize, FiberRecord<Self::Binding>>;
+    fn w_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord<Self::Binding>>;
+    fn w_owners_mut(&mut self) -> &mut [OwnerState<Self::Val>];
+    fn w_lazy_waiters_remove_fiber(&mut self, lazy_id: ObjectId, target: usize);
+
+    fn w_schedule_next(&mut self, active_finished: bool) -> Result<(), Error>;
+    fn w_interrupt_coord_parent(
+        &mut self,
+        coord_id: usize,
+        parent: usize,
+        by: u64,
+    ) -> Result<(), Error>;
+    fn w_cancel_timer(&mut self, timer_id: usize);
+    fn w_cancel_foreign_call(&mut self, _call_id: u64) -> Result<(), Error> {
+        Ok(())
+    }
+    fn w_cancel_host_task(&mut self, _id: u64) -> Result<(), Error> {
+        Ok(())
+    }
+
+    fn w_store_active_value(&mut self, binding: Self::Binding, val: Value) -> Result<(), Error>;
+    fn w_store_parked_value(
+        &mut self,
+        target: usize,
+        binding: Self::Binding,
+        val: Value,
+    ) -> Result<(), Error>;
+    fn w_set_active_top(&mut self, val: Value);
+    fn w_set_parked_top(&mut self, target: usize, val: Value) -> Result<(), Error>;
+    fn w_set_active_failure(&mut self, cause: CauseToken) -> Result<(), Error>;
+    fn w_set_parked_failure(&mut self, target: usize, cause: CauseToken) -> Result<(), Error>;
+    fn w_set_active_provide_result(&mut self, res: PendingProvideResult);
+    fn w_set_parked_provide_result(
+        &mut self,
+        target: usize,
+        res: PendingProvideResult,
+    ) -> Option<PendingProvideResult>;
+    fn w_set_active_resume_close(&mut self, owner: usize);
+    fn w_set_parked_resume_close(&mut self, target: usize, owner: usize) -> bool;
+    fn w_switch_to_fiber(&mut self, target: usize);
+    fn w_await_task_top_or_binding(
+        &mut self,
+        binding: Self::Binding,
+        task: Value,
+    ) -> Result<(), Error>;
+}
+
+/// Parks the currently running fiber under `reason` and schedules the next fiber.
+pub fn park_current<H: FiberWakeHost>(
+    host: &mut H,
+    reason: ParkReason<H::Binding>,
+) -> Result<(), Error> {
+    let fid = host.w_active_fiber();
+    if let Some(rec) = host.w_fiber_table_mut().get_mut(&fid) {
+        rec.parked = Some(reason);
+    }
+    host.w_schedule_next(false)
+}
+
+/// Yields the active fiber back onto the scheduler queue (optionally rushing `front_child`).
+pub fn yield_current<H: FiberWakeHost>(
+    host: &mut H,
+    front_child: Option<usize>,
+) -> Result<(), Error> {
+    let fid = host.w_active_fiber();
+    host.w_run_queue_mut().push_back(fid);
+    if let Some(child) = front_child {
+        host.w_run_queue_mut().retain(|&id| id != child);
+        host.w_run_queue_mut().push_front(child);
+    }
+    host.w_schedule_next(false)
+}
+
+/// Checks and latches any unmasked pending interrupt on the active fiber.
+pub fn check_active_interrupt<H: FiberWakeHost>(host: &mut H) -> Result<bool, Error> {
+    if host.w_has_failure_or_discard() || host.w_mask_depth() > 0 {
+        return Ok(false);
+    }
+    let Some(by) = host.w_active_interrupt_requested() else {
+        return Ok(false);
+    };
+    let cause = interrupt_cause(host, by)?;
+    host.w_set_active_failure(cause)?;
+    Ok(true)
+}
+
+/// Builds a `Reason::Interrupt` cause token attributed to fiber `by`.
+pub fn interrupt_cause<H: FiberWakeHost>(host: &mut H, by: u64) -> Result<CauseToken, Error> {
+    let fid = usize::try_from(by).ok();
+    let (heap, fuel) = host.w_heap_and_fuel_mut();
+    heap.cause(&[Reason::Interrupt { fiber_id: fid }], fuel)
+}
+
+/// Requests interruption of fiber `target` attributed to `by`.
+pub fn request_interrupt<H: FiberWakeHost>(
+    host: &mut H,
+    target: usize,
+    by: u64,
+) -> Result<(), Error> {
+    let Some(rec) = host.w_fiber_table().get(&target) else {
+        return Ok(());
+    };
+    if !matches!(rec.outcome, FiberOutcome::Running) {
+        return Ok(());
+    }
+    let masked = if target == host.w_active_fiber() {
+        host.w_request_active_interrupt_and_is_masked(by)
+    } else {
+        host.w_request_parked_interrupt_and_is_masked(target, by)
+    };
+    if masked {
+        return Ok(());
+    }
+    let parked = host.w_fiber_table().get(&target).and_then(|r| r.parked);
+    match parked {
+        Some(ParkReason::Coord { coord_id }) => {
+            host.w_interrupt_coord_parent(coord_id, target, by)?;
+        }
+        Some(
+            ParkReason::OwnerChildren { .. } | ParkReason::OwnerHook { .. } | ParkReason::TestClock,
+        )
+        | None => {}
+        Some(ParkReason::Sleep { timer_id }) => {
+            host.w_cancel_timer(timer_id);
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_with_failure(host, target, cause)?;
+        }
+        Some(ParkReason::MemoWait {
+            target: build_target,
+        }) => {
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_build_failure(host, target, build_target, cause)?;
+        }
+        Some(ParkReason::Lazy { lazy_id }) => {
+            host.w_lazy_waiters_remove_fiber(lazy_id, target);
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_with_failure(host, target, cause)?;
+        }
+        Some(ParkReason::ForeignAsync { call_id }) => {
+            host.w_cancel_foreign_call(call_id)?;
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_with_failure(host, target, cause)?;
+        }
+        Some(ParkReason::HostTask { id }) => {
+            host.w_cancel_host_task(id)?;
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_with_failure(host, target, cause)?;
+        }
+        Some(
+            ParkReason::Deferred { .. }
+            | ParkReason::Fiber { .. }
+            | ParkReason::Never
+            | ParkReason::FiberGroupJoin
+            | ParkReason::FiberGroupEmpty,
+        ) => {
+            let cause = interrupt_cause(host, by)?;
+            wake_fiber_with_failure(host, target, cause)?;
+        }
+    }
+    Ok(())
+}
+
+/// Wakes `target` with `val` written to `binding`.
+pub fn wake_fiber_with_value<H: FiberWakeHost>(
+    host: &mut H,
+    target: usize,
+    binding: H::Binding,
+    val: Value,
+) -> Result<(), Error> {
+    let Some(rec) = host.w_fiber_table_mut().get_mut(&target) else {
+        return host.w_heap_mut().drop_value(val);
+    };
+    if rec.parked.take().is_none() {
+        return host.w_heap_mut().drop_value(val);
+    }
+    if target == host.w_active_fiber() {
+        host.w_run_queue_mut().push_back(target);
+        return host.w_store_active_value(binding, val);
+    }
+    host.w_store_parked_value(target, binding, val)?;
+    host.w_run_queue_mut().push_back(target);
+    Ok(())
+}
+
+/// Wakes a fiber awaiting a task/layer build with result `val`.
+pub fn wake_fiber_build_value<H: FiberWakeHost>(
+    host: &mut H,
+    fiber: usize,
+    target: LayerBuildTarget<H::Binding>,
+    val: Value,
+) -> Result<(), Error> {
+    match target {
+        LayerBuildTarget::Local(binding) => wake_fiber_with_value(host, fiber, binding, val),
+        LayerBuildTarget::Top => {
+            let Some(rec) = host.w_fiber_table_mut().get_mut(&fiber) else {
+                return host.w_heap_mut().drop_value(val);
+            };
+            if rec.parked.take().is_none() {
+                return host.w_heap_mut().drop_value(val);
+            }
+            if fiber == host.w_active_fiber() {
+                host.w_set_active_top(val);
+                host.w_run_queue_mut().push_back(fiber);
+                return Ok(());
+            }
+            if host.w_set_parked_top(fiber, val).is_ok() {
+                host.w_run_queue_mut().push_back(fiber);
+            }
+            Ok(())
+        }
+        LayerBuildTarget::Provide(pid) => {
+            let Some(rec) = host.w_fiber_table_mut().get_mut(&fiber) else {
+                return host.w_heap_mut().drop_value(val);
+            };
+            if rec.parked.take().is_none() {
+                return host.w_heap_mut().drop_value(val);
+            }
+            if fiber == host.w_active_fiber() {
+                host.w_set_active_provide_result(PendingProvideResult::Ready(pid, val));
+                host.w_run_queue_mut().push_back(fiber);
+                return Ok(());
+            }
+            if let Some(PendingProvideResult::Ready(_, rejected)) =
+                host.w_set_parked_provide_result(fiber, PendingProvideResult::Ready(pid, val))
+            {
+                return host.w_heap_mut().drop_value(rejected);
+            }
+            host.w_run_queue_mut().push_back(fiber);
+            Ok(())
+        }
+    }
+}
+
+/// Wakes a fiber awaiting a task/layer build with failure `cause`.
+pub fn wake_fiber_build_failure<H: FiberWakeHost>(
+    host: &mut H,
+    fiber: usize,
+    target: LayerBuildTarget<H::Binding>,
+    cause: CauseToken,
+) -> Result<(), Error> {
+    match target {
+        LayerBuildTarget::Local(_) | LayerBuildTarget::Top => {
+            wake_fiber_with_failure(host, fiber, cause)
+        }
+        LayerBuildTarget::Provide(pid) => {
+            let Some(rec) = host.w_fiber_table_mut().get_mut(&fiber) else {
+                return host.w_heap_mut().drop_cause(cause);
+            };
+            if rec.parked.take().is_none() {
+                return host.w_heap_mut().drop_cause(cause);
+            }
+            if fiber == host.w_active_fiber() {
+                host.w_set_active_provide_result(PendingProvideResult::Failed(pid, cause));
+                host.w_run_queue_mut().push_back(fiber);
+                return Ok(());
+            }
+            if let Some(PendingProvideResult::Failed(_, rejected)) =
+                host.w_set_parked_provide_result(fiber, PendingProvideResult::Failed(pid, cause))
+            {
+                return host.w_heap_mut().drop_cause(rejected);
+            }
+            host.w_run_queue_mut().push_back(fiber);
+            Ok(())
+        }
+    }
+}
+
+/// Wakes `target` by delivering `cause` as a raised/elected failure.
+pub fn wake_fiber_with_failure<H: FiberWakeHost>(
+    host: &mut H,
+    target: usize,
+    cause: CauseToken,
+) -> Result<(), Error> {
+    let Some(rec) = host.w_fiber_table_mut().get_mut(&target) else {
+        return host.w_heap_mut().drop_cause(cause);
+    };
+    if rec.parked.take().is_none() {
+        return host.w_heap_mut().drop_cause(cause);
+    }
+    if target == host.w_active_fiber() {
+        host.w_set_active_failure(cause)?;
+        host.w_run_queue_mut().push_back(target);
+        return Ok(());
+    }
+    host.w_set_parked_failure(target, cause)?;
+    host.w_run_queue_mut().push_back(target);
+    Ok(())
+}
+
+/// Wakes `target` and starts executing `task`, storing the result into `binding`.
+pub fn wake_fiber_run_task<H: FiberWakeHost>(
+    host: &mut H,
+    target: usize,
+    binding: H::Binding,
+    task: Value,
+) -> Result<(), Error> {
+    let Some(rec) = host.w_fiber_table_mut().get_mut(&target) else {
+        return host.w_heap_mut().drop_value(task);
+    };
+    if rec.parked.take().is_none() {
+        return host.w_heap_mut().drop_value(task);
+    }
+    let caller = host.w_active_fiber();
+    host.w_switch_to_fiber(target);
+    let res = host.w_await_task_top_or_binding(binding, task);
+    host.w_switch_to_fiber(caller);
+    res?;
+    host.w_run_queue_mut().push_back(target);
+    Ok(())
+}
+
+/// Wakes a closing owner's parked closer fiber once hooks/children drain.
+pub fn wake_owner_closer<H: FiberWakeHost>(host: &mut H, owner: usize) {
+    let Some(closer) = host.w_owners_mut()[owner].close_waiter.take() else {
+        return;
+    };
+    let should_wake = host
+        .w_fiber_table_mut()
+        .get_mut(&closer)
+        .is_some_and(|rec| {
+            if matches!(
+                rec.parked,
+                Some(ParkReason::OwnerChildren { owner: o } | ParkReason::OwnerHook { owner: o })
+                    if o == owner
+            ) {
+                rec.parked = None;
+                true
+            } else {
+                false
+            }
+        });
+    if should_wake {
+        if closer == host.w_active_fiber() {
+            host.w_set_active_resume_close(owner);
+            host.w_run_queue_mut().push_back(closer);
+        } else if host.w_set_parked_resume_close(closer, owner) {
+            host.w_run_queue_mut().push_back(closer);
+        }
+    }
+}

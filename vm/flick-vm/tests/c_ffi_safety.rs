@@ -96,7 +96,15 @@ fn contains_unsafe_keyword_token(code_only: &str) -> bool {
     false
 }
 
-const VM_CRATES: &[&str] = &["core", "stdlib", "reference", "engine", "host", "flick-vm"];
+const VM_CRATES: &[&str] = &[
+    "core",
+    "stdlib",
+    "kernel",
+    "reference",
+    "engine",
+    "host",
+    "flick-vm",
+];
 
 #[test]
 fn every_rs_file_in_flick_vm_stays_within_20000_bytes() {

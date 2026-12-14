@@ -14,19 +14,12 @@ use flick_vm_stdlib::primitives::IsaacRng;
 use flick_vm_stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 
 use super::machine::{
-    Frame, GlobalOrigin, Machine, MainStage, OwnerEvidence, RecoveryState, RegVal,
+    Activation, CachedCellState, CachedHandlerHit, CapturedSlot, ClosingScopeState, CoordState,
+    DeferredState, Discard, FiberContext, FiberGroupState, FiberRecord, Frame, GeneratorSlot,
+    GlobalOrigin, InstalledOperation, Invocation, Machine, MainStage, MemoMapState, OwnerEvidence,
+    OwnerState, PendingProvide, PendingProvideResult, Provider, RecoveryState, RegVal, Segment,
+    TestClockAdvance, TimerEntry,
 };
-use super::machine_coords::{CachedCellState, CoordState, DeferredState};
-use super::machine_fibers::{FiberContext, FiberRecord, TestClockAdvance, TimerEntry};
-use super::machine_generators::GeneratorSlot;
-use super::machine_groups::FiberGroupState;
-use super::machine_handlers::{
-    Activation, CachedHandlerHit, CapturedSlot, InstalledOperation, Invocation, Segment,
-};
-use super::machine_layers::{PendingProvide, PendingProvideResult, Provider};
-use super::machine_layers_build::MemoMapState;
-use super::machine_scopes::{ClosingScopeState, OwnerState};
-use super::machine_unwind::Discard;
 
 pub(super) struct EngineState {
     pub(super) frames: Vec<Frame>,

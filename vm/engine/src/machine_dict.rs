@@ -8,8 +8,8 @@ use flick_core::ir::Lit;
 use flick_vm_core::{Data, DictionaryValue, Error, ObjectId, Value};
 
 use super::machine::{End, GlobalState, Machine, RegVal};
-use super::machine_sandbox::SavedHeapLimit;
 use super::opcode::{PoolNodeKind, PoolVal};
+use flick_vm_kernel::SavedHeapLimit;
 
 fn charge(fuel: &mut u64, amount: usize) -> Result<(), Error> {
     let cost = u64::try_from(amount).unwrap_or(u64::MAX);

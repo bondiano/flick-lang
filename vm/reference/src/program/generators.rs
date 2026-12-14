@@ -49,31 +49,12 @@ impl Machine<'_, '_> {
                 let old_owner = self.current_owner;
                 let frames = self.frames.split_off(at);
                 self.restore_evidence();
-                let exhausted = if let Some(slot) = self.generators.get_mut(&gen_id) {
-                    if let Some(rem) = &mut slot.remaining {
-                        if *rem == 0 {
-                            slot.run = GeneratorRun::Done;
-                            true
-                        } else {
-                            *rem -= 1;
-                            slot.run = GeneratorRun::Suspended {
-                                frames: Vec::new(),
-                                owner: old_owner,
-                                yield_binding: binding,
-                            };
-                            false
-                        }
-                    } else {
-                        slot.run = GeneratorRun::Suspended {
-                            frames: Vec::new(),
-                            owner: old_owner,
-                            yield_binding: binding,
-                        };
-                        false
-                    }
-                } else {
-                    false
-                };
+                let exhausted = generators::suspend_yield_slot(
+                    &mut self.generators,
+                    gen_id,
+                    old_owner,
+                    binding,
+                );
                 if exhausted {
                     self.scratch.push(yielded);
                     self.release_operands()?;
@@ -105,60 +86,15 @@ impl Machine<'_, '_> {
 
     fn seq_open(&mut self, binding: Local) -> Result<(), Error> {
         let source = self.scratch.pop().expect("seq source");
-        let state = if let Ok((backing_id, offset, len)) = self.heap.list_view(&source) {
-            let backing = self.heap.dup(&Value::Object(ObjectToken::from_raw(backing_id)))?;
-            self.heap.drop_value(source)?;
-            IteratorState::List {
-                backing,
-                next: offset,
-                end: offset + len,
-            }
-        } else {
-            let Value::Object(token) = &source else {
-                self.scratch.push(source);
-                return Err(Error::ExpectedSeq);
-            };
-            let seq_kind = match &self.heap.object(token.id())?.data {
-                Data::Seq(SeqData::FromList(list)) => Some((true, list.representation(), 0, None)),
-                Data::Seq(SeqData::Generator {
-                    execution,
-                    code,
-                    limit,
-                    ..
-                }) => {
-                    if *execution != self.execution {
-                        self.scratch.push(source);
-                        return Err(Error::ForeignSeq);
-                    }
-                    Some((false, Value::Unit, *code, *limit))
-                }
-                _ => None,
-            };
-            let Some((from_list, inner_list, code, limit)) = seq_kind else {
-                self.scratch.push(source);
-                return Err(Error::ExpectedSeq);
-            };
-            if from_list {
-                let (backing_id, offset, len) = self.heap.list_view(&inner_list)?;
-                let backing = self.heap.dup(&Value::Object(ObjectToken::from_raw(backing_id)))?;
-                self.heap.drop_value(source)?;
-                IteratorState::List {
-                    backing,
-                    next: offset,
-                    end: offset + len,
-                }
-            } else {
-                let id = self.handler_identity()?;
-                self.generators.insert(
-                    id,
-                    GeneratorSlot {
-                        run: GeneratorRun::Fresh { seq: source, code },
-                        remaining: limit,
-                    },
-                );
-                IteratorState::Generator { id }
-            }
-        };
+        let id = self.handler_identity()?;
+        let state = generators::open_iterator_state(
+            self.heap,
+            self.execution,
+            source,
+            id,
+            &mut self.generators,
+            Ok,
+        )?;
         let root = self.heap.allocate(Data::Iterator {
             execution: self.execution,
             state,
@@ -177,51 +113,18 @@ impl Machine<'_, '_> {
     }
 
     fn seq_next(&mut self, binding: Local) -> Result<(), Error> {
-        enum StepAction {
-            Element(Value),
-            Exhausted,
-            DriveGenerator(usize),
-        }
-        let Value::Iterator(handle) = &self.scratch[0] else {
-            return Err(Error::ExpectedIterator);
-        };
-        let handle = IteratorHandle::from_raw(handle.id(), handle.execution());
+        let iter_val = self.scratch[0].representation();
         self.release_operands()?;
-        let action = match self.heap.iterator_state_mut(self.execution, &handle)? {
-            IteratorState::List { backing, next, end } => {
-                if *next < *end {
-                    let index = *next;
-                    *next += 1;
-                    let Value::Object(backing_tok) = backing else {
-                        return Err(Error::ExpectedObject);
-                    };
-                    let backing_id = backing_tok.id();
-                    let elem = {
-                        let Data::Tagged { fields, .. } = &self.heap.object(backing_id)?.data
-                        else {
-                            return Err(Error::ExpectedObject);
-                        };
-                        fields[index].representation()
-                    };
-                    let owned = self.heap.dup(&elem)?;
-                    StepAction::Element(owned)
-                } else {
-                    StepAction::Exhausted
-                }
-            }
-            IteratorState::Generator { id } => StepAction::DriveGenerator(*id),
-            IteratorState::Exhausted => StepAction::Exhausted,
-        };
-        match action {
-            StepAction::Element(elem) => {
+        match generators::advance_iterator(self.heap, self.execution, &iter_val)? {
+            SeqNextStep::Element(elem) => {
                 let some = self.heap.construct("Prelude.Option.Some", vec![elem])?;
                 self.store(binding, some)
             }
-            StepAction::Exhausted => {
+            SeqNextStep::Exhausted => {
                 let none = self.heap.construct("Prelude.Option.None", vec![])?;
                 self.store(binding, none)
             }
-            StepAction::DriveGenerator(gen_id) => self.drive_generator(gen_id, binding),
+            SeqNextStep::DriveGenerator(gen_id) => self.drive_generator(gen_id, binding),
         }
     }
 
@@ -296,45 +199,30 @@ impl Machine<'_, '_> {
         if self.heap.list_view(&source).is_ok() {
             return self.store(binding, source);
         }
-        let Value::Object(token) = &source else {
-            self.scratch.push(source);
-            return Err(Error::ExpectedSeq);
-        };
-        let info = match &self.heap.object(token.id())?.data {
-            Data::Seq(SeqData::FromList(list)) => Some((true, list.representation(), 0, None)),
-            Data::Seq(SeqData::Generator {
-                execution,
-                code,
-                limit,
-                ..
-            }) => {
-                if *execution != self.execution {
-                    self.scratch.push(source);
-                    return Err(Error::ForeignSeq);
-                }
-                Some((false, Value::Unit, *code, *limit))
+        let kind = match generators::inspect_seq_source(self.heap, self.execution, &source, Ok) {
+            Ok(kind) => kind,
+            Err(Err(err) | Ok(err)) => {
+                self.scratch.push(source);
+                return Err(err);
             }
-            _ => None,
         };
-        let Some((from_list, inner_list, code, limit)) = info else {
-            self.scratch.push(source);
-            return Err(Error::ExpectedSeq);
-        };
-        if from_list {
-            let owned = self.heap.dup(&inner_list)?;
-            self.heap.drop_value(source)?;
-            self.store(binding, owned)
-        } else {
-            self.scratch.push(source);
-            self.scratch.push(Value::Unit);
-            self.call(
-                code,
-                Destination::GenerateStrict {
-                    items: Vec::new(),
-                    remaining: limit,
-                    binding,
-                },
-            )
+        match kind {
+            SeqSourceKind::ListBacking(owned) => {
+                self.heap.drop_value(source)?;
+                self.store(binding, owned)
+            }
+            SeqSourceKind::Generator { code, limit } => {
+                self.scratch.push(source);
+                self.scratch.push(Value::Unit);
+                self.call(
+                    code,
+                    Destination::GenerateStrict {
+                        items: Vec::new(),
+                        remaining: limit,
+                        binding,
+                    },
+                )
+            }
         }
     }
 }
