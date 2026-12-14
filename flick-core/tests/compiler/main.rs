@@ -8,6 +8,7 @@
 
 // `pub`, as each was a crate root: what a file exports still counts as used
 pub mod alias_kinds;
+pub mod bounded_buffer;
 pub mod builtin_provenance;
 pub mod consteval_node;
 pub mod counted_bigint_conversion;

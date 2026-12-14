@@ -599,3 +599,27 @@ fn erase_expr(expr: &mut Expr) {
     }
     expr.each_child_mut(&mut erase_expr);
 }
+
+#[test]
+fn nested_buffer_writer_binds_a_fresh_region() {
+    let source = r"module App exposing (overwrite)
+import Buffer
+import Buffer.Local as LocalBuffer
+
+overwrite : LocalBuffer.Mutable s Buffer.Managed 1 Int ->{mut s} Bool
+let overwrite b =
+  let make () = LocalBuffer.build Buffer.one 0 0 (fun dest -> ignore (LocalBuffer.set dest 0 4))
+  let other = LocalBuffer.build Buffer.one 0 0 (fun dest -> ignore (LocalBuffer.set dest 0 5))
+  match (make (), other) with
+  | (Some x, Some y) -> LocalBuffer.copy b 0 x && LocalBuffer.copy b 0 y
+  | _ -> false
+";
+    let mut module = lower_text("App", source).expect("well-typed buffer writers");
+    for release in [false, true] {
+        if release {
+            optimize(&mut module, &|_| true, &|_, _| None, &|_, _| None);
+        }
+        let errors = validate_module(&module);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+}
