@@ -164,7 +164,6 @@ fn is_ground_inner(ty: &Type, budget: &mut usize) -> bool {
     *budget = rem;
     match ty {
         Type::Meta(_) | Type::Skolem(_) | Type::Var(_) | Type::Error => false,
-        Type::Erased(inner) => is_ground_inner(inner, budget),
         Type::Con { .. } | Type::Symbol(_) => true,
         Type::Index(idx) => match &**idx {
             Index::Int(_) | Index::Char(_) => true,
@@ -189,6 +188,7 @@ fn is_ground_inner(ty: &Type, budget: &mut usize) -> bool {
                 })
                 && is_ground_inner(result, budget)
         }
+        Type::Erased(inner) => is_ground_inner(inner, budget),
         Type::Tuple(items) => items.iter().all(|t| is_ground_inner(t, budget)),
         Type::Record(row) | Type::Row(row) => {
             row.entries
@@ -259,7 +259,6 @@ fn check_cacheable_inner(
     *budget = rem;
     match ty {
         Type::Meta(_) | Type::Error => false,
-        Type::Erased(inner) => check_cacheable_inner(inner, skolems, budget),
         Type::Skolem(id) => {
             if let Some(list) = skolems.as_deref_mut()
                 && !list.contains(id)
@@ -300,6 +299,7 @@ fn check_cacheable_inner(
                 })
                 && check_cacheable_inner(result, skolems, budget)
         }
+        Type::Erased(inner) => check_cacheable_inner(inner, skolems, budget),
         Type::Tuple(items) => items
             .iter()
             .all(|t| check_cacheable_inner(t, skolems.as_deref_mut(), budget)),
