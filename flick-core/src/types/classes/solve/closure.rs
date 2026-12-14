@@ -1,8 +1,11 @@
 //! Superclass closure of assumptions in scope, including transitive expansion
 //! and diamond deduplication of quantified superclasses.
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 
+use super::cache::ClosureProbe;
 use super::{ClosedGivens, QuantGiven, QuantStep};
 use crate::types::Checker;
 use crate::types::classes::{Dict, split, super_slot, vars};
@@ -13,7 +16,32 @@ use crate::types::ty::{Binder, Type};
 impl Checker<'_> {
     /// The assumptions with their superclasses, transitively.
     pub fn closure(&self, givens: &[Type]) -> ClosedGivens {
-        self.closure_with(givens.iter().rev().map(|g| (g, None)))
+        (*self.closure_cached(givens)).clone()
+    }
+
+    /// Cached superclass closure returning a shared [`ClosedGivens`] handle so
+    /// repeated constraints in the same scope avoid rebuilding or cloning the
+    /// closure.
+    pub(in crate::types) fn closure_cached(&self, givens: &[Type]) -> Rc<ClosedGivens> {
+        let env_gen = self.env.generation;
+        match self.classes.cache.lookup_closure(
+            env_gen,
+            givens,
+            &self.classes.local,
+            &self.store.equalities,
+        ) {
+            ClosureProbe::Hit(hit) => hit,
+            ClosureProbe::Miss(key) => {
+                let built = Rc::new(self.closure_with(givens.iter().rev().map(|g| (g, None))));
+                self.classes
+                    .cache
+                    .store_closure(env_gen, key, Rc::clone(&built));
+                built
+            }
+            ClosureProbe::Skip => {
+                Rc::new(self.closure_with(givens.iter().rev().map(|g| (g, None))))
+            }
+        }
     }
 
     /// Like [`Self::closure`], using the pre-rendered dictionary parameter
@@ -34,7 +62,13 @@ impl Checker<'_> {
         base: &ClosedGivens,
         extra: &[(Type, Dict)],
     ) -> ClosedGivens {
-        let mut out = base.clone();
+        let mut out = ClosedGivens {
+            atomic: base.atomic.clone(),
+            quant: base.quant.clone(),
+            context_cache: OnceCell::new(),
+        };
+        let mut seen_atomic: HashSet<Type> = out.atomic.iter().map(|(t, _)| t.clone()).collect();
+        let mut seen_quant: HashSet<Type> = out.quant.iter().map(|q| q.canonical.clone()).collect();
         let mut path = Vec::new();
         for (constraint, dict) in extra {
             Self::visit_given(
@@ -42,6 +76,8 @@ impl Checker<'_> {
                 self.canon(constraint),
                 dict.clone(),
                 &mut path,
+                &mut seen_atomic,
+                &mut seen_quant,
                 &mut out,
             );
         }
@@ -53,6 +89,8 @@ impl Checker<'_> {
         g: Type,
         dict: Dict,
         path: &mut Vec<(String, String)>,
+        seen_atomic: &mut HashSet<Type>,
+        seen_quant: &mut HashSet<Type>,
         out: &mut ClosedGivens,
     ) {
         if let Type::Forall {
@@ -82,11 +120,12 @@ impl Checker<'_> {
                 &dict,
                 &steps,
                 &mut quant_path,
+                seen_quant,
                 &mut out.quant,
             );
             return;
         }
-        if out.atomic.iter().any(|(x, _)| *x == g) {
+        if !seen_atomic.insert(g.clone()) {
             return;
         }
         let Some(((module, name), _)) = split(&g) else {
@@ -107,7 +146,7 @@ impl Checker<'_> {
                 dict: Box::new(out.atomic[index].1.clone()),
                 class,
             };
-            Self::visit_given(checker, s, slot_dict, path, out);
+            Self::visit_given(checker, s, slot_dict, path, seen_atomic, seen_quant, out);
         }
         path.pop();
     }
@@ -117,16 +156,34 @@ impl Checker<'_> {
         givens: impl Iterator<Item = (&'a Type, Option<&'a str>)>,
     ) -> ClosedGivens {
         let mut out = ClosedGivens::default();
+        let mut seen_atomic = HashSet::new();
+        let mut seen_quant = HashSet::new();
         let mut path = Vec::new();
         for (g, name) in givens {
             if let Some((local, c)) = as_field_given(g) {
                 let c = self.canon(c);
-                Self::visit_given(self, c, Dict::Field(local.to_owned()), &mut path, &mut out);
+                Self::visit_given(
+                    self,
+                    c,
+                    Dict::Field(local.to_owned()),
+                    &mut path,
+                    &mut seen_atomic,
+                    &mut seen_quant,
+                    &mut out,
+                );
                 continue;
             }
             let g = self.canon(g);
             let shown = name.map_or_else(|| self.show_exact(&g), str::to_owned);
-            Self::visit_given(self, g, Dict::Given(shown), &mut path, &mut out);
+            Self::visit_given(
+                self,
+                g,
+                Dict::Given(shown),
+                &mut path,
+                &mut seen_atomic,
+                &mut seen_quant,
+                &mut out,
+            );
         }
         for (constraint, dict) in self.classes.local.iter().rev() {
             Self::visit_given(
@@ -134,6 +191,8 @@ impl Checker<'_> {
                 self.canon(constraint),
                 dict.clone(),
                 &mut path,
+                &mut seen_atomic,
+                &mut seen_quant,
                 &mut out,
             );
         }
@@ -151,10 +210,11 @@ impl Checker<'_> {
         base: &Dict,
         steps: &[QuantStep],
         path: &mut Vec<(String, String)>,
+        seen_quant: &mut HashSet<Type>,
         out: &mut Vec<QuantGiven>,
     ) {
         let canonical = canonical_quant(vars, premises, head);
-        if out.iter().any(|existing| existing.canonical == canonical) {
+        if !seen_quant.insert(canonical.clone()) {
             return;
         }
         out.push(QuantGiven {
@@ -212,12 +272,22 @@ impl Checker<'_> {
                     base,
                     &next_steps,
                     path,
+                    seen_quant,
                     out,
                 );
             } else {
                 let mut next_steps = steps.to_vec();
                 next_steps.push(QuantStep::Super(slot));
-                self.expand_quant(vars, premises, &sup, base, &next_steps, path, out);
+                self.expand_quant(
+                    vars,
+                    premises,
+                    &sup,
+                    base,
+                    &next_steps,
+                    path,
+                    seen_quant,
+                    out,
+                );
             }
         }
         path.pop();

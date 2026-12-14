@@ -14,6 +14,7 @@ mod exit;
 pub mod host;
 mod lazy;
 mod list_initialize;
+mod list_slice;
 mod numbers;
 pub(crate) mod seq;
 mod show;
@@ -101,6 +102,7 @@ natives! {
     RT, "listFoldEffect", 3 => list_fold;
     RT, "listLength", 1 => list_length;
     RT, "listGet", 2 => list_get;
+    RT, "listSlice", 3 => list_slice::slice;
     RT, "listFlatMap", 2 => list_flat_map;
     RT, "listFold", 3 => list_fold;
     RT, "listMap2", 3 => list_map2;
