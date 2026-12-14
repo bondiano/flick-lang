@@ -63,6 +63,7 @@ pub(super) fn key_box_fn_expr(gt: &GoType) -> String {
             elem.go_type(),
             super::list_typed::list_box_expr("v", elem)
         ),
+        GoType::Fun(_) => unreachable!("functions are not comparable HashMap keys"),
     }
 }
 
@@ -81,6 +82,7 @@ pub(super) fn key_unbox_fn_expr(gt: &GoType) -> String {
             elem.go_type(),
             super::list_typed::list_unbox_expr("v", elem, false)
         ),
+        GoType::Fun(_) => unreachable!("functions are not unboxed HashMap keys or Opt payloads"),
     }
 }
 

@@ -453,6 +453,7 @@ impl<'a> Gen<'a> {
                 t.eq_doc(a, ul, ur)
             }
             GoType::List(inner) => super::list_typed::list_eq_doc(self, ul, ur, inner).doc,
+            GoType::Fun(_) => unreachable!("functions are not specialized list elements"),
         };
         let eq_fn = closure(
             a,
@@ -479,6 +480,6 @@ impl<'a> Gen<'a> {
         if !self.input.lang.is(Lang::List, module, name) || args.len() != 1 {
             return None;
         }
-        self.go_type_of(Some(&args[0]))
+        GoType::of(self.input.lang, decls, Some(&args[0]))
     }
 }

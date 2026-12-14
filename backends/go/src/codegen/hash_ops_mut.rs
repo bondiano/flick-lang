@@ -159,10 +159,9 @@ impl<'a> Gen<'a> {
                 let m_doc = self.eval_value_arg(m_opt, piped);
                 (cb_doc, m_doc)
             } else {
-                let cb_v = self.expr(f_expr);
-                let cb_s = self.spill(cb_v);
+                let cb_t = self.eval_cb_spilled(f_expr);
                 let m_doc = self.eval_value_arg(m_opt, piped);
-                let cb_doc = self.dynamic_cb1(cb_s.doc, val_go.as_ref(), val_go.as_ref());
+                let cb_doc = self.finish_cb1_doc(cb_t, val_go.clone(), val_go.as_ref());
                 (cb_doc, m_doc)
             };
         let fb = self.context();
@@ -236,16 +235,9 @@ impl<'a> Gen<'a> {
             let m_doc = self.eval_value_arg(m_opt, piped);
             (cb_doc, m_doc)
         } else {
-            let cb_v = self.expr(f_expr);
-            let cb_s = self.spill(cb_v);
+            let cb_t = self.eval_cb_spilled(f_expr);
             let m_doc = self.eval_value_arg(m_opt, piped);
-            let cb_doc = self.dynamic_cb3(
-                cb_s.doc,
-                acc_ty.as_ref(),
-                val_go.as_ref(),
-                Some(&k_want),
-                acc_ty.as_ref(),
-            );
+            let cb_doc = self.finish_cb3_doc(cb_t, &p_tys, acc_ty.as_ref());
             (cb_doc, m_doc)
         };
         let v_ty = self.go_type_name(val_go.as_ref());
@@ -292,18 +284,11 @@ impl<'a> Gen<'a> {
         if let Some((params, body)) = peel_pure_lambda(cb_expr, 3) {
             return self.emit_lambda_cb(&[params[0], params[1], params[2]], p_tys, ret_ty, body);
         }
-        let cb_v = self.expr(cb_expr);
-        let cb_s = self.spill(cb_v);
-        self.dynamic_cb3(
-            cb_s.doc,
-            p_tys[0].as_ref(),
-            p_tys[1].as_ref(),
-            p_tys[2].as_ref(),
-            ret_ty,
-        )
+        let cb_t = self.eval_cb_spilled(cb_expr);
+        self.finish_cb3_doc(cb_t, p_tys, ret_ty)
     }
 
-    fn dynamic_cb3(
+    pub(super) fn dynamic_cb3(
         &mut self,
         fn_doc: Document<'a>,
         p0_ty: Option<&GoType>,

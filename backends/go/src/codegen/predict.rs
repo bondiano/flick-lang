@@ -37,17 +37,20 @@ impl Gen<'_> {
     ) -> Option<GoType> {
         match &e.kind {
             ExprKind::Lit(lit) => lit_go_type(lit),
-            ExprKind::Global { module, name, .. } => match self.shape_of(module, name) {
-                super::Shape::Var(gt) => gt,
-                super::Shape::Func { .. } => None,
-            },
-            ExprKind::Local(name) | ExprKind::Var(name) => {
-                if let Some((_, bound)) = extra.iter().rev().find(|(k, _)| *k == name) {
-                    bound.clone()
-                } else {
-                    self.go_types.get(name).cloned()
-                }
+            ExprKind::Global { module, name, .. } => self.predict_global(e, module, name),
+            ExprKind::Lambda { params, body } if self.specialized => self
+                .go_type_of(e.ty.as_deref())
+                .filter(|gt| matches!(gt, GoType::Fun(_)))
+                .or_else(|| self.fun_repr_from_params(params, body).map(GoType::Fun)),
+            ExprKind::Dicts(inner, dicts) if self.specialized && dicts.is_empty() => {
+                self.predict_go_type(inner, extra)
             }
+            ExprKind::Local(name) => self.predict_local(e, name, extra),
+            ExprKind::Var(name) => extra
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == name)
+                .map_or_else(|| self.go_types.get(name).cloned(), |(_, b)| b.clone()),
             ExprKind::Neg(num, _) | ExprKind::Binary(BinOp::Arith(_, num), _, _) => {
                 Some(GoType::Scalar(Native::of_num(*num)))
             }
@@ -92,6 +95,58 @@ impl Gen<'_> {
             ExprKind::List(_) | ExprKind::Generate { strict: true, .. } => self
                 .go_type_of(e.ty.as_deref())
                 .filter(|gt| matches!(gt, GoType::List(_))),
+            ExprKind::Record(_)
+            | ExprKind::Update(_, _)
+            | ExprKind::RecordOverlay(_, _)
+            | ExprKind::Field(_, _) => self.predict_record_expr(e, extra),
+            ExprKind::Unwrap(inner) => match self.predict_go_type(inner, extra) {
+                Some(GoType::Opt(repr)) => repr.payload_go_type(),
+                _ => None,
+            },
+            ExprKind::Block(stmts, result) => self.predict_block(stmts, result, extra),
+            ExprKind::If(_, then, other) => self.predict_if(e, then, other, extra),
+            ExprKind::Match(scrutinee, arms) => {
+                let s_ty = self.predict_go_type(scrutinee, extra);
+                self.match_go_type(e, s_ty.as_ref(), arms, extra)
+            }
+            _ => None,
+        }
+    }
+
+    fn predict_global(&self, e: &Expr, module: &str, name: &str) -> Option<GoType> {
+        match self.shape_of(module, name) {
+            super::Shape::Var(gt) => gt,
+            super::Shape::Func {
+                dicts: 0,
+                params,
+                effects,
+                ..
+            } if params > 0 && self.specialized => {
+                self.predict_fun_chain_ty(e.ty.as_deref(), params, effects)
+            }
+            super::Shape::Func { .. } => None,
+        }
+    }
+
+    fn predict_local(
+        &self,
+        e: &Expr,
+        name: &str,
+        extra: &[(&str, Option<GoType>)],
+    ) -> Option<GoType> {
+        if let Some((_, bound)) = extra.iter().rev().find(|(k, _)| *k == name) {
+            bound.clone()
+        } else if let Some(lf) = self.local_funcs.get(name) {
+            self.specialized
+                .then(|| self.predict_fun_chain_ty(e.ty.as_deref(), lf.params, lf.effects))
+                .flatten()
+        } else {
+            self.go_types.get(name).cloned()
+        }
+    }
+
+    fn predict_record_expr(&self, e: &Expr, extra: &[(&str, Option<GoType>)]) -> Option<GoType> {
+        match &e.kind {
             ExprKind::Record(fields) => self
                 .record_shape_of(e.ty.as_deref())
                 .filter(|s| s.matches_literal(fields))
@@ -116,16 +171,6 @@ impl Gen<'_> {
                 }
                 _ => None,
             },
-            ExprKind::Unwrap(inner) => match self.predict_go_type(inner, extra) {
-                Some(GoType::Opt(repr)) => repr.payload_go_type(),
-                _ => None,
-            },
-            ExprKind::Block(stmts, result) => self.predict_block(stmts, result, extra),
-            ExprKind::If(_, then, other) => self.predict_if(e, then, other, extra),
-            ExprKind::Match(scrutinee, arms) => {
-                let s_ty = self.predict_go_type(scrutinee, extra);
-                self.match_go_type(e, s_ty.as_ref(), arms, extra)
-            }
             _ => None,
         }
     }
@@ -199,6 +244,7 @@ impl Gen<'_> {
                     | GoType::Adt(_)
                     | GoType::Tuple(_)
                     | GoType::List(_)
+                    | GoType::Fun(_)
             )
             && (a.as_ref() == Some(&gt) || b.as_ref() == Some(&gt))
         {
@@ -259,8 +305,16 @@ impl Gen<'_> {
                         .or_else(|| self.predict_go_type(value, &scoped));
                     scoped.push((name.as_str(), v_ty));
                 }
-                Stmt::Fun { name, .. } => {
-                    scoped.push((name.as_str(), None));
+                Stmt::Fun {
+                    name, dicts, value, ..
+                } => {
+                    let f_ty = if self.specialized && dicts.is_empty() {
+                        self.go_type_of(value.ty.as_deref())
+                            .filter(|gt| matches!(gt, GoType::Fun(_)))
+                    } else {
+                        None
+                    };
+                    scoped.push((name.as_str(), f_ty));
                 }
                 Stmt::Assign(_, _) | Stmt::Expr(_) => {}
             }
@@ -441,6 +495,7 @@ impl Gen<'_> {
                     | GoType::Adt(_)
                     | GoType::Tuple(_)
                     | GoType::List(_)
+                    | GoType::Fun(_)
             )
             && arm_types.iter().any(|t| t.as_ref() == Some(&gt))
         {

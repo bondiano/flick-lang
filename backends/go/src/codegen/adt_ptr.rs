@@ -55,7 +55,7 @@ pub(super) fn attach_group_go_type(gt: &mut GoType, group: &Arc<PtrAdtGroup>) {
         GoType::Tuple(tup) => attach_group_tuple(tup, group),
         GoType::Opt(opt) => attach_group_opt(opt, group),
         GoType::List(elem) => attach_group_go_type(elem, group),
-        GoType::Scalar(_) | GoType::Ordering => {}
+        GoType::Scalar(_) | GoType::Ordering | GoType::Fun(_) => {}
     }
 }
 

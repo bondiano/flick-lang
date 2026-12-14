@@ -2,15 +2,13 @@
 //! slices `[]T` (`GoType::List`).
 
 use flick_backend_support::Known;
-use flick_ir::{BinOp, Expr, ExprKind, IrType, Lang};
+use flick_ir::{IrType, Lang};
 use flick_pretty::{Document, DocumentArena, docvec};
 
 use super::Gen;
 use super::adt::AdtOps;
 use super::arith::Native;
-use super::go_type::{
-    GoType, MAX_LAYOUT_DEPTH, OptPayload, OptRepr, TypeDecls, Typed, unfold_head,
-};
+use super::go_type::{GoType, MAX_LAYOUT_DEPTH, TypeDecls, unfold_head};
 use super::layout::{Code, call};
 use super::slot_opt_ops::{
     opt_box_expr, opt_cmp_expr, opt_eq_expr, opt_equal_with_expr, opt_hash_expr, opt_show_expr,
@@ -57,6 +55,7 @@ pub(super) fn list_box_expr(expr: &str, elem: &GoType) -> String {
             let body = list_box_expr("v", inner);
             format!("flickrt.ListFromGo({expr}, func(v {ty}) flickrt.Value {{ return {body} }})")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -122,6 +121,7 @@ pub(super) fn list_unbox_expr(expr: &str, elem: &GoType, nil_safe: bool) -> Stri
             let body = list_unbox_expr("v", inner, false);
             format!("{helper}({expr}, func(v flickrt.Value) {ty} {{ return {body} }})")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -185,6 +185,7 @@ pub(super) fn elem_eq_fn_expr(elem: &GoType) -> String {
             let body = list_eq_expr("a", "b", inner);
             format!("func(a, b {ty}) bool {{ return {body} }}")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -219,6 +220,7 @@ fn elem_equal_with_body(lhs: &str, rhs: &str, elem: &GoType) -> String {
         }
         GoType::Opt(repr) => opt_equal_with_expr(lhs, rhs, repr),
         GoType::List(inner) => list_equal_with_expr(lhs, rhs, inner),
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -239,6 +241,7 @@ pub(super) fn elem_cmp_fn_expr(elem: &GoType) -> String {
             let body = list_cmp_expr("a", "b", inner);
             format!("func(a, b {ty}) int8 {{ return {body} }}")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -259,6 +262,7 @@ pub(super) fn elem_hash_fn_expr(elem: &GoType) -> String {
             let body = list_hash_expr("x", inner);
             format!("func(x {ty}) int32 {{ return {body} }}")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -279,6 +283,7 @@ pub(super) fn elem_show_fn_expr(elem: &GoType) -> String {
             let body = list_show_expr("x", inner);
             format!("func(x {ty}) string {{ return {body} }}")
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -330,6 +335,7 @@ pub(super) fn list_box_doc<'a>(
                 [doc, a.text(a.alloc_str(&fn_s))],
             ))
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -387,6 +393,7 @@ pub(super) fn list_unbox_doc<'a>(
                 [doc, a.text(a.alloc_str(&fn_s))],
             ))
         }
+        GoType::Fun(_) => unreachable!("functions are not typed slice elements"),
     }
 }
 
@@ -450,102 +457,6 @@ pub(super) fn list_show_doc<'a>(g: &mut Gen<'a>, doc: Document<'a>, elem: &GoTyp
         "flickrt.ShowList",
         [doc, a.text(a.alloc_str(&fn_s))],
     ))
-}
-
-impl<'a> Gen<'a> {
-    pub(super) fn register_go_type_ops(&mut self, ty: &GoType, ops: AdtOps) {
-        self.register_go_type(ty);
-        match ty {
-            GoType::Record(r) => self.register_record_ops(r, ops),
-            GoType::Adt(a) => self.register_adt_ops(a, ops),
-            GoType::Tuple(t) => self.register_tuple_ops(t, ops),
-            GoType::Opt(repr) => register_opt_ops(self, repr, ops),
-            GoType::List(inner) => self.register_go_type_ops(inner, ops),
-            GoType::Scalar(_) | GoType::Ordering => {}
-        }
-    }
-
-    pub(super) fn try_typed_eq(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Typed<'a>> {
-        if let Some(repr) = self.compared_opt(lhs, rhs) {
-            return Some(self.compare_opt(op, lhs, rhs, &repr));
-        }
-        if let Some(shape) = self.compared_record(lhs, rhs) {
-            return Some(self.compare_record(op, lhs, rhs, &shape));
-        }
-        if let Some(shape) = self.compared_adt(lhs, rhs) {
-            return Some(self.compare_adt(op, lhs, rhs, &shape));
-        }
-        if let Some(shape) = self.compared_tuple(lhs, rhs) {
-            return Some(self.compare_tuple(op, lhs, rhs, &shape));
-        }
-        if matches!(
-            (&lhs.kind, &rhs.kind),
-            (ExprKind::List(_), ExprKind::List(_))
-        ) && let Some(typed) = self.try_list_lit_eq(op, lhs, rhs)
-        {
-            return Some(typed);
-        }
-        if let Some(elem) = self.compared_list(lhs, rhs) {
-            return Some(self.compare_list(op, lhs, rhs, &elem));
-        }
-        if self.specialized {
-            return self.try_specialized_list_eq(op, lhs, rhs);
-        }
-        None
-    }
-
-    pub(super) fn compared_list(&self, lhs: &Expr, rhs: &Expr) -> Option<GoType> {
-        let known = |e: &Expr| match self
-            .predict_go_type(e, &[])
-            .or_else(|| self.go_type_of(e.ty.as_deref()))
-        {
-            Some(GoType::List(elem)) => Some((*elem).clone()),
-            _ => None,
-        };
-        match (known(lhs), known(rhs)) {
-            (Some(a), Some(b)) if a == b => Some(a),
-            (Some(a), None) if matches!(rhs.kind, ExprKind::List(ref items) if items.is_empty()) => {
-                Some(a)
-            }
-            (None, Some(b)) if matches!(lhs.kind, ExprKind::List(ref items) if items.is_empty()) => {
-                Some(b)
-            }
-            _ => None,
-        }
-    }
-
-    pub(super) fn compare_list(
-        &mut self,
-        op: BinOp,
-        lhs: &Expr,
-        rhs: &Expr,
-        elem: &GoType,
-    ) -> Typed<'a> {
-        let want = Some(GoType::List(Box::new(elem.clone())));
-        let go = self.ordered_into(&[lhs, rhs], &[want.clone(), want]);
-        let eq = list_eq_doc(self, go[0].doc, go[1].doc, elem);
-        let a = self.a;
-        let code = if op == BinOp::NotEq {
-            docvec![a, "!", eq.doc].into()
-        } else {
-            eq
-        };
-        Typed {
-            code,
-            ty: Some(GoType::Scalar(Native::Bool)),
-        }
-    }
-}
-
-fn register_opt_ops(g: &mut Gen<'_>, repr: &OptRepr, ops: AdtOps) {
-    match repr {
-        OptRepr::Flag(OptPayload::Adt(a)) => g.register_adt_ops(a, ops),
-        OptRepr::Flag(OptPayload::Record(r)) => g.register_record_ops(r, ops),
-        OptRepr::Flag(OptPayload::Tuple(t)) => g.register_tuple_ops(t, ops),
-        OptRepr::Flag(OptPayload::List(elem)) => g.register_go_type_ops(elem, ops),
-        OptRepr::Flag(OptPayload::Nested(inner)) => register_opt_ops(g, inner, ops),
-        OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => {}
-    }
 }
 
 pub(super) fn empty_list_doc<'a>(a: &'a DocumentArena<'a>, elem: &GoType) -> Code<'a> {

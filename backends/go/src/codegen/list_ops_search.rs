@@ -322,15 +322,9 @@ impl<'a> Gen<'a> {
             let cd = self.compile_cb2(cb_expr, Some(*elem_a), Some(*elem_b), Some(elem_c.as_ref()));
             (sd, cd)
         } else {
-            let cv = self.expr(cb_expr);
-            let cs = self.spill(cv);
+            let cb_t = self.eval_cb_spilled(cb_expr);
             let sd = self.eval_slice_arg(self_opt, piped, &list_a);
-            let cd = self.dynamic_cb2(
-                cs.doc,
-                Some(elem_a.as_ref()),
-                Some(elem_b.as_ref()),
-                Some(elem_c.as_ref()),
-            );
+            let cd = self.finish_cb2_doc(cb_t, Some(*elem_a), Some(*elem_b), Some(elem_c.as_ref()));
             (sd, cd)
         };
         Some(Typed {
@@ -518,15 +512,19 @@ impl<'a> Gen<'a> {
                 });
             }
         }
-        let cv = self.expr(cb_expr);
-        let cs = self.spill(cv);
+        let cb_t = self.eval_cb_spilled(cb_expr);
         let xs_c = self.expr_into(xs_expr, Some(&list_gt));
         let xs_s = self.spill_typed(Typed {
             code: xs_c,
             ty: Some(list_gt.clone()),
         });
         let ys_d = self.eval_slice_arg(ys_opt, piped, &list_gt);
-        let cb_d = self.dynamic_cb2(cs.doc, Some(&elem), Some(&elem), Some(&ret_ty));
+        let cb_d = self.finish_cb2_doc(
+            cb_t,
+            Some((*elem).clone()),
+            Some((*elem).clone()),
+            Some(&ret_ty),
+        );
         let a = self.a;
         let et = a.alloc_str(&elem.go_type());
         let fb = self.context();

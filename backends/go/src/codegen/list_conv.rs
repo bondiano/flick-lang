@@ -7,10 +7,14 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use flick_ir::Span;
+use flick_ir::{BinOp, Expr, ExprKind, Span};
+use flick_pretty::docvec;
 
 use super::Gen;
-use super::go_type::{GoType, OptPayload, OptRepr};
+use super::adt::AdtOps;
+use super::arith::Native;
+use super::go_type::{GoType, OptPayload, OptRepr, Typed};
+use super::list_typed::list_eq_doc;
 use super::record::RecordSlot;
 use super::tuple::TupleSlot;
 
@@ -205,5 +209,101 @@ fn collect_record_slices(rec: &super::record::RecordShape, out: &mut Vec<String>
             }
             _ => {}
         }
+    }
+}
+
+impl<'a> Gen<'a> {
+    pub(super) fn register_go_type_ops(&mut self, ty: &GoType, ops: AdtOps) {
+        self.register_go_type(ty);
+        match ty {
+            GoType::Record(r) => self.register_record_ops(r, ops),
+            GoType::Adt(a) => self.register_adt_ops(a, ops),
+            GoType::Tuple(t) => self.register_tuple_ops(t, ops),
+            GoType::Opt(repr) => register_opt_ops(self, repr, ops),
+            GoType::List(inner) => self.register_go_type_ops(inner, ops),
+            GoType::Scalar(_) | GoType::Ordering | GoType::Fun(_) => {}
+        }
+    }
+
+    pub(super) fn try_typed_eq(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr) -> Option<Typed<'a>> {
+        if let Some(repr) = self.compared_opt(lhs, rhs) {
+            return Some(self.compare_opt(op, lhs, rhs, &repr));
+        }
+        if let Some(shape) = self.compared_record(lhs, rhs) {
+            return Some(self.compare_record(op, lhs, rhs, &shape));
+        }
+        if let Some(shape) = self.compared_adt(lhs, rhs) {
+            return Some(self.compare_adt(op, lhs, rhs, &shape));
+        }
+        if let Some(shape) = self.compared_tuple(lhs, rhs) {
+            return Some(self.compare_tuple(op, lhs, rhs, &shape));
+        }
+        if matches!(
+            (&lhs.kind, &rhs.kind),
+            (ExprKind::List(_), ExprKind::List(_))
+        ) && let Some(typed) = self.try_list_lit_eq(op, lhs, rhs)
+        {
+            return Some(typed);
+        }
+        if let Some(elem) = self.compared_list(lhs, rhs) {
+            return Some(self.compare_list(op, lhs, rhs, &elem));
+        }
+        if self.specialized {
+            return self.try_specialized_list_eq(op, lhs, rhs);
+        }
+        None
+    }
+
+    pub(super) fn compared_list(&self, lhs: &Expr, rhs: &Expr) -> Option<GoType> {
+        let known = |e: &Expr| match self
+            .predict_go_type(e, &[])
+            .or_else(|| self.go_type_of(e.ty.as_deref()))
+        {
+            Some(GoType::List(elem)) => Some((*elem).clone()),
+            _ => None,
+        };
+        match (known(lhs), known(rhs)) {
+            (Some(a), Some(b)) if a == b => Some(a),
+            (Some(a), None) if matches!(rhs.kind, ExprKind::List(ref items) if items.is_empty()) => {
+                Some(a)
+            }
+            (None, Some(b)) if matches!(lhs.kind, ExprKind::List(ref items) if items.is_empty()) => {
+                Some(b)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn compare_list(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        elem: &GoType,
+    ) -> Typed<'a> {
+        let want = Some(GoType::List(Box::new(elem.clone())));
+        let go = self.ordered_into(&[lhs, rhs], &[want.clone(), want]);
+        let eq = list_eq_doc(self, go[0].doc, go[1].doc, elem);
+        let a = self.a;
+        let code = if op == BinOp::NotEq {
+            docvec![a, "!", eq.doc].into()
+        } else {
+            eq
+        };
+        Typed {
+            code,
+            ty: Some(GoType::Scalar(Native::Bool)),
+        }
+    }
+}
+
+fn register_opt_ops(g: &mut Gen<'_>, repr: &OptRepr, ops: AdtOps) {
+    match repr {
+        OptRepr::Flag(OptPayload::Adt(a)) => g.register_adt_ops(a, ops),
+        OptRepr::Flag(OptPayload::Record(r)) => g.register_record_ops(r, ops),
+        OptRepr::Flag(OptPayload::Tuple(t)) => g.register_tuple_ops(t, ops),
+        OptRepr::Flag(OptPayload::List(elem)) => g.register_go_type_ops(elem, ops),
+        OptRepr::Flag(OptPayload::Nested(inner)) => register_opt_ops(g, inner, ops),
+        OptRepr::BoolSentinel | OptRepr::RefSentinel | OptRepr::Flag(_) => {}
     }
 }

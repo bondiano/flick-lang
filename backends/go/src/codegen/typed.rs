@@ -32,7 +32,11 @@ impl<'a> Gen<'a> {
 
     pub(super) fn go_type_of(&self, ty: Option<&IrType>) -> Option<GoType> {
         let decls = self.decls?;
-        GoType::of(self.input.lang, decls, ty)
+        if self.specialized {
+            GoType::of_specialized(self.input.lang, decls, ty)
+        } else {
+            GoType::of(self.input.lang, decls, ty)
+        }
     }
 
     pub(super) fn opt_repr_of(&self, ty: Option<&IrType>) -> Option<OptRepr> {
@@ -63,6 +67,7 @@ impl<'a> Gen<'a> {
             Some(GoType::Adt(s)) => s.box_doc(self.a, t.code.doc).into(),
             Some(GoType::Tuple(s)) => s.box_doc(self.a, t.code.doc).into(),
             Some(GoType::List(elem)) => list_box_doc(self.a, t.code.doc, &elem),
+            Some(GoType::Fun(fun)) => fun.box_doc(self.a, t.code.doc).into(),
             Some(GoType::Scalar(_) | GoType::Record(_)) | None => t.code,
         }
     }
@@ -72,6 +77,14 @@ impl<'a> Gen<'a> {
     pub(super) fn coerce(&mut self, t: Typed<'a>, want: Option<&GoType>) -> Code<'a> {
         if t.ty.as_ref() == want {
             return t.code;
+        }
+        if let (Some(GoType::Fun(actual)), Some(GoType::Fun(expected))) = (&t.ty, want)
+            && actual.params.len() == expected.params.len()
+            && actual.effectful == expected.effectful
+        {
+            self.register_go_type(&GoType::Fun(actual.clone()));
+            self.register_go_type(&GoType::Fun(expected.clone()));
+            return expected.adapt_doc(self.a, t.code.doc, actual).into();
         }
         let val = self.to_value(t);
         match want {
@@ -231,10 +244,23 @@ impl<'a> Gen<'a> {
         {
             return Some(lw);
         }
-        let th = self.typed_head(head)?;
-        (total >= th.params && last < th.params)
-            .then(|| th.types.param(last).cloned())
-            .flatten()
+        if let Some(th) = self.typed_head(head) {
+            if total >= th.params && last < th.params {
+                return th.types.param(last).cloned();
+            }
+            if total > th.params
+                && let Some(GoType::Fun(fun)) = th.types.result()
+            {
+                return fun.param_at(last - th.params).cloned();
+            }
+            return None;
+        }
+        if self.specialized
+            && let Some(GoType::Fun(fun)) = self.predict_go_type(head, &[])
+        {
+            return fun.param_at(last).cloned();
+        }
+        None
     }
 
     pub(super) fn typed_con_call(&self, make: &'a str, all: &[Code<'a>]) -> Typed<'a> {
@@ -352,15 +378,25 @@ impl<'a> Gen<'a> {
         if let Some(st) = self.stream_or_runtime_result_ty(e, extra) {
             return Some(st);
         }
-        if let ExprKind::Local(name) = &head.kind
-            && extra.iter().any(|(k, _)| k == name)
-        {
+        let shadowed_local =
+            matches!(&head.kind, ExprKind::Local(name) if extra.iter().any(|(k, _)| k == name));
+        if !shadowed_local && let Some(th) = self.typed_head(head) {
+            if given == th.params {
+                return th.types.result().cloned();
+            }
+            if given > th.params
+                && let Some(GoType::Fun(fun)) = th.types.result()
+            {
+                return fun.result_after(given - th.params).cloned();
+            }
             return None;
         }
-        let th = self.typed_head(head)?;
-        (given == th.params)
-            .then(|| th.types.result().cloned())
-            .flatten()
+        if self.specialized
+            && let Some(GoType::Fun(fun)) = self.predict_go_type(head, extra)
+        {
+            return fun.result_after(given).cloned();
+        }
+        None
     }
 
     pub(super) fn typed_call(
@@ -368,7 +404,7 @@ impl<'a> Gen<'a> {
         head: TypedHead<'a>,
         all: &[Code<'a>],
         exprs: &[&Expr],
-        e: &Expr,
+        result_expr: Option<&Expr>,
     ) -> Typed<'a> {
         let a = self.a;
         let TypedHead {
@@ -383,7 +419,7 @@ impl<'a> Gen<'a> {
             go.zip(self.go_type_of(of.ty.as_deref()).as_ref())
                 .is_some_and(|(go, flick)| go != flick)
         };
-        let mut wrong = differs(types.result(), e);
+        let mut wrong = result_expr.is_some_and(|e| differs(types.result(), e));
         let mut args = Vec::with_capacity(usize::from(takes_fiber) + all.len());
         if takes_fiber {
             args.push(self.context());
@@ -401,8 +437,11 @@ impl<'a> Gen<'a> {
             args.push(arg.doc);
         }
         if wrong {
+            let span = result_expr
+                .or_else(|| exprs.first().copied())
+                .map(|e| e.span);
             let message = format!("the Go types of `{f}` are not those of its Flick type");
-            self.errors.push((message, Some(e.span)));
+            self.errors.push((message, span));
         }
         Typed {
             code: Code::call(call(a, f, args)),

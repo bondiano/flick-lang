@@ -417,29 +417,38 @@ let rec dyn k n = if k <= 0 then n else dyn (k - 1) n
 bump : Int -> Int
 let bump n = dyn 1 (n + 1)
 
-pick2 : Int -> (Int -> Int -> Int)
+pick2 : Int -> { call : Int -> Int -> Int }
 let pick2 k =
   if k == 0 then
-    fun a b -> a * 10 + b
+    ({ call = fun a b -> a * 10 + b })
   else
-    fun a ->
-      let m = a * 10
-      fun b -> m + b
+    ({
+      call =
+        fun a ->
+          let m = a * 10
+          fun b -> m + b
+    })
 
-pick3 : Int -> (Int -> Int -> Int -> Int)
+pick3 : Int -> { call : Int -> Int -> Int -> Int }
 let pick3 k =
   if k == 0 then
-    fun a b c -> a * 100 + b * 10 + c
+    ({ call = fun a b c -> a * 100 + b * 10 + c })
   else if k == 1 then
-    fun a ->
-      let m = a * 100
-      fun b c -> m + b * 10 + c
+    ({
+      call =
+        fun a ->
+          let m = a * 100
+          fun b c -> m + b * 10 + c
+    })
   else
-    fun a ->
-      let m1 = a * 100
-      fun b ->
-        let m2 = m1 + b * 10
-        fun c -> m2 + c
+    ({
+      call =
+        fun a ->
+          let m1 = a * 100
+          fun b ->
+            let m2 = m1 + b * 10
+            fun c -> m2 + c
+    })
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
@@ -450,15 +459,15 @@ let main () =
   let f3b = pick3 (z + 1)
   let f3c = pick3 (z + 2)
   let x = z + 3
-  let p2a = f2a x (bump x)
-  let p2b = f2b x (bump x)
-  let p3a = f3a 1 2 (bump (z + 2))
-  let p3b = f3a (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
-  let p3c = f3b (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
-  let p3d = f3c (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
+  let p2a = f2a.call x (bump x)
+  let p2b = f2b.call x (bump x)
+  let p3a = f3a.call 1 2 (bump (z + 2))
+  let p3b = f3a.call (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
+  let p3c = f3b.call (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
+  let p3d = f3c.call (bump (z + 1)) (bump (z + 2)) (bump (z + 3))
   let mut mv = 10
   let flag = z == 0
-  let m = f2a mv (
+  let m = f2a.call mv (
     if flag then
       mv = 99
       5
@@ -526,13 +535,13 @@ let early3 n =
   let q = Int.unsafe_div 1 n
   fun () () -> q
 
-through3 : (Int -> Unit -> Unit -> Int) ->{Host.Console} Int
-let through3 f = f 0 (Platform.stdout_line "mid") (Platform.stdout_line "late")
+through3 : { call : Int -> Unit -> Unit -> Int } ->{Host.Console} Int
+let through3 box = box.call 0 (Platform.stdout_line "mid") (Platform.stdout_line "late")
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line "before"
-  ignore (through3 early3)
+  ignore (through3 { call = early3 })
 "#;
     for release in [false, true] {
         let (art, diags) = build_go_program(panic_src, release);

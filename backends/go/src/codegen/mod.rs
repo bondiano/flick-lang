@@ -41,6 +41,11 @@ mod foreign_pkg_abi;
 mod foreign_pkg_conv;
 mod foreign_pkg_spec;
 mod foreign_sig;
+mod fun_call;
+mod fun_lambda;
+mod fun_repr;
+#[cfg(test)]
+mod fun_repr_tests;
 mod generate;
 mod global;
 mod go_type;
