@@ -134,7 +134,7 @@ pub(super) fn records(modules: &[&Module], lang: &Known, decls: &TypeDecls) -> R
             for ctor in &decl.constructors {
                 known.insert((m.name.as_str(), ctor.name.as_str()));
                 if let [field_ty] = ctor.fields.as_slice()
-                    && let Some(shape) = RecordShape::of(lang, decls, Some(field_ty))
+                    && let Some(shape) = RecordShape::of_own_ctor(lang, decls, Some(field_ty))
                 {
                     out.entry((m.name.clone(), ctor.name.clone()))
                         .or_insert(shape);

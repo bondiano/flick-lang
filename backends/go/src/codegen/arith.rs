@@ -331,9 +331,10 @@ impl<'a> Gen<'a> {
         self.register_adt(shape);
         let want = Some(GoType::Adt(shape.clone()));
         let go = self.ordered_into(&[lhs, rhs], &[want.clone(), want]);
-        let doc = if shape.has_discriminant() {
-            let cmp = if op == BinOp::NotSame { " != " } else { " == " };
-            docvec![a, "(", go[0].doc, ".tag", cmp, go[1].doc, ".tag)"]
+        let doc = if let Some(cmp_doc) =
+            shape.tag_eq_doc(a, op == BinOp::NotSame, go[0].doc, go[1].doc)
+        {
+            cmp_doc
         } else {
             for code in go {
                 self.discard_code(code);

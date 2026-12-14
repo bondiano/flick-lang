@@ -19,6 +19,9 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.BoxOptBigInt", [v]),
             OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.BoxOptOrdering", [v]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.BoxOptValue", [v]),
+            OptRepr::Flag(OptPayload::Adt(adt)) => {
+                call(a, "flickrt.BoxOpt", [v, a.text(a.alloc_str(&adt.box_fn()))])
+            }
             OptRepr::Flag(OptPayload::Record(_)) => call(a, "flickrt.BoxOptAny", [v]),
             OptRepr::Flag(OptPayload::Tuple(t)) => {
                 call(a, "flickrt.BoxOpt", [v, a.text(a.alloc_str(&t.box_fn()))])
@@ -48,6 +51,11 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.AsOptBigInt", [v]),
             OptRepr::Flag(OptPayload::Ordering) => call(a, "flickrt.AsOptOrdering", [v]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.AsOptValue", [v]),
+            OptRepr::Flag(OptPayload::Adt(adt)) => call(
+                a,
+                "flickrt.UnboxOpt",
+                [v, a.text(a.alloc_str(&adt.unbox_fn()))],
+            ),
             OptRepr::Flag(OptPayload::Record(r)) => call(
                 a,
                 "flickrt.UnboxOpt",
@@ -87,6 +95,11 @@ impl OptRepr {
             OptRepr::Flag(OptPayload::Float) => call(a, "flickrt.EqOptFloat", [lhs, rhs]),
             OptRepr::Flag(OptPayload::BigInt) => call(a, "flickrt.EqOptBigInt", [lhs, rhs]),
             OptRepr::Flag(OptPayload::Value) => call(a, "flickrt.EqOptValue", [lhs, rhs]),
+            OptRepr::Flag(OptPayload::Adt(adt)) => call(
+                a,
+                "flickrt.EqOpt",
+                [lhs, rhs, a.text(a.alloc_str(&adt.eq_fn()))],
+            ),
             OptRepr::Flag(OptPayload::Record(r)) => call(
                 a,
                 "flickrt.EqOpt",
@@ -129,6 +142,11 @@ pub(super) fn opt_as_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => "flickrt.AsOptBigInt".to_owned(),
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.AsOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.AsOptValue".to_owned(),
+        OptRepr::Flag(OptPayload::Adt(adt)) => format!(
+            "func(v flickrt.Value) {} {{ return flickrt.UnboxOpt(v, {}) }}",
+            repr.go_type(),
+            adt.unbox_fn()
+        ),
         OptRepr::Flag(OptPayload::Record(r)) => format!(
             "func(v flickrt.Value) {} {{ return flickrt.UnboxOpt(v, {}) }}",
             repr.go_type(),
@@ -163,6 +181,9 @@ pub(super) fn opt_box_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.BoxOptBigInt({expr})"),
         OptRepr::Flag(OptPayload::Ordering) => format!("flickrt.BoxOptOrdering({expr})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.BoxOptValue({expr})"),
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.BoxOpt({expr}, {})", adt.box_fn())
+        }
         OptRepr::Flag(OptPayload::Record(_)) => format!("flickrt.BoxOptAny({expr})"),
         OptRepr::Flag(OptPayload::Tuple(t)) => {
             format!("flickrt.BoxOpt({expr}, {})", t.box_fn())
@@ -189,7 +210,9 @@ pub(super) fn opt_box_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.BoxOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.BoxOptValue".to_owned(),
         OptRepr::Flag(OptPayload::Record(r)) => format!("flickrt.BoxOptAny[{}]", r.go_type()),
-        OptRepr::Flag(OptPayload::Tuple(_) | OptPayload::List(_) | OptPayload::Nested(_)) => {
+        OptRepr::Flag(
+            OptPayload::Adt(_) | OptPayload::Tuple(_) | OptPayload::List(_) | OptPayload::Nested(_),
+        ) => {
             format!(
                 "func(v {}) flickrt.Value {{ return {} }}",
                 repr.go_type(),
@@ -209,6 +232,9 @@ pub(super) fn opt_unbox_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.FieldOptBigInt({expr})"),
         OptRepr::Flag(OptPayload::Ordering) => format!("flickrt.FieldOptOrdering({expr})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.FieldOptValue({expr})"),
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.FieldOpt({expr}, {})", adt.unbox_fn())
+        }
         OptRepr::Flag(OptPayload::Record(r)) => {
             format!("flickrt.FieldOpt({expr}, {})", r.unbox_fn())
         }
@@ -237,7 +263,8 @@ fn opt_unbox_fn(repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Ordering) => "flickrt.FieldOptOrdering".to_owned(),
         OptRepr::Flag(OptPayload::Value) => "flickrt.FieldOptValue".to_owned(),
         OptRepr::Flag(
-            OptPayload::Record(_)
+            OptPayload::Adt(_)
+            | OptPayload::Record(_)
             | OptPayload::Tuple(_)
             | OptPayload::List(_)
             | OptPayload::Nested(_),
@@ -260,6 +287,9 @@ pub(super) fn opt_eq_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Float) => format!("flickrt.EqOptFloat({lhs}, {rhs})"),
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.EqOptBigInt({lhs}, {rhs})"),
         OptRepr::Flag(OptPayload::Value) => format!("flickrt.EqOptValue({lhs}, {rhs})"),
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.EqOpt({lhs}, {rhs}, {})", adt.eq_fn())
+        }
         OptRepr::Flag(OptPayload::Record(r)) => {
             format!("flickrt.EqOpt({lhs}, {rhs}, {})", r.eq_fn())
         }
@@ -313,6 +343,10 @@ pub(super) fn opt_equal_with_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> Strin
         OptRepr::Flag(OptPayload::Value) => {
             format!("flickrt.EqualWithOptValue({lhs}, {rhs}, strictZero)")
         }
+        OptRepr::Flag(OptPayload::Adt(adt)) => format!(
+            "flickrt.EqualWithOpt({lhs}, {rhs}, {}, strictZero)",
+            adt.equal_with_fn()
+        ),
         OptRepr::Flag(OptPayload::Record(r)) => format!(
             "flickrt.EqualWithOpt({lhs}, {rhs}, func(x, y {}, strictZero bool) bool {{ return {} }}, strictZero)",
             r.go_type(),

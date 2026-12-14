@@ -178,6 +178,13 @@ fn collect_opt_slices(repr: &OptRepr, direction: ListConvDirection, out: &mut Ve
     match repr {
         OptRepr::Flag(OptPayload::List(elem)) => out.push(format!("[]{}", elem.go_type())),
         OptRepr::Flag(OptPayload::Nested(inner)) => collect_opt_slices(inner, direction, out),
+        OptRepr::Flag(OptPayload::Adt(adt)) if direction == ListConvDirection::Unbox => {
+            for s in &adt.slots {
+                if let super::adt::AdtSlot::List(elem) = s {
+                    out.push(format!("[]{}", elem.go_type()));
+                }
+            }
+        }
         OptRepr::Flag(OptPayload::Record(rec)) if direction == ListConvDirection::Unbox => {
             collect_record_slices(rec, out);
         }

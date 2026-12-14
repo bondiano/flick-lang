@@ -164,6 +164,36 @@ impl RecordShape {
         Some(RecordShape { fields: out })
     }
 
+    /// Record shape for a constructor declared over a closed record (`own::records`),
+    /// stored inside an erased `T_Module__Ctor` struct. Unlike [`Self::of`], which
+    /// requires substitution invariance across polymorphic and monomorphic call sites,
+    /// `T_Module__Ctor` is one declaration-site Go struct shared across all
+    /// instantiations, so substitution-dependent fields fall back to
+    /// [`RecordSlot::Value`] while concrete invariant fields stay unboxed.
+    pub(super) fn of_own_ctor(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+    ) -> Option<RecordShape> {
+        let unfolded = unfold_head(decls, ty?).ok()?;
+        let IrType::Record { fields, tail: None } = &*unfolded else {
+            return None;
+        };
+        let mut out = Vec::with_capacity(fields.len());
+        for (label, field_ty) in fields {
+            let slot = match Self::field_slot(lang, decls, field_ty, 1) {
+                FieldSlot::Slot(s) => s,
+                FieldSlot::Erased => RecordSlot::Value,
+            };
+            out.push((label.clone(), slot));
+        }
+        out.sort_by(|a, b| canonical_key_cmp(&a.0, &b.0));
+        if out.windows(2).any(|w| w[0].0 == w[1].0) {
+            return None;
+        }
+        Some(RecordShape { fields: out })
+    }
+
     pub(super) fn from_labels(labels: &[String]) -> RecordShape {
         let mut out: Vec<(String, RecordSlot)> = labels
             .iter()

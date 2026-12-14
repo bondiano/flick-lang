@@ -19,6 +19,9 @@ pub(super) fn opt_cmp_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Ordering) => {
             format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdOrdering)")
         }
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.OrdOpt({lhs}, {rhs}, {})", adt.cmp_fn())
+        }
         OptRepr::Flag(OptPayload::Record(r)) => {
             format!("flickrt.OrdOpt({lhs}, {rhs}, {})", r.cmp_fn())
         }
@@ -58,6 +61,9 @@ pub(super) fn opt_hash_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::Ordering) => {
             format!("flickrt.HashOpt({expr}, flickrt.HashOrdering)")
         }
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.HashOpt({expr}, {})", adt.hash_fn())
+        }
         OptRepr::Flag(OptPayload::Record(r)) => {
             format!("flickrt.HashOpt({expr}, {})", r.hash_fn())
         }
@@ -96,6 +102,9 @@ pub(super) fn opt_show_expr(expr: &str, repr: &OptRepr) -> String {
         OptRepr::Flag(OptPayload::BigInt) => format!("flickrt.ShowOpt({expr}, flickrt.ShowBigInt)"),
         OptRepr::Flag(OptPayload::Ordering) => {
             format!("flickrt.ShowOpt({expr}, flickrt.ShowOrdering)")
+        }
+        OptRepr::Flag(OptPayload::Adt(adt)) => {
+            format!("flickrt.ShowOpt({expr}, {})", adt.show_fn())
         }
         OptRepr::Flag(OptPayload::Record(r)) => {
             format!("flickrt.ShowOpt({expr}, {})", r.show_fn())

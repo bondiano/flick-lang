@@ -39,6 +39,8 @@ mod projection_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]
+mod recursive_adt_tests;
+#[cfg(test)]
 mod ref_tests;
 #[cfg(test)]
 mod runtime_reach_tests;

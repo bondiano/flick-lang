@@ -17,13 +17,8 @@ fn the_arms_of_one_constructor_test_it_once() {
          main : Unit ->{{Host.Console; AppError}} Unit\nlet main () = Platform.stdout_line (name Dot)\n"
     ));
     // one test of `Pair` for its three arms, then of its first field
-    assert_eq!(go.matches("Is_T_App__Pair(l_s)").count(), 1, "{go}");
-    assert_eq!(
-        go.matches("Is_T_App__Line(l_s.(*T_App__Pair).f[0])")
-            .count(),
-        1,
-        "{go}"
-    );
+    assert_eq!(go.matches("(l_s.tag == 2)").count(), 1, "{go}");
+    assert_eq!(go.matches("(l_s.f0.tag == 1)").count(), 1, "{go}");
     // the catch-all is written once: the tests that fail fall to it
     assert_eq!(go.matches("return \"other\"").count(), 1, "{go}");
     assert!(!go.contains("goto arm_"), "{go}");

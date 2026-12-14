@@ -31,7 +31,7 @@ impl TypeShapes {
             self.record_shapes.entry(shape).or_default().merge(ops);
         }
         for (shape, ops) in mem::take(&mut g.adt_shapes) {
-            self.adt_shapes.entry(shape).or_default().merge(ops);
+            merge_adt_shape(&mut self.adt_shapes, &shape, ops);
         }
         for (shape, ops) in mem::take(&mut g.tuple_shapes) {
             self.tuple_shapes.entry(shape).or_default().merge(ops);
@@ -47,7 +47,7 @@ impl TypeShapes {
             self.record_shapes.entry(shape).or_default().merge(ops);
         }
         for (shape, ops) in other.adt_shapes {
-            self.adt_shapes.entry(shape).or_default().merge(ops);
+            merge_adt_shape(&mut self.adt_shapes, &shape, ops);
         }
         for (shape, ops) in other.tuple_shapes {
             self.tuple_shapes.entry(shape).or_default().merge(ops);
@@ -280,6 +280,29 @@ fn child_ops(parent: AdtOps, parent_needs_eq_with: bool, child_comparable: bool)
     out
 }
 
+pub(super) fn merge_adt_shape(
+    map: &mut BTreeMap<AdtShape, AdtOps>,
+    key: &AdtShape,
+    ops: AdtOps,
+) -> bool {
+    if let Some((existing_key, existing_ops)) = map.remove_entry(key) {
+        let mut merged_ops = existing_ops;
+        let ops_changed = merged_ops.merge(ops);
+        let replace_key = (existing_key.variants.is_empty() && !key.variants.is_empty())
+            || (existing_key.group.is_none() && key.group.is_some());
+        let kept = if replace_key {
+            key.clone()
+        } else {
+            existing_key
+        };
+        map.insert(kept, merged_ops);
+        ops_changed || replace_key
+    } else {
+        map.insert(key.clone(), ops);
+        true
+    }
+}
+
 fn merge_entry<K: Ord + Clone>(map: &mut BTreeMap<K, AdtOps>, key: &K, ops: AdtOps) -> bool {
     let mut inserted = false;
     let entry = map.entry(key.clone()).or_insert_with(|| {
@@ -331,7 +354,7 @@ fn close_go_type(
         GoType::Record(rec) => merge_entry(&mut ts.record_shapes, rec, derived_flags(parent)),
         GoType::Adt(adt) => {
             let prop = child_ops(parent, parent_needs_eq_with, adt.is_go_comparable());
-            merge_entry(&mut ts.adt_shapes, adt, prop)
+            merge_adt_shape(&mut ts.adt_shapes, adt, prop)
         }
         GoType::Tuple(tup) => {
             let prop = child_ops(parent, parent_needs_eq_with, tup.is_go_comparable());
@@ -389,7 +412,7 @@ fn close_adts(ts: &mut TypeShapes, records: &own::Records, fields: &own::CtorFie
     for (shape, ops) in snapshot {
         let eq_w = ops.has(AdtOps::EQ_WITH);
         for slot in &shape.slots {
-            if let Some(gt) = slot.to_go_type() {
+            if let Some(gt) = shape.slot_go_type(slot) {
                 changed |= close_go_type(ts, &gt, ops, eq_w);
             }
         }

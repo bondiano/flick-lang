@@ -38,6 +38,7 @@ fn opt_payload_go_type(p: &OptPayload) -> Option<GoType> {
         OptPayload::BigInt => Some(GoType::Scalar(Native::BigInt)),
         OptPayload::Ordering => Some(GoType::Ordering),
         OptPayload::Value => None,
+        OptPayload::Adt(a) => Some(GoType::Adt((**a).clone())),
         OptPayload::Record(r) => Some(GoType::Record((**r).clone())),
         OptPayload::Tuple(t) => Some(GoType::Tuple((**t).clone())),
         OptPayload::List(elem) => Some(GoType::List(elem.clone())),
@@ -464,11 +465,11 @@ impl<'a> Gen<'a> {
             return None;
         };
         let shape = match expected {
-            ExpectedGo::Exact(Some(GoType::Adt(s))) if !s.is_result => s.clone(),
+            ExpectedGo::Exact(Some(GoType::Adt(s))) if !s.is_result && !s.is_pointer() => s.clone(),
             ExpectedGo::Any => self
                 .unwrap_schema_arg_ty(e.ty.as_deref())
                 .and_then(|ty| self.adt_shape_of(Some(&ty)))
-                .filter(|s| !s.is_result)?,
+                .filter(|s| !s.is_result && !s.is_pointer())?,
             ExpectedGo::Exact(_) => return None,
         };
         if cases.len() != shape.variants.len() {
