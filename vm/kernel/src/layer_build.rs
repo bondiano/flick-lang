@@ -4,28 +4,20 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
-use flick_vm_core::{CauseToken, Data, Error, LayerData, ObjectId, Value};
-use flick_vm_stdlib::FuelCounter;
-use flick_vm_stdlib::primitives;
+use flick_vm_core::Error;
 use flick_vm_stdlib::runtime::coop::MEMO_REF_KEY;
-use flick_vm_stdlib::runtime::layers::{eval_static_layer_to_context, layer_is_static};
 
 use crate::async_types::{
     LayerBuildTarget, MemoEntry, MemoEntryState, MemoMapState, MemoRestore, ParkReason,
     PendingProvide, Provider,
 };
-use crate::evidence::{OwnerEvidence, owner_handle};
+use crate::evidence::OwnerEvidence;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::{KernelLayerStep, KernelRuntimeHeap};
 use crate::layer_merge::{restore_fiber_memo, set_fiber_memo, start_layer_merge_all};
 use crate::layers::{LayerBuildFinishArgs, LayerHost};
 use crate::scopes::{Finalizer, OwnerState, ScopeOutcome};
-
-enum LayerBuildKind {
-    Dynamic { memo: bool, build_rep: Value },
-    Fresh(Value),
-    OrDie(Value),
-    MergeAll(Vec<Value>),
-    ForeignHandle { execution: usize, host_id: u64 },
-}
+use crate::value::{KernelCause, KernelValue};
 
 /// Allocates a new hierarchical memo map optionally inheriting entries from `parent`.
 pub fn alloc_memo_map<H: LayerHost>(host: &mut H, parent: Option<usize>) -> usize {
@@ -42,17 +34,8 @@ pub fn alloc_memo_map<H: LayerHost>(host: &mut H, parent: Option<usize>) -> usiz
 }
 
 /// Validates and extracts a `MemoMap` id owned by the current VM execution.
-pub fn memo_map_id_of<H: LayerHost>(host: &H, val: &Value) -> Result<usize, Error> {
-    let Value::Object(tok) = val else {
-        return Err(Error::ExpectedMemoMap);
-    };
-    let Data::MemoMap { execution, id } = &host.l_heap().object(tok.id())?.data else {
-        return Err(Error::ExpectedMemoMap);
-    };
-    if *execution != host.l_execution() {
-        return Err(Error::ExpectedMemoMap);
-    }
-    Ok(*id)
+pub fn memo_map_id_of<H: LayerHost>(host: &H, val: &H::Val) -> Result<usize, Error> {
+    host.l_heap().k_memo_map_id_of(host.l_execution(), val)
 }
 
 /// Returns a fresh child `MemoMap` inheriting from the fiber's active `MEMO_REF_KEY`
@@ -74,10 +57,10 @@ pub fn layer_memo_intrinsic<H: LayerHost>(
     match op {
         LayerIntrinsic::LayerMakeMemoMap => {
             let dropped = mem::take(host.l_scratch_mut());
-            host.l_heap_mut().drop_values(dropped)?;
+            host.l_heap_mut().k_drop_values(dropped)?;
             let id = alloc_memo_map(host, None);
             let execution = host.l_execution();
-            let val = host.l_heap_mut().allocate(Data::MemoMap { execution, id });
+            let val = host.l_heap_mut().k_alloc_memo_map(execution, id);
             host.l_store_value(binding, val)
         }
         LayerIntrinsic::LayerForkMemoMap => {
@@ -85,22 +68,22 @@ pub fn layer_memo_intrinsic<H: LayerHost>(
             let parent_id = match memo_map_id_of(host, &parent_val) {
                 Ok(id) => id,
                 Err(err) => {
-                    host.l_heap_mut().drop_value(parent_val)?;
+                    host.l_heap_mut().k_drop(parent_val)?;
                     return Err(err);
                 }
             };
-            host.l_heap_mut().drop_value(parent_val)?;
+            host.l_heap_mut().k_drop(parent_val)?;
             let id = alloc_memo_map(host, Some(parent_id));
             let execution = host.l_execution();
-            let val = host.l_heap_mut().allocate(Data::MemoMap { execution, id });
+            let val = host.l_heap_mut().k_alloc_memo_map(execution, id);
             host.l_store_value(binding, val)
         }
         LayerIntrinsic::LayerCurrentMemoMap => {
             let dropped = mem::take(host.l_scratch_mut());
-            host.l_heap_mut().drop_values(dropped)?;
+            host.l_heap_mut().k_drop_values(dropped)?;
             let id = current_or_forked_memo_id(host)?;
             let execution = host.l_execution();
-            let val = host.l_heap_mut().allocate(Data::MemoMap { execution, id });
+            let val = host.l_heap_mut().k_alloc_memo_map(execution, id);
             host.l_store_value(binding, val)
         }
         LayerIntrinsic::LayerBuild => {
@@ -108,7 +91,7 @@ pub fn layer_memo_intrinsic<H: LayerHost>(
             let memo_id = match current_or_forked_memo_id(host) {
                 Ok(id) => id,
                 Err(err) => {
-                    host.l_heap_mut().drop_value(layer)?;
+                    host.l_heap_mut().k_drop(layer)?;
                     return Err(err);
                 }
             };
@@ -128,11 +111,11 @@ pub fn layer_memo_intrinsic<H: LayerHost>(
             let memo_id = match memo_map_id_of(host, &memo_val) {
                 Ok(id) => id,
                 Err(err) => {
-                    host.l_heap_mut().drop_values(vec![memo_val, layer])?;
+                    host.l_heap_mut().k_drop_values(vec![memo_val, layer])?;
                     return Err(err);
                 }
             };
-            host.l_heap_mut().drop_value(memo_val)?;
+            host.l_heap_mut().k_drop(memo_val)?;
             let owner = host.l_current_owner();
             begin_build_layer(
                 host,
@@ -151,8 +134,8 @@ pub fn layer_memo_intrinsic<H: LayerHost>(
 /// inside a dedicated owner scope first.
 pub fn begin_dynamic_layer_run<H: LayerHost>(
     host: &mut H,
-    layer: Value,
-    body_thunk: Value,
+    layer: H::Val,
+    body_thunk: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let previous = host.l_current_owner();
@@ -162,7 +145,12 @@ pub fn begin_dynamic_layer_run<H: LayerHost>(
     let memo_id = current_or_forked_memo_id(host)?;
     let prev_memo = set_fiber_memo(host, memo_id);
     host.l_set_current_owner(owner);
-    let ev = OwnerEvidence::from_owner(&owner_handle(host.l_heap(), host.l_execution(), owner));
+    let execution = host.l_execution();
+    let ev = OwnerEvidence {
+        heap: host.l_heap().k_identity(),
+        execution,
+        index: owner,
+    };
     host.l_set_current_evidence(Some(ev));
     let pid = *host.l_next_provide_mut();
     *host.l_next_provide_mut() = pid.checked_add(1).expect("provide id overflow");
@@ -191,7 +179,7 @@ pub fn begin_dynamic_layer_run<H: LayerHost>(
 pub fn deliver_layer_build_ok<H: LayerHost>(
     host: &mut H,
     target: LayerBuildTarget<H::Binding>,
-    ctx: Value,
+    ctx: H::Val,
 ) -> Result<(), Error> {
     match target {
         LayerBuildTarget::Local(binding) => host.l_store_value(binding, ctx),
@@ -207,7 +195,7 @@ pub fn deliver_layer_build_ok<H: LayerHost>(
 pub fn deliver_layer_build_err<H: LayerHost>(
     host: &mut H,
     target: LayerBuildTarget<H::Binding>,
-    cause: CauseToken,
+    cause: H::Cause,
 ) -> Result<(), Error> {
     match target {
         LayerBuildTarget::Local(_) | LayerBuildTarget::Top => {
@@ -223,7 +211,7 @@ pub fn deliver_layer_build_err<H: LayerHost>(
 pub fn complete_dynamic_provide_ok<H: LayerHost>(
     host: &mut H,
     pid: usize,
-    built_ctx: Value,
+    built_ctx: H::Val,
 ) -> Result<(), Error> {
     let pp = host
         .l_pending_provides_mut()
@@ -249,13 +237,13 @@ pub fn complete_dynamic_provide_ok<H: LayerHost>(
 pub fn complete_dynamic_provide_err<H: LayerHost>(
     host: &mut H,
     pid: usize,
-    cause: CauseToken,
+    cause: H::Cause,
 ) -> Result<(), Error> {
     let pp = host
         .l_pending_provides_mut()
         .remove(&pid)
         .expect("pending dynamic provide");
-    host.l_heap_mut().drop_value(pp.body_thunk)?;
+    host.l_heap_mut().k_drop(pp.body_thunk)?;
     restore_fiber_memo(host, pp.prev_memo)?;
     host.l_set_current_evidence(pp.saved_evidence);
     host.l_begin_close_scope_elect(pp.owner, pp.previous, ScopeOutcome::Failure(cause), true)
@@ -264,78 +252,66 @@ pub fn complete_dynamic_provide_err<H: LayerHost>(
 /// Evaluates or initiates building of `layer` under `memo_id` and `scope_owner`.
 pub fn begin_build_layer<H: LayerHost>(
     host: &mut H,
-    layer: Value,
+    layer: H::Val,
     memo_id: usize,
     scope_owner: usize,
     or_die: bool,
     target: LayerBuildTarget<H::Binding>,
 ) -> Result<(), Error> {
-    if layer_is_static(host.l_heap(), &layer)? {
-        let ctx = eval_static_layer_to_context(host.l_heap_mut(), layer)?;
-        return deliver_layer_build_ok(host, target, ctx);
+    if host.l_heap().k_layer_is_static(&layer)? {
+        let ctx_res = {
+            let (heap, fuel) = host.l_heap_and_fuel_mut();
+            heap.k_eval_static_layer_to_context(&layer, fuel)
+        };
+        host.l_heap_mut().k_drop(layer)?;
+        return deliver_layer_build_ok(host, target, ctx_res?);
     }
-    let Value::Object(tok) = &layer else {
-        host.l_heap_mut().drop_value(layer)?;
+    let Some(layer_id) = layer.as_object_id() else {
+        host.l_heap_mut().k_drop(layer)?;
         return Err(Error::ExpectedLayer);
     };
-    let layer_id = tok.id();
-    let kind = match &host.l_heap().object(layer_id)?.data {
-        Data::Layer(LayerData::Dynamic { memo, build }) => LayerBuildKind::Dynamic {
-            memo: *memo,
-            build_rep: build.representation(),
-        },
-        Data::Layer(LayerData::Fresh(inner)) => LayerBuildKind::Fresh(inner.representation()),
-        Data::Layer(LayerData::OrDie(inner)) => LayerBuildKind::OrDie(inner.representation()),
-        Data::Layer(LayerData::Merge { left, right }) => {
-            LayerBuildKind::MergeAll(vec![left.representation(), right.representation()])
+    let step = match host.l_heap_mut().k_layer_build_step(&layer) {
+        Ok(step) => step,
+        Err(err) => {
+            host.l_heap_mut().k_drop(layer)?;
+            return Err(err);
         }
-        Data::Layer(LayerData::MergeAll(ls)) => {
-            LayerBuildKind::MergeAll(ls.iter().map(Value::representation).collect())
-        }
-        Data::ForeignHandle { execution, host_id } => LayerBuildKind::ForeignHandle {
-            execution: *execution,
-            host_id: *host_id,
-        },
-        _ => unreachable!("static layers handled above"),
     };
-    match kind {
-        LayerBuildKind::ForeignHandle { execution, host_id } => {
+    match step {
+        KernelLayerStep::Static => unreachable!("static layers handled above"),
+        KernelLayerStep::ForeignHandle { execution, host_id } => {
             host.l_handle_foreign_build(layer, execution, host_id, scope_owner, or_die, target)
         }
-        LayerBuildKind::Fresh(inner_rep) => {
-            let inner = host.l_heap_mut().dup(&inner_rep)?;
-            host.l_heap_mut().drop_value(layer)?;
+        KernelLayerStep::Fresh(inner) => {
+            host.l_heap_mut().k_drop(layer)?;
             let fresh_memo = alloc_memo_map(host, None);
             begin_build_layer(host, inner, fresh_memo, scope_owner, or_die, target)
         }
-        LayerBuildKind::OrDie(inner_rep) => {
-            let inner = host.l_heap_mut().dup(&inner_rep)?;
-            host.l_heap_mut().drop_value(layer)?;
+        KernelLayerStep::OrDie(inner) => {
+            host.l_heap_mut().k_drop(layer)?;
             begin_build_layer(host, inner, memo_id, scope_owner, true, target)
         }
-        LayerBuildKind::MergeAll(reps) => {
-            let mut layers = Vec::with_capacity(reps.len());
-            for rep in reps {
-                layers.push(host.l_heap_mut().dup(&rep)?);
-            }
-            host.l_heap_mut().drop_value(layer)?;
+        KernelLayerStep::Merge { left, right } => {
+            host.l_heap_mut().k_drop(layer)?;
+            start_layer_merge_all(
+                host,
+                vec![left, right],
+                memo_id,
+                scope_owner,
+                or_die,
+                target,
+            )
+        }
+        KernelLayerStep::MergeAll(layers) => {
+            host.l_heap_mut().k_drop(layer)?;
             start_layer_merge_all(host, layers, memo_id, scope_owner, or_die, target)
         }
-        LayerBuildKind::Dynamic { memo, build_rep } => {
-            let build_fn = host.l_heap_mut().dup(&build_rep)?;
-            host.l_heap_mut().drop_value(layer)?;
+        KernelLayerStep::Dynamic { memo, build } => {
+            host.l_heap_mut().k_drop(layer)?;
             if memo {
-                build_memoized_layer(
-                    host,
-                    layer_id,
-                    build_fn,
-                    memo_id,
-                    scope_owner,
-                    or_die,
-                    target,
-                )
+                build_memoized_layer(host, layer_id, build, memo_id, scope_owner, or_die, target)
             } else {
-                build_unmemoized_layer(host, build_fn, memo_id, scope_owner, or_die, target)
+                build_unmemoized_layer(host, build, memo_id, scope_owner, or_die, target)
             }
         }
     }
@@ -343,7 +319,7 @@ pub fn begin_build_layer<H: LayerHost>(
 
 fn build_unmemoized_layer<H: LayerHost>(
     host: &mut H,
-    build_fn: Value,
+    build_fn: H::Val,
     memo_id: usize,
     parent_scope: usize,
     or_die: bool,
@@ -355,12 +331,13 @@ fn build_unmemoized_layer<H: LayerHost>(
     let prev_ev = host.l_current_evidence();
     let prev_memo = set_fiber_memo(host, memo_id);
     let execution = host.l_execution();
-    let memo_arg = host.l_heap_mut().allocate(Data::MemoMap {
-        execution,
-        id: memo_id,
-    });
+    let memo_arg = host.l_heap_mut().k_alloc_memo_map(execution, memo_id);
     host.l_set_current_owner(inner_owner);
-    let ev = OwnerEvidence::from_owner(&owner_handle(host.l_heap(), execution, inner_owner));
+    let ev = OwnerEvidence {
+        heap: host.l_heap().k_identity(),
+        execution,
+        index: inner_owner,
+    };
     host.l_set_current_evidence(Some(ev));
     host.l_apply_layer_build_finish(
         build_fn,
@@ -378,7 +355,7 @@ fn build_unmemoized_layer<H: LayerHost>(
     )
 }
 
-fn lookup_memo_entry<H: LayerHost>(host: &H, memo_id: usize, layer_id: ObjectId) -> Option<usize> {
+fn lookup_memo_entry<H: LayerHost>(host: &H, memo_id: usize, layer_id: H::Id) -> Option<usize> {
     let mut cur = Some(memo_id);
     while let Some(mid) = cur {
         let state = host.l_memo_maps().get(&mid)?;
@@ -390,16 +367,16 @@ fn lookup_memo_entry<H: LayerHost>(host: &H, memo_id: usize, layer_id: ObjectId)
     None
 }
 
-enum MemoMatchState {
-    Ready(Value),
-    Failed(ObjectId),
+enum MemoMatchState<V, Id> {
+    Ready(V),
+    Failed(Id),
     Building,
 }
 
 fn reuse_existing_memo_entry<H: LayerHost>(
     host: &mut H,
     holder_id: usize,
-    layer_id: ObjectId,
+    layer_id: H::Id,
     parent_scope: usize,
     or_die: bool,
     target: LayerBuildTarget<H::Binding>,
@@ -423,23 +400,23 @@ fn reuse_existing_memo_entry<H: LayerHost>(
             });
     }
     let found = match &host.l_memo_maps()[&holder_id].entries[&layer_id].state {
-        MemoEntryState::Ready(ctx) => MemoMatchState::Ready(ctx.representation()),
+        MemoEntryState::Ready(ctx) => MemoMatchState::Ready(ctx.clone_rep()),
         MemoEntryState::Failed(c) => MemoMatchState::Failed(c.object_id()),
         MemoEntryState::Building { .. } => MemoMatchState::Building,
     };
     match found {
         MemoMatchState::Ready(rep) => {
-            let dup = host.l_heap_mut().dup(&rep)?;
+            let dup = host.l_heap_mut().k_dup(&rep)?;
             deliver_layer_build_ok(host, target, dup)
         }
         MemoMatchState::Failed(cid) => {
-            let mut cause = host.l_heap_mut().dup_cause_id(cid)?;
+            let mut cause = host.l_heap_mut().k_dup_cause_id(cid)?;
             if or_die {
                 let conv = {
                     let (heap, fuel) = host.l_heap_and_fuel_mut();
-                    primitives::fails_to_dies_cause(heap, &cause, &mut FuelCounter(fuel))
+                    heap.k_fails_to_dies_cause(&cause, fuel)
                 };
-                host.l_heap_mut().drop_cause(cause)?;
+                host.l_heap_mut().k_drop_cause(cause)?;
                 cause = conv?;
             }
             deliver_layer_build_err(host, target, cause)
@@ -464,15 +441,15 @@ fn reuse_existing_memo_entry<H: LayerHost>(
 
 fn build_memoized_layer<H: LayerHost>(
     host: &mut H,
-    layer_id: ObjectId,
-    build_fn: Value,
+    layer_id: H::Id,
+    build_fn: H::Val,
     memo_id: usize,
     parent_scope: usize,
     or_die: bool,
     target: LayerBuildTarget<H::Binding>,
 ) -> Result<(), Error> {
     if let Some(holder_id) = lookup_memo_entry(host, memo_id, layer_id) {
-        host.l_heap_mut().drop_value(build_fn)?;
+        host.l_heap_mut().k_drop(build_fn)?;
         return reuse_existing_memo_entry(host, holder_id, layer_id, parent_scope, or_die, target);
     }
     if host.l_owners_mut()[parent_scope].is_finalizing_or_closed() {
@@ -505,12 +482,13 @@ fn build_memoized_layer<H: LayerHost>(
     let prev_ev = host.l_current_evidence();
     let prev_memo = set_fiber_memo(host, memo_id);
     let execution = host.l_execution();
-    let memo_arg = host.l_heap_mut().allocate(Data::MemoMap {
-        execution,
-        id: memo_id,
-    });
+    let memo_arg = host.l_heap_mut().k_alloc_memo_map(execution, memo_id);
     host.l_set_current_owner(entry_owner);
-    let ev = OwnerEvidence::from_owner(&owner_handle(host.l_heap(), execution, entry_owner));
+    let ev = OwnerEvidence {
+        heap: host.l_heap().k_identity(),
+        execution,
+        index: entry_owner,
+    };
     host.l_set_current_evidence(Some(ev));
     host.l_apply_layer_build_finish(
         build_fn,

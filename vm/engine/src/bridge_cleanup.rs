@@ -4,15 +4,18 @@
 use std::mem;
 
 use flick_core::ir::Pat;
-use flick_vm_core::{
-    CauseToken, Data, DefectSpec, Error, Heap, LanguageExit, ProgramOutcome, Value, patterns,
-};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal, patterns as flat_patterns};
+use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::cleanup::{self as kernel_cleanup, CleanupGeneratorMap, CleanupHost};
+use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome, KernelValue};
 
-use super::machine::{CapturedFrames, Discard, Frame, GlobalState, Machine, MemoRestore, RegVal};
+use super::machine::{CapturedFrames, Discard, Frame, GlobalState, Machine, MemoRestore};
 
 impl CleanupHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Frames = CapturedFrames;
     type Loop = super::machine::LoopState;
@@ -26,51 +29,51 @@ impl CleanupHost for Machine<'_, '_> {
         self.current_owner
     }
 
-    fn k_heap(&self) -> &Heap {
+    fn k_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn k_heap_mut(&mut self) -> &mut Heap {
+    fn k_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn k_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn k_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
-    fn k_scratch_mut(&mut self) -> &mut Vec<Value> {
+    fn k_scratch_mut(&mut self) -> &mut Vec<FlatVal> {
         &mut self.scratch
     }
 
-    fn k_push_scratch(&mut self, val: Value) {
+    fn k_push_scratch(&mut self, val: FlatVal) {
         self.scratch.push(val);
     }
 
-    fn k_pop_scratch(&mut self) -> Option<Value> {
+    fn k_pop_scratch(&mut self) -> Option<FlatVal> {
         self.scratch.pop()
     }
 
-    fn k_take_pending(&mut self) -> Option<RegVal> {
+    fn k_take_pending(&mut self) -> Option<FlatVal> {
         self.pending.take()
     }
 
-    fn k_set_pending_val(&mut self, val: RegVal) {
+    fn k_set_pending_val(&mut self, val: FlatVal) {
         self.pending = Some(val);
     }
 
-    fn k_materialize_val(&mut self, val: RegVal) -> Value {
-        self.materialize_reg(val)
+    fn k_materialize_val(&mut self, val: FlatVal) -> FlatVal {
+        val
     }
 
-    fn k_failure_ref(&self) -> Option<&CauseToken> {
+    fn k_failure_ref(&self) -> Option<&FlatCause> {
         self.attn.failure()
     }
 
-    fn k_take_failure(&mut self) -> Option<CauseToken> {
+    fn k_take_failure(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
-    fn k_set_failure_unelected(&mut self, cause: CauseToken) {
+    fn k_set_failure_unelected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = false;
     }
@@ -87,7 +90,9 @@ impl CleanupHost for Machine<'_, '_> {
         self.attn.set_discard(discard);
     }
 
-    fn k_generators_mut(&mut self) -> &mut CleanupGeneratorMap<CapturedFrames, usize, usize> {
+    fn k_generators_mut(
+        &mut self,
+    ) -> &mut CleanupGeneratorMap<CapturedFrames, usize, usize, FlatVal> {
         &mut self.generators
     }
 
@@ -95,7 +100,7 @@ impl CleanupHost for Machine<'_, '_> {
         Self::extend_captured(target, more);
     }
 
-    fn k_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<Value>) {
+    fn k_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<FlatVal>) {
         self.drain_captured_roots(frames, roots);
     }
 
@@ -117,46 +122,27 @@ impl CleanupHost for Machine<'_, '_> {
 }
 
 impl Machine<'_, '_> {
-    pub(super) fn finish(&mut self, result: Result<LanguageExit, Error>) -> ProgramOutcome {
+    pub(super) fn finish(
+        &mut self,
+        result: Result<KernelLanguageExit<FlatVal, FlatCause>, Error>,
+    ) -> KernelOutcome<FlatVal, FlatCause> {
         kernel_cleanup::finish(self, result)
     }
 
-    pub(super) fn report_exit(&mut self, exit: LanguageExit) -> Result<ProgramOutcome, Error> {
+    pub(super) fn report_exit(
+        &mut self,
+        exit: KernelLanguageExit<FlatVal, FlatCause>,
+    ) -> Result<KernelOutcome<FlatVal, FlatCause>, Error> {
         kernel_cleanup::report_exit(self, exit)
     }
 
     #[inline]
-    pub(super) fn materialize_reg(&mut self, reg: RegVal) -> Value {
-        match reg {
-            RegVal::StaticClosure(code) => self.materialize_static_closure(code),
-            other => other.into_non_closure_value(),
+    pub(super) fn dup_reg(&mut self, reg: FlatVal) -> Result<FlatVal, Error> {
+        if reg.is_ptr() {
+            self.heap.dup(reg)
+        } else {
+            Ok(reg)
         }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn materialize_static_closure(&mut self, code: usize) -> Value {
-        self.heap.allocate(Data::Closure {
-            execution: self.execution,
-            code: self.image.ir_codes[code],
-            captures: Vec::new(),
-        })
-    }
-
-    #[inline]
-    pub(super) fn dup_reg(&mut self, reg: &RegVal) -> Result<RegVal, Error> {
-        match reg {
-            RegVal::Object(tok) => Ok(RegVal::Object(self.heap.dup_object(tok.id())?)),
-            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => self.dup_reg_slow(reg),
-            _ => Ok(reg.clone_rep()),
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn dup_reg_slow(&mut self, reg: &RegVal) -> Result<RegVal, Error> {
-        let rep = reg.value_rep()?;
-        Ok(RegVal::from_value(self.heap.dup(&rep)?))
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -167,36 +153,24 @@ impl Machine<'_, '_> {
             reason = "hot Dup instruction fast path inlined into batched Engine dispatch"
         )
     )]
-    pub(super) fn dup_slot_at(&mut self, base: usize, src: usize) -> Result<RegVal, Error> {
-        let reg = &self.registers[base + src];
-        match reg {
-            RegVal::Empty => Err(Error::NoToken(u32::try_from(src).unwrap_or(u32::MAX))),
-            RegVal::Object(tok) => {
-                let id = tok.id();
-                Ok(RegVal::Object(self.heap.dup_object(id)?))
-            }
-            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => {
-                let rep = reg.value_rep()?;
-                Ok(RegVal::from_value(self.heap.dup(&rep)?))
-            }
-            _ => Ok(reg.clone_rep()),
+    pub(super) fn dup_slot_at(&mut self, base: usize, src: usize) -> Result<FlatVal, Error> {
+        let reg = self.registers[base + src];
+        if reg.is_uninit() {
+            return Err(Error::NoToken(u32::try_from(src).unwrap_or(u32::MAX)));
+        }
+        if reg.is_ptr() {
+            self.heap.dup(reg)
+        } else {
+            Ok(reg)
         }
     }
 
     #[inline]
-    pub(super) fn drop_reg(&mut self, reg: RegVal) -> Result<(), Error> {
-        match reg {
-            RegVal::Object(tok) => self.heap.drop_object(tok),
-            RegVal::Other(boxed) if matches!(boxed.as_ref(), Value::Aggregate { .. }) => {
-                self.heap.drop_value(*boxed)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    pub(super) fn reg_into_roots(reg: RegVal, roots: &mut Vec<Value>) {
-        if reg.needs_heap_drop() {
-            roots.push(reg.into_non_closure_value());
+    pub(super) fn drop_reg(&mut self, reg: FlatVal) -> Result<(), Error> {
+        if reg.is_ptr() {
+            self.heap.drop_val(reg)
+        } else {
+            Ok(())
         }
     }
 
@@ -214,17 +188,17 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn detach_frame_vars(&mut self, vars: Vec<Value>, roots: &mut Vec<Value>) {
+    pub(super) fn detach_frame_vars(&mut self, vars: Vec<FlatVal>, roots: &mut Vec<FlatVal>) {
         kernel_cleanup::detach_frame_vars(self.heap, vars, roots);
     }
 
     pub(super) fn drain_captured_roots(
         &mut self,
         captured: CapturedFrames,
-        roots: &mut Vec<Value>,
+        roots: &mut Vec<FlatVal>,
     ) {
         for reg in captured.registers {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         for frame in captured.frames {
             if let Some(extras) = frame.extras {
@@ -238,20 +212,20 @@ impl Machine<'_, '_> {
     pub(super) fn cleanup(&mut self) -> Result<(), Error> {
         let mut roots = mem::take(&mut self.scratch);
         if let Some(reg) = self.pending.take() {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         if let Some(cause) = self.attn.take_failure() {
-            roots.push(cause.into_value());
+            roots.push(cause.into_val());
         }
         if let Some(reg) = self.pending_handler.take() {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         if let Some(reg) = self.attn.take_top() {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         roots.extend(self.arguments.drain(..));
         for reg in mem::take(&mut self.registers) {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         for frame in mem::take(&mut self.frames) {
             if let Some(extras) = frame.extras {
@@ -273,15 +247,15 @@ impl Machine<'_, '_> {
         });
         self.cleanup_async_roots(&mut roots);
         for state in mem::take(&mut self.recoveries).into_values() {
-            roots.push(state.original.into_value());
+            roots.push(state.original.into_val());
         }
         for global in mem::take(&mut self.globals) {
             if let GlobalState::Ready(reg) = global {
-                Self::reg_into_roots(reg, &mut roots);
+                KernelValue::push_roots(reg, &mut roots);
             }
         }
         for reg in mem::take(&mut self.pool_cache) {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         let mut owner_err = None;
         for owner in (0..self.owners.len()).rev() {
@@ -290,15 +264,36 @@ impl Machine<'_, '_> {
             }
         }
         self.detach_root_cells_and_lazies(&mut roots, &mut owner_err);
-        self.host_services.take_http_handlers(&mut roots);
+        let mut cold_http = Vec::new();
+        self.host_services.take_http_handlers(&mut cold_http);
         let released = self.heap.drop_values(roots);
         let _ = self.heap.take_dropped_continuations(self.execution);
+        let cold_owned = mem::take(&mut self.host_cold_owned);
+        self.host_cold_reverse.clear();
+        if let Some(cold) = self.host_cold_heap.as_mut() {
+            let _ = cold.drop_values(cold_http);
+            let _ = cold.drop_values(cold_owned);
+        }
         owner_err.map_or(released, Err)
     }
 
-    pub(super) fn eval_match_flag(&mut self, object: usize, pattern: &Pat) -> Result<bool, Error> {
+    pub(super) fn eval_match_flag(
+        &mut self,
+        object: usize,
+        pattern: &Pat,
+        code: usize,
+        pc: usize,
+    ) -> Result<bool, Error> {
         let receiver = self.peek_value_rep(object)?;
-        patterns::test_only(self.heap, &receiver, pattern, &mut self.fuel)
+        let aux = self.flat_tables().fn_aux[code][pc] as usize;
+        if let Some(fallback) = &self.fallback_flat_tables {
+            if let Some(pat) = fallback.patterns.get(aux) {
+                return flat_patterns::test_compiled(self.heap, receiver, pat, &mut self.fuel);
+            }
+        } else if let Some(pat) = self.image.flat_tables.patterns.get(aux) {
+            return flat_patterns::test_compiled(self.heap, receiver, pat, &mut self.fuel);
+        }
+        flat_patterns::test_only(self.heap, receiver, pattern, &mut self.fuel)
     }
 
     pub(super) fn release_frame_resources(
@@ -313,7 +308,11 @@ impl Machine<'_, '_> {
         kernel_cleanup::release_frame_resources(self, vars, iterators, CapturedFrames::default())
     }
 
-    pub(super) fn drain_frame_iterators(&mut self, iterators: Vec<Value>, roots: &mut Vec<Value>) {
+    pub(super) fn drain_frame_iterators(
+        &mut self,
+        iterators: Vec<FlatVal>,
+        roots: &mut Vec<FlatVal>,
+    ) {
         kernel_cleanup::drain_frame_iterators(self, iterators, roots);
     }
 

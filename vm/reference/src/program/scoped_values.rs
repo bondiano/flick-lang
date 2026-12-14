@@ -77,7 +77,7 @@ impl Machine<'_, '_> {
 
     fn complete_modify(&mut self, cell: &CellHandle, binding: Local) -> Result<(), Error> {
         let returned = self.pending.take().expect("callback outcome");
-        let result = arenas::apply_modify_pair(self.heap, self.execution, cell, returned)?;
+        let result = arenas::apply_modify_pair(self.heap, self.execution, cell.id(), returned)?;
         self.pending = Some(result);
         self.release_operands()?;
         let result = self.pending.take().expect("modify result");

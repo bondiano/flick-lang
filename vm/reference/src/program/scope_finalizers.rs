@@ -128,12 +128,16 @@ impl Machine<'_, '_> {
     }
 
     fn lazy_force(&mut self, binding: Local) -> Result<(), Error> {
-        let Value::Lazy(handle) = &self.scratch[0] else {
-            return Err(Error::ExpectedLazy);
+        let handle_val = if self.scratch.is_empty() {
+            Value::Unit
+        } else {
+            self.scratch.remove(0)
         };
-        let handle = LazyHandle::from_raw(handle.id(), handle.execution());
         self.release_operands()?;
-        kernel_lazy::force_lazy(self, binding, handle)
+        let res = kernel_lazy::force_lazy(self, binding, &handle_val);
+        let drop_res = self.heap.drop_value(handle_val);
+        res?;
+        drop_res
     }
 
     fn register_scope_finalizer(
@@ -191,7 +195,10 @@ impl Machine<'_, '_> {
 }
 
 impl LazyHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn z_execution(&self) -> usize {
@@ -259,9 +266,11 @@ impl LazyHost for Machine<'_, '_> {
     fn z_await_lazy_start(
         &mut self,
         task: Value,
-        lazy: LazyHandle,
+        lazy_id: ObjectId,
+        lazy_exec: usize,
         binding: Local,
     ) -> Result<(), Error> {
+        let lazy = LazyHandle::from_raw(lazy_id, lazy_exec);
         self.scratch.extend([task, Value::Unit]);
         self.await_task(Destination::LazyComplete { lazy, binding })
     }
@@ -270,9 +279,11 @@ impl LazyHost for Machine<'_, '_> {
         &mut self,
         wfib: usize,
         task: Value,
-        lazy: LazyHandle,
+        lazy_id: ObjectId,
+        lazy_exec: usize,
         binding: Local,
     ) -> Result<(), Error> {
+        let lazy = LazyHandle::from_raw(lazy_id, lazy_exec);
         let caller = self.active_fiber;
         self.switch_to_fiber(wfib);
         self.scratch.extend([task, Value::Unit]);
@@ -295,7 +306,10 @@ impl LazyHost for Machine<'_, '_> {
 }
 
 impl ResourceHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn rs_heap(&self) -> &Heap {

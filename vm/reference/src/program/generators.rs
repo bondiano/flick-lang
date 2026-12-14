@@ -87,7 +87,7 @@ impl Machine<'_, '_> {
     fn seq_open(&mut self, binding: Local) -> Result<(), Error> {
         let source = self.scratch.pop().expect("seq source");
         let id = self.handler_identity()?;
-        let state = generators::open_iterator_state(
+        let (handle, root) = generators::open_iterator(
             self.heap,
             self.execution,
             source,
@@ -95,20 +95,12 @@ impl Machine<'_, '_> {
             &mut self.generators,
             Ok,
         )?;
-        let root = self.heap.allocate(Data::Iterator {
-            execution: self.execution,
-            state,
-        });
-        let id = root.object_id().expect("iterator allocation");
         self.frames
             .last_mut()
             .expect("iterator frame")
             .iterators
             .push(root);
-        self.store(
-            binding,
-            Value::Iterator(IteratorHandle::from_raw(id, self.execution)),
-        )?;
+        self.store(binding, handle)?;
         Ok(())
     }
 

@@ -56,6 +56,7 @@ fn image() -> Prepared {
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        flat_tables: super::flat_tables::FlatPreparedTables::default(),
     }
 }
 

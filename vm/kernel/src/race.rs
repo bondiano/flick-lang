@@ -1,36 +1,38 @@
 //! Shared `Race`, `Timeout`, and parent-interrupt coordinator completion
 //! across Reference and Engine VMs.
 
-use flick_vm_core::{CauseToken, Error, ObjectId, Reason, Value};
-use flick_vm_stdlib::{FuelCounter, primitives};
+use flick_vm_core::Error;
 
 use crate::async_types::{
     CoordKind, CoordState, FiberOutcome, LayerBuildTarget, ParkReason, TimeoutKind, TimerAction,
 };
 use crate::coords::{CoordHost, alloc_coord_id};
+use crate::kernel_heap::{KernelHeap, KernelReason};
+use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::value::{KernelCause, KernelValue};
 
 pub fn start_race_tasks<H: CoordHost>(
     host: &mut H,
-    tasks: Vec<Value>,
+    tasks: Vec<H::Val>,
     success_only: bool,
     binding: H::Binding,
 ) -> Result<(), Error> {
     if tasks.is_empty() {
         let cause = {
             let (heap, fuel) = host.c_heap_and_fuel_mut();
-            heap.cause(&[], fuel)?
+            heap.k_cause(&[], fuel)?
         };
         host.c_set_failure_elected(cause);
         return Ok(());
     }
     match host.c_check_active_interrupt() {
         Ok(true) => {
-            host.c_heap_mut().drop_values(tasks)?;
+            host.c_heap_mut().k_drop_values(tasks)?;
             return Ok(());
         }
         Ok(false) => {}
         Err(err) => {
-            host.c_heap_mut().drop_values(tasks)?;
+            host.c_heap_mut().k_drop_values(tasks)?;
             return Err(err);
         }
     }
@@ -69,25 +71,21 @@ pub fn start_race_tasks<H: CoordHost>(
 
 pub fn exec_timeout<H: CoordHost>(
     host: &mut H,
-    kind: TimeoutKind,
+    kind: TimeoutKind<H::Val>,
     from_duration: bool,
-    dur_or_ms: Value,
-    task: Value,
+    dur_or_ms: H::Val,
+    task: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let delay_ns = if from_duration {
-        primitives::duration_sleep_nanos(host.c_heap(), &dur_or_ms)?
+        host.c_heap().k_duration_sleep_nanos(&dur_or_ms)?
     } else {
-        let ms = match dur_or_ms {
-            Value::Float(f) => f,
-            Value::Int(i) => f64::from(i),
-            _ => {
-                host.c_heap_mut().drop_values(vec![dur_or_ms, task])?;
-                if let TimeoutKind::OrElse(fb) = kind {
-                    host.c_heap_mut().drop_value(fb)?;
-                }
-                return Err(Error::ExpectedFloat);
+        let Ok(ms) = host.c_heap().k_as_float(&dur_or_ms) else {
+            host.c_heap_mut().k_drop_values(vec![dur_or_ms, task])?;
+            if let TimeoutKind::OrElse(fb) = kind {
+                host.c_heap_mut().k_drop(fb)?;
             }
+            return Err(Error::ExpectedFloat);
         };
         if !ms.is_finite() && ms > 0.0 {
             None
@@ -104,20 +102,20 @@ pub fn exec_timeout<H: CoordHost>(
             Some(ns.max(1))
         }
     };
-    host.c_heap_mut().drop_value(dur_or_ms)?;
+    host.c_heap_mut().k_drop(dur_or_ms)?;
     match host.c_check_active_interrupt() {
         Ok(true) => {
-            host.c_heap_mut().drop_value(task)?;
+            host.c_heap_mut().k_drop(task)?;
             if let TimeoutKind::OrElse(fb) = kind {
-                host.c_heap_mut().drop_value(fb)?;
+                host.c_heap_mut().k_drop(fb)?;
             }
             return Ok(());
         }
         Ok(false) => {}
         Err(err) => {
-            host.c_heap_mut().drop_value(task)?;
+            host.c_heap_mut().k_drop(task)?;
             if let TimeoutKind::OrElse(fb) = kind {
-                host.c_heap_mut().drop_value(fb)?;
+                host.c_heap_mut().k_drop(fb)?;
             }
             return Err(err);
         }
@@ -157,7 +155,7 @@ pub fn exec_timeout<H: CoordHost>(
 pub fn on_coord_race_done<H: CoordHost>(
     host: &mut H,
     coord_id: usize,
-    mut coord: CoordState<H::Binding>,
+    mut coord: CoordState<H::Binding, H::Val, H::Cause>,
     child_id: usize,
 ) -> Result<(), Error> {
     let done = match step_coord_race_mut(host, &mut coord, child_id) {
@@ -185,7 +183,7 @@ pub fn on_coord_race_done<H: CoordHost>(
 
 fn step_coord_race_mut<H: CoordHost>(
     host: &mut H,
-    coord: &mut CoordState<H::Binding>,
+    coord: &mut CoordState<H::Binding, H::Val, H::Cause>,
     child_id: usize,
 ) -> Result<bool, Error> {
     let parent = coord.parent_fiber;
@@ -202,7 +200,7 @@ fn step_coord_race_mut<H: CoordHost>(
     };
     *pending = pending.saturating_sub(1);
     let outcome_kind = match &host.c_fiber_table()[&child_id].outcome {
-        FiberOutcome::Success(v) => Ok(Some(v.representation())),
+        FiberOutcome::Success(v) => Ok(Some(v.clone_rep())),
         FiberOutcome::Failure(c) => Err(c.object_id()),
         FiberOutcome::Running => Ok(None),
     };
@@ -210,8 +208,8 @@ fn step_coord_race_mut<H: CoordHost>(
     if !*stopping && (child_is_ok || !*success_only) {
         *stopping = true;
         *winner = Some(match outcome_kind {
-            Ok(Some(rep)) => FiberOutcome::Success(host.c_heap_mut().dup(&rep)?),
-            Err(cid) => FiberOutcome::Failure(host.c_heap_mut().dup_cause_id(cid)?),
+            Ok(Some(rep)) => FiberOutcome::Success(host.c_heap_mut().k_dup(&rep)?),
+            Err(cid) => FiberOutcome::Failure(host.c_heap_mut().k_dup_cause_id(cid)?),
             Ok(None) => FiberOutcome::Running,
         });
         for &other in children.iter() {
@@ -220,16 +218,16 @@ fn step_coord_race_mut<H: CoordHost>(
             }
         }
     } else if !*stopping && let Err(cid) = outcome_kind {
-        let dup = host.c_heap_mut().dup_cause_id(cid)?;
+        let dup = host.c_heap_mut().k_dup_cause_id(cid)?;
         *failures = Some(match failures.take() {
             None => dup,
             Some(prev) => {
                 let cat = {
                     let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    primitives::concat_causes(heap, &prev, &dup, &mut FuelCounter(fuel))
+                    heap.k_concat_causes(&prev, &dup, fuel)
                 };
-                host.c_heap_mut().drop_cause(prev)?;
-                host.c_heap_mut().drop_cause(dup)?;
+                host.c_heap_mut().k_drop_cause(prev)?;
+                host.c_heap_mut().k_drop_cause(dup)?;
                 cat?
             }
         });
@@ -241,38 +239,38 @@ fn finish_coord_race<H: CoordHost>(
     host: &mut H,
     parent: usize,
     binding: H::Binding,
-    winner: Option<FiberOutcome>,
-    failures: Option<CauseToken>,
+    winner: Option<FiberOutcome<H::Val, H::Cause>>,
+    failures: Option<H::Cause>,
 ) -> Result<(), Error> {
     if let Some(w) = winner {
         if let Some(f) = failures {
-            host.c_heap_mut().drop_cause(f)?;
+            host.c_heap_mut().k_drop_cause(f)?;
         }
         match w {
             FiberOutcome::Success(v) => host.c_wake_fiber_with_value(parent, binding, v),
             FiberOutcome::Failure(c) => host.c_wake_fiber_with_failure(parent, c),
-            FiberOutcome::Running => host.c_wake_fiber_with_value(parent, binding, Value::Unit),
+            FiberOutcome::Running => host.c_wake_fiber_with_value(parent, binding, H::Val::unit()),
         }
     } else {
         let cause = if let Some(f) = failures {
             let elected = {
                 let (heap, fuel) = host.c_heap_and_fuel_mut();
-                heap.elect_failure(&f, fuel)
+                heap.k_elect_failure(&f, fuel)
             };
             match elected {
                 Ok(Some(e)) => {
-                    host.c_heap_mut().drop_cause(f)?;
+                    host.c_heap_mut().k_drop_cause(f)?;
                     e
                 }
                 Ok(None) => f,
                 Err(err) => {
-                    host.c_heap_mut().drop_cause(f)?;
+                    host.c_heap_mut().k_drop_cause(f)?;
                     return Err(err);
                 }
             }
         } else {
             let (heap, fuel) = host.c_heap_and_fuel_mut();
-            heap.cause(&[], fuel)?
+            heap.k_cause(&[], fuel)?
         };
         host.c_wake_fiber_with_failure(parent, cause)
     }
@@ -303,14 +301,14 @@ pub fn finish_coord_timeout<H: CoordHost>(
     binding: H::Binding,
     child: usize,
     timer_id: usize,
-    kind: TimeoutKind,
+    kind: TimeoutKind<H::Val>,
     timed_out: bool,
     interrupted_by: Option<u64>,
 ) -> Result<(), Error> {
     host.c_cancel_timer(timer_id);
     if let Some(by) = interrupted_by {
         if let TimeoutKind::OrElse(fb) = kind {
-            host.c_heap_mut().drop_value(fb)?;
+            host.c_heap_mut().k_drop(fb)?;
         }
         let cause = host.c_interrupt_cause(by)?;
         return host.c_wake_fiber_with_failure(parent, cause);
@@ -318,50 +316,49 @@ pub fn finish_coord_timeout<H: CoordHost>(
     if timed_out {
         match kind {
             TimeoutKind::Option => {
-                let none = host.c_heap_mut().construct("Prelude.Option.None", vec![])?;
+                let none = host.c_heap_mut().k_construct_option(None)?;
                 host.c_wake_fiber_with_value(parent, binding, none)
             }
             TimeoutKind::ThrowError => {
                 let err = host
                     .c_heap_mut()
-                    .construct("Std.Base.TimeoutError.TimeoutError", vec![])?;
+                    .k_construct("Std.Base.TimeoutError.TimeoutError", vec![])?;
                 let cause = {
                     let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    heap.cause(&[Reason::Fail(&err)], fuel)
+                    heap.k_cause(&[KernelReason::Fail(&err)], fuel)
                 };
-                host.c_heap_mut().drop_value(err)?;
+                host.c_heap_mut().k_drop(err)?;
                 host.c_wake_fiber_with_failure(parent, cause?)
             }
             TimeoutKind::OrElse(fallback) => host.c_wake_fiber_run_task(parent, binding, fallback),
         }
     } else {
-        enum ChildOut {
-            Ok(Value),
-            Fail(ObjectId),
+        enum ChildOut<V, Id> {
+            Ok(V),
+            Fail(Id),
             Running,
         }
         let is_option = matches!(kind, TimeoutKind::Option);
         if let TimeoutKind::OrElse(fb) = kind {
-            host.c_heap_mut().drop_value(fb)?;
+            host.c_heap_mut().k_drop(fb)?;
         }
         let out = match &host.c_fiber_table()[&child].outcome {
-            FiberOutcome::Success(v) => ChildOut::Ok(v.representation()),
+            FiberOutcome::Success(v) => ChildOut::Ok(v.clone_rep()),
             FiberOutcome::Failure(c) => ChildOut::Fail(c.object_id()),
             FiberOutcome::Running => ChildOut::Running,
         };
         match out {
             ChildOut::Ok(rep) => {
-                let dup = host.c_heap_mut().dup(&rep)?;
+                let dup = host.c_heap_mut().k_dup(&rep)?;
                 let res = if is_option {
-                    host.c_heap_mut()
-                        .construct("Prelude.Option.Some", vec![dup])?
+                    host.c_heap_mut().k_construct_option(Some(dup))?
                 } else {
                     dup
                 };
                 host.c_wake_fiber_with_value(parent, binding, res)
             }
             ChildOut::Fail(cid) => {
-                let dup = host.c_heap_mut().dup_cause_id(cid)?;
+                let dup = host.c_heap_mut().k_dup_cause_id(cid)?;
                 host.c_wake_fiber_with_failure(parent, dup)
             }
             ChildOut::Running => Ok(()),
@@ -369,9 +366,9 @@ pub fn finish_coord_timeout<H: CoordHost>(
     }
 }
 
-enum InterruptCoordAction {
+enum InterruptCoordAction<V> {
     All {
-        dropped: Vec<Value>,
+        dropped: Vec<V>,
         to_stop: Vec<usize>,
         needs_cause: bool,
     },
@@ -386,7 +383,10 @@ enum InterruptCoordAction {
     None,
 }
 
-fn plan_interrupt_coord_parent<B>(coord: &mut CoordState<B>, by: u64) -> InterruptCoordAction {
+fn plan_interrupt_coord_parent<B, V, C>(
+    coord: &mut CoordState<B, V, C>,
+    by: u64,
+) -> InterruptCoordAction<V> {
     match &mut coord.kind {
         CoordKind::All {
             queued,
@@ -450,7 +450,7 @@ pub fn interrupt_coord_parent<H: CoordHost>(
             to_stop,
             needs_cause,
         } => {
-            host.c_heap_mut().drop_values(dropped)?;
+            host.c_heap_mut().k_drop_values(dropped)?;
             if needs_cause {
                 let cause = host.c_interrupt_cause(by)?;
                 if let Some(c) = host.c_coords_mut().get_mut(&coord_id)
@@ -458,7 +458,7 @@ pub fn interrupt_coord_parent<H: CoordHost>(
                 {
                     *first_failure = Some(cause);
                 } else {
-                    host.c_heap_mut().drop_cause(cause)?;
+                    host.c_heap_mut().k_drop_cause(cause)?;
                 }
             }
             for child in to_stop {
@@ -476,7 +476,7 @@ pub fn interrupt_coord_parent<H: CoordHost>(
                 {
                     *winner = Some(FiberOutcome::Failure(cause));
                 } else {
-                    host.c_heap_mut().drop_cause(cause)?;
+                    host.c_heap_mut().k_drop_cause(cause)?;
                 }
             }
             for child in to_stop {

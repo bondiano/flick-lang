@@ -3,19 +3,21 @@
 
 use std::mem;
 
-use flick_vm_core::{Error, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::FlatVal;
 use flick_vm_kernel::async_ends::{
     discard_close_scope, discard_on_exit_decide, has_interrupt_reason, is_closing_scope_cutoff,
 };
 use flick_vm_kernel::layers::LayerBuildFinishArgs;
+use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{BracketOutcome, ColdEnd, End, GeneratorRun, GlobalState, Machine, RegVal};
+use super::machine::{BracketOutcome, ColdEnd, End, GeneratorRun, GlobalState, Machine};
 
 impl Machine<'_, '_> {
     pub(super) fn discard_frame_end_with_roots(
         &mut self,
         end: End,
-        mut roots: Vec<Value>,
+        mut roots: Vec<FlatVal>,
     ) -> Result<(), Error> {
         match end {
             End::RecoverySelection { id } => self.abandon_recovery(id)?,
@@ -50,7 +52,7 @@ impl Machine<'_, '_> {
             End::Global { id, .. } => {
                 self.globals[id] = GlobalState::Empty;
             }
-            End::CliStep { state, .. } => state.drain_roots(&mut roots),
+            End::CliStep { state, .. } => self.drain_cli_state_roots(*state),
             End::ListSort { state, .. } => state.drain_roots(&mut roots),
             End::ListCb { state, .. } => state.drain_roots(&mut roots),
             End::GeneratorStep { gen_id, .. } => {
@@ -87,7 +89,7 @@ impl Machine<'_, '_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn discard_cold_end(&mut self, cold: ColdEnd, mut roots: Vec<Value>) -> Result<(), Error> {
+    fn discard_cold_end(&mut self, cold: ColdEnd, mut roots: Vec<FlatVal>) -> Result<(), Error> {
         match cold {
             ColdEnd::RecoveryBody {
                 owner, evidence, ..
@@ -101,26 +103,30 @@ impl Machine<'_, '_> {
             }
             | ColdEnd::CatchCause {
                 handler: selector, ..
-            } => Self::reg_into_roots(selector, &mut roots),
+            } => KernelValue::push_roots(selector, &mut roots),
             ColdEnd::Loop(state) => {
                 for arg in state.args {
-                    Self::reg_into_roots(arg, &mut roots);
+                    KernelValue::push_roots(arg, &mut roots);
                 }
             }
             ColdEnd::GenerateStrict { items, .. } => roots.extend(items),
-            ColdEnd::LazyComplete { lazy, .. } => self.reset_lazy_or_handoff(&lazy)?,
+            ColdEnd::LazyComplete {
+                lazy_id, lazy_exec, ..
+            } => self.reset_lazy_or_handoff(lazy_id, lazy_exec)?,
             ColdEnd::CloseScope {
                 owner, previous, ..
             } => {
                 self.heap.drop_values(roots)?;
                 return discard_close_scope(self, owner, previous);
             }
-            ColdEnd::AcquireRegister { release, .. } => Self::reg_into_roots(release, &mut roots),
+            ColdEnd::AcquireRegister { release, .. } => {
+                KernelValue::push_roots(release, &mut roots);
+            }
             ColdEnd::BracketUse {
                 use_fn, release_fn, ..
             } => {
-                Self::reg_into_roots(use_fn, &mut roots);
-                Self::reg_into_roots(release_fn, &mut roots);
+                KernelValue::push_roots(use_fn, &mut roots);
+                KernelValue::push_roots(release_fn, &mut roots);
             }
             ColdEnd::BracketRelease {
                 resource,
@@ -133,7 +139,7 @@ impl Machine<'_, '_> {
                 self.mask_depth += 1;
                 return self.apply_reg(
                     release_fn,
-                    RegVal::from_value(resource),
+                    resource,
                     End::cold(ColdEnd::DiscardCleanupDone {
                         saved_mask,
                         masked: true,
@@ -267,14 +273,14 @@ impl Machine<'_, '_> {
                     roots,
                 );
             }
-            ColdEnd::Modify { .. } => {}
+            ColdEnd::Modify { cell_val, .. } => roots.push(cell_val),
         }
         self.heap.drop_values(roots)
     }
 
-    pub(super) fn drain_end_roots(&mut self, end: End, roots: &mut Vec<Value>) {
+    pub(super) fn drain_end_roots(&mut self, end: End, roots: &mut Vec<FlatVal>) {
         match end {
-            End::CliStep { state, .. } => state.drain_roots(roots),
+            End::CliStep { state, .. } => self.drain_cli_state_roots(*state),
             End::ListSort { state, .. } => state.drain_roots(roots),
             End::ListCb { state, .. } => state.drain_roots(roots),
             End::ClosingScope { state } => self.drain_closing_scope_roots(*state, roots),
@@ -300,11 +306,11 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn drain_cold_end_roots(&mut self, cold: ColdEnd, roots: &mut Vec<Value>) {
+    fn drain_cold_end_roots(&mut self, cold: ColdEnd, roots: &mut Vec<FlatVal>) {
         match cold {
             ColdEnd::Loop(state) => {
                 for arg in state.args {
-                    Self::reg_into_roots(arg, roots);
+                    KernelValue::push_roots(arg, roots);
                 }
             }
             ColdEnd::GenerateStrict { items, .. } => roots.extend(items),
@@ -314,13 +320,13 @@ impl Machine<'_, '_> {
             }
             | ColdEnd::CatchCause {
                 handler: selector, ..
-            } => Self::reg_into_roots(selector, roots),
-            ColdEnd::AcquireRegister { release, .. } => Self::reg_into_roots(release, roots),
+            } => KernelValue::push_roots(selector, roots),
+            ColdEnd::AcquireRegister { release, .. } => KernelValue::push_roots(release, roots),
             ColdEnd::BracketUse {
                 use_fn, release_fn, ..
             } => {
-                Self::reg_into_roots(use_fn, roots);
-                Self::reg_into_roots(release_fn, roots);
+                KernelValue::push_roots(use_fn, roots);
+                KernelValue::push_roots(release_fn, roots);
             }
             ColdEnd::BracketRelease {
                 resource,
@@ -328,22 +334,24 @@ impl Machine<'_, '_> {
                 ..
             } => {
                 roots.push(resource);
-                Self::reg_into_roots(release_fn, roots);
+                KernelValue::push_roots(release_fn, roots);
             }
             ColdEnd::BracketFinish { outcome, .. }
             | ColdEnd::EnsuringDone { outcome, .. }
             | ColdEnd::OnExitRunFin { outcome, .. }
             | ColdEnd::OnExitFinish { outcome, .. } => match outcome {
-                BracketOutcome::Success(v) => Self::reg_into_roots(v, roots),
-                BracketOutcome::Failure(cause) => roots.push(cause.into_value()),
+                BracketOutcome::Success(v) => KernelValue::push_roots(v, roots),
+                BracketOutcome::Failure(cause) => roots.push(cause.into_val()),
             },
             ColdEnd::RestoreMask { next, .. } => self.drain_end_roots(*next, roots),
             ColdEnd::DiscardCleanupDone { paused, .. }
             | ColdEnd::OnExitDiscardRunFin { paused, .. } => {
                 self.drain_discard_roots(*paused, roots);
             }
-            ColdEnd::EnsuringFinish { finalizer, .. } => Self::reg_into_roots(finalizer, roots),
-            ColdEnd::OnExitDecide { decide, .. } => Self::reg_into_roots(decide, roots),
+            ColdEnd::EnsuringFinish { finalizer, .. } => {
+                KernelValue::push_roots(finalizer, roots);
+            }
+            ColdEnd::OnExitDecide { decide, .. } => KernelValue::push_roots(decide, roots),
             ColdEnd::ProvideContext { context, .. } => roots.push(context),
             ColdEnd::WithServices { services, next } => {
                 roots.extend(services);
@@ -354,8 +362,8 @@ impl Machine<'_, '_> {
             ColdEnd::LayerBuildFinish { prev_memo, .. } => roots.extend(prev_memo),
             #[cfg(not(target_arch = "wasm32"))]
             ColdEnd::NativeCallback { remaining_args, .. } => roots.extend(remaining_args),
-            ColdEnd::Modify { .. }
-            | ColdEnd::LazyComplete { .. }
+            ColdEnd::Modify { cell_val, .. } => roots.push(cell_val),
+            ColdEnd::LazyComplete { .. }
             | ColdEnd::RecoveryBody { .. }
             | ColdEnd::CloseScope { .. }
             | ColdEnd::RestoreOwnerEvidence { .. }
@@ -433,12 +441,12 @@ impl Machine<'_, '_> {
                     dst,
                 } => self.finish_masked_cleanup_ok(outcome, saved_mask, dst),
                 other => {
-                    self.pending = Some(RegVal::Unit);
+                    self.pending = Some(FlatVal::UNIT);
                     self.deliver_end(End::cold(other))
                 }
             },
             other => {
-                self.pending = Some(RegVal::Unit);
+                self.pending = Some(FlatVal::UNIT);
                 self.deliver_end(other)
             }
         }

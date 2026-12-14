@@ -3,9 +3,10 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use flick_vm_core::{CauseToken, ExitData, ObjectId, Value};
+use flick_vm_core::{CauseToken, ObjectId, Value};
 
 use crate::evidence::OwnerEvidence;
+use crate::value::KernelExitData;
 
 /// Scheduled timer action parameterized by wakeup binding type `B`
 /// (`Local` in Reference vs `usize` register index in Engine).
@@ -31,10 +32,10 @@ pub struct TestClockAdvance<B> {
 }
 
 /// Completion outcome recorded on every spawned fiber in `fiber_table`.
-pub enum FiberOutcome {
+pub enum FiberOutcome<V = Value, C = CauseToken> {
     Running,
-    Success(Value),
-    Failure(CauseToken),
+    Success(V),
+    Failure(C),
 }
 
 /// Waiter kind registered on a running target fiber.
@@ -54,10 +55,10 @@ pub struct FiberWaiter<B> {
 }
 
 /// Owner-scoped supervisor hook installed on structured/supervised child fibers.
-pub struct SupervisorHook {
+pub struct SupervisorHook<V = Value> {
     pub owner: usize,
-    pub callback: Value,
-    pub services: Vec<Value>,
+    pub callback: V,
+    pub services: Vec<V>,
 }
 
 /// Destination for a dynamic layer build or coordinator completion.
@@ -70,7 +71,7 @@ pub enum LayerBuildTarget<B> {
 
 /// Reason a non-active fiber is parked out of `run_queue`.
 #[derive(Clone, Copy, Debug)]
-pub enum ParkReason<B> {
+pub enum ParkReason<B, Id = ObjectId> {
     Deferred { id: usize },
     Fiber { target: usize },
     Sleep { timer_id: usize },
@@ -82,24 +83,24 @@ pub enum ParkReason<B> {
     FiberGroupJoin,
     FiberGroupEmpty,
     TestClock,
-    Lazy { lazy_id: ObjectId },
+    Lazy { lazy_id: Id },
     ForeignAsync { call_id: u64 },
     HostTask { id: u64 },
 }
 
 /// Scheduler bookkeeping record for one fiber ID.
-pub struct FiberRecord<B> {
+pub struct FiberRecord<B, V = Value, C = CauseToken, Id = ObjectId> {
     pub owner: Option<usize>,
-    pub outcome: FiberOutcome,
-    pub parked: Option<ParkReason<B>>,
+    pub outcome: FiberOutcome<V, C>,
+    pub parked: Option<ParkReason<B, Id>>,
     pub waiters: Vec<FiberWaiter<B>>,
-    pub supervisor: Option<SupervisorHook>,
+    pub supervisor: Option<SupervisorHook<V>>,
     pub coord_parent: Option<(usize, usize)>,
     pub group_watchers: Vec<(usize, usize)>,
     pub is_supervisor_of: Option<usize>,
 }
 
-impl<B> FiberRecord<B> {
+impl<B, V, C, Id> FiberRecord<B, V, C, Id> {
     /// Creates an empty running root fiber record with no parent or watchers.
     pub const fn root() -> Self {
         Self {
@@ -124,50 +125,47 @@ pub enum FiberGroupKind {
 }
 
 /// One membership slot inside a [`FiberGroupState`].
-pub struct FiberGroupEntry {
+pub struct FiberGroupEntry<V = Value> {
     pub fiber_id: usize,
-    pub key: Option<Value>,
+    pub key: Option<V>,
     pub propagate_interruption: bool,
 }
 
 /// Shared state for `FiberSet`, `FiberMap`, and `FiberHandle`.
-pub struct FiberGroupState<B> {
+pub struct FiberGroupState<B, V = Value, C = CauseToken> {
     pub kind: FiberGroupKind,
     pub owner: usize,
     pub closed: bool,
-    pub entries: BTreeMap<usize, FiberGroupEntry>,
+    pub entries: BTreeMap<usize, FiberGroupEntry<V>>,
     pub next_entry: usize,
-    pub first_failure: Option<CauseToken>,
+    pub first_failure: Option<C>,
     pub join_waiters: Vec<(usize, B)>,
     pub empty_waiters: Vec<(usize, B)>,
 }
 
 /// Settled result stored in a [`DeferredState`].
-pub enum DeferredOutcome {
-    Exit(ExitData),
-    Task(Value),
+pub enum DeferredOutcome<V = Value> {
+    Exit(KernelExitData<V>),
+    Task(V),
 }
 
 /// One-shot single-consumer/multi-waiter synchronization cell (`Deferred`).
-pub struct DeferredState<B> {
-    pub outcome: Option<DeferredOutcome>,
+pub struct DeferredState<B, V = Value> {
+    pub outcome: Option<DeferredOutcome<V>>,
     pub waiters: Vec<(usize, B)>,
 }
 
 /// Cached entry stored inside [`CachedCellState`].
-pub enum CachedEntry {
+pub enum CachedEntry<V = Value> {
     Empty,
-    Ready {
-        value: Value,
-        expires_ns: Option<u64>,
-    },
+    Ready { value: V, expires_ns: Option<u64> },
 }
 
 /// State backing `Effect.cached` / `Effect.cached_with_ttl`.
-pub struct CachedCellState {
-    pub task: Value,
+pub struct CachedCellState<V = Value> {
+    pub task: V,
     pub ttl_ns: Option<u64>,
-    pub entry: CachedEntry,
+    pub entry: CachedEntry<V>,
 }
 
 /// Combination mode for `CoordKind::All` structured concurrency coordinators.
@@ -186,21 +184,21 @@ pub enum AllMode {
 }
 
 /// Timeout completion behavior (`Timeout`, `TimeoutOption`, `TimeoutOrElse`).
-pub enum TimeoutKind {
+pub enum TimeoutKind<V = Value> {
     ThrowError,
     Option,
-    OrElse(Value),
+    OrElse(V),
 }
 
 /// Kind-specific coordinator state machine (`All`, `Race`, `Timeout`,
 /// `WaitAll`, `OwnerHookWait`).
-pub enum CoordKind {
+pub enum CoordKind<V = Value, C = CauseToken> {
     All {
         mode: AllMode,
-        queued: VecDeque<(usize, Value)>,
+        queued: VecDeque<(usize, V)>,
         children: Vec<usize>,
-        results: Vec<Option<Value>>,
-        first_failure: Option<CauseToken>,
+        results: Vec<Option<V>>,
+        first_failure: Option<C>,
         stopping: bool,
         pending: usize,
         owner: usize,
@@ -209,20 +207,20 @@ pub enum CoordKind {
         success_only: bool,
         children: Vec<usize>,
         pending: usize,
-        winner: Option<FiberOutcome>,
-        failures: Option<CauseToken>,
+        winner: Option<FiberOutcome<V, C>>,
+        failures: Option<C>,
         stopping: bool,
     },
     Timeout {
         child: usize,
         timer_id: usize,
-        kind: TimeoutKind,
+        kind: TimeoutKind<V>,
         timed_out: bool,
         interrupted_by: Option<u64>,
     },
     WaitAll {
         pending: usize,
-        done_value: Value,
+        done_value: V,
     },
     OwnerHookWait {
         owner: usize,
@@ -231,16 +229,16 @@ pub enum CoordKind {
 }
 
 /// Active structured-concurrency coordinator entry.
-pub struct CoordState<B> {
+pub struct CoordState<B, V = Value, C = CauseToken> {
     pub parent_fiber: usize,
     pub target: LayerBuildTarget<B>,
-    pub kind: CoordKind,
+    pub kind: CoordKind<V, C>,
 }
 
 /// Execution state for a single lazy sequence/generator instance.
-pub enum GeneratorRun<CF, Code, B> {
+pub enum GeneratorRun<CF, Code, B, V = Value> {
     Fresh {
-        seq: Value,
+        seq: V,
         code: Code,
     },
     Suspended {
@@ -253,61 +251,61 @@ pub enum GeneratorRun<CF, Code, B> {
 }
 
 /// Metadata + active state for one generator slot.
-pub struct GeneratorSlot<CF, Code, B> {
-    pub run: GeneratorRun<CF, Code, B>,
+pub struct GeneratorSlot<CF, Code, B, V = Value> {
+    pub run: GeneratorRun<CF, Code, B, V>,
     pub remaining: Option<usize>,
 }
 
 /// Saved previous `MEMO_REF_KEY` entry for restoration when leaving a layer
 /// provider scope.
-pub enum MemoRestore {
+pub enum MemoRestore<V = Value> {
     Unchanged,
-    Restore(Option<Value>),
+    Restore(Option<V>),
 }
 
 /// Active service layer provider scope installed on a fiber.
-pub struct Provider {
-    pub layer: Value,
+pub struct Provider<V = Value> {
+    pub layer: V,
     pub owner: usize,
     pub previous: usize,
-    pub restore_memo: MemoRestore,
+    pub restore_memo: MemoRestore<V>,
 }
 
 /// Pending `Layer.provide` build state awaiting child-layer build completion.
-pub struct PendingProvide<B> {
+pub struct PendingProvide<B, V = Value> {
     pub owner: usize,
     pub previous: usize,
-    pub body_thunk: Value,
+    pub body_thunk: V,
     pub saved_evidence: Option<OwnerEvidence>,
-    pub prev_memo: Option<Value>,
+    pub prev_memo: Option<V>,
     pub binding: B,
 }
 
 /// Notification delivered to a suspended `Layer.provide` parent when a memo
 /// or dynamic layer build completes.
-pub enum PendingProvideResult {
-    Ready(usize, Value),
-    Failed(usize, CauseToken),
+pub enum PendingProvideResult<V = Value, C = CauseToken> {
+    Ready(usize, V),
+    Failed(usize, C),
 }
 
 /// Memoization state for a single shared layer within a `MemoMap`.
-pub enum MemoEntryState<B> {
+pub enum MemoEntryState<B, V = Value, C = CauseToken> {
     Building {
         waiters: Vec<(usize, bool, LayerBuildTarget<B>)>,
     },
-    Ready(Value),
-    Failed(CauseToken),
+    Ready(V),
+    Failed(C),
 }
 
 /// One memoized dynamic layer entry with reference-counted scope observers.
-pub struct MemoEntry<B> {
+pub struct MemoEntry<B, V = Value, C = CauseToken> {
     pub observers: usize,
     pub scope_owner: usize,
-    pub state: MemoEntryState<B>,
+    pub state: MemoEntryState<B, V, C>,
 }
 
 /// Hierarchical layer memoization map scoped to a `Layer.run` or `Layer.fresh`.
-pub struct MemoMapState<B> {
+pub struct MemoMapState<B, V = Value, C = CauseToken, Id = ObjectId> {
     pub parent: Option<usize>,
-    pub entries: BTreeMap<ObjectId, MemoEntry<B>>,
+    pub entries: BTreeMap<Id, MemoEntry<B, V, C>>,
 }

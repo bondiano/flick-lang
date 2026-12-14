@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use flick_vm_core::{CellHandle, ObjectId};
+use flick_vm_core::flat::FlatVal;
 
 use super::MAX_INPUTS;
 use super::hooks::RegionBailoutKind;
@@ -46,8 +46,8 @@ pub trait LoopInstance: fmt::Debug + Send + Sync {
 #[derive(Debug)]
 pub struct RegionHostData {
     pub(crate) tables: Arc<RegionTables>,
-    pub(crate) ext_cells: Vec<CellHandle>,
-    pub(crate) ext_cell_ids: HashMap<(ObjectId, usize), u32>,
+    pub(crate) ext_cells: Vec<FlatVal>,
+    pub(crate) ext_cell_ids: HashMap<u32, u32>,
     pub(crate) extra_tags: Vec<String>,
     pub(crate) extra_record_fields: Vec<String>,
     pub(crate) boundary_nodes: usize,

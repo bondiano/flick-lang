@@ -5,7 +5,7 @@ use flick_core::numeric::{Arith, int_arith};
 #[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
-use flick_vm_core::Value;
+use crate::value::KernelValue;
 
 /// Maximum stack-allocated `i32` slots per folded scalar handler arm.
 pub const MAX_SCALAR_SLOTS: usize = 24;
@@ -201,11 +201,9 @@ pub struct FoldedScalarArm {
 impl ScalarTailTemplate {
     /// Folds immutable `Int` captures from an installed closure into immediate
     /// constants at `Handle` installation time.
-    pub fn fold_captures(&self, captures: &[Value]) -> Option<FoldedScalarArm> {
+    pub fn fold_captures<V: KernelValue>(&self, captures: &[V]) -> Option<FoldedScalarArm> {
         for &cap_idx in &self.used_captures {
-            if !matches!(captures.get(cap_idx), Some(Value::Int(_))) {
-                return None;
-            }
+            captures.get(cap_idx).and_then(KernelValue::as_int)?;
         }
         let ops = self
             .ops
@@ -213,9 +211,7 @@ impl ScalarTailTemplate {
             .map(|op| match *op {
                 UnfoldedScalarOp::Const { dst, val } => FoldedScalarOp::Const { dst, val },
                 UnfoldedScalarOp::LoadCapture { dst, cap_idx } => {
-                    let Value::Int(val) = captures[cap_idx] else {
-                        unreachable!("verified Int capture");
-                    };
+                    let val = captures[cap_idx].as_int().expect("verified Int capture");
                     FoldedScalarOp::Const { dst, val }
                 }
                 UnfoldedScalarOp::Copy { dst, src } => FoldedScalarOp::Copy { dst, src },

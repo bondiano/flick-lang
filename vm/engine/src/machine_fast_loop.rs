@@ -13,9 +13,10 @@ use flick_core::ir::memory::Intrinsic;
 use flick_core::numeric::Num;
 
 use flick_vm_core::Error;
+use flick_vm_core::flat::FlatVal;
 
 use super::block_table::is_straight_line_batchable;
-use super::machine::{End, GuardMode, Machine, RegVal, SliceBudget};
+use super::machine::{GuardMode, Machine, SliceBudget};
 use super::opcode::Instr;
 
 /// Exit reason returned by [`Machine::run_fast_batch`] to its outer slow loop.
@@ -36,7 +37,7 @@ pub(super) struct BudgetSync {
     pub(super) budget: u64,
     pub(super) synced: u64,
     pub(super) remaining_max: u64,
-    total_steps: u64,
+    pub(super) total_steps: u64,
     count_native: bool,
 }
 
@@ -113,38 +114,6 @@ impl Machine<'_, '_> {
         }
     }
 
-    #[cold]
-    #[inline(never)]
-    fn abort_fast_step(
-        &mut self,
-        sync: &mut BudgetSync,
-        code: usize,
-        pc: usize,
-        error: Error,
-    ) -> (u64, FastExit) {
-        self.flush_budget(sync);
-        self.frames.last_mut().expect("running frame").pc = pc + 1;
-        (sync.total_steps, FastExit::StepError { code, pc, error })
-    }
-
-    #[inline]
-    fn can_fast_store_return(&self) -> bool {
-        let frame = self.frames.last().expect("running frame");
-        !frame.has_resources() && matches!(frame.end, End::Store(_))
-    }
-
-    #[inline]
-    fn can_fast_list_sort_return(&self) -> bool {
-        let frame = self.frames.last().expect("running frame");
-        !frame.has_resources() && matches!(frame.end, End::ListSort { .. })
-    }
-
-    #[inline]
-    fn can_fast_list_cb_return(&self) -> bool {
-        let frame = self.frames.last().expect("running frame");
-        !frame.has_resources() && matches!(frame.end, End::ListCb { .. })
-    }
-
     /// Runs straight-line blocks and fast control transfers while
     /// `(self.attn.mask() & attn_mask) == 0`, returning `(steps_taken, exit)`.
     #[expect(
@@ -194,7 +163,7 @@ impl Machine<'_, '_> {
                 let run_len = usize::try_from(run).expect("block length fits in usize");
                 let end_pc = pc + run_len;
                 while pc < end_pc {
-                    if let Err(error) = self.exec_batch_instr(base, &instrs[pc]) {
+                    if let Err(error) = self.exec_batch_instr(base, code, pc, &instrs[pc]) {
                         sync.budget += (end_pc - (pc + 1)) as u64;
                         return self.abort_fast_step(&mut sync, code, pc, error);
                     }
@@ -215,13 +184,12 @@ impl Machine<'_, '_> {
                     then_pc,
                     else_pc,
                 } => match self.take_reg_at(base, *condition) {
-                    Ok(RegVal::Bool(cond)) => {
-                        pc = if cond { *then_pc } else { *else_pc };
-                        continue;
-                    }
-                    Ok(other) => {
-                        let val = self.materialize_reg(other);
-                        self.scratch.push(val);
+                    Ok(reg) => {
+                        if let Some(cond) = reg.as_bool() {
+                            pc = if cond { *then_pc } else { *else_pc };
+                            continue;
+                        }
+                        self.scratch.push(reg);
                         return self.abort_fast_step(&mut sync, code, pc, Error::ExpectedBoolean);
                     }
                     Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
@@ -234,13 +202,12 @@ impl Machine<'_, '_> {
                     else_pc,
                 } if !matches!(op, BinOp::Arith(_, Num::BigInt)) => {
                     match self.eval_compute_reg_at(base, *op, *left, *right) {
-                        Ok(RegVal::Bool(cond)) => {
-                            pc = if cond { *then_pc } else { *else_pc };
-                            continue;
-                        }
-                        Ok(other) => {
-                            let val = self.materialize_reg(other);
-                            self.scratch.push(val);
+                        Ok(reg) => {
+                            if let Some(cond) = reg.as_bool() {
+                                pc = if cond { *then_pc } else { *else_pc };
+                                continue;
+                            }
+                            self.scratch.push(reg);
                             return self.abort_fast_step(
                                 &mut sync,
                                 code,
@@ -425,7 +392,7 @@ impl Machine<'_, '_> {
                 }
                 Instr::ReturnUnit if self.can_fast_list_cb_return() => {
                     if let Some(exit) = self.finish_fast_list_cb_return(
-                        RegVal::Unit,
+                        FlatVal::UNIT,
                         code,
                         pc,
                         base,
@@ -444,7 +411,7 @@ impl Machine<'_, '_> {
                 }
                 Instr::ReturnUnit if self.can_fast_store_return() => {
                     if let Some(exit) =
-                        self.finish_fast_store_return(RegVal::Unit, code, pc, base, &mut sync)
+                        self.finish_fast_store_return(FlatVal::UNIT, code, pc, base, &mut sync)
                     {
                         return (sync.total_steps, exit);
                     }
@@ -457,7 +424,7 @@ impl Machine<'_, '_> {
                     continue;
                 }
                 other if is_straight_line_batchable(other) => {
-                    if let Err(error) = self.exec_batch_instr(base, other) {
+                    if let Err(error) = self.exec_batch_instr(base, code, pc, other) {
                         return self.abort_fast_step(&mut sync, code, pc, error);
                     }
                     pc += 1;

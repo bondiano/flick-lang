@@ -7,7 +7,10 @@
 const LIVE_TIMER_POLL_SLICE_NS: u64 = 1_000_000;
 
 impl SchedulerHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type FiberCtx = FiberContext;
 
@@ -83,8 +86,8 @@ impl SchedulerHost for Machine<'_, '_> {
         (self.heap, &mut self.fuel)
     }
 
-    fn s_owner_handle(&self, owner: usize) -> OwnerHandle {
-        self.owner_handle(owner)
+    fn s_owner_evidence(&self, owner: usize) -> OwnerEvidence {
+        OwnerEvidence::from_owner(&self.owner_handle(owner))
     }
 
     fn s_is_sync_task_active(&self) -> bool {

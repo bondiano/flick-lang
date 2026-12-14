@@ -5,8 +5,10 @@
 use std::mem;
 
 use flick_vm_core::Error;
+use flick_vm_core::flat::FlatVal;
+use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{End, Frame, GlobalState, GuardMode, Machine, RegVal};
+use super::machine::{End, Frame, GlobalState, GuardMode, Machine};
 use super::machine_fast_loop::{BudgetSync, FastExit};
 use super::opcode::{DirectCallOp, MAX_TAIL_ARGS};
 use flick_vm_kernel::SavedHeapLimit;
@@ -93,7 +95,7 @@ impl Machine<'_, '_> {
             return Ok(());
         }
         if op.args.len() <= MAX_TAIL_ARGS && self.can_tail_direct_after_args(op) {
-            let mut values = [const { RegVal::Empty }; MAX_TAIL_ARGS];
+            let mut values = [const { FlatVal::UNINIT }; MAX_TAIL_ARGS];
             for (&src, slot) in op.args.iter().zip(&mut values) {
                 *slot = self.take_reg(src)?;
             }
@@ -115,37 +117,34 @@ impl Machine<'_, '_> {
                 Ok(reg) => regs.push(reg),
                 Err(error) => {
                     for r in regs {
-                        Self::reg_into_roots(r, &mut self.scratch);
+                        KernelValue::push_roots(r, &mut self.scratch);
                     }
                     return Err(error);
                 }
             }
         }
-        for reg in &regs {
-            if reg.needs_admit() {
-                let admit = reg
-                    .value_rep()
-                    .and_then(|rep| self.heap.admit_ordinary(&rep));
-                if let Err(error) = admit {
-                    for r in regs {
-                        Self::reg_into_roots(r, &mut self.scratch);
-                    }
-                    return Err(error);
+        for &reg in &regs {
+            if reg.is_ptr()
+                && let Err(error) = self.heap.admit_ordinary(reg)
+            {
+                for r in regs {
+                    KernelValue::push_roots(r, &mut self.scratch);
                 }
+                return Err(error);
             }
         }
 
         let mut frame = self.frames.pop().expect("returning frame");
         let base = frame.base;
-        let has_heap = self.registers[base..].iter().any(RegVal::needs_heap_drop);
+        let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
             let mut leftover = Vec::new();
             for r in self.registers.drain(base..) {
-                Self::reg_into_roots(r, &mut leftover);
+                KernelValue::push_roots(r, &mut leftover);
             }
             if let Err(error) = self.heap.drop_values(leftover) {
                 for r in regs {
-                    Self::reg_into_roots(r, &mut self.scratch);
+                    KernelValue::push_roots(r, &mut self.scratch);
                 }
                 return Err(error);
             }
@@ -162,14 +161,14 @@ impl Machine<'_, '_> {
                     if outcome.is_ok() {
                         outcome = self.store_reg(dst as usize, reg);
                     } else {
-                        Self::reg_into_roots(reg, &mut self.scratch);
+                        KernelValue::push_roots(reg, &mut self.scratch);
                     }
                 }
                 outcome
             }
             _ => {
                 for r in regs {
-                    Self::reg_into_roots(r, &mut self.scratch);
+                    KernelValue::push_roots(r, &mut self.scratch);
                 }
                 Err(Error::UnsupportedOperation("multi-return arity mismatch"))
             }
@@ -203,7 +202,7 @@ impl Machine<'_, '_> {
         self.frames.last_mut().expect("running frame").pc = next_pc;
         let new_base = self.registers.len();
         self.registers
-            .resize_with(new_base + callee_fn.slots, || RegVal::Empty);
+            .resize_with(new_base + callee_fn.slots, || FlatVal::UNINIT);
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
             self.registers[new_base + param_slot] = val;
         }
@@ -239,7 +238,7 @@ impl Machine<'_, '_> {
         };
         let target_len = base + callee_fn.slots;
         if self.registers.len() != target_len {
-            self.registers.resize_with(target_len, || RegVal::Empty);
+            self.registers.resize_with(target_len, || FlatVal::UNINIT);
         }
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
             self.registers[base + param_slot] = val;
@@ -270,7 +269,7 @@ impl Machine<'_, '_> {
         self.frames.last_mut().expect("running frame").pc = op.hit_pc;
         let new_base = self.registers.len();
         self.registers
-            .resize_with(new_base + callee_fn.slots, || RegVal::Empty);
+            .resize_with(new_base + callee_fn.slots, || FlatVal::UNINIT);
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
             self.registers[new_base + param_slot] = val;
         }
@@ -304,7 +303,7 @@ impl Machine<'_, '_> {
         };
         let target_len = base + callee_fn.slots;
         if self.registers.len() != target_len {
-            self.registers.resize_with(target_len, || RegVal::Empty);
+            self.registers.resize_with(target_len, || FlatVal::UNINIT);
         }
         for (&param_slot, val) in callee_fn.params.iter().zip(vals) {
             self.registers[base + param_slot] = val;
@@ -334,13 +333,13 @@ impl Machine<'_, '_> {
         base: usize,
         sync: &mut BudgetSync,
     ) -> Option<FastExit> {
-        let mut regs = [const { RegVal::Empty }; MAX_FAST_MULTI_RET];
+        let mut regs = [const { FlatVal::UNINIT }; MAX_FAST_MULTI_RET];
         for (idx, &slot) in values.iter().enumerate() {
-            let reg = mem::replace(&mut self.registers[base + slot], RegVal::Empty);
-            if reg.is_empty() {
+            let reg = mem::replace(&mut self.registers[base + slot], FlatVal::UNINIT);
+            if reg.is_uninit() {
                 for prev in (0..idx).rev() {
                     self.registers[base + values[prev]] =
-                        mem::replace(&mut regs[prev], RegVal::Empty);
+                        mem::replace(&mut regs[prev], FlatVal::UNINIT);
                 }
                 self.flush_budget(sync);
                 self.frames.last_mut().expect("running frame").pc = pc + 1;
@@ -352,17 +351,12 @@ impl Machine<'_, '_> {
             }
             regs[idx] = reg;
         }
-        for reg in regs.iter().take(values.len()) {
-            let admit = match reg {
-                RegVal::Object(tok) => self.heap.admit_ordinary_object(tok.id()),
-                RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => reg
-                    .value_rep()
-                    .and_then(|rep| self.heap.admit_ordinary(&rep)),
-                _ => Ok(()),
-            };
-            if let Err(error) = admit {
+        for &reg in regs.iter().take(values.len()) {
+            if reg.is_ptr()
+                && let Err(error) = self.heap.admit_ordinary(reg)
+            {
                 for r in regs.iter_mut().take(values.len()) {
-                    Self::reg_into_roots(mem::replace(r, RegVal::Empty), &mut self.scratch);
+                    KernelValue::push_roots(mem::replace(r, FlatVal::UNINIT), &mut self.scratch);
                 }
                 self.flush_budget(sync);
                 self.frames.last_mut().expect("running frame").pc = pc + 1;
@@ -370,14 +364,14 @@ impl Machine<'_, '_> {
             }
         }
         let popped = self.frames.pop().expect("returning frame");
-        if self.registers[base..].iter().any(RegVal::needs_heap_drop) {
+        if self.registers[base..].iter().any(FlatVal::needs_heap_drop) {
             let mut leftover = Vec::new();
             for r in self.registers.drain(base..) {
-                Self::reg_into_roots(r, &mut leftover);
+                KernelValue::push_roots(r, &mut leftover);
             }
             if let Err(error) = self.heap.drop_values(leftover) {
                 for r in regs.iter_mut().take(values.len()) {
-                    Self::reg_into_roots(mem::replace(r, RegVal::Empty), &mut self.scratch);
+                    KernelValue::push_roots(mem::replace(r, FlatVal::UNINIT), &mut self.scratch);
                 }
                 self.flush_budget(sync);
                 return Some(FastExit::StepError { code, pc, error });
@@ -394,7 +388,7 @@ impl Machine<'_, '_> {
             .iter()
             .zip(regs.iter_mut().take(values.len()))
         {
-            let incoming = mem::replace(reg, RegVal::Empty);
+            let incoming = mem::replace(reg, FlatVal::UNINIT);
             let old = mem::replace(&mut self.registers[caller_base + dst as usize], incoming);
             if old.needs_heap_drop()
                 && let Err(error) = self.drop_reg(old)

@@ -2,13 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use flick_vm_core::{CauseToken, Error, Heap, LazyHandle, ObjectId, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::lazy::{self as kernel_lazy, LazyHost};
 
-use super::machine::{ColdEnd, End, FiberRecord, Machine, ParkReason, RegVal};
+use super::machine::{ColdEnd, End, FiberRecord, Machine, ParkReason};
 
 impl LazyHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
     fn z_execution(&self) -> usize {
@@ -19,19 +23,19 @@ impl LazyHost for Machine<'_, '_> {
         self.active_fiber
     }
 
-    fn z_heap(&self) -> &Heap {
+    fn z_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn z_heap_mut(&mut self) -> &mut Heap {
+    fn z_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn z_lazies_mut(&mut self) -> &mut Vec<Value> {
+    fn z_lazies_mut(&mut self) -> &mut Vec<FlatVal> {
         &mut self.lazies
     }
 
-    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<ObjectId, Vec<(usize, usize)>> {
+    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<FlatId, Vec<(usize, usize)>> {
         &mut self.lazy_waiters
     }
 
@@ -43,19 +47,19 @@ impl LazyHost for Machine<'_, '_> {
         self.run_queue.push_back(fib);
     }
 
-    fn z_take_pending(&mut self) -> RegVal {
+    fn z_take_pending(&mut self) -> FlatVal {
         self.pending.take().expect("lazy result")
     }
 
-    fn z_materialize_val(&mut self, val: RegVal) -> Value {
-        self.materialize_reg(val)
+    fn z_materialize_val(&mut self, val: FlatVal) -> FlatVal {
+        val
     }
 
-    fn z_failure_ref(&self) -> Option<&CauseToken> {
+    fn z_failure_ref(&self) -> Option<&FlatCause> {
         self.attn.failure()
     }
 
-    fn z_replace_failure_elected(&mut self, cause: CauseToken) -> Option<CauseToken> {
+    fn z_replace_failure_elected(&mut self, cause: FlatCause) -> Option<FlatCause> {
         let prev = self.attn.replace_failure(cause);
         self.failure_elected = true;
         prev
@@ -71,49 +75,64 @@ impl LazyHost for Machine<'_, '_> {
         self.park_current(reason)
     }
 
-    fn z_store_value(&mut self, dst: usize, val: Value) -> Result<(), Error> {
+    fn z_store_value(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(dst, val)
     }
 
     fn z_await_lazy_start(
         &mut self,
-        task: Value,
-        lazy: LazyHandle,
+        task: FlatVal,
+        lazy_id: FlatId,
+        lazy_exec: usize,
         dst: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
-            RegVal::from_value(task),
-            End::cold(ColdEnd::LazyComplete { lazy, dst }),
+            task,
+            End::cold(ColdEnd::LazyComplete {
+                lazy_id,
+                lazy_exec,
+                dst,
+            }),
         )
     }
 
     fn z_await_lazy_handoff(
         &mut self,
         wfib: usize,
-        task: Value,
-        lazy: LazyHandle,
+        task: FlatVal,
+        lazy_id: FlatId,
+        lazy_exec: usize,
         dst: usize,
     ) -> Result<(), Error> {
         let caller = self.active_fiber;
         self.switch_to_fiber(wfib);
         let res = self.await_task_reg(
-            RegVal::from_value(task),
-            End::cold(ColdEnd::LazyComplete { lazy, dst }),
+            task,
+            End::cold(ColdEnd::LazyComplete {
+                lazy_id,
+                lazy_exec,
+                dst,
+            }),
         );
         self.switch_to_fiber(caller);
         res
     }
 
-    fn z_wake_fiber_with_value(&mut self, fib: usize, dst: usize, val: Value) -> Result<(), Error> {
+    fn z_wake_fiber_with_value(
+        &mut self,
+        fib: usize,
+        dst: usize,
+        val: FlatVal,
+    ) -> Result<(), Error> {
         self.wake_fiber_with_value(fib, dst, val)
     }
 
-    fn z_wake_fiber_with_failure(&mut self, fib: usize, cause: CauseToken) -> Result<(), Error> {
+    fn z_wake_fiber_with_failure(&mut self, fib: usize, cause: FlatCause) -> Result<(), Error> {
         self.wake_fiber_with_failure(fib, cause)
     }
 
-    fn z_record_detached_cell(heap: &mut Heap) {
-        heap.record_detached_cell();
+    fn z_record_detached_cell(heap: &mut FlatHeap) {
+        heap.record_cell_detached_on_teardown();
     }
 }
 
@@ -193,29 +212,31 @@ impl Machine<'_, '_> {
 
     pub(super) fn exec_lazy_force(&mut self, dst: usize, lazy_slot: usize) -> Result<(), Error> {
         self.stage_slots(&[lazy_slot])?;
-        let Value::Lazy(handle) = &self.scratch[0] else {
-            return Err(Error::ExpectedLazy);
-        };
-        let handle = LazyHandle::from_raw(handle.id(), handle.execution());
-        self.release_operands()?;
-        kernel_lazy::force_lazy(self, dst, handle)
+        let lazy = self.scratch.pop().expect("lazy");
+        let res = kernel_lazy::force_lazy(self, dst, &lazy);
+        self.heap.drop_val(lazy)?;
+        res
     }
 
-    pub(super) fn complete_lazy_ok(&mut self, lazy: &LazyHandle, dst: usize) -> Result<(), Error> {
-        kernel_lazy::complete_lazy_ok(self, lazy, dst)
+    pub(super) fn complete_lazy_ok(&mut self, lazy_id: FlatId, dst: usize) -> Result<(), Error> {
+        kernel_lazy::complete_lazy_ok(self, lazy_id, dst)
     }
 
-    pub(super) fn unwind_lazy(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
-        kernel_lazy::unwind_lazy(self, lazy)
+    pub(super) fn unwind_lazy(&mut self, lazy_id: FlatId, lazy_exec: usize) -> Result<(), Error> {
+        kernel_lazy::unwind_lazy(self, lazy_id, lazy_exec)
     }
 
-    pub(super) fn reset_lazy_or_handoff(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
-        kernel_lazy::reset_lazy_or_handoff(self, lazy)
+    pub(super) fn reset_lazy_or_handoff(
+        &mut self,
+        lazy_id: FlatId,
+        lazy_exec: usize,
+    ) -> Result<(), Error> {
+        kernel_lazy::reset_lazy_or_handoff(self, lazy_id, lazy_exec)
     }
 
     pub(super) fn detach_root_cells_and_lazies(
         &mut self,
-        detached: &mut Vec<Value>,
+        detached: &mut Vec<FlatVal>,
         failure: &mut Option<Error>,
     ) {
         kernel_lazy::detach_root_cells_and_lazies::<Self>(

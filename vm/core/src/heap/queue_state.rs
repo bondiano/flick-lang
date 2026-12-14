@@ -64,6 +64,11 @@ impl QueueState {
         }
     }
 
+    #[must_use]
+    pub const fn next_wid(&self) -> i32 {
+        self.next_wid
+    }
+
     const fn alloc_wid(&mut self) -> i32 {
         let id = self.next_wid;
         self.next_wid = if id == i32::MAX { 0 } else { id + 1 };

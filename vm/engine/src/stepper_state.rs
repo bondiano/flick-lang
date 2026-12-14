@@ -1,13 +1,14 @@
 //! Owned `'static` state container for [`super::stepper::SuspendedEngine`].
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::MemorySpan;
 
-use flick_vm_core::{CauseToken, ObjectId, Value};
+use flick_vm_core::flat::{FlatCause, FlatId, FlatVal};
+use flick_vm_core::{Heap, ObjectId, Value};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
@@ -16,9 +17,9 @@ use flick_vm_stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostServices};
 use super::machine::{
     Activation, CachedCellState, CachedHandlerHit, CapturedSlot, ClosingScopeState, CoordState,
     DeferredState, Discard, FiberContext, FiberGroupState, FiberRecord, Frame, GeneratorSlot,
-    GlobalOrigin, InstalledOperation, Invocation, Machine, MainStage, MemoMapState, OwnerEvidence,
-    OwnerState, PendingProvide, PendingProvideResult, Provider, RecoveryState, RegVal, Segment,
-    TestClockAdvance, TimerEntry,
+    GlobalOrigin, GlobalState, InstalledOperation, Invocation, Machine, MainStage, MemoMapState,
+    OwnerEvidence, OwnerState, PendingProvide, PendingProvideResult, Provider, RecoveryState,
+    RegVal, Segment, TestClockAdvance, TimerEntry,
 };
 
 pub(super) struct EngineState {
@@ -44,20 +45,26 @@ pub(super) struct EngineState {
     pub(super) handler_cache_epoch: u64,
     pub(super) handler_cache: BTreeMap<usize, Option<CachedHandlerHit>>,
     pub(super) last_defect_span: Option<MemorySpan>,
-    pub(super) scratch: Vec<Value>,
+    pub(super) globals: Vec<GlobalState>,
+    pub(super) cells: Vec<FlatVal>,
+    pub(super) lazies: Vec<FlatVal>,
+    pub(super) scratch: Vec<FlatVal>,
     pub(super) pending: Option<RegVal>,
-    pub(super) failure: Option<CauseToken>,
+    pub(super) failure: Option<FlatCause>,
     pub(super) failure_elected: bool,
     pub(super) recoveries: BTreeMap<usize, RecoveryState>,
     pub(super) next_recovery: usize,
     pub(super) pending_handler: Option<RegVal>,
-    pub(super) arguments: VecDeque<Value>,
+    pub(super) arguments: VecDeque<FlatVal>,
     pub(super) top: Option<RegVal>,
     pub(super) main_stage: MainStage,
     pub(super) stdout: String,
     pub(super) stderr: String,
     pub(super) program_args: Vec<String>,
     pub(super) host_services: HostServices,
+    pub(super) host_cold_heap: Option<Box<Heap>>,
+    pub(super) host_cold_owned: Vec<Value>,
+    pub(super) host_cold_reverse: HashMap<ObjectId, (u8, FlatVal)>,
     pub(super) fuel: u64,
     pub(super) host_mode: HostMode,
     pub(super) active_fiber: usize,
@@ -88,14 +95,14 @@ pub(super) struct EngineState {
     pub(super) next_provide: usize,
     pub(super) pending_resume_close: Option<usize>,
     pub(super) pending_provide_result: Option<PendingProvideResult>,
-    pub(super) pending_layer_build: Option<(Value, usize, usize)>,
-    pub(super) inherited_services: Vec<Value>,
+    pub(super) pending_layer_build: Option<(FlatVal, usize, usize)>,
+    pub(super) inherited_services: Vec<FlatVal>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
-    pub(super) lazy_waiters: BTreeMap<ObjectId, Vec<(usize, usize)>>,
-    pub(super) fiber_refs: BTreeMap<String, Value>,
+    pub(super) lazy_waiters: BTreeMap<FlatId, Vec<(usize, usize)>>,
+    pub(super) fiber_refs: BTreeMap<String, FlatVal>,
     pub(super) interrupt_requested: Option<u64>,
     pub(super) seeded_random: Option<usize>,
-    pub(super) root_defects: Vec<CauseToken>,
+    pub(super) root_defects: Vec<FlatCause>,
     pub(super) runtime_fibers_started: u64,
     pub(super) external_interrupt: Option<Arc<AtomicBool>>,
     pub(super) yield_on_idle: bool,
@@ -107,6 +114,9 @@ pub(super) struct EngineState {
 impl EngineState {
     pub(super) fn from_machine(m: &mut Machine<'_, '_>) -> Self {
         let mut state = Self {
+            globals: Vec::new(),
+            cells: Vec::new(),
+            lazies: Vec::new(),
             frames: Vec::new(),
             registers: Vec::new(),
             pool_cache: Vec::new(),
@@ -143,6 +153,9 @@ impl EngineState {
             stderr: String::new(),
             program_args: Vec::new(),
             host_services: HostServices::new(),
+            host_cold_heap: None,
+            host_cold_owned: Vec::new(),
+            host_cold_reverse: HashMap::new(),
             fuel: 0,
             host_mode: HostMode::Deterministic,
             active_fiber: 1,
@@ -193,6 +206,9 @@ impl EngineState {
     }
 
     pub(super) fn restore(&mut self, m: &mut Machine<'_, '_>) {
+        m.globals = mem::take(&mut self.globals);
+        m.cells = mem::take(&mut self.cells);
+        m.lazies = mem::take(&mut self.lazies);
         m.frames = mem::take(&mut self.frames);
         m.registers = mem::take(&mut self.registers);
         m.pool_cache = mem::take(&mut self.pool_cache);
@@ -229,6 +245,9 @@ impl EngineState {
         m.stderr = mem::take(&mut self.stderr);
         m.program_args = mem::take(&mut self.program_args);
         m.host_services = mem::take(&mut self.host_services);
+        m.host_cold_heap = self.host_cold_heap.take();
+        m.host_cold_owned = mem::take(&mut self.host_cold_owned);
+        m.host_cold_reverse = mem::take(&mut self.host_cold_reverse);
         m.fuel = self.fuel;
         m.host_mode = self.host_mode;
         m.active_fiber = self.active_fiber;
@@ -280,6 +299,9 @@ impl EngineState {
     }
 
     pub(super) fn capture(&mut self, m: &mut Machine<'_, '_>) {
+        self.globals = mem::take(&mut m.globals);
+        self.cells = mem::take(&mut m.cells);
+        self.lazies = mem::take(&mut m.lazies);
         self.frames = mem::take(&mut m.frames);
         self.registers = mem::take(&mut m.registers);
         self.pool_cache = mem::take(&mut m.pool_cache);
@@ -316,6 +338,9 @@ impl EngineState {
         self.stderr = mem::take(&mut m.stderr);
         self.program_args = mem::take(&mut m.program_args);
         self.host_services = mem::take(&mut m.host_services);
+        self.host_cold_heap = m.host_cold_heap.take();
+        self.host_cold_owned = mem::take(&mut m.host_cold_owned);
+        self.host_cold_reverse = mem::take(&mut m.host_cold_reverse);
         self.fuel = m.fuel;
         self.host_mode = m.host_mode;
         self.active_fiber = m.active_fiber;

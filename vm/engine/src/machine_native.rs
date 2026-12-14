@@ -3,8 +3,6 @@
 #[cfg(not(feature = "wasm-region-emit"))]
 use std::marker::PhantomData;
 #[cfg(feature = "wasm-region-emit")]
-use std::mem;
-#[cfg(feature = "wasm-region-emit")]
 use std::sync::atomic::Ordering;
 
 #[cfg(feature = "wasm-region-emit")]
@@ -20,16 +18,24 @@ use crate::native::{
     plan::{CellKind, LoopInput},
 };
 #[cfg(feature = "wasm-region-emit")]
-use flick_vm_core::sandbox::WallDeadline;
+use flick_vm_core::flat::{FlatId, FlatVal, OBJ_CELL, OBJ_VAR_CELL, word0_kind};
 #[cfg(feature = "wasm-region-emit")]
-use flick_vm_core::{CellHandle, ObjectId, VarHandle};
+use flick_vm_core::sandbox::WallDeadline;
 use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 
+#[cfg(feature = "wasm-region-emit")]
+use super::flat_cold_boundary::{
+    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
+};
+#[cfg(not(feature = "wasm-region-emit"))]
+use super::flat_cold_boundary::{
+    export_outcome_preserving_error, import_values_consuming, new_flat_heap_like,
+};
 use super::machine::Machine;
 #[cfg(feature = "wasm-region-emit")]
-use super::machine::{RegVal, SliceBudget};
+use super::machine::SliceBudget;
 use super::opcode::Prepared;
 
 #[cfg(feature = "wasm-region-emit")]
@@ -142,25 +148,47 @@ pub(super) fn execute_prepared_with_runtime<'p>(
             ExecutionCounters::default(),
         );
     }
-    let mut machine = Machine::new(
-        heap,
-        image,
-        arguments,
-        fuel,
-        host_mode,
-        program_args,
-        main_protocol,
-    );
-    machine.console_sink = console_sink;
-    machine.native = native;
-    let result = machine.start_entry().and_then(|()| machine.run());
-    let outcome = machine.finish(result);
-    let counters = machine.native.take().map_or_default(|t2| t2.counters);
+    let mut flat = new_flat_heap_like(heap);
+    let flat_args = match import_values_consuming(heap, &mut flat, arguments) {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = flat.finish();
+            return (
+                ExecutionReport {
+                    outcome: ProgramOutcome::Fault(err),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+                ExecutionCounters::default(),
+            );
+        }
+    };
+    let (k_outcome, counters, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            flat_args,
+            fuel,
+            host_mode,
+            program_args,
+            main_protocol,
+        );
+        machine.console_sink = console_sink;
+        machine.native = native;
+        let result = machine.start_entry().and_then(|()| machine.run());
+        let outcome = machine.finish(result);
+        let counters = machine.native.take().map_or_default(|t2| t2.counters);
+        (outcome, counters, machine.stdout, machine.stderr)
+    };
+    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     (
         ExecutionReport {
             outcome,
-            stdout: machine.stdout,
-            stderr: machine.stderr,
+            stdout,
+            stderr,
         },
         counters,
     )
@@ -168,8 +196,8 @@ pub(super) fn execute_prepared_with_runtime<'p>(
 
 #[cfg(feature = "wasm-region-emit")]
 enum BoundCell {
-    Var(VarHandle),
-    Ref(CellHandle),
+    Var(FlatVal),
+    Ref(FlatId),
 }
 
 impl Machine<'_, '_> {
@@ -189,18 +217,12 @@ impl Machine<'_, '_> {
         for (cell, value) in cells.iter().zip(values) {
             match cell {
                 Some((BoundCell::Var(handle), true)) => {
-                    let old = mem::replace(
-                        self.heap.var_contents_mut(self.execution, handle)?,
-                        Value::Int(value),
-                    );
-                    self.heap.drop_value(old)?;
+                    self.heap
+                        .var_set(*handle, self.execution, FlatVal::from_int(value))?;
                 }
-                Some((BoundCell::Ref(handle), true)) => {
-                    let old = mem::replace(
-                        self.heap.cell_contents_mut(self.execution, handle)?,
-                        Value::Int(value),
-                    );
-                    self.heap.drop_value(old)?;
+                Some((BoundCell::Ref(id), true)) => {
+                    self.heap
+                        .cell_write(self.execution, *id, FlatVal::from_int(value))?;
                 }
                 _ => {}
             }
@@ -271,90 +293,80 @@ impl Machine<'_, '_> {
 
         let mut values = [0_i32; MAX_INPUTS];
         let mut cells: [Option<(BoundCell, bool)>; MAX_INPUTS] = [const { None }; MAX_INPUTS];
-        let mut seen_ids: [Option<ObjectId>; MAX_INPUTS] = [None; MAX_INPUTS];
+        let mut seen_ids: [Option<FlatId>; MAX_INPUTS] = [None; MAX_INPUTS];
 
         for (index, (&kind, &slot)) in compiled.inputs.iter().zip(args).enumerate() {
             let Ok(reg) = self.peek_reg(slot) else {
                 return Ok(false);
             };
-            match (kind, reg) {
-                (LoopInput::Ignored, _) => {}
-                (LoopInput::Int, RegVal::Int(value)) => {
-                    values[index] = *value;
-                }
-                (LoopInput::Int, _) => {
-                    self.record_native_bailout(BailoutKind::NonIntInput);
-                    return Ok(false);
-                }
-                (
-                    LoopInput::Cell {
-                        kind: CellKind::Var,
-                        written,
-                    },
-                    RegVal::Other(boxed),
-                ) if matches!(boxed.as_ref(), Value::Var(_)) => {
-                    let Value::Var(handle) = boxed.as_ref() else {
-                        unreachable!();
-                    };
-                    if seen_ids[..index]
-                        .iter()
-                        .flatten()
-                        .any(|&other| other == handle.id())
-                    {
-                        self.record_native_bailout(BailoutKind::AliasedCell);
-                        return Ok(false);
-                    }
-                    let Ok(contents) = self.heap.var_contents(self.execution, handle) else {
-                        self.record_native_bailout(BailoutKind::InvalidCell);
-                        return Ok(false);
-                    };
-                    let Value::Int(value) = *contents else {
+            match kind {
+                LoopInput::Ignored => {}
+                LoopInput::Int => {
+                    let Some(value) = reg.as_int() else {
                         self.record_native_bailout(BailoutKind::NonIntInput);
                         return Ok(false);
                     };
-                    seen_ids[index] = Some(handle.id());
-                    cells[index] = Some((
-                        BoundCell::Var(VarHandle::from_raw(handle.id(), handle.execution())),
-                        written,
-                    ));
                     values[index] = value;
                 }
-                (
-                    LoopInput::Cell {
-                        kind: CellKind::Ref,
-                        written,
-                    },
-                    RegVal::Other(boxed),
-                ) if matches!(boxed.as_ref(), Value::Cell(_)) => {
-                    let Value::Cell(handle) = boxed.as_ref() else {
-                        unreachable!();
-                    };
-                    if seen_ids[..index]
-                        .iter()
-                        .flatten()
-                        .any(|&other| other == handle.id())
-                    {
-                        self.record_native_bailout(BailoutKind::AliasedCell);
-                        return Ok(false);
-                    }
-                    let Ok(contents) = self.heap.cell_contents(self.execution, handle) else {
+                LoopInput::Cell {
+                    kind: CellKind::Var,
+                    written,
+                } => {
+                    let Ok(ptr) = self.heap.check_ptr(reg) else {
                         self.record_native_bailout(BailoutKind::InvalidCell);
                         return Ok(false);
                     };
-                    let Value::Int(value) = *contents else {
+                    if word0_kind(self.heap.word0(ptr)) != OBJ_VAR_CELL {
+                        self.record_native_bailout(BailoutKind::InvalidCell);
+                        return Ok(false);
+                    }
+                    let id = FlatId::from_ptr_val(reg).expect("ptr");
+                    if seen_ids[..index].iter().flatten().any(|&other| other == id) {
+                        self.record_native_bailout(BailoutKind::AliasedCell);
+                        return Ok(false);
+                    }
+                    let Ok(contents) = self.heap.var_get(reg, self.execution) else {
+                        self.record_native_bailout(BailoutKind::InvalidCell);
+                        return Ok(false);
+                    };
+                    let Some(value) = contents.as_int() else {
+                        let _ = self.heap.drop_val(contents);
                         self.record_native_bailout(BailoutKind::NonIntInput);
                         return Ok(false);
                     };
-                    seen_ids[index] = Some(handle.id());
-                    cells[index] = Some((
-                        BoundCell::Ref(CellHandle::from_raw(handle.id(), handle.execution())),
-                        written,
-                    ));
+                    seen_ids[index] = Some(id);
+                    cells[index] = Some((BoundCell::Var(reg), written));
                     values[index] = value;
                 }
-                (LoopInput::Cell { .. }, _) => {
-                    self.record_native_bailout(BailoutKind::InvalidCell);
-                    return Ok(false);
+                LoopInput::Cell {
+                    kind: CellKind::Ref,
+                    written,
+                } => {
+                    let Ok(ptr) = self.heap.check_ptr(reg) else {
+                        self.record_native_bailout(BailoutKind::InvalidCell);
+                        return Ok(false);
+                    };
+                    if word0_kind(self.heap.word0(ptr)) != OBJ_CELL {
+                        self.record_native_bailout(BailoutKind::InvalidCell);
+                        return Ok(false);
+                    }
+                    let id = FlatId::from_ptr_val(reg).expect("ptr");
+                    if seen_ids[..index].iter().flatten().any(|&other| other == id) {
+                        self.record_native_bailout(BailoutKind::AliasedCell);
+                        return Ok(false);
+                    }
+                    let Ok(contents) = self.heap.cell_read(self.execution, id) else {
+                        self.record_native_bailout(BailoutKind::InvalidCell);
+                        return Ok(false);
+                    };
+                    let Some(value) = contents.as_int() else {
+                        let _ = self.heap.drop_val(contents);
+                        self.record_native_bailout(BailoutKind::NonIntInput);
+                        return Ok(false);
+                    };
+                    seen_ids[index] = Some(id);
+                    cells[index] = Some((BoundCell::Ref(id), written));
+                    values[index] = value;
                 }
             }
         }
@@ -493,7 +505,7 @@ impl Machine<'_, '_> {
             let reg = self.take_reg(slot)?;
             self.drop_reg(reg)?;
         }
-        self.store_raw(dst, RegVal::Unit);
+        self.store_raw(dst, FlatVal::UNIT);
         Ok(true)
     }
 

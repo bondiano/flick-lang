@@ -218,6 +218,7 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();
+    prepared.rebuild_flat_tables();
 }
 
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
@@ -325,6 +326,7 @@ pub(super) fn prepare_inner(
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, false);
     Ok(prepared)

@@ -1,6 +1,6 @@
 //! Engine register bytecode virtual machine core state and constructor.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -8,9 +8,10 @@ use std::time::Instant;
 
 use flick_core::ir::memory::MemorySpan;
 
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
-use flick_vm_core::{CauseToken, Heap, ObjectId, Value, next_execution_id};
+use flick_vm_core::{Heap, ObjectId, Value, next_execution_id};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
 use flick_vm_stdlib::runtime::interrupt;
@@ -18,6 +19,7 @@ use flick_vm_stdlib::{
     ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostMode, HostServices,
 };
 
+use super::flat_tables::FlatPreparedTables;
 use super::machine_attention::AttentionState;
 use super::machine_native::NativeRuntime;
 use super::machine_record_fields::ReadCaches;
@@ -33,7 +35,6 @@ pub(super) use super::machine_state::{
 };
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
-pub(super) use flick_vm_core::OwnerHandle;
 use flick_vm_kernel::SandboxRuntime;
 
 #[cfg(feature = "vm-plugins")]
@@ -69,14 +70,18 @@ pub(super) enum GlobalOrigin {
 }
 
 pub(super) struct Machine<'p, 'h> {
-    pub(super) heap: &'h mut Heap,
+    pub(super) heap: &'h mut FlatHeap,
+    pub(super) host_cold_heap: Option<Box<Heap>>,
+    pub(super) host_cold_owned: Vec<Value>,
+    pub(super) host_cold_reverse: HashMap<ObjectId, (u8, FlatVal)>,
     pub(super) image: &'p Prepared,
+    pub(super) fallback_flat_tables: Option<FlatPreparedTables>,
     pub(super) execution: usize,
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<RegVal>,
+    pub(super) registers: Vec<FlatVal>,
     pub(super) globals: Vec<GlobalState>,
-    pub(super) cells: Vec<Value>,
-    pub(super) lazies: Vec<Value>,
+    pub(super) cells: Vec<FlatVal>,
+    pub(super) lazies: Vec<FlatVal>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
     pub(super) current_evidence: Option<OwnerEvidence>,
@@ -99,13 +104,13 @@ pub(super) struct Machine<'p, 'h> {
     #[cfg(test)]
     pub(super) handler_cache_misses: u64,
     pub(super) last_defect_span: Option<MemorySpan>,
-    pub(super) scratch: Vec<Value>,
-    pub(super) pending: Option<RegVal>,
+    pub(super) scratch: Vec<FlatVal>,
+    pub(super) pending: Option<FlatVal>,
     pub(super) failure_elected: bool,
     pub(super) recoveries: BTreeMap<usize, RecoveryState>,
     pub(super) next_recovery: usize,
-    pub(super) pending_handler: Option<RegVal>,
-    pub(super) arguments: VecDeque<Value>,
+    pub(super) pending_handler: Option<FlatVal>,
+    pub(super) arguments: VecDeque<FlatVal>,
     pub(super) main_stage: MainStage,
     pub(super) stdout: String,
     pub(super) stderr: String,
@@ -144,12 +149,12 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) closing_scopes: BTreeMap<usize, Box<ClosingScopeState>>,
     pub(super) pending_provides: BTreeMap<usize, PendingProvide>,
     pub(super) next_provide: usize,
-    pub(super) inherited_services: Vec<Value>,
+    pub(super) inherited_services: Vec<FlatVal>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
-    pub(super) lazy_waiters: BTreeMap<ObjectId, Vec<(usize, usize)>>,
-    pub(super) fiber_refs: BTreeMap<String, Value>,
+    pub(super) lazy_waiters: BTreeMap<FlatId, Vec<(usize, usize)>>,
+    pub(super) fiber_refs: BTreeMap<String, FlatVal>,
     pub(super) seeded_random: Option<usize>,
-    pub(super) root_defects: Vec<CauseToken>,
+    pub(super) root_defects: Vec<FlatCause>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
@@ -158,7 +163,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) yield_on_idle: bool,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
-    pub(super) pool_cache: Vec<RegVal>,
+    pub(super) pool_cache: Vec<FlatVal>,
     pub(super) guard_mode: GuardMode,
     pub(super) native: Option<NativeRuntime<'p>>,
     pub(super) sandbox: SandboxRuntime,
@@ -171,20 +176,25 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) plugins: Option<LinkedPlugins>,
     pub(super) native_ffi: LinkedFfi,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) native_cb_result: Option<(u64, Result<Value, CauseToken>)>,
+    pub(super) native_cb_result: Option<(u64, Result<FlatVal, FlatCause>)>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn new(
-        heap: &'h mut Heap,
+        heap: &'h mut FlatHeap,
         image: &'p Prepared,
-        arguments: Vec<Value>,
+        arguments: Vec<FlatVal>,
         fuel: u64,
         host_mode: HostMode,
         program_args: Vec<String>,
         main_protocol: bool,
     ) -> Self {
+        let execution = next_execution_id();
+        heap.set_ir_codes(&image.ir_codes);
+        heap.set_execution(execution);
+        let fallback_flat_tables =
+            (!image.flat_tables.matches(image)).then(|| FlatPreparedTables::build(image));
         let main_stage = if !main_protocol {
             MainStage::Done
         } else if image.root.is_some() {
@@ -195,14 +205,18 @@ impl<'p, 'h> Machine<'p, 'h> {
         let mut fiber_table = BTreeMap::new();
         fiber_table.insert(1, FiberRecord::root());
         let mut attn = AttentionState::default();
-        if heap.byte_limit().is_some() || heap.is_byte_limit_exceeded() {
+        if heap.byte_limit().is_some() || heap.byte_limit_hit() {
             attn.set_sandbox_limits(true);
         }
         Self {
             record_reads: ReadCaches::new(heap.record_shape_config().read_cache()),
             heap,
+            host_cold_heap: None,
+            host_cold_owned: Vec::new(),
+            host_cold_reverse: HashMap::new(),
             image,
-            execution: next_execution_id(),
+            fallback_flat_tables,
+            execution,
             frames: Vec::new(),
             registers: Vec::new(),
             globals: (0..image.globals.len())
@@ -299,12 +313,24 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
+    pub(super) fn set_execution(&mut self, execution: usize) {
+        self.execution = execution;
+        self.heap.set_execution(execution);
+    }
+
+    #[inline]
+    pub(super) fn flat_tables(&self) -> &FlatPreparedTables {
+        self.fallback_flat_tables
+            .as_ref()
+            .unwrap_or(&self.image.flat_tables)
+    }
+
     #[inline]
     pub(super) fn sandbox_limits_active(&self) -> bool {
         self.sandbox.wall_deadline.is_some()
             || self.sandbox.abort.is_some()
             || self.heap.byte_limit().is_some()
-            || self.heap.is_byte_limit_exceeded()
+            || self.heap.byte_limit_hit()
     }
 
     #[inline]

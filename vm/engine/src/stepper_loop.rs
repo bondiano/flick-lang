@@ -2,11 +2,12 @@
 
 use std::sync::atomic::Ordering;
 
+use flick_vm_core::Error;
 use flick_vm_core::debug::DebugRun;
-use flick_vm_core::{Error, LanguageExit};
+use flick_vm_kernel::value::KernelLanguageExit;
 
 use super::machine::{
-    End, FiberOutcome, LayerBuildTarget, Machine, MainStage, PendingProvideResult, RegVal,
+    End, FiberOutcome, LayerBuildTarget, Machine, MainStage, PendingProvideResult,
 };
 use super::machine_attention::ATTN_MASK_STEP_LOOP;
 use super::machine_fast_loop::FastExit;
@@ -21,6 +22,7 @@ impl Machine<'_, '_> {
     pub(super) fn run_steps(&mut self, max_steps: usize) -> Result<StepLoopExit, Error> {
         let debugging = self.attn.has_debug();
         let image = self.image;
+        self.heap.set_execution(self.execution);
         let mut steps_taken = 0usize;
         if let Some(active_finished) = self.attn.take_idle_yield() {
             self.schedule_next(active_finished)?;
@@ -103,12 +105,13 @@ impl Machine<'_, '_> {
                     let final_cause = self
                         .combine_root_defects(Some(cause))?
                         .expect("root failure");
-                    return Ok(StepLoopExit::Finished(LanguageExit::Failure(final_cause)));
+                    return Ok(StepLoopExit::Finished(KernelLanguageExit::Failure(
+                        final_cause,
+                    )));
                 }
                 if self.arguments.is_empty() && self.attn.has_top() {
                     if self.active_fiber != 1 {
-                        let reg = self.attn.take_top().expect("child fiber return");
-                        let val = self.materialize_reg(reg);
+                        let val = self.attn.take_top().expect("child fiber return");
                         self.complete_child_fiber(FiberOutcome::Success(val))?;
                         continue;
                     }
@@ -116,14 +119,13 @@ impl Machine<'_, '_> {
                         self.advance_main()?;
                         continue;
                     }
-                    let reg = self.attn.take_top().expect("completed top value");
-                    let value = self.materialize_reg(reg);
+                    let value = self.attn.take_top().expect("completed top value");
                     if !self.root_defects.is_empty() {
-                        self.heap.drop_value(value)?;
+                        self.heap.drop_val(value)?;
                         let cause = self.combine_root_defects(None)?.expect("root defects");
-                        return Ok(StepLoopExit::Finished(LanguageExit::Failure(cause)));
+                        return Ok(StepLoopExit::Finished(KernelLanguageExit::Failure(cause)));
                     }
-                    return Ok(StepLoopExit::Finished(LanguageExit::Success(value)));
+                    return Ok(StepLoopExit::Finished(KernelLanguageExit::Success(value)));
                 }
                 if !self.attn.has_top() {
                     return Err(Error::UnsupportedOperation(
@@ -160,7 +162,7 @@ impl Machine<'_, '_> {
                     .arguments
                     .pop_front()
                     .expect("top application has an argument");
-                self.apply_reg(callee, RegVal::from_value(arg), End::Top, false)?;
+                self.apply_reg(callee, arg, End::Top, false)?;
             } else if !self.frames.is_empty() {
                 if debugging && !resuming && self.debug_stops_before() {
                     return Ok(StepLoopExit::Paused(steps_taken));

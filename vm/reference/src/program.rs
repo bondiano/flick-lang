@@ -29,8 +29,8 @@ use flick_vm_core::plugins_abi::PluginInvoker;
 use flick_vm_core::{ArenaHandle, ArenaView};
 use flick_vm_core::{
     CauseToken, CellHandle, Data, DefectSpec, Error, Executed, ExecutionReport, ExitData,
-    FuelCounter, Heap, IteratorHandle, LanguageExit, LazyHandle, LazyState, ObjectId, OwnerHandle,
-    ProgramOutcome, Reason, SeqData, TestCaseResult, Value, VarHandle, next_execution_id, patterns,
+    FuelCounter, Heap, LanguageExit, LazyHandle, LazyState, ObjectId, OwnerHandle, ProgramOutcome,
+    Reason, SeqData, TestCaseResult, Value, VarHandle, next_execution_id, patterns,
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_vm_core::{LayerData, ObjectToken};
@@ -85,6 +85,7 @@ use flick_vm_kernel::unwind::{
     self as kernel_unwind, Discard as KDiscard, TransferNext as KTransferNext,
     classify_option_value,
 };
+use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
 use flick_vm_kernel::{
     AllMode as KAllMode, BracketOutcome as KBracketOutcome, CachedCellState as KCachedCellState,
     CachedEntry as KCachedEntry, ClosingScopeState as KClosingScopeState,

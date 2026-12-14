@@ -41,6 +41,11 @@ impl Heap {
         self.reuse_enabled = enabled;
     }
 
+    #[must_use]
+    pub const fn is_reuse_enabled(&self) -> bool {
+        self.reuse_enabled
+    }
+
     /// Records a root-arena cell detached while still holding a counted heap object.
     pub fn record_cell_detached_on_teardown(&mut self) {
         self.stats.cells_detached_on_teardown += 1;

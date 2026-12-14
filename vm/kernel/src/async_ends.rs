@@ -4,56 +4,59 @@
 use std::collections::BTreeMap;
 use std::mem;
 
-use flick_vm_core::{CauseToken, Data, Error, ExitData, Heap, Reason, Value};
-use flick_vm_stdlib::runtime::coop::extract_opt_value;
-use flick_vm_stdlib::{FuelCounter, primitives};
+use flick_vm_core::Error;
 
 use crate::async_types::{CachedCellState, CachedEntry};
+use crate::kernel_heap::{KernelHeap, KernelReason};
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::{BracketOutcome, ClosingScopeState, ScopeOutcome};
 use crate::unwind::{Discard, peek_discard_exit_cause};
-use crate::value::KernelValue;
+use crate::value::{KernelCause, KernelValue};
 
 /// Host abstraction implemented by Reference and Engine `Machine` types to share
 /// async, `bracket/ensuring/on_exit`, cached cell, mask, and environment frame
 /// completion, unwinding, and discard paths.
 pub trait AsyncEndHost {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
     type Frames;
     type Loop;
     type End;
 
-    fn a_heap_mut(&mut self) -> &mut Heap;
-    fn a_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64);
+    fn a_heap_mut(&mut self) -> &mut Self::Heap;
+    fn a_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
     fn a_virtual_now_ns(&self) -> u64;
     fn a_mask_depth(&self) -> usize;
     fn a_set_mask_depth(&mut self, depth: usize);
     fn a_current_owner_mut(&mut self) -> &mut usize;
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value>;
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState>;
+    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Self::Val>;
+    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState<Self::Val>>;
 
     fn a_take_pending(&mut self) -> Self::Val;
     fn a_take_opt_pending(&mut self) -> Option<Self::Val>;
-    fn a_set_pending_value(&mut self, val: Value);
-    fn a_materialize_val(&mut self, val: Self::Val) -> Value;
+    fn a_set_pending_value(&mut self, val: Self::Val);
     fn a_drop_val(&mut self, val: Self::Val) -> Result<(), Error>;
-    fn a_take_failure(&mut self) -> CauseToken;
-    fn a_take_opt_failure(&mut self) -> Option<CauseToken>;
-    fn a_set_failure_elected(&mut self, cause: CauseToken);
+    fn a_take_failure(&mut self) -> Self::Cause;
+    fn a_take_opt_failure(&mut self) -> Option<Self::Cause>;
+    fn a_set_failure_elected(&mut self, cause: Self::Cause);
     fn a_clear_failure_elected(&mut self);
-    fn a_set_failure_unelected(&mut self, cause: CauseToken);
+    fn a_set_failure_unelected(&mut self, cause: Self::Cause);
     fn a_store_val(&mut self, binding: Self::Binding, val: Self::Val) -> Result<(), Error>;
-    fn a_store_value(&mut self, binding: Self::Binding, val: Value) -> Result<(), Error>;
 
     fn a_check_active_interrupt(&mut self) -> Result<bool, Error>;
     fn a_skip_interrupted_handler(&mut self) -> Result<bool, Error>;
     fn a_deliver_end(&mut self, next: Self::End) -> Result<(), Error>;
     fn a_fail_end(&mut self, next: Self::End) -> Result<(), Error>;
 
-    fn a_take_discard(&mut self) -> Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop>;
+    fn a_take_discard(
+        &mut self,
+    ) -> Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop, Self::Cause>;
     fn a_set_discard(
         &mut self,
-        discard: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop>,
+        discard: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop, Self::Cause>,
     );
     fn a_discard_aborted(&self) -> bool;
 
@@ -64,8 +67,8 @@ pub trait AsyncEndHost {
         &mut self,
         owner: usize,
         previous: usize,
-        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop>,
-        exit_override: Option<CauseToken>,
+        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop, Self::Cause>,
+        exit_override: Option<Self::Cause>,
     ) -> Result<(), Error>;
 
     fn a_await_discard_cleanup_done(
@@ -73,49 +76,49 @@ pub trait AsyncEndHost {
         task: Self::Val,
         saved_mask: usize,
         masked: bool,
-        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop>,
+        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop, Self::Cause>,
     ) -> Result<(), Error>;
     fn a_apply_on_exit_discard_run_fin(
         &mut self,
         decide: Self::Val,
-        exit_val: Value,
+        exit_val: Self::Val,
         saved_mask: usize,
         masked: bool,
-        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop>,
+        paused: Discard<Self::Frames, Self::Val, Self::Binding, Self::Loop, Self::Cause>,
     ) -> Result<(), Error>;
     fn a_await_ensuring_done(
         &mut self,
         finalizer: Self::Val,
-        outcome: BracketOutcome<Self::Val>,
+        outcome: BracketOutcome<Self::Val, Self::Cause>,
         saved_mask: usize,
         binding: Self::Binding,
     ) -> Result<(), Error>;
     fn a_apply_on_exit_run_fin(
         &mut self,
         decide: Self::Val,
-        exit_val: Value,
-        outcome: BracketOutcome<Self::Val>,
+        exit_val: Self::Val,
+        outcome: BracketOutcome<Self::Val, Self::Cause>,
         saved_mask: usize,
         binding: Self::Binding,
     ) -> Result<(), Error>;
     fn a_await_on_exit_finish(
         &mut self,
-        task: Value,
-        outcome: BracketOutcome<Self::Val>,
+        task: Self::Val,
+        outcome: BracketOutcome<Self::Val, Self::Cause>,
         saved_mask: usize,
         binding: Self::Binding,
     ) -> Result<(), Error>;
     fn a_apply_catch_cause(
         &mut self,
         handler: Self::Val,
-        cause: CauseToken,
+        cause: Self::Cause,
         binding: Self::Binding,
     ) -> Result<(), Error>;
 }
 
 pub fn finish_masked_cleanup_ok<H: AsyncEndHost>(
     host: &mut H,
-    outcome: BracketOutcome<H::Val>,
+    outcome: BracketOutcome<H::Val, H::Cause>,
     saved_mask: usize,
     binding: H::Binding,
 ) -> Result<(), Error> {
@@ -138,7 +141,7 @@ pub fn finish_masked_cleanup_ok<H: AsyncEndHost>(
 
 pub fn finish_masked_cleanup_err<H: AsyncEndHost>(
     host: &mut H,
-    outcome: BracketOutcome<H::Val>,
+    outcome: BracketOutcome<H::Val, H::Cause>,
     saved_mask: usize,
 ) -> Result<(), Error> {
     host.a_set_mask_depth(saved_mask);
@@ -152,10 +155,10 @@ pub fn finish_masked_cleanup_err<H: AsyncEndHost>(
             let combined = if let Some(secondary) = host.a_take_opt_failure() {
                 let res = {
                     let (heap, fuel) = host.a_heap_and_fuel_mut();
-                    primitives::join_causes(heap, &orig, &secondary, &mut FuelCounter(fuel))
+                    heap.k_join_causes(&orig, &secondary, fuel)
                 };
-                host.a_heap_mut().drop_cause(orig)?;
-                host.a_heap_mut().drop_cause(secondary)?;
+                host.a_heap_mut().k_drop_cause(orig)?;
+                host.a_heap_mut().k_drop_cause(secondary)?;
                 res?
             } else {
                 orig
@@ -171,9 +174,8 @@ pub fn complete_cached_cell<H: AsyncEndHost>(
     cell_id: usize,
     next: H::End,
 ) -> Result<(), Error> {
-    let reg = host.a_take_pending();
-    let val = host.a_materialize_val(reg);
-    let dup = host.a_heap_mut().dup(&val)?;
+    let val = host.a_take_pending();
+    let dup = host.a_heap_mut().k_dup(&val)?;
     let now_ns = host.a_virtual_now_ns();
     if let Some(cell) = host.a_cached_cells_mut().get_mut(&cell_id) {
         let expires_ns = cell.ttl_ns.map(|ttl| now_ns.saturating_add(ttl));
@@ -185,10 +187,10 @@ pub fn complete_cached_cell<H: AsyncEndHost>(
             },
         );
         if let CachedEntry::Ready { value, .. } = old {
-            host.a_heap_mut().drop_value(value)?;
+            host.a_heap_mut().k_drop(value)?;
         }
     } else {
-        host.a_heap_mut().drop_value(dup)?;
+        host.a_heap_mut().k_drop(dup)?;
     }
     host.a_set_pending_value(val);
     host.a_deliver_end(next)
@@ -215,7 +217,7 @@ pub fn deliver_discard_cleanup_done<H: AsyncEndHost>(
     host: &mut H,
     saved_mask: usize,
     masked: bool,
-    paused: Discard<H::Frames, H::Val, H::Binding, H::Loop>,
+    paused: Discard<H::Frames, H::Val, H::Binding, H::Loop, H::Cause>,
 ) -> Result<(), Error> {
     let ignored = host.a_take_pending();
     host.a_drop_val(ignored)?;
@@ -230,12 +232,11 @@ pub fn deliver_on_exit_discard_run_fin<H: AsyncEndHost>(
     host: &mut H,
     saved_mask: usize,
     masked: bool,
-    paused: Discard<H::Frames, H::Val, H::Binding, H::Loop>,
+    paused: Discard<H::Frames, H::Val, H::Binding, H::Loop, H::Cause>,
 ) -> Result<(), Error> {
     let opt = host.a_take_pending();
-    let opt_val = host.a_materialize_val(opt);
-    if let Some(task) = extract_opt_value(host.a_heap_mut(), opt_val)? {
-        host.a_await_discard_cleanup_done(H::Val::from_value(task), saved_mask, masked, paused)
+    if let Some(task) = host.a_heap_mut().k_extract_opt(opt)? {
+        host.a_await_discard_cleanup_done(task, saved_mask, masked, paused)
     } else {
         if masked {
             host.a_set_mask_depth(saved_mask);
@@ -262,20 +263,17 @@ pub fn deliver_on_exit_decide<H: AsyncEndHost>(
     decide: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    let reg = host.a_take_pending();
-    let val = host.a_materialize_val(reg);
+    let val = host.a_take_pending();
     let saved_mask = host.a_mask_depth();
     if !interruptible {
         host.a_set_mask_depth(saved_mask + 1);
     }
-    let dup = host.a_heap_mut().dup(&val)?;
-    let exit_val = host
-        .a_heap_mut()
-        .allocate(Data::Exit(ExitData::Success(dup)));
+    let dup = host.a_heap_mut().k_dup(&val)?;
+    let exit_val = host.a_heap_mut().k_alloc_exit(true, dup);
     host.a_apply_on_exit_run_fin(
         decide,
         exit_val,
-        BracketOutcome::Success(H::Val::from_value(val)),
+        BracketOutcome::Success(val),
         saved_mask,
         binding,
     )
@@ -283,13 +281,12 @@ pub fn deliver_on_exit_decide<H: AsyncEndHost>(
 
 pub fn deliver_on_exit_run_fin<H: AsyncEndHost>(
     host: &mut H,
-    outcome: BracketOutcome<H::Val>,
+    outcome: BracketOutcome<H::Val, H::Cause>,
     saved_mask: usize,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let opt = host.a_take_pending();
-    let opt_val = host.a_materialize_val(opt);
-    if let Some(task) = extract_opt_value(host.a_heap_mut(), opt_val)? {
+    if let Some(task) = host.a_heap_mut().k_extract_opt(opt)? {
         host.a_await_on_exit_finish(task, outcome, saved_mask, binding)
     } else {
         finish_masked_cleanup_ok(host, outcome, saved_mask, binding)
@@ -301,18 +298,17 @@ pub fn deliver_timed_finish<H: AsyncEndHost>(
     start_ns: u64,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    let reg = host.a_take_pending();
-    let val = host.a_materialize_val(reg);
+    let val = host.a_take_pending();
     let elapsed = host.a_virtual_now_ns().saturating_sub(start_ns);
-    let dur = primitives::allocate_duration_nanos(host.a_heap_mut(), elapsed);
-    let pair = host.a_heap_mut().construct("$tuple", vec![dur, val])?;
-    host.a_store_value(binding, pair)
+    let dur = host.a_heap_mut().k_allocate_duration_nanos(elapsed);
+    let pair = host.a_heap_mut().k_construct_tuple(vec![dur, val])?;
+    host.a_store_val(binding, pair)
 }
 
 pub fn deliver_restore_fiber_ref<H: AsyncEndHost>(
     host: &mut H,
     key: String,
-    previous: Option<Value>,
+    previous: Option<H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let old = match previous {
@@ -320,7 +316,7 @@ pub fn deliver_restore_fiber_ref<H: AsyncEndHost>(
         None => host.a_fiber_refs_mut().remove(&key),
     };
     if let Some(v) = old {
-        host.a_heap_mut().drop_value(v)?;
+        host.a_heap_mut().k_drop(v)?;
     }
     let val = host.a_take_pending();
     host.a_store_val(binding, val)
@@ -328,11 +324,12 @@ pub fn deliver_restore_fiber_ref<H: AsyncEndHost>(
 
 pub fn deliver_restore_env_refs<H: AsyncEndHost>(
     host: &mut H,
-    previous: BTreeMap<String, Value>,
+    previous: BTreeMap<String, H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let old = mem::replace(host.a_fiber_refs_mut(), previous);
-    host.a_heap_mut().drop_values(old.into_values().collect())?;
+    host.a_heap_mut()
+        .k_drop_values(old.into_values().collect())?;
     let val = host.a_take_pending();
     host.a_store_val(binding, val)
 }
@@ -341,9 +338,9 @@ pub fn unwind_or_die<H: AsyncEndHost>(host: &mut H) -> Result<(), Error> {
     let cause = host.a_take_failure();
     let converted = {
         let (heap, fuel) = host.a_heap_and_fuel_mut();
-        primitives::fails_to_dies_cause(heap, &cause, &mut FuelCounter(fuel))
+        heap.k_fails_to_dies_cause(&cause, fuel)
     };
-    host.a_heap_mut().drop_cause(cause)?;
+    host.a_heap_mut().k_drop_cause(cause)?;
     host.a_set_failure_elected(converted?);
     Ok(())
 }
@@ -359,10 +356,8 @@ pub fn unwind_on_exit_decide<H: AsyncEndHost>(
     if !interruptible {
         host.a_set_mask_depth(saved_mask + 1);
     }
-    let dup = host.a_heap_mut().dup_cause(&cause)?;
-    let exit_val = host
-        .a_heap_mut()
-        .allocate(Data::Exit(ExitData::Failure(dup.into_value())));
+    let dup = host.a_heap_mut().k_dup_cause_as_val(&cause)?;
+    let exit_val = host.a_heap_mut().k_alloc_exit(false, dup);
     host.a_apply_on_exit_run_fin(
         decide,
         exit_val,
@@ -388,14 +383,14 @@ pub fn unwind_catch_cause<H: AsyncEndHost>(
 pub fn unwind_restore_fiber_ref<H: AsyncEndHost>(
     host: &mut H,
     key: String,
-    previous: Option<Value>,
+    previous: Option<H::Val>,
 ) -> Result<(), Error> {
     let old = match previous {
         Some(v) => host.a_fiber_refs_mut().insert(key, v),
         None => host.a_fiber_refs_mut().remove(&key),
     };
     if let Some(v) = old {
-        host.a_heap_mut().drop_value(v)?;
+        host.a_heap_mut().k_drop(v)?;
     }
     Ok(())
 }
@@ -409,7 +404,8 @@ pub fn discard_close_scope<H: AsyncEndHost>(
         let aborted = host.a_discard_aborted();
         let exit_override = if aborted {
             let (heap, fuel) = host.a_heap_and_fuel_mut();
-            Some(heap.cause(&[Reason::Fail(&Value::Unit)], fuel)?)
+            let unit = H::Val::unit();
+            Some(heap.k_cause(&[KernelReason::Fail(&unit)], fuel)?)
         } else {
             None
         };
@@ -426,12 +422,12 @@ pub fn discard_on_exit_decide<H: AsyncEndHost>(
     host: &mut H,
     interruptible: bool,
     decide: H::Val,
-    roots: Vec<Value>,
+    roots: Vec<H::Val>,
 ) -> Result<(), Error> {
     let paused = host.a_take_discard();
-    host.a_heap_mut().drop_values(roots)?;
+    host.a_heap_mut().k_drop_values(roots)?;
     let exit_val = if let Some(cause) = peek_discard_exit_cause(&paused.next) {
-        let dup = match host.a_heap_mut().dup_cause(cause) {
+        let dup = match host.a_heap_mut().k_dup_cause_as_val(cause) {
             Ok(dup) => dup,
             Err(err) => {
                 host.a_set_discard(paused);
@@ -439,11 +435,9 @@ pub fn discard_on_exit_decide<H: AsyncEndHost>(
                 return Err(err);
             }
         };
-        host.a_heap_mut()
-            .allocate(Data::Exit(ExitData::Failure(dup.into_value())))
+        host.a_heap_mut().k_alloc_exit(false, dup)
     } else {
-        host.a_heap_mut()
-            .allocate(Data::Exit(ExitData::Success(Value::Unit)))
+        host.a_heap_mut().k_alloc_exit(true, H::Val::unit())
     };
     let saved_mask = host.a_mask_depth();
     if !interruptible {
@@ -452,9 +446,9 @@ pub fn discard_on_exit_decide<H: AsyncEndHost>(
     host.a_apply_on_exit_discard_run_fin(decide, exit_val, saved_mask, !interruptible, paused)
 }
 
-pub fn is_closing_scope_cutoff<V, B, D>(
-    heap: &Heap,
-    state: &ClosingScopeState<V, B, D>,
+pub fn is_closing_scope_cutoff<H: KernelHeap, V, B, D, Id>(
+    heap: &H,
+    state: &ClosingScopeState<V, B, D, H::Cause, Id>,
 ) -> Result<bool, Error> {
     match &state.outcome {
         ScopeOutcome::Discard(_) => Ok(true),
@@ -471,8 +465,6 @@ pub fn is_closing_scope_cutoff<V, B, D>(
     }
 }
 
-pub fn has_interrupt_reason(heap: &Heap, cause: &CauseToken) -> Result<bool, Error> {
-    Ok(heap
-        .cause_reasons(cause)?
-        .any(|reason| matches!(reason, Reason::Interrupt { .. })))
+pub fn has_interrupt_reason<H: KernelHeap>(heap: &H, cause: &H::Cause) -> Result<bool, Error> {
+    heap.k_cause_has_interrupt(cause)
 }

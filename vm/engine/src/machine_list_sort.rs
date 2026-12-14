@@ -1,10 +1,14 @@
 //! Engine dispatch adapter for `Intrinsic::ListSortBy`, driving
-//! [`flick_vm_stdlib::ListSortState`] on the Engine frame stack.
+//! [`flick_vm_stdlib::FlatListSortState`] on the Engine frame stack.
 
 use std::cmp::Ordering;
 
-use flick_vm_core::{Data, Error, Value};
-use flick_vm_stdlib::{self as stdlib, DirectSortStep, FuelCounter, ListSortState, ListSortStep};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatVal, TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT, TagId};
+use flick_vm_kernel::value::KernelValue;
+use flick_vm_stdlib::{
+    self as stdlib, FlatDirectSortStep, FlatListSortState, FlatListSortStep, FuelCounter,
+};
 
 use super::machine::{End, Machine, RegVal};
 use super::machine_fast_loop::{BudgetSync, FastExit};
@@ -21,34 +25,34 @@ impl Machine<'_, '_> {
         let list = match self.take_value(list) {
             Ok(val) => val,
             Err(err) => {
-                let _ = self.heap.drop_value(cmp);
+                let _ = self.heap.drop_val(cmp);
                 return Err(err);
             }
         };
-        let step = stdlib::start_sort_by(self.heap, cmp, list, &mut FuelCounter(&mut self.fuel))?;
+        let step =
+            stdlib::start_sort_by_on(self.heap, cmp, list, &mut FuelCounter(&mut self.fuel))?;
         self.drive_list_sort_step(step, dst)
     }
 
     pub(super) fn complete_list_sort_step(
         &mut self,
-        mut state: Box<ListSortState>,
+        mut state: Box<FlatListSortState>,
         dst: usize,
     ) -> Result<(), Error> {
-        let reg = self.pending.take().expect("list sort callback return");
-        let returned = self.materialize_reg(reg);
+        let returned = self.pending.take().expect("list sort callback return");
         if let Some((direct_code, has_captures)) = state.binary_direct() {
             match state.resume_direct_in_place(
                 self.heap,
                 returned,
                 &mut FuelCounter(&mut self.fuel),
             )? {
-                DirectSortStep::Return(value) => self.store_value(dst, value),
-                DirectSortStep::Compare { lhs, rhs } => {
+                FlatDirectSortStep::Return(value) => self.store_value(dst, value),
+                FlatDirectSortStep::Compare { lhs, rhs } => {
                     self.push_binary_sort_call(direct_code, has_captures, lhs, rhs, state, dst)
                 }
             }
         } else {
-            let step = stdlib::resume_sort_by(
+            let step = stdlib::resume_sort_by_on(
                 *state,
                 self.heap,
                 returned,
@@ -59,7 +63,7 @@ impl Machine<'_, '_> {
     }
 
     /// Completes an `End::ListSort` return directly inside `run_fast_batch`, reusing
-    /// the frame and `Box<ListSortState>` in place for captureless binary comparators.
+    /// the frame and `Box<FlatListSortState>` in place for captureless binary comparators.
     pub(super) fn finish_fast_list_sort_return(
         &mut self,
         reg: RegVal,
@@ -69,18 +73,18 @@ impl Machine<'_, '_> {
         sync: &mut BudgetSync,
         attn_mask: u32,
     ) -> Option<FastExit> {
-        if let Err(error) = self.admit_fast_return(&reg) {
+        if let Err(error) = self.admit_fast_return(reg) {
             self.pending = Some(reg);
             self.flush_budget(sync);
             self.frames.last_mut().expect("running frame").pc = pc + 1;
             return Some(FastExit::StepError { code, pc, error });
         }
-        let has_leftover = self.registers[base..].iter().any(RegVal::needs_heap_drop);
+        let has_leftover = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         let reg = if has_leftover {
             self.pending = Some(reg);
             let mut leftover = Vec::new();
             for r in self.registers.drain(base..) {
-                Self::reg_into_roots(r, &mut leftover);
+                KernelValue::push_roots(r, &mut leftover);
             }
             if let Err(error) = self.heap.drop_values(leftover) {
                 self.flush_budget(sync);
@@ -89,7 +93,7 @@ impl Machine<'_, '_> {
             }
             self.pending.take().expect("staged list sort return")
         } else {
-            self.registers[base..].fill_with(|| RegVal::Empty);
+            self.registers[base..].fill_with(|| FlatVal::UNINIT);
             reg
         };
 
@@ -136,42 +140,54 @@ impl Machine<'_, '_> {
         if args.len() != 2 || args[0] == args[1] {
             return None;
         }
-        let ord = match (
-            &self.registers[base + args[0]],
-            &self.registers[base + args[1]],
-        ) {
-            (RegVal::Int(a), RegVal::Int(b)) => a.cmp(b),
-            (RegVal::Int64(a), RegVal::Int64(b)) => a.cmp(b),
-            (RegVal::Float(a), RegVal::Float(b)) => {
-                if a.is_nan() || b.is_nan() {
-                    a.is_nan().cmp(&b.is_nan())
-                } else {
-                    a.partial_cmp(b).expect("non-NaN floating comparison")
-                }
+        let left = self.registers[base + args[0]];
+        let right = self.registers[base + args[1]];
+        let ord = if let (Some(a), Some(b)) = (left.as_int(), right.as_int()) {
+            a.cmp(&b)
+        } else if let (Some(a), Some(b)) = (left.as_unboxed_float(), right.as_unboxed_float()) {
+            if a.is_nan() || b.is_nan() {
+                a.is_nan().cmp(&b.is_nan())
+            } else {
+                a.partial_cmp(&b).expect("non-NaN floating comparison")
             }
-            _ => return None,
+        } else if let (Ok(a), Ok(b)) = (self.heap.as_int64(left), self.heap.as_int64(right)) {
+            a.cmp(&b)
+        } else {
+            return None;
         };
         if !self.consume_fast_fuel(sync, 1) {
             return Some(Err(Error::OutOfFuel));
         }
-        self.registers[base + args[0]] = RegVal::Empty;
-        self.registers[base + args[1]] = RegVal::Empty;
-        match self.heap.construct(ordering_tag(ord), Vec::new()) {
-            Ok(val) => Some(self.store_reg_at(base, dst, RegVal::from_value(val))),
-            Err(err) => Some(Err(err)),
+        self.registers[base + args[0]] = FlatVal::UNINIT;
+        self.registers[base + args[1]] = FlatVal::UNINIT;
+        if left.is_ptr()
+            && let Err(err) = self.heap.drop_val(left)
+        {
+            let _ = self.heap.drop_val(right);
+            return Some(Err(err));
         }
+        if right.is_ptr()
+            && let Err(err) = self.heap.drop_val(right)
+        {
+            return Some(Err(err));
+        }
+        let val = self.heap.construct_tagged(ordering_tag(ord), 0, &[]);
+        if let Err(err) = self.heap.check_byte_limit() {
+            let _ = self.heap.drop_val(val);
+            return Some(Err(err));
+        }
+        Some(self.store_reg_at(base, dst, val))
     }
 
     fn finish_fast_captureless_sort_return(
         &mut self,
-        reg: RegVal,
+        returned: RegVal,
         code: usize,
         pc: usize,
         base: usize,
         sync: &mut BudgetSync,
         attn_mask: u32,
     ) -> Option<FastExit> {
-        let returned = self.materialize_reg(reg);
         let mut cur_fuel = self.rem_fuel_in_batch(sync);
         let fuel_before = cur_fuel;
         let End::ListSort { state, dst } =
@@ -189,14 +205,14 @@ impl Machine<'_, '_> {
             debug_assert!(ok);
         }
         match step_res {
-            Ok(DirectSortStep::Compare { lhs, rhs }) => {
+            Ok(FlatDirectSortStep::Compare { lhs, rhs }) => {
                 let func = &self.image.functions[direct_code];
                 let target_len = base + func.slots;
                 if self.registers.len() != target_len {
-                    self.registers.resize_with(target_len, || RegVal::Empty);
+                    self.registers.resize_with(target_len, || FlatVal::UNINIT);
                 }
-                self.registers[base + func.params[0]] = RegVal::from_value(lhs);
-                self.registers[base + func.params[1]] = RegVal::from_value(rhs);
+                self.registers[base + func.params[0]] = lhs;
+                self.registers[base + func.params[1]] = rhs;
                 let top = self.frames.last_mut().expect("list sort frame");
                 top.code = direct_code;
                 top.pc = 0;
@@ -206,7 +222,7 @@ impl Machine<'_, '_> {
                 }
                 None
             }
-            Ok(DirectSortStep::Return(value)) => {
+            Ok(FlatDirectSortStep::Return(value)) => {
                 self.frames.pop();
                 self.registers.truncate(base);
                 let caller = self.frames.last().expect("caller frame");
@@ -228,49 +244,37 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn match_binary_closure(&self, callee: &Value) -> Option<(usize, bool)> {
+    pub(super) fn match_binary_closure(&self, callee: FlatVal) -> Option<(usize, bool)> {
         if self.image.binary_closures.is_empty() {
             return None;
         }
-        let Value::Object(tok) = callee else {
-            return None;
-        };
-        let Data::Closure {
-            execution,
-            code,
-            captures,
-        } = &self.heap.object(tok.id()).ok()?.data
-        else {
-            return None;
-        };
-        if *execution != self.execution || captures.len() + 2 > MAX_TAIL_ARGS {
+        if let Some((code_idx, _)) = callee.as_static_closure() {
+            let entry_code = code_idx as usize;
+            let &direct_code = self.image.binary_closures.get(&(entry_code, 0))?;
+            return Some((direct_code, false));
+        }
+        let (execution, code, cap_len) = self.heap.closure_info(callee)?;
+        if execution != self.execution || cap_len + 2 > MAX_TAIL_ARGS {
             return None;
         }
-        let &entry_code = self.image.code_indices.get(code)?;
-        let &direct_code = self
-            .image
-            .binary_closures
-            .get(&(entry_code, captures.len()))?;
-        Some((direct_code, !captures.is_empty()))
+        let &entry_code = self.image.code_indices.get(&code)?;
+        let &direct_code = self.image.binary_closures.get(&(entry_code, cap_len))?;
+        Some((direct_code, cap_len > 0))
     }
 
     fn push_binary_sort_call(
         &mut self,
         direct_code: usize,
         has_captures: bool,
-        lhs: Value,
-        rhs: Value,
-        state: Box<ListSortState>,
+        lhs: FlatVal,
+        rhs: FlatVal,
+        state: Box<FlatListSortState>,
         dst: usize,
     ) -> Result<(), Error> {
         if !has_captures {
-            return self.push_call(
-                direct_code,
-                [RegVal::from_value(lhs), RegVal::from_value(rhs)],
-                End::ListSort { state, dst },
-            );
+            return self.push_call(direct_code, [lhs, rhs], End::ListSort { state, dst });
         }
-        let Some(cap_reps) = self.extract_binary_captures(state.cmp_value()) else {
+        let Some(cap_reps) = self.extract_binary_captures(*state.cmp_value()) else {
             let mut roots = vec![lhs, rhs];
             state.drain_roots(&mut roots);
             let _ = self.heap.drop_values(roots);
@@ -279,7 +283,7 @@ impl Machine<'_, '_> {
             ));
         };
         let mut owned_caps = Vec::with_capacity(cap_reps.len() + 2);
-        for rep in &cap_reps {
+        for rep in cap_reps {
             match self.heap.dup(rep) {
                 Ok(val) => owned_caps.push(val),
                 Err(err) => {
@@ -291,34 +295,25 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        let call_args: Vec<RegVal> = owned_caps
-            .into_iter()
-            .chain([lhs, rhs])
-            .map(RegVal::from_value)
-            .collect();
-        self.push_call(direct_code, call_args, End::ListSort { state, dst })
+        owned_caps.push(lhs);
+        owned_caps.push(rhs);
+        self.push_call(direct_code, owned_caps, End::ListSort { state, dst })
     }
 
-    pub(super) fn extract_binary_captures(&self, cmp: &Value) -> Option<Vec<Value>> {
-        let Value::Object(tok) = cmp else {
-            return None;
-        };
-        let Data::Closure { captures, .. } = &self.heap.object(tok.id()).ok()?.data else {
-            return None;
-        };
-        Some(captures.iter().map(Value::representation).collect())
+    pub(super) fn extract_binary_captures(&self, cmp: FlatVal) -> Option<Vec<FlatVal>> {
+        self.heap.closure_captures(cmp)
     }
 
-    fn drive_list_sort_step(&mut self, step: ListSortStep, dst: usize) -> Result<(), Error> {
+    fn drive_list_sort_step(&mut self, step: FlatListSortStep, dst: usize) -> Result<(), Error> {
         match step {
-            ListSortStep::Return(value) => self.store_value(dst, value),
-            ListSortStep::Call {
+            FlatListSortStep::Return(value) => self.store_value(dst, value),
+            FlatListSortStep::Call {
                 callee,
                 arg,
                 mut state,
             } => {
                 if state.is_first_stage()
-                    && let Some((direct_code, has_captures)) = self.match_binary_closure(&callee)
+                    && let Some((direct_code, has_captures)) = self.match_binary_closure(callee)
                 {
                     state.set_binary_direct(direct_code, has_captures);
                     let second_arg = match state.advance_to_second_arg(self.heap) {
@@ -330,7 +325,7 @@ impl Machine<'_, '_> {
                             return Err(err);
                         }
                     };
-                    if let Err(err) = self.heap.drop_value(callee) {
+                    if let Err(err) = self.heap.drop_val(callee) {
                         let mut roots = vec![arg, second_arg];
                         state.drain_roots(&mut roots);
                         let _ = self.heap.drop_values(roots);
@@ -345,21 +340,16 @@ impl Machine<'_, '_> {
                         dst,
                     );
                 }
-                self.apply_reg(
-                    RegVal::from_value(callee),
-                    RegVal::from_value(arg),
-                    End::ListSort { state, dst },
-                    false,
-                )
+                self.apply_reg(callee, arg, End::ListSort { state, dst }, false)
             }
         }
     }
 }
 
-const fn ordering_tag(ord: Ordering) -> &'static str {
+const fn ordering_tag(ord: Ordering) -> TagId {
     match ord {
-        Ordering::Less => "Prelude.Ordering.LT",
-        Ordering::Equal => "Prelude.Ordering.EQ",
-        Ordering::Greater => "Prelude.Ordering.GT",
+        Ordering::Less => TAG_ORDERING_LT,
+        Ordering::Equal => TAG_ORDERING_EQ,
+        Ordering::Greater => TAG_ORDERING_GT,
     }
 }

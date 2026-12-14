@@ -6,6 +6,7 @@ import Formal.MemoryReuse
 import Formal.MemoryAggregate
 import Formal.MemorySoundness
 import Formal.MemoryMachine
+import Formal.FlatHeap
 
 /-!
 # The axioms of the memory theorems
@@ -298,3 +299,51 @@ info: 'Flick.Memory.Soundness.close_owner_with_late_arenas_balanced' depends on 
 /-- info: 'Flick.MemoryMachine.corrupted_wrong_rule_rejected' does not depend on any axioms -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.corrupted_wrong_rule_rejected
+
+/-- info: 'Flick.FlatHeap.FlatVal.taggedWord_tag_inj' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.FlatVal.taggedWord_tag_inj
+
+/-- info: 'Flick.FlatHeap.flatConstruct_zero_string_allocs' does not depend on any axioms -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatConstruct_zero_string_allocs
+
+/-- info: 'Flick.FlatHeap.flatMatch_zero_string_allocs' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatMatch_zero_string_allocs
+
+/-- info: 'Flick.FlatHeap.flatField_zero_string_allocs' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatField_zero_string_allocs
+
+/-- info: 'Flick.FlatHeap.flatFieldSlot_zero_string_allocs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatFieldSlot_zero_string_allocs
+
+/-- info: 'Flick.FlatHeap.alloc_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.alloc_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.constructTagged_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.constructTagged_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.allocRecordShaped_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.allocRecordShaped_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.allocClosure_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.allocClosure_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.flatDup_preserves_flatSim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatDup_preserves_flatSim
+
+/-- info: 'Flick.FlatHeap.flatBytecode_step_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatBytecode_step_refines
+
+/-- info: 'Flick.FlatHeap.flatBytecode_run_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.FlatHeap.flatBytecode_run_refines

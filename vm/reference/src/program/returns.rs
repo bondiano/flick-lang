@@ -236,7 +236,7 @@ impl Machine<'_, '_> {
     fn returned_resource_destination(&mut self, destination: Destination) -> Result<(), Error> {
         match destination {
             Destination::LazyComplete { lazy, binding } => {
-                kernel_lazy::complete_lazy_ok(self, &lazy, binding)?;
+                kernel_lazy::complete_lazy_ok(self, lazy.id(), binding)?;
             }
             Destination::AcquireRegister {
                 owner,

@@ -4,10 +4,18 @@
 use std::sync::OnceLock;
 use std::{fmt, mem};
 
-use flick_vm_core::{Error, Heap, LanguageExit, ProgramOutcome, Value};
+use flick_vm_core::flat::{
+    FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, export_value, import_value,
+};
+use flick_vm_core::{Error, Heap, ProgramOutcome, Value};
+use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::{HostMode, HostServices};
 
-use crate::machine::{GlobalState, Machine, RegVal};
+use crate::flat_cold_boundary::{
+    export_outcome_preserving_error, import_value_consuming, import_values_consuming,
+    new_flat_heap_like,
+};
+use crate::machine::{GlobalState, Machine};
 use crate::opcode::Prepared;
 use crate::stepper::StepLoopExit;
 
@@ -40,7 +48,7 @@ pub fn default_http_worker_hook() -> Option<&'static dyn HttpWorkerHook> {
 /// Persistent worker-local global table for running certified HTTP callbacks
 /// on an isolated worker thread heap.
 pub struct WorkerSession {
-    globals: Vec<GlobalState>,
+    globals: Vec<Option<Value>>,
 }
 
 impl fmt::Debug for WorkerSession {
@@ -56,9 +64,7 @@ impl WorkerSession {
     #[must_use]
     pub fn new(image: &Prepared) -> Self {
         Self {
-            globals: (0..image.globals.len())
-                .map(|_| GlobalState::Empty)
-                .collect(),
+            globals: (0..image.globals.len()).map(|_| None).collect(),
         }
     }
 
@@ -76,38 +82,119 @@ impl WorkerSession {
         max_unwind_batches: usize,
         between: &mut dyn FnMut() -> bool,
     ) -> ProgramOutcome {
-        let mut machine = Machine::new(
-            heap,
-            image,
-            arguments,
-            u64::MAX,
-            HostMode::LiveOs,
-            Vec::new(),
-            false,
-        );
-        machine.execution = execution;
-        machine.globals = mem::take(&mut self.globals);
-        machine.attn.set_top(RegVal::from_value(respond));
-        let result = drive_worker(&mut machine, batch_steps, max_unwind_batches, between);
-        self.globals = mem::take(&mut machine.globals);
-        let outcome = machine.finish(result);
-        // A global a cancelled callback was initializing starts over.
-        for global in &mut self.globals {
-            if matches!(global, GlobalState::Initializing) {
-                *global = GlobalState::Empty;
+        let mut flat = new_flat_heap_like(heap);
+        let flat_respond = match import_value_consuming(heap, &mut flat, respond) {
+            Ok(v) => v,
+            Err(err) => {
+                let _ = heap.drop_values(arguments);
+                let _ = flat.finish();
+                return ProgramOutcome::Fault(err);
             }
+        };
+        let flat_args = match import_values_consuming(heap, &mut flat, arguments) {
+            Ok(args) => args,
+            Err(err) => {
+                let _ = flat.drop_val(flat_respond);
+                let _ = flat.finish();
+                return ProgramOutcome::Fault(err);
+            }
+        };
+        let flat_globals = match import_worker_globals(heap, &mut flat, &mut self.globals) {
+            Ok(g) => g,
+            Err(err) => {
+                let _ = flat.drop_val(flat_respond);
+                let _ = flat.drop_values(flat_args);
+                let _ = flat.finish();
+                return ProgramOutcome::Fault(err);
+            }
+        };
+
+        let k_outcome = {
+            let mut machine = Machine::new(
+                &mut flat,
+                image,
+                flat_args,
+                u64::MAX,
+                HostMode::LiveOs,
+                Vec::new(),
+                false,
+            );
+            machine.set_execution(execution);
+            machine.globals = flat_globals;
+            machine.attn.set_top(flat_respond);
+            let result = drive_worker(&mut machine, batch_steps, max_unwind_batches, between);
+            export_worker_globals(heap, &mut machine, &mut self.globals);
+            machine.finish(result)
+        };
+        let po = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+        match flat.finish() {
+            Ok(stats) => heap.merge_external_stats(&stats, flat.peak_live_bytes()),
+            Err(err) => return ProgramOutcome::Fault(err),
         }
-        outcome
+        po
     }
 
     /// Moves all worker-cached global roots into `roots` for counted teardown.
     pub fn drain_roots(&mut self, roots: &mut Vec<Value>) {
-        for global in mem::take(&mut self.globals) {
-            if let GlobalState::Ready(reg) = global {
-                Machine::reg_into_roots(reg, roots);
+        for slot in &mut self.globals {
+            if let Some(val) = slot.take() {
+                roots.push(val);
             }
         }
     }
+}
+
+fn import_worker_globals(
+    cold: &mut Heap,
+    flat: &mut FlatHeap,
+    globals: &mut [Option<Value>],
+) -> Result<Vec<GlobalState>, Error> {
+    let mut state = MarshalInState::default();
+    let mut out = Vec::with_capacity(globals.len());
+    let mut to_drop = Vec::new();
+    for slot in globals.iter_mut() {
+        if let Some(val) = slot.take() {
+            let fv = match import_value(cold, flat, &val, &mut state) {
+                Ok(fv) => fv,
+                Err(err) => {
+                    let _ = cold.drop_value(val);
+                    let _ = cold.drop_values(to_drop);
+                    for g in out {
+                        if let GlobalState::Ready(v) = g {
+                            let _ = flat.drop_val(v);
+                        }
+                    }
+                    return Err(err);
+                }
+            };
+            to_drop.push(val);
+            out.push(GlobalState::Ready(fv));
+        } else {
+            out.push(GlobalState::Empty);
+        }
+    }
+    cold.drop_values(to_drop)?;
+    Ok(out)
+}
+
+fn export_worker_globals(
+    cold: &mut Heap,
+    machine: &mut Machine<'_, '_>,
+    dst: &mut Vec<Option<Value>>,
+) {
+    let globals = mem::take(&mut machine.globals);
+    dst.resize_with(globals.len(), || None);
+    let mut out_st = MarshalOutState::default();
+    for (idx, state) in globals.into_iter().enumerate() {
+        // A global a cancelled callback was initializing starts over.
+        if let GlobalState::Ready(fv) = state {
+            dst[idx] = export_value(machine.heap, cold, fv, &mut out_st).ok();
+            let _ = machine.heap.drop_val(fv);
+        } else {
+            dst[idx] = None;
+        }
+    }
+    let _ = out_st.drain_owned(cold);
 }
 
 fn drive_worker(
@@ -115,7 +202,7 @@ fn drive_worker(
     batch_steps: usize,
     max_unwind_batches: usize,
     between: &mut dyn FnMut() -> bool,
-) -> Result<LanguageExit, Error> {
+) -> Result<KernelLanguageExit<FlatVal, FlatCause>, Error> {
     let mut unwinding = None;
     loop {
         match machine.run_steps(batch_steps)? {

@@ -7,13 +7,17 @@ use std::mem;
 use flick_core::ir::memory::{self, CodeId, HostPrimitive, Intrinsic, Name, Program};
 
 use crate::verify_bytecode;
-use flick_vm_core::sandbox::SandboxConfig;
 use flick_vm_core::{DictLabelId, Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_kernel::value::KernelOutcome;
+use flick_vm_stdlib::HostCallbacks;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
-use flick_vm_stdlib::{ConsoleSink, HostCallbacks};
 
-use super::machine::{GlobalOrigin, GlobalState, Machine, RegVal};
+use super::flat_cold_boundary::{
+    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
+    import_values_consuming, new_flat_heap_like,
+};
+use super::machine::Machine;
 use super::machine_native::NativeRuntime;
 use super::opcode::{PrepareError, PrepareOpts, Prepared, PreparedOp};
 use super::prepare::{Interner, Lowering, Slots, apply_prepare_opts};
@@ -21,6 +25,8 @@ use crate::native::ExecutionCounters;
 use crate::native::compiled::CompiledLoopTable;
 use crate::native::region::CompiledRegionModule;
 use crate::native::{BailoutHook, RegionBailoutHook};
+
+pub use super::session_exec::execute_prepared_main_with_persistent;
 
 fn make_prepared_ops(ops: Vec<(String, String)>) -> Vec<PreparedOp> {
     ops.into_iter()
@@ -158,6 +164,7 @@ pub fn prepare_session_with_opts(
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
     Ok(prepared)
@@ -170,6 +177,10 @@ pub fn prepare_session_with_opts(
 /// Newly swapped globals have their initializer code indices updated and all
 /// newly reachable replacement functions are compiled, fused, appended, and
 /// verified through [`verify_bytecode`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "incremental hot-swap bytecode image extension"
+)]
 pub fn extend_prepared(
     prepared: &mut Prepared,
     program: &Program,
@@ -270,6 +281,7 @@ pub fn extend_prepared(
         scalar_try_callees: prepared.scalar_try_callees.clone(),
         pure_unit_arms: prepared.pure_unit_arms.clone(),
         binary_closures: prepared.binary_closures.clone(),
+        flat_tables: super::flat_tables::FlatPreparedTables::default(),
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {
@@ -279,44 +291,8 @@ pub fn extend_prepared(
         });
     }
     *prepared = candidate;
+    prepared.rebuild_flat_tables();
     Ok(())
-}
-
-pub(super) fn load_persistent_into_machine(
-    machine: &mut Machine<'_, '_>,
-    persistent: &mut SessionPersistentState,
-) {
-    let image = machine.image;
-    machine
-        .globals
-        .resize_with(image.globals.len(), || GlobalState::Empty);
-    for (idx, name) in image.global_names.iter().enumerate() {
-        if let Some(val) = persistent.globals.remove(name) {
-            machine.globals[idx] = GlobalState::Ready(RegVal::from_value(val));
-        } else {
-            machine.globals[idx] = GlobalState::Empty;
-        }
-    }
-    machine.cells = mem::take(&mut persistent.cells);
-    machine.lazies = mem::take(&mut persistent.lazies);
-    machine.native_ffi = persistent.native_ffi.clone();
-}
-
-pub(super) fn save_persistent_from_machine(
-    machine: &mut Machine<'_, '_>,
-    persistent: &mut SessionPersistentState,
-) {
-    let globals = mem::take(&mut machine.globals);
-    for (idx, state) in globals.into_iter().enumerate() {
-        if let GlobalState::Ready(reg) = state {
-            let val = machine.materialize_reg(reg);
-            let name = machine.image.global_names[idx].clone();
-            persistent.globals.insert(name, val);
-        }
-    }
-    persistent.cells = mem::take(&mut machine.cells);
-    persistent.lazies = mem::take(&mut machine.lazies);
-    persistent.native_ffi.extend(&machine.native_ffi);
 }
 
 /// Executes a verified Engine [`Prepared`] image against persistent session
@@ -380,7 +356,7 @@ pub fn execute_session_prepared_native<'h>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn execute_session_prepared_inner<'p, 'h>(
     heap: &'h mut Heap,
     image: &'p Prepared,
@@ -436,101 +412,108 @@ fn execute_session_prepared_inner<'p, 'h>(
             ExecutionCounters::default(),
         );
     }
-    let mut machine = Machine::new(heap, image, arguments, fuel, host_mode, Vec::new(), false);
-    machine.execution = execution;
-    machine.host_callbacks = host_callbacks;
-    machine.native = native;
-    load_persistent_into_machine(&mut machine, persistent);
-    let result = machine
-        .start_global_top(entry_id)
-        .and_then(|()| machine.run());
-    let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
-        Ok(outcome) => outcome,
-        Err(error) => ProgramOutcome::Fault(error),
+    let mut flat = new_flat_heap_like(heap);
+    let flat_args = match import_values_consuming(heap, &mut flat, arguments) {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = flat.finish();
+            return (
+                ExecutionReport {
+                    outcome: ProgramOutcome::Fault(err),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+                ExecutionCounters::default(),
+            );
+        }
     };
-    save_persistent_from_machine(&mut machine, persistent);
-    let counters = machine.native.take().map_or_default(|t2| t2.counters);
-    let norm_res = machine.normalize_session_closures();
-    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-        let _ = outcome.release(machine.heap);
-        ProgramOutcome::Fault(error)
-    } else {
-        outcome
+    let (flat_globals, flat_cells, flat_lazies) =
+        match import_persistent_consuming(heap, &mut flat, image, persistent) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                let _ = flat.drop_values(flat_args);
+                let _ = flat.finish();
+                return (
+                    ExecutionReport {
+                        outcome: ProgramOutcome::Fault(err),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                    ExecutionCounters::default(),
+                );
+            }
+        };
+    let (k_outcome, counters, out_st, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            flat_args,
+            fuel,
+            host_mode,
+            Vec::new(),
+            false,
+        );
+        machine.set_execution(execution);
+        machine.host_callbacks = host_callbacks;
+        machine.native = native;
+        machine.globals = flat_globals;
+        machine.cells = flat_cells;
+        machine.lazies = flat_lazies;
+        machine.native_ffi = persistent.native_ffi.clone();
+        let result = machine
+            .start_global_top(entry_id)
+            .and_then(|()| machine.run());
+        let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
+            Ok(outcome) => outcome,
+            Err(error) => KernelOutcome::Fault(error),
+        };
+        let norm_res = machine.normalize_session_closures();
+        let g = mem::take(&mut machine.globals);
+        let c = mem::take(&mut machine.cells);
+        let l = mem::take(&mut machine.lazies);
+        persistent.native_ffi.extend(&machine.native_ffi);
+        let (rg, rc, rl, out_st) = export_persistent_filtered(
+            machine.heap,
+            heap,
+            machine.image,
+            g,
+            c,
+            l,
+            None,
+            None,
+            None,
+            persistent,
+        );
+        machine.globals = rg;
+        machine.cells = rc;
+        machine.lazies = rl;
+        let counters = machine.native.take().map_or_default(|t2| t2.counters);
+        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
+            match outcome {
+                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
+                    let _ = machine.heap.drop_val(v);
+                }
+                KernelOutcome::Failed(c) => {
+                    let _ = machine.heap.drop_cause(c);
+                }
+                KernelOutcome::Fault(_) => {}
+            }
+            KernelOutcome::Fault(error)
+        } else {
+            outcome
+        };
+        (outcome, counters, out_st, machine.stdout, machine.stderr)
     };
+    let outcome = export_outcome_with_seen(&mut flat, heap, k_outcome, out_st);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     (
         ExecutionReport {
             outcome,
-            stdout: machine.stdout,
-            stderr: machine.stderr,
+            stdout,
+            stderr,
         },
         counters,
     )
-}
-
-/// Executes a prepared standalone `main` program on the Engine (or native code when
-/// `native` is supplied), seeding any pre-initialized globals, cells, and
-/// lazies restored from a warm [`crate::image::VmImage`] and releasing every
-/// restored root cleanly on shutdown.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "standalone warm-image execution inputs"
-)]
-pub fn execute_prepared_main_with_persistent(
-    heap: &mut Heap,
-    image: &Prepared,
-    native: Option<(&CompiledLoopTable, &CompiledRegionModule)>,
-    execution: usize,
-    persistent: &mut SessionPersistentState,
-    is_warm: bool,
-    fuel: u64,
-    host_mode: HostMode,
-    program_args: Vec<String>,
-    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
-    sandbox: Option<&SandboxConfig>,
-) -> ExecutionReport {
-    let effective_fuel = sandbox.and_then(|cfg| cfg.limits.fuel).unwrap_or(fuel);
-    let mut machine = Machine::new(
-        heap,
-        image,
-        Vec::new(),
-        effective_fuel,
-        host_mode,
-        program_args,
-        true,
-    );
-    machine.execution = execution;
-    machine.console_sink = console_sink;
-    machine.global_origin = if is_warm {
-        GlobalOrigin::Warm
-    } else {
-        GlobalOrigin::Cold
-    };
-    machine.native = native.map(|(loops, regions)| {
-        NativeRuntime::new(loops, regions, BailoutHook::None, RegionBailoutHook::None)
-    });
-    if let Some(cfg) = sandbox {
-        machine.configure_sandbox(cfg);
-    }
-    load_persistent_into_machine(&mut machine, persistent);
-    if !persistent.globals.is_empty() {
-        let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
-        if let Err(err) = machine.heap.drop_values(unused) {
-            let outcome = machine.finish(Err(err));
-            return ExecutionReport {
-                outcome,
-                stdout: machine.stdout,
-                stderr: machine.stderr,
-            };
-        }
-    }
-    let start_res = machine.start_entry();
-    let result = machine
-        .handle_sandbox_step_result(start_res)
-        .and_then(|()| machine.run());
-    let outcome = machine.finish(result);
-    ExecutionReport {
-        outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
-    }
 }

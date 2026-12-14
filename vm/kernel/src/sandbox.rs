@@ -1,16 +1,19 @@
 //! Sandbox capability enforcement, resource limit metering, and LIFO finalizer
 //! unwinding shared across Reference and Engine VMs.
 
+use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::ForeignCallSpec;
+use flick_vm_core::Error;
 use flick_vm_core::sandbox::{
     Capability, CapabilityDeniedError, CapabilitySet, LimitKind, SandboxConfig, WallDeadline,
     required_capability_for_foreign_call,
 };
-use flick_vm_core::{CauseToken, Error, Heap, Reason};
 
+use crate::kernel_heap::{KernelHeap, KernelReason};
 use crate::observer::KernelObserver;
+use crate::value::{KernelCause, KernelValue};
 
 /// Bounded fuel granted while running LIFO scope finalizers after a resource
 /// limit fires, so cleanup finalizers execute while adversarial finalizers
@@ -107,13 +110,17 @@ pub fn sandbox_error_to_vm_error(err: CapabilityDeniedError) -> Error {
 /// Host interface through which Reference and Engine machines share sandbox
 /// configuration, metering checks, and unwind initiation.
 pub trait SandboxHost {
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Observer: KernelObserver;
 
     fn sandbox_ref(&self) -> &SandboxRuntime;
     fn sandbox_mut(&mut self) -> &mut SandboxRuntime;
     fn frame_depth(&self) -> usize;
-    fn sandbox_heap(&self) -> &Heap;
-    fn sandbox_heap_mut(&mut self) -> &mut Heap;
+    fn sandbox_heap(&self) -> &Self::Heap;
+    fn sandbox_heap_mut(&mut self) -> &mut Self::Heap;
     fn sandbox_fuel_mut(&mut self) -> &mut u64;
 
     /// Clears pending fiber park state on the active fiber when aborting.
@@ -123,8 +130,8 @@ pub trait SandboxHost {
     fn release_pending_on_sandbox_abort(&mut self) -> Result<(), Error>;
 
     /// Replaces the current raised/elected failure with `cause`, returning any
-    /// prior [`CauseToken`] to drop.
-    fn replace_failure_for_sandbox_abort(&mut self, cause: CauseToken) -> Option<CauseToken>;
+    /// prior cause to drop.
+    fn replace_failure_for_sandbox_abort(&mut self, cause: Self::Cause) -> Option<Self::Cause>;
 
     /// Marks the failure as elected so unwinding starts immediately.
     fn mark_failure_elected_for_abort(&mut self);
@@ -150,10 +157,10 @@ pub fn configure_sandbox<H: SandboxHost>(host: &mut H, config: &SandboxConfig) {
         *host.sandbox_fuel_mut() = fuel;
     }
     if config.limits.heap_bytes.is_some() {
-        let prev = host.sandbox_heap().byte_limit();
+        let prev = host.sandbox_heap().k_byte_limit();
         host.sandbox_mut().saved_heap_limit = SavedHeapLimit::Restore(prev);
         host.sandbox_heap_mut()
-            .set_byte_limit(config.limits.heap_bytes);
+            .k_set_byte_limit(config.limits.heap_bytes);
     }
     host.sync_sandbox_attention();
 }
@@ -164,7 +171,7 @@ pub fn restore_heap_limit<H: SandboxHost>(host: &mut H) {
         &mut host.sandbox_mut().saved_heap_limit,
         SavedHeapLimit::Unchanged,
     ) {
-        host.sandbox_heap_mut().set_byte_limit(prev);
+        host.sandbox_heap_mut().k_set_byte_limit(prev);
     }
     host.sync_sandbox_attention();
 }
@@ -229,7 +236,7 @@ pub fn check_sandbox_pre_step<H: SandboxHost>(host: &mut H) -> Result<bool, Erro
     if host.sandbox_ref().abort.is_some() {
         return Ok(false);
     }
-    if host.sandbox_heap().is_byte_limit_exceeded() {
+    if host.sandbox_heap().k_is_byte_limit_exceeded() {
         begin_sandbox_unwind(host, SandboxAbort::Limit(LimitKind::HeapMemory))?;
         return Ok(true);
     }
@@ -252,7 +259,7 @@ pub fn check_sandbox_pre_step<H: SandboxHost>(host: &mut H) -> Result<bool, Erro
 
 /// Checks whether the just-executed step crossed the heap byte cap.
 pub fn check_sandbox_post_step<H: SandboxHost>(host: &mut H) -> Result<(), Error> {
-    if host.sandbox_ref().abort.is_none() && host.sandbox_heap().is_byte_limit_exceeded() {
+    if host.sandbox_ref().abort.is_none() && host.sandbox_heap().k_is_byte_limit_exceeded() {
         begin_sandbox_unwind(host, SandboxAbort::Limit(LimitKind::HeapMemory))?;
     }
     Ok(())
@@ -302,18 +309,18 @@ pub fn begin_sandbox_unwind<H: SandboxHost>(
     host.clear_active_fiber_parked();
     // Temporarily lift the heap cap so LIFO scope finalizers can allocate
     // cleanup values/messages; `restore_heap_limit` restores it on exit.
-    host.sandbox_heap_mut().clear_byte_limit_exceeded();
-    host.sandbox_heap_mut().set_byte_limit(None);
+    host.sandbox_heap_mut().k_clear_byte_limit_exceeded();
+    host.sandbox_heap_mut().k_set_byte_limit(None);
     *host.sandbox_fuel_mut() = FINALIZER_GRACE_FUEL;
     host.release_pending_on_sandbox_abort()?;
     let mut fuel = *host.sandbox_fuel_mut();
     let cause_res = host
         .sandbox_heap_mut()
-        .cause(&[Reason::Interrupt { fiber_id: None }], &mut fuel);
+        .k_cause(&[KernelReason::Interrupt { fiber_id: None }], &mut fuel);
     *host.sandbox_fuel_mut() = fuel;
     let cause = cause_res?;
     if let Some(prev) = host.replace_failure_for_sandbox_abort(cause) {
-        host.sandbox_heap_mut().drop_cause(prev)?;
+        host.sandbox_heap_mut().k_drop_cause(prev)?;
     }
     host.mark_failure_elected_for_abort();
     host.sync_sandbox_attention();

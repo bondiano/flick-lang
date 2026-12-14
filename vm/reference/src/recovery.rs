@@ -6,11 +6,15 @@ use flick_vm_kernel::recovery::{
 };
 
 use super::{
-    CauseToken, Data, Destination, Error, Heap, Local, Machine, OwnerEvidence, RecoveryState, Value,
+    CauseToken, Data, Destination, Error, Heap, Local, Machine, ObjectId, OwnerEvidence,
+    RecoveryState, Value,
 };
 
 impl RecoveryHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn r_execution(&self) -> usize {
@@ -49,7 +53,9 @@ impl RecoveryHost for Machine<'_, '_> {
         &mut self.recoveries
     }
 
-    fn r_recovery_selector_inputs(&mut self) -> RecoverySelectorInputs<'_, Value, Local> {
+    fn r_recovery_selector_inputs(
+        &mut self,
+    ) -> RecoverySelectorInputs<'_, Heap, Value, CauseToken, Local> {
         RecoverySelectorInputs {
             heap: self.heap,
             fuel: &mut self.fuel,
@@ -219,6 +225,6 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn cleanup_recoveries(&mut self, roots: &mut Vec<Value>) {
-        cleanup_recoveries(&mut self.recoveries, roots);
+        cleanup_recoveries(self.heap, &mut self.recoveries, roots);
     }
 }

@@ -21,8 +21,11 @@ use super::{
 };
 
 impl LayerHost for Machine<'_, '_> {
-    type Binding = Local;
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
+    type Binding = Local;
     type Discard = Discard;
 
     fn l_execution(&self) -> usize {
@@ -45,7 +48,7 @@ impl LayerHost for Machine<'_, '_> {
         &mut self.scratch
     }
 
-    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_> {
+    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_, Heap> {
         ServiceLookupCtx {
             heap: self.heap,
             inherited: &self.inherited_services,
@@ -220,7 +223,7 @@ impl LayerHost for Machine<'_, '_> {
                 effect,
                 &mut self.fuel,
             )? {
-                return Ok(Some(rep));
+                return Ok(Some(self.heap.dup(&rep)?));
             }
         }
         Ok(None)
@@ -536,7 +539,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn cleanup_memo_maps(&mut self, roots: &mut Vec<Value>) {
-        kernel_layer_merge::cleanup_memo_maps(&mut self.memo_maps, roots);
+        kernel_layer_merge::cleanup_memo_maps(self.heap, &mut self.memo_maps, roots);
     }
 
     pub(super) fn invoke_provider(

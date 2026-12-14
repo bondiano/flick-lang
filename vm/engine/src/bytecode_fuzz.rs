@@ -11,6 +11,7 @@ use flick_core::numeric::{Arith, Num};
 use flick_core::types::OpClass;
 
 use crate::block_table::compute_block_lengths;
+use crate::flat_tables::FlatPreparedTables;
 use crate::opcode::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, Immediate, Instr, MAX_TAIL_ARGS, Prepared,
     PreparedOp, ValueSource,
@@ -60,6 +61,7 @@ fn minimal_valid_prepared() -> Prepared {
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
         binary_closures: BTreeMap::new(),
+        flat_tables: FlatPreparedTables::default(),
     }
 }
 
@@ -483,5 +485,6 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         scalar_try_callees: src.scalar_try_callees.clone(),
         pure_unit_arms: src.pure_unit_arms.clone(),
         binary_closures: src.binary_closures.clone(),
+        flat_tables: src.flat_tables.clone(),
     }
 }

@@ -3,18 +3,19 @@
 
 use std::mem;
 
-use flick_vm_core::{CauseToken, Data, Error, ExitData, Value};
-use flick_vm_stdlib::{FuelCounter, primitives};
+use flick_vm_core::Error;
 
 use crate::async_types::{FiberOutcome, FiberWaitKind, FiberWaiter, ParkReason, SupervisorHook};
-use crate::evidence::OwnerEvidence;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scheduler::{SchedulerHost, schedule_next};
+use crate::value::{KernelCause, KernelValue};
 
 /// Joins any pending supervisor/root defects onto `base`.
 pub fn combine_root_defects<H: SchedulerHost>(
     host: &mut H,
-    base: Option<CauseToken>,
-) -> Result<Option<CauseToken>, Error> {
+    base: Option<H::Cause>,
+) -> Result<Option<H::Cause>, Error> {
     let mut acc = base;
     while !host.s_root_defects_mut().is_empty() {
         let defect = host.s_root_defects_mut().remove(0);
@@ -23,10 +24,10 @@ pub fn combine_root_defects<H: SchedulerHost>(
             Some(prev) => {
                 let res = {
                     let (heap, fuel) = host.s_heap_and_fuel_mut();
-                    primitives::join_causes(heap, &prev, &defect, &mut FuelCounter(fuel))
+                    heap.k_join_causes(&prev, &defect, fuel)
                 };
-                host.s_heap_mut().drop_cause(prev)?;
-                host.s_heap_mut().drop_cause(defect)?;
+                host.s_heap_mut().k_drop_cause(prev)?;
+                host.s_heap_mut().k_drop_cause(defect)?;
                 res?
             }
         });
@@ -39,7 +40,7 @@ pub fn combine_root_defects<H: SchedulerHost>(
 pub fn record_child_fiber_completion<H: SchedulerHost>(
     host: &mut H,
     fid: usize,
-    outcome: FiberOutcome,
+    outcome: FiberOutcome<H::Val, H::Cause>,
 ) -> Result<(), Error> {
     let Some(rec) = host.s_fiber_table_mut().get_mut(&fid) else {
         return drop_fiber_outcome(host, outcome);
@@ -76,7 +77,7 @@ fn record_supervisor_finish<H: SchedulerHost>(
 ) -> Result<(), Error> {
     if let FiberOutcome::Failure(cause) = &host.s_fiber_table()[&fid].outcome {
         let id = cause.object_id();
-        let dup = host.s_heap_mut().dup_cause_id(id)?;
+        let dup = host.s_heap_mut().k_dup_cause_id(id)?;
         host.s_root_defects_mut().push(dup);
     }
     decrement_owner_watchers(host, owner);
@@ -87,37 +88,37 @@ fn notify_child_owner_and_supervisor<H: SchedulerHost>(
     host: &mut H,
     fid: usize,
     child_owner: Option<usize>,
-    supervisor: Option<SupervisorHook>,
+    supervisor: Option<SupervisorHook<H::Val>>,
 ) -> Result<(), Error> {
     if let Some(owner) = child_owner {
         host.s_owners_mut()[owner].children.remove(&fid);
         if let Some(sup) = supervisor {
             if let FiberOutcome::Failure(cause) = &host.s_fiber_table()[&fid].outcome {
                 let id = cause.object_id();
-                let dup = host.s_heap_mut().dup_cause_id(id)?;
-                let handle = host.s_owner_handle(sup.owner);
-                let ev = OwnerEvidence::from_owner(&handle);
+                let dup = host.s_heap_mut().k_dup_cause_id(id)?;
+                let cause_val = host.s_heap_mut().k_cause_to_val(dup);
+                let ev = host.s_owner_evidence(sup.owner);
                 let sup_id = host.s_spawn_supervisor_fiber(
                     sup.owner,
                     ev,
                     sup.callback,
-                    dup.into_value(),
+                    cause_val,
                     sup.services,
                 )?;
                 if let Some(srec) = host.s_fiber_table_mut().get_mut(&sup_id) {
                     srec.is_supervisor_of = Some(owner);
                 }
             } else {
-                host.s_heap_mut().drop_value(sup.callback)?;
-                host.s_heap_mut().drop_values(sup.services)?;
+                host.s_heap_mut().k_drop(sup.callback)?;
+                host.s_heap_mut().k_drop_values(sup.services)?;
                 decrement_owner_watchers(host, owner);
             }
         } else {
             decrement_owner_watchers(host, owner);
         }
     } else if let Some(sup) = supervisor {
-        host.s_heap_mut().drop_value(sup.callback)?;
-        host.s_heap_mut().drop_values(sup.services)?;
+        host.s_heap_mut().k_drop(sup.callback)?;
+        host.s_heap_mut().k_drop_values(sup.services)?;
     }
     Ok(())
 }
@@ -133,7 +134,7 @@ fn decrement_owner_watchers<H: SchedulerHost>(host: &mut H, owner: usize) {
 /// Completes the active child fiber and advances the scheduler.
 pub fn complete_child_fiber<H: SchedulerHost>(
     host: &mut H,
-    outcome: FiberOutcome,
+    outcome: FiberOutcome<H::Val, H::Cause>,
 ) -> Result<(), Error> {
     let fid = host.s_active_fiber();
     record_child_fiber_completion(host, fid, outcome)?;
@@ -156,22 +157,22 @@ fn notify_fiber_waiter<H: SchedulerHost>(
     }
     match waiter.kind {
         FiberWaitKind::Interrupt(binding) => {
-            host.s_wake_fiber_with_value(waiter.fiber, binding, Value::Unit)
+            host.s_wake_fiber_with_value(waiter.fiber, binding, H::Val::unit())
         }
         FiberWaitKind::Join(binding) => {
-            enum JoinNext {
-                Success(Value),
-                Failure(CauseToken),
+            enum JoinNext<V, C> {
+                Success(V),
+                Failure(C),
                 Running,
             }
             let next = match &host.s_fiber_table()[&child_id].outcome {
                 FiberOutcome::Success(v) => {
-                    let rep = v.representation();
-                    JoinNext::Success(host.s_heap_mut().dup(&rep)?)
+                    let rep = v.clone_rep();
+                    JoinNext::Success(host.s_heap_mut().k_dup(&rep)?)
                 }
                 FiberOutcome::Failure(c) => {
                     let id = c.object_id();
-                    JoinNext::Failure(host.s_heap_mut().dup_cause_id(id)?)
+                    JoinNext::Failure(host.s_heap_mut().k_dup_cause_id(id)?)
                 }
                 FiberOutcome::Running => JoinNext::Running,
             };
@@ -190,36 +191,41 @@ fn notify_fiber_waiter<H: SchedulerHost>(
 }
 
 /// Wraps fiber `fid`'s completion outcome into `Exit.Success` / `Exit.Failure`.
-pub fn fiber_outcome_to_exit<H: SchedulerHost>(host: &mut H, fid: usize) -> Result<Value, Error> {
-    enum ExitNext {
-        Success(Value),
-        Failure(CauseToken),
+pub fn fiber_outcome_to_exit<H: SchedulerHost>(host: &mut H, fid: usize) -> Result<H::Val, Error> {
+    // Call sites with KernelRuntimeHeap should call fiber_outcome_to_exit; if called
+    // via Await waiter notify, extract via KernelHeap by wrapping failure/success.
+    enum ExitNext<V, C> {
+        Success(V),
+        Failure(C),
     }
     let next = match &host.s_fiber_table()[&fid].outcome {
         FiberOutcome::Success(v) => {
-            let rep = v.representation();
-            ExitNext::Success(host.s_heap_mut().dup(&rep)?)
+            let rep = v.clone_rep();
+            ExitNext::Success(host.s_heap_mut().k_dup(&rep)?)
         }
         FiberOutcome::Failure(c) => {
             let id = c.object_id();
-            ExitNext::Failure(host.s_heap_mut().dup_cause_id(id)?)
+            ExitNext::Failure(host.s_heap_mut().k_dup_cause_id(id)?)
         }
         FiberOutcome::Running => return Err(Error::ExpectedFiber),
     };
+    let heap = host.s_heap_mut();
     match next {
-        ExitNext::Success(dup) => Ok(host
-            .s_heap_mut()
-            .allocate(Data::Exit(ExitData::Success(dup)))),
-        ExitNext::Failure(dup) => Ok(host
-            .s_heap_mut()
-            .allocate(Data::Exit(ExitData::Failure(dup.into_value())))),
+        ExitNext::Success(dup) => Ok(heap.k_alloc_exit(true, dup)),
+        ExitNext::Failure(dup) => {
+            let v = heap.k_cause_to_val(dup);
+            Ok(heap.k_alloc_exit(false, v))
+        }
     }
 }
 
-fn drop_fiber_outcome<H: SchedulerHost>(host: &mut H, outcome: FiberOutcome) -> Result<(), Error> {
+fn drop_fiber_outcome<H: SchedulerHost>(
+    host: &mut H,
+    outcome: FiberOutcome<H::Val, H::Cause>,
+) -> Result<(), Error> {
     match outcome {
         FiberOutcome::Running => Ok(()),
-        FiberOutcome::Success(v) => host.s_heap_mut().drop_value(v),
-        FiberOutcome::Failure(c) => host.s_heap_mut().drop_cause(c),
+        FiberOutcome::Success(v) => host.s_heap_mut().k_drop(v),
+        FiberOutcome::Failure(c) => host.s_heap_mut().k_drop_cause(c),
     }
 }

@@ -3,8 +3,9 @@
 use std::collections::{BTreeSet, VecDeque};
 use std::mem;
 
-use flick_vm_core::{CauseToken, Data, Error, Heap, ObjectId, Value};
+use flick_vm_core::{CauseToken, Error, ObjectId, Value};
 
+use crate::kernel_heap::KernelHeap;
 use crate::value::KernelValue;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -19,28 +20,28 @@ pub enum OwnerHook {
     StopFiberGroup(usize),
 }
 
-pub enum Finalizer<V> {
+pub enum Finalizer<V = Value, Id = ObjectId> {
     Task {
         task: V,
-        services: Vec<Value>,
+        services: Vec<V>,
     },
     WithCause {
         func: V,
-        services: Vec<Value>,
+        services: Vec<V>,
     },
     WithExit {
         func: V,
-        services: Vec<Value>,
+        services: Vec<V>,
     },
     Release {
-        value: Value,
+        value: V,
         release_fn: V,
-        services: Vec<Value>,
+        services: Vec<V>,
     },
     CloseChildOwner(usize),
     ReleaseMemo {
         memo_id: usize,
-        layer_id: ObjectId,
+        layer_id: Id,
         entry_owner: usize,
     },
 }
@@ -53,18 +54,18 @@ pub enum ClosePhase {
     Finalizers,
 }
 
-pub struct OwnerState<V> {
+pub struct OwnerState<V = Value, C = CauseToken, Id = ObjectId> {
     pub phase: OwnerPhase,
-    pub exit_cause: Option<CauseToken>,
+    pub exit_cause: Option<C>,
     pub hooks: VecDeque<OwnerHook>,
     pub children: BTreeSet<usize>,
     pub watchers: usize,
     pub close_waiter: Option<usize>,
-    pub finalizers: Vec<Finalizer<V>>,
-    pub arenas: Vec<Value>,
+    pub finalizers: Vec<Finalizer<V, Id>>,
+    pub arenas: Vec<V>,
 }
 
-impl<V> Default for OwnerState<V> {
+impl<V, C, Id> Default for OwnerState<V, C, Id> {
     fn default() -> Self {
         Self {
             phase: OwnerPhase::Open,
@@ -79,7 +80,7 @@ impl<V> Default for OwnerState<V> {
     }
 }
 
-impl<V> OwnerState<V> {
+impl<V, C, Id> OwnerState<V, C, Id> {
     pub fn is_open(&self) -> bool {
         self.phase == OwnerPhase::Open
     }
@@ -101,39 +102,39 @@ impl<V> OwnerState<V> {
     }
 }
 
-pub enum BracketOutcome<V> {
+pub enum BracketOutcome<V = Value, C = CauseToken> {
     Success(V),
-    Failure(CauseToken),
+    Failure(C),
 }
 
-pub enum ScopeOutcome<V, B, Discard> {
+pub enum ScopeOutcome<V = Value, B = (), Discard = (), C = CauseToken, Id = ObjectId> {
     Normal {
         binding: Option<B>,
         value: V,
     },
-    Failure(CauseToken),
+    Failure(C),
     Discard(Box<Discard>),
     ChildClose {
-        parent: Box<ClosingScopeState<V, B, Discard>>,
-        inherited_exit: Option<CauseToken>,
+        parent: Box<ClosingScopeState<V, B, Discard, C, Id>>,
+        inherited_exit: Option<C>,
     },
 }
 
-pub struct ClosingScopeState<V, B, Discard> {
+pub struct ClosingScopeState<V = Value, B = (), Discard = (), C = CauseToken, Id = ObjectId> {
     pub owner: usize,
     pub previous: usize,
     pub phase: ClosePhase,
-    pub remaining: Vec<Finalizer<V>>,
-    pub outcome: ScopeOutcome<V, B, Discard>,
-    pub exit_override: Option<CauseToken>,
-    pub finalizer_failure: Option<CauseToken>,
+    pub remaining: Vec<Finalizer<V, Id>>,
+    pub outcome: ScopeOutcome<V, B, Discard, C, Id>,
+    pub exit_override: Option<C>,
+    pub finalizer_failure: Option<C>,
     pub elect_on_fail: bool,
     pub saved_mask: usize,
     pub masked: bool,
 }
 
 /// Pushes every owned heap root held by `finalizer` into `roots`.
-pub fn finalizer_roots<V: KernelValue>(finalizer: Finalizer<V>, roots: &mut Vec<Value>) {
+pub fn finalizer_roots<V: KernelValue, Id>(finalizer: Finalizer<V, Id>, roots: &mut Vec<V>) {
     match finalizer {
         Finalizer::Task { task: r, services }
         | Finalizer::WithCause { func: r, services }
@@ -146,7 +147,7 @@ pub fn finalizer_roots<V: KernelValue>(finalizer: Finalizer<V>, roots: &mut Vec<
             release_fn,
             services,
         } => {
-            roots.push(value);
+            value.push_roots(roots);
             release_fn.push_roots(roots);
             roots.extend(services);
         }
@@ -156,8 +157,8 @@ pub fn finalizer_roots<V: KernelValue>(finalizer: Finalizer<V>, roots: &mut Vec<
 
 /// Returns whether closing `owner` requires asynchronous hook, child, watcher,
 /// finalizer, or extra mirror work.
-pub fn owner_needs_async_close<V>(
-    owners: &[OwnerState<V>],
+pub fn owner_needs_async_close<V, C, Id>(
+    owners: &[OwnerState<V, C, Id>],
     owner: usize,
     has_extra_work: bool,
 ) -> bool {
@@ -172,9 +173,9 @@ pub fn owner_needs_async_close<V>(
 
 /// Retires `owner`, detaching all bound arenas and releasing all retained
 /// finalizers, exit cause, and arena objects cleanly.
-pub fn close_owner_sync<V: KernelValue>(
-    heap: &mut Heap,
-    owners: &mut [OwnerState<V>],
+pub fn close_owner_sync<H: KernelHeap>(
+    heap: &mut H,
+    owners: &mut [OwnerState<H::Val, H::Cause, H::Id>],
     owner: usize,
 ) -> Result<(), Error> {
     let state = &mut owners[owner];
@@ -191,27 +192,17 @@ pub fn close_owner_sync<V: KernelValue>(
     let mut detached = Vec::new();
     let mut failure = None;
     for root in &roots {
-        let Value::Object(token) = root else {
-            failure.get_or_insert(Error::ExpectedArena);
-            continue;
-        };
-        match heap.object_mut(token.id()).map(|obj| &mut obj.data) {
-            Ok(Data::Arena { contents, .. }) => detached.append(contents),
-            Ok(_) => {
-                failure.get_or_insert(Error::ExpectedArena);
-            }
-            Err(error) => {
-                failure.get_or_insert(error);
-            }
+        if let Err(err) = heap.k_arena_close(root, &mut detached) {
+            failure.get_or_insert(err);
         }
     }
     if let Some(c) = exit_cause {
-        roots.push(c.into_value());
+        roots.push(heap.k_cause_to_val(c));
     }
     for fin in finalizers {
         finalizer_roots(fin, &mut roots);
     }
     roots.extend(detached);
-    let released = heap.drop_values(roots);
+    let released = heap.k_drop_values(roots);
     failure.map_or(released, Err)
 }

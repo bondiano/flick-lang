@@ -23,7 +23,7 @@ use crate::native::backend::{
 };
 use crate::native::hooks::{RegionBailoutHook, RegionBailoutKind};
 use crate::opcode::Prepared as EnginePrepared;
-use flick_vm_core::Heap;
+use flick_vm_core::flat::FlatHeap;
 
 const HEAVY_BOUNDARY_NODES: usize = 64;
 
@@ -69,7 +69,7 @@ pub(crate) fn encode_and_instantiate_plan(
 pub(crate) fn execute_region_entry(
     handle: &dyn RegionModuleHandle,
     meta: &RegionEntryMeta,
-    heap: &mut Heap,
+    heap: &mut FlatHeap,
     bytecode: &EnginePrepared,
     execution: usize,
     globals: &[GlobalState],
@@ -111,7 +111,7 @@ pub(crate) fn execute_region_entry(
             let gval = match globals.get(gid) {
                 Some(GlobalState::Initializing) => val_initializing(),
                 Some(GlobalState::Ready(reg)) => {
-                    match marshal_reg(exec, heap, bytecode, execution, reg) {
+                    match marshal_reg(exec, heap, bytecode, execution, *reg) {
                         Ok(v) => v,
                         Err(kind) => {
                             outcome = RegionRunOutcome::Bailout {
@@ -132,7 +132,7 @@ pub(crate) fn execute_region_entry(
         let mut overflow_args = Vec::new();
         let arg_slice: &[u64] = if args.len() <= inline_args.len() {
             for (idx, arg) in args.iter().enumerate() {
-                match marshal_reg(exec, heap, bytecode, execution, arg) {
+                match marshal_reg(exec, heap, bytecode, execution, *arg) {
                     Ok(v) => inline_args[idx] = v,
                     Err(kind) => {
                         outcome = RegionRunOutcome::Bailout {
@@ -147,7 +147,7 @@ pub(crate) fn execute_region_entry(
         } else {
             overflow_args.reserve(args.len());
             for arg in args {
-                match marshal_reg(exec, heap, bytecode, execution, arg) {
+                match marshal_reg(exec, heap, bytecode, execution, *arg) {
                     Ok(v) => overflow_args.push(v),
                     Err(kind) => {
                         outcome = RegionRunOutcome::Bailout {

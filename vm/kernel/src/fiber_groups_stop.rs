@@ -3,13 +3,14 @@
 
 use std::mem;
 
-use flick_vm_core::causes::StoredReason;
-use flick_vm_core::{CauseToken, Data, Error, Value};
+use flick_vm_core::Error;
 
 use crate::async_types::{
     CoordKind, CoordState, FiberOutcome, FiberWaitKind, FiberWaiter, LayerBuildTarget, ParkReason,
 };
 use crate::fiber_groups::{FiberGroupHost, fiber_group_id_of};
+use crate::kernel_heap::KernelHeap;
+use crate::value::{KernelCause, KernelValue};
 
 /// Drains entries, interrupts active children, and wakes join/empty waiters for
 /// group `id`.
@@ -39,16 +40,16 @@ pub fn drain_group_for_stop<H: FiberGroupHost>(
             keys.push(k);
         }
     }
-    host.g_heap_mut().drop_values(keys)?;
+    host.g_heap_mut().k_drop_values(keys)?;
     let me = host.g_active_fiber();
     for &fid in &fids {
         host.g_request_interrupt(fid, me as u64)?;
     }
     for (wf, wb) in join_waiters {
-        host.g_wake_fiber_with_value(wf, wb, Value::Unit)?;
+        host.g_wake_fiber_with_value(wf, wb, H::Val::unit())?;
     }
     for (wf, wb) in empty_waiters {
-        host.g_wake_fiber_with_value(wf, wb, Value::Unit)?;
+        host.g_wake_fiber_with_value(wf, wb, H::Val::unit())?;
     }
     Ok(fids)
 }
@@ -92,7 +93,7 @@ pub fn stop_fiber_group<H: FiberGroupHost>(
             target: LayerBuildTarget::Local(binding),
             kind: CoordKind::WaitAll {
                 pending,
-                done_value: Value::Unit,
+                done_value: H::Val::unit(),
             },
         },
     );
@@ -145,17 +146,17 @@ pub fn stop_fiber_group_for_close<H: FiberGroupHost>(
 /// Joins a `FiberGroup`, failing immediately if any child previously failed.
 pub fn exec_group_join<H: FiberGroupHost>(
     host: &mut H,
-    grp_val: Value,
+    grp_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let id = fiber_group_id_of(host.g_heap(), host.g_execution(), &grp_val)?;
-    host.g_heap_mut().drop_value(grp_val)?;
+    host.g_heap_mut().k_drop(grp_val)?;
     let first_id = host.g_groups()[&id]
         .first_failure
         .as_ref()
-        .map(CauseToken::object_id);
+        .map(KernelCause::object_id);
     if let Some(cid) = first_id {
-        let dup = host.g_heap_mut().dup_cause_id(cid)?;
+        let dup = host.g_heap_mut().k_dup_cause_id(cid)?;
         host.g_set_failure_elected(dup);
         return Ok(());
     }
@@ -174,11 +175,11 @@ pub fn exec_group_join<H: FiberGroupHost>(
 /// Parks until `FiberGroup` becomes empty.
 pub fn exec_group_await_empty<H: FiberGroupHost>(
     host: &mut H,
-    grp_val: Value,
+    grp_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let id = fiber_group_id_of(host.g_heap(), host.g_execution(), &grp_val)?;
-    host.g_heap_mut().drop_value(grp_val)?;
+    host.g_heap_mut().k_drop(grp_val)?;
     if host.g_groups()[&id].entries.is_empty() {
         return host.g_store_unit(binding);
     }
@@ -204,7 +205,7 @@ pub fn on_group_child_done<H: FiberGroupHost>(
         .and_then(|g| g.entries.remove(&entry_id));
     let prop_int = if let Some(entry) = removed {
         if let Some(k) = entry.key {
-            host.g_heap_mut().drop_value(k)?;
+            host.g_heap_mut().k_drop(k)?;
         }
         entry.propagate_interruption
     } else {
@@ -224,7 +225,7 @@ pub fn on_group_child_done<H: FiberGroupHost>(
                 .empty_waiters,
         );
         for (wf, wb) in waiters {
-            host.g_wake_fiber_with_value(wf, wb, Value::Unit)?;
+            host.g_wake_fiber_with_value(wf, wb, H::Val::unit())?;
         }
     }
     Ok(())
@@ -242,24 +243,14 @@ pub fn record_group_child_failure<H: FiberGroupHost>(
         return Ok(());
     };
     let cid = c.object_id();
-    let int_only = {
-        let token = host.g_heap().object(cid)?;
-        let Data::Cause(cause_data) = &token.data else {
-            return Err(Error::ExpectedCause);
-        };
-        !cause_data.reasons.is_empty()
-            && cause_data
-                .reasons
-                .iter()
-                .all(|r| matches!(r, StoredReason::Interrupt { .. }))
-    };
+    let int_only = host.g_heap().k_cause_has_interrupts_only(c)?;
     if int_only && !prop_int {
         return Ok(());
     }
     if host.g_groups()[&group_id].first_failure.is_some() {
         return Ok(());
     }
-    let dup = host.g_heap_mut().dup_cause_id(cid)?;
+    let dup = host.g_heap_mut().k_dup_cause_id(cid)?;
     let waiters = {
         let g = host.g_groups_mut().get_mut(&group_id).expect("group");
         g.first_failure = Some(dup);
@@ -271,7 +262,7 @@ pub fn record_group_child_failure<H: FiberGroupHost>(
         .expect("fail")
         .object_id();
     for (wf, _wb) in waiters {
-        let c_dup = host.g_heap_mut().dup_cause_id(failure_id)?;
+        let c_dup = host.g_heap_mut().k_dup_cause_id(failure_id)?;
         host.g_wake_fiber_with_failure(wf, c_dup)?;
     }
     Ok(())

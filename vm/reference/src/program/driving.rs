@@ -5,12 +5,32 @@ enum RunPoll {
 }
 
 impl Machine<'_, '_> {
+    fn kernel_to_language_exit(exit: LanguageExit) -> KernelLanguageExit<Value, CauseToken> {
+        match exit {
+            LanguageExit::Success(v) => KernelLanguageExit::Success(v),
+            LanguageExit::Failure(c) => KernelLanguageExit::Failure(c),
+        }
+    }
+
+    fn kernel_to_program_outcome(outcome: KernelOutcome<Value, CauseToken>) -> ProgramOutcome {
+        match outcome {
+            KernelOutcome::Returned(v) => ProgramOutcome::Returned(v),
+            KernelOutcome::Raised(v) => ProgramOutcome::Raised(v),
+            KernelOutcome::Failed(c) => ProgramOutcome::Failed(c),
+            KernelOutcome::Fault(e) => ProgramOutcome::Fault(e),
+        }
+    }
+
     fn finish(&mut self, result: Result<LanguageExit, Error>) -> ProgramOutcome {
-        kernel_cleanup::finish(self, result)
+        Self::kernel_to_program_outcome(kernel_cleanup::finish(
+            self,
+            result.map(Self::kernel_to_language_exit),
+        ))
     }
 
     fn report_exit(&mut self, exit: LanguageExit) -> Result<ProgramOutcome, Error> {
-        kernel_cleanup::report_exit(self, exit)
+        kernel_cleanup::report_exit(self, Self::kernel_to_language_exit(exit))
+            .map(Self::kernel_to_program_outcome)
     }
 
     fn combine_root_defects(

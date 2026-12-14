@@ -5,42 +5,43 @@ use std::mem;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::time::Instant;
 
-use flick_vm_core::{CauseToken, Error, LanguageExit, TestCaseResult, Value};
+use flick_vm_core::flat::{FlatCause, FlatVal, MarshalOutState, export_cause, export_value};
+use flick_vm_core::{Error, Heap, LanguageExit, TestCaseResult};
+use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::test_helpers::{
-    self, DiscoveredNode, LeafKind, RunWithTimeout, TEST_TIMEOUT_SLICE_STEPS,
-    TEST_TIMEOUT_UNWIND_GRACE_STEPS, TestDeadline, timeout_case,
+    self, TEST_TIMEOUT_SLICE_STEPS, TEST_TIMEOUT_UNWIND_GRACE_STEPS, TestDeadline, timeout_case,
 };
 use flick_vm_stdlib::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM};
 
-use super::super::machine::{ColdEnd, End, Machine, MainStage, OwnerEvidence, OwnerState, RegVal};
+use crate::flat_cold_boundary::flat_eval_cold_cause;
+
+use super::super::machine::{ColdEnd, End, Machine, MainStage, OwnerState};
 use super::super::stepper::StepLoopExit;
+use super::{FlatDiscoveredCase, FlatLeafNode};
+
+pub(super) enum FlatRunWithTimeout {
+    Finished(KernelLanguageExit<FlatVal, FlatCause>),
+    TimedOut(f64),
+}
 
 impl Machine<'_, '_> {
     pub(super) fn run_discovered_node(
         &mut self,
-        discovered: DiscoveredNode,
+        discovered: FlatDiscoveredCase,
         seed: i32,
         fuel_per_test: u64,
     ) -> Result<TestCaseResult, Error> {
-        let name = discovered.meta.name;
-        let timeout_ms = discovered.meta.timeout_ms;
-        let node = &discovered.node;
-        match discovered.kind {
-            LeafKind::Pure => {
-                let body = self.heap.project(node, 1)?;
-                self.exec_pure_test(name, body, fuel_per_test, timeout_ms)
-            }
-            LeafKind::Effect => {
-                let task = self.heap.project(node, 1)?;
+        let name = discovered.name;
+        let timeout_ms = discovered.timeout_ms;
+        match discovered.leaf {
+            FlatLeafNode::Pure(body) => self.exec_pure_test(name, body, fuel_per_test, timeout_ms),
+            FlatLeafNode::Effect(task) => {
                 self.exec_effect_test(name, task, fuel_per_test, false, timeout_ms)
             }
-            LeafKind::Clock => {
-                let task = self.heap.project(node, 1)?;
+            FlatLeafNode::Clock(task) => {
                 self.exec_effect_test(name, task, fuel_per_test, true, timeout_ms)
             }
-            LeafKind::Property => {
-                let gen_fn = self.heap.project(node, 1)?;
-                let check_fn = self.heap.project(node, 2)?;
+            FlatLeafNode::Property { gen_fn, check_fn } => {
                 self.exec_property_test(name, gen_fn, check_fn, seed, fuel_per_test, timeout_ms)
             }
         }
@@ -73,9 +74,9 @@ impl Machine<'_, '_> {
     pub(super) fn run_with_timeout(
         &mut self,
         deadline: Option<TestDeadline>,
-    ) -> Result<RunWithTimeout, Error> {
+    ) -> Result<FlatRunWithTimeout, Error> {
         let Some(deadline) = deadline else {
-            return self.run().map(RunWithTimeout::Finished);
+            return self.run().map(FlatRunWithTimeout::Finished);
         };
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let prev_wall = mem::replace(&mut self.test_wall_deadline, deadline.wall_deadline());
@@ -95,21 +96,21 @@ impl Machine<'_, '_> {
             }
             match step_res {
                 Ok(StepLoopExit::Finished(exit)) => match exit {
-                    LanguageExit::Success(val)
+                    KernelLanguageExit::Success(val)
                         if timed_out || deadline.is_expired(self.virtual_now_ns) =>
                     {
-                        if let Err(err) = self.heap.drop_value(val) {
+                        if let Err(err) = self.heap.drop_val(val) {
                             break Err(err);
                         }
-                        break Ok(RunWithTimeout::TimedOut(deadline.timeout_ms()));
+                        break Ok(FlatRunWithTimeout::TimedOut(deadline.timeout_ms()));
                     }
-                    LanguageExit::Failure(cause) if timed_out => {
+                    KernelLanguageExit::Failure(cause) if timed_out => {
                         if let Err(err) = self.heap.drop_cause(cause) {
                             break Err(err);
                         }
-                        break Ok(RunWithTimeout::TimedOut(deadline.timeout_ms()));
+                        break Ok(FlatRunWithTimeout::TimedOut(deadline.timeout_ms()));
                     }
-                    other => break Ok(RunWithTimeout::Finished(other)),
+                    other => break Ok(FlatRunWithTimeout::Finished(other)),
                 },
                 Ok(StepLoopExit::Paused(steps)) => {
                     if timed_out {
@@ -137,7 +138,7 @@ impl Machine<'_, '_> {
     fn exec_pure_test(
         &mut self,
         name: String,
-        body: Value,
+        body: FlatVal,
         fuel: u64,
         timeout_ms: Option<f64>,
     ) -> Result<TestCaseResult, Error> {
@@ -146,22 +147,22 @@ impl Machine<'_, '_> {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let prev_wall = self.arm_wall_deadline(deadline);
         let run_res = self
-            .apply_reg(RegVal::from_value(body), RegVal::Unit, End::Top, false)
+            .apply_reg(body, FlatVal::UNIT, End::Top, false)
             .and_then(|()| self.run_with_timeout(deadline));
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         {
             self.test_wall_deadline = prev_wall;
         }
         match run_res? {
-            RunWithTimeout::Finished(exit) => self.collect_assertion_outcome(name, exit),
-            RunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
+            FlatRunWithTimeout::Finished(exit) => self.collect_assertion_outcome(name, exit),
+            FlatRunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
         }
     }
 
     fn exec_effect_test(
         &mut self,
         name: String,
-        task: Value,
+        task: FlatVal,
         fuel: u64,
         clock_mode: bool,
         timeout_ms: Option<f64>,
@@ -180,12 +181,12 @@ impl Machine<'_, '_> {
         self.owners.push(OwnerState::default());
         self.current_owner = owner;
         let saved_evidence = self.current_evidence;
-        self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(owner)));
+        self.current_evidence = Some(self.owner_evidence(owner));
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
         let prev_wall = self.arm_wall_deadline(deadline);
         let run_res = self
             .await_task_reg(
-                RegVal::from_value(task),
+                task,
                 End::cold(ColdEnd::CloseScope {
                     owner,
                     previous,
@@ -200,9 +201,9 @@ impl Machine<'_, '_> {
         self.current_evidence = saved_evidence;
         self.test_clock_mode = false;
         match run_res? {
-            RunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
-            RunWithTimeout::Finished(LanguageExit::Success(val)) => {
-                self.heap.drop_value(val)?;
+            FlatRunWithTimeout::TimedOut(ms) => Ok(timeout_case(name, ms)),
+            FlatRunWithTimeout::Finished(KernelLanguageExit::Success(val)) => {
+                self.heap.drop_val(val)?;
                 Ok(TestCaseResult {
                     name,
                     passed: true,
@@ -210,7 +211,7 @@ impl Machine<'_, '_> {
                     message: None,
                 })
             }
-            RunWithTimeout::Finished(LanguageExit::Failure(cause)) => {
+            FlatRunWithTimeout::Finished(KernelLanguageExit::Failure(cause)) => {
                 let msg = self.describe_test_failure(&cause)?;
                 self.heap.drop_cause(cause)?;
                 Ok(TestCaseResult {
@@ -242,12 +243,31 @@ impl Machine<'_, '_> {
     pub(super) fn collect_assertion_outcome(
         &mut self,
         name: String,
-        exit: LanguageExit,
+        exit: KernelLanguageExit<FlatVal, FlatCause>,
     ) -> Result<TestCaseResult, Error> {
-        test_helpers::collect_assertion_outcome(self.heap, name, exit)
+        let mut cold = Heap::new();
+        let mut st = MarshalOutState::default();
+        let cold_exit = match exit {
+            KernelLanguageExit::Success(val) => {
+                let cv = export_value(self.heap, &mut cold, val, &mut st);
+                let _ = self.heap.drop_val(val);
+                LanguageExit::Success(cv?)
+            }
+            KernelLanguageExit::Failure(cause) => {
+                let cc = export_cause(self.heap, &mut cold, &cause, &mut st);
+                let _ = self.heap.drop_cause(cause);
+                LanguageExit::Failure(cc?)
+            }
+        };
+        let res = test_helpers::collect_assertion_outcome(&mut cold, name, cold_exit);
+        let _ = st.drain_owned(&mut cold);
+        cold.finish()?;
+        res
     }
 
-    pub(super) fn describe_test_failure(&self, cause: &CauseToken) -> Result<String, Error> {
-        test_helpers::describe_test_failure(self.heap, cause)
+    pub(super) fn describe_test_failure(&self, cause: &FlatCause) -> Result<String, Error> {
+        flat_eval_cold_cause(self.heap, cause, |cold, tok| {
+            test_helpers::describe_test_failure(cold, tok)
+        })
     }
 }

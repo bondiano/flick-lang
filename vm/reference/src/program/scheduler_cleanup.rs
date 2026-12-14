@@ -61,7 +61,7 @@ impl Machine<'_, '_> {
         for ctx in mem::take(&mut self.parked_fibers).into_values() {
             self.drain_fiber_ctx_roots(ctx, roots);
         }
-        kernel_cleanup::drain_fiber_outcomes_and_supervisors(&mut self.fiber_table, roots);
+        kernel_cleanup::drain_fiber_outcomes_and_supervisors(self.heap, &mut self.fiber_table, roots);
         self.cleanup_coords_and_groups(roots);
         self.cleanup_memo_maps(roots);
         #[cfg(not(target_arch = "wasm32"))]

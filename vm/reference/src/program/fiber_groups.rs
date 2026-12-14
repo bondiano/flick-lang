@@ -1,7 +1,10 @@
 // FiberSet, FiberMap, and FiberHandle via flick_vm_kernel::fiber_groups.
 
 impl FiberGroupHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn g_heap(&self) -> &Heap {

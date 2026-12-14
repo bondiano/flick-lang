@@ -292,7 +292,8 @@ let write n = mut {
         let program = compile_counted(source, release, &entry);
         assert_array_evidence(&program);
         for engine in [false, true] {
-            let capacity = 4096 * 16;
+            let slot_bytes = if engine { 8 } else { 16 };
+            let capacity = 4096 * slot_bytes;
             for (bytes, fuel, expected) in [
                 (capacity + 8192, 8192, None),
                 (

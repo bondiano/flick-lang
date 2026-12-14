@@ -211,7 +211,7 @@ impl Machine<'_, '_> {
     }
 
     fn unwind_lazy(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
-        kernel_lazy::unwind_lazy(self, lazy)
+        kernel_lazy::unwind_lazy(self, lazy.id(), lazy.execution())
     }
 
     fn unwind_list_cb(&mut self, state: primitives::ListCbState) -> Result<(), Error> {
@@ -221,6 +221,6 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn reset_lazy_or_handoff(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
-        kernel_lazy::reset_lazy_or_handoff(self, lazy)
+        kernel_lazy::reset_lazy_or_handoff(self, lazy.id(), lazy.execution())
     }
 }

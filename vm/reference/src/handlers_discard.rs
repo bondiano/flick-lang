@@ -1,5 +1,8 @@
 impl UnwindHost for Machine<'_, '_> {
+    type Id = super::ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Frames = Vec<Frame>;
     type Frame = Frame;

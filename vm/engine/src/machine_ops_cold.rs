@@ -4,14 +4,10 @@
 //! loops stay compact in L1i cache and share one copy of cold opcode handling
 //! across `step_at` and `exec_batch_instr`.
 
-use std::mem;
+use flick_vm_core::flat::{FlatVal, patterns as flat_patterns};
+use flick_vm_core::{Data, Error};
 
-use flick_core::ir::Lit;
-
-use flick_vm_core::{Data, Error, Value, VarHandle, patterns};
-use flick_vm_stdlib as stdlib;
-
-use super::machine::{Machine, RegVal};
+use super::machine::Machine;
 use super::opcode::Instr;
 
 impl Machine<'_, '_> {
@@ -24,26 +20,26 @@ impl Machine<'_, '_> {
     pub(super) fn step_cold(&mut self, code: usize, pc: usize, instr: &Instr) -> Result<(), Error> {
         match instr {
             Instr::String { dst, value } => {
-                let val = self.heap.literal(&Lit::String(value.clone()))?;
-                self.store_raw(*dst, RegVal::from_value(val));
+                let val = self.heap.alloc_string(value.clone());
+                self.store_raw(*dst, val);
             }
             Instr::BigInt { dst, value } => {
-                let val = self.heap.literal(&Lit::BigInt(value.clone()))?;
-                self.store_raw(*dst, RegVal::from_value(val));
+                let val = self.heap.alloc_bigint(value.clone());
+                self.store_raw(*dst, val);
             }
             Instr::Label { dst, value } => {
-                let val = self.heap.allocate(Data::Label(value.clone()));
-                self.store_raw(*dst, RegVal::from_value(val));
+                let val = self.heap.alloc_cold_leaf(Data::Label(value.clone()));
+                self.store_raw(*dst, val);
             }
             Instr::ServiceTag { dst, key } => {
-                let val = self.heap.service_tag(key)?;
-                self.store_raw(*dst, RegVal::from_value(val));
+                let val = self.heap.alloc_service_tag(key.clone());
+                self.store_raw(*dst, val);
             }
             Instr::ReadOwnerEvidence { dst } => {
-                let value = self
-                    .current_evidence
-                    .map_or(Value::Unit, super::machine_state::OwnerEvidence::value);
-                self.store_raw(*dst, RegVal::from_value(value));
+                let value = self.current_evidence.map_or(FlatVal::UNIT, |ev| {
+                    self.heap.pack_owner(ev.execution, ev.index)
+                });
+                self.store_raw(*dst, value);
             }
             Instr::StringPredicate {
                 dst,
@@ -52,13 +48,13 @@ impl Machine<'_, '_> {
                 subject,
             } => {
                 self.stage_slots(&[*needle, *subject])?;
-                let res = stdlib::eval_string_predicate(
+                let matched = super::flat_string::eval_string_predicate_flat(
                     self.heap,
                     *kind,
-                    &self.scratch[0],
-                    &self.scratch[1],
+                    self.scratch[0],
+                    self.scratch[1],
                 )?;
-                self.finish_primitive(*dst, res)?;
+                self.finish_primitive(*dst, FlatVal::from_bool(matched))?;
             }
             Instr::HostIntrinsic { dst, kind, src } => {
                 self.exec_host_intrinsic(*dst, *kind, *src)?;
@@ -88,29 +84,32 @@ impl Machine<'_, '_> {
                 object,
                 fields,
             } => {
+                let aux = self.flat_tables().fn_aux[code][pc] as usize;
+                let shape = self.flat_tables().records[aux].shape;
                 self.stage_slots(&[*object])?;
                 for (_, slot) in fields {
                     let val = self.take_value(*slot)?;
                     self.scratch.push(val);
                 }
                 let candidate = self.scratch.remove(0);
-                let fields_owned = fields
+                let sorted: Vec<FlatVal> = self.flat_tables().records[aux]
+                    .canon_perm
                     .iter()
-                    .map(|(name, _)| name.clone())
-                    .zip(mem::take(&mut self.scratch))
+                    .map(|&idx| self.scratch[idx])
                     .collect();
-                let val = self.heap.reuse_record(candidate, fields_owned)?;
+                self.scratch.clear();
+                let val = self.heap.reuse_record(candidate, shape, &sorted)?;
                 self.store_value(*dst, val)?;
             }
             Instr::BoxAggregate { dst, value, layout } => {
                 self.stage_slots(&[*value])?;
                 let agg = self.scratch.pop().expect("aggregate");
-                let boxed = self.heap.box_aggregate(agg, layout.as_deref().cloned())?;
+                let boxed = self.heap.alloc_boxed_agg(agg, layout.as_deref().cloned());
                 self.store_value(*dst, boxed)?;
             }
             Instr::UnboxBorrow { dst, object } => {
                 let receiver = self.peek_value_rep(*object)?;
-                let val = self.heap.unbox_borrow(&receiver)?;
+                let val = self.heap.unbox_borrow(receiver)?;
                 self.store_value(*dst, val)?;
             }
             Instr::UnboxConsume { dst, object } => {
@@ -122,13 +121,19 @@ impl Machine<'_, '_> {
             Instr::Update {
                 dst,
                 object,
-                labels,
+                labels: _,
                 values,
             } => {
+                let aux = self.flat_tables().fn_aux[code][pc] as usize;
                 self.stage_slots(&[*object])?;
                 self.stage_slots(values)?;
-                let val =
-                    patterns::update_labels(self.heap, &mut self.scratch, labels, &mut self.fuel)?;
+                let compiled_labels = self.flat_tables().updates[aux].clone();
+                let val = flat_patterns::update_fields(
+                    self.heap,
+                    &mut self.scratch,
+                    &compiled_labels,
+                    &mut self.fuel,
+                )?;
                 self.finish_primitive(*dst, val)?;
             }
             Instr::Match {
@@ -137,13 +142,24 @@ impl Machine<'_, '_> {
                 pattern,
             } => {
                 let receiver = self.peek_value_rep(*object)?;
-                let val = patterns::execute(
-                    self.heap,
-                    &receiver,
-                    pattern,
-                    &mut self.fuel,
-                    &mut self.scratch,
-                )?;
+                let aux = self.flat_tables().fn_aux[code][pc] as usize;
+                let compiled = self.flat_tables().patterns.get(aux).cloned();
+                let val = match compiled.as_ref() {
+                    Some(pat) => flat_patterns::execute_compiled(
+                        self.heap,
+                        receiver,
+                        pat,
+                        &mut self.fuel,
+                        &mut self.scratch,
+                    )?,
+                    None => flat_patterns::execute(
+                        self.heap,
+                        receiver,
+                        pattern,
+                        &mut self.fuel,
+                        &mut self.scratch,
+                    )?,
+                };
                 self.store_value(*dst, val)?;
             }
             Instr::Task {
@@ -160,39 +176,23 @@ impl Machine<'_, '_> {
             Instr::VarMake { dst, src } => {
                 self.stage_slots(&[*src])?;
                 let contents = self.scratch.pop().expect("var init");
-                let root = self.heap.allocate(Data::Var {
-                    execution: self.execution,
-                    contents: Some(contents),
-                });
-                let id = root.object_id().expect("var object id");
+                let root = self.heap.alloc_var(self.execution, contents);
+                let reg_copy = self.heap.dup(root)?;
                 self.frame_mut().push_var(root);
-                self.store_raw(
-                    *dst,
-                    RegVal::from_value(Value::Var(VarHandle::from_raw(id, self.execution))),
-                );
+                self.store_raw(*dst, reg_copy);
             }
             Instr::VarGet { dst, var } => {
                 self.stage_slots(&[*var])?;
-                let Value::Var(handle) = &self.scratch[0] else {
-                    return Err(Error::ExpectedVar);
-                };
-                let current = self
-                    .heap
-                    .var_contents(self.execution, handle)?
-                    .representation();
-                let val = self.heap.dup(&current)?;
+                let handle = self.scratch[0];
+                let val = self.heap.var_get(handle, self.execution)?;
                 self.finish_primitive(*dst, val)?;
             }
             Instr::VarSet { dst, var, value } => {
                 self.stage_slots(&[*var, *value])?;
-                let handle = Self::expect_var(&self.scratch[0])?;
+                let handle = self.scratch[0];
                 let replacement = self.scratch.pop().expect("var replacement");
-                let old = mem::replace(
-                    self.heap.var_contents_mut(self.execution, &handle)?,
-                    replacement,
-                );
-                self.scratch.push(old);
-                self.finish_primitive(*dst, Value::Unit)?;
+                self.heap.var_set(handle, self.execution, replacement)?;
+                self.finish_primitive(*dst, FlatVal::UNIT)?;
             }
             Instr::Within {
                 dst,
@@ -252,7 +252,7 @@ impl Machine<'_, '_> {
                     self.execution,
                     &mut self.cells,
                     *op,
-                    &mut self.scratch,
+                    &self.scratch,
                     &mut self.fuel,
                 )?;
                 self.finish_primitive(*dst, value)?;

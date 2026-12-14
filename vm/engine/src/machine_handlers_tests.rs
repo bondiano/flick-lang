@@ -1,19 +1,23 @@
 //! Unit tests for Engine handler lookup epoch caching and invalidation.
 
 use std::collections::BTreeMap;
+use std::mem::size_of;
 
 use flick_core::ir::memory::{
     Block, Exit, Function, Global, HandlerEffect, HandlerOperation, Instruction, Name, Operation,
-    Program,
+    Program, ValueRep,
 };
-use flick_core::ir::{BinOp, Lit};
+use flick_core::ir::{BinOp, Lit, Pat, Rep};
 use flick_core::numeric::{Arith, Num};
 use flick_core::opt::perceus;
+use flick_core::types::Constructor;
 use flick_core::types::OpClass;
 
 use crate as engine;
+use crate::flat_cold_boundary::{export_outcome_preserving_error, new_flat_heap_like};
 use crate::machine::Machine;
 use crate::opcode::Prepared;
+use flick_vm_core::flat::FlatVal;
 use flick_vm_core::{ExecutionReport, Heap, ProgramOutcome, Value};
 use flick_vm_stdlib::HostMode;
 
@@ -22,28 +26,38 @@ fn execute_prepared_cache_stats(
     image: &Prepared,
     fuel: u64,
 ) -> (ExecutionReport, u64, u64, u64) {
-    let mut machine = Machine::new(
-        heap,
-        image,
-        Vec::new(),
-        fuel,
-        HostMode::Deterministic,
-        Vec::new(),
-        false,
-    );
-    let result = machine.start_entry().and_then(|()| machine.run());
-    let outcome = machine.finish(result);
+    let mut flat = new_flat_heap_like(heap);
+    let (k_outcome, hits, misses, epoch, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            Vec::new(),
+            fuel,
+            HostMode::Deterministic,
+            Vec::new(),
+            false,
+        );
+        let result = machine.start_entry().and_then(|()| machine.run());
+        let outcome = machine.finish(result);
+        (
+            outcome,
+            machine.handler_cache_hits,
+            machine.handler_cache_misses,
+            machine.handler_epoch,
+            machine.stdout,
+            machine.stderr,
+        )
+    };
+    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     let report = ExecutionReport {
         outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
+        stdout,
+        stderr,
     };
-    (
-        report,
-        machine.handler_cache_hits,
-        machine.handler_cache_misses,
-        machine.handler_epoch,
-    )
+    (report, hits, misses, epoch)
 }
 
 fn let_op(binding: u32, value: Operation) -> Instruction {
@@ -270,4 +284,232 @@ fn handler_lookup_cache_hits_and_invalidates_on_epoch_change() {
     assert!(epoch > 0, "expected epoch advances, got {epoch}");
     report.outcome.release(&mut heap).expect("release");
     heap.finish().expect("zero leaks");
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end Construct/Match/Record/Field/FieldSlot zero-string-alloc IR test"
+)]
+fn engine_construct_match_record_field_fieldslot_zero_string_allocs() {
+    assert!(size_of::<FlatVal>() <= 16);
+    assert_eq!(size_of::<FlatVal>(), 8);
+
+    let entry = Name::new("FlatZeroAlloc", "main");
+    let worker_fn = perceus::insert(&Function {
+        params: vec![0, 1],
+        body: Block {
+            instructions: vec![
+                let_op(
+                    2,
+                    Operation::Record {
+                        fields: vec![("x".into(), 0), ("y".into(), 1)],
+                    },
+                ),
+                let_op(
+                    3,
+                    Operation::Field {
+                        object: 2,
+                        field: "x".into(),
+                    },
+                ),
+                let_op(
+                    4,
+                    Operation::FieldSlot {
+                        object: 2,
+                        field: "y".into(),
+                        slot: 1,
+                    },
+                ),
+                let_op(
+                    5,
+                    Operation::Construct {
+                        tag: "FlatZeroAlloc.Pair.Pair".into(),
+                        fields: vec![3, 4],
+                        rep: ValueRep::Cell,
+                        layout: None,
+                    },
+                ),
+                let_op(
+                    6,
+                    Operation::Match {
+                        object: 5,
+                        pattern: Box::new(Pat::Con(
+                            Constructor {
+                                module: "FlatZeroAlloc".into(),
+                                ty: "Pair".into(),
+                                name: "Pair".into(),
+                                arity: 2,
+                                rep: Rep::Tagged,
+                                dicts: 0,
+                                fields: vec![],
+                                type_args: vec![],
+                            },
+                            vec![Pat::Wild, Pat::Wild],
+                        )),
+                        rep: ValueRep::Cell,
+                    },
+                ),
+                let_op(
+                    7,
+                    Operation::Project {
+                        object: 5,
+                        field: 0,
+                        rep: ValueRep::Cell,
+                    },
+                ),
+                let_op(
+                    8,
+                    Operation::Project {
+                        object: 5,
+                        field: 1,
+                        rep: ValueRep::Cell,
+                    },
+                ),
+                let_op(
+                    9,
+                    Operation::Project {
+                        object: 6,
+                        field: 0,
+                        rep: ValueRep::Cell,
+                    },
+                ),
+                let_op(
+                    10,
+                    Operation::Binary {
+                        op: BinOp::Arith(Arith::Add, Num::Int),
+                        left: 7,
+                        right: 8,
+                    },
+                ),
+            ],
+            exit: Exit::Branch {
+                condition: 9,
+                then_: Box::new(Block {
+                    instructions: vec![],
+                    exit: Exit::Return(10),
+                }),
+                else_: Box::new(Block {
+                    instructions: vec![let_op(11, Operation::Literal(Lit::Int(-1)))],
+                    exit: Exit::Return(11),
+                }),
+            },
+        },
+    })
+    .expect("valid worker fn");
+
+    let loop_fn = perceus::insert(&Function {
+        params: vec![0, 1],
+        body: Block {
+            instructions: vec![
+                let_op(2, Operation::Literal(Lit::Int(0))),
+                let_op(
+                    3,
+                    Operation::Binary {
+                        op: BinOp::Eq,
+                        left: 0,
+                        right: 2,
+                    },
+                ),
+            ],
+            exit: Exit::Branch {
+                condition: 3,
+                then_: Box::new(Block {
+                    instructions: vec![],
+                    exit: Exit::Return(1),
+                }),
+                else_: Box::new(Block {
+                    instructions: vec![
+                        let_op(4, Operation::Literal(Lit::Int(1))),
+                        let_op(
+                            5,
+                            Operation::Binary {
+                                op: BinOp::Arith(Arith::Sub, Num::Int),
+                                left: 0,
+                                right: 4,
+                            },
+                        ),
+                        let_op(6, Operation::Literal(Lit::Int(2))),
+                        let_op(
+                            7,
+                            Operation::Call {
+                                code: 1,
+                                args: vec![4, 6],
+                            },
+                        ),
+                        let_op(
+                            8,
+                            Operation::Binary {
+                                op: BinOp::Arith(Arith::Add, Num::Int),
+                                left: 1,
+                                right: 7,
+                            },
+                        ),
+                        let_op(
+                            9,
+                            Operation::Call {
+                                code: 2,
+                                args: vec![5, 8],
+                            },
+                        ),
+                    ],
+                    exit: Exit::Return(9),
+                }),
+            },
+        },
+    })
+    .expect("valid loop fn");
+
+    let main_fn = perceus::insert(&Function {
+        params: vec![],
+        body: Block {
+            instructions: vec![
+                let_op(0, Operation::Literal(Lit::Int(50))),
+                let_op(1, Operation::Literal(Lit::Int(0))),
+                let_op(
+                    2,
+                    Operation::Call {
+                        code: 2,
+                        args: vec![0, 1],
+                    },
+                ),
+            ],
+            exit: Exit::Return(2),
+        },
+    })
+    .expect("valid main fn");
+
+    let program = Program {
+        functions: BTreeMap::from([(0, main_fn), (1, worker_fn), (2, loop_fn)]),
+        globals: vec![Global {
+            name: entry.clone(),
+            initializer: 0,
+        }],
+        op_spans: BTreeMap::new(),
+        ..Default::default()
+    };
+    let prepared = engine::prepare(&program, &entry).expect("prepare");
+    let mut heap = Heap::new();
+    let mut flat = new_flat_heap_like(&heap);
+    let mut machine = Machine::new(
+        &mut flat,
+        &prepared,
+        Vec::new(),
+        100_000,
+        HostMode::Deterministic,
+        Vec::new(),
+        false,
+    );
+    let result = machine.start_entry().and_then(|()| machine.run());
+    let k_outcome = machine.finish(result);
+    assert_eq!(
+        flat.flat_stats().string_allocations,
+        0,
+        "Construct, Match, Record, Field, and FieldSlot must perform zero string allocations on FlatHeap"
+    );
+    let outcome = export_outcome_preserving_error(&mut flat, &mut heap, k_outcome);
+    assert!(matches!(outcome, ProgramOutcome::Returned(Value::Int(150))));
+    flat.finish().expect("zero flat leaks");
+    outcome.release(&mut heap).expect("release");
+    heap.finish().expect("zero cold leaks");
 }

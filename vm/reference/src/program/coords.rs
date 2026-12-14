@@ -1,7 +1,15 @@
 // Structured concurrency coordinators via flick_vm_kernel::{coords, coords_done}.
 
 impl CoordHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
+
+    fn c_execution(&self) -> usize {
+        self.execution
+    }
 
     fn c_heap(&self) -> &Heap {
         self.heap

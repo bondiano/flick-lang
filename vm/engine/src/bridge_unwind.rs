@@ -1,31 +1,36 @@
 //! Engine adapters for `flick-vm-kernel` delimited discard transfers, frame
 //! splicing, defect escalation, and teardown root draining.
 
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::unwind::{self as kernel_unwind, ClosingScopeForDiscard, UnwindHost};
+use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{
     BracketOutcome, CapturedFrames, ClosingScopeState, Discard, End, Frame, Invocation, LoopState,
-    Machine, RegVal, TransferNext,
+    Machine, TransferNext,
 };
 
 impl UnwindHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Frames = CapturedFrames;
     type Frame = Frame;
     type End = End;
     type Loop = LoopState;
 
-    fn u_heap(&self) -> &Heap {
+    fn u_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn u_heap_mut(&mut self) -> &mut Heap {
+    fn u_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn u_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn u_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
@@ -45,13 +50,13 @@ impl UnwindHost for Machine<'_, '_> {
         self.restore_frames(frames);
     }
 
-    fn u_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<Value>) {
+    fn u_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<FlatVal>) {
         self.drain_captured_roots(frames, roots);
     }
 
-    fn u_drain_loop_roots(state: LoopState, roots: &mut Vec<Value>) {
+    fn u_drain_loop_roots(state: LoopState, roots: &mut Vec<FlatVal>) {
         for arg in state.args {
-            Self::reg_into_roots(arg, roots);
+            KernelValue::push_roots(arg, roots);
         }
     }
 
@@ -86,11 +91,11 @@ impl UnwindHost for Machine<'_, '_> {
     fn u_discard_frame_locals_and_resources(
         &mut self,
         frame: &mut Frame,
-        roots: &mut Vec<Value>,
+        roots: &mut Vec<FlatVal>,
     ) -> Result<CapturedFrames, Error> {
         let discard = self.attn.discard_mut().expect("active transfer");
         for reg in discard.frames.registers.drain(frame.base..) {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         self.release_frame_resources(frame)
     }
@@ -99,19 +104,19 @@ impl UnwindHost for Machine<'_, '_> {
         frame.end
     }
 
-    fn u_discard_frame_end(&mut self, end: End, roots: Vec<Value>) -> Result<(), Error> {
+    fn u_discard_frame_end(&mut self, end: End, roots: Vec<FlatVal>) -> Result<(), Error> {
         self.discard_frame_end_with_roots(end, roots)
     }
 
-    fn u_take_failure(&mut self) -> Option<CauseToken> {
+    fn u_take_failure(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
-    fn u_replace_failure(&mut self, cause: CauseToken) -> Option<CauseToken> {
+    fn u_replace_failure(&mut self, cause: FlatCause) -> Option<FlatCause> {
         self.attn.replace_failure(cause)
     }
 
-    fn u_set_failure(&mut self, cause: CauseToken, elected: bool) {
+    fn u_set_failure(&mut self, cause: FlatCause, elected: bool) {
         self.attn.set_failure(cause);
         self.failure_elected = elected;
     }
@@ -124,11 +129,11 @@ impl UnwindHost for Machine<'_, '_> {
         self.restart_loop(state)
     }
 
-    fn u_store_val(&mut self, dst: usize, value: RegVal) -> Result<(), Error> {
+    fn u_store_val(&mut self, dst: usize, value: FlatVal) -> Result<(), Error> {
         self.store_reg(dst, value)
     }
 
-    fn u_store_value(&mut self, dst: usize, val: Value) -> Result<(), Error> {
+    fn u_store_value(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(dst, val)
     }
 
@@ -136,7 +141,7 @@ impl UnwindHost for Machine<'_, '_> {
         let mut frame = self.frames.pop().expect("cutoff cleanup frame");
         let mut roots = Vec::new();
         for reg in self.registers.drain(frame.base..) {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
@@ -183,10 +188,10 @@ impl Machine<'_, '_> {
         let frame = {
             let discard = self.attn.discard_mut().expect("active transfer");
             discard.frames.frames.pop().map(|frame| {
-                let roots: Vec<Value> = {
+                let roots: Vec<FlatVal> = {
                     let mut r = Vec::new();
                     for reg in discard.frames.registers.drain(frame.base..) {
-                        Self::reg_into_roots(reg, &mut r);
+                        KernelValue::push_roots(reg, &mut r);
                     }
                     r
                 };
@@ -207,15 +212,15 @@ impl Machine<'_, '_> {
     pub(super) fn take_defect_outcome(
         &self,
         outcome: BracketOutcome,
-        roots: &mut Vec<Value>,
-    ) -> Result<Option<CauseToken>, Error> {
+        roots: &mut Vec<FlatVal>,
+    ) -> Result<Option<FlatCause>, Error> {
         kernel_unwind::take_defect_outcome(self.heap, outcome, roots)
     }
 
     pub(super) fn escalate_discard_defect(
         &mut self,
-        cause: CauseToken,
-        roots: Vec<Value>,
+        cause: FlatCause,
+        roots: Vec<FlatVal>,
     ) -> Result<(), Error> {
         kernel_unwind::escalate_discard_defect(self, cause, roots)
     }
@@ -223,36 +228,43 @@ impl Machine<'_, '_> {
     pub(super) fn escalate_paused_discard(
         &mut self,
         discard: Discard,
-        fin_cause: CauseToken,
+        fin_cause: FlatCause,
         elect_on_fail: bool,
     ) -> Result<(), Error> {
         kernel_unwind::escalate_paused_discard(self, discard, fin_cause, elect_on_fail)
     }
 
-    pub(super) fn peek_discard_exit_cause(next: &TransferNext) -> Option<&CauseToken> {
+    pub(super) fn peek_discard_exit_cause(next: &TransferNext) -> Option<&FlatCause> {
         kernel_unwind::peek_discard_exit_cause(next)
     }
 
-    pub(super) fn drain_discard_roots(&mut self, discard: Discard, roots: &mut Vec<Value>) {
+    pub(super) fn drain_discard_roots(&mut self, discard: Discard, roots: &mut Vec<FlatVal>) {
         kernel_unwind::drain_discard_roots(self, discard, roots);
     }
 
     pub(super) fn drain_closing_scope_roots(
         &mut self,
         state: ClosingScopeState,
-        roots: &mut Vec<Value>,
+        roots: &mut Vec<FlatVal>,
     ) {
-        let state: ClosingScopeForDiscard<CapturedFrames, RegVal, usize, LoopState> = state;
+        let state: ClosingScopeForDiscard<
+            CapturedFrames,
+            FlatVal,
+            usize,
+            LoopState,
+            FlatCause,
+            FlatId,
+        > = state;
         kernel_unwind::drain_closing_scope_roots(self, state, roots);
     }
 
-    pub(super) fn discard_invocation(&mut self, id: usize, roots: &mut Vec<Value>) {
+    pub(super) fn discard_invocation(&mut self, id: usize, roots: &mut Vec<FlatVal>) {
         let inv = self.invocations.remove(&id).expect("departed invocation");
         if let Some(callee) = inv.callee {
-            Self::reg_into_roots(callee, roots);
+            KernelValue::push_roots(callee, roots);
         }
         for arg in inv.arguments {
-            Self::reg_into_roots(arg, roots);
+            KernelValue::push_roots(arg, roots);
         }
         match inv.end {
             super::machine::InvocationEnd::Tail(seg_id) => {

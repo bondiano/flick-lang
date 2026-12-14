@@ -17,6 +17,7 @@ pub mod causes;
 pub mod cli_data;
 pub mod debug;
 pub mod dict_labels;
+pub mod flat;
 pub mod heap;
 pub mod heap_snap;
 pub mod native_handle;

@@ -2,11 +2,16 @@
 
 use flick_core::ir::memory::DebugInfo;
 
+use flick_vm_core::Heap;
 use flick_vm_core::debug::{
     DebugContinuation, DebugFrame, DebugHandler, DebugSnapshot, DebugValue, FrameNames, StopReason,
     next_span, preview,
 };
-use flick_vm_core::{Data, Heap, Value};
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{
+    FlatHeap, MarshalOutState, OBJ_CLOSURE, OBJ_COLD, OBJ_TAGGED, TagId, export_value, word0_kind,
+    word0_slot_count, word1_aux_id,
+};
 use flick_vm_stdlib::format::render_value;
 
 use super::disasm::collect_global_owners;
@@ -24,11 +29,12 @@ const MAX_OUTPUT_CHARS: usize = 8192;
 impl SuspendedEngine {
     pub fn debug_snapshot(
         &self,
-        heap: &Heap,
+        _heap: &Heap,
         debug: &DebugInfo,
         selected_frame: usize,
         limited_fuel: bool,
     ) -> DebugSnapshot {
+        let heap = self.flat_heap.as_ref();
         let names = FrameNames { debug };
         let owners = collect_global_owners(&self.image);
         let stop = self.debug.as_deref().and_then(|run| run.stop().cloned());
@@ -68,7 +74,7 @@ impl SuspendedEngine {
                     .iter()
                     .enumerate()
                     .filter(|(_, reg)| reg.is_occupied())
-                    .map(|(slot, reg)| (slot, register_preview(heap, reg)))
+                    .map(|(slot, reg)| (slot, register_preview(heap, *reg)))
                     .take(MAX_REGISTERS)
                     .collect();
                 (instructions, registers)
@@ -116,7 +122,7 @@ impl SuspendedEngine {
     /// as a caller is past its call and a raising frame past the raise.
     fn debug_frame(
         &self,
-        heap: &Heap,
+        heap: &FlatHeap,
         names: &FrameNames<'_>,
         frame: &Frame,
         owner: Option<String>,
@@ -150,7 +156,7 @@ impl SuspendedEngine {
                     DebugValue {
                         name: name.to_owned(),
                         ty: ty.map(str::to_owned),
-                        value: value_preview(heap, reg),
+                        value: value_preview(heap, *reg),
                     },
                 ))
             })
@@ -185,48 +191,57 @@ impl SuspendedEngine {
 }
 
 /// A named value in full Flick syntax, shortened, unlike a raw register.
-pub(super) fn value_preview(heap: &Heap, reg: &RegVal) -> String {
-    match reg.value_rep() {
-        Ok(value) => render_value(heap, &value).map_or_else(
-            |_| register_preview(heap, reg),
-            |text| preview(&text, MAX_PREVIEW_CHARS),
-        ),
-        Err(_) => register_preview(heap, reg),
+pub(super) fn value_preview(heap: &FlatHeap, reg: RegVal) -> String {
+    if reg.is_uninit() {
+        return "<empty>".to_owned();
     }
+    let mut cold = Heap::new();
+    let mut out_st = MarshalOutState::default();
+    if let Ok(value) = export_value(heap, &mut cold, reg, &mut out_st) {
+        let rendered = render_value(&cold, &value);
+        let _ = cold.drop_value(value);
+        let _ = cold.finish();
+        if let Ok(text) = rendered {
+            return preview(&text, MAX_PREVIEW_CHARS);
+        }
+    } else {
+        let _ = cold.finish();
+    }
+    register_preview(heap, reg)
 }
 
-fn register_preview(heap: &Heap, reg: &RegVal) -> String {
-    match reg {
-        RegVal::Empty => "<empty>".to_owned(),
-        RegVal::StaticClosure(code) => format!("<closure f{code}>"),
-        RegVal::Object(token) => {
-            let Ok(object) = heap.object(token.id()) else {
-                return "<unavailable>".to_owned();
-            };
-            match &object.data {
-                Data::String(text) => format!("{:?}", preview(text, MAX_PREVIEW_CHARS)),
-                Data::Tagged {
-                    tag,
-                    ordinary_fields,
-                    ..
-                } => format!("{tag} ({ordinary_fields} fields)"),
-                Data::Closure { code, .. } => format!("<closure IR {code}>"),
-                Data::Task { code, .. } => format!("<task IR {code}>"),
-                Data::Bytes(bytes) => format!("<{} bytes>", bytes.len()),
-                _ => "<heap value>".to_owned(),
-            }
+fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
+    if reg.is_uninit() {
+        return "<empty>".to_owned();
+    }
+    if let Some((code, _)) = reg.as_static_closure() {
+        return format!("<closure f{code}>");
+    }
+    let Ok(ptr) = heap.check_ptr(reg) else {
+        return "<scalar>".to_owned();
+    };
+    let w0 = heap.word0(ptr);
+    let w1 = heap.word1(ptr);
+    match word0_kind(w0) {
+        OBJ_TAGGED => {
+            let tag = TagId::from_raw(word1_aux_id(w1)).as_str();
+            let n = word0_slot_count(w0);
+            format!("{tag} ({n} fields)")
         }
-        RegVal::Other(boxed) => match boxed.as_ref() {
-            Value::Aggregate {
+        OBJ_CLOSURE => format!("<closure {}>", word1_aux_id(w1)),
+        OBJ_COLD => match heap.cold_get(word1_aux_id(w1)) {
+            Some(ColdObject::Task { code, .. }) => format!("<task IR {code}>"),
+            Some(ColdObject::String { text, .. }) => {
+                format!("{:?}", preview(text, MAX_PREVIEW_CHARS))
+            }
+            Some(ColdObject::Bytes(bytes)) => format!("<{} bytes>", bytes.len()),
+            Some(ColdObject::LargeTagged {
                 tag,
                 ordinary_fields,
                 ..
-            } => format!("{tag} ({ordinary_fields} fields)"),
-            value => render_value(heap, value).unwrap_or_else(|_| "<unavailable>".to_owned()),
+            }) => format!("{} ({} fields)", tag.as_str(), ordinary_fields),
+            _ => "<heap value>".to_owned(),
         },
-        other => match other.value_rep() {
-            Ok(value) => render_value(heap, &value).unwrap_or_else(|_| "<unavailable>".to_owned()),
-            Err(_) => "<unavailable>".to_owned(),
-        },
+        _ => "<heap value>".to_owned(),
     }
 }

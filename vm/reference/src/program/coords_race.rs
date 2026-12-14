@@ -48,6 +48,7 @@ impl Machine<'_, '_> {
 
     fn cleanup_coords_and_groups(&mut self, roots: &mut Vec<Value>) {
         coords_done::cleanup_coords_and_groups(
+            self.heap,
             &mut self.deferreds,
             &mut self.cached_cells,
             &mut self.coords,

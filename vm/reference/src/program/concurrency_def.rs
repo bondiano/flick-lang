@@ -1,6 +1,10 @@
 // Deferred, TestClock, and Seeded Random via flick_vm_kernel::deferred.
 
 impl DeferredHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn d_heap_mut(&mut self) -> &mut Heap {

@@ -4,20 +4,24 @@
 use std::collections::BTreeMap;
 
 use flick_core::ir::memory::MemorySpan;
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::continuations::{
     self as kernel_continuations, ApplyContinuationSpec, ContinuationHost,
 };
 
 use super::machine::{
     Activation, CapturedContinuation, CapturedFrames, CapturedSlot, Discard, End, Invocation,
-    Machine, OwnerEvidence, RegVal, Segment, TransferNext,
+    Machine, OwnerEvidence, Segment, TransferNext,
 };
 use super::machine_try_fuse::UnitArmMemo;
 use super::opt_scalar_handlers::FoldedScalarArm;
 
 impl ContinuationHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Frames = CapturedFrames;
     type End = End;
@@ -29,7 +33,7 @@ impl ContinuationHost for Machine<'_, '_> {
         self.execution
     }
 
-    fn c_heap_mut(&mut self) -> &mut Heap {
+    fn c_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -61,11 +65,11 @@ impl ContinuationHost for Machine<'_, '_> {
         self.restore_frames(frames);
     }
 
-    fn c_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<Value>) {
+    fn c_drain_captured_roots(&mut self, frames: CapturedFrames, roots: &mut Vec<FlatVal>) {
         self.drain_captured_roots(frames, roots);
     }
 
-    fn c_drain_end_roots(&mut self, end: End, roots: &mut Vec<Value>) {
+    fn c_drain_end_roots(&mut self, end: End, roots: &mut Vec<FlatVal>) {
         self.drain_end_roots(end, roots);
     }
 
@@ -93,31 +97,31 @@ impl ContinuationHost for Machine<'_, '_> {
         self.check_stack_depth(extra_frames)
     }
 
-    fn c_drop_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn c_drop_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
-    fn c_store_val(&mut self, dst: usize, val: RegVal) -> Result<(), Error> {
+    fn c_store_val(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_reg(dst, val)
     }
 
-    fn c_take_pending(&mut self) -> Option<RegVal> {
+    fn c_take_pending(&mut self) -> Option<FlatVal> {
         self.pending.take()
     }
 
-    fn c_set_pending(&mut self, val: Option<RegVal>) {
+    fn c_set_pending(&mut self, val: Option<FlatVal>) {
         self.pending = val;
     }
 
-    fn c_take_pending_handler(&mut self) -> Option<RegVal> {
+    fn c_take_pending_handler(&mut self) -> Option<FlatVal> {
         self.pending_handler.take()
     }
 
-    fn c_set_pending_handler(&mut self, val: Option<RegVal>) {
+    fn c_set_pending_handler(&mut self, val: Option<FlatVal>) {
         self.pending_handler = val;
     }
 
-    fn c_take_failure_clear_elected(&mut self) -> Option<CauseToken> {
+    fn c_take_failure_clear_elected(&mut self) -> Option<FlatCause> {
         let cause = self.attn.take_failure();
         self.failure_elected = false;
         cause
@@ -141,8 +145,8 @@ impl ContinuationHost for Machine<'_, '_> {
 
     fn c_apply_invocation_step(
         &mut self,
-        callee: RegVal,
-        arg: RegVal,
+        callee: FlatVal,
+        arg: FlatVal,
         id: usize,
     ) -> Result<(), Error> {
         self.apply_reg(callee, arg, End::Invocation(id), false)
@@ -150,8 +154,8 @@ impl ContinuationHost for Machine<'_, '_> {
 
     fn c_apply_discontinue(
         &mut self,
-        callee: RegVal,
-        arg: RegVal,
+        callee: FlatVal,
+        arg: FlatVal,
         cont_id: usize,
         dst: usize,
     ) -> Result<(), Error> {
@@ -160,15 +164,15 @@ impl ContinuationHost for Machine<'_, '_> {
 
     fn c_apply_handler_return(
         &mut self,
-        ret: RegVal,
-        value: RegVal,
+        ret: FlatVal,
+        value: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         self.apply_reg(ret, value, End::Store(dst), false)
     }
 
-    fn c_record_tail_unit_memo(&mut self, slot: Option<(usize, usize)>, value: &RegVal) {
-        self.record_tail_unit_memo(slot, value);
+    fn c_record_tail_unit_memo(&mut self, slot: Option<(usize, usize)>, value: &FlatVal) {
+        self.record_tail_unit_memo(slot, *value);
     }
 
     fn c_should_skip_interrupted_handler(&mut self) -> Result<bool, Error> {
@@ -189,7 +193,7 @@ impl ContinuationHost for Machine<'_, '_> {
     fn c_pop_tail_resume_binding(&mut self, cont_id: usize, _caller_dst: usize) -> Option<usize> {
         let top = self.frames.last()?;
         if !top.has_tail_blockers()
-            && self.registers[top.base..].iter().all(RegVal::is_empty)
+            && self.registers[top.base..].iter().all(|v| v.is_uninit())
             && (matches!(top.end, End::Store(_))
                 || matches!(top.end, End::Discontinue { cont_id: c, .. } if c == cont_id))
         {
@@ -214,7 +218,7 @@ impl ContinuationHost for Machine<'_, '_> {
         }
     }
 
-    fn c_set_discontinue_discard(&mut self, frames: CapturedFrames, dst: usize, value: RegVal) {
+    fn c_set_discontinue_discard(&mut self, frames: CapturedFrames, dst: usize, value: FlatVal) {
         self.attn.set_discard(Discard {
             frames,
             owner: Some(self.current_owner),
@@ -226,7 +230,7 @@ impl ContinuationHost for Machine<'_, '_> {
         });
     }
 
-    fn c_set_resume_failure_discard(&mut self, frames: CapturedFrames, cause: Option<CauseToken>) {
+    fn c_set_resume_failure_discard(&mut self, frames: CapturedFrames, cause: Option<FlatCause>) {
         self.attn.set_discard(Discard {
             frames,
             owner: Some(self.current_owner),
@@ -238,7 +242,7 @@ impl ContinuationHost for Machine<'_, '_> {
         });
     }
 
-    fn c_take_discard_roots(&mut self, roots: &mut Vec<Value>) {
+    fn c_take_discard_roots(&mut self, roots: &mut Vec<FlatVal>) {
         if let Some(discard) = self.attn.take_discard() {
             self.drain_discard_roots(discard, roots);
         }
@@ -252,8 +256,8 @@ impl Machine<'_, '_> {
 
     pub(super) fn apply_continuation(
         &mut self,
-        callee: RegVal,
-        argument: RegVal,
+        callee: FlatVal,
+        argument: FlatVal,
         execution: usize,
         id: usize,
         end: End,
@@ -309,7 +313,7 @@ impl Machine<'_, '_> {
         );
     }
 
-    pub(super) fn cleanup_handlers(&mut self, roots: &mut Vec<Value>) {
+    pub(super) fn cleanup_handlers(&mut self, roots: &mut Vec<FlatVal>) {
         kernel_continuations::cleanup_handlers(self, roots);
     }
 }

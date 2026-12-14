@@ -58,6 +58,11 @@ use flick_vm_kernel::debug::{
 };
 
 impl DebugHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
+
     fn take_debug_run(&mut self) -> Option<Box<DebugRun>> {
         self.debug.take()
     }

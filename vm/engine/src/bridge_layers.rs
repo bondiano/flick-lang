@@ -5,48 +5,50 @@ use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
-use flick_vm_core::{CauseToken, DefectSpec, Error, Heap, ObjectId, Value};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
+use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::layer_build as kernel_layer_build;
 use flick_vm_kernel::layer_context as kernel_layer_context;
 use flick_vm_kernel::layer_merge as kernel_layer_merge;
 use flick_vm_kernel::layers::{
     self as kernel_layers, LayerBuildFinishArgs, LayerHost, ParkedLayerBuildSpec, ServiceLookupCtx,
 };
-use flick_vm_stdlib::FuelCounter;
-use flick_vm_stdlib::runtime::layers as std_layers;
 
 use super::machine::{
     ColdEnd, CoordState, Discard, End, FiberContext, FiberRecord, Invocation, InvocationEnd,
     LayerBuildTarget, Machine, MemoMapState, OwnerEvidence, OwnerState, ParkReason, PendingProvide,
-    Provider, RegVal, ScopeOutcome,
+    Provider, ScopeOutcome,
 };
 
 impl LayerHost for Machine<'_, '_> {
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
-    type Val = RegVal;
     type Discard = Discard;
 
     fn l_execution(&self) -> usize {
         self.execution
     }
 
-    fn l_heap(&self) -> &Heap {
+    fn l_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn l_heap_mut(&mut self) -> &mut Heap {
+    fn l_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn l_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn l_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
-    fn l_scratch_mut(&mut self) -> &mut Vec<Value> {
+    fn l_scratch_mut(&mut self) -> &mut Vec<FlatVal> {
         &mut self.scratch
     }
 
-    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_> {
+    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_, FlatHeap> {
         ServiceLookupCtx {
             heap: self.heap,
             inherited: &self.inherited_services,
@@ -108,7 +110,7 @@ impl LayerHost for Machine<'_, '_> {
         self.run_queue.push_back(fiber);
     }
 
-    fn l_insert_parked_layer_build(&mut self, spec: ParkedLayerBuildSpec) {
+    fn l_insert_parked_layer_build(&mut self, spec: ParkedLayerBuildSpec<FlatVal>) {
         let mut ctx = FiberContext::empty(spec.owner, spec.ev);
         ctx.inherited_services = spec.services;
         ctx.fiber_refs = spec.refs;
@@ -117,11 +119,11 @@ impl LayerHost for Machine<'_, '_> {
         self.parked_fibers.insert(spec.fiber, ctx);
     }
 
-    fn l_fiber_refs(&self) -> &BTreeMap<String, Value> {
+    fn l_fiber_refs(&self) -> &BTreeMap<String, FlatVal> {
         &self.fiber_refs
     }
 
-    fn l_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value> {
+    fn l_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, FlatVal> {
         &mut self.fiber_refs
     }
 
@@ -169,28 +171,27 @@ impl LayerHost for Machine<'_, '_> {
         self.alloc_coord_id()
     }
 
-    fn l_store_value(&mut self, binding: usize, val: Value) -> Result<(), Error> {
+    fn l_store_value(&mut self, binding: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(binding, val)
     }
 
     fn l_store_unit(&mut self, binding: usize) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Unit)
+        self.store_reg(binding, FlatVal::UNIT)
     }
 
-    fn l_set_top_value(&mut self, val: Value) {
-        self.attn.set_top(RegVal::from_value(val));
+    fn l_set_top_value(&mut self, val: FlatVal) {
+        self.attn.set_top(val);
     }
 
-    fn l_take_pending_value(&mut self) -> Result<Value, Error> {
-        let reg = self.pending.take().expect("built context");
-        Ok(self.materialize_reg(reg))
+    fn l_take_pending_value(&mut self) -> Result<FlatVal, Error> {
+        Ok(self.pending.take().expect("built context"))
     }
 
-    fn l_take_failure(&mut self) -> CauseToken {
+    fn l_take_failure(&mut self) -> FlatCause {
         self.attn.take_failure().expect("layer build failure")
     }
 
-    fn l_set_failure_elected(&mut self, cause: CauseToken) {
+    fn l_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -203,7 +204,7 @@ impl LayerHost for Machine<'_, '_> {
         self.raise_defect(defect)
     }
 
-    fn l_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+    fn l_interrupt_cause(&mut self, by: u64) -> Result<FlatCause, Error> {
         self.interrupt_cause(by)
     }
 
@@ -215,7 +216,7 @@ impl LayerHost for Machine<'_, '_> {
         Self::bump_handler_epoch(self);
     }
 
-    fn l_lookup_frame_service(&mut self, effect: &str) -> Result<Option<Value>, Error> {
+    fn l_lookup_frame_service(&mut self, effect: &str) -> Result<Option<FlatVal>, Error> {
         for frame in self.frames.iter().rev() {
             if let Some(rep) = Self::find_end_service(
                 self.heap,
@@ -230,11 +231,11 @@ impl LayerHost for Machine<'_, '_> {
         Ok(None)
     }
 
-    fn l_snapshot_services_for_merge(&mut self) -> Result<Vec<Value>, Error> {
+    fn l_snapshot_services_for_merge(&mut self) -> Result<Vec<FlatVal>, Error> {
         self.snapshot_active_services()
     }
 
-    fn l_snapshot_refs_for_merge(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn l_snapshot_refs_for_merge(&mut self) -> Result<BTreeMap<String, FlatVal>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -246,7 +247,7 @@ impl LayerHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         target: LayerBuildTarget,
-        val: Value,
+        val: FlatVal,
     ) -> Result<(), Error> {
         self.wake_fiber_build_value(fiber, target, val)
     }
@@ -255,20 +256,20 @@ impl LayerHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         target: LayerBuildTarget,
-        cause: CauseToken,
+        cause: FlatCause,
     ) -> Result<(), Error> {
         self.wake_fiber_build_failure(fiber, target, cause)
     }
 
     fn l_apply_layer_run(
         &mut self,
-        body_thunk: Value,
+        body_thunk: FlatVal,
         provider: usize,
         dst: usize,
     ) -> Result<(), Error> {
         self.apply_reg(
-            RegVal::from_value(body_thunk),
-            RegVal::Unit,
+            body_thunk,
+            FlatVal::UNIT,
             End::LayerRun { provider, dst },
             false,
         )
@@ -276,48 +277,40 @@ impl LayerHost for Machine<'_, '_> {
 
     fn l_await_provide_context(
         &mut self,
-        task: Value,
-        context: Value,
+        task: FlatVal,
+        context: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         self.bump_handler_epoch();
-        self.await_task_reg(
-            RegVal::from_value(task),
-            End::cold(ColdEnd::ProvideContext { context, dst }),
-        )
+        self.await_task_reg(task, End::cold(ColdEnd::ProvideContext { context, dst }))
     }
 
     fn l_await_restore_fiber_ref(
         &mut self,
-        task: Value,
+        task: FlatVal,
         key: String,
-        previous: Option<Value>,
+        previous: Option<FlatVal>,
         dst: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
-            RegVal::from_value(task),
+            task,
             End::cold(ColdEnd::RestoreFiberRef { key, previous, dst }),
         )
     }
 
-    fn l_apply_bind(&mut self, callee: Value, arg: Value, dst: usize) -> Result<(), Error> {
-        self.apply_reg(
-            RegVal::from_value(callee),
-            RegVal::from_value(arg),
-            End::Store(dst),
-            false,
-        )
+    fn l_apply_bind(&mut self, callee: FlatVal, arg: FlatVal, dst: usize) -> Result<(), Error> {
+        self.apply_reg(callee, arg, End::Store(dst), false)
     }
 
     fn l_apply_layer_build_finish(
         &mut self,
-        build_fn: Value,
-        memo_arg: Value,
-        finish: LayerBuildFinishArgs<usize>,
+        build_fn: FlatVal,
+        memo_arg: FlatVal,
+        finish: LayerBuildFinishArgs<usize, FlatVal, FlatId>,
     ) -> Result<(), Error> {
         self.apply_reg(
-            RegVal::from_value(build_fn),
-            RegVal::from_value(memo_arg),
+            build_fn,
+            memo_arg,
             End::cold(ColdEnd::LayerBuildFinish {
                 inner_owner: finish.inner_owner,
                 parent_scope: finish.parent_scope,
@@ -332,8 +325,8 @@ impl LayerHost for Machine<'_, '_> {
         )
     }
 
-    fn l_queue_service_invocation(&mut self, function: Value, dst: usize) -> Result<(), Error> {
-        self.queue_service_invocation(RegVal::from_value(function), dst)
+    fn l_queue_service_invocation(&mut self, function: FlatVal, dst: usize) -> Result<(), Error> {
+        self.queue_service_invocation(function, dst)
     }
 
     fn l_begin_close_scope_elect(
@@ -356,14 +349,14 @@ impl LayerHost for Machine<'_, '_> {
 
     fn l_handle_foreign_build(
         &mut self,
-        layer: Value,
+        layer: FlatVal,
         _execution: usize,
         _host_id: u64,
         _scope_owner: usize,
         _or_die: bool,
         _target: LayerBuildTarget,
     ) -> Result<(), Error> {
-        self.heap.drop_value(layer)?;
+        self.heap.drop_val(layer)?;
         Err(Error::ExpectedLayer)
     }
 
@@ -377,7 +370,7 @@ impl LayerHost for Machine<'_, '_> {
 
     fn l_handle_foreign_service_op(
         &mut self,
-        _impl_rep: Value,
+        _impl_rep: FlatVal,
         _dst: usize,
         _op: &str,
     ) -> Result<bool, Error> {
@@ -393,7 +386,9 @@ impl Machine<'_, '_> {
         implementation: usize,
     ) -> Result<(), Error> {
         self.stage_slots(&[tag, implementation])?;
-        let out = std_layers::layer_succeed(self.heap, &mut self.scratch)?;
+        let imp = self.scratch.pop().expect("impl");
+        let tag_val = self.scratch.pop().expect("tag");
+        let out = self.heap.alloc_layer_succeed(tag_val, imp);
         self.finish_primitive(dst, out)
     }
 
@@ -404,7 +399,9 @@ impl Machine<'_, '_> {
         right: usize,
     ) -> Result<(), Error> {
         self.stage_slots(&[left, right])?;
-        let out = std_layers::layer_merge(self.heap, &mut self.scratch)?;
+        let right_val = self.scratch.pop().expect("right");
+        let left_val = self.scratch.pop().expect("left");
+        let out = self.heap.alloc_layer_merge(left_val, right_val);
         self.finish_primitive(dst, out)
     }
 
@@ -432,7 +429,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn begin_build_layer(
         &mut self,
-        layer: Value,
+        layer: FlatVal,
         memo_id: usize,
         scope_owner: usize,
         or_die: bool,
@@ -444,7 +441,7 @@ impl Machine<'_, '_> {
     pub(super) fn complete_dynamic_provide_ok(
         &mut self,
         pid: usize,
-        built_ctx: Value,
+        built_ctx: FlatVal,
     ) -> Result<(), Error> {
         kernel_layer_build::complete_dynamic_provide_ok(self, pid, built_ctx)
     }
@@ -452,29 +449,29 @@ impl Machine<'_, '_> {
     pub(super) fn complete_dynamic_provide_err(
         &mut self,
         pid: usize,
-        cause: CauseToken,
+        cause: FlatCause,
     ) -> Result<(), Error> {
         kernel_layer_build::complete_dynamic_provide_err(self, pid, cause)
     }
 
     pub(super) fn complete_layer_build_ok(
         &mut self,
-        args: LayerBuildFinishArgs<usize>,
+        args: LayerBuildFinishArgs<usize, FlatVal, FlatId>,
     ) -> Result<(), Error> {
         kernel_layer_merge::complete_layer_build_ok(self, args)
     }
 
     pub(super) fn complete_layer_build_err(
         &mut self,
-        args: LayerBuildFinishArgs<usize>,
+        args: LayerBuildFinishArgs<usize, FlatVal, FlatId>,
     ) -> Result<(), Error> {
         kernel_layer_merge::complete_layer_build_err(self, args)
     }
 
     pub(super) fn discard_layer_build_finish(
         &mut self,
-        args: LayerBuildFinishArgs<usize>,
-        roots: Vec<Value>,
+        args: LayerBuildFinishArgs<usize, FlatVal, FlatId>,
+        roots: Vec<FlatVal>,
     ) -> Result<(), Error> {
         kernel_layer_merge::discard_layer_build_finish(self, args, roots)
     }
@@ -482,7 +479,7 @@ impl Machine<'_, '_> {
     pub(super) fn release_memo_observer(
         &mut self,
         memo_id: usize,
-        layer_id: ObjectId,
+        layer_id: FlatId,
         entry_owner: usize,
     ) -> Option<usize> {
         kernel_layer_merge::release_memo_observer(
@@ -494,13 +491,12 @@ impl Machine<'_, '_> {
         )
     }
 
-    pub(super) fn cleanup_memo_maps(&mut self, roots: &mut Vec<Value>) {
-        kernel_layer_merge::cleanup_memo_maps(&mut self.memo_maps, roots);
+    pub(super) fn cleanup_memo_maps(&mut self, roots: &mut Vec<FlatVal>) {
+        kernel_layer_merge::cleanup_memo_maps(self.heap, &mut self.memo_maps, roots);
     }
 
     pub(super) fn install_root(&mut self) -> Result<(), Error> {
-        let reg = self.attn.take_top().expect("root layer");
-        let layer = self.materialize_reg(reg);
+        let layer = self.attn.take_top().expect("root layer");
         kernel_layers::install_root(self, layer)
     }
 
@@ -518,9 +514,16 @@ impl Machine<'_, '_> {
         kernel_layers::invoke_provider(self, id, dst, effect, op)
     }
 
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(
+            clippy::trivially_copy_pass_by_ref,
+            reason = "matches LayerHost &Self::Val signature"
+        )
+    )]
     pub(super) fn invoke_service_impl(
         &mut self,
-        impl_rep: &Value,
+        impl_rep: &FlatVal,
         dst: usize,
         op: &str,
     ) -> Result<(), Error> {
@@ -529,7 +532,7 @@ impl Machine<'_, '_> {
 
     pub(super) fn queue_service_invocation(
         &mut self,
-        callee: RegVal,
+        callee: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         let invocation = match self.handler_identity() {
@@ -539,16 +542,13 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        let args = mem::take(&mut self.scratch)
-            .into_iter()
-            .map(RegVal::from_value)
-            .collect();
+        let args = mem::take(&mut self.scratch);
         self.invocations.insert(
             invocation,
             Invocation {
                 evidence: self.current_evidence,
                 callee: Some(callee),
-                arguments: args,
+                arguments: args.into(),
                 end: InvocationEnd::Caller(dst),
             },
         );
@@ -565,23 +565,18 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn find_end_service(
-        heap: &Heap,
+        heap: &mut FlatHeap,
         end: &End,
         providers: &BTreeMap<usize, Provider>,
         effect: &str,
         fuel: &mut u64,
-    ) -> Result<Option<Value>, Error> {
+    ) -> Result<Option<FlatVal>, Error> {
         match end {
             End::LayerRun { provider, .. } => {
                 if let Some(p) = providers.get(provider)
-                    && let Some(imp) = std_layers::lookup_layer_service(
-                        heap,
-                        &p.layer,
-                        effect,
-                        &mut FuelCounter(fuel),
-                    )?
+                    && let Some(imp) = heap.lookup_layer_service(p.layer, effect, fuel)?
                 {
-                    return Ok(Some(imp.representation()));
+                    return Ok(Some(imp));
                 }
                 Ok(None)
             }
@@ -590,25 +585,12 @@ impl Machine<'_, '_> {
             }
             End::Cold(cold) => match cold.as_ref() {
                 ColdEnd::ProvideContext { context, .. } => {
-                    if let Some(imp) = std_layers::lookup_layer_service(
-                        heap,
-                        context,
-                        effect,
-                        &mut FuelCounter(fuel),
-                    )? {
-                        return Ok(Some(imp.representation()));
-                    }
-                    Ok(None)
+                    heap.lookup_layer_service(*context, effect, fuel)
                 }
                 ColdEnd::WithServices { services, next } => {
-                    for s in services {
-                        if let Some(imp) = std_layers::lookup_layer_service(
-                            heap,
-                            s,
-                            effect,
-                            &mut FuelCounter(fuel),
-                        )? {
-                            return Ok(Some(imp.representation()));
+                    for &s in services {
+                        if let Some(imp) = heap.lookup_layer_service(s, effect, fuel)? {
+                            return Ok(Some(imp));
                         }
                     }
                     Self::find_end_service(heap, next, providers, effect, fuel)

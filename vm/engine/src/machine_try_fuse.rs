@@ -12,9 +12,15 @@ use flick_core::types::OpClass;
 #[cfg(feature = "vm-plugins")]
 use serde::{Deserialize, Serialize};
 
-use flick_vm_core::{Data, Error, Heap, Value};
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{
+    FlatHeap, FlatId, FlatVal, OBJ_AGGREGATE, OBJ_BIGINT, OBJ_BOXED_AGG, OBJ_BOXED_F64, OBJ_BYTES,
+    OBJ_COLD, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_U64,
+    OBJ_UTF16, UNKNOWN_TABLE_IDX, word0_flags, word0_kind, word0_slot_count, word1_aux_id,
+};
+use flick_vm_core::{Data, Error};
 
-use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine, RegVal};
+use super::machine::{ColdEnd, End, GlobalState, GuardMode, Machine};
 use super::machine_scalar_handlers::{
     FoldedScalarOp, MAX_SCALAR_SLOTS, UnfoldedScalarOp, eval_folded_ops,
 };
@@ -134,95 +140,89 @@ impl ScalarTryTemplate {
 /// Per-installation memoization slot for a provably pure `Unit`-argument
 /// `OpClass::Tail` handler arm with deeply immutable closure captures.
 pub(crate) struct UnitArmMemo {
-    pub(crate) cached: Option<Value>,
+    pub(crate) cached: Option<FlatVal>,
     pub(crate) guard_globals: Vec<(usize, usize)>,
 }
 
 enum MemoState {
     Unavailable,
     Cold,
-    Hit(Value),
+    Hit(FlatVal),
 }
 
 /// Returns true for unboxed Copy scalar values whose reuse requires zero heap
 /// refcount operations.
-pub(crate) const fn is_copy_scalar_value(v: &Value) -> bool {
-    matches!(
-        v,
-        Value::Unit
-            | Value::Bool(_)
-            | Value::Int(_)
-            | Value::Int8(_)
-            | Value::Int16(_)
-            | Value::Int64(_)
-            | Value::UInt8(_)
-            | Value::UInt16(_)
-            | Value::UInt32(_)
-            | Value::UInt64(_)
-            | Value::Float(_)
-            | Value::Float32(_)
-    )
+pub(crate) const fn is_copy_scalar_value(v: FlatVal) -> bool {
+    !v.is_ptr()
+        && !v.is_uninit()
+        && !v.is_reuse_null()
+        && v.as_static_closure().is_none()
+        && !v.is_owner()
+        && v.as_arena_view_idx().is_none()
 }
 
 /// Returns true iff `val` contains no mutable cells (`Ref`, `Var`, `Lazy`,
 /// `Arena`), closures, tasks, continuations, or foreign handles at any depth.
-pub(crate) fn is_deeply_immutable_value(heap: &Heap, val: &Value, depth: usize) -> bool {
+pub(crate) fn is_deeply_immutable_value(heap: &FlatHeap, val: FlatVal, depth: usize) -> bool {
     if depth > 16 {
         return false;
     }
     if is_copy_scalar_value(val) {
         return true;
     }
-    match val {
-        Value::Aggregate {
-            ordinary_fields,
-            fields,
-            ..
-        } => {
-            *ordinary_fields == fields.len()
-                && fields
-                    .iter()
-                    .all(|f| is_deeply_immutable_value(heap, f, depth + 1))
-        }
-        Value::Object(tok) => {
-            let Ok(obj) = heap.object(tok.id()) else {
-                return false;
-            };
-            match &obj.data {
-                Data::String(_)
-                | Data::Utf16(_)
-                | Data::Bytes(_)
-                | Data::JsonNull
-                | Data::BigDecimal { .. }
-                | Data::BigInt(_)
-                | Data::Duration(_)
-                | Data::RegExp { .. } => true,
-                Data::Tagged {
-                    ordinary_fields,
-                    fields,
-                    ..
-                } => {
-                    *ordinary_fields == fields.len()
-                        && fields
-                            .iter()
-                            .all(|f| is_deeply_immutable_value(heap, f, depth + 1))
-                }
-                Data::Record(fields) => fields
-                    .iter()
-                    .all(|(_, f)| is_deeply_immutable_value(heap, f, depth + 1)),
-                Data::BoxedAggregate { value, .. } => {
-                    is_deeply_immutable_value(heap, value, depth + 1)
-                }
-                Data::HamtLeaf { entries, .. } => entries.iter().all(|(k, v)| {
-                    is_deeply_immutable_value(heap, k, depth + 1)
-                        && is_deeply_immutable_value(heap, v, depth + 1)
-                }),
-                Data::HamtBranch { children, .. } => children
-                    .iter()
-                    .all(|c| is_deeply_immutable_value(heap, c, depth + 1)),
-                _ => false,
+    let Ok(ptr) = heap.check_ptr(val) else {
+        return false;
+    };
+    let w0 = heap.word0(ptr);
+    let w1 = heap.word1(ptr);
+    let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
+    match word0_kind(w0) {
+        OBJ_STRING | OBJ_BYTES | OBJ_BIGINT | OBJ_UTF16 | OBJ_I64 | OBJ_U64 | OBJ_BOXED_F64 => true,
+        OBJ_TAGGED | OBJ_AGGREGATE => {
+            if !cold_payload {
+                let sc = word0_slot_count(w0) as usize;
+                (0..sc).all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1))
+            } else if let Some(ColdObject::LargeTagged {
+                ordinary_fields,
+                fields,
+                ..
+            }) = heap.cold_get(word1_aux_id(w1))
+            {
+                *ordinary_fields == fields.len()
+                    && fields
+                        .iter()
+                        .all(|&f| is_deeply_immutable_value(heap, f, depth + 1))
+            } else {
+                false
             }
         }
+        OBJ_RECORD => {
+            if !cold_payload {
+                let sc = word0_slot_count(w0) as usize;
+                (0..sc).all(|i| is_deeply_immutable_value(heap, heap.slot(ptr, i), depth + 1))
+            } else if let Some(ColdObject::LargeRecord { fields, .. }) =
+                heap.cold_get(word1_aux_id(w1))
+            {
+                fields
+                    .iter()
+                    .all(|&f| is_deeply_immutable_value(heap, f, depth + 1))
+            } else {
+                false
+            }
+        }
+        OBJ_BOXED_AGG => match heap.cold_get(word1_aux_id(w1)) {
+            Some(ColdObject::BoxedAgg { value, .. }) => {
+                is_deeply_immutable_value(heap, *value, depth + 1)
+            }
+            _ => false,
+        },
+        OBJ_COLD => match heap.cold_get(word1_aux_id(w1)) {
+            Some(ColdObject::Leaf(leaf)) => matches!(
+                &**leaf,
+                Data::JsonNull | Data::BigDecimal { .. } | Data::Duration(_) | Data::RegExp { .. }
+            ),
+            _ => false,
+        },
         _ => false,
     }
 }
@@ -240,7 +240,7 @@ impl Machine<'_, '_> {
         class: OpClass,
         dicts: usize,
         arity: usize,
-        func: &RegVal,
+        func: FlatVal,
     ) -> Option<UnitArmMemo> {
         if class != OpClass::Tail
             || dicts != 0
@@ -249,42 +249,30 @@ impl Machine<'_, '_> {
         {
             return None;
         }
-        match func {
-            RegVal::StaticClosure(code) => {
-                let guards = self.image.pure_unit_arms.get(code)?;
-                Some(UnitArmMemo {
-                    cached: None,
-                    guard_globals: guards.clone(),
-                })
-            }
-            RegVal::Object(tok) => {
-                let obj = self.heap.object(tok.id()).ok()?;
-                let Data::Closure {
-                    execution,
-                    code,
-                    captures,
-                } = &obj.data
-                else {
-                    return None;
-                };
-                if *execution != self.execution {
-                    return None;
-                }
-                let fn_idx = *self.image.code_indices.get(code)?;
-                let guards = self.image.pure_unit_arms.get(&fn_idx)?;
-                if !captures
-                    .iter()
-                    .all(|c| is_deeply_immutable_value(self.heap, c, 0))
-                {
-                    return None;
-                }
-                Some(UnitArmMemo {
-                    cached: None,
-                    guard_globals: guards.clone(),
-                })
-            }
-            _ => None,
+        if let Some((code_idx, _)) = func.as_static_closure() {
+            let guards = self.image.pure_unit_arms.get(&(code_idx as usize))?;
+            return Some(UnitArmMemo {
+                cached: None,
+                guard_globals: guards.clone(),
+            });
         }
+        let id = FlatId::from_ptr_val(func)?;
+        let (execution, code, captures) = self.heap.closure_parts_by_id(id).ok()?;
+        if execution != self.execution {
+            return None;
+        }
+        let fn_idx = *self.image.code_indices.get(&code)?;
+        let guards = self.image.pure_unit_arms.get(&fn_idx)?;
+        if !captures
+            .iter()
+            .all(|&c| is_deeply_immutable_value(self.heap, c, 0))
+        {
+            return None;
+        }
+        Some(UnitArmMemo {
+            cached: None,
+            guard_globals: guards.clone(),
+        })
     }
 
     pub(super) fn exec_perform_unit_memo(
@@ -298,7 +286,7 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
-        if !matches!(self.peek_reg(unit_slot), Ok(RegVal::Unit)) {
+        if !self.peek_reg(unit_slot).is_ok_and(FlatVal::is_unit) {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span);
         }
@@ -310,8 +298,8 @@ impl Machine<'_, '_> {
         let state = {
             let op = &self.activations[&hit.activation_id].operations[hit.op_index];
             match &op.unit_memo {
-                Some(memo) if self.guards_hold(&memo.guard_globals) => match &memo.cached {
-                    Some(v) => MemoState::Hit(v.representation()),
+                Some(memo) if self.guards_hold(&memo.guard_globals) => match memo.cached {
+                    Some(v) => MemoState::Hit(v),
                     None => MemoState::Cold,
                 },
                 _ => MemoState::Unavailable,
@@ -323,12 +311,7 @@ impl Machine<'_, '_> {
                 self.record_guard_fallback();
                 self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span)
             }
-            MemoState::Cold => {
-                // First `Unit` call in this handler installation: run the arm
-                // normally and populate `unit_memo.cached` when `InvocationEnd::Tail`
-                // delivers its scalar result.
-                self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span)
-            }
+            MemoState::Cold => self.exec_perform(dst, op_id, &[], &[unit_slot], perform_span),
             MemoState::Hit(val) => {
                 let transfer_frames = self.frames.len() - hit.frame_index;
                 let needed_fuel = u64::try_from(transfer_frames).unwrap_or(u64::MAX);
@@ -345,15 +328,12 @@ impl Machine<'_, '_> {
     pub(super) fn record_tail_unit_memo(
         &mut self,
         memo_slot: Option<(usize, usize)>,
-        val: &RegVal,
+        val: FlatVal,
     ) {
         let Some((act_id, op_idx)) = memo_slot else {
             return;
         };
-        let Ok(v) = val.value_rep() else {
-            return;
-        };
-        if !is_copy_scalar_value(&v) {
+        if !is_copy_scalar_value(val) {
             return;
         }
         if let Some(act) = self.activations.get_mut(&act_id)
@@ -361,7 +341,7 @@ impl Machine<'_, '_> {
             && let Some(memo) = &mut op.unit_memo
             && memo.cached.is_none()
         {
-            memo.cached = Some(v);
+            memo.cached = Some(val);
         }
     }
 
@@ -388,22 +368,14 @@ impl Machine<'_, '_> {
 
         if guards_ok {
             for &slot in args.iter().chain(sel_captures.iter()) {
-                match self.peek_reg(slot) {
-                    Ok(reg) if reg.needs_admit() => {
-                        if reg
-                            .value_rep()
-                            .and_then(|v| self.heap.admit_not_reuse_token(&v))
-                            .is_err()
-                        {
-                            guards_ok = false;
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => {
+                if let Ok(reg) = self.peek_reg(slot) {
+                    if self.heap.admit_not_reuse_token(reg).is_err() {
                         guards_ok = false;
                         break;
                     }
+                } else {
+                    guards_ok = false;
+                    break;
                 }
             }
         }
@@ -413,7 +385,6 @@ impl Machine<'_, '_> {
             return Ok(());
         }
 
-        // Fast path 1: speculative register evaluation for supported integer `try` callees.
         if args.len() <= 8
             && let Some(tpl) = self.image.scalar_try_callees.get(&callee_code)
             && tpl.num_captures + tpl.arg_regs.len() == args.len()
@@ -422,8 +393,8 @@ impl Machine<'_, '_> {
             let mut int_args = [0i32; 8];
             let mut all_ints = true;
             for (i, &slot) in args.iter().enumerate() {
-                if let Ok(RegVal::Int(v)) = self.peek_reg(slot) {
-                    int_args[i] = *v;
+                if let Some(v) = self.peek_reg(slot).ok().and_then(FlatVal::as_int) {
+                    int_args[i] = v;
                 } else {
                     all_ints = false;
                     break;
@@ -442,14 +413,12 @@ impl Machine<'_, '_> {
                     let reg = self.take_reg(cap_slot)?;
                     self.drop_reg(reg)?;
                 }
-                self.store_reg(dst, RegVal::Int(res_int))?;
+                self.store_reg(dst, FlatVal::from_int(res_int))?;
                 self.frame_mut().pc = hit_pc;
                 return Ok(());
             }
         }
 
-        // Fast path 2: invoke `callee_code` directly under `End::Try`, eliding
-        // the intermediate `body` `Data::Closure` allocation and wrapper frame.
         let call_vals = match callee_captures {
             None => {
                 let mut vals = Vec::with_capacity(args.len());
@@ -460,7 +429,8 @@ impl Machine<'_, '_> {
             }
             Some(0) => {
                 let mut vals = Vec::with_capacity(1 + args.len());
-                vals.push(RegVal::StaticClosure(callee_code));
+                let c_u32 = u32::try_from(callee_code).expect("callee code fits u32");
+                vals.push(FlatVal::static_closure(c_u32, UNKNOWN_TABLE_IDX));
                 for &slot in args {
                     vals.push(self.take_reg(slot)?);
                 }
@@ -469,16 +439,15 @@ impl Machine<'_, '_> {
             Some(k) => {
                 let mut cap_vals = Vec::with_capacity(k);
                 for &slot in &args[..k] {
-                    let reg = self.take_reg(slot)?;
-                    cap_vals.push(self.materialize_reg(reg));
+                    cap_vals.push(self.take_reg(slot)?);
                 }
-                let clos = self.heap.allocate(Data::Closure {
-                    execution: self.execution,
-                    code: self.image.ir_codes[callee_code],
-                    captures: cap_vals,
-                });
+                let clos = self.heap.alloc_closure(
+                    self.execution,
+                    self.image.ir_codes[callee_code],
+                    &cap_vals,
+                );
                 let mut vals = Vec::with_capacity(1 + args.len() - k);
-                vals.push(RegVal::from_value(clos));
+                vals.push(clos);
                 for &slot in &args[k..] {
                     vals.push(self.take_reg(slot)?);
                 }
@@ -487,18 +456,15 @@ impl Machine<'_, '_> {
         };
 
         let selector = if sel_captures.is_empty() {
-            RegVal::StaticClosure(sel_code)
+            let sel_u32 = u32::try_from(sel_code).expect("selector code fits u32");
+            FlatVal::static_closure(sel_u32, UNKNOWN_TABLE_IDX)
         } else {
             let mut caps = Vec::with_capacity(sel_captures.len());
             for &cap_slot in sel_captures {
-                let reg = self.take_reg(cap_slot)?;
-                caps.push(self.materialize_reg(reg));
+                caps.push(self.take_reg(cap_slot)?);
             }
-            RegVal::from_value(self.heap.allocate(Data::Closure {
-                execution: self.execution,
-                code: self.image.ir_codes[sel_code],
-                captures: caps,
-            }))
+            self.heap
+                .alloc_closure(self.execution, self.image.ir_codes[sel_code], &caps)
         };
 
         self.frame_mut().pc = hit_pc;

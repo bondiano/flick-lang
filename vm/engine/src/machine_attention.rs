@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_vm_core::debug::DebugRun;
-use flick_vm_core::{CauseToken, Value};
+use flick_vm_core::flat::{FlatCause, FlatVal};
 
 use super::machine_state::{Discard, FiberContext, PendingProvideResult, RegVal};
 
@@ -41,11 +41,11 @@ pub(super) struct AttentionState {
     mask: u32,
     pending_resume_close: Option<usize>,
     pending_provide_result: Option<PendingProvideResult>,
-    pending_layer_build: Option<(Value, usize, usize)>,
-    failure: Option<CauseToken>,
+    pending_layer_build: Option<(FlatVal, usize, usize)>,
+    failure: Option<FlatCause>,
     discard: Option<Discard>,
     ready: Option<usize>,
-    top: Option<RegVal>,
+    top: Option<FlatVal>,
     interrupt_requested: Option<u64>,
     external_interrupt: Option<Arc<AtomicBool>>,
     debug: Option<Box<DebugRun>>,
@@ -158,13 +158,13 @@ impl AttentionState {
     // ---- pending_layer_build ----
 
     #[inline]
-    pub(super) fn set_pending_layer_build(&mut self, build: Option<(Value, usize, usize)>) {
+    pub(super) fn set_pending_layer_build(&mut self, build: Option<(FlatVal, usize, usize)>) {
         self.set_bit(ATTN_PENDING_LAYER_BUILD, build.is_some());
         self.pending_layer_build = build;
     }
 
     #[inline]
-    pub(super) fn take_pending_layer_build(&mut self) -> Option<(Value, usize, usize)> {
+    pub(super) fn take_pending_layer_build(&mut self) -> Option<(FlatVal, usize, usize)> {
         let val = self.pending_layer_build.take();
         self.mask &= !ATTN_PENDING_LAYER_BUILD;
         val
@@ -185,30 +185,30 @@ impl AttentionState {
     }
 
     #[inline]
-    pub(super) const fn failure(&self) -> Option<&CauseToken> {
+    pub(super) const fn failure(&self) -> Option<&FlatCause> {
         self.failure.as_ref()
     }
 
     #[inline]
-    pub(super) fn set_failure(&mut self, cause: CauseToken) {
+    pub(super) fn set_failure(&mut self, cause: FlatCause) {
         self.failure = Some(cause);
         self.mask |= ATTN_FAILURE;
     }
 
     #[inline]
-    pub(super) fn set_failure_opt(&mut self, cause: Option<CauseToken>) {
+    pub(super) fn set_failure_opt(&mut self, cause: Option<FlatCause>) {
         self.set_bit(ATTN_FAILURE, cause.is_some());
         self.failure = cause;
     }
 
     #[inline]
-    pub(super) fn replace_failure(&mut self, cause: CauseToken) -> Option<CauseToken> {
+    pub(super) fn replace_failure(&mut self, cause: FlatCause) -> Option<FlatCause> {
         self.mask |= ATTN_FAILURE;
         self.failure.replace(cause)
     }
 
     #[inline]
-    pub(super) fn take_failure(&mut self) -> Option<CauseToken> {
+    pub(super) fn take_failure(&mut self) -> Option<FlatCause> {
         let val = self.failure.take();
         self.mask &= !ATTN_FAILURE;
         val
@@ -218,7 +218,7 @@ impl AttentionState {
     pub(super) fn failure_and_elected_mut<'a>(
         &'a mut self,
         elected: &'a mut bool,
-    ) -> (&'a mut Option<CauseToken>, &'a mut bool) {
+    ) -> (&'a mut Option<FlatCause>, &'a mut bool) {
         (&mut self.failure, elected)
     }
 
@@ -443,6 +443,7 @@ impl AttentionState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use flick_vm_core::flat::UNKNOWN_TABLE_IDX;
     use std::sync::atomic::AtomicBool;
 
     #[test]
@@ -458,7 +459,7 @@ mod tests {
         assert_eq!(attn.mask(), 0);
 
         attn.set_ready(7);
-        attn.set_top(RegVal::StaticClosure(0));
+        attn.set_top(FlatVal::static_closure(0, UNKNOWN_TABLE_IDX));
         attn.request_interrupt_if_none(2);
         attn.set_external_interrupt(Some(Arc::new(AtomicBool::new(false))));
         attn.set_idle_yield(Some(false));

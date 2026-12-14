@@ -26,45 +26,45 @@ fn pin_code(image: &Prepared, code: usize, out: &mut BTreeSet<CodeId>) {
     }
 }
 
-fn pin_reg(image: &Prepared, reg: &RegVal, out: &mut BTreeSet<CodeId>) {
-    if let RegVal::StaticClosure(code) = reg {
-        pin_code(image, *code, out);
+fn pin_reg(image: &Prepared, reg: RegVal, out: &mut BTreeSet<CodeId>) {
+    if let Some((code, _)) = reg.as_static_closure() {
+        pin_code(image, code as usize, out);
     }
 }
 
-fn pin_opt_reg(image: &Prepared, reg: Option<&RegVal>, out: &mut BTreeSet<CodeId>) {
+fn pin_opt_reg(image: &Prepared, reg: Option<RegVal>, out: &mut BTreeSet<CodeId>) {
     if let Some(r) = reg {
         pin_reg(image, r, out);
     }
 }
 
 fn pin_regs(image: &Prepared, regs: &[RegVal], out: &mut BTreeSet<CodeId>) {
-    for reg in regs {
+    for &reg in regs {
         pin_reg(image, reg, out);
     }
 }
 
 fn pin_loop(image: &Prepared, state: &LoopState, out: &mut BTreeSet<CodeId>) {
     pin_code(image, state.code, out);
-    for arg in &state.args {
+    for &arg in &state.args {
         pin_reg(image, arg, out);
     }
 }
 
 fn pin_finalizer(image: &Prepared, fin: &Finalizer, out: &mut BTreeSet<CodeId>) {
     match fin {
-        Finalizer::Task { task, .. } => pin_reg(image, task, out),
+        Finalizer::Task { task, .. } => pin_reg(image, *task, out),
         Finalizer::WithCause { func, .. } | Finalizer::WithExit { func, .. } => {
-            pin_reg(image, func, out);
+            pin_reg(image, *func, out);
         }
-        Finalizer::Release { release_fn, .. } => pin_reg(image, release_fn, out),
+        Finalizer::Release { release_fn, .. } => pin_reg(image, *release_fn, out),
         Finalizer::CloseChildOwner(_) | Finalizer::ReleaseMemo { .. } => {}
     }
 }
 
 fn pin_bracket_outcome(image: &Prepared, outcome: &BracketOutcome, out: &mut BTreeSet<CodeId>) {
     if let BracketOutcome::Success(reg) = outcome {
-        pin_reg(image, reg, out);
+        pin_reg(image, *reg, out);
     }
 }
 
@@ -73,7 +73,7 @@ fn pin_closing_scope(image: &Prepared, state: &ClosingScopeState, out: &mut BTre
         pin_finalizer(image, fin, out);
     }
     match &state.outcome {
-        ScopeOutcome::Normal { value, .. } => pin_reg(image, value, out),
+        ScopeOutcome::Normal { value, .. } => pin_reg(image, *value, out),
         ScopeOutcome::Discard(discard) => pin_discard(image, discard, out),
         ScopeOutcome::ChildClose { parent, .. } => pin_closing_scope(image, parent, out),
         ScopeOutcome::Failure(_) => {}
@@ -86,24 +86,24 @@ fn pin_end(image: &Prepared, end: &End, out: &mut BTreeSet<CodeId>) {
         End::CachedComplete { next, .. } => pin_end(image, next, out),
         End::Cold(cold) => match cold.as_ref() {
             ColdEnd::Loop(state) => pin_loop(image, state, out),
-            ColdEnd::Try { selector, .. } => pin_reg(image, selector, out),
+            ColdEnd::Try { selector, .. } => pin_reg(image, *selector, out),
             ColdEnd::CatchDefect { handler, .. } | ColdEnd::CatchCause { handler, .. } => {
-                pin_reg(image, handler, out);
+                pin_reg(image, *handler, out);
             }
-            ColdEnd::AcquireRegister { release, .. } => pin_reg(image, release, out),
+            ColdEnd::AcquireRegister { release, .. } => pin_reg(image, *release, out),
             ColdEnd::BracketUse {
                 use_fn, release_fn, ..
             } => {
-                pin_reg(image, use_fn, out);
-                pin_reg(image, release_fn, out);
+                pin_reg(image, *use_fn, out);
+                pin_reg(image, *release_fn, out);
             }
-            ColdEnd::BracketRelease { release_fn, .. } => pin_reg(image, release_fn, out),
+            ColdEnd::BracketRelease { release_fn, .. } => pin_reg(image, *release_fn, out),
             ColdEnd::BracketFinish { outcome, .. }
             | ColdEnd::EnsuringDone { outcome, .. }
             | ColdEnd::OnExitRunFin { outcome, .. }
             | ColdEnd::OnExitFinish { outcome, .. } => pin_bracket_outcome(image, outcome, out),
-            ColdEnd::EnsuringFinish { finalizer, .. } => pin_reg(image, finalizer, out),
-            ColdEnd::OnExitDecide { decide, .. } => pin_reg(image, decide, out),
+            ColdEnd::EnsuringFinish { finalizer, .. } => pin_reg(image, *finalizer, out),
+            ColdEnd::OnExitDecide { decide, .. } => pin_reg(image, *decide, out),
             ColdEnd::DiscardCleanupDone { paused, .. }
             | ColdEnd::OnExitDiscardRunFin { paused, .. } => {
                 pin_discard(image, paused, out);
@@ -164,7 +164,7 @@ fn pin_discard(image: &Prepared, discard: &Discard, out: &mut BTreeSet<CodeId>) 
     pin_captured(image, &discard.frames, out);
     match &discard.next {
         TransferNext::LoopContinue(state) => pin_loop(image, state, out),
-        TransferNext::DeliverValue { value, .. } => pin_reg(image, value, out),
+        TransferNext::DeliverValue { value, .. } => pin_reg(image, *value, out),
         TransferNext::Chain(inner) => pin_discard(image, inner, out),
         TransferNext::Invoke(_)
         | TransferNext::Raise
@@ -178,7 +178,7 @@ fn pin_discard(image: &Prepared, discard: &Discard, out: &mut BTreeSet<CodeId>) 
 
 fn pin_installed_ops(image: &Prepared, ops: &[InstalledOperation], out: &mut BTreeSet<CodeId>) {
     for op in ops {
-        pin_reg(image, &op.function, out);
+        pin_reg(image, op.function, out);
     }
 }
 
@@ -190,9 +190,9 @@ pub(super) fn collect_pinned_codes(image: &Prepared, state: &EngineState) -> BTr
     pin_frames(image, &state.frames, &mut out);
     pin_regs(image, &state.registers, &mut out);
     pin_regs(image, &state.pool_cache, &mut out);
-    pin_opt_reg(image, state.pending.as_ref(), &mut out);
-    pin_opt_reg(image, state.pending_handler.as_ref(), &mut out);
-    pin_opt_reg(image, state.top.as_ref(), &mut out);
+    pin_opt_reg(image, state.pending, &mut out);
+    pin_opt_reg(image, state.pending_handler, &mut out);
+    pin_opt_reg(image, state.top, &mut out);
     pin_installed_ops(image, &state.inherited_tail_ops, &mut out);
     for owner in &state.owners {
         for fin in &owner.finalizers {
@@ -201,12 +201,12 @@ pub(super) fn collect_pinned_codes(image: &Prepared, state: &EngineState) -> BTr
     }
     for act in state.activations.values() {
         pin_installed_ops(image, &act.operations, &mut out);
-        pin_opt_reg(image, act.ret.as_ref(), &mut out);
-        pin_opt_reg(image, act.errors.as_ref(), &mut out);
+        pin_opt_reg(image, act.ret, &mut out);
+        pin_opt_reg(image, act.errors, &mut out);
     }
     for inv in state.invocations.values() {
-        pin_opt_reg(image, inv.callee.as_ref(), &mut out);
-        for arg in &inv.arguments {
+        pin_opt_reg(image, inv.callee, &mut out);
+        for &arg in &inv.arguments {
             pin_reg(image, arg, &mut out);
         }
     }
@@ -234,9 +234,9 @@ pub(super) fn collect_pinned_codes(image: &Prepared, state: &EngineState) -> BTr
     for fiber in state.parked_fibers.values() {
         pin_frames(image, &fiber.frames, &mut out);
         pin_regs(image, &fiber.registers, &mut out);
-        pin_opt_reg(image, fiber.pending.as_ref(), &mut out);
-        pin_opt_reg(image, fiber.pending_handler.as_ref(), &mut out);
-        pin_opt_reg(image, fiber.top.as_ref(), &mut out);
+        pin_opt_reg(image, fiber.pending, &mut out);
+        pin_opt_reg(image, fiber.pending_handler, &mut out);
+        pin_opt_reg(image, fiber.top, &mut out);
         pin_installed_ops(image, &fiber.inherited_tail_ops, &mut out);
         if let Some(discard) = &fiber.discard {
             pin_discard(image, discard, &mut out);

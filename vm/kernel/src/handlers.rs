@@ -2,17 +2,18 @@
 //! and abort/tail/control operation invocation across Reference and Engine VMs.
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-use flick_vm_core::{Data, Error, Heap, Value};
-use flick_vm_stdlib::FuelCounter;
-use flick_vm_stdlib::runtime::layers::lookup_layer_service;
+use flick_vm_core::{Error, Value};
 
 use crate::async_types::Provider;
 use crate::evidence::OwnerEvidence;
-use crate::value::KernelValue;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::value::{KernelCause, KernelValue};
 
 /// Effect/operation name pair used as [`InstalledOperation::key`] in Reference.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -90,9 +91,9 @@ pub struct CachedHandlerHit {
 }
 
 /// Result of scanning frames for an effect operation or service provider.
-pub enum PerformLookup {
+pub enum PerformLookup<V = Value> {
     Handler(CachedHandlerHit),
-    Service(Value),
+    Service(V),
     None,
 }
 
@@ -110,10 +111,10 @@ pub struct DispatchOpSpec<V, B> {
 
 /// Read-only view of inherited services, tail ops, and root provider needed by
 /// [`perform_fallback`].
-pub struct FallbackLookupCtx<'a, OpKey, V, Scalar, Memo> {
-    pub heap: &'a Heap,
-    pub inherited_services: &'a [Value],
-    pub inherited_tail_ops: &'a [InstalledOperation<OpKey, V, Scalar, Memo>],
+pub struct FallbackLookupCtx<'a, H: KernelRuntimeHeap, OpKey, Scalar, Memo> {
+    pub heap: &'a mut H,
+    pub inherited_services: &'a [H::Val],
+    pub inherited_tail_ops: &'a [InstalledOperation<OpKey, H::Val, Scalar, Memo>],
     pub fuel: &'a mut u64,
 }
 
@@ -142,7 +143,7 @@ pub type ActivationMap<OpKey, V, Scalar, Memo> =
 /// Pushes every heap root owned by `activation` into `roots`.
 pub fn activation_roots<OpKey, V: KernelValue, Scalar, Memo>(
     activation: Activation<InstalledOperation<OpKey, V, Scalar, Memo>, V>,
-    roots: &mut Vec<Value>,
+    roots: &mut Vec<V>,
 ) {
     for op in activation.operations {
         op.function.push_roots(roots);
@@ -158,7 +159,10 @@ pub fn activation_roots<OpKey, V: KernelValue, Scalar, Memo>(
 /// Trait implemented by Reference and Engine `Machine` types to drive shared
 /// handler installation, `perform` dispatch, control cutoffs, and fallback lookup.
 pub trait HandlerHost {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
     type Frames;
     type OpKey;
@@ -166,14 +170,16 @@ pub trait HandlerHost {
     type Memo;
 
     fn h_execution(&self) -> usize;
-    fn h_heap_mut(&mut self) -> &mut Heap;
+    fn h_heap_mut(&mut self) -> &mut Self::Heap;
     fn h_fuel_mut(&mut self) -> &mut u64;
-    fn h_scratch_mut(&mut self) -> &mut Vec<Value>;
+    fn h_scratch_mut(&mut self) -> &mut Vec<Self::Val>;
     fn h_current_owner(&self) -> usize;
     fn h_set_current_owner(&mut self, owner: usize);
     fn h_current_evidence(&self) -> Option<OwnerEvidence>;
-    fn h_handler_epoch(&self) -> u64;
-    fn h_bump_handler_epoch(&mut self);
+    fn h_handler_epoch(&self) -> u64 {
+        0
+    }
+    fn h_bump_handler_epoch(&mut self) {}
     fn h_handler_identity(&mut self) -> Result<usize, Error>;
     fn h_frames_len(&self) -> usize;
     fn h_split_frames(&mut self, at: usize) -> Self::Frames;
@@ -189,7 +195,7 @@ pub trait HandlerHost {
         &mut self,
     ) -> &mut BTreeMap<usize, CapturedSlot<Self::Frames, Self::Binding>>;
     fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation<Self::Val, Self::Binding>>;
-    fn h_providers(&self) -> &BTreeMap<usize, Provider>;
+    fn h_providers(&self) -> &BTreeMap<usize, Provider<Self::Val>>;
     fn h_set_ready(&mut self, id: usize);
 
     fn h_apply_handle(
@@ -204,7 +210,7 @@ pub trait HandlerHost {
         effect: &str,
         op: &str,
         op_id: Option<usize>,
-    ) -> Result<PerformLookup, Error>;
+    ) -> Result<PerformLookup<Self::Val>, Error>;
     fn h_handle_result_binding(&self, frame_index: usize) -> Self::Binding;
     fn h_hit_op_spec(&self, hit: CachedHandlerHit) -> (usize, usize, OpClass, usize);
     fn h_prepare_matched_arm(
@@ -222,13 +228,13 @@ pub trait HandlerHost {
 
     fn h_invoke_service_impl(
         &mut self,
-        impl_rep: &Value,
+        impl_rep: &Self::Val,
         binding: Self::Binding,
         op: &str,
     ) -> Result<(), Error>;
     fn h_fallback_ctx(
         &mut self,
-    ) -> FallbackLookupCtx<'_, Self::OpKey, Self::Val, Self::Scalar, Self::Memo>;
+    ) -> FallbackLookupCtx<'_, Self::Heap, Self::OpKey, Self::Scalar, Self::Memo>;
     fn h_op_key_matches(key: &Self::OpKey, effect: &str, name: &str, op_id: Option<usize>) -> bool;
     fn h_invoke_inherited_tail_op(
         &mut self,
@@ -279,7 +285,7 @@ pub fn exec_handle<H: HandlerHost>(
             let mut roots = Vec::new();
             body.push_roots(&mut roots);
             activation_roots(activation, &mut roots);
-            host.h_heap_mut().drop_values(roots)?;
+            host.h_heap_mut().k_drop_values(roots)?;
             return Err(err);
         }
     };
@@ -296,7 +302,9 @@ pub fn exec_perform<H: HandlerHost>(
 ) -> Result<(), Error> {
     let hit = match host.h_lookup_perform(spec.effect, spec.op_name, spec.op_id)? {
         PerformLookup::Service(impl_rep) => {
-            return host.h_invoke_service_impl(&impl_rep, spec.binding, spec.op_name);
+            let res = host.h_invoke_service_impl(&impl_rep, spec.binding, spec.op_name);
+            let _ = host.h_drop_val(impl_rep);
+            return res;
         }
         PerformLookup::Handler(hit) => hit,
         PerformLookup::None => {
@@ -352,7 +360,7 @@ fn perform_fallback<H: HandlerHost>(
     arg_count: usize,
 ) -> Result<(), Error> {
     enum InheritedMatch<V> {
-        Service(Value),
+        Service(V),
         TailBadArity {
             expected_dicts: usize,
             expected_args: usize,
@@ -362,11 +370,10 @@ fn perform_fallback<H: HandlerHost>(
     }
     let found = {
         let ctx = host.h_fallback_ctx();
-        let mut fuel = FuelCounter(ctx.fuel);
         let mut service_rep = None;
         for s in ctx.inherited_services {
-            if let Some(imp) = lookup_layer_service(ctx.heap, s, effect, &mut fuel)? {
-                service_rep = Some(imp.representation());
+            if let Some(imp) = ctx.heap.k_lookup_layer_service(s, effect, ctx.fuel)? {
+                service_rep = Some(imp);
                 break;
             }
         }
@@ -390,7 +397,11 @@ fn perform_fallback<H: HandlerHost>(
         }
     };
     match found {
-        InheritedMatch::Service(rep) => return host.h_invoke_service_impl(&rep, binding, op_name),
+        InheritedMatch::Service(rep) => {
+            let res = host.h_invoke_service_impl(&rep, binding, op_name);
+            let _ = host.h_drop_val(rep);
+            return res;
+        }
         InheritedMatch::TailBadArity {
             expected_dicts,
             expected_args,
@@ -481,10 +492,7 @@ pub fn dispatch_handler_operation<H: HandlerHost>(
     host.h_bump_handler_epoch();
     let arm_epoch = host.h_handler_epoch();
 
-    let mut args: VecDeque<H::Val> = mem::take(host.h_scratch_mut())
-        .into_iter()
-        .map(H::Val::from_value)
-        .collect();
+    let mut args: VecDeque<H::Val> = mem::take(host.h_scratch_mut()).into();
     let end = match spec.class {
         OpClass::Tail => {
             host.h_segments_mut().insert(
@@ -518,11 +526,10 @@ pub fn dispatch_handler_operation<H: HandlerHost>(
                 },
             );
             let execution = host.h_execution();
-            let cont = host.h_heap_mut().allocate(Data::Continuation {
-                execution,
-                id: segment_id,
-            });
-            args.push_back(H::Val::from_value(cont));
+            let cont = host
+                .h_heap_mut()
+                .k_alloc_continuation(execution, segment_id);
+            args.push_back(cont);
             InvocationEnd::Control {
                 cont_id: segment_id,
                 binding: spec.result_binding,

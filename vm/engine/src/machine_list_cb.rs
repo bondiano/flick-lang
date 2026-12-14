@@ -1,9 +1,13 @@
 //! Engine dispatch adapter for `Intrinsic::ListCallback`, driving
-//! [`flick_vm_stdlib::ListCbState`] on the Engine frame stack and fast loop.
+//! [`flick_vm_stdlib::FlatListCbState`] on the Engine frame stack and fast loop.
 
 use flick_core::ir::memory::ListCallbackIntrinsic;
-use flick_vm_core::{Data, Error, Value};
-use flick_vm_stdlib::{self as stdlib, DirectCbStep, FuelCounter, ListCbState, ListCbStep};
+use flick_vm_core::Error;
+use flick_vm_core::flat::FlatVal;
+use flick_vm_kernel::value::KernelValue;
+use flick_vm_stdlib::{
+    self as stdlib, FlatDirectCbStep, FlatListCbState, FlatListCbStep, FuelCounter,
+};
 
 use super::machine::{End, Machine, RegVal};
 use super::machine_fast_loop::{BudgetSync, FastExit};
@@ -20,7 +24,7 @@ impl Machine<'_, '_> {
             let seed = match self.take_value(args[1]) {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = self.heap.drop_value(cb);
+                    let _ = self.heap.drop_val(cb);
                     return Err(err);
                 }
             };
@@ -36,13 +40,13 @@ impl Machine<'_, '_> {
             let list = match self.take_value(args[1]) {
                 Ok(v) => v,
                 Err(err) => {
-                    let _ = self.heap.drop_value(cb);
+                    let _ = self.heap.drop_val(cb);
                     return Err(err);
                 }
             };
             (None, list)
         };
-        let res = stdlib::start_list_cb(
+        let res = stdlib::start_list_cb_on(
             self.heap,
             op,
             cb,
@@ -55,20 +59,19 @@ impl Machine<'_, '_> {
 
     pub(super) fn complete_list_cb_step(
         &mut self,
-        mut state: Box<ListCbState>,
+        mut state: Box<FlatListCbState>,
         dst: usize,
     ) -> Result<(), Error> {
-        let reg = self.pending.take().expect("list callback return");
-        let returned = self.materialize_reg(reg);
+        let returned = self.pending.take().expect("list callback return");
         if let Some((direct_code, has_captures)) = state.direct_entry() {
             match state.resume_direct_in_place(
                 self.heap,
                 returned,
                 &mut FuelCounter(&mut self.fuel),
             )? {
-                DirectCbStep::Return(value) => self.store_value(dst, value),
-                DirectCbStep::Call1 { arg } => {
-                    let callee = match self.heap.dup(state.cb_value()) {
+                FlatDirectCbStep::Return(value) => self.store_value(dst, value),
+                FlatDirectCbStep::Call1 { arg } => {
+                    let callee = match self.heap.dup(*state.cb_value()) {
                         Ok(c) => c,
                         Err(err) => {
                             let mut roots = vec![arg];
@@ -77,18 +80,14 @@ impl Machine<'_, '_> {
                             return Err(err);
                         }
                     };
-                    self.push_call(
-                        direct_code,
-                        [RegVal::from_value(callee), RegVal::from_value(arg)],
-                        End::ListCb { state, dst },
-                    )
+                    self.push_call(direct_code, [callee, arg], End::ListCb { state, dst })
                 }
-                DirectCbStep::Call2 { arg0, arg1 } => {
+                FlatDirectCbStep::Call2 { arg0, arg1 } => {
                     self.push_binary_cb_call(direct_code, has_captures, arg0, arg1, state, dst)
                 }
             }
         } else {
-            let step = stdlib::resume_list_cb(
+            let step = stdlib::resume_list_cb_on(
                 *state,
                 self.heap,
                 returned,
@@ -99,7 +98,7 @@ impl Machine<'_, '_> {
     }
 
     /// Completes an `End::ListCb` return directly inside `run_fast_batch`, reusing
-    /// the frame and `Box<ListCbState>` in place for captureless binary and unary
+    /// the frame and `Box<FlatListCbState>` in place for captureless binary and unary
     /// closure callbacks.
     pub(super) fn finish_fast_list_cb_return(
         &mut self,
@@ -110,18 +109,18 @@ impl Machine<'_, '_> {
         sync: &mut BudgetSync,
         attn_mask: u32,
     ) -> Option<FastExit> {
-        if let Err(error) = self.admit_fast_return(&reg) {
+        if let Err(error) = self.admit_fast_return(reg) {
             self.pending = Some(reg);
             self.flush_budget(sync);
             self.frames.last_mut().expect("running frame").pc = pc + 1;
             return Some(FastExit::StepError { code, pc, error });
         }
-        let has_leftover = self.registers[base..].iter().any(RegVal::needs_heap_drop);
+        let has_leftover = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         let reg = if has_leftover {
             self.pending = Some(reg);
             let mut leftover = Vec::new();
             for r in self.registers.drain(base..) {
-                Self::reg_into_roots(r, &mut leftover);
+                KernelValue::push_roots(r, &mut leftover);
             }
             if let Err(error) = self.heap.drop_values(leftover) {
                 self.flush_budget(sync);
@@ -130,7 +129,7 @@ impl Machine<'_, '_> {
             }
             self.pending.take().expect("staged list cb return")
         } else {
-            self.registers[base..].fill_with(|| RegVal::Empty);
+            self.registers[base..].fill_with(|| FlatVal::UNINIT);
             reg
         };
 
@@ -169,14 +168,13 @@ impl Machine<'_, '_> {
 
     fn finish_fast_direct_cb_return(
         &mut self,
-        reg: RegVal,
+        returned: RegVal,
         code: usize,
         pc: usize,
         base: usize,
         sync: &mut BudgetSync,
         attn_mask: u32,
     ) -> Option<FastExit> {
-        let returned = self.materialize_reg(reg);
         let mut cur_fuel = self.rem_fuel_in_batch(sync);
         let fuel_before = cur_fuel;
         let End::ListCb { state, dst } = &mut self.frames.last_mut().expect("list cb frame").end
@@ -193,15 +191,15 @@ impl Machine<'_, '_> {
             debug_assert!(ok);
         }
         match step_res {
-            Ok(DirectCbStep::Call1 { arg }) => {
+            Ok(FlatDirectCbStep::Call1 { arg }) => {
                 let End::ListCb { state, .. } = &self.frames.last().expect("list cb frame").end
                 else {
                     unreachable!("verified End::ListCb");
                 };
-                let callee = match self.heap.dup(state.cb_value()) {
+                let callee = match self.heap.dup(*state.cb_value()) {
                     Ok(c) => c,
                     Err(error) => {
-                        let _ = self.heap.drop_value(arg);
+                        let _ = self.heap.drop_val(arg);
                         self.flush_budget(sync);
                         return Some(FastExit::StepError { code, pc, error });
                     }
@@ -209,10 +207,10 @@ impl Machine<'_, '_> {
                 let func = &self.image.functions[direct_code];
                 let target_len = base + func.slots;
                 if self.registers.len() != target_len {
-                    self.registers.resize_with(target_len, || RegVal::Empty);
+                    self.registers.resize_with(target_len, || FlatVal::UNINIT);
                 }
-                self.registers[base + func.params[0]] = RegVal::from_value(callee);
-                self.registers[base + func.params[1]] = RegVal::from_value(arg);
+                self.registers[base + func.params[0]] = callee;
+                self.registers[base + func.params[1]] = arg;
                 let top = self.frames.last_mut().expect("list cb frame");
                 top.code = direct_code;
                 top.pc = 0;
@@ -222,14 +220,14 @@ impl Machine<'_, '_> {
                 }
                 None
             }
-            Ok(DirectCbStep::Call2 { arg0, arg1 }) => {
+            Ok(FlatDirectCbStep::Call2 { arg0, arg1 }) => {
                 let func = &self.image.functions[direct_code];
                 let target_len = base + func.slots;
                 if self.registers.len() != target_len {
-                    self.registers.resize_with(target_len, || RegVal::Empty);
+                    self.registers.resize_with(target_len, || FlatVal::UNINIT);
                 }
-                self.registers[base + func.params[0]] = RegVal::from_value(arg0);
-                self.registers[base + func.params[1]] = RegVal::from_value(arg1);
+                self.registers[base + func.params[0]] = arg0;
+                self.registers[base + func.params[1]] = arg1;
                 let top = self.frames.last_mut().expect("list cb frame");
                 top.code = direct_code;
                 top.pc = 0;
@@ -239,7 +237,7 @@ impl Machine<'_, '_> {
                 }
                 None
             }
-            Ok(DirectCbStep::Return(value)) => {
+            Ok(FlatDirectCbStep::Return(value)) => {
                 self.frames.pop();
                 self.registers.truncate(base);
                 let caller = self.frames.last().expect("caller frame");
@@ -261,20 +259,17 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn match_unary_closure(&self, callee: &Value) -> Option<usize> {
-        let Value::Object(tok) = callee else {
+    fn match_unary_closure(&self, callee: FlatVal) -> Option<usize> {
+        let entry_code = if let Some((code_idx, _)) = callee.as_static_closure() {
+            code_idx as usize
+        } else if let Some((execution, code, _)) = self.heap.closure_info(callee) {
+            if execution != self.execution {
+                return None;
+            }
+            *self.image.code_indices.get(&code)?
+        } else {
             return None;
         };
-        let Data::Closure {
-            execution, code, ..
-        } = &self.heap.object(tok.id()).ok()?.data
-        else {
-            return None;
-        };
-        if *execution != self.execution {
-            return None;
-        }
-        let &entry_code = self.image.code_indices.get(code)?;
         let func = &self.image.functions[entry_code];
         (func.params.len() == 2).then_some(entry_code)
     }
@@ -283,19 +278,15 @@ impl Machine<'_, '_> {
         &mut self,
         direct_code: usize,
         has_captures: bool,
-        arg0: Value,
-        arg1: Value,
-        state: Box<ListCbState>,
+        arg0: FlatVal,
+        arg1: FlatVal,
+        state: Box<FlatListCbState>,
         dst: usize,
     ) -> Result<(), Error> {
         if !has_captures {
-            return self.push_call(
-                direct_code,
-                [RegVal::from_value(arg0), RegVal::from_value(arg1)],
-                End::ListCb { state, dst },
-            );
+            return self.push_call(direct_code, [arg0, arg1], End::ListCb { state, dst });
         }
-        let Some(cap_reps) = self.extract_binary_captures(state.cb_value()) else {
+        let Some(cap_reps) = self.extract_binary_captures(*state.cb_value()) else {
             let mut roots = vec![arg0, arg1];
             state.drain_roots(&mut roots);
             let _ = self.heap.drop_values(roots);
@@ -304,7 +295,7 @@ impl Machine<'_, '_> {
             ));
         };
         let mut owned_caps = Vec::with_capacity(cap_reps.len() + 2);
-        for rep in &cap_reps {
+        for rep in cap_reps {
             match self.heap.dup(rep) {
                 Ok(val) => owned_caps.push(val),
                 Err(err) => {
@@ -316,26 +307,22 @@ impl Machine<'_, '_> {
                 }
             }
         }
-        let call_args: Vec<RegVal> = owned_caps
-            .into_iter()
-            .chain([arg0, arg1])
-            .map(RegVal::from_value)
-            .collect();
-        self.push_call(direct_code, call_args, End::ListCb { state, dst })
+        owned_caps.push(arg0);
+        owned_caps.push(arg1);
+        self.push_call(direct_code, owned_caps, End::ListCb { state, dst })
     }
 
-    fn drive_list_cb_step(&mut self, step: ListCbStep, dst: usize) -> Result<(), Error> {
+    fn drive_list_cb_step(&mut self, step: FlatListCbStep, dst: usize) -> Result<(), Error> {
         match step {
-            ListCbStep::Return(value) => self.store_value(dst, value),
-            ListCbStep::Call {
+            FlatListCbStep::Return(value) => self.store_value(dst, value),
+            FlatListCbStep::Call {
                 callee,
                 arg,
                 mut state,
             } => {
                 if state.is_binary_callback() {
                     if state.is_first_stage()
-                        && let Some((direct_code, has_captures)) =
-                            self.match_binary_closure(&callee)
+                        && let Some((direct_code, has_captures)) = self.match_binary_closure(callee)
                     {
                         state.set_direct_entry(direct_code, has_captures);
                         let second_arg = match state.advance_to_second_arg(self.heap) {
@@ -347,7 +334,7 @@ impl Machine<'_, '_> {
                                 return Err(err);
                             }
                         };
-                        if let Err(err) = self.heap.drop_value(callee) {
+                        if let Err(err) = self.heap.drop_val(callee) {
                             let mut roots = vec![arg, second_arg];
                             state.drain_roots(&mut roots);
                             let _ = self.heap.drop_values(roots);
@@ -362,20 +349,11 @@ impl Machine<'_, '_> {
                             dst,
                         );
                     }
-                } else if let Some(entry_code) = self.match_unary_closure(&callee) {
+                } else if let Some(entry_code) = self.match_unary_closure(callee) {
                     state.set_direct_entry(entry_code, false);
-                    return self.push_call(
-                        entry_code,
-                        [RegVal::from_value(callee), RegVal::from_value(arg)],
-                        End::ListCb { state, dst },
-                    );
+                    return self.push_call(entry_code, [callee, arg], End::ListCb { state, dst });
                 }
-                self.apply_reg(
-                    RegVal::from_value(callee),
-                    RegVal::from_value(arg),
-                    End::ListCb { state, dst },
-                    false,
-                )
+                self.apply_reg(callee, arg, End::ListCb { state, dst }, false)
             }
         }
     }

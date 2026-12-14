@@ -1,36 +1,41 @@
 //! Shared `AcquireRelease`, `Bracket`, `Uninterruptible`, `CaptureExit`, and
 //! `CatchDefect` execution and unwinding helpers across Reference and Engine VMs.
 
-use flick_core::ir::Lit;
-use flick_vm_core::{CauseToken, Data, DefectSpec, Error, ExitData, Heap, Value};
-use flick_vm_stdlib::primitives;
+use std::fmt;
 
+use flick_vm_core::{DefectSpec, Error};
+
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::{BracketOutcome, Finalizer};
-use crate::value::KernelValue;
+use crate::value::{KernelCause, KernelValue};
 
 /// Host abstraction implemented by Reference and Engine `Machine` types to share
 /// resource bracket, uninterruptible mask, exit capture, and defect catch paths.
 pub trait ResourceHost {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
 
-    fn rs_heap(&self) -> &Heap;
-    fn rs_heap_mut(&mut self) -> &mut Heap;
+    fn rs_heap(&self) -> &Self::Heap;
+    fn rs_heap_mut(&mut self) -> &mut Self::Heap;
     fn rs_current_owner(&self) -> usize;
     fn rs_owner_is_finalizing_or_closed(&self, owner: usize) -> bool;
-    fn rs_push_owner_finalizer(&mut self, owner: usize, fin: Finalizer<Self::Val>);
-    fn rs_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error>;
+    fn rs_push_owner_finalizer(&mut self, owner: usize, fin: Finalizer<Self::Val, Self::Id>);
+    fn rs_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
 
     fn rs_mask_depth(&self) -> usize;
     fn rs_set_mask_depth(&mut self, depth: usize);
 
     fn rs_take_pending(&mut self) -> Self::Val;
-    fn rs_materialize_val(&mut self, val: Self::Val) -> Value;
+    fn rs_materialize_val(&mut self, val: Self::Val) -> Self::Val;
     fn rs_drop_val(&mut self, val: Self::Val) -> Result<(), Error>;
-    fn rs_store_value(&mut self, binding: Self::Binding, val: Value) -> Result<(), Error>;
+    fn rs_store_value(&mut self, binding: Self::Binding, val: Self::Val) -> Result<(), Error>;
 
-    fn rs_failure_ref(&self) -> Option<&CauseToken>;
-    fn rs_take_opt_failure(&mut self) -> Option<CauseToken>;
+    fn rs_failure_ref(&self) -> Option<&Self::Cause>;
+    fn rs_take_opt_failure(&mut self) -> Option<Self::Cause>;
     fn rs_clear_failure_elected(&mut self);
     fn rs_skip_interrupted_handler(&mut self) -> Result<bool, Error>;
     fn rs_raise_defect(&mut self, spec: DefectSpec) -> Result<(), Error>;
@@ -61,23 +66,23 @@ pub trait ResourceHost {
     fn rs_apply_bracket_release(
         &mut self,
         use_fn: Self::Val,
-        resource: Value,
-        saved_resource: Value,
+        resource: Self::Val,
+        saved_resource: Self::Val,
         release_fn: Self::Val,
         binding: Self::Binding,
     ) -> Result<(), Error>;
     fn rs_apply_bracket_finish(
         &mut self,
         release_fn: Self::Val,
-        resource: Value,
-        outcome: BracketOutcome<Self::Val>,
+        resource: Self::Val,
+        outcome: BracketOutcome<Self::Val, Self::Cause>,
         saved_mask: usize,
         binding: Self::Binding,
     ) -> Result<(), Error>;
     fn rs_apply_catch_defect_handler(
         &mut self,
         handler: Self::Val,
-        msg: Value,
+        msg: Self::Val,
         binding: Self::Binding,
     ) -> Result<(), Error>;
 }
@@ -94,7 +99,7 @@ pub fn start_acquire_release<H: ResourceHost>(
         let mut roots = Vec::new();
         acquire.push_roots(&mut roots);
         release.push_roots(&mut roots);
-        host.rs_heap_mut().drop_values(roots)?;
+        host.rs_heap_mut().k_drop_values(roots)?;
         return host.rs_raise_defect(DefectSpec::arena_owner_closed());
     }
     let saved_mask = host.rs_mask_depth();
@@ -136,12 +141,12 @@ pub fn deliver_acquire_register<H: ResourceHost>(
 ) -> Result<(), Error> {
     let reg = host.rs_take_pending();
     let value = host.rs_materialize_val(reg);
-    let dup = match host.rs_heap_mut().dup(&value) {
+    let dup = match host.rs_heap_mut().k_dup(&value) {
         Ok(dup) => dup,
         Err(err) => {
             let mut roots = vec![value];
             release.push_roots(&mut roots);
-            host.rs_heap_mut().drop_values(roots)?;
+            host.rs_heap_mut().k_drop_values(roots)?;
             return Err(err);
         }
     };
@@ -166,13 +171,13 @@ pub fn deliver_bracket_use<H: ResourceHost>(
 ) -> Result<(), Error> {
     let reg = host.rs_take_pending();
     let resource = host.rs_materialize_val(reg);
-    let saved = match host.rs_heap_mut().dup(&resource) {
+    let saved = match host.rs_heap_mut().k_dup(&resource) {
         Ok(dup) => dup,
         Err(err) => {
             let mut roots = vec![resource];
             use_fn.push_roots(&mut roots);
             release_fn.push_roots(&mut roots);
-            host.rs_heap_mut().drop_values(roots)?;
+            host.rs_heap_mut().k_drop_values(roots)?;
             return Err(err);
         }
     };
@@ -182,7 +187,7 @@ pub fn deliver_bracket_use<H: ResourceHost>(
 /// Completes normal `BracketRelease`: masks interrupts and calls `release_fn(resource)`.
 pub fn deliver_bracket_release<H: ResourceHost>(
     host: &mut H,
-    resource: Value,
+    resource: H::Val,
     release_fn: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
@@ -205,9 +210,7 @@ pub fn deliver_capture_exit<H: ResourceHost>(
 ) -> Result<(), Error> {
     let reg = host.rs_take_pending();
     let value = host.rs_materialize_val(reg);
-    let exit = host
-        .rs_heap_mut()
-        .allocate(Data::Exit(ExitData::Success(value)));
+    let exit = host.rs_heap_mut().k_alloc_exit(true, value);
     host.rs_store_value(binding, exit)
 }
 
@@ -221,16 +224,15 @@ pub fn unwind_capture_exit<H: ResourceHost>(
     }
     let cause = host.rs_take_opt_failure().expect("captured exit failure");
     host.rs_clear_failure_elected();
-    let exit = host
-        .rs_heap_mut()
-        .allocate(Data::Exit(ExitData::Failure(cause.into_value())));
+    let cause_val = host.rs_heap().k_cause_to_val(cause);
+    let exit = host.rs_heap_mut().k_alloc_exit(false, cause_val);
     host.rs_store_value(binding, exit)
 }
 
 /// Unwinds `BracketRelease` after a body failure: masks interrupts and calls `release_fn(resource)`.
 pub fn unwind_bracket_release<H: ResourceHost>(
     host: &mut H,
-    resource: Value,
+    resource: H::Val,
     release_fn: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
@@ -257,15 +259,15 @@ pub fn unwind_catch_defect<H: ResourceHost>(
     }
     let defect_msg = host
         .rs_failure_ref()
-        .map(|c| primitives::first_defect_message(host.rs_heap(), c.object_id()))
+        .map(|c| host.rs_heap().k_first_defect_message(c.object_id()))
         .transpose()?
         .flatten();
     if let Some(msg) = defect_msg {
         if let Some(cause) = host.rs_take_opt_failure() {
-            host.rs_heap_mut().drop_cause(cause)?;
+            host.rs_heap_mut().k_drop_cause(cause)?;
         }
         host.rs_clear_failure_elected();
-        let msg_val = host.rs_heap_mut().literal(&Lit::String(msg))?;
+        let msg_val = host.rs_heap_mut().k_alloc_string(msg);
         host.rs_apply_catch_defect_handler(handler, msg_val, binding)
     } else {
         host.rs_drop_val(handler)

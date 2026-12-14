@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use flick_vm_core::Value;
+use flick_vm_core::flat::FlatVal;
 use flick_vm_kernel::OwnerEvidence;
 
 use super::machine_state::{End, RegVal};
@@ -11,8 +11,8 @@ use super::machine_state::{End, RegVal};
 /// vars, opens iterators, or runs inside a recovery helper.
 #[derive(Default)]
 pub(super) struct FrameExtras {
-    pub(super) vars: Vec<Value>,
-    pub(super) iterators: Vec<Value>,
+    pub(super) vars: Vec<FlatVal>,
+    pub(super) iterators: Vec<FlatVal>,
     pub(super) recovery_id: Option<usize>,
 }
 
@@ -83,7 +83,7 @@ impl Frame {
     }
 
     #[inline]
-    pub(super) fn push_var(&mut self, root: Value) {
+    pub(super) fn push_var(&mut self, root: FlatVal) {
         self.extras
             .get_or_insert_with(|| Box::new(FrameExtras::default()))
             .vars
@@ -91,7 +91,7 @@ impl Frame {
     }
 
     #[inline]
-    pub(super) fn push_iterator(&mut self, root: Value) {
+    pub(super) fn push_iterator(&mut self, root: FlatVal) {
         self.extras
             .get_or_insert_with(|| Box::new(FrameExtras::default()))
             .iterators
@@ -109,8 +109,16 @@ pub(super) enum MainStage {
 }
 
 const _: () = assert!(
-    mem::size_of::<RegVal>() <= 32,
-    "RegVal size regressed above 32 bytes"
+    mem::size_of::<FlatVal>() <= 16,
+    "FlatVal size regressed above 16 bytes"
+);
+const _: () = assert!(
+    mem::size_of::<FlatVal>() == 8,
+    "FlatVal should remain 8 bytes"
+);
+const _: () = assert!(
+    mem::size_of::<RegVal>() <= 8,
+    "RegVal size regressed above 8 bytes"
 );
 const _: () = assert!(
     mem::size_of::<End>() <= 24,

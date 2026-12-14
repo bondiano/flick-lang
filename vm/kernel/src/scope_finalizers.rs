@@ -1,19 +1,20 @@
 //! Scope finalizer registration, execution, cause aggregation, and scope
 //! outcome delivery across Reference and Engine VMs.
 
-use flick_vm_core::{CauseToken, Data, DefectSpec, Error, ExitData, Reason, Value};
-use flick_vm_stdlib::{FuelCounter, primitives};
+use flick_vm_core::{DefectSpec, Error};
 
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scope_close::{BoxedClosingScope, ScopeCloseHost, step_close_scope};
 use crate::scopes::{ClosingScopeState, Finalizer, ScopeOutcome, finalizer_roots};
-use crate::value::KernelValue;
+use crate::value::{KernelCause, KernelValue};
 
 /// Registers a user finalizer on `current_owner`, running it inline (masked) if
 /// the owner is already finalizing or raising a defect if closed.
 pub fn register_scope_finalizer<H: ScopeCloseHost>(
     host: &mut H,
     binding: H::Binding,
-    finalizer: Finalizer<H::Val>,
+    finalizer: Finalizer<H::Val, H::Id>,
 ) -> Result<(), Error> {
     let owner = *host.current_owner_mut();
     if host.owners_slice()[owner].is_closed() {
@@ -24,9 +25,9 @@ pub fn register_scope_finalizer<H: ScopeCloseHost>(
         let exit_id = host.owners_slice()[owner]
             .exit_cause
             .as_ref()
-            .map(CauseToken::object_id);
+            .map(KernelCause::object_id);
         let exit_cause = match exit_id {
-            Some(id) => Some(host.scope_heap_mut().dup_cause_id(id)?),
+            Some(id) => Some(host.scope_heap_mut().k_dup_cause_id(id)?),
             None => None,
         };
         let saved_mask = host.mask_depth();
@@ -40,7 +41,7 @@ pub fn register_scope_finalizer<H: ScopeCloseHost>(
             Some(saved_mask),
         );
         if let Some(c) = exit_cause {
-            host.scope_heap_mut().drop_cause(c)?;
+            host.scope_heap_mut().k_drop_cause(c)?;
         }
         return res;
     }
@@ -53,8 +54,8 @@ pub fn register_scope_finalizer<H: ScopeCloseHost>(
 /// for either owner close or inline registration during finalization.
 pub fn run_single_finalizer<H: ScopeCloseHost>(
     host: &mut H,
-    finalizer: Finalizer<H::Val>,
-    exit_cause: Option<&CauseToken>,
+    finalizer: Finalizer<H::Val, H::Id>,
+    exit_cause: Option<&H::Cause>,
     next_state: Option<BoxedClosingScope<H>>,
     dst: Option<H::Binding>,
     saved_mask: Option<usize>,
@@ -67,13 +68,10 @@ pub fn run_single_finalizer<H: ScopeCloseHost>(
         Finalizer::WithCause { func, services } => {
             let arg = match exit_cause {
                 Some(cause) => {
-                    let dup = host.scope_heap_mut().dup_cause(cause)?;
-                    host.scope_heap_mut()
-                        .construct("Prelude.Option.Some", vec![dup.into_value()])?
+                    let dup = host.scope_heap_mut().k_dup_cause_as_val(cause)?;
+                    host.scope_heap_mut().k_construct_option(Some(dup))?
                 }
-                None => host
-                    .scope_heap_mut()
-                    .construct("Prelude.Option.None", vec![])?,
+                None => host.scope_heap_mut().k_construct_option(None)?,
             };
             host.bump_handler_epoch();
             host.start_finalizer_apply(func, arg, services, next_state, dst, saved_mask)
@@ -81,13 +79,10 @@ pub fn run_single_finalizer<H: ScopeCloseHost>(
         Finalizer::WithExit { func, services } => {
             let exit = match exit_cause {
                 Some(cause) => {
-                    let dup = host.scope_heap_mut().dup_cause(cause)?;
-                    host.scope_heap_mut()
-                        .allocate(Data::Exit(ExitData::Failure(dup.into_value())))
+                    let dup = host.scope_heap_mut().k_dup_cause_as_val(cause)?;
+                    host.scope_heap_mut().k_alloc_exit(false, dup)
                 }
-                None => host
-                    .scope_heap_mut()
-                    .allocate(Data::Exit(ExitData::Success(Value::Unit))),
+                None => host.scope_heap_mut().k_alloc_exit(true, H::Val::unit()),
             };
             host.bump_handler_epoch();
             host.start_finalizer_apply(func, exit, services, next_state, dst, saved_mask)
@@ -118,16 +113,16 @@ pub fn finalizer_failed<H: ScopeCloseHost>(
         Some(prev) => {
             let combined = {
                 let (heap, fuel) = host.heap_and_fuel_mut();
-                primitives::concat_causes(heap, &prev, &cause, &mut FuelCounter(fuel))
+                heap.k_concat_causes(&prev, &cause, fuel)
             };
-            host.scope_heap_mut().drop_cause(prev)?;
-            host.scope_heap_mut().drop_cause(cause)?;
+            host.scope_heap_mut().k_drop_cause(prev)?;
+            host.scope_heap_mut().k_drop_cause(cause)?;
             match combined {
                 Ok(c) => c,
                 Err(err) => {
                     let mut roots = Vec::new();
                     host.drain_closing_scope_roots(*state, &mut roots);
-                    host.scope_heap_mut().drop_values(roots)?;
+                    host.scope_heap_mut().k_drop_values(roots)?;
                     return Err(err);
                 }
             }
@@ -138,31 +133,28 @@ pub fn finalizer_failed<H: ScopeCloseHost>(
 
 fn attach_pending_interrupt<H: ScopeCloseHost>(
     host: &mut H,
-    mut cause: CauseToken,
+    mut cause: H::Cause,
     elect_on_fail: bool,
-) -> Result<CauseToken, Error> {
+) -> Result<H::Cause, Error> {
     if !elect_on_fail
         && host.mask_depth() == 0
         && let Some(by) = host.pending_interrupt_by()
     {
-        let has_int = host
-            .scope_heap_mut()
-            .cause_reasons(&cause)?
-            .any(|r| matches!(r, Reason::Interrupt { .. }));
+        let has_int = host.scope_heap_mut().k_cause_has_interrupt(&cause)?;
         if !has_int {
             let int_c = match host.make_interrupt_cause(by) {
                 Ok(c) => c,
                 Err(err) => {
-                    host.scope_heap_mut().drop_cause(cause)?;
+                    host.scope_heap_mut().k_drop_cause(cause)?;
                     return Err(err);
                 }
             };
             let res = {
                 let (heap, fuel) = host.heap_and_fuel_mut();
-                primitives::join_causes(heap, &cause, &int_c, &mut FuelCounter(fuel))
+                heap.k_join_causes(&cause, &int_c, fuel)
             };
-            host.scope_heap_mut().drop_cause(cause)?;
-            host.scope_heap_mut().drop_cause(int_c)?;
+            host.scope_heap_mut().k_drop_cause(cause)?;
+            host.scope_heap_mut().k_drop_cause(int_c)?;
             cause = res?;
         }
     }
@@ -173,8 +165,8 @@ fn attach_pending_interrupt<H: ScopeCloseHost>(
 /// failure.
 pub fn complete_scope_outcome<H: ScopeCloseHost>(
     host: &mut H,
-    outcome: ScopeOutcome<H::Val, H::Binding, H::Discard>,
-    finalizer_failure: Option<CauseToken>,
+    outcome: ScopeOutcome<H::Val, H::Binding, H::Discard, H::Cause, H::Id>,
+    finalizer_failure: Option<H::Cause>,
     elect_on_fail: bool,
 ) -> Result<(), Error> {
     match outcome {
@@ -183,7 +175,7 @@ pub fn complete_scope_outcome<H: ScopeCloseHost>(
             inherited_exit,
         } => {
             if let Some(c) = inherited_exit {
-                host.scope_heap_mut().drop_cause(c)?;
+                host.scope_heap_mut().k_drop_cause(c)?;
             }
             if let Some(cf) = finalizer_failure {
                 parent.finalizer_failure = Some(match parent.finalizer_failure.take() {
@@ -191,10 +183,10 @@ pub fn complete_scope_outcome<H: ScopeCloseHost>(
                     Some(prev) => {
                         let comb = {
                             let (heap, fuel) = host.heap_and_fuel_mut();
-                            primitives::concat_causes(heap, &prev, &cf, &mut FuelCounter(fuel))
+                            heap.k_concat_causes(&prev, &cf, fuel)
                         };
-                        host.scope_heap_mut().drop_cause(prev)?;
-                        host.scope_heap_mut().drop_cause(cf)?;
+                        host.scope_heap_mut().k_drop_cause(prev)?;
+                        host.scope_heap_mut().k_drop_cause(cf)?;
                         match comb {
                             Ok(c) => c,
                             Err(err) => {
@@ -230,10 +222,10 @@ pub fn complete_scope_outcome<H: ScopeCloseHost>(
             let joined = if let Some(fin_cause) = finalizer_failure {
                 let res = {
                     let (heap, fuel) = host.heap_and_fuel_mut();
-                    primitives::join_causes(heap, &cause, &fin_cause, &mut FuelCounter(fuel))
+                    heap.k_join_causes(&cause, &fin_cause, fuel)
                 };
-                host.scope_heap_mut().drop_cause(cause)?;
-                host.scope_heap_mut().drop_cause(fin_cause)?;
+                host.scope_heap_mut().k_drop_cause(cause)?;
+                host.scope_heap_mut().k_drop_cause(fin_cause)?;
                 res?
             } else {
                 cause
@@ -255,10 +247,11 @@ pub fn complete_scope_outcome<H: ScopeCloseHost>(
 
 /// Drains every retained root from a suspended [`ClosingScopeState`] (used when
 /// tearing down an incomplete fiber).
-pub fn drain_closing_scope_roots_shared<V: KernelValue, B, D>(
-    state: ClosingScopeState<V, B, D>,
-    roots: &mut Vec<Value>,
-    mut drain_discard: impl FnMut(D, &mut Vec<Value>),
+pub fn drain_closing_scope_roots_shared<H: KernelHeap, B, D>(
+    heap: &H,
+    state: ClosingScopeState<H::Val, B, D, H::Cause, H::Id>,
+    roots: &mut Vec<H::Val>,
+    mut drain_discard: impl FnMut(D, &mut Vec<H::Val>),
 ) {
     let mut stack = vec![state];
     while let Some(cur) = stack.pop() {
@@ -266,21 +259,21 @@ pub fn drain_closing_scope_roots_shared<V: KernelValue, B, D>(
             finalizer_roots(fin, roots);
         }
         if let Some(c) = cur.exit_override {
-            roots.push(c.into_value());
+            roots.push(heap.k_cause_to_val(c));
         }
         if let Some(c) = cur.finalizer_failure {
-            roots.push(c.into_value());
+            roots.push(heap.k_cause_to_val(c));
         }
         match cur.outcome {
             ScopeOutcome::Normal { value, .. } => value.push_roots(roots),
-            ScopeOutcome::Failure(c) => roots.push(c.into_value()),
+            ScopeOutcome::Failure(c) => roots.push(heap.k_cause_to_val(c)),
             ScopeOutcome::Discard(d) => drain_discard(*d, roots),
             ScopeOutcome::ChildClose {
                 parent,
                 inherited_exit,
             } => {
                 if let Some(c) = inherited_exit {
-                    roots.push(c.into_value());
+                    roots.push(heap.k_cause_to_val(c));
                 }
                 stack.push(*parent);
             }
