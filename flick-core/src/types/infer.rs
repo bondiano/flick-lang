@@ -854,8 +854,7 @@ impl<'c> Checker<'c> {
             // only the first parameter is given
             given = None;
             if let Some(param) = param {
-                let pat = self.bind_pattern(param, &ty);
-                self.irrefutable(&pat, &ty, param, None);
+                self.bind_function_param(param, &ty);
             }
             stages.push((ty, effects));
         }

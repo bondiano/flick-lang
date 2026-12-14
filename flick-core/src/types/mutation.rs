@@ -41,6 +41,8 @@ pub enum Binding {
     Lazy,
     /// `let lazy mut name = value`: a `let lazy` an assignment may replace.
     LazyMut,
+    /// An `erased` witness parameter: compile-time only, no runtime value.
+    Erased,
 }
 
 /// What runs apart from the function around it.

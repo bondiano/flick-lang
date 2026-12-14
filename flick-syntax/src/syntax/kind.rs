@@ -435,6 +435,7 @@ syntax_kinds! {
         /// `~T`, the parameter of a function that takes its argument as a
         /// computation: a direct call there is passed as `task { … }`.
         SuspendedType,
+        ErasedType,
         EffectAnnot,
         Row,
         /// `mut s` in a row of services: the local state of region `s`.

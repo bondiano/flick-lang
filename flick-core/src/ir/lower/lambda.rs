@@ -113,30 +113,45 @@ impl Lower<'_> {
         let mark = self.scope.len();
         let stages = stages.unwrap_or_default();
         let key = (span.start, span.end);
-        for index in 0..params.len() {
-            self.register_owner_entry(StageKey::Arrow { node: key, index });
-        }
-        let params: Vec<_> = params
+        let mut kept_indices = Vec::with_capacity(params.len());
+        let mut kept_params = Vec::with_capacity(params.len());
+        for (index, (p, stage)) in params
             .iter()
             .zip(stages.iter().copied().chain(iter::repeat(Stage::Pure)))
-            .map(|(p, stage)| {
-                let (pat, binder_types) = self.pattern_typed(p);
-                Param {
-                    pat,
-                    stage,
-                    ty: self.ir_type(p.range()),
-                    binder_types,
-                }
-            })
-            .collect();
+            .enumerate()
+        {
+            if self.typing.erased.params.contains(&p.range()) {
+                continue;
+            }
+            self.register_owner_entry(StageKey::Arrow { node: key, index });
+            let (pat, binder_types) = self.pattern_typed(p);
+            kept_indices.push(index);
+            kept_params.push(Param {
+                pat,
+                stage,
+                ty: self.ir_type(p.range()),
+                binder_types,
+            });
+        }
         let body = body(self);
         self.scope.truncate(mark);
-        self.lambda_of(params, body, span)
+        self.lambda_of_indexed(kept_params, &kept_indices, body, span)
     }
 
     /// The lambda of `params` and `body`, the function at `span`, with the
     /// owner entries its stages registered.
-    pub(super) fn lambda_of(&mut self, params: Vec<Param>, mut body: Expr, span: Span) -> Expr {
+    pub(super) fn lambda_of(&mut self, params: Vec<Param>, body: Expr, span: Span) -> Expr {
+        let indices: Vec<usize> = (0..params.len()).collect();
+        self.lambda_of_indexed(params, &indices, body, span)
+    }
+
+    fn lambda_of_indexed(
+        &mut self,
+        params: Vec<Param>,
+        indices: &[usize],
+        mut body: Expr,
+        span: Span,
+    ) -> Expr {
         let key = (span.start, span.end);
         if self.typing.storage_at_once.contains(&key) {
             body = super::expr::at_once(body);
@@ -155,12 +170,15 @@ impl Lower<'_> {
                 ty,
             );
         }
-        let entries = (0..params.len()).any(|index| {
+        if params.is_empty() {
+            return body;
+        }
+        let entries = indices.iter().any(|&index| {
             self.entry_owners
                 .contains_key(&StageKey::Arrow { node: key, index })
         });
         if entries {
-            for (index, param) in params.into_iter().enumerate().rev() {
+            for (param, &index) in params.into_iter().zip(indices.iter()).rev() {
                 body = self.owner_entry(StageKey::Arrow { node: key, index }, body);
                 let single = vec![param];
                 let ty = types::lambda_type(&single, &body);

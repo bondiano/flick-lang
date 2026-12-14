@@ -45,6 +45,7 @@ mod effects;
 mod elem;
 mod enums;
 mod env;
+mod erased;
 mod error_match;
 mod exhaust;
 mod exports;
@@ -630,5 +631,7 @@ include!("checker_state.rs");
 
 include!("checker_helpers.rs");
 
+#[cfg(test)]
+mod erased_tests;
 #[cfg(test)]
 mod witness_tests;

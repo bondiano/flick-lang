@@ -165,9 +165,15 @@ impl Checker<'_> {
     }
 
     pub fn use_local(&mut self, index: usize, span: Span) -> Type {
-        self.cx.regions.uses.push(index);
-        self.ownership_use_local(index, span);
-        self.mutable_use(index, span, false);
+        if self.cx.locals[index].binding == super::mutation::Binding::Erased {
+            if self.erased_used_at_runtime(index, span) {
+                return Type::Error;
+            }
+        } else {
+            self.cx.regions.uses.push(index);
+            self.ownership_use_local(index, span);
+            self.mutable_use(index, span, false);
+        }
         if self.lazy_unforced(index, span) {
             return Type::Error;
         }
@@ -262,20 +268,26 @@ impl Checker<'_> {
             }
             match self.prepare_apply_step(head, args, i, span, &ty, &state) {
                 Ok(step) => {
-                    let argument = match checked {
-                        Some(argument) => argument,
-                        None if state.watched.is_none() && self.late_accessor(arg, &step.param) => {
-                            late.push((i, (*step.param).clone()));
-                            (*step.param).clone()
+                    let argument = if let Type::Erased(inner) = self.whnf(&step.param) {
+                        self.check_erased_arg(arg, &inner, span)
+                    } else {
+                        match checked {
+                            Some(argument) => argument,
+                            None if state.watched.is_none()
+                                && self.late_accessor(arg, &step.param) =>
+                            {
+                                late.push((i, (*step.param).clone()));
+                                (*step.param).clone()
+                            }
+                            None => self.argument(
+                                head,
+                                (arg, i),
+                                &step.param,
+                                defaults,
+                                &mut state.given,
+                                (state.watched.is_some(), &state.marked),
+                            ),
                         }
-                        None => self.argument(
-                            head,
-                            (arg, i),
-                            &step.param,
-                            defaults,
-                            &mut state.given,
-                            (state.watched.is_some(), &state.marked),
-                        ),
                     };
                     ty = self.finish_fun_arg(
                         head, arg, i, span, &ty, step, &argument, &mut state, defaults,

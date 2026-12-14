@@ -98,6 +98,7 @@ pub(super) struct IrTypeLower<'a, 'c> {
     checker: &'a Checker<'c>,
     ir_lookup: Option<ModuleLookup<'a>>,
     pub(super) storage_regions: HashMap<u32, String>,
+    pub(super) erased_skolems: HashMap<u32, Type>,
     unsealed_cache: HashMap<String, Option<Interface>>,
     pub(super) interner: TypeInterner,
     /// The hidden type parameters the types lowered since this was cleared
@@ -122,6 +123,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             checker,
             ir_lookup,
             storage_regions: HashMap::new(),
+            erased_skolems: HashMap::new(),
             unsealed_cache: HashMap::new(),
             interner: TypeInterner::new(),
             waiting: BTreeSet::new(),
@@ -213,10 +215,14 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             Type::Error
             | Type::Meta(_)
             | Type::Symbol(_)
+            | Type::Erased(_)
             | Type::Union(..)
             | Type::Without { .. } => None,
             Type::Var(name) => Some(self.interner.var(name)),
             Type::Skolem(id) => {
+                if let Some(refined) = self.erased_skolems.get(id).cloned() {
+                    return self.convert(&refined, depth + 1);
+                }
                 let name = self.checker.store.skolem_name(*id).to_owned();
                 Some(self.interner.var(name))
             }
@@ -251,16 +257,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 param,
                 effects,
                 result,
-            } => {
-                let ir_param = self.convert(param, depth + 1)?;
-                let ir_result = self.convert(result, depth + 1)?;
-                let stage = match effects {
-                    None => Stage::Pure,
-                    Some(eff) if eff.sync => Stage::Sync,
-                    Some(_) => Stage::Runtime,
-                };
-                Some(self.interner.fun(ir_param, stage, ir_result))
-            }
+            } => self.convert_fun(param, effects.as_deref(), result, depth),
             Type::Tuple(items) => {
                 let ir_items: Option<Vec<TypeRef>> =
                     items.iter().map(|t| self.convert(t, depth + 1)).collect();
@@ -301,6 +298,34 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 }))
             }
         }
+    }
+
+    fn convert_fun(
+        &mut self,
+        param: &Type,
+        effects: Option<&super::ty::Effects>,
+        result: &Type,
+        depth: u8,
+    ) -> Option<TypeRef> {
+        if effects.is_none()
+            && let Type::Erased(inner) = param
+        {
+            let subst = self.checker.erased_var_subst(inner);
+            return if subst.is_empty() {
+                self.convert(result, depth + 1)
+            } else {
+                let refined = result.substitute(&subst);
+                self.convert(&refined, depth + 1)
+            };
+        }
+        let ir_param = self.convert(param, depth + 1)?;
+        let ir_result = self.convert(result, depth + 1)?;
+        let stage = match effects {
+            None => Stage::Pure,
+            Some(eff) if eff.sync => Stage::Sync,
+            Some(_) => Stage::Runtime,
+        };
+        Some(self.interner.fun(ir_param, stage, ir_result))
     }
 
     fn convert_named(

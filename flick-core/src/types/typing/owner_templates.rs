@@ -161,6 +161,15 @@ impl Checker<'_> {
 impl Extract<'_, '_> {
     fn expr(&mut self, ty: &Type) -> usize {
         let mut ty = self.checker.store.resolve(ty);
+        if let Type::Fun {
+            param,
+            effects: None,
+            result,
+        } = &ty
+            && matches!(param.as_ref(), Type::Erased(_))
+        {
+            return self.expr(result);
+        }
         // A solved `^t` denotes t's captures, not a permanently unknown
         // metadata atom. Reuse the checker's existing capture-row semantics.
         if matches!(ty, Type::Row(_)) {
@@ -288,6 +297,10 @@ fn kind(ty: &Type) -> OwnerTypeKind {
         },
         Type::Index(index) => OwnerTypeKind::Atom {
             identity: format!("index:{index:?}"),
+            atom: None,
+        },
+        Type::Erased(_) => OwnerTypeKind::Atom {
+            identity: "erased".to_owned(),
             atom: None,
         },
     }

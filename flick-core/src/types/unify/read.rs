@@ -420,6 +420,7 @@ impl Kinding for Read<'_, '_> {
                 kind => return Err(Incomplete::NotFunction(kind)),
             },
             Type::Fun { .. }
+            | Type::Erased(_)
             | Type::Tuple(_)
             | Type::Record(_)
             | Type::Forall { .. }

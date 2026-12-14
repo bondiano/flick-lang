@@ -167,6 +167,7 @@ impl Checker<'_> {
         }
         match &resolved {
             Type::Fun { .. }
+            | Type::Erased(_)
             | Type::Symbol(_)
             | Type::Index(_)
             | Type::Union(..)

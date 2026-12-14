@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: 268ac2c174d9fa7d
+source_hash: cf335b9185e11938
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -192,7 +192,10 @@ false in when for yield do break continue
 - `proof` перед именем в начале объявления и `law` перед именем в начале
   члена класса (см. [Объявления](#объявления));
 - `require` и `ensure` в начале пункта контракта функции, после `where` у
-  `let` (см. [Объявления](#объявления)).
+  `let` (см. [Объявления](#объявления));
+- `erased` перед типом аргумента-свидетеля перед `->` в сигнатуре функции,
+  `erased (NonEmptyEvidence s) -> ...` (см.
+  [Стираемые свидетели](../types/#стираемые-свидетели)).
 
 ### В модулях
 
@@ -690,7 +693,7 @@ type Gauge = Gauge Float
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter
+            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }

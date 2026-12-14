@@ -145,6 +145,7 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                     .transpose()?,
                 result: Box::new(self.ty(result, &Kind::Type)?),
             }),
+            Type::Erased(inner) => Ok(Type::Erased(Box::new(self.ty(inner, &Kind::Type)?))),
             Type::Tuple(items) => Ok(Type::Tuple(
                 items
                     .iter()

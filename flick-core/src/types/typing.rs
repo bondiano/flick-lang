@@ -127,6 +127,8 @@ pub struct Typing {
     pub passes: Vec<(String, Vec<String>)>,
     /// Arguments passed unstarted to a parameter marked `~`: the task of each.
     pub suspends: HashSet<Range>,
+    /// Erased witness parameters, call stages, and single-arm matches (`#1665`).
+    pub erased: super::erased::ErasedTyping,
     /// `await`s of a `let lazy`, which read the variable of its state.
     pub read_lazy: HashSet<Range>,
     /// `let lazy` declarations: a variable of their function, which holds

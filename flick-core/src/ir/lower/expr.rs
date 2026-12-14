@@ -247,6 +247,9 @@ impl Lower<'_> {
                 };
             }
             K::IfExpr => self.if_expr(&children, span),
+            K::MatchExpr if self.typing.erased.matches.contains(&node.range()) => {
+                return self.erased_match_expr(node, span);
+            }
             K::MatchExpr => {
                 let scrutinee = self.boxed(children[0]);
                 ExprKind::Match(scrutinee, self.arms(node))
@@ -414,6 +417,10 @@ impl Lower<'_> {
             let span = Span::new(self.file, key.0, key.1);
             func = self.ui_callable(func, key);
             let is_final = use_node_ty && gathered.is_none() && i + 1 == alone;
+            if self.typing.erased.calls.contains(&key) {
+                func = self.erased_call_step(func, key, is_final);
+                continue;
+            }
             let res_ty = if is_final {
                 self.ir_type(key).or_else(|| app_result_type(&func))
             } else {
@@ -473,15 +480,4 @@ pub(super) fn with_dicts(expr: Expr, dicts: Vec<Dict>) -> Expr {
     let span = expr.span;
     let ty = expr.ty.clone();
     Expr::with_ty(ExprKind::Dicts(Box::new(expr), dicts), span, ty)
-}
-
-/// `body` run at once: local code of a pure or Sync context that raises or
-/// handles errors.
-pub(super) fn at_once(body: Expr) -> Expr {
-    let (span, ty) = (body.span, body.ty.clone());
-    let storage = flick_ir::StorageExpr {
-        op: flick_ir::StorageOp::AtOnce,
-        operands: vec![body],
-    };
-    Expr::with_ty(ExprKind::Storage(Box::new(storage)), span, ty)
 }

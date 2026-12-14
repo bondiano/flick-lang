@@ -1,4 +1,35 @@
+/// `body` run at once: local code of a pure or Sync context that raises or
+/// handles errors.
+pub(super) fn at_once(body: Expr) -> Expr {
+    let (span, ty) = (body.span, body.ty.clone());
+    let storage = flick_ir::StorageExpr {
+        op: flick_ir::StorageOp::AtOnce,
+        operands: vec![body],
+    };
+    Expr::with_ty(ExprKind::Storage(Box::new(storage)), span, ty)
+}
+
 impl Lower<'_> {
+    fn erased_match_expr(&mut self, node: &Node, span: Span) -> Expr {
+        let body = node
+            .nodes()
+            .find(|n| n.kind == K::MatchArm)
+            .and_then(|arm| arm.nodes().find(|n| n.kind == K::Block));
+        match body {
+            Some(body) => self.expr(body),
+            None => Expr::new(ExprKind::Lit(Lit::Unit), span),
+        }
+    }
+
+    fn erased_call_step(&mut self, mut func: Expr, key: Range, is_final: bool) -> Expr {
+        let dicts = self.dictionaries(key);
+        func = with_dicts(self.within(key, func), dicts);
+        if is_final && let Some(ty) = self.ir_type(key) {
+            func.ty = Some(ty);
+        }
+        func
+    }
+
     fn ui_callable(&self, func: Expr, key: Range) -> Expr {
         let Some(Ref::Value { module, name }) = self.typing.through.get(&key).cloned() else {
             return func;
@@ -183,6 +214,15 @@ impl Lower<'_> {
             }
             Some(K::OrElse) => return self.orelse(node, children[0], children[1], span),
             Some(K::GtGt | K::LtLt) => return self.composition(node),
+            Some(K::PipeGt) if self.typing.erased.calls.contains(&key) => {
+                let rhs = self.expr(children[1]);
+                let mut rhs = self.ui_callable(rhs, key);
+                if let Some(ty) = self.ir_type(key) {
+                    rhs.ty = Some(ty);
+                }
+                let dicts = self.dictionaries(key);
+                return with_dicts(self.within(key, rhs), dicts);
+            }
             _ => {}
         }
         let lhs = self.boxed(children[0]);

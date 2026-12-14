@@ -373,6 +373,7 @@
         { "name": "keyword.other.flick", "match": "(?<![.\\w])effect\\b(?=[ \\t]+[A-Z][A-Za-z0-9_]*\\b)" },
         { "name": "keyword.other.flick", "match": "^[ \\t]*(?:tail|abort|control)\\b(?=[ \\t]+[a-z_][A-Za-z0-9_]*[ \\t]*:(?!:))" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])exists\\b(?=[ \\t]+[A-Z][A-Za-z0-9_]*[ \\t]*:(?!:))" },
+        { "name": "keyword.other.flick", "match": "(?<![.\\w])erased\\b(?=[ \\t]+(?:\\(|[A-Z]))" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])pack\\b(?=[ \\t]+[A-Z][A-Za-z0-9_.]*[ \\t]+as\\b)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])unpack\\b(?=[^\\r\\n]*[ \\t]+as[ \\t]+[A-Z][A-Za-z0-9_]*\\b)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])sql\\b(?=(?:[ \\t]+(?:[A-Za-z_][A-Za-z0-9_.]*|\"[^\"]*\"|\\d+|\\([^()\\r\\n]*\\)))*[ \\t]*\\{)" },

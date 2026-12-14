@@ -175,6 +175,9 @@ impl AbiCheck<'_, '_> {
                 }
             }
             Type::Fun { .. } => self.check_fun(ty, direction, depth),
+            Type::Erased(_) => {
+                self.refuse(ty, direction, "erased witness cannot cross FFI boundary");
+            }
             Type::Tuple(items) => {
                 if let Some(entry) = self.table.entry("tuple") {
                     if !entry.direction.allows(direction) {

@@ -2,6 +2,8 @@
 //! `x |> f |> g` parse, is typed down its left side in a loop: recursion
 //! takes stack per operator, and a long chain overflowed a thread's stack.
 
+use std::mem;
+
 use super::ty::Type;
 use super::{Checker, Domain, EqualityOp, Operator};
 use crate::diagnostics::codes;
@@ -45,6 +47,20 @@ impl Checker<'_> {
             K::OrElse => self.orelse(node, &[lhs, rhs], None),
             K::GtGt | K::LtLt => self.compose(node, None),
             K::OrOr | K::AndAnd => self.logical_binary(node, op, lhs, rhs),
+            K::PipeGt if self.erased_local(lhs).is_some() => {
+                let prev = mem::replace(&mut self.cx.erased.use_ok, true);
+                let ty = self.infer(lhs);
+                self.cx.erased.use_ok = prev;
+                let call = (lhs.range().0, rhs.range().1);
+                let out = self.pipe_from(ty, lhs, rhs);
+                if !self.typing.erased.calls.contains(&call)
+                    && let Some(idx) = self.erased_local(lhs)
+                {
+                    self.erased_used_at_runtime(idx, self.span(lhs));
+                }
+                self.note_type(self.token_span(op), &out);
+                out
+            }
             _ => {
                 let ty = self.infer_left(lhs);
                 self.binary_after_left(node, op, lhs, rhs, ty)

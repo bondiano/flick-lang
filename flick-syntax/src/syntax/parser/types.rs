@@ -69,6 +69,11 @@ fn arrow(p: &mut Parser) -> Option<Done> {
         p.bump();
         union(p);
         p.complete(m, K::SuspendedType)
+    } else if p.at_word("erased") && starts_erased_type(p) {
+        let m = p.start();
+        p.bump();
+        union(p);
+        p.complete(m, K::ErasedType)
     } else {
         union(p)?
     };
@@ -87,6 +92,14 @@ fn arrow(p: &mut Parser) -> Option<Done> {
     }
     type_(p);
     Some(p.complete(m, K::ArrowType))
+}
+
+fn starts_erased_type(p: &Parser) -> bool {
+    p.sep_at(p.pos + 1).is_none()
+        && matches!(
+            p.nth(1),
+            K::LParen | K::Con | K::Ident | K::LBrace | K::LBracket
+        )
 }
 
 fn field_mode(p: &Parser, tok: Tok) -> Option<K> {

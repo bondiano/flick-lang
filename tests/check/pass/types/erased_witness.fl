@@ -1,0 +1,48 @@
+// User-defined indexed witnesses annotated with `erased` refine GADT indices at
+// compile time and are erased from runtime function signatures, calls, and
+// single-arm matches.
+module App.ErasedWitness exposing (
+  BatchShape(..),
+  Batch(..),
+  NonEmptyEvidence(..),
+  minimum,
+  forward,
+  minimum_checked,
+)
+
+kind BatchShape = Empty | Present
+
+type Batch (s : BatchShape) a =
+  | EmptyBatch : Batch Empty a
+  | FilledBatch a (List a) : Batch Present a
+
+type NonEmptyEvidence (s : BatchShape) =
+  | PresentEvidence : NonEmptyEvidence Present
+
+smaller : Ord a => a -> a -> a
+let smaller best value =
+  match compare value best with
+  | LT -> value
+  | _ -> best
+
+minimum : Ord a => erased (NonEmptyEvidence s) -> Batch s a -> a
+let minimum evidence batch =
+  match evidence with
+  | PresentEvidence ->
+    match batch with
+    | FilledBatch first rest -> List.fold_left smaller first rest
+
+forward : Ord a => erased (NonEmptyEvidence s) -> Batch s a -> a
+let forward ev batch = minimum ev batch
+
+minimum_checked : Ord a => List a -> Option a
+let minimum_checked prices =
+  match prices with
+  | [] -> None
+  | [first, ...rest] -> Some (forward PresentEvidence (FilledBatch first rest))
+
+// `erased` remains contextual: it can still name a type variable or local value.
+keep_var : erased -> Int
+let keep_var _ = 1
+
+let erased = keep_var 42

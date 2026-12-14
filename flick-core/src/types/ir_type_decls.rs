@@ -47,6 +47,7 @@ impl Checker<'_> {
         lower
             .storage_regions
             .extend(typing.borrow_regions.iter().map(|(&id, n)| (id, n.clone())));
+        lower.erased_skolems.clone_from(&typing.erased.skolems);
 
         for (at, ty) in pending_ir.iter().chain(&typing.pending_types) {
             if typing.ir_values.contains_key(at) {
