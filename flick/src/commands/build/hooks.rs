@@ -202,21 +202,21 @@ fn check_contract(given: &Program, program: &Program, problems: &mut Vec<String>
     if !given.same_memory_requests(program) {
         problems.push("the plugin changed a checked memory request or its operands".into());
     }
-    // a module's package and exports are its ABI to the others
-    let modules = |p: &Program| {
-        (p.modules.iter())
-            .map(|m| {
-                (
-                    m.name.clone(),
-                    (m.builtin, m.package.clone(), m.exports.clone()),
-                )
-            })
-            .collect::<BTreeMap<_, _>>()
-    };
-    if modules(program) != modules(given) {
-        let problem =
-            "the modules, their built-in roles, packages or exports changed during the build";
-        problems.push(problem.into());
+    // A module's package and exports are its ABI to the others. Built-in
+    // status separately controls which modules the backend can omit.
+    let mut originals: BTreeMap<_, _> = given.modules.iter().map(|m| (&m.name, m)).collect();
+    let mut role_changed = false;
+    let abi_changed = program.modules.iter().any(|module| {
+        let Some(original) = originals.remove(&module.name) else {
+            return true;
+        };
+        role_changed |= module.builtin != original.builtin;
+        module.package != original.package || module.exports != original.exports
+    });
+    if abi_changed || !originals.is_empty() {
+        problems.push("the modules, their packages or exports are not those of the build".into());
+    } else if role_changed {
+        problems.push("the plugin changed the built-in roles of the modules".into());
     }
     if program.lang != given.lang {
         problems.push("the lang items are not those of the build".into());
@@ -229,6 +229,20 @@ mod tests {
     use flick_plugin::Artifact;
 
     use super::unmapped;
+
+    #[test]
+    fn changing_a_package_keeps_the_module_contract_diagnostic() {
+        let module = build::builtin_modules()[0].clone();
+        let given = super::Program::new("test", vec![module], vec![], &|_| "App.fl".into());
+        let mut changed = given.clone();
+        changed.modules[0].package = Some("different-package".into());
+        let mut problems = vec![];
+        super::check_contract(&given, &changed, &mut problems);
+        assert_eq!(
+            problems,
+            ["the modules, their packages or exports are not those of the build"]
+        );
+    }
 
     #[test]
     fn a_plugin_cannot_hide_a_module_by_marking_it_builtin() {
