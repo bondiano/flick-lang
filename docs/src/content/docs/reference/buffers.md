@@ -59,3 +59,105 @@ writing. A copy takes only the visible elements of its source.
 `freeze` returns an independent, shallow list of the initialized prefix.
 `build` confines the writer to its region and returns a fresh managed buffer.
 Here `built` contains two sevens and has room for four elements.
+
+## Binary formats
+
+`Memory.Layout` defines the bytes of a message independently of the host's
+record layout. Each number has a width and multi-byte numbers have a byte order.
+`Align 2` pads to an even offset from the start of this message. `Pad 2` always
+adds two zero bytes. Neither operation guarantees a physical address alignment.
+
+```flick
+import Bytes
+import Memory.Layout as Layout exposing (Endian(..), Field(..), Value(..))
+
+fields : List Field
+let fields = [U8, Align 2, U16 Little, U32 Big, Pad 2, U16 Big, U32 Little]
+
+values : List Value
+let values = [V8 171u8, V16 4660u16, V32 2147483903u32, V16 65535u16, V32 305419896u32]
+
+golden : List Int
+let golden = [171, 0, 52, 18, 128, 0, 0, 255, 0, 0, 255, 255, 120, 86, 52, 18]
+
+matches_format : Bool
+let matches_format =
+  match Layout.layout fields with
+  | None -> false
+  | Some layout ->
+    match Layout.encode layout values with
+    | None -> false
+    | Some bytes ->
+      Layout.width layout == 16
+        && Bytes.to_list bytes == golden
+        && Layout.decode layout bytes == Some values
+```
+
+The example checks every byte against a fixed sequence as well as decoding it.
+`layout` rejects negative padding, alignment other than a positive power of two,
+and a width that overflows `Int`. `encode` checks the field types and count.
+`decode` requires exactly one complete message with zero padding.
+
+## Placement and access
+
+`Memory.Placement` names internal RAM, external RAM, read-only flash and Wasm
+linear memory. A location describes the backing range. The descriptor and
+objects referenced by elements can live elsewhere. A generic reader can accept
+any location. A function for flash can require a narrower type.
+
+```flick
+import Buffer exposing (Buffer, Fin)
+import Memory.Placement exposing (ReadOnlyFlash)
+
+read_at : Buffer m n a -> Fin n -> Option a
+let read_at = (Buffer.read _2 _1)
+
+flash_byte : Buffer ReadOnlyFlash n UInt8 -> Fin n -> Option UInt8
+let flash_byte = read_at
+```
+
+The signature assumes its caller has a flash buffer. The public Flick
+constructors produce `Buffer.Managed`. A type annotation cannot turn that
+storage into flash. `Aligned boundary range` and
+`DmaCapable device direction range` have no public constructors.
+`ToDevice` means the device reads the bytes, and `FromDevice` means it writes
+them. Capacity, ownership and permission to write through the CPU establish
+none of these device permissions.
+
+### Synchronous transfers in the VM host
+
+The Rust embedding API in `flick_vm::embed::memory` validates actual initialized
+byte slices. The host supplies a trusted `Profile` for the whole range,
+including its location, writability and allowed devices and directions.
+It must reject unknown or mixed locations, advance its generation on changes
+and keep the mapping stable until the synchronous callback returns.
+A later access to an old mapping fails with `StaleProfile`.
+
+```rust
+use flick_vm::embed::memory::{self, Error, InternalRam, Profile, ReadOnlyFlash};
+
+fn stage(
+    host: &dyn Profile,
+    flash: &[u8],
+    ram: &mut [u8],
+    send: impl FnOnce(&[u8]),
+) -> Result<(), Error> {
+    let source = memory::read::<ReadOnlyFlash>(host, flash)?;
+    let packet = source.slice(0, 16)?;
+    let target = packet.copy_into::<InternalRam>(ram)?;
+    target.send::<4, _>("display", send)
+}
+```
+
+Here the caller supplies exactly 16 writable bytes in internal RAM.
+`copy_into` checks the size and destination before writing and returns a fresh
+mapping. `send` then checks the actual starting address for four-byte alignment
+and the exact range for permission to send to `display`. Failure skips the
+callback. The explicit copy has already happened. Direct transfers never
+silently allocate a replacement.
+
+`slice` and `slice_mut` check bounds and validate the new range. An offset
+can break alignment, and a smaller range can have different permissions.
+`receive` requires exclusive writable storage. Read-only flash cannot be
+opened for writing. These checks belong to the embedding host. Flick code
+does not receive a raw address or a certificate for the underlying hardware.

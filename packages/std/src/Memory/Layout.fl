@@ -1,0 +1,155 @@
+/// Fixed-width binary fields in an explicit order, independent of record and host layout.
+module Memory.Layout exposing (
+  Endian(..),
+  Field(..),
+  Value(..),
+  Layout,
+  layout,
+  width,
+  encode,
+  decode,
+)
+
+import Bytes
+import Int
+import Int32
+import List
+import UInt8
+import UInt16
+import UInt32
+
+/// Byte order within one multi-byte field.
+type Endian = Little | Big
+
+/// Fields appear in wire order. `Align n` advances to the next multiple of `n`
+/// relative to the beginning of the message. Both forms of padding use zero bytes.
+type Field = U8 | U16 Endian | U32 Endian | Pad Int | Align Int
+
+/// One value per non-padding field, in order.
+type Value = V8 UInt8 | V16 UInt16 | V32 UInt32
+  deriving Show
+
+// Keep the method typed for direct Wasm, including equality of decoded lists.
+instance Eq Value =
+  let eq a b =
+    match (a, b) with
+    | (V8 x, V8 y) -> x == y
+    | (V16 x, V16 y) -> x == y
+    | (V32 x, V32 y) -> x == y
+    | _ -> false
+
+type Part = Zeros Int | Number Int Endian
+
+/// A validated sequence of fields with a representable byte length.
+opaque type Layout = Layout Int (List Part)
+
+part : Int -> Field -> Option Part
+let part offset field =
+  match field with
+  | U8 -> Some (Number 1 Little)
+  | U16 order -> Some (Number 2 order)
+  | U32 order -> Some (Number 4 order)
+  | Pad n -> if n >= 0 then Some (Zeros n) else None
+  | Align n ->
+    if n > 0 && Int.bit_and n (n - 1) == 0 then Some (Zeros ((n - offset % n) % n)) else None
+
+size : Part -> Int
+let size piece =
+  match piece with
+  | Zeros n -> n
+  | Number n _ -> n
+
+compile : Int -> List Part -> List Field -> Option Layout
+let rec compile offset parts fields =
+  match fields with
+  | [] -> Some (Layout offset (List.reverse parts))
+  | [field, ...rest] ->
+    match part offset field with
+    | None -> None
+    | Some piece ->
+      if size piece > Int.max_value - offset then
+        None
+      else
+        compile (offset + size piece) ([piece] ++ parts) rest
+
+/// Reject negative padding, non-power-of-two alignment and size overflow.
+layout : List Field -> Option Layout
+let layout fields = compile 0 [] fields
+
+/// Total encoded length including padding, in bytes.
+width : Layout -> Int
+let width schema =
+  match schema with
+  | Layout n _ -> n
+
+bits : Int -> Value -> Option Int
+let bits n value =
+  match (n, value) with
+  | (1, V8 x) -> Some (UInt8.to_int x)
+  | (2, V16 x) -> Some (UInt16.to_int x)
+  | (4, V32 x) -> Some (Int32.wrapping_from_uint32 x)
+  | _ -> None
+
+shift : Endian -> Int -> Int -> Int
+let shift order n i =
+  match order with
+  | Little -> 8 * i
+  | Big -> 8 * (n - 1 - i)
+
+pack : List Part -> List Value -> List (List Int) -> Option Bytes.Bytes
+let rec pack parts values chunks =
+  match (parts, values) with
+  | ([], []) ->
+    match Bytes.from_list (List.concat (List.reverse chunks)) with
+    | Ok bytes -> Some bytes
+    | Err _ -> None
+  | ([Zeros n, ...rest], _) -> pack rest values ([List.repeat n 0] ++ chunks)
+  | ([Number n order, ...rest], [value, ...tail]) ->
+    match bits n value with
+    | None -> None
+    | Some word ->
+      let bytes =
+        List.initialize n (fun i ->
+          Int.bit_and (Int.shift_right_unsigned word (shift order n i)) 255
+        )
+      pack rest tail ([bytes] ++ chunks)
+  | _ -> None
+
+/// Encode exactly the declared field types and count.
+encode : Layout -> List Value -> Option Bytes.Bytes
+let encode schema values =
+  match schema with
+  | Layout _ parts -> pack parts values []
+
+number : Int -> Int -> Value
+let number n word =
+  if n == 1 then
+    V8 (UInt8.wrapping_from_int word)
+  else if n == 2 then
+    V16 (UInt16.wrapping_from_int word)
+  else
+    V32 (UInt32.wrapping_from_int word)
+
+unpack : List Part -> List Int -> List Value -> Option (List Value)
+let rec unpack parts bytes acc =
+  match parts with
+  | [] -> Some (List.reverse acc)
+  | [piece, ...rest] ->
+    let current = List.take (size piece) bytes
+    let tail = List.drop (size piece) bytes
+    match piece with
+    | Zeros _ -> if List.all (_ == 0) current then unpack rest tail acc else None
+    | Number n order ->
+      let ordered =
+        match order with
+        | Big -> current
+        | Little -> List.reverse current
+      let word = List.fold_left (fun x b -> Int.bit_or (Int.shift_left x 8) b) 0 ordered
+      unpack rest tail ([number n word] ++ acc)
+
+/// Decode one complete message. Reject trailing bytes and nonzero padding.
+decode : Layout -> Bytes.Bytes -> Option (List Value)
+let decode schema bytes =
+  match schema with
+  | Layout n parts ->
+    if n == Bytes.length bytes then unpack parts (Bytes.to_list bytes) [] else None

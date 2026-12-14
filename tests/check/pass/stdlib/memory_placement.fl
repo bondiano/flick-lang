@@ -1,0 +1,22 @@
+module App.Placement exposing (..)
+
+import Buffer exposing (Buffer)
+import Memory.Placement exposing (Aligned, DmaCapable, InternalRam, ReadOnlyFlash, ToDevice)
+
+type Uart
+
+type alias Frame = Buffer InternalRam 64 UInt8
+
+type alias Packet = DmaCapable Uart ToDevice (Aligned 32 Frame)
+
+forward : (Packet -> a) -> Packet -> a
+let forward send packet = send packet
+
+first : Buffer m n a -> Option a
+let first view = Buffer.get 0 view
+
+from_flash : Buffer ReadOnlyFlash 64 UInt8 -> Option UInt8
+let from_flash source = first source
+
+window : Frame -> Option Frame
+let window source = Buffer.slice 32 32 source
