@@ -3,6 +3,7 @@
 // right.
 module Language.Functions exposing (tests)
 
+import Ref
 import Test
 
 add3 : Int -> Int -> Int -> Int
@@ -23,6 +24,21 @@ let counters = List.map (fun i -> fun () -> i * i) [1, 2, 3]
 
 apply_twice : (forall a. a -> a) -> (Int, String)
 let apply_twice = (_1 1, _1 "one")
+
+apply_int_n : Int -> (Int -> Int) -> Int -> Int
+let rec apply_int_n k f x = if k <= 0 then x else apply_int_n (k - 1) f (f x)
+
+apply_pair_int : (Int -> Int -> Int) -> Int -> Int -> Int
+let apply_pair_int f a b = f a b
+
+bump_ref : Ref Int -> Int ->{} Int
+let bump_ref cell delta =
+  let prev = Ref.get cell
+  Ref.set cell (prev + delta)
+  prev
+
+run_eff_int : (Int ->{} Int) -> Int ->{} Int
+let run_eff_int f x = f x
 
 tests : List Test.Test
 let tests = [
@@ -62,4 +78,25 @@ let tests = [
     let nested = compose (add3 0 0) (add3 1 0)
     Test.equal [123, 102, 200] [partial 2 3, nested 2, (add3 _ 0 0) 2]
   ),
+  Test.test "concrete function values across erased list and partial boundaries" (fun () ->
+    let fns : List (Int -> Int) = [fun x -> x * 2 + 1, adder 5]
+    let applied = List.map (apply_int_n 2 _ 3) fns
+    let curried = apply_pair_int (add3 1) 2 3
+    Test.equal ([15, 13], 123) (applied, curried)
+  ),
+  Test.test "partial application captures let mut value before later mutation" (fun () ->
+    let mut k = 10
+    let partial = add3 k 2
+    k = 99
+    Test.equal (1025, 99) (partial 5, k)
+  ),
+  Test.effect_test
+    "saved effectful function value runs in invocation fiber"
+    (task {
+      let cell = Ref.make 10
+      let step = bump_ref cell
+      let a = run_eff_int step 4
+      let b = run_eff_int step 5
+      Test.check (Test.equal (10, 14, 19) (a, b, Ref.get cell))
+    }),
 ]

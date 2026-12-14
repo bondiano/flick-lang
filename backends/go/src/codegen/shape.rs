@@ -139,6 +139,26 @@ pub(super) fn function(
     params: &[Param],
     body: &Expr,
 ) -> Shape {
+    function_with_fun(input, decls, dicts, params, body, false)
+}
+
+/// Like [`function`], optionally giving concrete function-typed parameters and
+/// results typed Go function signatures (`GoType::Fun`) in `specialized` mode.
+pub(super) fn function_with_fun(
+    input: &Input,
+    decls: &TypeDecls,
+    dicts: usize,
+    params: &[Param],
+    body: &Expr,
+    specialized: bool,
+) -> Shape {
+    let type_of = |ty: Option<&flick_ir::IrType>| {
+        if specialized {
+            GoType::of_specialized(input.lang, decls, ty)
+        } else {
+            GoType::of(input.lang, decls, ty)
+        }
+    };
     let param_types: Vec<Option<GoType>> = params
         .iter()
         .map(|p| match p.pat {
@@ -147,7 +167,7 @@ pub(super) fn function(
             | Pat::Record(_)
             | Pat::Con(_, _)
             | Pat::Tuple(_)
-            | Pat::List(_, _) => GoType::of(input.lang, decls, p.ty.as_deref()),
+            | Pat::List(_, _) => type_of(p.ty.as_deref()),
             _ => None,
         })
         .collect();
@@ -157,16 +177,23 @@ pub(super) fn function(
         effects: effects(params.iter().map(|p| p.stage != Stage::Pure)),
         types: Types {
             nullary: unit_parameter(params),
-            ..Types::of(
-                GoType::of(input.lang, decls, body.ty.as_deref()),
-                &param_types,
-            )
+            ..Types::of(type_of(body.ty.as_deref()), &param_types)
         },
         alias_of: None,
     }
 }
 
 pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemKind) -> Shape {
+    shape_with_fun(input, decls, module, kind, false)
+}
+
+pub(super) fn shape_with_fun(
+    input: &Input,
+    decls: &TypeDecls,
+    module: &str,
+    kind: &ItemKind,
+    specialized: bool,
+) -> Shape {
     match kind {
         ItemKind::Value {
             name,
@@ -175,13 +202,19 @@ pub(super) fn shape(input: &Input, decls: &TypeDecls, module: &str, kind: &ItemK
             body,
             ..
         } => match &body.kind {
-            ExprKind::Lambda { params, body } => function(input, decls, dicts.len(), params, body),
+            ExprKind::Lambda { params, body } => {
+                function_with_fun(input, decls, dicts.len(), params, body, specialized)
+            }
             _ if dicts.is_empty() => {
                 let ty = if type_params.is_empty()
                     && !module.starts_with("Repl.")
                     && !(input.test && name == "tests")
                 {
-                    GoType::of(input.lang, decls, body.ty.as_deref())
+                    if specialized {
+                        GoType::of_specialized(input.lang, decls, body.ty.as_deref())
+                    } else {
+                        GoType::of(input.lang, decls, body.ty.as_deref())
+                    }
                 } else {
                     None
                 };

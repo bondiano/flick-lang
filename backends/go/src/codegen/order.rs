@@ -10,7 +10,7 @@ use flick_ir::{ExprKind, ItemKind, Module, STRUCTURAL};
 use super::adt::{AdtOps, AdtShape};
 use super::record::RecordShape;
 use super::schema_plan::{SchemaJsonOps, SchemaPlan};
-use super::shape::{Shape, alias_target, builds_settled, shape};
+use super::shape::{Shape, alias_target, builds_settled, shape, shape_with_fun};
 use super::tuple::TupleShape;
 use super::{Gen, Input, direct, go_type, names, own};
 
@@ -64,13 +64,23 @@ pub(super) fn collect_shapes(
     decls: &go_type::TypeDecls<'_>,
     reached: &HashSet<(usize, usize)>,
 ) -> HashMap<Key, Shape> {
+    collect_shapes_with_fun(input, modules, decls, reached, false)
+}
+
+pub(super) fn collect_shapes_with_fun(
+    input: &Input,
+    modules: &[&Module],
+    decls: &go_type::TypeDecls<'_>,
+    reached: &HashSet<(usize, usize)>,
+    specialized: bool,
+) -> HashMap<Key, Shape> {
     let mut shapes = HashMap::new();
     let mut alias_edges: HashMap<Key, (Key, usize)> = HashMap::new();
     for &(m, i) in reached {
         let item = &modules[m].items[i];
         let mod_name = &modules[m].name;
         for name in reach::defined(item) {
-            let held = shape(input, decls, mod_name, &item.kind);
+            let held = shape_with_fun(input, decls, mod_name, &item.kind, specialized);
             shapes.insert((mod_name.clone(), name), held);
         }
         if let ItemKind::Value {
@@ -368,7 +378,7 @@ fn close_go_type(
             changed
         }
         GoType::List(elem) => close_go_type(ts, elem, parent, parent_needs_eq_with),
-        GoType::Scalar(_) | GoType::Ordering => false,
+        GoType::Scalar(_) | GoType::Ordering | GoType::Fun(_) => false,
     }
 }
 

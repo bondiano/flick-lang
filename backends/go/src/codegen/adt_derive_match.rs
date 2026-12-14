@@ -257,7 +257,11 @@ fn adt_slot_of_go_type(gt: &GoType) -> Option<AdtSlot> {
         GoType::Adt(a) => Some(AdtSlot::Adt(Box::new(a.clone()))),
         GoType::Tuple(t) if !t.contains_value() => Some(AdtSlot::Tuple(Box::new(t.clone()))),
         GoType::List(elem) if !elem.contains_value() => Some(AdtSlot::List(elem.clone())),
-        GoType::Opt(_) | GoType::Record(_) | GoType::Tuple(_) | GoType::List(_) => None,
+        GoType::Opt(_)
+        | GoType::Record(_)
+        | GoType::Tuple(_)
+        | GoType::List(_)
+        | GoType::Fun(_) => None,
     }
 }
 

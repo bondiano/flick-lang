@@ -1,6 +1,6 @@
 ---
 title: "Модули и имена"
-source_hash: e3ee489721157db1
+source_hash: a2e169cded91ee88
 ---
 
 Каждый файл `.fl` — отдельный модуль.
@@ -268,11 +268,11 @@ type module Source =
 
 module App.Make(S : App.Contracts.Source) : Answer
 // App/Make.fl declares: type module Answer = answer : Int
-// App/Make.fl использует S.Key и S.value
+// App/Make.fl uses S.Key and S.value
 
 module App.Parent exposing (Chosen)
 module Chosen = App.Make(App.Argument)
-// App.Parent.Chosen можно импортировать из другого файла
+// App.Parent.Chosen can be imported from another file
 ```
 
 Параметризованный модуль принимает именованный модуль, известный во время компиляции.
@@ -682,9 +682,9 @@ let answer = unpack result as K, item in (fun _ -> 42) item
 Вход с `target = "client"` работает в браузере: никакой код, достижимый из его `main`,
 не может требовать `Server` (`FLICK-E009` с путём до этого места), поэтому
 в его бандле нет ни серверных модулей, ни секретов. Такой код обращается
-к серверу через [`server fn`](../server-fn/): клиент вызывает функцию по имени
-и не требует для этого сервисов, а серверный вход обслуживает её
-через `Server.handler`. `flick new --template fullstack` создаёт такую пару,
+к серверу через [`server fn`](../server-fn/). Клиент вызывает функцию
+по имени. Для вызова нужен `Async`. На сервере за выполнение отвечает
+`Server.handler`. `flick new --template fullstack` создаёт такую пару,
 а `flick dev` запускает серверный вход и Vite для страницы:
 
 ```toml

@@ -132,6 +132,7 @@ pub(super) fn box_plan_expr(expr: &str, plan: &SchemaPlan) -> String {
         Some(GoType::Adt(ref a)) => format!("{}({expr})", a.box_fn()),
         Some(GoType::Tuple(ref t)) => format!("{}({expr})", t.box_fn()),
         Some(GoType::List(ref elem)) => list_box_expr(expr, elem),
+        Some(GoType::Fun(_)) => unreachable!("functions are not JSON schema types"),
     }
 }
 
@@ -145,6 +146,7 @@ fn unbox_plan_expr(expr: &str, plan: &SchemaPlan) -> String {
         Some(GoType::Tuple(ref t)) => format!("{}({expr})", t.unbox_fn()),
         Some(GoType::Opt(ref r)) => opt_unbox_expr(expr, r),
         Some(GoType::List(ref elem)) => list_unbox_expr(expr, elem, true),
+        Some(GoType::Fun(_)) => unreachable!("functions are not JSON schema types"),
     }
 }
 

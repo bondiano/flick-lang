@@ -39,6 +39,7 @@ export const sidebar = [
     translations: { ru: "Начало работы" },
     items: [
       { slug: "start" },
+      { slug: "start/flick-in-y-minutes" },
       { slug: "start/getting-started" },
       { slug: "start/why" },
       { slug: "principles" },

@@ -7,8 +7,9 @@ subcommands and a handler that needs services `r` and fails with errors `e`
 (see [CLI eDSL: flags, arguments and subcommands](../../spec/08-type-programming-and-edsl/#cli-edsl-flags-arguments-and-subcommands)). Building one parses and runs nothing; `Cli.run`
 parses the arguments and only then runs the handler.
 
-The block `cli "name" { … }` is the plugin `cli` of the `std` package (see
-[plugins](../plugins/)), which every module has without an import.
+Declare the `cli` package in [project dependencies](../project/#flick-dependencies).
+The [built-in plugin](../plugins/#using-a-plugin) recognizes `cli "name" { … }`
+without an explicit plugin import. Import `Cli` to name `Cli.Command` or call `Cli.run`.
 
 ```flick
 import Cli
@@ -129,6 +130,13 @@ press at a time. The options record grows through
 handler pattern naming a field the command does not have is a type error.
 
 ## Running
+
+On Node.js, add `@flick-lang/effect-ts` to the project's `package.json`
+and run `flick install`. Set `runtime = "effect"` under `[target.js]` in
+`flick.toml`, or select it for one run with `flick run --runtime effect -- …`.
+With the default `rt` runtime the adapter must still be a dependency.
+An unavailable binding gives `FLICK-P064`. See
+[JavaScript runtime modes](../backends/#javascript-runtime-modes).
 
 `Cli.run command args` parses `args` and only then runs
 the handler of the command they name, in the current fiber, with the

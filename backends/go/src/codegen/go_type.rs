@@ -11,6 +11,7 @@ use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
 use super::arith::Native;
+pub(super) use super::fun_repr::FunRepr;
 use super::layout::{Code, call};
 use super::list_typed::{list_box_doc, list_of_depth, list_unbox_doc};
 pub(super) use super::opt_repr::{OptCon, OptPayload, OptRepr};
@@ -153,6 +154,10 @@ pub(super) enum GoType {
     /// Concrete `List T` carried unboxed as a Go slice `[]T`: converted to/from
     /// `[]flickrt.Value` at erased boundaries.
     List(Box<Self>),
+    /// Concrete typed Go function value (`func(*flickrt.Fiber, ...) R`) in
+    /// specialized code: converted to/from `flickrt.Fn`/`Fn2`/`Fn3`/`DirectOp1`
+    /// at erased `flickrt.Value` boundaries.
+    Fun(FunRepr),
 }
 
 /// A compiled Go expression together with its actual Go type (`None` means
@@ -192,22 +197,28 @@ impl GoType {
             | GoType::Record(_)
             | GoType::Adt(_)
             | GoType::Tuple(_)
-            | GoType::List(_) => None,
+            | GoType::List(_)
+            | GoType::Fun(_) => None,
         }
     }
 
     pub(super) fn needs_boxing(&self) -> bool {
         matches!(
             self,
-            GoType::Ordering | GoType::Opt(_) | GoType::Adt(_) | GoType::Tuple(_) | GoType::List(_)
+            GoType::Ordering
+                | GoType::Opt(_)
+                | GoType::Adt(_)
+                | GoType::Tuple(_)
+                | GoType::List(_)
+                | GoType::Fun(_)
         )
     }
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            GoType::Scalar(Native::Float | Native::Float32 | Native::BigInt) | GoType::List(_) => {
-                false
-            }
+            GoType::Scalar(Native::Float | Native::Float32 | Native::BigInt)
+            | GoType::List(_)
+            | GoType::Fun(_) => false,
             GoType::Scalar(_) | GoType::Ordering => true,
             GoType::Opt(r) => r.is_go_comparable(),
             GoType::Record(r) => r.is_go_comparable(),
@@ -219,6 +230,7 @@ impl GoType {
     pub(super) fn contains_value(&self) -> bool {
         match self {
             GoType::Scalar(_) | GoType::Ordering | GoType::Adt(_) => false,
+            GoType::Fun(_) => true,
             GoType::Opt(r) => r.contains_value(),
             GoType::Record(r) => r.contains_value(),
             GoType::Tuple(t) => t.contains_value(),
@@ -230,11 +242,38 @@ impl GoType {
         Self::of_depth(lang, decls, ty, 0)
     }
 
+    pub(super) fn of_specialized(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+    ) -> Option<GoType> {
+        Self::of_specialized_depth(lang, decls, ty, 0)
+    }
+
     pub(super) fn of_depth(
         lang: &Known,
         decls: &TypeDecls,
         ty: Option<&IrType>,
         depth: usize,
+    ) -> Option<GoType> {
+        Self::of_mode_depth(lang, decls, ty, depth, false)
+    }
+
+    pub(super) fn of_specialized_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+    ) -> Option<GoType> {
+        Self::of_mode_depth(lang, decls, ty, depth, true)
+    }
+
+    fn of_mode_depth(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: Option<&IrType>,
+        depth: usize,
+        allow_fun: bool,
     ) -> Option<GoType> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
@@ -262,6 +301,9 @@ impl GoType {
                 }
                 AdtShape::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Adt)
             }
+            IrType::Fun { .. } if allow_fun => {
+                FunRepr::of_depth(lang, decls, &unfolded, depth).map(GoType::Fun)
+            }
             IrType::Var(_)
             | IrType::App { .. }
             | IrType::Fun { .. }
@@ -279,6 +321,7 @@ impl GoType {
             GoType::Adt(s) => s.go_type(),
             GoType::Tuple(s) => s.go_type(),
             GoType::List(elem) => format!("[]{}", elem.go_type()),
+            GoType::Fun(f) => f.go_type(),
         }
     }
 
@@ -291,6 +334,7 @@ impl GoType {
             GoType::Adt(s) => s.unbox_doc(a, v),
             GoType::Tuple(s) => s.unbox_doc(a, v),
             GoType::List(elem) => list_unbox_doc(a, v, elem).doc,
+            GoType::Fun(f) => f.unbox_doc(a, v),
         }
     }
 
@@ -306,6 +350,7 @@ impl GoType {
             GoType::Adt(s) => s.box_doc(a, v),
             GoType::Tuple(s) => s.box_doc(a, v),
             GoType::List(elem) => list_box_doc(a, v, elem).doc,
+            GoType::Fun(f) => f.box_doc(a, v),
         }
     }
 }

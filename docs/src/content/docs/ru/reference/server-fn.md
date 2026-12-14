@@ -1,13 +1,13 @@
 ---
 title: "Серверные функции"
-source_hash: 6b852d8fcdbc03e9
+source_hash: 760b7d8090f4ac50
 ---
 
-`server fn` — функция, которая выполняется на сервере и которую любой код,
-в том числе браузерный, вызывает по имени. Это блок плагина `server` пакета
-`std`, который файл импортирует из `Server`; из одного объявления плагин
-пишет endpoint, клиентский вызов и кодеки всего, что идёт по сети, поэтому
-стороны не могут разойтись.
+Функция `server fn` выполняется на сервере. Клиент может вызвать её по имени
+даже из браузера. Укажите пакет `rpc` в [зависимостях проекта](../project/#зависимости-flick).
+По одному объявлению встроенный плагин `server` создаёт серверный маршрут,
+код для вызова с клиента и кодеки. Импортируйте `Server`, чтобы обратиться
+к сервису или обработчику.
 
 ```flick
 module App.Shop exposing (Order, OutOfStock, place)
@@ -21,16 +21,17 @@ type alias Order = { item : String; count : Float }
 type error OutOfStock = OutOfStock String
   deriving Schema
 
-/// Не больше трёх штук.
+/// count <= 3
 place : Order ->{Server.Server, App.Db.Db; OutOfStock} String
 server fn place order =
   if order.count > 3 then Fail.fail (OutOfStock order.item)
   else App.Db.save order
 ```
 
-Сигнатура прямо над `server fn` описывает то, что выполняет сервер:
-параметры, нужные сервисы и ошибки. Выполняется только последняя стрелка:
-`String -> Float ->{Server.Server} String` принимает два параметра. Вызывающий код видит другой тип:
+Сигнатура над `server fn` задаёт параметры функции, нужные серверу сервисы
+и возможные ошибки. Эффекты указывают у последней стрелки. Например, функция
+типа `String -> Float ->{Server.Server} String` принимает два аргумента.
+Для клиента у функции `place` другая сигнатура.
 
 ```flick
 # import Rpc
@@ -38,15 +39,15 @@ server fn place order =
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
-place : Order ->{; Rpc.ClientError, OutOfStock} String
+place : Order ->{Async; Rpc.ClientError, OutOfStock} String
 # let place order = order.item
 ```
 
-Вызову не нужны сервисы, поэтому он допустим в коде, достижимом из клиентской точки входа
-(`target = "client"`, см. `FLICK-E009`), и это
-обычная задача: `Atom.task (task { place order })` или тело action.
-Объявленная ошибка возвращается как есть; `Rpc.ClientError` значит, что
-вызов не дошёл до сервера или ответ не декодировался. Вызов идёт по пути
+Клиентский вызов может приостановиться, поэтому ему нужен `Async`.
+Сервисы `Server.Server` и `App.Db.Db` предоставляет сервер. На клиенте
+вызов можно поместить в обработчик или в задачу `Atom.task (task { place order })`.
+Ошибку `OutOfStock` клиент получит без изменений. Ошибка `Rpc.ClientError`
+означает, что запрос не дошёл до сервера или клиент не смог декодировать ответ. Вызов идёт по пути
 `Server.path` (`/_flick/fn`) на origin ближайшего `Server.with_origin`, а
 без него в браузере — на origin страницы (см.
 [Вне браузера](#вне-браузера)).
@@ -79,7 +80,7 @@ place : Order ->{; Rpc.ClientError, OutOfStock} String
 # type alias Order = { item : String; count : Float }
 # type error OutOfStock = OutOfStock String
 #
-# place : Order ->{; Rpc.ClientError, OutOfStock} String
+# place : Order ->{Async; Rpc.ClientError, OutOfStock} String
 # let place order = order.item
 #
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit

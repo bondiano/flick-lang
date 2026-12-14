@@ -270,7 +270,8 @@ The checker relates `none` to the rest as follows:
 `task { body }` builds an `Eff r e a` without running it; the calls of the body
 count against `r` and `e`. `await t` runs `t` once in the current fiber and
 removes exactly one layer: awaiting `Eff r e (Eff r2 e2 a)` gives an
-`Eff r2 e2 a`. Awaiting something that is not an `Eff` is `FLICK-T003`.
+`Eff r2 e2 a`. The operand can also be a [lazy value](#lazy) or any other
+type with an [`Awaitable` instance](#awaitable).
 
 `Effect.void : Eff none none Unit` is a reusable cold computation that succeeds
 with `()`, needs no services and has no expected errors. Use it when an `Eff`
@@ -299,6 +300,29 @@ let twice job = await job + await job
   in the module's interface, and works where the function is called by its
   name. A pipe `x |> f` evaluates `x` first, as ever.
 - `~` goes only on a parameter of type `Eff` (`FLICK-T076`).
+
+### `Awaitable`
+
+`await value` calls `Awaitable.await value`. In `Awaitable t r e a`, the
+operand type `t` determines the required services `r`, the possible typed
+errors `e` and the result type `a`. Flick provides instances for `Eff` and
+`Lazy`. Here `Ready` holds a value that needs no work to produce.
+
+```flick
+type Ready a = Ready a
+
+instance Awaitable (Ready a) {} {} a =
+  let await (Ready x) = x
+
+unwrap : Awaitable t r e a => t ->{r; e} a
+let unwrap value = await value
+
+answer : Unit ->{} Int
+let answer () = unwrap (Ready 42)
+```
+
+`unwrap` works with all three types. A plain integer has no instance,
+so `await 42` reports [`E-AWAITABLE-MISSING`](../errors/e-awaitable-missing/).
 
 ## `lazy`
 

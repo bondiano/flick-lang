@@ -74,7 +74,11 @@ Each submitted phrase is compiled incrementally as its own virtual module
   module (`module Inner exposing (x) =`) is private to its source file, and
   each phrase is a file of its own, so only its phrase can use it.
 - **Typed holes (`_`)** report `FLICK-T024` with the inferred hole type and
-  type-directed candidate fits in scope.
+  type-directed candidate fits in scope. This applies even to a direct
+  argument. Given `let tag l x r = l ++ x ++ r`, the phrase
+  `"4A" |> tag "[" _ "]"` asks for a `String`. In a
+  [source file](../syntax/#expressions) it fills the missing argument.
+  To compute the same value in the REPL, write `tag "[" "4A" "]"`.
 - **Errors and `:fix` / `:fix!`**: diagnostics map directly to `<repl:N>` line
   and column spans without leaking internal wrapper code. When a failed phrase
   carries safe fixes, `:fix` previews them and prompts for confirmation, while

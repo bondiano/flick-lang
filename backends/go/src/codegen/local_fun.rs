@@ -93,7 +93,7 @@ impl<'a> Gen<'a> {
             effects,
             types,
             ..
-        } = shape::function(self.input, decls, 0, params, body)
+        } = shape::function_with_fun(self.input, decls, 0, params, body, self.specialized)
         else {
             return None;
         };
@@ -129,8 +129,14 @@ impl<'a> Gen<'a> {
     }
 
     /// Evaluates `ExprKind::Local(name)`, wrapping direct local functions on demand.
-    pub(super) fn local_expr(&mut self, name: &str, want: Want<'_>) -> Typed<'a> {
+    pub(super) fn local_expr(&mut self, e: &Expr, name: &str, want: Want<'_>) -> Typed<'a> {
         if let Some(lf) = self.local_funcs.get(name).cloned() {
+            if self.specialized
+                && !matches!(want, Want::Value)
+                && let Some(t) = self.local_fun_typed(e, &lf, want)
+            {
+                return t;
+            }
             return Typed {
                 code: self.local_func_value(&lf),
                 ty: None,
@@ -148,27 +154,15 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// Resolves `ExprKind::Local(name)` as an application head, returning
+    /// Resolves a direct local function `lf` as an application head, returning
     /// `(make, given, arity, effects, takes_fiber)`.
-    pub(super) fn local_app_target(
+    pub(super) fn direct_local_app_target(
         &mut self,
-        name: &str,
+        lf: LocalFunc<'a>,
     ) -> (Call<'a>, Vec<Code<'a>>, usize, u64, bool) {
-        if let Some(lf) = self.local_direct_shape(name) {
-            self.register_types(&lf.types);
-            let make = callee_with_fiber(self.a, lf.var, 0, lf.types, lf.takes_fiber);
-            (make, Vec::new(), lf.params, lf.effects, lf.takes_fiber)
-        } else {
-            let f = self.local_expr(name, Want::Value).code;
-            let f = self.spill(f);
-            (
-                Box::new(move |_, _: &[Code<'a>]| f),
-                Vec::new(),
-                0,
-                0,
-                false,
-            )
-        }
+        self.register_types(&lf.types);
+        let make = callee_with_fiber(self.a, lf.var, 0, lf.types, lf.takes_fiber);
+        (make, Vec::new(), lf.params, lf.effects, lf.takes_fiber)
     }
 
     /// Emits a contiguous run of `rec: true` `Stmt::Fun` statements, pre-declaring
@@ -197,7 +191,10 @@ impl<'a> Gen<'a> {
 
         let mut plans = Vec::with_capacity(run.len());
         for ((stmt, shape), takes_fiber) in run.iter().zip(shapes).zip(takes_fiber_vec) {
-            let Stmt::Fun { name, .. } = stmt else {
+            let Stmt::Fun {
+                name, dicts, value, ..
+            } = stmt
+            else {
                 unreachable!("rec fun run contains only Stmt::Fun");
             };
             self.go_types.remove(name);
@@ -219,15 +216,26 @@ impl<'a> Gen<'a> {
                         takes_fiber,
                     },
                 );
-                plans.push(Some((l, effects, types, takes_fiber)));
+                plans.push((Some((l, effects, types, takes_fiber)), None));
+            } else if dicts.is_empty()
+                && self.specialized
+                && let Some(gt @ GoType::Fun(_)) = self.go_type_of(value.ty.as_deref())
+            {
+                self.local_funcs.remove(name);
+                self.register_go_type(&gt);
+                let fun_ty = a.alloc_str(&gt.go_type());
+                self.emit(docvec![a, "var ", l, " ", fun_ty]);
+                self.emit_guard(l);
+                self.go_types.insert(name.clone(), gt.clone());
+                plans.push((None, Some((l, gt))));
             } else {
                 self.local_funcs.remove(name);
                 self.emit(docvec![a, "var ", l, " flickrt.Value"]);
                 self.emit_guard(l);
-                plans.push(None);
+                plans.push((None, None));
             }
         }
-        for (stmt, plan) in run.iter().zip(plans) {
+        for (stmt, (plan, fun_plan)) in run.iter().zip(plans) {
             let Stmt::Fun {
                 name, dicts, value, ..
             } = stmt
@@ -249,6 +257,8 @@ impl<'a> Gen<'a> {
                     takes_fiber,
                 );
                 self.emit(docvec![a, l, " = ", closure_doc]);
+            } else if let Some((l, gt)) = fun_plan {
+                self.emit_typed_fun_assign(name, l, true, value, &gt);
             } else {
                 let l = a.alloc_str(&names::local(name));
                 self.emit_untyped_fun_assign(name, l, true, dicts, value);
@@ -372,6 +382,18 @@ impl<'a> Gen<'a> {
         self.forget_schema_local(name);
         self.local_funcs.remove(name);
         let l = a.alloc_str(&names::local(name));
+        if dicts.is_empty()
+            && self.specialized
+            && let Some(gt @ GoType::Fun(_)) = self.go_type_of(value.ty.as_deref())
+        {
+            self.register_go_type(&gt);
+            let fun_ty = a.alloc_str(&gt.go_type());
+            self.emit(docvec![a, "var ", l, " ", fun_ty]);
+            self.emit_guard(l);
+            self.emit_typed_fun_assign(name, l, false, value, &gt);
+            self.go_types.insert(name.to_owned(), gt);
+            return;
+        }
         self.emit(docvec![a, "var ", l, " flickrt.Value"]);
         self.emit_guard(l);
         self.emit_untyped_fun_assign(name, l, false, dicts, value);

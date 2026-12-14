@@ -1,6 +1,6 @@
 ---
 title: "Flick Specification"
-source_hash: 089322db3d6f94a0
+source_hash: 921c7a0d0a5fee9d
 ---
 
 This specification is the normative description of the Flick language as implemented by this compiler. Its chapters state the rules every program follows, with the reasoning a reader needs to apply them. The [reference](../reference/syntax/) pages describe the same language in more detail: the exact grammar, the diagnostics of the checker, the standard library and the code each target generates. Where a chapter and a reference page cover one topic, the chapter states the rule and links the page.
@@ -31,7 +31,7 @@ This specification is the normative description of the Flick language as impleme
 - **Higher-order API:** `List.map` takes a pure callback, `List.map_effect` runs a runtime callback in order, `parallel_all` takes an explicit concurrency limit; there is no effect-polymorphic `map` ([Higher-order functions](./04-higher-order/)).
 - **Lifetime:** fresh regions checked by use, no early close ([regions](../reference/regions/)).
 - **Errors and concurrency:** typed recovery over an opaque `Failure`, `Exit` and `RawCause`, the full `Cause` on every backend; structured combinators, a scoped supervisor, `race` and `timeout`; atomic `Ref`; layers shared by identity and memoized ([Errors, services, resources and concurrency](./05-errors-and-concurrency/)).
-- **FFI:** `foreign` declarations with the modes `pure`, `sync`, `async`, `effect` and `blocked`, checked against `.d.ts` ([FFI](../reference/ffi/)).
+- **FFI:** `foreign` uses the signature to distinguish synchronous calls from promises. Bindings can also specify `pure`, `effect` or `blocked` ([FFI modes](../reference/ffi/#modes)).
 - **Schema:** `deriving Schema`, explicit codecs, strict exporters ([schemas](../reference/schema/)).
 - **SQL:** a typed PostgreSQL eDSL whose queries are pure values ([SQL](../reference/sql/)).
 - **UI:** `ui { ... }` on React, state in atoms, actions with an explicit event policy, server rendering with a registry per request; no JSX and no React hooks ([user interfaces](../reference/ui/)).

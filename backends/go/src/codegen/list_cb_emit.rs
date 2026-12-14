@@ -57,10 +57,9 @@ impl<'a> Gen<'a> {
             let xs_doc = self.eval_slice_arg(xs_opt, piped, list_gt);
             (xs_doc, cb_doc)
         } else {
-            let cb_v = self.expr(cb_expr);
-            let cb_s = self.spill(cb_v);
+            let cb_t = self.eval_cb_spilled(cb_expr);
             let xs_doc = self.eval_slice_arg(xs_opt, piped, list_gt);
-            let cb_doc = self.dynamic_cb1(cb_s.doc, sig.0.as_ref(), sig.1.as_ref());
+            let cb_doc = self.finish_cb1_doc(cb_t, sig.0, sig.1.as_ref());
             (xs_doc, cb_doc)
         }
     }
@@ -84,11 +83,9 @@ impl<'a> Gen<'a> {
             let xs_doc = self.eval_slice_arg(xs_opt, piped, list_gt);
             (xs_doc, cb_doc)
         } else {
-            let cb_v = self.expr(cb_expr);
-            let cb_s = self.spill(cb_v);
+            let cb_t = self.eval_cb_spilled(cb_expr);
             let xs_doc = self.eval_slice_arg(xs_opt, piped, list_gt);
-            let cb_doc =
-                self.dynamic_cb2(cb_s.doc, param_tys.0.as_ref(), param_tys.1.as_ref(), ret_ty);
+            let cb_doc = self.finish_cb2_doc(cb_t, param_tys.0, param_tys.1, ret_ty);
             (xs_doc, cb_doc)
         }
     }
@@ -148,9 +145,8 @@ impl<'a> Gen<'a> {
         if let Some((params, body)) = peel_pure_lambda(cb_expr, 1) {
             return self.emit_lambda_cb(&[params[0]], &[p0_ty], ret_ty, body);
         }
-        let cb_v = self.expr(cb_expr);
-        let cb_s = self.spill(cb_v);
-        self.dynamic_cb1(cb_s.doc, p0_ty.as_ref(), ret_ty)
+        let cb_t = self.eval_cb_spilled(cb_expr);
+        self.finish_cb1_doc(cb_t, p0_ty, ret_ty)
     }
 
     pub(super) fn compile_cb2(
@@ -173,9 +169,8 @@ impl<'a> Gen<'a> {
         if let Some((params, body)) = peel_pure_lambda(cb_expr, 2) {
             return self.emit_lambda_cb(&params, &[p0_ty, p1_ty], ret_ty, body);
         }
-        let cb_v = self.expr(cb_expr);
-        let cb_s = self.spill(cb_v);
-        self.dynamic_cb2(cb_s.doc, p0_ty.as_ref(), p1_ty.as_ref(), ret_ty)
+        let cb_t = self.eval_cb_spilled(cb_expr);
+        self.finish_cb2_doc(cb_t, p0_ty, p1_ty, ret_ty)
     }
 
     pub(super) fn try_partial_direct_cb(
