@@ -26,6 +26,8 @@ mod builtin_sources;
 mod builtins;
 #[cfg(not(target_arch = "wasm32"))]
 mod c_forms;
+#[cfg(test)]
+mod cache_test_support;
 mod call_args;
 mod calls;
 mod cells;
@@ -286,6 +288,9 @@ pub fn check_with_evidence(
     (diagnostics, evidence)
 }
 
+#[cfg(test)]
+pub(in crate::types) use cache_test_support::{SolverTelemetry, check_with_cache_mode};
+
 /// [`check`], also returning what code generation needs to know.
 pub fn check_typed(
     module: &Module,
@@ -494,6 +499,17 @@ fn run_in_mode(
     mode: BuiltinCheckMode,
 ) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     let mut checker = checker_in(module, imported, builtins, options, context);
+    finish_run_in_mode(&mut checker, module, imported, interface, context, mode)
+}
+
+fn finish_run_in_mode<'a>(
+    checker: &mut Checker<'a>,
+    module: &Module<'a>,
+    imported: &dyn Fn(&str) -> Option<Interface>,
+    interface: &mut Interface,
+    context: StaticContext<'a>,
+    mode: BuiltinCheckMode,
+) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     checker.mode = mode;
     checker
         .classes
@@ -516,7 +532,11 @@ fn run_in_mode(
         if let Ok(support) = checker.collect_support_types(interface) {
             interface.support_types = support;
         }
-        return (checker.diagnostics, Typing::default(), Vec::new());
+        return (
+            mem::take(&mut checker.diagnostics),
+            Typing::default(),
+            Vec::new(),
+        );
     }
     for export in &interface.exports {
         if export.entity.module == module.name
@@ -564,11 +584,11 @@ fn run_in_mode(
     let typing = checker.finish_typing_with(context);
     #[cfg(not(target_arch = "wasm32"))]
     if !checker.builtin {
-        checker.classes.stats.emit();
+        checker.classes.emit_stats();
     }
-    let mut evidence = checker.classes.evidence;
+    let mut evidence = mem::take(&mut checker.classes.evidence);
     evidence.sort_by_key(|(span, _)| (span.start, span.end));
-    (checker.diagnostics, typing, evidence)
+    (mem::take(&mut checker.diagnostics), typing, evidence)
 }
 
 include!("beside_syntax.rs");

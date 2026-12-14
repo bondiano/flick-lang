@@ -160,6 +160,7 @@ impl<'b> Env<'b> {
     // The complete semantic tree has already passed validation before any
     // source names, values or instances are installed.
     fn learn_public(&mut self, interface: &Interface) {
+        self.generation = self.generation.wrapping_add(1);
         for child in interface.modules.values() {
             self.learn_public(child);
         }
@@ -215,6 +216,7 @@ impl<'b> Env<'b> {
     }
 
     pub fn add_instance(&mut self, instance: Instance) {
+        self.generation = self.generation.wrapping_add(1);
         self.instances.push(instance);
     }
 

@@ -1,15 +1,26 @@
 //! Instance solver: givens, superclasses, row primitives, structural instances,
 //! and coherence-checked instances under a per-definition step budget.
 
+mod cache;
 mod closure;
 mod instances;
 mod overlay;
 
+use std::cell::OnceCell;
 use std::mem;
+use std::rc::Rc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
-use super::assumes;
+#[cfg(any(test, not(target_arch = "wasm32")))]
+pub(in crate::types) use cache::CacheCounters;
+#[cfg(test)]
+pub(in crate::types) use cache::CacheMode;
+pub(super) use cache::SolverCache;
+use cache::{ContextSummary, EntailCacheBegin};
+#[cfg(test)]
+pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
+
 use super::matching::{Match, Subst};
 use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, which};
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,7 +52,7 @@ pub type Givens = [(Type, Dict)];
 
 /// One dictionary construction step applied to a quantified superclass base
 /// once its premises are solved.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum QuantStep {
     /// Apply the quantified dictionary function to the solved premise
     /// dictionaries at these indices of [`QuantGiven::premises`].
@@ -68,6 +79,16 @@ pub struct QuantGiven {
 pub struct ClosedGivens {
     pub atomic: Vec<(Type, Dict)>,
     pub quant: Vec<QuantGiven>,
+    context_cache: OnceCell<Option<Rc<ContextSummary>>>,
+}
+
+impl ClosedGivens {
+    fn context_summary(&self) -> Option<Rc<ContextSummary>> {
+        self.context_cache
+            .get_or_init(|| ContextSummary::build(self))
+            .as_ref()
+            .map(Rc::clone)
+    }
 }
 
 impl Checker<'_> {
@@ -141,7 +162,7 @@ impl Checker<'_> {
                 // under the equalities of the GADT branches it is from
                 let outcome = self.under(&w.givens, |this| {
                     let previous = mem::replace(&mut this.classes.local, w.local.clone());
-                    let givens = this.closure(&w.givens);
+                    let givens = this.closure_cached(&w.givens);
                     let c = this.canon(&w.constraint);
                     progress |= c != w.constraint;
                     w.constraint = c;
@@ -293,7 +314,7 @@ impl Checker<'_> {
         } else {
             None
         };
-        let givens = self.closure(givens);
+        let givens = self.closure_cached(givens);
         let c = self.canon(c);
         let outcome = self.entail(&c, &givens, &mut Vec::new());
         #[cfg(not(target_arch = "wasm32"))]
@@ -338,20 +359,37 @@ impl Checker<'_> {
                 }
             }
         }
+        let start_depth = u32::try_from(chain.len()).unwrap_or(u32::MAX);
+        let prev_max_depth = self.classes.derivation_max_depth;
+        self.classes.derivation_max_depth = start_depth;
         let outcome = if self.classes.steps > limits.steps || chain.len() > limits.depth as usize {
             Outcome::Budget(chain.clone())
         } else {
-            self.entail_one(c, givens, chain)
+            self.entail_one(c, givens, chain, start_depth)
         };
+        let reached = self.classes.derivation_max_depth;
+        self.classes.derivation_max_depth = prev_max_depth.max(reached);
         chain.pop();
         outcome
     }
 
-    fn entail_one(&mut self, c: &Type, givens: &ClosedGivens, chain: &mut Vec<Type>) -> Outcome {
+    fn entail_one(
+        &mut self,
+        c: &Type,
+        givens: &ClosedGivens,
+        chain: &mut Vec<Type>,
+        start_depth: u32,
+    ) -> Outcome {
         if matches!(c, Type::Forall { .. }) {
+            if self.classes.ground_class_trace.is_some() {
+                self.classes.ground_trace_tainted = true;
+            }
             return self.entail_quantified(c, givens, chain);
         }
         let Some(((module, name), args)) = split(c) else {
+            if self.classes.ground_class_trace.is_some() {
+                self.classes.ground_trace_tainted = true;
+            }
             // An abstract predicate can only be discharged by the matching
             // assumption. Inference may still discover a concrete class.
             return if !super::predicate_parameter(c) {
@@ -367,81 +405,68 @@ impl Checker<'_> {
         let (module, name) = (module.to_owned(), name.to_owned());
         let args: Vec<Type> = args.into_iter().cloned().collect();
         if c.contains(&mut |t| *t == Type::Error) {
+            if self.classes.ground_class_trace.is_some() {
+                self.classes.ground_trace_tainted = true;
+            }
             return Outcome::Solved(Dict::Error);
         }
-        let ground =
-            !c.contains(&mut |t| matches!(t, Type::Meta(_) | Type::Skolem(_) | Type::Var(_)));
-        let key = ground.then(|| c.clone());
+        let is_all_fields = lang::is(Lang::AllFields, &module, &name);
+        if let Some(trace) = self.classes.ground_class_trace.as_mut() {
+            let class_key = (module.clone(), name.clone());
+            if !trace.contains(&class_key) {
+                trace.push(class_key);
+            }
+            if is_all_fields {
+                self.classes.ground_trace_tainted = true;
+            }
+        }
         if let Some((_, dict)) = givens
             .atomic
             .iter()
             .find(|(g, _)| g == c || self.given_serves(c, g) == Match::Yes)
         {
+            if self.classes.ground_class_trace.is_some() {
+                self.classes.ground_trace_tainted = true;
+            }
             return Outcome::Solved(dict.clone());
         }
-        if self.classes.excluding.is_none()
-            && let Some(k) = key.as_ref()
+        let cache_state =
+            match self.begin_entail_cache(c, (&module, &name), givens, chain.len(), start_depth) {
+                EntailCacheBegin::Hit(outcome) => return outcome,
+                EntailCacheBegin::Miss(state) => state,
+            };
+        let outcome = match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain)
         {
-            if givens.quant.is_empty() {
-                if let Some(dict) = self.classes.cache.get(k) {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if self.classes.stats.enabled {
-                        self.classes.stats.cache_hits =
-                            self.classes.stats.cache_hits.saturating_add(1);
-                    }
-                    return Outcome::Solved(dict.clone());
-                }
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.classes.stats.enabled {
-                    self.classes.stats.cache_misses =
-                        self.classes.stats.cache_misses.saturating_add(1);
-                }
-            } else {
-                #[cfg(not(target_arch = "wasm32"))]
-                if self.classes.stats.enabled {
-                    self.classes.stats.cache_bypassed_quant =
-                        self.classes.stats.cache_bypassed_quant.saturating_add(1);
-                }
-            }
-        }
-        match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain) {
             super::solve_support::AtomicFdResult::Conflict(paths) => {
-                return Outcome::Conflict(c.clone(), paths);
+                Outcome::Conflict(c.clone(), paths)
             }
-            super::solve_support::AtomicFdResult::Improved(outcome) => return outcome,
-            super::solve_support::AtomicFdResult::None => {}
-        }
-        let outcome = if let Some(class) = which(&RECORD_CLASSES, &module, &name) {
-            self.primitive(c, class, &args, givens, chain)
-        } else if lang::is(Lang::Detached, &module, &name) {
-            self.detached(c, &args, &givens.atomic, Lang::Detached)
-        } else if lang::is(Lang::NoControl, &module, &name) {
-            self.detached(c, &args, &givens.atomic, Lang::NoControl)
-        } else if let Some(class) = Self::is_ownership_class(&module, &name) {
-            self.solve_ownership(c, &args, &givens.atomic, class)
-        } else if Self::structural(&module, &name)
-            && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
-        {
-            if let Some(conflict) =
-                self.structural_quant_conflict(c, (&module, &name), &args, givens)
-            {
-                conflict
-            } else {
-                self.structural_instance(c, givens, chain)
+            super::solve_support::AtomicFdResult::Improved(outcome) => outcome,
+            super::solve_support::AtomicFdResult::None => {
+                if let Some(prim) = which(&RECORD_CLASSES, &module, &name) {
+                    self.primitive(c, prim, &args, givens, chain)
+                } else if lang::is(Lang::Detached, &module, &name) {
+                    self.detached(c, &args, &givens.atomic, Lang::Detached)
+                } else if lang::is(Lang::NoControl, &module, &name) {
+                    self.detached(c, &args, &givens.atomic, Lang::NoControl)
+                } else if let Some(own) = Self::is_ownership_class(&module, &name) {
+                    self.solve_ownership(c, &args, &givens.atomic, own)
+                } else if Self::structural(&module, &name)
+                    && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
+                {
+                    if let Some(conflict) =
+                        self.structural_quant_conflict(c, (&module, &name), &args, givens)
+                    {
+                        conflict
+                    } else {
+                        self.structural_instance(c, givens, chain)
+                    }
+                } else {
+                    self.by_instance(c, (&module, &name), &args, givens, chain)
+                }
             }
-        } else {
-            self.by_instance(c, (&module, &name), &args, givens, chain)
         };
-        if self.classes.excluding.is_none()
-            && let (Some(key), Outcome::Solved(dict)) = (key, &outcome)
-            && !assumes(dict)
-        {
-            self.classes.cache.insert(key, dict.clone());
-            #[cfg(not(target_arch = "wasm32"))]
-            if self.classes.stats.enabled {
-                self.classes.stats.cache_inserts =
-                    self.classes.stats.cache_inserts.saturating_add(1);
-            }
+        if let Some(state) = cache_state {
+            self.finish_entail_cache(c, (&module, &name), state, start_depth, &outcome);
         }
         outcome
     }

@@ -192,11 +192,12 @@ impl Checker<'_> {
         if self.classes.givens.is_empty() && self.classes.local.is_empty() {
             return Vec::new();
         }
-        self.closure(&self.classes.givens)
+        self.closure_cached(&self.classes.givens)
             .atomic
-            .into_iter()
+            .iter()
             .map(|(_, dict)| dict)
             .filter(|dict| matches!(dict, Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. }))
+            .cloned()
             .collect()
     }
 
