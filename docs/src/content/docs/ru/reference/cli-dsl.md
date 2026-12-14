@@ -1,6 +1,6 @@
 ---
 title: "Приложения командной строки"
-source_hash: 6566ba22daeb19e2
+source_hash: 367d214ded90cbe6
 ---
 
 `Cli.Command r e` описывает флаги, позиционные аргументы, подкоманды
@@ -96,8 +96,14 @@ greet : Cli.Command {Host.Console} none
 let greet =
   Cli.command "greet"
     |> Cli.description "Prints a greeting"
-    |> Cli.flag (Record.label : Record.Label "loud") [] "Print in capitals" Cli.switch
-    |> Cli.flag (Record.label : Record.Label "times") ["n"] "How many times" (Cli.default 1)
+    |> Cli.flag
+      (Record.label : Record.Label "loud")
+      { aliases = []; help = "Print in capitals" }
+      Cli.switch
+    |> Cli.flag
+      (Record.label : Record.Label "times")
+      { aliases = ["n"]; help = "How many times" }
+      (Cli.default 1)
     |> Cli.arg (Record.label : Record.Label "name") "Who to greet" Cli.required
     |> Cli.handle (fun { loud; times; name } -> Platform.stdout_line name)
 ```

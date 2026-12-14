@@ -87,6 +87,10 @@ test("writePublicExplanations writes all registered explain files and prunes sta
     const count = writePublicExplanations(dir);
     assert.equal(count, expected.size);
     assert.equal(readFileSync(path.join(dir, "E021.md"), "utf8"), expected.get("E021.md"));
+    for (const code of ["S020", "T039"]) {
+      const text = readFileSync(path.join(dir, `${code}.md`), "utf8");
+      assert.ok(text.includes("```flick fail " + code), code);
+    }
     assert.throws(() => readFileSync(path.join(dir, "STALE.md"), "utf8"));
   } finally {
     rmSync(dir, { recursive: true, force: true });

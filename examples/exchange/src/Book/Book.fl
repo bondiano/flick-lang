@@ -36,9 +36,8 @@ type Book =
     tickets : Int
   }
 
-/// What placing one order has changed so far: the live map and the events,
-/// in order, and the ticket the order rests under if it does.
-type alias Pass = { live : Live; events : List Event; ticket : Int }
+/// The incoming order, its ticket, and the changes made while filling it.
+type alias Pass = { order : Order; live : Live; events : List Event; ticket : Int }
 
 empty : Book
 let empty =
@@ -69,17 +68,12 @@ let rec top live queue =
     | Some left -> (queue, Some (order, left))
     | None -> top live (without_top queue)
 
-/// Fills up to `qty` of the order `taker` from `queue` while `crosses`
+/// Fills up to `qty` of the incoming order from `queue` while `crosses`
 /// holds for the best price there: the quantity left and the queue after.
 sweep :
   Ord p =>
-  Int ->
-  (Int -> Bool) ->
-  Int ->
-  PriorityQueue p Resting ->
-  Pass ->
-  (Int, PriorityQueue p Resting, Pass)
-let rec sweep taker crosses qty queue pass =
+  (Int -> Bool) -> Int -> PriorityQueue p Resting -> Pass -> (Int, PriorityQueue p Resting, Pass)
+let rec sweep crosses qty queue pass =
   if qty == 0 then
     (0, queue, pass)
   else
@@ -88,9 +82,9 @@ let rec sweep taker crosses qty queue pass =
       let filled = Int.min qty left
       let events =
         pass.events
-          ++ [Traded { taker = taker; maker = maker.id; price = maker.price; qty = filled }]
+          ++ [Traded { taker = pass.order.id; maker = maker.id; price = maker.price; qty = filled }]
       if filled == left then
-        sweep taker crosses (qty - filled) (without_top cleaned) {
+        sweep crosses (qty - filled) (without_top cleaned) {
           ...pass
           live = HashMap.remove maker.id pass.live
           events = events
@@ -103,9 +97,9 @@ let rec sweep taker crosses qty queue pass =
 /// Rests the unfilled `left` of a limit order in `queue`, at the priority
 /// its price has there; a market order drops it.
 rest :
-  Ord p =>
-  (Int -> p) -> Order -> Int -> PriorityQueue p Resting -> Pass -> (PriorityQueue p Resting, Pass)
-let rest priority order left queue pass =
+  Ord p => (Int -> p) -> Int -> PriorityQueue p Resting -> Pass -> (PriorityQueue p Resting, Pass)
+let rest priority left queue pass =
+  let order = pass.order
   if left == 0 then
     (queue, pass)
   else
@@ -134,16 +128,16 @@ let crosses = fun
 place : Order -> Book -> (Book, List Event)
 let place order (Book book) =
   let matches = crosses order.side order.price
-  let start = { live = book.live; events = []; ticket = book.tickets }
+  let start = { order = order; live = book.live; events = []; ticket = book.tickets }
   let tickets = book.tickets + 1
   match order.side with
   | Buy ->
-    let (left, asks, filled) = sweep order.id matches order.qty book.asks start
-    let (bids, pass) = rest BidPrice order left book.bids filled
+    let (left, asks, filled) = sweep matches order.qty book.asks start
+    let (bids, pass) = rest BidPrice left book.bids filled
     (Book { bids = bids; asks = asks; live = pass.live; tickets = tickets }, pass.events)
   | Sell ->
-    let (left, bids, filled) = sweep order.id matches order.qty book.bids start
-    let (asks, pass) = rest identity order left book.asks filled
+    let (left, bids, filled) = sweep matches order.qty book.bids start
+    let (asks, pass) = rest identity left book.asks filled
     (Book { bids = bids; asks = asks; live = pass.live; tickets = tickets }, pass.events)
 
 /// Why the book refuses to place `order`, if it does.

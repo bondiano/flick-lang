@@ -107,8 +107,10 @@ let seg_btn active disabled label act =
       }
       [Ui.text label])
 
-render_bc_header : Atom.Writable Model -> Model -> Int -> BcView -> String -> Ui
-let render_bc_header model m cell_id bc raw_text =
+render_bc_header : Atom.Writable Model -> Model -> Cell -> String -> Ui
+let render_bc_header model m cell raw_text =
+  let cell_id = cell.id
+  let bc = cell.output.bytecode
   let total_fns = bc.stats.phrase_functions + bc.stats.session_functions
   let all_mode = bc.bc_scope == "all"
   let raw_mode = bc.view_mode == "raw"
@@ -267,8 +269,10 @@ let render_region_badge locale fn =
         text (tr locale ("vm-only" ++ reason) ("только ВМ" ++ reason))
     }
 
-render_function_card : Atom.Writable Model -> Locale -> Int -> Int -> BcFuncView -> Ui
-let render_function_card model locale cell_id focused_fn fn =
+render_function_card : Atom.Writable Model -> Locale -> Cell -> BcFuncView -> Ui
+let render_function_card model locale cell fn =
+  let cell_id = cell.id
+  let focused_fn = cell.output.bytecode.focused_fn
   let card_id = "fr-bc-fn-" ++ show cell_id ++ "-" ++ show fn.index
   let cls =
     "fr-bc-fn"
@@ -430,7 +434,7 @@ let render_bytecode_body model m cell =
   let visible_fns = if all_mode then bc.functions else List.filter .in_phrase bc.functions
   ui {
     div { class_name = "fr-bc" }
-      render_bc_header model m cell.id bc raw_text
+      render_bc_header model m cell raw_text
       render_bc_telemetry m.locale all_mode bc.stats
       if bc.view_mode == "raw" then
         pre { class_name = "fr-bc-raw" } (text raw_text)
@@ -460,6 +464,6 @@ let render_bytecode_body model m cell =
             empty
           div { class_name = "fr-bc-fn-list" }
             Ui.fragment
-              List.map (render_function_card model m.locale cell.id bc.focused_fn) visible_fns
+              List.map (render_function_card model m.locale cell) visible_fns
           render_pools_drawer model m.locale cell.id bc
   }

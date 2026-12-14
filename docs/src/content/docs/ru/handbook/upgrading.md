@@ -1,7 +1,7 @@
 ---
 title: Переход на версию 0.2
 description: Изменения после Flick 0.1.0 и инструкции по обновлению проекта до версии 0.2.
-source_hash: 44b6a64eaf49fb10
+source_hash: 9cce3d1e9913e015
 ---
 
 До версии 1.0 минорные выпуски могут содержать несовместимые изменения.
@@ -11,6 +11,19 @@ source_hash: 44b6a64eaf49fb10
 перенесены из компилятора в плагин `std`; библиотеки компилируются из исходников.
 На этой странице перечислены все изменения после 0.1.0 и способы обновления
 проекта.
+
+## Сборки из исходников после 0.3
+
+В четырёх функциях параметры теперь объединены в записи. Порядок внешних аргументов показан в таблице. Обновите компилятор, пакеты и рантаймы вместе.
+
+| Функция | Новый вызов |
+| - | - |
+| `Cli.flag` | `Cli.flag label { aliases = names; help = text } multi spec` |
+| `Http.ClientRequest.make_with` | `Http.ClientRequest.make_with method url { urlParams = params; hash = hash; headers = headers; body = body }` |
+| `Crypto.pbkdf2` | `Crypto.pbkdf2 { algorithm = alg; iterations = rounds; length = len } salt password` |
+| `Route.path` | `Route.path constructor { path = path; segments = segments; query = query; optional = optional }` |
+
+В SDK передавайте `Plugin.Quote.binding` запись `BindingSpec` после диапазона исходного кода, а `Plugin.Ir.fold_bodies` — запись `BodyScope` перед функцией свёртки и начальным значением. Переведите [обработчики плагина](../../reference/plugins/) на записи запросов и заново сгенерируйте точку входа. Контракт WIT остался прежним. Линтер по умолчанию предупреждает с пятого параметра. Для экспорта `derive` задайте [лимит по полному имени](../../reference/project/).
 
 ## Как обновиться
 

@@ -312,6 +312,7 @@ impl Checking<'_> {
                 options,
                 &mut interface,
                 types::StaticContext {
+                    max_params_by_function: read.max_params_by_function,
                     dictionaries: &local_dictionaries,
                     witnesses: &witnesses,
                     #[cfg(not(target_arch = "wasm32"))]

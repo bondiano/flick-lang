@@ -19,9 +19,9 @@ func TestCliWizardPrintsAsEffect(t *testing.T) {
 		})
 	}
 	greet := CliSpecDescription("Prints a greeting", CliSpecCommand("greet"))
-	greet = CliSpecFlag(text, nil, nil, "loud", []Value{}, "Print in capitals", CliMultiSwitch, greet)
-	greet = CliSpecFlag(text, nil, nil, "times", []Value{"n"}, "How many times", CliMultiDefault("1"), greet)
-	greet = CliSpecFlag(text, nil, nil, "color", []Value{}, "The color of the text", CliMultiOptional, greet)
+	greet = CliSpecFlag(text, nil, nil, "loud", Rec("aliases", []Value{}, "help", "Print in capitals"), CliMultiSwitch, greet)
+	greet = CliSpecFlag(text, nil, nil, "times", Rec("aliases", []Value{"n"}, "help", "How many times"), CliMultiDefault("1"), greet)
+	greet = CliSpecFlag(text, nil, nil, "color", Rec("aliases", []Value{}, "help", "The color of the text"), CliMultiOptional, greet)
 	greet = CliSpecArg(text, nil, nil, "name", "Who to greet", CliMultiRequired, greet)
 	greet = CliSpecHandle(handler(func(o *Record) string {
 		color, ok := some(o.Get("color"))
@@ -39,7 +39,7 @@ func TestCliWizardPrintsAsEffect(t *testing.T) {
 		return "sum " + strings.Join(cliStrings(o.Get("numbers")), "+")
 	}), CliSpecArg(text, nil, nil, "numbers", "", CliMultiSome, sum))
 	tool := CliSpecDescription("Project tools", CliSpecCommand("tool"))
-	tool = CliSpecFlag(text, nil, nil, "verbose", []Value{"v"}, "Verbose output", CliMultiSwitch, tool)
+	tool = CliSpecFlag(text, nil, nil, "verbose", Rec("aliases", []Value{"v"}, "help", "Verbose output"), CliMultiSwitch, tool)
 	tool = CliSpecGroup(CliSpecSubcommand(sum, "", CliSpecSubcommand(greet, "", tool)))
 
 	ret, down, back := promptTestPress("return"), promptTestPress("down"), promptTestPress("backspace")

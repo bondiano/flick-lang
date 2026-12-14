@@ -161,15 +161,15 @@ fn pbkdf2_template(b: &ExprBuilder) -> Expr {
     let call = b.app(
         b.app4(
             b.loc("pbkdf2"),
-            b.loc("alg"),
-            b.loc("iters"),
-            b.loc("len"),
+            b.field(b.loc("options"), "algorithm"),
+            b.field(b.loc("options"), "iterations"),
+            b.field(b.loc("options"), "length"),
             b.loc("salt"),
         ),
         b.loc("pwd"),
     );
     b.lam(
-        &["alg", "iters", "len", "salt", "pwd"],
+        &["options", "salt", "pwd"],
         b.match_(
             call,
             vec![
@@ -460,7 +460,7 @@ fn ulid_template(b: &ExprBuilder) -> Expr {
 
 fn crypto_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option<Expr> {
     match (bind, stages) {
-        ("flickPbkdf2", 5) => Some(pbkdf2_template(b)),
+        ("flickPbkdf2", 3) => Some(pbkdf2_template(b)),
         ("flickRandomBytes", 1) => Some(random_bytes_template(b)),
         ("flickRandom", 1) => Some(b.lam(&["_u"], rand_f(b))),
         ("flickRandomBoolean", 1) => {

@@ -73,9 +73,11 @@ A type that derives `Url` derives `Schema` too. Each constructor is a path:
 - Any other field, a generic type or two constructors with the same URLs are
   `std/D009`, which names the field.
 
-The plugin of `std` writes `Page.url` with `Route.codec Page.schema
-[Route.path Home "" [] None false, …]`, a segment `Route.segment`,
-`Route.words` or `Route.nested`, a query `Route.query`.
+The `std` plugin builds `Page.url` with `Route.codec Page.schema`. Each
+constructor gets a path such as
+`Route.path Home { path = ""; segments = []; query = None; optional = false }`.
+The plugin builds segments with `Route.segment`, `Route.words` or
+`Route.nested`, and query fields with `Route.query`.
 
 `Route.print Page.url value` gives the path and query, percent-encoded as
 UTF-8. `Route.parse Page.url text` gives `Some value`, or `None` when no

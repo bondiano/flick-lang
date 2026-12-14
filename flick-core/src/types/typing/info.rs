@@ -44,6 +44,18 @@ pub struct ForeignInfo {
     pub mode: ForeignMode,
 }
 
+impl ForeignInfo {
+    /// The JS arguments: `arity n`, or the stages up to the first runtime one.
+    pub fn js_arity(&self) -> usize {
+        self.arity.unwrap_or_else(|| {
+            self.stages
+                .iter()
+                .position(|&runtime| runtime)
+                .map_or(self.stages.len(), |i| i + 1)
+        })
+    }
+}
+
 /// Constraints that are solved by the region checker, and the equalities a
 /// GADT branch assumes, pass no dictionary.
 pub fn passes_dictionary(constraint: &Type) -> bool {

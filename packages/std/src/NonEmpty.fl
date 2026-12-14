@@ -219,25 +219,26 @@ let group_with same xs =
     Int ->
     a ->
     Support.Builder a ->
-    Option (NonEmpty a) ->
-    Support.Builder (NonEmpty a) ->
+    { first : Option (NonEmpty a); rest : Support.Builder (NonEmpty a) } ->
     NonEmpty (NonEmpty a)
-  let rec step i cur_h cur_rest first_group groups =
+  let rec step i cur_h cur_rest groups =
     if i >= n then
       let final_group = cons cur_h (Support.b_done cur_rest)
-      match first_group with
+      match groups.first with
       | None -> singleton final_group
-      | Some fg -> cons fg (Support.b_done (Support.b_add final_group groups))
+      | Some fg -> cons fg (Support.b_done (Support.b_add final_group groups.rest))
     else
       let x = Support.at_or first i raw
       if same cur_h x then
-        step (i + 1) cur_h (Support.b_add x cur_rest) first_group groups
+        step (i + 1) cur_h (Support.b_add x cur_rest) groups
       else
         let finished = cons cur_h (Support.b_done cur_rest)
-        match first_group with
-        | None -> step (i + 1) x Support.BEmpty (Some finished) groups
-        | Some _ -> step (i + 1) x Support.BEmpty first_group (Support.b_add finished groups)
-  step 1 first Support.BEmpty None Support.BEmpty
+        let next =
+          match groups.first with
+          | None -> { ...groups; first = Some finished }
+          | Some _ -> { ...groups; rest = Support.b_add finished groups.rest }
+        step (i + 1) x Support.BEmpty next
+  step 1 first Support.BEmpty { first = None; rest = Support.BEmpty }
   @native "flick:Array" "flickGroupWith" when js || go || vm
     retention call
 

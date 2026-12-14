@@ -112,11 +112,10 @@ let parse reader block tokens =
 param_type :
   B.Block ->
   B.Token ->
-  B.Token ->
-  List B.Span ->
+  { name : B.Span; aliases : List B.Span } ->
   List B.Token ->
   Result B.Diagnostic (Clause, List B.Token)
-let param_type block token name aliases after =
+let param_type block token { name; aliases } after =
   match parse B.compiler_parse_type block after with
   | Err err -> Err err
   | Ok (ty, rest) ->
@@ -126,7 +125,7 @@ let param_type block token name aliases after =
         Parameter {
           flag = token_text block token == "flag"
           word = token.span
-          name = name.span
+          name = name
           aliases = aliases
           ty = ty
           default = default
@@ -168,7 +167,7 @@ let read_param block token what tokens =
       match more with
       | [colon, ...after] ->
         if token_text block colon == ":" then
-          param_type block token name (List.map .span aliases) after
+          param_type block token { name = name.span; aliases = List.map .span aliases } after
         else
           Err no_colon
       | [] -> Err no_colon

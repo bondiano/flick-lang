@@ -512,6 +512,7 @@ fn finish_run_in_mode<'a>(
     mode: BuiltinCheckMode,
 ) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     checker.mode = mode;
+    checker.top.max_params_by_function = context.max_params_by_function;
     checker
         .classes
         .local

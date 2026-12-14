@@ -1,0 +1,52 @@
+/// Resource limits, span tracking and builders shared by the recursive parser.
+module Fln.Parse.State exposing (..)
+
+import Fln.Lex
+import Fln.Number
+
+/// Configurable resource bounds for parsing `.fln` documents.
+type alias Limits = {
+  max_depth : Int
+  max_nodes : Int
+  max_collection_len : Int
+  max_input_size : Int
+}
+
+/// Default parser bounds: depth 200, 100,000 nodes, 10,000 items per collection, 16 MiB input.
+default_limits : Limits
+let default_limits = {
+  max_depth = 200
+  max_nodes = 100000
+  max_collection_len = 10000
+  max_input_size = 16777216
+}
+
+/// Default nesting ceiling for FLN parsing and nested block comments.
+max_depth : Int
+let max_depth = 200
+
+/// Increments the parsed-node count, or reports an error at the current cursor if the budget is
+/// exhausted.
+bump_node : Limits -> Fln.Lex.Cursor -> Int -> Result Fln.Lex.LexError Int
+let bump_node lim c nodes =
+  if nodes >= lim.max_nodes then Fln.Lex.err_at c "node count exceeds limit" else Ok (nodes + 1)
+
+/// Builds a span only when `keep_spans` is true; otherwise reuses `Fln.Number.empty_span`.
+span_of : Bool -> Fln.Lex.Cursor -> Fln.Lex.Cursor -> Fln.Lex.Span
+let span_of keep_spans a b = if keep_spans then Fln.Lex.make_span a b else Fln.Number.empty_span
+
+/// Checks whether a reversed field list already contains `key` without allocating a closure.
+has_key_rev : String -> Fln.Lex.RevList (String, Fln.Lex.Span, a) -> Bool
+let rec has_key_rev key fields =
+  match fields with
+  | Fln.Lex.RNil -> false
+  | Fln.Lex.RCons (k, _, _) t -> if k == key then true else has_key_rev key t
+
+type alias Parser a = {
+  keep_spans : Bool
+  limits : Limits
+  builders : Fln.Number.Builders a
+}
+
+make_parser : Bool -> Limits -> Fln.Number.Builders a -> Parser a
+let make_parser keep_spans lim b = { keep_spans = keep_spans; limits = lim; builders = b }

@@ -85,6 +85,7 @@ pub(crate) type ModuleFileLookup<'a> = &'a dyn Fn(&str) -> Option<FileId>;
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StaticContext<'a> {
+    pub max_params_by_function: &'a [(String, u32)],
     pub dictionaries: &'a [(Type, Dict)],
     /// Transparent definitions available when comparing a concrete result.
     /// They are not added to the body's abstract parameter environment.

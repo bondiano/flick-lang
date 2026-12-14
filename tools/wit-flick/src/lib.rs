@@ -166,10 +166,14 @@ impl GuestFunction<'_> {
         } else {
             "{}".into()
         };
-        let result = f
-            .result
-            .map_or_else(|| Ok("Unit".into()), |ty| types.reference(ty, false))?;
+        let result = self.result_type(types)?;
         Ok(format!("{} ->{row} {result}", params.join(" -> ")))
+    }
+
+    fn result_type(&self, types: &Types<'_>) -> Result<String> {
+        self.function
+            .result
+            .map_or_else(|| Ok("Unit".into()), |ty| types.reference(ty, false))
     }
 }
 
@@ -400,10 +404,9 @@ pub fn plugin_entry(
         let signature = f
             .signature(&types)?
             .replace("{r}", &row.unwrap_or_default());
-        let args = f.export_args();
         writeln!(source, "\n@export \"{}\"", f.binding.canonical_name())?;
         write_signature(&mut source, name, &signature, SignatureSite::Value)?;
-        writeln!(source, "let {name} {args} = {target}.{name} {args}")?;
+        f.write_hook(&mut source, target, None)?;
     }
     ensure!(selected.is_empty(), "unknown plugin hooks: {selected:?}");
     Ok(source)

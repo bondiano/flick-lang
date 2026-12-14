@@ -170,8 +170,7 @@ export const specFlag = (
   _lacks: unknown,
   _union: unknown,
   label: string,
-  aliases: ReadonlyArray<string>,
-  help: string,
+  { aliases, help }: { readonly aliases: ReadonlyArray<string>; readonly help: string },
   multi: Multi,
   spec: Spec,
 ): Spec => Object.freeze({ ...spec, params: [...spec.params, { flag: true, label, aliases, help, multi, value }] });

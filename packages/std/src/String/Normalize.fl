@@ -252,30 +252,31 @@ let compose xs =
       let ms = b_done marks
       push_from 0 (count_of ms) ms (b_add s done)
     | None -> done
-  step : Int -> Builder Int -> Option Int -> Builder Int -> Int -> List Int
-  let rec step i done active marks last_ccc =
+  let empty_marks = { items = b_empty; last_ccc = 0 }
+  step : Int -> Builder Int -> Option Int -> { items : Builder Int; last_ccc : Int } -> List Int
+  let rec step i done active marks =
     if i >= m then
-      b_done (flush active marks done)
+      b_done (flush active marks.items done)
     else
       let r = scalar_at i xs
       let c = ccc r
       match active with
       | None ->
         if c == 0 then
-          step (i + 1) done (Some r) b_empty 0
+          step (i + 1) done (Some r) empty_marks
         else
-          step (i + 1) (b_add r done) None b_empty 0
+          step (i + 1) (b_add r done) None empty_marks
       | Some s ->
-        let unblocked = last_ccc < c || (c == 0 && last_ccc == 0)
+        let unblocked = marks.last_ccc < c || (c == 0 && marks.last_ccc == 0)
         let joined_opt = if unblocked then composite_pair s r else None
         match joined_opt with
-        | Some comp -> step (i + 1) done (Some comp) marks last_ccc
+        | Some comp -> step (i + 1) done (Some comp) marks
         | None ->
           if c == 0 then
-            step (i + 1) (flush active marks done) (Some r) b_empty 0
+            step (i + 1) (flush active marks.items done) (Some r) empty_marks
           else
-            step (i + 1) done (Some s) (b_add r marks) c
-  step 0 b_empty None b_empty 0
+            step (i + 1) done active { items = b_add r marks.items; last_ccc = c }
+  step 0 b_empty None empty_marks
 
 normalize_segment : Bool -> Builder Int -> String
 let normalize_segment do_compose seg =

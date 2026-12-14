@@ -4,6 +4,20 @@ All notable changes to Flick are recorded here. The project follows
 [Semantic Versioning](https://semver.org/); before 1.0 a minor release may
 break programs.
 
+## Unreleased
+
+- `FLICK-T039` warns above four parameters by default, including on foreign
+  bindings, anonymous functions, class methods and service operations.
+  Set `[lint] max-params` or name an individual function under
+  `[lint.max-params-by-function]` for fixed external signatures.
+- **Breaking**. `Cli.flag`, `Http.ClientRequest.make_with`, `Crypto.pbkdf2`
+  and `Route.path` group related arguments into records. Rebuild with the
+  matching runtime adapters.
+- **Breaking**. The Flick plugin SDK groups arguments to `Quote.binding`,
+  `Ir.fold_bodies` and the `complete`, `hover` and `derive` class methods.
+  Standalone `derive` hooks take a request record. Regenerate the entry
+  module after migrating. WIT exports keep their positional arguments.
+
 ## 0.3.0 — 2026-12-05
 
 The third public release. Before 1.0 a minor release may break programs:

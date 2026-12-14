@@ -177,12 +177,9 @@ func cliAddParam(spec Value, p cliSpecParam) Value {
 	return cliWith(spec, func(s *cliSpec) { s.params = append(s.params[:len(s.params):len(s.params)], p) })
 }
 
-func CliSpecFlag(dict, _lacks, _union, label, aliases, help, multi, spec Value) Value {
-	names := make([]string, 0, len(List(aliases)))
-	for _, a := range List(aliases) {
-		names = append(names, a.(string))
-	}
-	return cliAddParam(spec, cliSpecParam{true, label.(string), names, help.(string), multi.(*cliMulti), dict})
+func CliSpecFlag(dict, _lacks, _union, label, options, multi, spec Value) Value {
+	o := AsRecord(options)
+	return cliAddParam(spec, cliSpecParam{true, label.(string), cliStrings(o.Get("aliases")), o.Get("help").(string), multi.(*cliMulti), dict})
 }
 
 func CliSpecArg(dict, _lacks, _union, label, help, multi, spec Value) Value {

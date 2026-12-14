@@ -244,18 +244,56 @@ fn lint_thresholds_default_and_override() {
             "schema-version = 1\n[project]\nkind = \"lib\"\n[lint]\n{lint}"
         ))
     };
-    assert_eq!(lib("").expect("valid").thresholds, Thresholds::default());
-    let set = lib("max-function-lines = 30\nmax-nesting = 3\nmax-complexity = 7\nmax-params = 4\n");
+    let defaults = lib("").expect("valid").thresholds;
+    assert_eq!(defaults, Thresholds::default());
+    assert_eq!(defaults.params, 4);
+    let set = lib("max-function-lines = 30\nmax-nesting = 3\nmax-complexity = 7\nmax-params = 6\n");
     assert_eq!(
         set.expect("valid").thresholds,
         Thresholds {
             function_lines: 30,
             nesting: 3,
             complexity: 7,
-            params: 4,
+            params: 6,
             short_functions: ShortFunctions::Require,
         }
     );
+    assert_eq!(lib("max-params = 2").expect("valid").thresholds.params, 2);
+    for invalid in ["0", "-1", "4294967296"] {
+        let err = lib(&format!("max-params = {invalid}")).expect_err("not a positive u32");
+        assert_eq!(err.code, codes::P005);
+        assert!(
+            err.message
+                .contains("`[lint] max-params` is a positive integer")
+        );
+    }
+    let named = |name: &str, limit: u64| {
+        lib(&format!(
+            "[lint.max-params-by-function]\n\"{name}\" = {limit}"
+        ))
+    };
+    let config = named("My.Plugin.derive", 5).expect("named override");
+    assert_eq!(config.thresholds.params, 4);
+    assert_eq!(
+        config.max_params_by_function,
+        [("My.Plugin.derive".to_owned(), 5)]
+    );
+    for invalid in [
+        "derive",
+        "*.derive",
+        ".derive",
+        "Foo..derive",
+        "Foo.Bar",
+        "App.fun",
+        "App.",
+    ] {
+        assert_eq!(
+            named(invalid, 5).unwrap_err().code,
+            codes::P005,
+            "{invalid}"
+        );
+    }
+    assert_eq!(named("App.derive", 0).unwrap_err().code, codes::P005);
     let zero = lib("max-nesting = 0\n").expect_err("not positive");
     assert_eq!(zero.code, codes::P005);
     assert!(

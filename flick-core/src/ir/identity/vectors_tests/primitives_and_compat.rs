@@ -365,6 +365,7 @@ fn build_compat_sidecar() -> (Program, SemanticSidecar) {
             targets: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
+            max_params_by_function: Vec::new(),
             std_prelude: true,
             no_let_assert: false,
             unused_proof_premises: false,

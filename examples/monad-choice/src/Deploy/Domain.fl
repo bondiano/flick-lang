@@ -176,8 +176,11 @@ compute_sla : Topology -> Storage -> Rollout -> Int
 let compute_sla topology storage rollout =
   Int.min (topology_sla_bps topology) (storage_sla_bps storage) - rollout_sla_penalty rollout
 
-evaluate : Tier -> Topology -> Storage -> Cache -> Rollout -> ReleasePlan
-let evaluate tier topology storage cache rollout =
+evaluate :
+  Tier ->
+  { topology : Topology; storage : Storage; cache : Cache; rollout : Rollout } ->
+  ReleasePlan
+let evaluate tier { topology; storage; cache; rollout } =
   let summary =
     String.join " / " [
       topology_slug topology,

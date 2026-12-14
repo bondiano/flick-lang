@@ -13,6 +13,7 @@ module Plugin.Quote exposing (
   apply,
   group,
   finish,
+  BindingSpec,
   binding,
   constructor,
 )
@@ -62,9 +63,15 @@ let group at decls = decl at (B.DeclGroup decls)
 finish : (B.NodeId, Builder) -> B.Arena
 let finish (id, Builder _ nodes) = { root = id; nodes = List.reverse nodes }
 
-binding :
-  B.Span -> String -> List B.NodeId -> Option B.NodeId -> B.NodeId -> Builder -> (B.NodeId, Builder)
-let binding at name params annotation value =
+type alias BindingSpec = {
+  name : String
+  params : List B.NodeId
+  annotation : Option B.NodeId
+  value : B.NodeId
+}
+
+binding : B.Span -> BindingSpec -> Builder -> (B.NodeId, Builder)
+let binding at { name; params; annotation; value } =
   decl at (B.DeclLet { name = name; params = params; ty = annotation; body = value; rec_ = false })
 
 constructor : B.Span -> String -> List B.NodeId -> List String -> Builder -> (B.NodeId, Builder)

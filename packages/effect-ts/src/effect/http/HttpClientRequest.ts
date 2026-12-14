@@ -30,11 +30,13 @@ const options = (o: FlickOptions): Request.Options.NoUrl => defined(o);
 export const flickMakeWith = (
   m: Data,
   url: string,
-  params: UrlParams.UrlParams,
-  hash: Option.Option<string>,
-  headers: Headers.Headers,
-  body: HttpBody.HttpBody,
-) => Request.makeWith(method.js(m), url, params, hash, headers, body);
+  parts: {
+    readonly urlParams: UrlParams.UrlParams;
+    readonly hash: Option.Option<string>;
+    readonly headers: Headers.Headers;
+    readonly body: HttpBody.HttpBody;
+  },
+) => Request.makeWith(method.js(m), url, parts.urlParams, parts.hash, parts.headers, parts.body);
 
 export const flickMake = (m: Data, url: string, o: FlickOptions) => Request.make(method.js(m))(url, options(o));
 

@@ -2,6 +2,7 @@
 module Plugin.Defaults exposing (..)
 
 import Plugin.Bindings exposing (..)
+import Plugin.Requests exposing (DeriveRequest)
 import Plugin.Source as Source
 import Bytes
 
@@ -57,15 +58,10 @@ let highlight _ _ = []
 format : Block -> Bytes.Bytes -> Option (List Piece)
 let format _ _ = None
 
-derive :
-  DeriveTarget ->
-  String ->
-  Option Block ->
-  List DeriveTarget ->
-  Bytes.Bytes ->
-  Result (List Diagnostic) Arena
-let derive target name _ _ _ =
-  Err [Source.error ("`" ++ name ++ "` has no derive in this plugin") (Source.whole target.decl)]
+derive : DeriveRequest -> Result (List Diagnostic) Arena
+let derive request =
+  let message = "`" ++ request.class_name ++ "` has no derive in this plugin"
+  Err [Source.error message (Source.whole request.target.decl)]
 
 check : Block -> Bytes.Bytes -> List Fact -> List Diagnostic
 let check _ _ _ = []

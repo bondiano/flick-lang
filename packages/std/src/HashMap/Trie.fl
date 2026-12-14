@@ -52,11 +52,16 @@ let find eq key hash node =
         find_at (shift + 5) (child (slot bitmap f) children)
   find_at 0 node
 
-/// The node with the entry, and whether its key is new. Of a key the node
-/// has, `keep` keeps the entry it has; otherwise the new one replaces it.
-insert : (k -> (k -> Bool)^c)^c -> Bool -> Int -> k -> v -> Node k v -> (Node k v, Bool)
-let insert eq keep hash key value node =
-  let entry = (key, value)
+/// Insert an entry and update the size. Sets keep the first representative
+/// of an equal key, while maps replace the old entry.
+insert :
+  (k -> (k -> Bool)^c)^c ->
+  { hash : Int; keep : Bool } ->
+  (k, v) ->
+  (Node k v, Int) ->
+  (Node k v, Int)
+let insert eq { hash; keep } entry (root, size) =
+  let (key, _) = entry
   insert_at : Int -> Node k v -> (Node k v, Bool)
   let rec insert_at shift node =
     match node with
@@ -89,7 +94,8 @@ let insert eq keep hash key value node =
       else
         let (kid, added) = insert_at (shift + 5) (child i children)
         (Branch bitmap (List.set i kid children), added)
-  insert_at 0 node
+  let (next, added) = insert_at 0 root
+  (next, if added then size + 1 else size)
 
 /// The node without the entry of `key`, and whether it had one.
 remove : (k -> (k -> Bool)^c)^c -> k -> Int -> Node k v -> (Node k v, Bool)
@@ -178,11 +184,13 @@ let rec to_seq_held node =
   | Leaf _ found -> iter found
   | Branch _ children -> Seq.flat_map to_seq_held (iter children)
 
-/// `insert` into a root and its size: the root and size with the entry.
-add : (k -> (k -> Bool)^c)^c -> Bool -> Int -> k -> v -> (Node k v, Int) -> (Node k v, Int)
-let add eq keep hash key value (root, size) =
-  let (next, added) = insert eq keep hash key value root
-  (next, if added then size + 1 else size)
+/// Replace the entry of a map.
+put : (k -> (k -> Bool)^c)^c -> Int -> (k, v) -> (Node k v, Int) -> (Node k v, Int)
+let put eq hash entry tree = insert eq { hash = hash; keep = false } entry tree
+
+/// Add a key to a set.
+add : (k -> (k -> Bool)^c)^c -> Int -> k -> (Node k Unit, Int) -> (Node k Unit, Int)
+let add eq hash key tree = insert eq { hash = hash; keep = true } (key, ()) tree
 
 /// `remove` from a root and its size: the root and size without the entry.
 delete : (k -> (k -> Bool)^c)^c -> k -> Int -> (Node k v, Int) -> (Node k v, Int)

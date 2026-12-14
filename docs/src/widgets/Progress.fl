@@ -207,8 +207,14 @@ let course_view input done_keys =
       course_action input.ru count left
   }
 
-tour_pip : List String -> List String -> String -> String -> List TourItem -> Ui
-let tour_pip seen_ids done_keys last_id lesson_id all =
+type alias TourProgress = {
+  seen_ids : List String
+  done_keys : List String
+  last_id : String
+}
+
+tour_pip : TourProgress -> List TourItem -> String -> Ui
+let tour_pip { seen_ids; done_keys; last_id } all lesson_id =
   let ex_key =
     match List.find (_.id == lesson_id) all with
     | Some l -> l.exercise_key
@@ -224,10 +230,10 @@ let tour_pip seen_ids done_keys last_id lesson_id all =
       "lp-pip"
   ui { span { class_name = cls } }
 
-tour_segment : List String -> List String -> String -> List TourItem -> TourGroup -> Ui
-let tour_segment seen_ids done_keys last_id all group =
+tour_segment : TourProgress -> List TourItem -> TourGroup -> Ui
+let tour_segment progress all group =
   let total = List.length group.ids
-  let seen = List.length (List.filter (List.contains _ seen_ids) group.ids)
+  let seen = List.length (List.filter (List.contains _ progress.seen_ids) group.ids)
   let cls =
     if total > 0 && seen == total then
       "lp-seg lp-seg-done"
@@ -237,7 +243,7 @@ let tour_segment seen_ids done_keys last_id all group =
       "lp-seg"
   ui {
     div { class_name = cls }
-      List.map (tour_pip seen_ids done_keys last_id _ all) group.ids
+      List.map (tour_pip progress all) group.ids
   }
 
 after_lesson : String -> List TourItem -> Option TourItem
@@ -291,14 +297,14 @@ let tour_action ru last_id lessons =
             cta_link "lp-cta lp-cta-tour" first.href primary_label
       }
 
-tour_view : TourInput -> List String -> List String -> String -> Ui
-let tour_view input seen_ids done_keys last_id =
+tour_view : TourInput -> TourProgress -> Ui
+let tour_view input progress =
   let total = List.length input.lessons
-  let seen_count = List.length seen_ids
+  let seen_count = List.length progress.seen_ids
   let pct = percentage seen_count total
   let exercises = List.filter (_.exercise_key != "") input.lessons
   let ex_total = List.length exercises
-  let ex_done = List.length done_keys
+  let ex_done = List.length progress.done_keys
   let summary =
     if input.ru then
       "Пройдено уроков: \{seen_count} из \{total}."
@@ -318,8 +324,8 @@ let tour_view input seen_ids done_keys last_id =
         div { class_name = "lp-percent-box" }
           span { class_name = "lp-percent" } (text "\{pct}%")
       div { class_name = "lp-track" }
-        List.map (tour_segment seen_ids done_keys last_id input.lessons) input.groups
-      tour_action input.ru last_id input.lessons
+        List.map (tour_segment progress input.lessons) input.groups
+      tour_action input.ru progress.last_id input.lessons
   }
 
 report : Failure e ->{Host.Console} Unit
@@ -359,15 +365,13 @@ let mount_tour input =
       if ex_done then done_keys = done_keys ++ [entry.exercise_key]
       if ex_done || tour_visited entry.id then seen = seen ++ [entry.id]
     }
-    let seen_ids = seen
-    let solved_keys = done_keys
-    let last_id = tour_last ()
-    sync_tour_board seen_ids solved_keys last_id
+    let progress = { seen_ids = seen; done_keys = done_keys; last_id = tour_last () }
+    sync_tour_board progress.seen_ids progress.done_keys progress.last_id
     provide Atom.layer {
       ignore (Ui.Dom.mount
         root
         report
-        (Ui.render (Ui.view (fun () -> tour_view input seen_ids solved_keys last_id)) ()))
+        (Ui.render (Ui.view (fun () -> tour_view input progress)) ()))
     }
 
 mount_rail : RailInput ->{} Unit

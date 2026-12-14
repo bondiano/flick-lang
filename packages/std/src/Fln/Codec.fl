@@ -356,12 +356,12 @@ let decode schema text = decode_with default_options schema text
 
 /// Decodes `.fln` text using record field defaults derived automatically from `default_val`.
 decode_with_defaults : Schema a -> a -> UnknownFields -> Fln.Limits -> String -> Result Fln.Error a
-let decode_with_defaults schema default_val policy limits text =
+let decode_with_defaults schema default_val policy limits =
   let defaults =
     match Codec.encode_result (Codec.fln schema) default_val with
     | Ok (Fln.Record fields) -> fields
     | _ -> []
-  decode_with { limits = limits; unknown_fields = policy; defaults = defaults } schema text
+  decode_with { limits = limits; unknown_fields = policy; defaults = defaults } schema
 
 /// Encodes `value` to a canonical `Fln.Value` with sorted record fields.
 encode_value : Schema a -> a -> Result SchemaError Fln.Value

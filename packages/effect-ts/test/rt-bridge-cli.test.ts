@@ -30,16 +30,16 @@ const runCli = (command: Parameters<typeof cliRunVersion>[1], args: ReadonlyArra
 test("a native Cli.Value dictionary parses a flag for an Effect CLI command", async () => {
   let observed: unknown;
   const value = { parse: (text: string) => ok(text) };
-  const spec = specFlag(value, undefined, undefined, "name", [], "", multiRequired, specCommand("tool"));
+  const spec = specFlag(value, undefined, undefined, "name", { aliases: ["n"], help: "Who" }, multiRequired, specCommand("tool"));
   const command = specHandle((options) => Effect.sync(() => { observed = options["name"]; }), spec);
-  await runCli(command, ["--name", "Ada"]);
+  await runCli(command, ["-n", "Ada"]);
   assert.equal(observed, "Ada");
 });
 
 test("a native runtime Cli.Value parser is evaluated before its result is read", async () => {
   let observed: unknown;
   const value = { parse: function* (text: string) { yield undefined; return ok(text.toUpperCase()); } };
-  const spec = specFlag(value, undefined, undefined, "name", [], "", multiRequired, specCommand("tool"));
+  const spec = specFlag(value, undefined, undefined, "name", { aliases: [], help: "" }, multiRequired, specCommand("tool"));
   const command = specHandle((options) => Effect.sync(() => { observed = options["name"]; }), spec);
   await runCli(command, ["--name", "Ada"]);
   assert.equal(observed, "ADA");
@@ -47,7 +47,7 @@ test("a native runtime Cli.Value parser is evaluated before its result is read",
 
 test("a native runtime Cli.Value rejection retains its expected input message", async () => {
   const value = { parse: function* (_text: string) { yield undefined; return err("choose a digit"); } };
-  const spec = specFlag(value, undefined, undefined, "digit", [], "", multiRequired, specCommand("tool"));
+  const spec = specFlag(value, undefined, undefined, "digit", { aliases: [], help: "" }, multiRequired, specCommand("tool"));
   const command = specHandle(() => Effect.die("an invalid parameter must not run the handler"), spec);
   await assert.rejects(runCli(command, ["--digit", "x"]), /choose a digit/);
 });

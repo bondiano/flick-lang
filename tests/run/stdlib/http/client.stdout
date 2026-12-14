@@ -6,6 +6,7 @@ basic_auth: Headers [("authorization", "<redacted>")]
 set_url: http://other/x
 modify: ClientRequest PUT "http://fake/a/b/c" Headers [("x-a", "1"), ("accept", "text/plain"), ("authorization", "<redacted>"), ("x-m", "1")]
 make_with: GET http://fake/w
+parts: Some http://fake/w?q=1#top Headers [("x-test", "1")] Some "hi"
 methods: [GET, QUERY, POST, PATCH, PUT, DELETE, HEAD, OPTIONS, TRACE]
 bodies: [Some "text/plain", Some "text/html", Some "application/octet-stream", Some "application/x-www-form-urlencoded", None, Some "text/plain"]
 texts: [Some "hi", Some "<p/>", Some "hi", Some "a=b+c", None, Some "set"]

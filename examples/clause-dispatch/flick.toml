@@ -16,5 +16,9 @@ runtime = "effect"
 [tools]
 "flick/go" = ["go"]
 
+# This example exercises dispatch and partial application over 24 curried inputs.
+[lint.max-params-by-function]
+"App.Main.dispatch" = 24
+
 [dependencies]
 std = "0.3.0"

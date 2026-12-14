@@ -29,7 +29,7 @@ let insert key value m =
   | MapTrie witness root size ->
     match witness with
     | EqHash.Witness eq hash ->
-      let (next, n) = Trie.add eq false (hash key) key value (root, size)
+      let (next, n) = Trie.put eq (hash key) (key, value) (root, size)
       MapTrie witness next n
   @native "flick:rt" "hashMapInsert" when js || go || vm
 
@@ -82,7 +82,7 @@ let union left right =
       | MapTrie _ other_root _ ->
         let (next, n) =
           Trie.fold
-            (fun acc key value -> Trie.add eq false (hash key) key value acc)
+            (fun acc key value -> Trie.put eq (hash key) (key, value) acc)
             (root, size)
             other_root
         MapTrie witness next n
@@ -97,7 +97,7 @@ let rehash witness m =
     | MapTrie _ other_root _ ->
       let (next, n) =
         Trie.fold
-          (fun acc key value -> Trie.add eq false (hash key) key value acc)
+          (fun acc key value -> Trie.put eq (hash key) (key, value) acc)
           (Trie.Empty, 0)
           other_root
       MapTrie witness next n
@@ -111,7 +111,7 @@ let from_list witness entries =
   | EqHash.Witness eq hash ->
     let (root, size) =
       List.fold_left
-        (fun acc (key, value) -> Trie.add eq false (hash key) key value acc)
+        (fun acc (key, value) -> Trie.put eq (hash key) (key, value) acc)
         (Trie.Empty, 0)
         entries
     MapTrie witness root size
@@ -126,7 +126,7 @@ let from_seq witness entries =
   | EqHash.Witness eq hash ->
     let (root, size) =
       Seq.fold
-        (fun acc (key, value) -> Trie.add eq false (hash key) key value acc)
+        (fun acc (key, value) -> Trie.put eq (hash key) (key, value) acc)
         (Trie.Empty, 0)
         entries
     MapTrie witness root size
@@ -224,7 +224,7 @@ let modify_at key f m =
         | None -> None
       let (next, n) =
         match f current with
-        | Some value -> Trie.add eq false (hash key) key value (root, size)
+        | Some value -> Trie.put eq (hash key) (key, value) (root, size)
         | None -> Trie.delete eq key (hash key) (root, size)
       MapTrie witness next n
   @native "flick:HashMap" "flickModifyAt" when js || go || vm
@@ -244,7 +244,7 @@ let modify_hash key key_hash f m =
         | None -> None
       let (next, n) =
         match f current with
-        | Some value -> Trie.add eq false key_hash key value (root, size)
+        | Some value -> Trie.put eq key_hash (key, value) (root, size)
         | None -> Trie.delete eq key key_hash (root, size)
       MapTrie witness next n
   @native "flick:HashMap" "flickModifyHash" when js || go || vm
@@ -260,7 +260,7 @@ let modify key f m =
     | EqHash.Witness eq hash ->
       match Trie.find eq key (hash key) root with
       | Some (_, value) ->
-        let (next, n) = Trie.add eq false (hash key) key (f value) (root, size)
+        let (next, n) = Trie.put eq (hash key) (key, f value) (root, size)
         MapTrie witness next n
       | None -> m
   @native "flick:HashMap" "flickModify" when js || go || vm
@@ -288,7 +288,7 @@ let insert_many entries m =
     | EqHash.Witness eq hash ->
       let (next, n) =
         List.fold_left
-          (fun acc (key, value) -> Trie.add eq false (hash key) key value acc)
+          (fun acc (key, value) -> Trie.put eq (hash key) (key, value) acc)
           (root, size)
           entries
       MapTrie witness next n
@@ -303,7 +303,7 @@ let map f m =
     | EqHash.Witness eq hash ->
       let (next, n) =
         Trie.fold
-          (fun acc key value -> Trie.add eq false (hash key) key (f value key) acc)
+          (fun acc key value -> Trie.put eq (hash key) (key, f value key) acc)
           (Trie.Empty, 0)
           root
       MapTrie witness next n
@@ -323,7 +323,7 @@ let flat_map f m =
           (fun acc key value ->
             match f value key with
             | MapTrie _ inner _ ->
-              Trie.fold (fun into k v -> Trie.add eq false (hash k) k v into) acc inner
+              Trie.fold (fun into k v -> Trie.put eq (hash k) (k, v) into) acc inner
           )
           (Trie.Empty, 0)
           root
@@ -351,7 +351,7 @@ let filter f m =
       let (next, n) =
         Trie.fold
           (fun acc key value ->
-            if f value key then Trie.add eq false (hash key) key value acc else acc
+            if f value key then Trie.put eq (hash key) (key, value) acc else acc
           )
           (Trie.Empty, 0)
           root
@@ -371,7 +371,7 @@ let compact m =
         Trie.fold
           (fun acc key value ->
             match value with
-            | Some present -> Trie.add eq false (hash key) key present acc
+            | Some present -> Trie.put eq (hash key) (key, present) acc
             | None -> acc
           )
           (Trie.Empty, 0)
@@ -390,7 +390,7 @@ let filter_map f m =
         Trie.fold
           (fun acc key value ->
             match f value key with
-            | Ok kept -> Trie.add eq false (hash key) key kept acc
+            | Ok kept -> Trie.put eq (hash key) (key, kept) acc
             | Err _ -> acc
           )
           (Trie.Empty, 0)
@@ -453,7 +453,7 @@ let map_values_held f m =
     | EqHash.Witness eq hash ->
       let (next, n) =
         Trie.fold
-          (fun acc key value -> Trie.add eq false (hash key) key (f value key) acc)
+          (fun acc key value -> Trie.put eq (hash key) (key, f value key) acc)
           (Trie.Empty, 0)
           root
       MapTrie witness next n

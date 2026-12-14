@@ -1,9 +1,40 @@
 /// Spanned FLN decoding and canonical encoding for `Fln.Entity`.
-module Fln.Entity.Codec exposing (..)
+module Fln.Entity.Codec exposing (
+  decode_component_with,
+  decode_bag_items,
+  decode_bag_spanned,
+  decode_bag_with,
+  decode_bag,
+  merge_record_extras,
+  encode_component,
+  encode_bag_value,
+  encode_bag,
+  encode_bag_pretty,
+  find_spanned_field,
+  check_record_extras,
+  decode_string_spanned,
+  decode_opt_string_spanned,
+  decode_string_list_spanned,
+  entity_known_fields,
+  decode_entity_spanned,
+  decode_entity_with,
+  decode_entity,
+  encode_entity_value,
+  encode_entity,
+  encode_entity_pretty,
+  scene_known_fields,
+  decode_scene_spanned,
+  decode_scene_with,
+  decode_scene,
+  encode_scene_value,
+  encode_scene,
+  encode_scene_pretty,
+)
 
 import Fln
 import Fln.Codec
 import Fln.Entity.Core exposing (..)
+import Fln.Entity.Fields exposing (..)
 import Fln.Lex
 import OrderedMap
 import List
@@ -45,23 +76,19 @@ let decode_component_with opts doc_ver (Registry m) node =
         span = Some (Fln.spanned_span node)
       })
 
-/// Adds decoded components to a bag and rejects duplicate tags. Error paths count items from the
-/// supplied starting index.
-decode_bag_items :
-  SceneOptions ->
-  Int ->
-  Registry ->
+collect_components :
+  { opts : SceneOptions; doc_ver : Int; registry : Registry } ->
   Int ->
   List Fln.SpannedValue ->
   ComponentBag ->
   Result Fln.DecodeError ComponentBag
-let rec decode_bag_items opts doc_ver registry idx rem bag =
+let rec collect_components config idx rem bag =
   match rem with
   | [] -> Ok bag
   | [item, ...rest] ->
-    match decode_component_with opts doc_ver registry item with
+    match decode_component_with config.opts config.doc_ver config.registry item with
     | Err err -> Err (prefix_decode_error ("[" ++ show idx ++ "]") err)
-    | Ok None -> decode_bag_items opts doc_ver registry (idx + 1) rest bag
+    | Ok None -> collect_components config (idx + 1) rest bag
     | Ok (Some comp) ->
       let Component c = comp
       if has_tag c.tag bag then
@@ -72,7 +99,20 @@ let rec decode_bag_items opts doc_ver registry idx rem bag =
             span = Some (Fln.spanned_span item)
           })
       else
-        decode_bag_items opts doc_ver registry (idx + 1) rest (set_component comp bag)
+        collect_components config (idx + 1) rest (set_component comp bag)
+
+/// Adds decoded components to a bag and rejects duplicate tags. Error paths count items from the
+/// supplied starting index.
+decode_bag_items :
+  SceneOptions ->
+  Int ->
+  Registry ->
+  Int ->
+  List Fln.SpannedValue ->
+  ComponentBag ->
+  Result Fln.DecodeError ComponentBag
+let decode_bag_items opts doc_ver registry =
+  collect_components { opts = opts; doc_ver = doc_ver; registry = registry }
 
 /// Decodes a spanned list with the scene options, document version, and registry. Tags must be unique.
 decode_bag_spanned :
@@ -159,89 +199,6 @@ let encode_bag_pretty bag =
     | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
 
 // --- Entity & Scene Decoding / Encoding ---
-
-/// Returns the first matching field's key span and spanned value.
-find_spanned_field :
-  String -> List (String, Fln.Span, Fln.SpannedValue) -> Option (Fln.Span, Fln.SpannedValue)
-let find_spanned_field key fields =
-  match Fln.Lex.find_list (fun (k, _, _) -> k == key) fields with
-  | Some (_, ks, fv) -> Some (ks, fv)
-  | None -> None
-
-/// Strict mode reports the first unknown key's span. Preserve mode canonicalizes extras and sorts by key.
-check_record_extras :
-  Fln.Codec.UnknownFields ->
-  List String ->
-  List (String, Fln.Span, Fln.SpannedValue) ->
-  Result Fln.DecodeError (List (String, Fln.Value))
-let check_record_extras policy known fields =
-  go :
-    List (String, Fln.Span, Fln.SpannedValue) ->
-    List (String, Fln.Value) ->
-    Result Fln.DecodeError (List (String, Fln.Value))
-  let rec go rem rev_extras =
-    match rem with
-    | [] -> Ok (Fln.sort_pairs (List.reverse rev_extras))
-    | [(k, ks, fv), ...rest] ->
-      if Fln.Lex.any_list (fun kn -> kn == k) known then
-        go rest rev_extras
-      else
-        match policy with
-        | Fln.Codec.Strict ->
-          Err (Fln.DecodeError { path = k; message = "an unknown key"; span = Some ks })
-        | Fln.Codec.Ignore -> go rest rev_extras
-        | Fln.Codec.Preserve ->
-          go rest ([(k, Fln.canonicalize (Fln.spanned_value fv))] ++ rev_extras)
-  go fields []
-
-/// Extracts a string or reports a type error at the value's span.
-decode_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError String
-let decode_string_spanned node =
-  match node with
-  | Fln.SpannedString _ s -> Ok s
-  | _ ->
-    Err
-      (Fln.DecodeError {
-        path = "(root)"
-        message = "expected String"
-        span = Some (Fln.spanned_span node)
-      })
-
-/// Decodes nullary `None` or `Some` with one string. Errors retain the offending span.
-decode_opt_string_spanned : Fln.SpannedValue -> Result Fln.DecodeError (Option String)
-let decode_opt_string_spanned node =
-  match node with
-  | Fln.SpannedConstructor _ _ "None" [] -> Ok None
-  | Fln.SpannedConstructor _ _ "Some" [inner] -> Result.map Some (decode_string_spanned inner)
-  | _ ->
-    Err
-      (Fln.DecodeError {
-        path = "(root)"
-        message = "expected None or Some String"
-        span = Some (Fln.spanned_span node)
-      })
-
-/// Decodes a string list in order. Invalid items report their zero-based index and span.
-decode_string_list_spanned : Fln.SpannedValue -> Result Fln.DecodeError (List String)
-let decode_string_list_spanned node =
-  match node with
-  | Fln.SpannedList _ items ->
-    go : Int -> List Fln.SpannedValue -> List String -> Result Fln.DecodeError (List String)
-    let rec go idx rem acc =
-      match rem with
-      | [] -> Ok (List.reverse acc)
-      | [h, ...t] ->
-        match decode_string_spanned h with
-        | Ok s -> go (idx + 1) t ([s] ++ acc)
-        | Err err -> Err (prefix_decode_error ("[" ++ show idx ++ "]") err)
-    go 0 items []
-  | _ ->
-    Err
-      (Fln.DecodeError {
-        path = "(root)"
-        message = "expected List String"
-        span = Some (Fln.spanned_span node)
-      })
 
 /// Keys recognized by the entity decoder.
 entity_known_fields : List String

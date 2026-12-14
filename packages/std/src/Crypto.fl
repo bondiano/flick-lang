@@ -4,6 +4,7 @@
 module Crypto exposing (
   CryptoError(..),
   DigestAlgorithm(..),
+  Pbkdf2Options,
   Crypto,
   random_bytes,
   digest,
@@ -84,10 +85,11 @@ let hmac algorithm key message =
   let inner = Crypto.digest algorithm (List.map (Int.bit_xor 54) padded ++ message)
   Crypto.digest algorithm (List.map (Int.bit_xor 92) padded ++ inner)
 
-/// PBKDF2 (RFC 8018) with HMAC over the digest: `length` bytes derived from
-/// the salt and the password in `iterations` rounds. Both counts must be
-/// positive.
-pbkdf2 : DigestAlgorithm -> Int -> Int -> List Int -> List Int ->{Async; CryptoError} List Int
+/// The HMAC digest, positive number of rounds and positive output length in bytes.
+type alias Pbkdf2Options = { algorithm : DigestAlgorithm; iterations : Int; length : Int }
+
+/// Derives a key from the salt and password with PBKDF2 (RFC 8018).
+pbkdf2 : Pbkdf2Options -> List Int -> List Int ->{Async; CryptoError} List Int
 foreign effect pbkdf2 from "flick:Crypto" "flickPbkdf2"
 
 /// A hash of the password to store: PBKDF2-HMAC-SHA256 with 600000 rounds
@@ -96,7 +98,11 @@ foreign effect pbkdf2 from "flick:Crypto" "flickPbkdf2"
 hash_password : String ->{Async, Crypto; CryptoError} String
 let hash_password password =
   let salt = Crypto.random_bytes 16
-  let hash = pbkdf2 Sha256 600000 32 salt (Bytes.from_string password)
+  let hash =
+    pbkdf2
+      { algorithm = Sha256; iterations = 600000; length = 32 }
+      salt
+      (Bytes.from_string password)
   String.join "$" [
     "",
     "pbkdf2-sha256",
@@ -126,7 +132,8 @@ let verify_password password stored =
   match (count, salt, hash) with
   | (Some n, Some s, Some h) ->
     if shape && n > 0 && not (List.is_empty h) then
-      Bytes.equal (pbkdf2 Sha256 n (List.length h) s (Bytes.from_string password)) h
+      let options = { algorithm = Sha256; iterations = n; length = List.length h }
+      Bytes.equal (pbkdf2 options s (Bytes.from_string password)) h
     else
       malformed_hash ()
   | _ -> malformed_hash ()

@@ -176,8 +176,9 @@ export function expectedPublicExplanations() {
   const registered = entries.map(({ short }) => `${short}.md`).sort();
   if (JSON.stringify(sourceFiles) !== JSON.stringify(registered)) throw new Error("Explanation files and diagnostic registry differ");
   const files = new Map();
-  for (const { short } of entries) {
-    files.set(`${short}.md`, readFileSync(path.join(explanations, `${short}.md`), "utf8"));
+  for (const { short, code } of entries) {
+    const source = readFileSync(path.join(explanations, `${short}.md`), "utf8");
+    files.set(`${short}.md`, forDocs(source, code));
   }
   return files;
 }

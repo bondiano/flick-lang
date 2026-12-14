@@ -88,13 +88,15 @@ export const routes = <S, O extends Opt<unknown>>(host: RouteHost<S, O>) => {
   /** The segment of a nested route type, its `T$url` read when first used. */
   const routeNested = (url: () => UrlCodec<S>): Nested<S> => Object.freeze({ [NESTED]: url });
 
-  /** `Route.path c path segments query optional`: a constructor given as a value. */
+  /** `Route.path constructor options`: a constructor given as a value. */
   const routePath = (
     constructor: unknown,
-    path: string,
-    segments: ReadonlyArray<Segment<S>>,
-    query: Opt<ReadonlyArray<QueryField<S>>>,
-    optional: boolean,
+    { path, segments, query, optional }: {
+      readonly path: string;
+      readonly segments: ReadonlyArray<Segment<S>>;
+      readonly query: Opt<ReadonlyArray<QueryField<S>>>;
+      readonly optional: boolean;
+    },
   ): Route<S> => [tagOf(constructor), path, segments, query._tag === "Some" ? query.value : null, optional];
 
   /** `Route.segment schema`: a segment is the schema of its field. */

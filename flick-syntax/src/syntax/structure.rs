@@ -184,7 +184,7 @@ impl Default for Thresholds {
             function_lines: 60,
             nesting: 4,
             complexity: 10,
-            params: 5,
+            params: 4,
             short_functions: ShortFunctions::default(),
         }
     }

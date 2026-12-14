@@ -52,26 +52,31 @@ let deploy =
   |> Cli.action "license" "Prints the license" license
   |> Cli.flag
     (Record.label : Record.Label "env")
-    ["e"]
-    "Variables"
+    { aliases = ["e"]; help = "Variables" }
     (Cli.many |> Cli.metavar "key=value")
-  |> Cli.flag (Record.label : Record.Label "token") [] "Secret token" (Cli.optional |> Cli.hidden)
+  |> Cli.flag
+    (Record.label : Record.Label "token")
+    { aliases = []; help = "Secret token" }
+    (Cli.optional |> Cli.hidden)
   |> Cli.flag
     (Record.label : Record.Label "level")
-    []
-    "Log level"
+    { aliases = []; help = "Log level" }
     (Cli.from_config (Config.succeed "info"))
   |> Cli.flag
     (Record.label : Record.Label "color")
-    []
-    "When to color"
+    { aliases = []; help = "When to color" }
     (Cli.default "never" |> Cli.optional_value "auto")
-  |> Cli.flag (Record.label : Record.Label "at") [] "When to deploy" Cli.optional
-  |> Cli.flag (Record.label : Record.Label "tags") ["t"] "One or two tags" tags
+  |> Cli.flag
+    (Record.label : Record.Label "at")
+    { aliases = []; help = "When to deploy" }
+    Cli.optional
+  |> Cli.flag
+    (Record.label : Record.Label "tags")
+    { aliases = ["t"]; help = "One or two tags" }
+    tags
   |> Cli.flag
     (Record.label : Record.Label "owner")
-    []
-    "Who deploys"
+    { aliases = []; help = "Who deploys" }
     (Cli.from_prompt (Cli.Prompt.succeed "ops"))
   |> Cli.arg (Record.label : Record.Label "target") "Where to deploy" Cli.required
   |> Cli.handle run_deploy
@@ -103,20 +108,23 @@ let files =
   Cli.command "files"
   |> Cli.flag
     (Record.label : Record.Label "dir")
-    []
-    "A directory"
+    { aliases = []; help = "A directory" }
     (Cli.required |> Cli.directory true)
-  |> Cli.flag (Record.label : Record.Label "notes") [] "A text file" (Cli.optional |> Cli.file_text)
+  |> Cli.flag
+    (Record.label : Record.Label "notes")
+    { aliases = []; help = "A text file" }
+    (Cli.optional |> Cli.file_text)
   |> Cli.flag
     (Record.label : Record.Label "data")
-    []
-    "A YAML file"
+    { aliases = []; help = "A YAML file" }
     (Cli.optional |> Cli.file_parse (Some Cli.Yaml))
-  |> Cli.flag (Record.label : Record.Label "out") [] "Output file" (Cli.optional |> Cli.file false)
+  |> Cli.flag
+    (Record.label : Record.Label "out")
+    { aliases = []; help = "Output file" }
+    (Cli.optional |> Cli.file false)
   |> Cli.flag
     (Record.label : Record.Label "any")
-    []
-    "Existing paths"
+    { aliases = []; help = "Existing paths" }
     (Cli.at_most 1 |> Cli.path true)
   |> Cli.arg (Record.label : Record.Label "rest") "More words" (Cli.at_least 1)
   |> Cli.handle run_files

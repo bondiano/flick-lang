@@ -1,6 +1,5 @@
 module Pairs.Derive exposing (derive)
 
-import Bytes
 import Plugin.Bindings as B
 import Plugin.Quote as Q
 import Plugin.Source as Source
@@ -28,14 +27,8 @@ let make_case at name fields builder =
   else
     Q.apply at constructor (List.reverse ids) after
 
-derive :
-  B.DeriveTarget ->
-  String ->
-  Option B.Block ->
-  List B.DeriveTarget ->
-  Bytes.Bytes ->
-  Result (List B.Diagnostic) B.Arena
-let derive target cls _ _ _ =
+derive : B.DeriveTarget -> String -> Result (List B.Diagnostic) B.Arena
+let derive target cls =
   let at = Source.whole target.decl
   if cls != "Pairs.Arbitrary" then
     Err [Source.error ("`" ++ cls ++ "` has no derive in pairs") at]

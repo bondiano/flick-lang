@@ -1,0 +1,80 @@
+// Positional parameters, including foreign bindings and both forms of fun.
+module App.Parameters exposing (..)
+
+four : (Int -> Int -> Int) -> Int -> Int -> Int -> Int
+let four f x y z = f x y + z
+
+five : Int -> Int -> Int -> Int -> Int -> Int
+let five a b c d e = a + b + c + d + e
+//~ FLICK-T039 @8:5-8:9 `five` takes 5 parameters, more than 4
+
+type Daemon
+
+plugin_wasm_configure :
+  Daemon ->
+  String ->
+  String ->
+  String ->
+  String ->
+  Bool ->
+  Int ->
+  List String ->
+  List String ->{}
+  Unit
+foreign effect plugin_wasm_configure from "./adapter.go" "configure"
+//~ FLICK-T039 @24:16-24:37 `plugin_wasm_configure` takes 9 parameters, more than 4
+
+// A callback takes one position. An explicit arity excludes the returned function.
+with_callback : (Int -> Int -> Int) -> Int -> Int -> Int -> Int
+foreign pure with_callback from "./adapter.js" "callback"
+
+returns_function : Int -> Int -> Int -> Int -> (Int -> Int)
+foreign pure returns_function from "./adapter.js" "returnsFunction"
+  arity 4
+
+lambda : Int -> Int -> Int -> Int -> Int -> Int
+let lambda = fun a b c d e -> a + b + c + d + e + a
+//~ FLICK-T039 @36:14-36:17 takes 5 parameters, more than 4
+
+clauses : Int -> Int -> Int -> Int -> Int -> Int
+let clauses = fun
+  | 0, _, _, _, _ -> 0
+  | a, b, c, d, e -> a + b + c + d + e
+//~ FLICK-T039 @40:15-40:18 takes 5 parameters, more than 4
+
+service Sink =
+  write : Int -> Int -> Int -> Int -> Int ->{} Unit
+//~ FLICK-T039 @46:3-46:8 `write` takes 5 parameters, more than 4
+
+class Combine a =
+  combine : a -> a -> a -> a -> a -> a
+//~ FLICK-T039 @50:3-50:10 `combine` takes 5 parameters, more than 4
+
+section : Int -> Int -> Int -> Int -> Int -> Int
+let section = (_1 + _2 + _3 + _4 + _5)
+//~ FLICK-T039 @54:15-54:39 takes 5 parameters, more than 4
+
+// A runtime arrow completes the operation even when its result is a function.
+service Factory =
+  fetch : Int -> Int -> Int -> Int ->{} (Int -> Int)
+
+with_five : (Int -> Int -> Int -> Int -> Int -> a) -> a
+let with_five f = f 1 2 3 4 5
+
+consume : Unit -> Int
+let consume () =
+  use a b c d e <- with_five
+  a + b + c + d + e
+//~ FLICK-T039 @66:3-66:6 takes 5 parameters, more than 4
+
+grouped : { a : Int; b : Int } -> (Int, Int) -> Int -> Int -> Int
+let grouped { a; b } (c, d) e f = a + b + c + d + e + f
+
+// A signature followed by a default body produces a single warning.
+class Pick a =
+  pick : a -> a -> a -> a -> a -> a
+  let pick first _ _ _ _ = first
+//~ FLICK-T039 @76:7-76:11 `pick` takes 5 parameters, more than 4
+
+class Builder a =
+  make : a -> Int -> Int -> Int ->{} (Int -> Int)

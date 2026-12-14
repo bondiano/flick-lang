@@ -96,13 +96,8 @@ fn checked(
         },
         &mut iface,
         StaticContext {
-            dictionaries: &[],
-            witnesses: &[],
-            #[cfg(not(target_arch = "wasm32"))]
-            ir_lookup: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            module_file: None,
             skip_ir_types: true,
+            ..StaticContext::default()
         },
     );
     diags.extend(checked);
@@ -336,13 +331,8 @@ fn checked_module(
         },
         &mut iface,
         StaticContext {
-            dictionaries: &[],
-            witnesses: &[],
-            #[cfg(not(target_arch = "wasm32"))]
-            ir_lookup: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            module_file: None,
             skip_ir_types: true,
+            ..StaticContext::default()
         },
     );
     diags.extend(checked);

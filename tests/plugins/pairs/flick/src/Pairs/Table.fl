@@ -52,7 +52,7 @@ let build at name docs columns =
       String.slice index (index + 1) "abcdefghijklmnopqrstuvwxyz"
         ++ String.slice 1 (String.length name) name
     | None -> name
-  let (decl, h) = Q.binding at lower [] (Some ty) data g
+  let (decl, h) = Q.binding at { name = lower; params = []; annotation = Some ty; value = data } g
   Q.finish (Q.group at [doc, decl] h)
 
 expand : B.Block -> Result (List B.Diagnostic) B.Arena

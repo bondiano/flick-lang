@@ -30,7 +30,7 @@ twice : B.Span -> B.Span -> B.Span -> Made
 let twice at pat value =
   let (outer, a) = Q.pat at (B.PatHole pat) Q.empty
   let (v, b) = Q.expr at (B.ExprHole value) a
-  let (seen, c) = Q.binding at "seen" [] None v b
+  let (seen, c) = Q.binding at { name = "seen"; params = []; annotation = None; value = v } b
   let (inner, d) = Q.pat at (B.PatHole pat) c
   let (subject, e) = Q.name at "seen" d
   let (x, f) = Q.pat at (B.PatVar "x") e
@@ -61,7 +61,8 @@ let traced block at =
       let name = Source.text_of block token.span
       let (kept, a) = Q.decl at (B.DeclHole span) Q.empty
       let (body, b) = Q.text at name a
-      let (extra, c) = Q.binding at (name ++ "_name") [] None body b
+      let (extra, c) =
+        Q.binding at { name = name ++ "_name"; params = []; annotation = None; value = body } b
       Ok (Q.finish (Q.group at [kept, extra] c))
 
 signed : B.Block -> B.Span -> Made
@@ -80,9 +81,10 @@ let signed block at =
         let (ty, a) = Q.ty at (B.TySigned span) Q.empty
         let (signature, b) = Q.decl at (B.DeclSignature { name = name; ty = ty }) a
         let (hole, c) = Q.expr at (B.ExprHole value) b
-        let (made, d) = Q.binding at name [] None hole c
+        let (made, d) = Q.binding at { name = name; params = []; annotation = None; value = hole } c
         let (mod_, e) = Q.text at block.module_ d
-        let (owner, f) = Q.binding at (name ++ "_module") [] None mod_ e
+        let (owner, f) =
+          Q.binding at { name = name ++ "_module"; params = []; annotation = None; value = mod_ } e
         Ok (Q.finish (Q.group at [signature, made, owner] f))
   | _ -> Err [Source.error "expected a name" at]
 
@@ -111,7 +113,7 @@ let shows name at =
   let (head, c) = Q.ty at (B.TyApply { function = cls; arguments = [t] }) b
   let (p, d) = Q.pat at B.PatWildcard c
   let (text, e) = Q.text at name d
-  let (show, f) = Q.binding at "show" [p] None text e
+  let (show, f) = Q.binding at { name = "show"; params = [p]; annotation = None; value = text } e
   Ok (Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [show] }) f))
 
 expand : B.Block -> Made

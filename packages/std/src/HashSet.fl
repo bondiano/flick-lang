@@ -28,10 +28,7 @@ let from_list witness values =
   match witness with
   | EqHash.Witness eq hash ->
     let (root, size) =
-      List.fold_left
-        (fun acc value -> Trie.add eq true (hash value) value () acc)
-        (Trie.Empty, 0)
-        values
+      List.fold_left (fun acc value -> Trie.add eq (hash value) value acc) (Trie.Empty, 0) values
     SetTrie witness root size
   @native "flick:rt" "hashSetFromList" when js || go || vm
 
@@ -42,7 +39,7 @@ let from_seq witness values =
   match witness with
   | EqHash.Witness eq hash ->
     let (root, size) =
-      Seq.fold (fun acc value -> Trie.add eq true (hash value) value () acc) (Trie.Empty, 0) values
+      Seq.fold (fun acc value -> Trie.add eq (hash value) value acc) (Trie.Empty, 0) values
     SetTrie witness root size
   @native "flick:rt" "hashSetFromSeq" when js || go || vm
     retention call
@@ -61,7 +58,7 @@ let insert value set =
   | SetTrie witness root size ->
     match witness with
     | EqHash.Witness eq hash ->
-      let (next, n) = Trie.add eq true (hash value) value () (root, size)
+      let (next, n) = Trie.add eq (hash value) value (root, size)
       SetTrie witness next n
   @native "flick:rt" "hashSetInsert" when js || go || vm
 
@@ -112,10 +109,7 @@ let union left right =
       match right with
       | SetTrie _ other_root _ ->
         let (next, n) =
-          Trie.fold
-            (fun acc value _ -> Trie.add eq true (hash value) value () acc)
-            (root, size)
-            other_root
+          Trie.fold (fun acc value _ -> Trie.add eq (hash value) value acc) (root, size) other_root
         SetTrie witness next n
   @native "flick:rt" "hashSetUnion" when js || go || vm
 
@@ -127,10 +121,7 @@ let rehash witness set =
     match set with
     | SetTrie _ other_root _ ->
       let (next, n) =
-        Trie.fold
-          (fun acc value _ -> Trie.add eq true (hash value) value () acc)
-          (Trie.Empty, 0)
-          other_root
+        Trie.fold (fun acc value _ -> Trie.add eq (hash value) value acc) (Trie.Empty, 0) other_root
       SetTrie witness next n
   @native "flick:rt" "hashSetRehash" when js || go || vm
 
@@ -154,7 +145,7 @@ let intersection that set =
         | EqHash.Witness other_eq other_hash ->
           let keep acc value _ =
             match Trie.find other_eq value (other_hash value) other_root with
-            | Some _ -> Trie.add eq true (hash value) value () acc
+            | Some _ -> Trie.add eq (hash value) value acc
             | None -> acc
           let (next, n) = Trie.fold keep (Trie.Empty, 0) root
           SetTrie witness next n
@@ -174,7 +165,7 @@ let difference that set =
           let keep acc value _ =
             match Trie.find other_eq value (other_hash value) other_root with
             | Some _ -> acc
-            | None -> Trie.add eq true (hash value) value () acc
+            | None -> Trie.add eq (hash value) value acc
           let (next, n) = Trie.fold keep (Trie.Empty, 0) root
           SetTrie witness next n
   @native "flick:HashSet" "flickDifference" when js || go || vm
@@ -206,7 +197,7 @@ let map witness f set =
     | SetTrie _ other_root _ ->
       let add acc value _ =
         let mapped = f value
-        Trie.add eq true (hash mapped) mapped () acc
+        Trie.add eq (hash mapped) mapped acc
       let (next, n) = Trie.fold add (Trie.Empty, 0) other_root
       SetTrie witness next n
   @native "flick:HashSet" "flickMap" when js || go || vm
@@ -222,7 +213,7 @@ let filter f set =
     | EqHash.Witness eq hash ->
       let (next, n) =
         Trie.fold
-          (fun acc value _ -> if f value then Trie.add eq true (hash value) value () acc else acc)
+          (fun acc value _ -> if f value then Trie.add eq (hash value) value acc else acc)
           (Trie.Empty, 0)
           root
       SetTrie witness next n

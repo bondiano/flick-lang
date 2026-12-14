@@ -332,7 +332,8 @@ let rec stringify_checked v =
   | List xs -> Ops.join_list_many stringify_checked xs
   | Record [] -> "{}"
   | Record fields -> Ops.join_record stringify_checked fields
-  | Constructor path name args -> Ops.join_con stringify_checked arg_needs_parens path name args
+  | Constructor path name args ->
+    Ops.join_con stringify_checked arg_needs_parens (Lex.format_con_name path name) args
 
 /// Formats a `Value` as single-line FLN, failing on non-finite floats.
 try_stringify : Value -> Result String String
@@ -355,7 +356,7 @@ let pretty_node width indent v =
     | Record fields -> Ops.Record fields
     | Constructor path name args -> Ops.Con (Lex.format_con_name path name) args
     | _ -> Ops.Leaf (try_stringify v)
-  Ops.pretty view arg_needs_parens width indent v
+  Ops.pretty view arg_needs_parens { width = width; indent = indent } v
 
 /// Pretty-prints a `Value` using the given target line width, failing on non-finite floats.
 try_pretty_with : Int -> Value -> Result String String

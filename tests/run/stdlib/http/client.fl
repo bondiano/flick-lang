@@ -132,15 +132,21 @@ let requests () =
           { ...Http.ClientRequest.defaults; headers = Some [("x-m", "1")] }
           r)))
   let made =
-    Http.ClientRequest.make_with
-      Http.Method.GET
-      "http://fake/w"
-      Http.UrlParams.empty
-      None
-      Http.Headers.empty
-      Http.Body.empty
+    Http.ClientRequest.make_with Http.Method.GET "http://fake/w" {
+      urlParams = Http.UrlParams.make [("q", "1")]
+      hash = Some "top"
+      headers = Http.Headers.from_input [("x-test", "1")]
+      body = Http.Body.text "hi" None
+    }
   Platform.stdout_line
     ("make_with: " ++ (show (Http.ClientRequest.method made) ++ " " ++ Http.ClientRequest.url made))
+  Platform.stdout_line
+    ("parts: "
+      ++ show (Http.ClientRequest.to_url made)
+      ++ " "
+      ++ show (Http.ClientRequest.headers made)
+      ++ " "
+      ++ show (Http.Body.to_text (Http.ClientRequest.body made)))
   let methods = [
     Http.ClientRequest.get "u",
     Http.ClientRequest.query "u",

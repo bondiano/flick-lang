@@ -223,7 +223,7 @@ impl LocalArrayIntrinsic {
 pub enum CliIntrinsic {
     Command,
     Description,
-    /// `Cli.Value`, `Record.Lacks`, `Record.UnionDisjoint`, label, aliases, help, multi, spec.
+    /// `Cli.Value`, `Record.Lacks`, `Record.UnionDisjoint`, label, `{ aliases; help }`, multi, spec.
     Flag,
     /// `Cli.Value`, `Record.Lacks`, `Record.UnionDisjoint`, label, help, multi, spec.
     Arg,
@@ -242,8 +242,7 @@ impl CliIntrinsic {
             Self::Command | Self::Group => 1,
             Self::Description | Self::Handle => 2,
             Self::Subcommand | Self::RunVersion => 3,
-            Self::Flag => 8,
-            Self::Arg => 7,
+            Self::Flag | Self::Arg => 7,
             Self::Required | Self::Optional | Self::Many => 0,
         }
     }

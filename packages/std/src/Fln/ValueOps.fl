@@ -45,16 +45,19 @@ let rec flat view parens v =
         )
         args)
 
-pretty : (a -> RenderView a)^c -> (a -> Bool)^d -> Int -> Int -> a -> Result String String
-let rec pretty view parens width indent v =
+type alias Layout = { width : Int; indent : Int }
+
+pretty : (a -> RenderView a)^c -> (a -> Bool)^d -> Layout -> a -> Result String String
+let rec pretty view parens layout v =
+  let { width; indent } = layout
   match flat view parens v with
   | Err e -> Err e
   | Ok flat ->
     if indent + String.length flat <= width then
       Ok flat
     else
-      let next_indent = indent + 2
-      let pad = Fln.Lex.spaces next_indent
+      let nested = { ...layout; indent = indent + 2 }
+      let pad = Fln.Lex.spaces nested.indent
       let close_pad = Fln.Lex.spaces indent
       match view v with
       | List [] -> Ok "[]"
@@ -62,22 +65,18 @@ let rec pretty view parens width indent v =
         Result.map
           (fun ps -> "[\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ "]")
           (Fln.Lex.map_result
-            (fun item ->
-              Result.map (fun s -> pad ++ s ++ ",") (pretty view parens width next_indent item)
-            )
+            (fun item -> Result.map (fun s -> pad ++ s ++ ",") (pretty view parens nested item))
             xs)
       | Tuple [] -> Ok "()"
       | Tuple [x] ->
         Result.map
           (fun s -> "(\n" ++ pad ++ s ++ ",\n" ++ close_pad ++ ")")
-          (pretty view parens width next_indent x)
+          (pretty view parens nested x)
       | Tuple xs ->
         Result.map
           (fun ps -> "(\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ ")")
           (Fln.Lex.map_result
-            (fun item ->
-              Result.map (fun s -> pad ++ s ++ ",") (pretty view parens width next_indent item)
-            )
+            (fun item -> Result.map (fun s -> pad ++ s ++ ",") (pretty view parens nested item))
             xs)
       | Record [] -> Ok "{}"
       | Record fields ->
@@ -85,13 +84,13 @@ let rec pretty view parens width indent v =
           (fun ps -> "{\n" ++ String.join "\n" ps ++ "\n" ++ close_pad ++ "}")
           (Fln.Lex.map_result
             (fun (k, fv) ->
-              Result.map (fun s -> pad ++ k ++ " = " ++ s) (pretty view parens width next_indent fv)
+              Result.map (fun s -> pad ++ k ++ " = " ++ s) (pretty view parens nested fv)
             )
             fields)
       | Con head [single] ->
         Result.map
           (fun s -> if parens single then head ++ " (" ++ s ++ ")" else head ++ " " ++ s)
-          (pretty view parens width indent single)
+          (pretty view parens layout single)
       | Con head args ->
         Result.map
           (fun ps -> head ++ "\n" ++ String.join "\n" ps)
@@ -99,7 +98,7 @@ let rec pretty view parens width indent v =
             (fun arg ->
               Result.map
                 (fun s -> pad ++ (if parens arg then "(" ++ s ++ ")" else s))
-                (pretty view parens width next_indent arg)
+                (pretty view parens nested arg)
             )
             args)
       | Leaf _ -> Ok flat
@@ -153,8 +152,8 @@ let join_tuple render xs =
     let parts = List.map render xs
     if List.any (_1 == "") parts then "" else "(" ++ String.join ", " parts ++ ")"
 
-join_con_multi : (a -> String) -> (a -> Bool) -> List String -> String -> List a -> String
-let join_con_multi render needs_parens path name args =
+join_con_multi : (a -> String) -> (a -> Bool) -> String -> List a -> String
+let join_con_multi render needs_parens name args =
   let parts =
     List.map
       (fun arg ->
@@ -162,10 +161,7 @@ let join_con_multi render needs_parens path name args =
         if s == "" then "" else if needs_parens arg then "(" ++ s ++ ")" else s
       )
       args
-  if List.any (_1 == "") parts then
-    ""
-  else
-    Fln.Lex.format_con_name path name ++ " " ++ String.join " " parts
+  if List.any (_1 == "") parts then "" else name ++ " " ++ String.join " " parts
 
 join_list1 : (a -> String) -> a -> String
 let join_list1 render a =
@@ -197,14 +193,14 @@ let join_record render fields =
       fields
   if List.any (_1 == "") parts then "" else "{ " ++ String.join "; " parts ++ " }"
 
-join_con : (a -> String) -> (a -> Bool) -> List String -> String -> List a -> String
-let join_con render needs_parens path name args =
+join_con : (a -> String) -> (a -> Bool) -> String -> List a -> String
+let join_con render needs_parens name args =
   match args with
-  | [] -> if List.is_empty path then name else Fln.Lex.format_con_name path name
-  | [arg] when List.is_empty path ->
+  | [] -> name
+  | [arg] ->
     let s = render arg
     if s == "" then "" else if needs_parens arg then name ++ " (" ++ s ++ ")" else name ++ " " ++ s
-  | _ -> join_con_multi render needs_parens path name args
+  | _ -> join_con_multi render needs_parens name args
 
 format_float_checked : Float -> String -> String
 let format_float_checked x suf =

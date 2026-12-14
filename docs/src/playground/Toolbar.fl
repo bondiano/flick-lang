@@ -31,16 +31,19 @@ import State exposing (
 import Ui.Event
 
 choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
-let choice label active disabled act =
+let choice label = choice_button [Ui.text label]
+
+choice_button : List Ui -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+let choice_button content active disabled act =
   Ui.with_host
     {
       ...Ui.host
       class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
       aria_pressed = Some active
     }
-    (Ui.button { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
-      Ui.text label,
-    ])
+    (Ui.button
+      { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) }
+      content)
 
 choice_async : String -> Bool -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
 let choice_async label active disabled act =
@@ -51,19 +54,6 @@ let choice_async label active disabled act =
       aria_pressed = Some active
     }
     (Ui.button { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
-      Ui.text label,
-    ])
-
-choice_icon : Ui -> String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
-let choice_icon glyph label active disabled act =
-  Ui.with_host
-    {
-      ...Ui.host
-      class_name = Some (if active then "fp-choice fp-on" else "fp-choice")
-      aria_pressed = Some active
-    }
-    (Ui.button { disabled = disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } [
-      glyph,
       Ui.text label,
     ])
 
@@ -290,9 +280,8 @@ let modes_view model m = ui {
         choice (tr m.locale "Main" "main") (m.run_mode == Main) m.running (fun () ->
           set_run_mode model Main
         )
-        (choice_icon
-          Icons.flask
-          (tr m.locale "Tests" "Тесты")
+        (choice_button
+          [Icons.flask, Ui.text (tr m.locale "Tests" "Тесты")]
           (m.run_mode == Tests)
           m.running
           (fun () -> set_run_mode model Tests))

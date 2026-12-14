@@ -95,11 +95,8 @@ export const empty: ClientRequest = /*#__PURE__*/ makeReq("GET", "");
 export const flickMakeWith = (
   m: Data,
   url: string,
-  params: UrlParams,
-  hash: Option<string>,
-  headers: Headers,
-  body: Body,
-): ClientRequest => makeReq(methodFromFlick(m), url, params, hash, headers, body);
+  parts: Pick<ClientRequest, "urlParams" | "hash" | "headers" | "body">,
+): ClientRequest => makeReq(methodFromFlick(m), url, parts.urlParams, parts.hash, parts.headers, parts.body);
 
 const ofMethod =
   (method: string) =>

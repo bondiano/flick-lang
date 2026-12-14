@@ -52,8 +52,10 @@ let param block p spec b =
   let (help, b7) = Q.text at p.help b6
   if p.flag then
     let (aliases, a) = build_many (hole at) p.aliases b7
-    let (xs, after) = Q.expr at (B.ExprItems aliases) a
-    call at "Cli.flag" [label, xs, help, multi, spec] after
+    let (xs, next) = Q.expr at (B.ExprItems aliases) a
+    let fields = [{ label = "aliases"; value = xs }, { label = "help"; value = help }]
+    let (options, after) = Q.expr at (B.ExprRecord fields) next
+    call at "Cli.flag" [label, options, multi, spec] after
   else
     call at "Cli.arg" [label, help, multi, spec] b7
 

@@ -51,17 +51,11 @@ let agrees trie model =
     && Trie.keys trie == List.map (fun (k, _) -> k) model
     && List.all (fun (k, v) -> Trie.get k trie == Some v && Trie.has k trie) model
 
-/// The versions of a trie from `step` to `steps` inserts and removals, each
-/// with its model, after those of `acc`.
-grow :
-  Int ->
-  Int ->
-  Int ->
-  Trie.Trie Int ->
-  Model ->
-  List (Trie.Trie Int, Model) ->
-  List (Trie.Trie Int, Model)
-let rec grow steps step seed trie model acc =
+/// The trie and its independent model after `step` changes.
+type alias Version = { step : Int; seed : Int; trie : Trie.Trie Int; model : Model }
+
+grow : Int -> Version -> List (Trie.Trie Int, Model) -> List (Trie.Trie Int, Model)
+let rec grow steps { step; seed; trie; model } acc =
   if step == steps then
     acc
   else
@@ -69,10 +63,13 @@ let rec grow steps step seed trie model acc =
     let removing = after % 3 == 0
     let trie2 = if removing then Trie.remove key trie else Trie.insert key step trie
     let model2 = if removing then without key model else with_entry key step model
-    grow steps (step + 1) (next after) trie2 model2 (acc ++ [(trie2, model2)])
+    grow
+      steps
+      { step = step + 1; seed = next after; trie = trie2; model = model2 }
+      (acc ++ [(trie2, model2)])
 
 versions : Int -> List (Trie.Trie Int, Model)
-let versions = grow _ 0 7 Trie.empty [] []
+let versions = grow _ { step = 0; seed = 7; trie = Trie.empty; model = [] } []
 
 history : Unit ->{Host.Console} Unit
 let history () =

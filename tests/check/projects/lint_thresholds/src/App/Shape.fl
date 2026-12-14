@@ -38,3 +38,25 @@ let odd = sql {
   where r.width == 1 || r.width == 2 || r.depth == 3
   select r.width
 }
+
+send : String -> String ->{} Unit
+foreign effect send from "./send.js" "send"
+//~ FLICK-T039 @43:16-43:20 `send` takes 2 parameters, more than 1
+
+// An ABI exception applies to this declaration alone, including after @export.
+@export "derive"
+derive : Int -> Int -> Int -> Int -> Int -> Int
+let derive a b c d e = a + b + c + d + e
+
+tight : Int -> Int -> Int -> Int
+let tight a b c = a + b + c
+//~ FLICK-T039 @52:5-52:10 `tight` takes 3 parameters, more than 2
+
+outer : Int -> Int
+let outer n =
+  let derive a b = a + b + n
+  derive n n
+//~ FLICK-T039 @57:7-57:13 `derive` takes 2 parameters, more than 1
+
+wrapped : Int -> Int -> Int
+let wrapped = (fun a b -> if a > b then a else b)

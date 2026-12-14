@@ -24,6 +24,7 @@ pub(in crate::types) use current::{foreign_name, next_non_attr};
 
 #[derive(Default)]
 pub struct TopLevel<'a> {
+    pub(super) max_params_by_function: &'a [(String, u32)],
     by_name: HashMap<String, usize>,
     items: Vec<Item<'a>>,
     /// The item being checked, whose uses of other items are recorded.

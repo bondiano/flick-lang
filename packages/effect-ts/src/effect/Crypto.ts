@@ -74,9 +74,11 @@ export const flickDigest = (
   bytes(digest(ALGORITHMS[constructorName(algorithm._tag)] ?? "SHA-256", Uint8Array.from(data)));
 
 export const flickPbkdf2 = (
-  algorithm: Readonly<{ _tag: string }>,
-  iterations: number,
-  length: number,
+  { algorithm, iterations, length }: Readonly<{
+    algorithm: Readonly<{ _tag: string }>;
+    iterations: number;
+    length: number;
+  }>,
   salt: ReadonlyArray<number>,
   password: ReadonlyArray<number>,
 ): Effect.Effect<Array<number>, CryptoError> =>

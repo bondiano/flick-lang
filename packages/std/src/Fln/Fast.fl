@@ -22,6 +22,14 @@ type alias FastBuilders a = {
   mk_con : String -> List a -> a
 }
 
+/// Shared by every recursive call for one input.
+type alias Parser a = {
+  builders : FastBuilders a
+  limits : Parse.Limits
+  src : String
+  len : Int
+}
+
 /// Fast unspanned parse result avoiding nested `Result` / `Cursor` / `Span` allocations.
 type FastRes a = FOk a Int Int | FFail
 
@@ -160,8 +168,9 @@ let fast_can_start_con_arg src len pos =
 
 /// Parses an unsigned/signed plain decimal int (up to 9 digits) or plain float; returns `FFail` for
 /// suffixes, underscores, radix prefixes, or overflow so the full parser handles them.
-fast_parse_number : FastBuilders a -> String -> Int -> Int -> Int -> FastRes a
-let fast_parse_number b src len start nodes =
+fast_parse_number : Parser a -> Int -> Int -> FastRes a
+let fast_parse_number parser start nodes =
+  let { builders = b; src; len } = parser
   let ch0 = if start >= len then -1 else Option.with_default (-1) (String.char_code_at start src)
   let neg = ch0 == 45
   let p0 = if neg then start + 1 else start
@@ -175,11 +184,11 @@ let fast_parse_number b src len start nodes =
       && (next1 == 120 || next1 == 88 || next1 == 111 || next1 == 79 || next1 == 98 || next1 == 66) then
       FFail
     else
-      scan_int : Int -> Int -> Int -> Int -> FastRes a
-      let rec scan_int p digits acc _unused =
+      scan_int : Int -> Int -> Int -> FastRes a
+      let rec scan_int p digits acc =
         let ch = if p >= len then -1 else Option.with_default (-1) (String.char_code_at p src)
         if LexText.is_digit ch then
-          if digits < 9 then scan_int (p + 1) (digits + 1) (acc * 10 + (ch - 48)) 0 else FFail
+          if digits < 9 then scan_int (p + 1) (digits + 1) (acc * 10 + (ch - 48)) else FFail
         else if ch == 95 then
           FFail
         else if ch == 46
@@ -203,20 +212,20 @@ let fast_parse_number b src len start nodes =
         else
           let bi : BigInt = into (if neg then -acc else acc)
           FOk (b.mk_int bi) p (nodes + 1)
-      scan_int p0 0 0 0
+      scan_int p0 0 0
 
 rec {
-  fast_parse_atom :
-    FastBuilders a -> Parse.Limits -> String -> Int -> Int -> Int -> Int -> FastRes a
-  let fast_parse_atom b lim src len depth nodes pos =
+  fast_parse_atom : Parser a -> Int -> Int -> Int -> FastRes a
+  let fast_parse_atom parser depth nodes pos =
+    let { builders = b; limits = lim; src; len } = parser
     if depth > lim.max_depth || pos >= len then
       FFail
     else
       let ch = Option.with_default (-1) (String.char_code_at pos src)
       if ch == 123 then
-        fast_parse_record b lim src len depth nodes pos
+        fast_parse_record parser depth nodes pos
       else if ch == 91 then
-        fast_parse_list b lim src len depth nodes pos
+        fast_parse_list parser depth nodes pos
       else if ch == 34 then
         if nodes >= lim.max_nodes then
           FFail
@@ -231,7 +240,7 @@ rec {
           else
             FOk (b.mk_string (String.slice (pos + 1) close src)) (close + 1) (nodes + 1)
       else if LexText.is_digit ch then
-        if nodes >= lim.max_nodes then FFail else fast_parse_number b src len pos nodes
+        if nodes >= lim.max_nodes then FFail else fast_parse_number parser pos nodes
       else if LexText.is_lower ch then
         let end_p = fast_ident_end src len pos
         let w = String.slice pos end_p src
@@ -253,15 +262,15 @@ rec {
       else
         FFail
 
-  fast_parse_value :
-    FastBuilders a -> Parse.Limits -> String -> Int -> Int -> Int -> Int -> FastRes a
-  let fast_parse_value b lim src len depth nodes pos =
+  fast_parse_value : Parser a -> Int -> Int -> Int -> FastRes a
+  let fast_parse_value parser depth nodes pos =
+    let { builders = b; limits = lim; src; len } = parser
     if depth > lim.max_depth || pos >= len then
       FFail
     else
       let ch = Option.with_default (-1) (String.char_code_at pos src)
       if ch == 45 then
-        if nodes >= lim.max_nodes then FFail else fast_parse_number b src len pos nodes
+        if nodes >= lim.max_nodes then FFail else fast_parse_number parser pos nodes
       else if LexText.is_upper ch then
         if nodes >= lim.max_nodes then
           FFail
@@ -280,7 +289,7 @@ rec {
                 if count >= lim.max_collection_len then
                   FFail
                 else
-                  match fast_parse_atom b lim src len (depth + 1) cur_nodes p1 with
+                  match fast_parse_atom parser (depth + 1) cur_nodes p1 with
                   | FOk arg after n_next ->
                     collect after n_next (count + 1) (Lex.RCons arg rev_args)
                   | FFail -> FFail
@@ -288,11 +297,11 @@ rec {
                 FOk (b.mk_con con_name (Lex.rev_to_list count rev_args)) cur cur_nodes
             collect end_p (nodes + 1) 0 Lex.RNil
       else
-        fast_parse_atom b lim src len depth nodes pos
+        fast_parse_atom parser depth nodes pos
 
-  fast_parse_list :
-    FastBuilders a -> Parse.Limits -> String -> Int -> Int -> Int -> Int -> FastRes a
-  let fast_parse_list b lim src len depth nodes opened =
+  fast_parse_list : Parser a -> Int -> Int -> Int -> FastRes a
+  let fast_parse_list parser depth nodes opened =
+    let { builders = b; limits = lim; src; len } = parser
     if nodes >= lim.max_nodes then
       FFail
     else
@@ -306,7 +315,7 @@ rec {
         else if count >= lim.max_collection_len then
           FFail
         else
-          match fast_parse_value b lim src len (depth + 1) cur_nodes p1 with
+          match fast_parse_value parser (depth + 1) cur_nodes p1 with
           | FFail -> FFail
           | FOk item after n_next ->
             let next_items = Lex.RCons item rev_items
@@ -324,9 +333,9 @@ rec {
                 FFail
       read_items (opened + 1) (nodes + 1) 0 Lex.RNil
 
-  fast_parse_record :
-    FastBuilders a -> Parse.Limits -> String -> Int -> Int -> Int -> Int -> FastRes a
-  let fast_parse_record b lim src len depth nodes opened =
+  fast_parse_record : Parser a -> Int -> Int -> Int -> FastRes a
+  let fast_parse_record parser depth nodes opened =
+    let { builders = b; limits = lim; src; len } = parser
     if nodes >= lim.max_nodes then
       FFail
     else
@@ -357,7 +366,7 @@ rec {
                 if p_val < 0 then
                   FFail
                 else
-                  match fast_parse_value b lim src len (depth + 1) cur_nodes p_val with
+                  match fast_parse_value parser (depth + 1) cur_nodes p_val with
                   | FFail -> FFail
                   | FOk val after n_next ->
                     let next_fields = Lex.RCons (key, val) rev_fields
@@ -408,7 +417,8 @@ let parse_fast b lim text =
     if p0 < 0 || p0 >= len then
       None
     else
-      match fast_parse_value b lim text len 0 0 p0 with
+      let parser = { builders = b; limits = lim; src = text; len = len }
+      match fast_parse_value parser 0 0 p0 with
       | FFail -> None
       | FOk node p1 _ ->
         let p2 = fast_skip_ws text len p1
