@@ -31,6 +31,8 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("std", "Buffer.Local"),
         ("std", "Duration"),
         ("std", "Fln"),
+        ("std", "Fln.Entity.Fields"),
+        ("std", "Fln.Parse.State"),
         ("std", "List"),
         ("std", "Memory.Layout"),
         ("std", "Memory.Placement"),
@@ -91,7 +93,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        259,
+        261,
         "the source split preserves every standard-library module outside the core"
     );
 }
