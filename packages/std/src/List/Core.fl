@@ -38,7 +38,7 @@ let fold_left f init xs =
       | Some x -> step (i + 1) (f acc x)
       | None -> acc
   step 0 init
-  @native "flick:rt" "listFold" when js || go
+  @native "flick:rt" "listFold" when js || go || vm
     arity 3
     retention call
 
@@ -119,7 +119,7 @@ let find p xs =
   match find_index p xs with
   | Some i -> get i xs
   | None -> None
-  @native "flick:rt" "listFind" when js || go
+  @native "flick:rt" "listFind" when js || go || vm
     arity 2
     retention call
 
@@ -136,7 +136,7 @@ let find_index p xs =
       | Some x -> if p x then Some i else search (i + 1)
       | None -> None
   search 0
-  @native "flick:rt" "listFindIndex" when js || go
+  @native "flick:rt" "listFindIndex" when js || go || vm
     arity 2
     retention call
 
@@ -146,7 +146,7 @@ let any p xs =
   match find_index p xs with
   | Some _ -> true
   | None -> false
-  @native "flick:rt" "listAny" when js || go
+  @native "flick:rt" "listAny" when js || go || vm
     arity 2
     retention call
 
@@ -156,7 +156,7 @@ let all p xs =
   match find_index (fun x -> not (p x)) xs with
   | Some _ -> false
   | None -> true
-  @native "flick:rt" "listAll" when js || go
+  @native "flick:rt" "listAll" when js || go || vm
     arity 2
     retention call
 
@@ -271,7 +271,7 @@ let set i x xs =
     | Some y -> if j == i then x else y
     | None -> x
   )
-  @native "flick:rt" "listSet" when js || go
+  @native "flick:rt" "listSet" when js || go || vm
 
 /// The first element.
 head : List a -> Option a
@@ -294,7 +294,7 @@ let repeat n x = if n <= 0 then [] else initialize n (fun _ -> x)
 range : Int -> Int -> List Int
 let range start until =
   if until <= start then [] else initialize (until - start) (fun i -> start + i)
-  @native "flick:rt" "listRange" when js || go
+  @native "flick:rt" "listRange" when js || go || vm
 
 /// The list of `f 0`, …, `f (n - 1)`.
 initialize : forall (c : CaptureRow) (linear a). Int -> (Int -> a)^c -> List a
@@ -306,7 +306,7 @@ reverse : List a -> List a
 let reverse xs =
   let n = length xs
   picked n (fun i -> n - 1 - i) xs
-  @native "flick:rt" "listReverse" when js || go
+  @native "flick:rt" "listReverse" when js || go || vm
 
 /// `append xs ys` is `xs ++ ys`: `ys |> append xs` puts `xs` in front.
 append : List a -> List a -> List a
@@ -320,14 +320,14 @@ let concat xss = flat_map (fun xs -> xs) xss
 /// The first `n` elements.
 take : Int -> List a -> List a
 let take n xs = picked (within n xs) (fun i -> i) xs
-  @native "flick:rt" "listTake" when js || go
+  @native "flick:rt" "listTake" when js || go || vm
 
 /// Every element but the first `n`.
 drop : Int -> List a -> List a
 let drop n xs =
   let k = within n xs
   picked (length xs - k) (fun i -> i + k) xs
-  @native "flick:rt" "listDrop" when js || go
+  @native "flick:rt" "listDrop" when js || go || vm
 
 /// `n` clamped into `0..length xs`.
 within : Int -> List a -> Int

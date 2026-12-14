@@ -67,6 +67,9 @@ impl Machine<'_, '_> {
             Destination::ListSort { state, binding } => {
                 self.complete_list_sort_step(*state, binding)?;
             }
+            Destination::ListCb { state, binding } => {
+                self.complete_list_cb_step(*state, binding)?;
+            }
             Destination::CloseScope {
                 owner,
                 previous,

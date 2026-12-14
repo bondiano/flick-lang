@@ -92,6 +92,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::Not { .. }
                 | Instr::Neg { .. }
                 | Instr::Primitive { .. }
+                | Instr::ListCb { .. }
                 | Instr::StringPredicate { .. }
                 | Instr::HostIntrinsic { .. }
                 | Instr::Construct { .. }
@@ -209,6 +210,12 @@ pub(super) fn entry_applies_impure_closure(
                 }
                 impure_slots.remove(dst);
             }
+            Instr::ListCb { dst, args, .. } => {
+                if args.first().is_some_and(|cb| impure_slots.contains(cb)) {
+                    return true;
+                }
+                impure_slots.remove(dst);
+            }
             _ if instr.meta().control.ends_block() => break,
             _ => {}
         }
@@ -239,6 +246,9 @@ fn global_returns_impure_closure(
 }
 
 pub(super) fn is_pure_instr_syntax(instr: &Instr) -> bool {
+    if matches!(instr, Instr::ListCb { .. }) {
+        return true;
+    }
     match instr.meta().purity {
         Purity::Pure => true,
         Purity::Impure => false,
@@ -271,9 +281,17 @@ pub(crate) const fn is_supported_region_primitive(kind: Intrinsic) -> bool {
             | Intrinsic::List(
                 ListIntrinsic::Length
                     | ListIntrinsic::Get
+                    | ListIntrinsic::Set
+                    | ListIntrinsic::Repeat
+                    | ListIntrinsic::Reverse
+                    | ListIntrinsic::Concat
                     | ListIntrinsic::Take
                     | ListIntrinsic::Drop
-                    | ListIntrinsic::Reverse
+                    | ListIntrinsic::Slice
+                    | ListIntrinsic::Zip
+                    | ListIntrinsic::Unzip
+                    | ListIntrinsic::TakeRight
+                    | ListIntrinsic::DropRight
             )
             | Intrinsic::Float(
                 FloatIntrinsic::ToString

@@ -179,6 +179,7 @@ impl Machine<'_, '_> {
             | End::Global { .. }
             | End::CliStep { .. }
             | End::ListSort { .. }
+            | End::ListCb { .. }
             | End::FunctionBoundary { .. }
             | End::GeneratorStep { .. }
             | End::RestoreOwner { .. }

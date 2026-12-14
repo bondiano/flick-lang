@@ -52,6 +52,7 @@ impl Machine<'_, '_> {
             }
             End::CliStep { state, .. } => state.drain_roots(&mut roots),
             End::ListSort { state, .. } => state.drain_roots(&mut roots),
+            End::ListCb { state, .. } => state.drain_roots(&mut roots),
             End::GeneratorStep { gen_id, .. } => {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {
                     slot.run = GeneratorRun::Done;
@@ -275,6 +276,7 @@ impl Machine<'_, '_> {
         match end {
             End::CliStep { state, .. } => state.drain_roots(roots),
             End::ListSort { state, .. } => state.drain_roots(roots),
+            End::ListCb { state, .. } => state.drain_roots(roots),
             End::ClosingScope { state } => self.drain_closing_scope_roots(*state, roots),
             End::CachedComplete { next, .. } => self.drain_end_roots(*next, roots),
             End::Cold(cold) => self.drain_cold_end_roots(*cold, roots),

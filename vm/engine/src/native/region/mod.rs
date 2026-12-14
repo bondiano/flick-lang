@@ -20,6 +20,10 @@ mod emit_call_ops;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_calls;
 #[cfg(feature = "wasm-region-emit")]
+mod emit_list_cb;
+#[cfg(feature = "wasm-region-emit")]
+mod emit_list_cb_body;
+#[cfg(feature = "wasm-region-emit")]
 mod emit_ops;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_arith;
@@ -46,6 +50,8 @@ pub(crate) mod runtime;
 mod runtime_cmp;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod runtime_intrinsics;
+#[cfg(feature = "wasm-region-emit")]
+mod runtime_list_ops;
 #[cfg(feature = "wasm-region-emit")]
 mod runtime_marshal;
 #[cfg(feature = "wasm-region-emit")]

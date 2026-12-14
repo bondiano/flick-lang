@@ -27,12 +27,13 @@ pub(super) fn populate_binary_closures(
     session_mode: bool,
     next_ir: &mut CodeId,
 ) {
-    let has_sort = prepared.functions.iter().any(|f| {
-        f.instructions
-            .iter()
-            .any(|i| matches!(i, Instr::ListSortBy { .. }))
+    let has_binary_cb = prepared.functions.iter().any(|f| {
+        f.instructions.iter().any(|i| {
+            matches!(i, Instr::ListSortBy { .. })
+                || matches!(i, Instr::ListCb { op, .. } if op.callback_arity() == 2)
+        })
     });
-    if !has_sort {
+    if !has_binary_cb {
         return;
     }
 

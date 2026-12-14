@@ -33,6 +33,7 @@ pub(crate) struct FnEmitter<'a, 'b> {
     pub(crate) s_i32_3: u32,
     pub(crate) s_f64_0: u32,
     pub(crate) s_f64_1: u32,
+    pub(crate) cb_locals: Option<[u32; 8]>,
     pub(crate) pc_local: u32,
     pub(crate) mark_local: u32,
     pub(crate) loop_marks: Vec<u32>,
@@ -107,6 +108,28 @@ impl FnEmitter<'_, '_> {
 }
 
 pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Function {
+    let (blocks, mut em) = new_fn_emitter(ctx, code);
+    if em.has_self_tail {
+        em.f.instruction(&Instruction::GlobalGet(GL_ARENA_PTR));
+        em.f.instruction(&Instruction::LocalSet(em.mark_local));
+    }
+
+    let params = em.ctx.bytecode.functions[code].params.clone();
+    for (pidx, slot) in params.iter().enumerate() {
+        em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
+        em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
+    }
+
+    emit_body_blocks(&mut em, &blocks);
+    em.f.instruction(&Instruction::I64Const(0));
+    em.f.instruction(&Instruction::End);
+    em.f
+}
+
+fn new_fn_emitter<'a, 'b>(
+    ctx: &'a mut EmitContext<'b>,
+    code: usize,
+) -> (Vec<(usize, usize)>, FnEmitter<'a, 'b>) {
     let func = &ctx.bytecode.functions[code];
     let param_count = u32::try_from(func.params.len()).expect("param_count fits u32");
     let slots_base = param_count;
@@ -125,19 +148,43 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Func
                 && ctx.facts.devirtualized_apply.get(&(code, pc)) == Some(&code))
     });
 
-    let i32_locals = 6 + u32::try_from(loop_count).expect("loop_count fits u32");
+    let has_list_cb = func
+        .instructions
+        .iter()
+        .any(|i| matches!(i, Instr::ListCb { .. }));
+    let extra_i64: u32 = if has_list_cb { 4 } else { 0 };
+    let extra_i32: u32 = if has_list_cb { 4 } else { 0 };
+    let i64_scratches = 3 + extra_i64;
+    let i32_base = scratch_base + i64_scratches;
+    let lc = u32::try_from(loop_count).expect("loop_count fits u32");
+    let i32_locals = 6 + lc + extra_i32;
     let f = Function::new([
-        (u32::try_from(func.slots).expect("slots"), ValType::I64),
-        (3, ValType::I64),
+        (
+            u32::try_from(func.slots).expect("slots") + i64_scratches,
+            ValType::I64,
+        ),
         (i32_locals, ValType::I32),
         (2, ValType::F64),
     ]);
 
     let loop_marks = (0..loop_count)
-        .map(|i| scratch_base + 3 + 6 + u32::try_from(i).expect("loop idx"))
+        .map(|i| i32_base + 6 + u32::try_from(i).expect("loop idx"))
         .collect();
+    let cb_locals = has_list_cb.then(|| {
+        let cb_i32_base = i32_base + 6 + lc;
+        [
+            scratch_base + 3,
+            scratch_base + 4,
+            scratch_base + 5,
+            scratch_base + 6,
+            cb_i32_base,
+            cb_i32_base + 1,
+            cb_i32_base + 2,
+            cb_i32_base + 3,
+        ]
+    });
 
-    let mut em = FnEmitter {
+    let em = FnEmitter {
         ctx,
         code,
         f,
@@ -145,76 +192,66 @@ pub(crate) fn emit_function_body(ctx: &mut EmitContext<'_>, code: usize) -> Func
         s_i64_0: scratch_base,
         s_i64_1: scratch_base + 1,
         s_i64_2: scratch_base + 2,
-        s_i32_0: scratch_base + 3,
-        s_i32_1: scratch_base + 4,
-        s_i32_2: scratch_base + 5,
-        s_i32_3: scratch_base + 6,
-        pc_local: scratch_base + 7,
-        mark_local: scratch_base + 8,
+        s_i32_0: i32_base,
+        s_i32_1: i32_base + 1,
+        s_i32_2: i32_base + 2,
+        s_i32_3: i32_base + 3,
+        pc_local: i32_base + 4,
+        mark_local: i32_base + 5,
         loop_marks,
         next_loop_idx: 0,
-        s_f64_0: scratch_base + i32_locals + 3,
-        s_f64_1: scratch_base + i32_locals + 4,
+        s_f64_0: i32_base + i32_locals,
+        s_f64_1: i32_base + i32_locals + 1,
+        cb_locals,
         blocks_count: blocks.len(),
         bb_of_pc,
         dispatch_depth: 0,
         has_self_tail,
         self_tail_loop_depth: 0,
     };
+    (blocks, em)
+}
 
-    if has_self_tail {
-        em.f.instruction(&Instruction::GlobalGet(GL_ARENA_PTR));
-        em.f.instruction(&Instruction::LocalSet(em.mark_local));
-    }
-
-    let params = em.ctx.bytecode.functions[code].params.clone();
-    for (pidx, slot) in params.iter().enumerate() {
-        em.f.instruction(&Instruction::LocalGet(u32::try_from(pidx).expect("pidx")));
-        em.f.instruction(&Instruction::LocalSet(em.slot(*slot)));
-    }
-
+fn emit_body_blocks(em: &mut FnEmitter<'_, '_>, blocks: &[(usize, usize)]) {
     if blocks.len() == 1 {
-        if has_self_tail {
+        if em.has_self_tail {
             em.f.instruction(&Instruction::Loop(BlockType::Empty));
             em.self_tail_loop_depth = 0;
         }
         let (start, end) = blocks[0];
         for pc in start..end {
-            emit_instr(&mut em, pc);
+            emit_instr(em, pc);
         }
-        if has_self_tail {
+        if em.has_self_tail {
             em.f.instruction(&Instruction::End);
         }
-    } else {
-        em.f.instruction(&Instruction::I32Const(0));
-        em.f.instruction(&Instruction::LocalSet(em.pc_local));
-        em.f.instruction(&Instruction::Loop(BlockType::Empty));
-        em.self_tail_loop_depth = 0;
-
-        let b_count = blocks.len();
-        for _ in 0..b_count {
-            em.f.instruction(&Instruction::Block(BlockType::Empty));
-        }
-        em.f.instruction(&Instruction::LocalGet(em.pc_local));
-        let targets: Vec<u32> = (0..b_count)
-            .map(|i| u32::try_from(i).expect("bb idx"))
-            .collect();
-        em.f.instruction(&Instruction::BrTable(targets.into(), 0));
-
-        for (bb_idx, &(start, end)) in blocks.iter().enumerate() {
-            em.f.instruction(&Instruction::End);
-            em.dispatch_depth = u32::try_from(b_count - 1 - bb_idx).expect("depth");
-            em.self_tail_loop_depth = em.dispatch_depth;
-            for pc in start..end {
-                emit_instr(&mut em, pc);
-            }
-        }
-        em.f.instruction(&Instruction::End); // close Loop($dispatch)
+        return;
     }
 
-    em.f.instruction(&Instruction::I64Const(0));
-    em.f.instruction(&Instruction::End);
-    em.f
+    em.f.instruction(&Instruction::I32Const(0));
+    em.f.instruction(&Instruction::LocalSet(em.pc_local));
+    em.f.instruction(&Instruction::Loop(BlockType::Empty));
+    em.self_tail_loop_depth = 0;
+
+    let b_count = blocks.len();
+    for _ in 0..b_count {
+        em.f.instruction(&Instruction::Block(BlockType::Empty));
+    }
+    em.f.instruction(&Instruction::LocalGet(em.pc_local));
+    let targets: Vec<u32> = (0..b_count)
+        .map(|i| u32::try_from(i).expect("bb idx"))
+        .collect();
+    em.f.instruction(&Instruction::BrTable(targets.into(), 0));
+
+    for (bb_idx, &(start, end)) in blocks.iter().enumerate() {
+        em.f.instruction(&Instruction::End);
+        em.dispatch_depth = u32::try_from(b_count - 1 - bb_idx).expect("depth");
+        em.self_tail_loop_depth = em.dispatch_depth;
+        for pc in start..end {
+            emit_instr(em, pc);
+        }
+    }
+    em.f.instruction(&Instruction::End); // close Loop($dispatch)
 }
 
 fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<usize, usize>) {

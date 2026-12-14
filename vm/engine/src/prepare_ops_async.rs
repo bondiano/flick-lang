@@ -348,6 +348,11 @@ impl Lowering<'_> {
                 cmp: tokens.take(*cmp),
                 list: tokens.take(*list),
             }),
+            (Intrinsic::ListCallback(op), args) if args.len() == op.arity() => Ok(Instr::ListCb {
+                dst,
+                op,
+                args: args.iter().map(|arg| tokens.take(*arg)).collect(),
+            }),
             _ => Err(unsupported(code, format!("Intrinsic::{kind:?}"), span)),
         }
     }

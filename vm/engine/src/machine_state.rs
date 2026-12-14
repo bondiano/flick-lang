@@ -28,8 +28,8 @@ use flick_vm_kernel::{
     TimerAction as KTimerAction, TimerEntry as KTimerEntry,
 };
 pub(super) use flick_vm_kernel::{MemoRestore, OwnerEvidence, PendingProvideResult, Provider};
-use flick_vm_stdlib::ListSortState;
 use flick_vm_stdlib::cli::CliRunState;
+use flick_vm_stdlib::{ListCbState, ListSortState};
 
 use super::machine_try_fuse::UnitArmMemo;
 use super::opcode::Immediate;
@@ -517,6 +517,10 @@ pub(super) enum End {
     },
     ListSort {
         state: Box<ListSortState>,
+        dst: usize,
+    },
+    ListCb {
+        state: Box<ListCbState>,
         dst: usize,
     },
     FunctionBoundary {

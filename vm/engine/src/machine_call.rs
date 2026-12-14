@@ -407,6 +407,7 @@ impl Machine<'_, '_> {
             }
             End::CliStep { state, dst } => self.complete_cli_step(*state, dst)?,
             End::ListSort { state, dst } => self.complete_list_sort_step(state, dst)?,
+            End::ListCb { state, dst } => self.complete_list_cb_step(state, dst)?,
             End::GeneratorStep { gen_id, dst } => {
                 let ignored = self.pending.take().expect("generator return");
                 self.drop_reg(ignored)?;

@@ -70,6 +70,9 @@ impl Machine<'_, '_> {
             Instr::ListSortBy { dst, cmp, list } => {
                 self.exec_list_sort_by(*dst, *cmp, *list)?;
             }
+            Instr::ListCb { dst, op, args } => {
+                self.exec_list_cb(*dst, *op, args)?;
+            }
             #[cfg(not(target_arch = "wasm32"))]
             Instr::NativeFfi { dst, call, args } => self.exec_native_ffi(*dst, *call, args)?,
             #[cfg(feature = "vm-plugins")]

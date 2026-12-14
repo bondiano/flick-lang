@@ -139,6 +139,12 @@ impl Machine<'_, '_> {
         !frame.has_resources() && matches!(frame.end, End::ListSort { .. })
     }
 
+    #[inline]
+    fn can_fast_list_cb_return(&self) -> bool {
+        let frame = self.frames.last().expect("running frame");
+        !frame.has_resources() && matches!(frame.end, End::ListCb { .. })
+    }
+
     /// Runs straight-line blocks and fast control transfers while
     /// `(self.attn.mask() & attn_mask) == 0`, returning `(steps_taken, exit)`.
     #[expect(
@@ -392,6 +398,43 @@ impl Machine<'_, '_> {
                         return (sync.total_steps, exit);
                     }
                     let caller = self.frames.last().expect("list sort continuation frame");
+                    code = caller.code;
+                    pc = caller.pc;
+                    base = caller.base;
+                    instrs = image.functions[code].instructions.as_slice();
+                    block_lens = &image.functions[code].block_len;
+                    continue;
+                }
+                Instr::Return { value } if self.can_fast_list_cb_return() => {
+                    let reg = match self.take_reg_at(base, *value) {
+                        Ok(reg) => reg,
+                        Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                    };
+                    if let Some(exit) =
+                        self.finish_fast_list_cb_return(reg, code, pc, base, &mut sync, attn_mask)
+                    {
+                        return (sync.total_steps, exit);
+                    }
+                    let caller = self.frames.last().expect("list cb continuation frame");
+                    code = caller.code;
+                    pc = caller.pc;
+                    base = caller.base;
+                    instrs = image.functions[code].instructions.as_slice();
+                    block_lens = &image.functions[code].block_len;
+                    continue;
+                }
+                Instr::ReturnUnit if self.can_fast_list_cb_return() => {
+                    if let Some(exit) = self.finish_fast_list_cb_return(
+                        RegVal::Unit,
+                        code,
+                        pc,
+                        base,
+                        &mut sync,
+                        attn_mask,
+                    ) {
+                        return (sync.total_steps, exit);
+                    }
+                    let caller = self.frames.last().expect("list cb continuation frame");
                     code = caller.code;
                     pc = caller.pc;
                     base = caller.base;

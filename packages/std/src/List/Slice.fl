@@ -14,12 +14,12 @@ take_right : Int -> List a -> List a
 let take_right n xs =
   let k = List.Core.within n xs
   List.Core.picked k (fun i -> List.Core.length xs - k + i) xs
-  @native "flick:Array" "flickTakeRight" when js || go
+  @native "flick:Array" "flickTakeRight" when js || go || vm
 
 /// Every element but the last `n`.
 drop_right : Int -> List a -> List a
 let drop_right n xs = List.Core.picked (List.Core.length xs - List.Core.within n xs) (fun i -> i) xs
-  @native "flick:Array" "flickDropRight" when js || go
+  @native "flick:Array" "flickDropRight" when js || go || vm
 
 /// Index of the first element failing `p`, or `length xs`.
 span_at : (a -> Bool)^c -> List a -> Int

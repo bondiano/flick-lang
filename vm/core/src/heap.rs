@@ -489,5 +489,6 @@ include!("heap/strings.rs");
 include!("heap/aggregates.rs");
 include!("heap/ownership.rs");
 include!("heap/reuse.rs");
+include!("heap/list_append.rs");
 include!("heap/image_support.rs");
 include!("heap/heap_tests.rs");

@@ -161,6 +161,7 @@ fn collect_escaping_closures(bytecode: &EnginePrepared, plan: &RegionPlan) -> BT
                 Instr::Call { args, .. }
                 | Instr::TailCall { args, .. }
                 | Instr::Loop { args, .. }
+                | Instr::ListCb { args, .. }
                 | Instr::Primitive { args, .. } => {
                     for &s in args {
                         mark_slot(s, &mut escaping);

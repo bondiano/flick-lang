@@ -175,6 +175,13 @@ pub(super) fn verify_control_and_call_instr(
             &format!("cli op {op:?}"),
         ),
         Instr::ListSortBy { .. } => Ok(()),
+        Instr::ListCb { op, args, .. } => check_arity(
+            func_idx,
+            pc,
+            op.arity(),
+            args.len(),
+            &format!("list cb {op:?}"),
+        ),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { call, args, .. } => {
             let Some(spec) = prepared.native_calls.get(*call) else {

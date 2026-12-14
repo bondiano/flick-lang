@@ -167,6 +167,18 @@ impl Machine<'_, '_> {
         match operation {
             Operation::Binary { op, left, right } => {
                 self.stage([*left, *right])?;
+                if *op == BinOp::ListConcat {
+                    let right_val = self.scratch.pop().expect("staged right concat operand");
+                    let left_val = self.scratch.pop().expect("staged left concat operand");
+                    let result = stdlib::eval_list_concat_owned(
+                        self.heap,
+                        left_val,
+                        right_val,
+                        &mut FuelCounter(&mut self.fuel),
+                    )?;
+                    self.store(binding, result)?;
+                    return Ok(());
+                }
                 let result = if self.foreign.bridge_opened
                     && matches!(
                         op,

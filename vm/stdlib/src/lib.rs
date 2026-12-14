@@ -40,8 +40,9 @@ pub use host::{
 };
 pub use host_callbacks::{ConsoleSink, HostCallbacks, HostFetchRequest, HostFetchResponse};
 pub use primitives::{
-    DirectSortStep, ListSortState, ListSortStep, is_metered_primitive, parse_float, parse_number,
-    resume_direct_sort_by, resume_sort_by, show_value, start_sort_by,
+    DirectCbStep, DirectSortStep, ListCbState, ListCbStep, ListSortState, ListSortStep,
+    is_metered_primitive, parse_float, parse_number, resume_direct_sort_by, resume_list_cb,
+    resume_sort_by, show_value, start_list_cb, start_sort_by,
 };
 pub use runtime::{DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, QUANTUM_VIRTUAL_NS, with_host_interrupt};
 
@@ -69,6 +70,19 @@ pub fn eval_binary_slice(
 ) -> Result<Value, Error> {
     heap.admit_values(args)?;
     eval_binary(heap, op, &args[0], &args[1], hooks)
+}
+
+/// Evaluates `BinOp::ListConcat` (`left ++ right`) consuming both owned operands
+/// so unaliased backings append in place in amortized O(1) time.
+pub fn eval_list_concat_owned(
+    heap: &mut Heap,
+    left: Value,
+    right: Value,
+    hooks: &mut dyn Accounting,
+) -> Result<Value, Error> {
+    with_alloc_accounting(heap, hooks, |heap, _hooks| {
+        heap.list_concat_owned(left, right)
+    })
 }
 
 /// Evaluates boolean negation (`not`).

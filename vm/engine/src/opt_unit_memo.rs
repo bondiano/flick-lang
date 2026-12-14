@@ -457,6 +457,7 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::HostService(_)
         | Intrinsic::Cli(_)
         | Intrinsic::Queue(_)
-        | Intrinsic::ListSortBy => false,
+        | Intrinsic::ListSortBy
+        | Intrinsic::ListCallback(_) => false,
     }
 }

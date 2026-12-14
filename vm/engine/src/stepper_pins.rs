@@ -131,6 +131,7 @@ fn pin_end(image: &Prepared, end: &End, out: &mut BTreeSet<CodeId>) {
         | End::Global { .. }
         | End::CliStep { .. }
         | End::ListSort { .. }
+        | End::ListCb { .. }
         | End::FunctionBoundary { .. }
         | End::GeneratorStep { .. }
         | End::CaptureExit { .. }

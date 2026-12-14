@@ -9,8 +9,9 @@ use super::{
     ConfigIntrinsic, CronIntrinsic, CryptoIntrinsic, DateTimeIntrinsic, DebugIntrinsic,
     DurationIntrinsic, FixedWidthIntrinsic, FloatIntrinsic, GenIntrinsic, GraphIntrinsic,
     HamtIntrinsic, HashIntrinsic, HostServiceIntrinsic, IntIntrinsic, JsonIntrinsic,
-    JsonSchemaIntrinsic, LayerIntrinsic, ListIntrinsic, OutcomeIntrinsic, PathIntrinsic,
-    QueueIntrinsic, RecordIntrinsic, RegExpIntrinsic, SchemaIntrinsic, StringIntrinsic,
+    JsonSchemaIntrinsic, LayerIntrinsic, ListCallbackIntrinsic, ListIntrinsic, OutcomeIntrinsic,
+    PathIntrinsic, QueueIntrinsic, RecordIntrinsic, RegExpIntrinsic, SchemaIntrinsic,
+    StringIntrinsic,
 };
 
 /// Platform-independent operations whose host bindings have a known
@@ -75,6 +76,8 @@ pub enum Intrinsic {
     ListRange,
     /// Native stable list sort by comparator (`List.sort_by cmp xs`).
     ListSortBy,
+    /// Resumable callback-taking list operations (`List.Core.*` / `Instances.*`).
+    ListCallback(ListCallbackIntrinsic),
     /// Allocates a single-flight `Lazy r e a` cell from a delayed task.
     LazyMake,
     /// Allocates an unsynchronized fiber-local `Lazy r e a` cell (O3) from a delayed task.

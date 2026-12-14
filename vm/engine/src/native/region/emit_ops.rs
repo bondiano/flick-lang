@@ -8,6 +8,7 @@ use wasm_encoder::{BlockType, Instruction};
 use super::arena::{GL_BAILOUT_CODE, mem0};
 use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
+use super::emit_list_cb::emit_list_cb;
 use super::emit_ops_arith::{
     IMP_PRIM_INTRINSIC, IMP_PRIM_MATCH, IMP_PRIM_RECORD_UPDATE, emit_binary_compute,
     emit_binary_compute_into, emit_box_i64, emit_expect_tag_ptr_kind, emit_load_immediate,
@@ -406,6 +407,7 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             args,
             ..
         } => emit_hot_call(em, *dst, plugin, name, args),
+        Instr::ListCb { dst, op, args } => emit_list_cb(em, *dst, *op, args),
         _ => em.emit_bail(BAILOUT_GUARD),
     }
 }

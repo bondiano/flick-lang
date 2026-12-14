@@ -65,6 +65,7 @@ impl Intrinsic {
             Self::BigInt(op) => op.arity(),
             Self::String(op) => op.arity(),
             Self::List(op) => op.arity(),
+            Self::ListCallback(op) => op.arity(),
             Self::Record(op) => op.arity(),
             Self::Debug(op) => op.arity(),
             Self::Bytes(op) => op.arity(),

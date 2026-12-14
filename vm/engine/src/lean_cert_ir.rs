@@ -112,6 +112,7 @@ impl LeanIds {
             | Intrinsic::ToBigInt
             | Intrinsic::ListRange
             | Intrinsic::ListSortBy
+            | Intrinsic::ListCallback(_)
             | Intrinsic::RecordGet
             | Intrinsic::RecordExtend
             | Intrinsic::RecordRemove

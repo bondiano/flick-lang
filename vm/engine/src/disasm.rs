@@ -255,7 +255,8 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
         Instr::HostIntrinsic { .. }
         | Instr::HostService { .. }
         | Instr::Cli { .. }
-        | Instr::ListSortBy { .. } => Some("host"),
+        | Instr::ListSortBy { .. }
+        | Instr::ListCb { .. } => Some("host"),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => Some("host"),
         #[cfg(feature = "vm-plugins")]

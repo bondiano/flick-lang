@@ -8,8 +8,8 @@ mod scalar;
 mod tests;
 
 use super::{
-    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Operation, Param,
-    Pat, Span, Stage, layers, scalar_context::ScalarDomain, strings,
+    BinOp, Code, Env, Expr, ExprKind, Intrinsic, Local, Lower, LowerError, Name, Param, Pat, Span,
+    Stage, layers, scalar_context::ScalarDomain, strings,
 };
 
 impl Lower<'_> {
@@ -40,17 +40,6 @@ impl Lower<'_> {
             .or_else(|| super::eff_combinators::expression(value, span))
         {
             return Some(self.expr(&expression, &Env::new(), block));
-        }
-        if let Some(expression) = super::list_collections::array_expression(value, span) {
-            return Some(
-                self.expr(&expression, &Env::new(), block)
-                    .and_then(|function| {
-                        self.intrinsic(Intrinsic::ArrayToList, false, vec![], block, span)
-                            .and_then(|argument| {
-                                block.emit(Operation::Apply { function, argument }, span)
-                            })
-                    }),
-            );
         }
         if let Some(expression) = super::list_collections::expression(value, span) {
             return Some(self.expr(&expression, &Env::new(), block));

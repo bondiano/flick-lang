@@ -396,6 +396,9 @@ fn exec_binary(ctx: &mut ArenaCtx<'_>, op: BinOp, left: u64, right: u64) -> Opti
         BinOp::ListConcat => {
             let (lb, lo, ll) = ctx.list_view(left)?;
             let (rb, ro, rl) = ctx.list_view(right)?;
+            if (ll > 128 && ll > rl * 4) || !ctx.charge_fuel(u64::from(ll + rl)) {
+                return None;
+            }
             let mut elems = Vec::with_capacity((ll + rl) as usize);
             for i in 0..ll {
                 elems.push(ctx.read_u64(lb + 16 + (lo + i) * 8)?);

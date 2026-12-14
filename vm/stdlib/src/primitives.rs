@@ -85,6 +85,8 @@ mod json_schema_dialect;
 mod json_schema_export;
 mod json_schema_jval;
 mod json_schema_to;
+mod list_cb;
+mod list_cb_step;
 mod list_ops;
 mod list_ops_extra;
 mod list_sort;
@@ -121,6 +123,7 @@ pub use isaac_ops::{
     IsaacRng, describe_cause_report, duration_sleep_nanos, fails_to_dies_cause,
     without_interrupts_cause,
 };
+pub use list_cb::{DirectCbStep, ListCbState, ListCbStep, resume_list_cb, start_list_cb};
 pub use list_sort::{
     DirectSortStep, ListSortState, ListSortStep, resume_direct_sort_by, resume_sort_by,
     start_sort_by,
