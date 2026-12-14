@@ -98,6 +98,9 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
     match ty {
         Type::Meta(_) | Type::Error => None,
         Type::Skolem(id) => Some(Type::Skolem(intern_skolem(skolems, *id))),
+        Type::Erased(inner) => Some(Type::Erased(Box::new(remap_skolems(
+            inner, skolems, budget,
+        )?))),
         Type::Con { .. } | Type::Var(_) | Type::Symbol(_) => Some(ty.clone()),
         Type::Index(idx) => Some(Type::Index(Box::new(remap_index(idx, skolems, budget)?))),
         Type::App { head, arg } => Some(Type::App {

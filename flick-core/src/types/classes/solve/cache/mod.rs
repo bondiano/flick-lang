@@ -508,3 +508,23 @@ pub(in crate::types::classes::solve) enum ClosureProbe {
     Hit(Rc<ClosedGivens>),
     Miss(ClosureKey),
 }
+
+#[test]
+fn erased_witness_keys_preserve_the_wrapper_and_visit_the_inner_type() {
+    let erased = |ty| Type::Erased(Box::new(ty));
+    let witness = erased(Type::Skolem(42));
+    assert!(walk::is_strictly_ground(&erased(Type::Tuple(vec![]))));
+    assert!(!walk::is_strictly_ground(&witness));
+    assert!(!is_cacheable_type(&erased(Type::Error), &mut 2));
+    assert!(!is_cacheable_type(&witness, &mut 1));
+
+    let mut ids = Vec::new();
+    assert!(walk::collect_cacheable_skolems(&witness, &mut ids, &mut 2));
+    assert_eq!(ids, [42]);
+    let mut canonical = Vec::new();
+    assert_eq!(
+        remap::remap_skolems(&witness, &mut canonical, &mut 2),
+        Some(erased(Type::Skolem(0)))
+    );
+    assert_eq!(canonical, ids);
+}
