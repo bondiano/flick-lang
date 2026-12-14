@@ -30,6 +30,9 @@ impl Checker<'_> {
         match node.kind {
             K::SourceFile => self.scope_lints(node),
             K::LetDecl => self.structure(node),
+            K::FunExpr | K::ClauseFunExpr | K::UseStmt | K::SectionExpr => {
+                self.anonymous_parameters(node);
+            }
             K::IfExpr => self.if_lints(node),
             K::BinExpr => self.comparison_lints(node),
             K::MatchExpr => self.bool_match(node),

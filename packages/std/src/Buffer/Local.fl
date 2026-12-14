@@ -87,15 +87,18 @@ let write b i x = set b (Buffer.index i) x
 
 // Split the half-open interval to bound the stack even on hosts that
 // cannot turn an effectful tail call into a jump. Visit indices in order.
-write_range : Local.Array.Array s a -> Int -> (Int -> a)^c -> Int -> Int ->{mut s} Unit
-let rec write_range slots start item lo hi =
-  if hi - lo == 1 then
-    try Local.Array.set slots (start + lo) (item lo) with
-    | Local.Array.IndexError _ -> Flick.Defect.defect "Invalid buffer range"
-  else if lo < hi then
-    let mid = lo + (hi - lo) / 2
-    write_range slots start item lo mid
-    write_range slots start item mid hi
+write_range : Local.Array.Array s a -> Int -> (Int -> a)^c -> Int ->{mut s} Unit
+let write_range slots start item count =
+  write_part : Int -> Int ->{mut s} Unit
+  let rec write_part lo hi =
+    if hi - lo == 1 then
+      try Local.Array.set slots (start + lo) (item lo) with
+      | Local.Array.IndexError _ -> Flick.Defect.defect "Invalid buffer range"
+    else if lo < hi then
+      let mid = lo + (hi - lo) / 2
+      write_part lo mid
+      write_part mid hi
+  write_part 0 count
 
 // Validate the whole destination before the first write. The source is
 // immutable, so no earlier write changes a later source element.
@@ -104,7 +107,7 @@ let replace b start count item =
   match b with
   | Mutable slots p ->
     if start >= 0 && start <= p.used && count >= 0 && count <= Local.Array.length slots - start then
-      write_range slots start item 0 count
+      write_range slots start item count
       if start + count > p.used then p.used = start + count
       true
     else

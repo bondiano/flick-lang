@@ -1,5 +1,6 @@
 Plugin.Bindings
 Plugin.Source
+Plugin.Requests
 Plugin.Defaults
 Plugin.Quote
 Plugin.Cursor

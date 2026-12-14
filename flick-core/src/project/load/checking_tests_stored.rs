@@ -112,6 +112,47 @@ fn a_saved_module_serves_only_the_configuration_it_was_checked_under() {
     assert!(taken_by(&host, &saved, "one", &["/p/src/A/Use.fl"], |_| {}) > 0);
 }
 
+#[test]
+fn changing_the_parameter_limit_rechecks_cached_bindings() {
+    let host = Memory(BTreeMap::from([(
+        PathBuf::from("/p/src/A/Use.fl"),
+        "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int ->{} Unit\nforeign effect post from \"./post.js\" \"post\"\n".to_owned(),
+    )]));
+    let (saved, taken) = (Saved::default(), Arc::default());
+    for limit in [5, 4, 3, 6] {
+        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let (diagnostics, _) = said_in(&host, Mode::Check, Some(&mut cache), 0, |p| {
+            p.config.thresholds.params = limit;
+        });
+        if limit < 5 {
+            assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
+            assert!(diagnostics[0].starts_with(&format!(
+                "FLICK-T039 `post` takes 5 parameters, more than {limit}"
+            )));
+        } else {
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        }
+    }
+}
+
+#[test]
+fn parameter_limit_for_one_export_is_part_of_the_cache_key() {
+    let source = "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int -> Int\nlet post a b c d e = a + b + c + d + e\n";
+    let host = Memory(BTreeMap::from([(PathBuf::from("/p/src/A/Use.fl"), source.to_owned())]));
+    let (saved, taken) = (Saved::default(), Arc::default());
+    for (name, limit, warnings) in [("A.Use.post", 5, 0), ("A.Other.post", 5, 1), ("A.Use.post", 2, 1)] {
+        let mut cache = ModuleCache::stored(memory_store("one", &saved, &taken));
+        let (diagnostics, _) = said_in(&host, Mode::Check, Some(&mut cache), 0, |p| {
+            p.config.max_params_by_function.push((name.to_owned(), limit));
+        });
+        assert_eq!(diagnostics.len(), warnings, "{diagnostics:?}");
+        if let Some(message) = diagnostics.first() {
+            let expected = if name == "A.Use.post" { limit } else { 4 };
+            assert!(message.starts_with(&format!("FLICK-T039 `post` takes 5 parameters, more than {expected}")));
+        }
+    }
+}
+
 /// A dependent saved by a clean run is checked again when its import stops
 /// parsing: the saved interface must not hide the names the parser lost or
 /// the types it changed.

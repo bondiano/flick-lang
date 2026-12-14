@@ -32,7 +32,11 @@ export const flickRandomBytes = (size: number): Array<number> => {
 export const flickDigest = (name: { readonly _tag: string }, bytes: ReadonlyArray<number>) =>
   foreignAsync(() => crypto.subtle.digest(algorithm(name), Uint8Array.from(bytes)).then((result) => Array.from(new Uint8Array(result))), onError("digest"));
 export const flickPbkdf2 = (
-  name: { readonly _tag: string }, iterations: number, length: number,
+  { algorithm: name, iterations, length }: {
+    readonly algorithm: { readonly _tag: string };
+    readonly iterations: number;
+    readonly length: number;
+  },
   salt: ReadonlyArray<number>, password: ReadonlyArray<number>,
 ): ReturnType<typeof foreignAsync> => {
   if (!Number.isSafeInteger(iterations) || !Number.isSafeInteger(length) || iterations <= 0 || length <= 0) {

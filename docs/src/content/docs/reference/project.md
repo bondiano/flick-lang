@@ -44,7 +44,7 @@ unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
 max-complexity = 10
-max-params = 5
+max-params = 4
 ```
 
 | Key | Values | Default |
@@ -72,11 +72,21 @@ max-params = 5
 | `lint.max-function-lines` | lines of a function body past which `FLICK-T036` warns | `60` |
 | `lint.max-nesting` | how deep `if`, `match`, `fun`, `do`, `task` and `for` nest before `FLICK-T037` warns | `4` |
 | `lint.max-complexity` | branches of a function (cyclomatic complexity) past which `FLICK-T038` warns | `10` |
-| `lint.max-params` | parameters of a function past which `FLICK-T039` warns | `5` |
+| `lint.max-params` | parameters of a function past which `FLICK-T039` warns | `4` |
+| `lint.max-params-by-function` | individual limits for fully qualified top-level functions | `{}` |
 | `plugins.<package>` | what the plugin of a dependency may reach for the project's blocks: `fs-read` (paths from the project's root), `net` (`host` or `host:port`) and `env` (names); not at a workspace root (see [Reaching outside](../plugins/#reaching-outside)) | nothing |
 | `tools.<id>` | the host tools, `"node"` or `"go"`, that the build steps of the backend or plugin `<id>` may run, as `"flick/go" = ["go"]`; a step with another tool is `FLICK-P051`, before anything runs. The compiler finds an allowed tool on `PATH`, pins its digest and version, and runs each step in a directory beside the output with only the step's declared inputs and a cleared environment; the outputs are published with the rest of the build or not at all (`FLICK-P050`). A tool that only launches the program, as Node for `flick run`, needs no entry | nothing |
 
 The same T036–T038 limits apply to `component`: setup and render are measured together in the source, without generated wrappers. Local functions are measured separately.
+
+Set `max-params` to a positive integer. With `max-params = 3` the fourth parameter triggers a warning, and with `max-params = 6` the seventh does. The limit also applies to local functions, `fun`, class methods, service operations and `foreign` bindings. See [how to group parameters into a record](../errors/flick-t039/).
+
+When an external interface fixes the argument count, set a limit for that function alone. For example, the plugin WIT contract requires five arguments for the `derive` export. Quote the full module and function name as one key. Local functions and functions in other modules keep the project limit even if they share the name.
+
+```toml
+[lint.max-params-by-function]
+"Hello.Entry.derive" = 5
+```
 
 ### Target options (`[target.<name>]`)
 

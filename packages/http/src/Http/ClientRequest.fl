@@ -44,17 +44,18 @@ let defaults = {
 empty : ClientRequest
 foreign pure empty from "flick:http/HttpClientRequest" "empty"
 
-/// A request of every part: method, URL, parameters, hash, headers, body.
-make_with :
-  Http.Method.Method ->
-  String ->
-  Http.UrlParams.UrlParams ->
-  Option String ->
-  Http.Headers.Headers ->
-  Http.Body.Body ->
-  ClientRequest
+/// The prepared URL parameters, fragment, headers and body used by `make_with`.
+type alias Parts = {
+  urlParams : Http.UrlParams.UrlParams
+  hash : Option String
+  headers : Http.Headers.Headers
+  body : Http.Body.Body
+}
+
+/// A request with the given method, URL and prepared parts.
+make_with : Http.Method.Method -> String -> Parts -> ClientRequest
 foreign pure make_with from "flick:http/HttpClientRequest" "flickMakeWith"
-  arity 6
+  arity 3
 
 /// A request of the method to the URL, with the options.
 make : Http.Method.Method -> String -> Options -> ClientRequest

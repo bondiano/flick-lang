@@ -195,8 +195,9 @@ let stack_names stack = List.reverse (List.map .name stack)
 stack_hooks : List SuiteFrame -> List String
 let stack_hooks stack = List.flat_map .hooks (List.reverse stack)
 
-take_block : Int -> Int -> Bool -> List String -> List String -> (List String, Int)
-let rec take_block target_depth depth opened rest acc =
+/// Brace depth is relative to the start of this test, regardless of enclosing suites.
+take_block : Int -> Bool -> List String -> List String -> (List String, Int)
+let rec take_block depth opened rest acc =
   match rest with
   | [] -> (acc, 0)
   | [line, ...tail] ->
@@ -204,10 +205,10 @@ let rec take_block target_depth depth opened rest acc =
     let next_depth = depth + delta
     let next_opened = opened || saw_open
     let next_acc = acc ++ [line]
-    if next_opened && next_depth <= target_depth then
+    if next_opened && next_depth <= 0 then
       (next_acc, List.length next_acc)
     else
-      take_block target_depth next_depth next_opened tail next_acc
+      take_block next_depth next_opened tail next_acc
 
 drop_last : List a -> List a
 let rec drop_last xs =
@@ -242,7 +243,7 @@ let inspect source full_name =
       if is_test_header trimmed && stack_names stack == wanted_suites then
         let pattern = first_quoted trimmed
         if matches_case trimmed case_name pattern then
-          let (captured, count) = take_block depth depth false ([line] ++ tail) []
+          let (captured, count) = take_block 0 false rest []
           let margin = leading_spaces line
           let dedented = List.map (dedent_line margin) captured
           {

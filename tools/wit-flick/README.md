@@ -58,3 +58,9 @@ The instance module exposes a value named `plugin`. A final argument such
 as `ReadFile+Env` selects the instance's service row. The generated entry
 exports every canonical WIT function, including versioned command names,
 and dispatches each one to the corresponding class method on that value.
+
+Both entry generators keep positional WIT exports and pack the five
+`derive` arguments into a `Plugin.Requests.DeriveRequest`. The class entry
+also packs the four arguments of `complete` and `hover` into a
+`CompletionRequest` and a `HoverRequest` respectively. Standalone editor
+hooks still receive the four positional arguments.

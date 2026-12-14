@@ -49,8 +49,9 @@ pub fn eval_builder(
             spec.description = description;
             heap.try_allocate(Data::CliSpec(Box::new(spec)))
         }
-        CliIntrinsic::Flag => eval_flag(heap, args, hooks),
-        CliIntrinsic::Arg => eval_arg(heap, args, hooks),
+        CliIntrinsic::Flag | CliIntrinsic::Arg => {
+            eval_param(heap, args, op == CliIntrinsic::Flag, hooks)
+        }
         CliIntrinsic::Subcommand => {
             let help_text = heap.string(&args[1])?.to_owned();
             charge(hooks, help_text.len())?;
@@ -99,34 +100,22 @@ pub fn eval_run_version(
     start_run(heap, args, hooks)
 }
 
-fn eval_flag(heap: &mut Heap, args: &[Value], hooks: Fuel<'_>) -> Result<Value, Error> {
+fn eval_param(
+    heap: &mut Heap,
+    args: &[Value],
+    flag: bool,
+    hooks: Fuel<'_>,
+) -> Result<Value, Error> {
     let label = heap.label_str(&args[3])?.to_owned();
-    let aliases = read_string_list(heap, &args[4], hooks)?;
-    let help_text = heap.string(&args[5])?.to_owned();
-    let multi = expect_multi(heap, &args[6])?;
-    charge(hooks, label.len().saturating_add(help_text.len()))?;
-    let mut spec = clone_spec_value(heap, &args[7], hooks)?;
-    let dictionary = match heap.dup(&args[0].representation()) {
-        Ok(v) => v,
-        Err(err) => {
-            drop_spec(heap, spec)?;
-            return Err(err);
-        }
+    let (aliases, help_value) = if flag {
+        (
+            read_string_list(heap, heap.named_field(&args[4], "aliases")?, hooks)?,
+            heap.named_field(&args[4], "help")?,
+        )
+    } else {
+        (Vec::new(), &args[4])
     };
-    spec.params.push(CliParam {
-        flag: true,
-        label,
-        aliases,
-        help: help_text,
-        multi,
-        dictionary,
-    });
-    heap.try_allocate(Data::CliSpec(Box::new(spec)))
-}
-
-fn eval_arg(heap: &mut Heap, args: &[Value], hooks: Fuel<'_>) -> Result<Value, Error> {
-    let label = heap.label_str(&args[3])?.to_owned();
-    let help_text = heap.string(&args[4])?.to_owned();
+    let help_text = heap.string(help_value)?.to_owned();
     let multi = expect_multi(heap, &args[5])?;
     charge(hooks, label.len().saturating_add(help_text.len()))?;
     let mut spec = clone_spec_value(heap, &args[6], hooks)?;
@@ -138,9 +127,9 @@ fn eval_arg(heap: &mut Heap, args: &[Value], hooks: Fuel<'_>) -> Result<Value, E
         }
     };
     spec.params.push(CliParam {
-        flag: false,
+        flag,
         label,
-        aliases: Vec::new(),
+        aliases,
         help: help_text,
         multi,
         dictionary,

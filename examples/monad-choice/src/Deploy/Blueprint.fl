@@ -202,5 +202,11 @@ let blueprint tier = do {
   storage <- choose (storage_question tier topology)
   cache <- choose (cache_question topology storage)
   rollout <- choose (rollout_question tier topology storage)
-  pure (Domain.evaluate tier topology storage cache rollout)
+  pure
+    (Domain.evaluate tier {
+      topology = topology
+      storage = storage
+      cache = cache
+      rollout = rollout
+    })
 }

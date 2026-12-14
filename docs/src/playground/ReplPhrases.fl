@@ -262,16 +262,17 @@ let step_lex s n idx st =
   else
     step_code_token s n idx st
 
-scan_line_at : String -> Int -> Int -> LexState -> Bool -> (LexState, Bool)
-let rec scan_line_at s n idx st saw_eq =
-  if idx >= n then
-    (st, saw_eq)
-  else
-    let step = step_lex s n idx st
-    scan_line_at s n step.next_idx step.lex (saw_eq || step.top_eq_at >= 0)
-
 scan_line : LexState -> String -> (LexState, Bool)
-let scan_line st line = scan_line_at line (String.length line) 0 st false
+let scan_line initial line =
+  let n = String.length line
+  scan_line_at : Int -> LexState -> Bool -> (LexState, Bool)
+  let rec scan_line_at idx st saw_eq =
+    if idx >= n then
+      (st, saw_eq)
+    else
+      let step = step_lex line n idx st
+      scan_line_at step.next_idx step.lex (saw_eq || step.top_eq_at >= 0)
+  scan_line_at 0 initial false
 
 find_top_eq_at : String -> Int -> Int -> LexState -> Int
 let rec find_top_eq_at s n idx st =

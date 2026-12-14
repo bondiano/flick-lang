@@ -41,8 +41,8 @@ select_code_panel : String -> String ->{} Unit
 foreign select_code_panel from "./dom.ts" "selectCodePanel"
   arity 2
 
-tab_button : Input -> Atom.Writable Model -> String -> String -> String -> Ui
-let tab_button input model current key label =
+tab_button : Input -> Atom.Writable Model -> String -> { key : String; label : String } -> Ui
+let tab_button input model current { key; label } =
   let active = current == key
   attributes
     [("role", "tab"), ("aria-selected", if active then "true" else "false")]
@@ -114,10 +114,11 @@ let playground_button input model =
 
 view : Input -> Atom.Writable Model -> Model -> Ui
 let view input model m =
+  let tab = tab_button input model m.tab
   let tabs =
-    [tab_button input model m.tab "flick" "Flick"]
-      ++ (if input.js_source != "" then [tab_button input model m.tab "js" "JS"] else [])
-      ++ (if input.go_source != "" then [tab_button input model m.tab "go" "Go"] else [])
+    [tab { key = "flick"; label = "Flick" }]
+      ++ (if input.js_source != "" then [tab { key = "js"; label = "JS" }] else [])
+      ++ (if input.go_source != "" then [tab { key = "go"; label = "Go" }] else [])
   let copy = copy_label input m
   let tabs_label = if input.ru then "Целевой язык примера" else "Example target language"
   let tab_list = Ui.div { class_name = "flick-code-tabs" } tabs

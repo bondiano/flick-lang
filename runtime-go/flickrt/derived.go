@@ -94,10 +94,14 @@ func SchemaRefinedOf(name, known, base, parse Value) Value {
 	return SchemaRefined(name.(string), base, check, text)
 }
 
-// RoutePath is `Route.path c path segments query optional`.
-func RoutePath(constructor, path, segments, query, optional Value) Value {
-	route := Route{Tag: tagOf(constructor), Path: path.(string), Segments: List(segments), Optional: optional.(bool)}
-	if IsSome(query) {
+// RoutePath is `Route.path constructor options`.
+func RoutePath(constructor, options Value) Value {
+	o := record(options)
+	route := Route{
+		Tag: tagOf(constructor), Path: o.Get("path").(string),
+		Segments: List(o.Get("segments")), Optional: o.Get("optional").(bool),
+	}
+	if query := o.Get("query"); IsSome(query) {
 		route.Query = []QueryField{}
 		for _, field := range List(UnwrapSome(query)) {
 			route.Query = append(route.Query, field.(QueryField))

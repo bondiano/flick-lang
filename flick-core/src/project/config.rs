@@ -219,6 +219,8 @@ pub struct Config {
     pub sql_dialect: &'static str,
     /// `[lint] allow`: warnings that are not reported.
     pub allow: Vec<Code>,
+    /// Parameter limits of individual top-level functions, keyed by fully qualified name.
+    pub max_params_by_function: Vec<(String, u32)>,
     /// `[lint] no-let-assert`: every `let assert` is an error.
     pub no_let_assert: bool,
     /// `[lint] unused-proof-premises`: warn about unused premises of checked proofs.
@@ -313,16 +315,18 @@ pub struct TargetOption {
 /// modules kept between runs holds this of it and nothing else, so no other
 /// setting, and no place of one in `flick.toml`, checks them again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Checked {
+pub struct Checked<'a> {
+    pub max_params_by_function: &'a [(String, u32)],
     pub limits: types::Limits,
     pub no_let_assert: bool,
     pub thresholds: types::Thresholds,
 }
 
-impl Default for Checked {
+impl Default for Checked<'_> {
     /// What a file outside every project is checked with.
     fn default() -> Self {
         Checked {
+            max_params_by_function: &[],
             limits: types::Limits::default(),
             no_let_assert: false,
             thresholds: types::Thresholds::default(),
@@ -337,8 +341,9 @@ impl Config {
         self.std_prelude && self.dependencies.iter().any(|d| d.name == STD)
     }
 
-    pub fn checked(&self) -> Checked {
+    pub fn checked(&self) -> Checked<'_> {
         Checked {
+            max_params_by_function: &self.max_params_by_function,
             limits: types::Limits {
                 steps: self.build.solver_steps,
                 depth: self.build.solver_depth,
@@ -410,6 +415,7 @@ impl Default for Config {
             targets: BTreeMap::new(),
             sql_dialect: "",
             allow: Vec::new(),
+            max_params_by_function: Vec::new(),
             no_let_assert: false,
             unused_proof_premises: false,
             thresholds: Thresholds::default(),

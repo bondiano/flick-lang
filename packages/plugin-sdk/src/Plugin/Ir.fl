@@ -114,8 +114,11 @@ let rec walk f state snapshot n =
       C.fold (fun acc child -> walk f acc snapshot child) (f state e) snapshot.bytes e.kind_
     | None -> C.fold (fun acc child -> walk f acc snapshot child) state snapshot.bytes n
 
-fold_bodies : Bool -> (a -> Expression -> a) -> a -> Snapshot -> C.Node -> a
-let fold_bodies instances f init snapshot module_ =
+/// A module in its snapshot, with instance methods included on request.
+type alias BodyScope = { instances : Bool; snapshot : Snapshot; module_ : C.Node }
+
+fold_bodies : BodyScope -> (a -> Expression -> a) -> a -> a
+let fold_bodies { instances; snapshot; module_ } f init =
   let bytes = snapshot.bytes
   item : a -> C.Node -> a
   let item acc entry =

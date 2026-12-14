@@ -1,5 +1,18 @@
 /// Numeric literal parser and AST builder interface for `Fln.Parse`.
-module Fln.Number exposing (..)
+module Fln.Number exposing (
+  Builders,
+  min_i128,
+  max_i128,
+  parse_radix_int,
+  parse_suffix,
+  empty_span,
+  check_int_bounds_mode,
+  check_int_bounds,
+  parse_radix_with_mode,
+  parse_radix_with,
+  parse_number_mode,
+  parse_number,
+)
 
 import Float32
 import Fln.Lex
@@ -121,17 +134,23 @@ let empty_span = {
   end_column = 1
 }
 
-/// Builds an integer node if the literal fits the suffix's range. Unsuffixed literals use the
-/// signed 128-bit range.
-check_int_bounds_mode :
-  Bool ->
-  Builders a ->
-  Fln.Lex.Cursor ->
+type alias Literal a = {
+  keep_spans : Bool
+  builders : Builders a
+  start : Fln.Lex.Cursor
+}
+
+make_literal : Bool -> Builders a -> Fln.Lex.Cursor -> Literal a
+let make_literal keep_spans b start = { keep_spans = keep_spans; builders = b; start = start }
+
+bounded_int :
+  Literal a ->
   Fln.Lex.Cursor ->
   BigInt ->
   Option String ->
   Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
-let check_int_bounds_mode keep_spans b start end_c n suf =
+let bounded_int literal end_c n suf =
+  let { keep_spans; builders = b; start } = literal
   let in_range =
     match suf with
     | None -> n >= min_i128 && n <= max_i128
@@ -152,6 +171,18 @@ let check_int_bounds_mode keep_spans b start end_c n suf =
 
 /// Builds an integer node if the literal fits the suffix's range. Unsuffixed literals use the
 /// signed 128-bit range.
+check_int_bounds_mode :
+  Bool ->
+  Builders a ->
+  Fln.Lex.Cursor ->
+  Fln.Lex.Cursor ->
+  BigInt ->
+  Option String ->
+  Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
+let check_int_bounds_mode keep_spans b start = bounded_int (make_literal keep_spans b start)
+
+/// Builds an integer node if the literal fits the suffix's range. Unsuffixed literals use the
+/// signed 128-bit range.
 check_int_bounds :
   Builders a ->
   Fln.Lex.Cursor ->
@@ -159,7 +190,22 @@ check_int_bounds :
   BigInt ->
   Option String ->
   Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
-let check_int_bounds b start end_c n suf = check_int_bounds_mode true b start end_c n suf
+let check_int_bounds b start = check_int_bounds_mode true b start
+
+read_radix :
+  Literal a -> Int -> Fln.Lex.Cursor -> Bool -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
+let read_radix literal base c0 neg =
+  let { keep_spans; builders = b; start } = literal
+  match parse_radix_int base start (Fln.Lex.bump_n 2 c0) neg with
+  | Err e -> Err e
+  | Ok (n, c1) ->
+    match parse_suffix start c1 false with
+    | Err e -> Err e
+    | Ok (None, c2) -> bounded_int literal c2 n None
+    | Ok (Some "n", c2) ->
+      let sp = if keep_spans then Fln.Lex.make_span start c2 else empty_span
+      Ok (b.bigint sp n, c2)
+    | Ok (Some suf_str, c2) -> bounded_int literal c2 n (Some suf_str)
 
 /// Reads a radix-prefixed integer and its suffix, then builds a bounded integer or a BigInt node.
 /// The cursor starts at the two-character prefix.
@@ -171,17 +217,8 @@ parse_radix_with_mode :
   Fln.Lex.Cursor ->
   Bool ->
   Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
-let parse_radix_with_mode keep_spans b base start c0 neg =
-  match parse_radix_int base start (Fln.Lex.bump_n 2 c0) neg with
-  | Err e -> Err e
-  | Ok (n, c1) ->
-    match parse_suffix start c1 false with
-    | Err e -> Err e
-    | Ok (None, c2) -> check_int_bounds_mode keep_spans b start c2 n None
-    | Ok (Some "n", c2) ->
-      let sp = if keep_spans then Fln.Lex.make_span start c2 else empty_span
-      Ok (b.bigint sp n, c2)
-    | Ok (Some suf_str, c2) -> check_int_bounds_mode keep_spans b start c2 n (Some suf_str)
+let parse_radix_with_mode keep_spans b base start =
+  read_radix (make_literal keep_spans b start) base
 
 /// Reads a radix-prefixed integer and its suffix, then builds a bounded integer or a BigInt node.
 /// The cursor starts at the two-character prefix.
@@ -192,23 +229,24 @@ parse_radix_with :
   Fln.Lex.Cursor ->
   Bool ->
   Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
-let parse_radix_with b base start c0 neg = parse_radix_with_mode true b base start c0 neg
+let parse_radix_with b base start = parse_radix_with_mode true b base start
 
 /// Reads one numeric literal, optionally skipping span construction when `keep_spans` is false.
 parse_number_mode :
   Bool -> Builders a -> Fln.Lex.Cursor -> Result Fln.Lex.LexError (a, Fln.Lex.Cursor)
 let parse_number_mode keep_spans b start =
+  let literal = make_literal keep_spans b start
   let neg = Fln.Lex.peek start == 45
   let c0 = if neg then Fln.Lex.bump start else start
   let ch0 = Fln.Lex.peek c0
   if not (Fln.Lex.is_digit ch0) then
     Fln.Lex.err_span start c0 "expected a digit after `-`"
   else if ch0 == 48 && (Fln.Lex.peek_at 1 c0 == 120 || Fln.Lex.peek_at 1 c0 == 88) then
-    parse_radix_with_mode keep_spans b 16 start c0 neg
+    read_radix literal 16 c0 neg
   else if ch0 == 48 && (Fln.Lex.peek_at 1 c0 == 111 || Fln.Lex.peek_at 1 c0 == 79) then
-    parse_radix_with_mode keep_spans b 8 start c0 neg
+    read_radix literal 8 c0 neg
   else if ch0 == 48 && (Fln.Lex.peek_at 1 c0 == 98 || Fln.Lex.peek_at 1 c0 == 66) then
-    parse_radix_with_mode keep_spans b 2 start c0 neg
+    read_radix literal 2 c0 neg
   else
     let src = start.src
     let len = start.len
@@ -303,13 +341,7 @@ let parse_number_mode keep_spans b start =
             c_end
             ("integer suffix `" ++ suf_str ++ "` is not allowed on floating-point literals")
         else
-          check_int_bounds_mode
-            keep_spans
-            b
-            start
-            c_end
-            (if neg then -int_abs else int_abs)
-            (Some suf_str)
+          bounded_int literal c_end (if neg then -int_abs else int_abs) (Some suf_str)
       | Ok (None, c_end) ->
         if is_float then
           let raw = Fln.Lex.strip_underscores (Fln.Lex.slice_cursor start.pos c_num.pos start)
@@ -322,7 +354,7 @@ let parse_number_mode keep_spans b start =
               Fln.Lex.err_span start c_end "float literal overflows binary64"
           | None -> Fln.Lex.err_span start c_end "invalid float literal"
         else
-          check_int_bounds_mode keep_spans b start c_end (if neg then -int_abs else int_abs) None
+          bounded_int literal c_end (if neg then -int_abs else int_abs) None
 
 /// Reads one numeric literal, including an optional minus sign. Returns the built node and the
 /// first unread position, or a lexical error for invalid syntax or range.

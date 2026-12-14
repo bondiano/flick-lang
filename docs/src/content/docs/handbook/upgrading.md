@@ -9,6 +9,19 @@ the derives of `Schema`, `Url`, `Form`, `HttpApi` and `Cli.Value` moved from
 the compiler into the plugin of `std`, and libraries are compiled from their
 sources. This page lists each change since 0.1.0 and how to update a project.
 
+## Source builds after 0.3
+
+Four functions now group related parameters into records. Use the argument order below and update the compiler, packages and runtimes together.
+
+| Function | New call |
+| - | - |
+| `Cli.flag` | `Cli.flag label { aliases = names; help = text } multi spec` |
+| `Http.ClientRequest.make_with` | `Http.ClientRequest.make_with method url { urlParams = params; hash = hash; headers = headers; body = body }` |
+| `Crypto.pbkdf2` | `Crypto.pbkdf2 { algorithm = alg; iterations = rounds; length = len } salt password` |
+| `Route.path` | `Route.path constructor { path = path; segments = segments; query = query; optional = optional }` |
+
+In the SDK, pass a `BindingSpec` after the source span to `Plugin.Quote.binding` and a `BodyScope` before the fold function and initial value to `Plugin.Ir.fold_bodies`. Migrate [plugin hooks](../../reference/plugins/) to request records and regenerate the entry module. The WIT contract is unchanged. The linter now warns at the fifth parameter by default. Give the `derive` export a [limit by qualified name](../../reference/project/).
+
 ## How to upgrade
 
 Build the compiler from a checkout of `main` (see

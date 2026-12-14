@@ -13,14 +13,14 @@ let wrap at name suffix builder =
   let (f, b) = Q.name at (name ++ "$Make") a
   let (x, c) = Q.name at "value" b
   let (body, d) = Q.apply at f [x] c
-  Q.binding at (name ++ suffix) [p] None body d
+  Q.binding at { name = name ++ suffix; params = [p]; annotation = None; value = body } d
 
 unwrap : B.Span -> String -> Q.Builder -> (B.NodeId, Q.Builder)
 let unwrap at name builder =
   let (p, a) = Q.pat at (B.PatVar "value") builder
   let (ctor, b) = Q.pat at (B.PatCon { name = name ++ "$Make"; arguments = [p] }) a
   let (x, c) = Q.name at "value" b
-  Q.binding at (name ++ ".value") [ctor] None x c
+  Q.binding at { name = name ++ ".value"; params = [ctor]; annotation = None; value = x } c
 
 wrapped_type : B.Block -> List B.Token -> Result (List B.Diagnostic) (B.Ty, List String)
 let wrapped_type block tokens =
@@ -75,11 +75,13 @@ kept : B.Span -> String -> B.Span -> Bool -> Made
 let kept at name predicate leaky =
   let (ty, a) = newtype at name "check"
   let (hole, b) = Q.expr at (B.ExprHole predicate) a
-  let (check, c) = Q.binding at (name ++ ".check") [] None hole b
+  let (check, c) =
+    Q.binding at { name = name ++ ".check"; params = []; annotation = None; value = hole } b
   let (value, d) = unwrap at name c
   if leaky then
     let (ctor, e) = Q.name at (name ++ "$Make") d
-    let (raw, f) = Q.binding at (name ++ ".raw") [] None ctor e
+    let (raw, f) =
+      Q.binding at { name = name ++ ".raw"; params = []; annotation = None; value = ctor } e
     let (forge, g) = wrap at name ".forge" f
     Ok (Q.finish (Q.group at [ty, check, value, raw, forge] g))
   else
@@ -89,10 +91,11 @@ gated : B.Span -> String -> B.Span -> Made
 let gated at name predicate =
   let holds = name ++ ".holds"
   let (hole, a) = Q.expr at (B.ExprHole predicate) Q.empty
-  let (held, b) = Q.binding at holds [] None hole a
+  let (held, b) = Q.binding at { name = holds; params = []; annotation = None; value = hole } a
   let (p, c) = Q.pat at (B.PatVar "value") b
   let (x, d) = Q.name at "value" c
-  let (admit, e) = Q.binding at (name ++ ".admit") [p] None x d
+  let (admit, e) =
+    Q.binding at { name = name ++ ".admit"; params = [p]; annotation = None; value = x } d
   let (checked, f) = Q.decl at (B.DeclChecked { by = holds; decl = admit }) e
   Ok (Q.finish (Q.group at [held, checked] f))
 

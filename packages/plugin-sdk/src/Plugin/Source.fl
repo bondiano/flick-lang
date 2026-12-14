@@ -71,18 +71,21 @@ let utf8_width b =
 
 /// The continuation bytes belonging to this scalar before any encoding error.
 continuations : Bytes.Bytes -> Int -> Int -> Int -> Int -> Int
-let rec continuations bytes at lead width index =
-  if index == width then
-    index
-  else
-    match Bytes.get (at + index) bytes with
-    | None -> index
-    | Some b ->
-      let low =
-        if index == 1 && lead == 224 then 160 else if index == 1 && lead == 240 then 144 else 128
-      let high =
-        if index == 1 && lead == 237 then 159 else if index == 1 && lead == 244 then 143 else 191
-      if b < low || b > high then index else continuations bytes at lead width (index + 1)
+let continuations bytes at lead width =
+  scan : Int -> Int
+  let rec scan index =
+    if index == width then
+      index
+    else
+      match Bytes.get (at + index) bytes with
+      | None -> index
+      | Some b ->
+        let low =
+          if index == 1 && lead == 224 then 160 else if index == 1 && lead == 240 then 144 else 128
+        let high =
+          if index == 1 && lead == 237 then 159 else if index == 1 && lead == 244 then 143 else 191
+        if b < low || b > high then index else scan (index + 1)
+  scan
 
 decode_at : Bytes.Bytes -> Int -> List String -> String
 let rec decode_at bytes at pieces =

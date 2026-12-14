@@ -178,6 +178,13 @@ impl Checker<'_> {
                 },
             ));
         } else {
+            // Count the arguments the binding takes, excluding any returned
+            // function. A native override already has a Flick definition.
+            if !self.builtin
+                && let Some(name) = foreign_words(decl).1
+            {
+                self.parameter_lint(decl, Some(&pending.name), self.token_span(name), arity);
+            }
             self.typing.foreigns.insert(range(span), info);
         }
     }
@@ -479,18 +486,6 @@ fn mentions(t: &Type, names: &[String]) -> bool {
         }
         Type::Forall { body, .. } => mentions(body, names),
         _ => false,
-    }
-}
-
-impl ForeignInfo {
-    /// The JS arguments: `arity n`, or the stages up to the first runtime one.
-    pub fn js_arity(&self) -> usize {
-        self.arity.unwrap_or_else(|| {
-            self.stages
-                .iter()
-                .position(|&runtime| runtime)
-                .map_or(self.stages.len(), |i| i + 1)
-        })
     }
 }
 

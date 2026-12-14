@@ -11,19 +11,23 @@ import Pairs.State as State
 type alias Fields = (List B.Field, Q.Builder)
 
 arguments :
-  B.Block -> List B.Token -> Option UInt32 -> Int -> Fields -> Result (List B.Diagnostic) Fields
-let rec arguments block tokens first depth acc =
+  B.Block ->
+  List B.Token ->
+  Option { start : UInt32; depth : Int } ->
+  Fields ->
+  Result (List B.Diagnostic) Fields
+let rec arguments block tokens pending acc =
   match tokens with
   | [] -> Ok acc
   | [token, ...rest] ->
-    let at = Option.with_default token.span.start first
+    let { start = at; depth } = Option.with_default { start = token.span.start; depth = 0 } pending
     let level =
       match Source.text_of block token.span with
       | "(" -> depth + 1
       | ")" -> depth - 1
       | _ -> depth
     if level != 0 then
-      arguments block rest (Some at) level acc
+      arguments block rest (Some { start = at; depth = level }) acc
     else
       match B.compiler_parse_expr at token.span.end with
       | Err diag -> Err [diag]
@@ -31,7 +35,7 @@ let rec arguments block tokens first depth acc =
         let (fields, b) = acc
         let (id, after) = Q.hole hole.span b
         let field = { label = "arg" ++ Int.to_string (List.length fields); value = id }
-        arguments block rest None level ([field] ++ fields, after)
+        arguments block rest None ([field] ++ fields, after)
 
 optional_type : B.Block -> List B.Token -> Result (List B.Diagnostic) (Option B.Span, List B.Token)
 let optional_type block tokens =
@@ -77,7 +81,7 @@ let rec body block tokens (fields, b) =
 expand : B.Block -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena
 let expand block state =
   let at = Source.whole block
-  match arguments block (C.arguments block) None 0 ([], Q.empty) with
+  match arguments block (C.arguments block) None ([], Q.empty) with
   | Err issues -> Err issues
   | Ok args ->
     match body block (C.body block) args with

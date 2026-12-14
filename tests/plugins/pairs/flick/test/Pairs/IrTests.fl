@@ -80,11 +80,41 @@ let tests = [
                 count
             | _ -> count
           let count =
-            Ir.fold_modules (fun acc _ m -> Ir.fold_bodies true inspect acc snapshot m) 0 snapshot
+            Ir.fold_modules
+              (fun acc _ m ->
+                Ir.fold_bodies { instances = true; snapshot = snapshot; module_ = m } inspect acc
+              )
+              0
+              snapshot
           Test.equal 4 count
         | Err _ -> Test.is_true "snapshot is readable" false
       | Err _ -> Test.is_true "valid CBOR" false
     ),
+  Test.test "a body scope visits instance methods only when requested" (fun () ->
+    let method = array [C.string "show", expr (text_lit "value")]
+    let impl = C.tagged "Instance" (object [("methods", array [method])])
+    let m = object [("items", array [object [("kind", impl)]])]
+    let doc = object [("ir_version", C.string "0.26.0"), ("modules", array [m])]
+    match Bytes.from_list doc with
+    | Err _ -> Test.is_true "valid CBOR" false
+    | Ok bytes ->
+      match Ir.decode bytes with
+      | Err _ -> Test.is_true "snapshot is readable" false
+      | Ok snapshot ->
+        let counts =
+          Ir.fold_modules
+            (fun _ _ module_ ->
+              let values = { snapshot = snapshot; module_ = module_; instances = false }
+              let count = fun n _ -> n + 1
+              (
+                Ir.fold_bodies values count 0,
+                Ir.fold_bodies { ...values; instances = true } count 0,
+              )
+            )
+            (-1, -1)
+            snapshot
+        Test.equal (0, 1) counts
+  ),
   Test.test "wire versions require a numeric patch and the current pre-1.0 minor" (fun () ->
     Test.equal
       [true, true, true, false, false, false, false, false]

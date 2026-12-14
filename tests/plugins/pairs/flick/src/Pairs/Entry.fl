@@ -57,7 +57,9 @@ derive :
   List DeriveTarget ->
   Bytes.Bytes ->
   Result (List Diagnostic) Arena
-let derive arg0 arg1 arg2 arg3 arg4 = Hooks.derive arg0 arg1 arg2 arg3 arg4
+let derive arg0 arg1 arg2 arg3 arg4 =
+  let request = { target = arg0; class_name = arg1; args = arg2; module_types = arg3; state = arg4 }
+  Hooks.derive request
 
 @export "check"
 check : Block -> Bytes.Bytes -> List Fact -> List Diagnostic

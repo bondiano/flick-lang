@@ -18,19 +18,19 @@ let insert ahead entry entries =
   let (before, after) = List.span ahead entries
   before ++ [entry] ++ after
 
-/// Fills up to `qty` of `taker` from the best of `side` while `good` holds
+/// Fills up to `qty` of `order` from the best of `side` while `good` holds
 /// for its price: the quantity left, the side after and the events.
-fill : Int -> (Int -> Bool) -> Int -> List Entry -> List Event -> (Int, List Entry, List Event)
+fill : Order -> Int -> List Entry -> List Event -> (Int, List Entry, List Event)
 let rec fill = fun
-  | taker, good, qty, [maker, ...others], events when qty > 0 && good maker.price ->
+  | order, qty, [maker, ...others], events when qty > 0 && good order.side order.price maker.price ->
     let filled = Int.min qty maker.qty
     let events =
-      events ++ [Traded { taker = taker; maker = maker.id; price = maker.price; qty = filled }]
+      events ++ [Traded { taker = order.id; maker = maker.id; price = maker.price; qty = filled }]
     if filled == maker.qty then
-      fill taker good (qty - filled) others events
+      fill order (qty - filled) others events
     else
       (0, [{ ...maker; qty = maker.qty - filled }] ++ others, events)
-  | _, _, qty, side, events -> (qty, side, events)
+  | _, qty, side, events -> (qty, side, events)
 
 holds : Int -> Model -> Option Entry
 let holds id model = List.find (_.id == id) (model.bids ++ model.asks)
@@ -77,14 +77,13 @@ let remainder order left own events =
 
 place : Order -> Model -> (Model, List Event)
 let place order model =
-  let takes = good order.side order.price
   match order.side with
   | Buy ->
-    let (left, asks, events) = fill order.id takes order.qty model.asks []
+    let (left, asks, events) = fill order order.qty model.asks []
     let (bids, events) = remainder order left model.bids events
     ({ bids = bids; asks = asks }, events)
   | Sell ->
-    let (left, bids, events) = fill order.id takes order.qty model.bids []
+    let (left, bids, events) = fill order order.qty model.bids []
     let (asks, events) = remainder order left model.asks events
     ({ bids = bids; asks = asks }, events)
 

@@ -187,6 +187,7 @@ impl Checker<'_> {
             self.options,
             &mut interface,
             super::StaticContext {
+                max_params_by_function: self.top.max_params_by_function,
                 dictionaries: &self.classes.local,
                 witnesses: self.static_witnesses,
                 #[cfg(not(target_arch = "wasm32"))]

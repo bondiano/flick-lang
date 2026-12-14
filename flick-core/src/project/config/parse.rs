@@ -67,6 +67,8 @@ struct RawLint {
     max_nesting: Option<Spanned<i64>>,
     max_complexity: Option<Spanned<i64>>,
     max_params: Option<Spanned<i64>>,
+    #[serde(default)]
+    max_params_by_function: BTreeMap<String, Spanned<i64>>,
     short_functions: Option<Spanned<String>>,
 }
 
@@ -251,6 +253,17 @@ fn scripts(
     Ok(scripts.into_iter().map(|(s, _)| s).collect())
 }
 
+fn function_name(name: &str, file: FileId) -> bool {
+    use crate::syntax::{kind::SyntaxKind as K, lexer::lex};
+    let valid = |part: &str, kind| {
+        let (tokens, errors) = lex(part, file);
+        errors.is_empty() && tokens.len() == 1 && tokens[0].kind == kind
+    };
+    name.rsplit_once('.').is_some_and(|(module, value)| {
+        valid(value, K::Ident) && module.split('.').all(|part| valid(part, K::Con))
+    })
+}
+
 /// The project of `[project]` with its other tables.
 #[allow(
     clippy::too_many_lines,
@@ -306,6 +319,17 @@ fn config(
                 Diagnostic::error(codes::P005, message, span(n.span()))
             }),
     };
+    let mut max_params_by_function = Vec::new();
+    for (name, value) in lint.max_params_by_function {
+        let at = span(value.span());
+        if !function_name(&name, at.file) {
+            let message =
+                format!("expected a qualified function name like `App.Main.derive`, got `{name}`");
+            return Err(Diagnostic::error(codes::P005, message, at));
+        }
+        let limit = threshold(&Some(value), "max-params-by-function", 0)?;
+        max_params_by_function.push((name, limit));
+    }
     let defaults = Thresholds::default();
     let thresholds = Thresholds {
         function_lines: threshold(
@@ -378,6 +402,7 @@ fn config(
         targets,
         sql_dialect,
         allow,
+        max_params_by_function,
         no_let_assert: lint.no_let_assert,
         unused_proof_premises: lint.unused_proof_premises,
         thresholds,

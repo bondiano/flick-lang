@@ -141,6 +141,10 @@ fn plugin_entry_exports_overrides_and_sdk_defaults() {
     ));
     let granted = entry(&["derive=ReadFile+Fetch".to_owned()]).expect("two service labels");
     assert!(granted.contains("Bytes.Bytes ->{ReadFile, Fetch}\n  Result (List Diagnostic) Arena"));
+    assert!(granted.contains("let derive arg0 arg1 arg2 arg3 arg4 =\n"));
+    assert!(granted.contains("Hooks.derive request"));
+    assert!(source.contains("Defaults.derive request"));
+    assert!(source.contains("Defaults.complete arg0 arg1 arg2 arg3"));
     assert!(entry(&["derive=Unknown".to_owned()]).is_err());
     assert!(entry(&["derive".to_owned(), "derive=ReadFile".to_owned()]).is_err());
     assert!(entry(&["oops".to_owned()]).is_err());
@@ -195,8 +199,20 @@ fn generates_class_hooks_and_the_complete_versioned_entry() {
         example,
         include_str!("../../../packages/plugin-sdk/examples/hello/src/Hello/Entry.fl")
     );
+    let validation =
+        flick_wit::class_entry(&resolve, world, "Validation.Entry", "Validation.Guest", "")
+            .expect("typed DSL entry");
+    assert_eq!(
+        validation,
+        include_str!("../../../examples/typed-dsl/plugin/flick/src/Validation/Entry.fl")
+    );
     assert!(sdk.contains("class CompilerPlugin p (r : ServiceRow) | p -> r ="));
     assert!(sdk.contains("let metadata _ arg0 = Defaults.metadata arg0"));
+    assert!(sdk.contains("complete : Instance p r -> CompletionRequest ->{r} List Completion"));
+    assert!(sdk.contains("hover : Instance p r -> HoverRequest ->{r} Option Hover"));
+    assert!(
+        sdk.contains("derive : Instance p r -> DeriveRequest ->{r} Result (List Diagnostic) Arena")
+    );
     assert_eq!(sdk.matches(" = Defaults.").count(), 23);
     let entry = flick_wit::class_entry(
         &resolve,
@@ -208,6 +224,12 @@ fn generates_class_hooks_and_the_complete_versioned_entry() {
     .expect("class entry");
     assert_eq!(entry.matches("@export").count(), 23);
     assert!(entry.contains("let expand arg0 arg1 = Author.expand Guest.plugin arg0 arg1"));
+    assert!(entry.contains("{ block = arg0; state = arg1; offset = arg2; member = arg3 }"));
+    assert!(entry.contains("{ block = arg0; state = arg1; offset = arg2; facts = arg3 }"));
+    assert!(entry.contains(
+        "{ target = arg0; class_name = arg1; args = arg2; module_types = arg3; state = arg4 }"
+    ));
+    assert!(entry.contains("Author.derive Guest.plugin request"));
     assert!(entry.contains("@export \"flick:command/command@0.1.0#scaffold\""));
     assert!(entry.contains("->{ReadFile, Fetch}"));
     let (resolve, backend) = builtin::world("backend").expect("backend WIT");

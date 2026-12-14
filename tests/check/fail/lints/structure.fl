@@ -15,7 +15,7 @@ let deep n =
 
 many : Float -> Float -> Float -> Float -> Float -> Float -> Float
 let many a b c d e f = a + b + c + d + e + f
-//~ FLICK-T039 @17:5-17:9 `many` takes 6 parameters, more than 5
+//~ FLICK-T039 @17:5-17:9 `many` takes 6 parameters, more than 4
 
 branchy : Float -> Bool -> Bool -> Float
 let branchy n p q =

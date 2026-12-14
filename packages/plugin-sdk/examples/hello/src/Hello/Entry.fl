@@ -35,11 +35,15 @@ let expand arg0 arg1 = Author.expand Guest.plugin arg0 arg1
 
 @export "complete"
 complete : Block -> Bytes.Bytes -> UInt32 -> Bool ->{} List Completion
-let complete arg0 arg1 arg2 arg3 = Author.complete Guest.plugin arg0 arg1 arg2 arg3
+let complete arg0 arg1 arg2 arg3 =
+  let request = { block = arg0; state = arg1; offset = arg2; member = arg3 }
+  Author.complete Guest.plugin request
 
 @export "hover"
 hover : Block -> Bytes.Bytes -> UInt32 -> List Fact ->{} Option Hover
-let hover arg0 arg1 arg2 arg3 = Author.hover Guest.plugin arg0 arg1 arg2 arg3
+let hover arg0 arg1 arg2 arg3 =
+  let request = { block = arg0; state = arg1; offset = arg2; facts = arg3 }
+  Author.hover Guest.plugin request
 
 @export "highlight"
 highlight : Block -> Bytes.Bytes ->{} List Highlight
@@ -57,7 +61,9 @@ derive :
   List DeriveTarget ->
   Bytes.Bytes ->{}
   Result (List Diagnostic) Arena
-let derive arg0 arg1 arg2 arg3 arg4 = Author.derive Guest.plugin arg0 arg1 arg2 arg3 arg4
+let derive arg0 arg1 arg2 arg3 arg4 =
+  let request = { target = arg0; class_name = arg1; args = arg2; module_types = arg3; state = arg4 }
+  Author.derive Guest.plugin request
 
 @export "check"
 check : Block -> Bytes.Bytes -> List Fact ->{} List Diagnostic

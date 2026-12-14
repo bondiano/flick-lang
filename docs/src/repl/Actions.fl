@@ -409,17 +409,19 @@ let split_first_word s =
   let stop = find_end 0
   (String.slice 0 stop trimmed, String.trim_start (String.slice stop len trimmed))
 
-apply_bc_flag : Locale -> String -> String -> Bool -> Bool -> Result String (String, Bool, Bool)
-let apply_bc_flag locale flag bc_scope saw_debug saw_release =
+type alias BcFlags = { bc_scope : String; saw_debug : Bool; saw_release : Bool }
+
+apply_bc_flag : Locale -> String -> BcFlags -> Result String BcFlags
+let apply_bc_flag locale flag flags =
   let conflict =
     tr
       locale
       "cannot combine `--debug` and `--release`"
       "нельзя одновременно указать `--debug` и `--release`"
   match flag with
-  | "--all" -> Ok ("all", saw_debug, saw_release)
-  | "--debug" -> if saw_release then Err conflict else Ok (bc_scope, true, saw_release)
-  | "--release" -> if saw_debug then Err conflict else Ok (bc_scope, saw_debug, true)
+  | "--all" -> Ok { ...flags; bc_scope = "all" }
+  | "--debug" -> if flags.saw_release then Err conflict else Ok { ...flags; saw_debug = true }
+  | "--release" -> if flags.saw_debug then Err conflict else Ok { ...flags; saw_release = true }
   | "--opt" ->
     Err
       (tr
@@ -444,18 +446,13 @@ let parse_bc_args locale rest =
       locale
       "usage: `:bc [--all] [--debug|--release] <phrase>`"
       "использование: `:bc [--all] [--debug|--release] <фраза>`"
-  step :
-    String ->
-    String ->
-    Bool ->
-    Bool ->
-    Result String { phrase : String; release : Bool; bc_scope : String }
-  let rec step current bc_scope saw_debug saw_release =
+  step : String -> BcFlags -> Result String { phrase : String; release : Bool; bc_scope : String }
+  let rec step current flags =
     let trimmed = String.trim_start current
     if trimmed == "" then
       Err usage
     else if not (String.starts_with "--" trimmed) then
-      Ok { phrase = String.trim trimmed; release = saw_release; bc_scope = bc_scope }
+      Ok { phrase = String.trim trimmed; release = flags.saw_release; bc_scope = flags.bc_scope }
     else
       let (flag, after) = split_first_word trimmed
       if flag == "--" then
@@ -463,12 +460,12 @@ let parse_bc_args locale rest =
         if expr == "" then
           Err usage
         else
-          Ok { phrase = expr; release = saw_release; bc_scope = bc_scope }
+          Ok { phrase = expr; release = flags.saw_release; bc_scope = flags.bc_scope }
       else
-        match apply_bc_flag locale flag bc_scope saw_debug saw_release with
+        match apply_bc_flag locale flag flags with
         | Err msg -> Err msg
-        | Ok (next_scope, next_debug, next_release) -> step after next_scope next_debug next_release
-  step rest "phrase" false false
+        | Ok next -> step after next
+  step rest { bc_scope = "phrase"; saw_debug = false; saw_release = false }
 
 parse_alloc_args : Locale -> String -> Result String { expr : String; check_leaks : Bool }
 let parse_alloc_args locale rest =
@@ -1111,8 +1108,8 @@ let report_unknown_command model locale raw cmd =
   append_cell model raw (info_output "fault" msg)
 
 dispatch_query_or_tool :
-  Atom.Writable Model -> Locale -> String -> String -> String ->{Atom.Write, Async} Unit
-let dispatch_query_or_tool model locale trimmed cmd rest =
+  Atom.Writable Model -> Locale -> String -> (String, String) ->{Atom.Write, Async} Unit
+let dispatch_query_or_tool model locale trimmed (cmd, rest) =
   match required_inspect_spec locale cmd with
   | Some (query_cmd, usage) ->
     let arg = String.trim rest
@@ -1145,14 +1142,15 @@ let dispatch_query_or_tool model locale trimmed cmd rest =
 
 dispatch_colon_command : Atom.Writable Model -> Model -> String ->{Atom.Write, Async} Unit
 let dispatch_colon_command model m trimmed =
-  let (cmd, rest) = split_first_word trimmed
+  let command = split_first_word trimmed
+  let (cmd, rest) = command
   match cmd with
   | ":help" | ":h" | ":?" -> append_cell model trimmed (info_output "help" (help_text m.locale))
   | ":reset" | ":clear" -> reset_session model
   | ":backend" -> run_backend_command model m trimmed rest
   | ":fix" -> run_fix_preview model trimmed
   | ":fix!" -> run_fix_apply model trimmed
-  | _ -> dispatch_query_or_tool model m.locale trimmed cmd rest
+  | _ -> dispatch_query_or_tool model m.locale trimmed command
 
 dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
 let dispatch_command model m raw trimmed =

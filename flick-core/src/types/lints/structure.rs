@@ -4,13 +4,59 @@
 
 use super::super::Checker;
 use super::super::let_parts;
+use super::super::sections::{section_arity, section_holes};
 use super::super::ty::Type;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
-use crate::syntax::{cst::Node, structure};
+use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns::{clause_arity, is_pattern};
+use crate::syntax::{cst::Node, structure, sugar};
 use flick_plugin::{Binding, CallSite};
 
+fn anonymous_arity(node: &Node, text: &str) -> usize {
+    match node.kind {
+        K::FunExpr => node.nodes().filter(|n| is_pattern(n.kind)).count(),
+        K::ClauseFunExpr => clause_arity(node),
+        K::UseStmt => sugar::use_parts(node).patterns.len(),
+        K::SectionExpr => section_arity(&section_holes(node, text)),
+        _ => 0,
+    }
+}
+
 impl Checker<'_> {
+    /// Count positions in one parameter list. A pattern or callback takes
+    /// one position regardless of the number of names or arrows inside it.
+    pub(in crate::types) fn parameter_lint(
+        &mut self,
+        node: &Node,
+        name: Option<&str>,
+        at: Span,
+        params: usize,
+    ) {
+        let limit = self
+            .top
+            .parameter_limit(&self.env.module, self.text, node)
+            .unwrap_or(self.options.thresholds.params);
+        if params <= limit as usize || at.start >= self.generated {
+            return;
+        }
+        let subject = name.map_or_else(|| "this function".to_owned(), |n| format!("`{n}`"));
+        self.lint(
+            codes::T039,
+            format!("{subject} takes {params} parameters, more than {limit}"),
+            at,
+            |_| ("group related parameters into a record", Vec::new(), false),
+        );
+    }
+
+    pub(super) fn anonymous_parameters(&mut self, node: &Node) {
+        let at = match node.child_tokens().next() {
+            Some(keyword) if node.kind != K::SectionExpr => self.token_span(keyword),
+            _ => self.span(node),
+        };
+        self.parameter_lint(node, None, at, anonymous_arity(node, self.text));
+    }
+
     /// The lints of a function `decl`, a `let` with parameters; other
     /// declarations have none.
     pub(super) fn structure(&mut self, decl: &Node) {
@@ -57,19 +103,7 @@ impl Checker<'_> {
                 }),
             );
         }
-        let params = parts.params.len();
-        if params > limits.params as usize {
-            self.diagnostics.push(
-                warn(
-                    codes::T039,
-                    format!(
-                        "`{name}` takes {params} parameters, more than {}",
-                        limits.params
-                    ),
-                )
-                .with_fix(|| ("take a record of them", Vec::new())),
-            );
-        }
+        self.parameter_lint(decl, Some(&name), at, parts.params.len());
         for nesting in structure.nesting {
             self.diagnostics.push(
                 Diagnostic::new(
@@ -144,4 +178,37 @@ impl Checker<'_> {
             });
         }
     }
+}
+
+/// Built-in modules skip shape lints when compiling a user's project.
+/// Check the shipped sources here, including the arity passed to the host.
+#[test]
+fn built_in_functions_fit_the_default_parameter_limit() {
+    use crate::types::{builtin_sources, check_each};
+
+    let limit = structure::Thresholds::default().params as usize;
+    check_each(builtin_sources(), false, |module, typing| {
+        let text = module.text;
+        let mut pending = vec![module.tree];
+        while let Some(node) = pending.pop() {
+            let count = match node.kind {
+                K::LetDecl => let_parts(node, text).params.len(),
+                K::ForeignDecl => {
+                    let Some(info) = typing.foreigns.get(&node.range()) else {
+                        continue;
+                    };
+                    info.js_arity()
+                }
+                _ => anonymous_arity(node, text),
+            };
+            if count > limit {
+                let line = text[..node.range().0 as usize].split('\n').count();
+                panic!(
+                    "{}:{line} takes {count} parameters, more than {limit}",
+                    module.name
+                );
+            }
+            pending.extend(node.nodes());
+        }
+    });
 }

@@ -16,6 +16,7 @@ module Pairs.Hooks exposing (
 )
 
 import Plugin.Bindings as B
+import Plugin.Requests exposing (DeriveRequest)
 import Pairs.Loader as Loader
 import Pairs.Expand as Expand
 import Pairs.Diagnostics as Diagnostics
@@ -51,14 +52,8 @@ let emit artifacts = Ok (List.map rewrite_artifact artifacts)
 load : String -> Bytes.Bytes -> Result (List B.Diagnostic) B.Arena
 let load path raw = Loader.load path raw
 
-derive :
-  B.DeriveTarget ->
-  String ->
-  Option B.Block ->
-  List B.DeriveTarget ->
-  Bytes.Bytes ->
-  Result (List B.Diagnostic) B.Arena
-let derive target cls arg types state = Derive.derive target cls arg types state
+derive : DeriveRequest -> Result (List B.Diagnostic) B.Arena
+let derive request = Derive.derive request.target request.class_name
 
 check : B.Block -> Bytes.Bytes -> List B.Fact -> List B.Diagnostic
 let check block state facts = Diagnostics.check block state facts

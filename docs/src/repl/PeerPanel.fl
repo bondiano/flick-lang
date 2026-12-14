@@ -31,8 +31,8 @@ peer_leave : Unit ->{} Unit
 foreign peer_leave from "./peer-session.ts" "peerLeave"
   arity 0
 
-disclosure : String -> String -> String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
-let disclosure id target label expanded toggle =
+disclosure : { id : String; target : String } -> String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+let disclosure { id; target } label expanded toggle =
   attributes
     [("aria-expanded", if expanded then "true" else "false"), ("aria-controls", target)]
     (Ui.with_host
@@ -380,7 +380,7 @@ let own_server_form model m =
 own_server : Atom.Writable Model -> Model -> Ui
 let own_server model m = ui {
   div { class_name = "fr-peer-direct-section" }
-    disclosure "fr-room-server-toggle" "fr-room-server-panel" (tr
+    disclosure { id = "fr-room-server-toggle"; target = "fr-room-server-panel" } (tr
         m.locale
         "Use your own room server"
         "Свой сервер комнат") m.room_server_open
@@ -487,7 +487,7 @@ let classroom_controls model m =
 direct_section : Atom.Writable Model -> Model -> Ui
 let direct_section model m = ui {
   div { class_name = "fr-peer-direct-section" }
-    disclosure "fr-peer-direct-toggle" "fr-peer-direct" (tr
+    disclosure { id = "fr-peer-direct-toggle"; target = "fr-peer-direct" } (tr
         m.locale
         "Direct connection"
         "Прямое подключение") m.peer_direct_open

@@ -12,3 +12,7 @@ environment = "wasm/component"
 
 [target.wasm]
 world = "plugin"
+
+# The plugin world fixes the derive export at five positional arguments.
+[lint.max-params-by-function]
+"Validation.Entry.derive" = 5

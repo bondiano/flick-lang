@@ -189,8 +189,10 @@ func methodValue(method string) Value {
 	panic(Defect{"TypeError: not a Http.Method.Method: " + method})
 }
 
-func ClientRequestMakeWith(m, url, params, hash, headers, body Value) Value {
-	return makeClient(methodName(m), url.(string), paramsOf(params), hash, headersOf(headers), bodyOf(body))
+func ClientRequestMakeWith(m, url, parts Value) Value {
+	p := AsRecord(parts)
+	return makeClient(methodName(m), url.(string), paramsOf(p.Get("urlParams")), p.Get("hash"),
+		headersOf(p.Get("headers")), bodyOf(p.Get("body")))
 }
 
 func ClientRequestUpdateHeaders(fb *Fiber, f, self Value) Value {

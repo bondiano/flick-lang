@@ -3,7 +3,7 @@
 //! after it, the last one an `Option` that may be missing or another route
 //! type, the rest of the path, and a final record field the query.
 
-use flick_plugin::{Builder, Decl, Expr, NodeId, Pat, Ty as Type};
+use flick_plugin::{Builder, Decl, Expr, Field, NodeId, Pat, Ty as Type};
 
 use crate::module::{Abi, Form, Local, Module};
 use crate::schema::{Fail, Gen, call, name};
@@ -264,7 +264,7 @@ fn overlaps(a: &Route, b: &Route) -> bool {
     a.path == b.path && a0 <= b1 && b0 <= a1
 }
 
-/// `Route.path C "path" [segments] query optional`.
+/// `Route.path C { path; segments; query; optional }`.
 fn path(b: &mut Builder, schemas: &mut Gen, me: &str, r: &Route) -> Result<NodeId, Fail> {
     let mut segments = Vec::new();
     for (i, s) in r.segments.iter().enumerate() {
@@ -315,7 +315,18 @@ fn path(b: &mut Builder, schemas: &mut Gen, me: &str, r: &Route) -> Result<NodeI
     let p = b.expr(Expr::Text(r.path.clone()));
     let segments = b.expr(Expr::Items(segments));
     let optional = b.expr(Expr::Boolean(r.optional));
-    Ok(call(b, "Route.path", vec![c, p, segments, query, optional]))
+    let fields = [
+        ("path", p),
+        ("segments", segments),
+        ("query", query),
+        ("optional", optional),
+    ]
+    .map(|(label, value)| Field {
+        label: label.into(),
+        value,
+    });
+    let options = b.expr(Expr::Record(fields.into()));
+    Ok(call(b, "Route.path", vec![c, options]))
 }
 
 /// `GreenLight` as `green-light`.

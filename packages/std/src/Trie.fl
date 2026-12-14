@@ -53,59 +53,51 @@ type Chain a = CNil | CCons a (Chain a)
 /// Specialized forward linked list for string keys so Go keeps them unboxed.
 type KeyChain = KNil | KCons String KeyChain
 
-/// The code unit of `key` at `at`.
-code_at : String -> Int -> Int
-let code_at key at = Option.with_default 0 (String.char_code_at at key)
+/// Keep the current UTF-16 code unit while following left and right branches.
+type alias Cursor = { key : String; len : Int; at : Int; code : Int }
 
-/// Builds a fresh chain of nodes for the remaining units of `key` from `at`.
-put_new : String -> Int -> Int -> Int -> (String, v) -> Node v
-let rec put_new key len at code entry =
-  let next = at + 1
-  if next == len then
-    Node { code = code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
+cursor : String -> Int -> Int -> Cursor
+let cursor key len at = {
+  key = key
+  len = len
+  at = at
+  code = Option.with_default 0 (String.char_code_at at key)
+}
+
+/// Builds a fresh chain of nodes for the remaining units of the key.
+put_new : Cursor -> (String, v) -> Node v
+let rec put_new pos entry =
+  let next = pos.at + 1
+  if next == pos.len then
+    Node { code = pos.code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
   else
     Node {
-      code = code
+      code = pos.code
       entry = None
       left = Tip
-      mid = put_new key len next (code_at key next) entry
+      mid = put_new (cursor pos.key pos.len next) entry
       right = Tip
     }
 
-/// The tree with `entry` where the units of `key` from `at` lead, and whether
-/// `key` was not already present.
-put : String -> Int -> Int -> Int -> (String, v) -> Node v -> { node : Node v; added : Bool }
-let rec put key len at code entry node =
+/// The tree with `entry` where the key leads, and whether the key was absent.
+put : Cursor -> (String, v) -> Node v -> { node : Node v; added : Bool }
+let rec put pos entry node =
   match node with
-  | Tip -> { node = put_new key len at code entry; added = true }
+  | Tip -> { node = put_new pos entry; added = true }
   | Node n ->
-    if code < n.code then
-      let res = put key len at code entry n.left
+    if pos.code < n.code then
+      let res = put pos entry n.left
       { node = Node { ...n; left = res.node }; added = res.added }
-    else if code > n.code then
-      let res = put key len at code entry n.right
+    else if pos.code > n.code then
+      let res = put pos entry n.right
       { node = Node { ...n; right = res.node }; added = res.added }
     else
-      let next = at + 1
-      if next == len then
+      let next = pos.at + 1
+      if next == pos.len then
         ({ node = Node { ...n; entry = Some entry }; added = Option.is_none n.entry })
       else
-        let res = put key len next (code_at key next) entry n.mid
+        let res = put (cursor pos.key pos.len next) entry n.mid
         { node = Node { ...n; mid = res.node }; added = res.added }
-
-/// The entry where the units of `key` from `at` lead.
-find : String -> Int -> Int -> Int -> Node v -> Option (String, v)
-let rec find key len at code node =
-  match node with
-  | Tip -> None
-  | Node n ->
-    if code < n.code then
-      find key len at code n.left
-    else if code > n.code then
-      find key len at code n.right
-    else
-      let next = at + 1
-      if next == len then n.entry else find key len next (code_at key next) n.mid
 
 is_tip : Node v -> Bool
 let is_tip node =
@@ -114,50 +106,54 @@ let is_tip node =
   | Node _ -> false
 
 /// A node with the given parts, or `Tip` when it holds nothing.
-pruned_node : Int -> Option (String, v) -> Node v -> Node v -> Node v -> Node v
-let pruned_node code entry left mid right =
-  if Option.is_none entry && is_tip left && is_tip mid && is_tip right then
-    Tip
-  else
-    Node { code = code; entry = entry; left = left; mid = mid; right = right }
+pruned_node :
+  { code : Int; entry : Option (String, v); left : Node v; mid : Node v; right : Node v } -> Node v
+let pruned_node n =
+  if Option.is_none n.entry && is_tip n.left && is_tip n.mid && is_tip n.right then Tip else Node n
 
-/// The tree without the entry where the units of `key` from `at` lead, or
-/// `None` when `key` is absent.
-drop : String -> Int -> Int -> Int -> Node v -> Option (Node v)
-let rec drop key len at code node =
+/// The tree without the entry where the key leads, or `None` if absent.
+drop : Cursor -> Node v -> Option (Node v)
+let rec drop pos node =
   match node with
   | Tip -> None
   | Node n ->
-    if code < n.code then
-      match drop key len at code n.left with
+    if pos.code < n.code then
+      match drop pos n.left with
       | None -> None
-      | Some left -> Some (pruned_node n.code n.entry left n.mid n.right)
-    else if code > n.code then
-      match drop key len at code n.right with
+      | Some left -> Some (pruned_node { ...n; left = left })
+    else if pos.code > n.code then
+      match drop pos n.right with
       | None -> None
-      | Some right -> Some (pruned_node n.code n.entry n.left n.mid right)
+      | Some right -> Some (pruned_node { ...n; right = right })
     else
-      let next = at + 1
-      if next == len then
-        if Option.is_none n.entry then None else Some (pruned_node n.code None n.left n.mid n.right)
+      let next = pos.at + 1
+      if next == pos.len then
+        if Option.is_none n.entry then None else Some (pruned_node { ...n; entry = None })
       else
-        match drop key len next (code_at key next) n.mid with
+        match drop (cursor pos.key pos.len next) n.mid with
         | None -> None
-        | Some mid -> Some (pruned_node n.code n.entry n.left mid n.right)
+        | Some mid -> Some (pruned_node { ...n; mid = mid })
 
-/// The node where the units of `prefix` from `at` lead, if present.
-under_node : String -> Int -> Int -> Int -> Node v -> Option (Node v)
-let rec under_node prefix len at code node =
+/// The node where the remaining units of the prefix lead, if present.
+under_node : Cursor -> Node v -> Option (Node v)
+let rec under_node pos node =
   match node with
   | Tip -> None
   | Node n ->
-    if code < n.code then
-      under_node prefix len at code n.left
-    else if code > n.code then
-      under_node prefix len at code n.right
+    if pos.code < n.code then
+      under_node pos n.left
+    else if pos.code > n.code then
+      under_node pos n.right
     else
-      let next = at + 1
-      if next == len then Some node else under_node prefix len next (code_at prefix next) n.mid
+      let next = pos.at + 1
+      if next == pos.len then Some node else under_node (cursor pos.key pos.len next) n.mid
+
+/// The entry at the end of the key, if present.
+find : Cursor -> Node v -> Option (String, v)
+let find pos node =
+  match under_node pos node with
+  | Some (Node n) -> n.entry
+  | _ -> None
 
 collect_entries :
   Node v -> { items : Chain (String, v); count : Int } -> { items : Chain (String, v); count : Int }
@@ -244,20 +240,20 @@ let rec build_key_chain n cur =
 key_chain_to_list : { items : KeyChain; count : Int } -> List String
 let key_chain_to_list acc = (build_key_chain acc.count acc.items).xs
 
-/// The last entry on the way of the units of `key` from `at`, `best` if none.
-longest : String -> Int -> Int -> Int -> Node v -> Option (String, v) -> Option (String, v)
-let rec longest key len at code node best =
+/// The last entry on the remaining path, or `best` if none.
+longest : Cursor -> Node v -> Option (String, v) -> Option (String, v)
+let rec longest pos node best =
   match node with
   | Tip -> best
   | Node n ->
-    if code < n.code then
-      longest key len at code n.left best
-    else if code > n.code then
-      longest key len at code n.right best
+    if pos.code < n.code then
+      longest pos n.left best
+    else if pos.code > n.code then
+      longest pos n.right best
     else
       let next_best = Option.or_else best n.entry
-      let next = at + 1
-      if next == len then next_best else longest key len next (code_at key next) n.mid next_best
+      let next = pos.at + 1
+      if next == pos.len then next_best else longest (cursor pos.key pos.len next) n.mid next_best
 
 /// The trie without entries.
 empty : Trie v
@@ -275,7 +271,7 @@ let insert key value (Trie trie) =
     let count = if Option.is_some trie.blank then trie.count else trie.count + 1
     Trie { ...trie; blank = Some value; count = count }
   else
-    let res = put key len 0 (code_at key 0) (key, value) trie.root
+    let res = put (cursor key len 0) (key, value) trie.root
     let count = if res.added then trie.count + 1 else trie.count
     Trie { ...trie; root = res.node; count = count }
 
@@ -294,7 +290,7 @@ let remove key (Trie trie) =
     else
       Trie trie
   else
-    match drop key len 0 (code_at key 0) trie.root with
+    match drop (cursor key len 0) trie.root with
     | None -> Trie trie
     | Some root -> Trie { ...trie; root = root; count = trie.count - 1 }
 
@@ -309,7 +305,7 @@ let get key (Trie trie) =
   if len == 0 then
     trie.blank
   else
-    match find key len 0 (code_at key 0) trie.root with
+    match find (cursor key len 0) trie.root with
     | Some (_, value) -> Some value
     | None -> None
 
@@ -317,10 +313,7 @@ let get key (Trie trie) =
 has : String -> Trie v -> Bool
 let has key (Trie trie) =
   let len = String.length key
-  if len == 0 then
-    Option.is_some trie.blank
-  else
-    Option.is_some (find key len 0 (code_at key 0) trie.root)
+  if len == 0 then Option.is_some trie.blank else Option.is_some (find (cursor key len 0) trie.root)
 
 /// The number of entries.
 size : Trie v -> Int
@@ -361,7 +354,7 @@ let keys_with_prefix prefix (Trie trie) =
   if len == 0 then
     keys (Trie trie)
   else
-    match under_node prefix len 0 (code_at prefix 0) trie.root with
+    match under_node (cursor prefix len 0) trie.root with
     | Some (Node n) ->
       let acc = collect_keys n.mid { items = KNil; count = 0 }
       let all =
@@ -383,7 +376,7 @@ let entries_with_prefix prefix (Trie trie) =
   if len == 0 then
     entries (Trie trie)
   else
-    match under_node prefix len 0 (code_at prefix 0) trie.root with
+    match under_node (cursor prefix len 0) trie.root with
     | Some (Node n) ->
       let acc = collect_entries n.mid { items = CNil; count = 0 }
       let all =
@@ -401,7 +394,7 @@ let longest_prefix_of key (Trie trie) =
     | Some value -> Some ("", value)
     | None -> None
   let len = String.length key
-  if len == 0 then base else longest key len 0 (code_at key 0) trie.root base
+  if len == 0 then base else longest (cursor key len 0) trie.root base
 
 /// The trie with the value of `key` replaced by `f value`, if it has the key.
 modify : String -> (v -> v)^c -> Trie v -> Trie v
@@ -469,7 +462,14 @@ let rec filter_node f node =
     let r = filter_node f n.right
     let self_count = if Option.is_some kept_entry then 1 else 0
     {
-      node = pruned_node n.code kept_entry l.node m.node r.node
+      node =
+        pruned_node {
+          code = n.code
+          entry = kept_entry
+          left = l.node
+          mid = m.node
+          right = r.node
+        }
       count = l.count + self_count + m.count + r.count
     }
 

@@ -32,13 +32,11 @@ fn each_clause_is_a_call_and_the_handler_gets_the_options() {
         (Cli.optional : (Cli.Multi _ (Option String)))
         (Cli.flag
           (Record.label : (Record.Label "times"))
-          []
-          ""
+          { aliases = []; help = "" }
           (Cli.default (1 : Float))
           (Cli.flag
             (Record.label : (Record.Label "loud"))
-            ["l"]
-            "In capitals"
+            { aliases = ["l"]; help = "In capitals" }
             (Cli.switch : (Cli.Multi _ Bool))
             (Cli.description "Prints a greeting" (Cli.command "greet"))))) : (Cli.Spec
         _

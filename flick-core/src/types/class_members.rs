@@ -207,6 +207,8 @@ impl Checker<'_> {
     /// The signatures of a service's or a class's body, by name, each after
     /// `constraints`, and where it is.
     fn signatures(&mut self, decl: &Node, constraints: &[Type]) -> Vec<(String, Type, Span)> {
+        // A method with a default body is checked once, at its definition.
+        let defaults = class_defaults(decl, self.text);
         let members = decl
             .nodes()
             .filter(|n| n.kind == K::Members)
@@ -220,6 +222,13 @@ impl Checker<'_> {
                 continue;
             };
             let (scheme, _) = self.signature(ty);
+            let label = name.text(self.text);
+            if !self.builtin && !defaults.iter().any(|(method, _)| method == label) {
+                // A runtime arrow ends the operation or method even when
+                // its result is itself a function.
+                let params = flick_ir::operation_arity(&self.arrow_stages(&scheme));
+                self.parameter_lint(member, Some(label), self.token_span(name), params);
+            }
             let scheme = match scheme {
                 Type::Forall {
                     vars,
@@ -237,7 +246,7 @@ impl Checker<'_> {
                     body: Box::new(body),
                 },
             };
-            out.push((name.text(self.text).to_owned(), scheme, self.span(member)));
+            out.push((label.to_owned(), scheme, self.span(member)));
         }
         out
     }

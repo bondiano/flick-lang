@@ -1,6 +1,6 @@
 ---
 title: "Маршруты"
-source_hash: 41bf3f0df58e043e
+source_hash: 81be15bf86d02e67
 ---
 
 URL страницы — значение типа, который вы пишете. `deriving Url` даёт типу
@@ -74,9 +74,11 @@ let profile =
 - Другое поле, обобщённый тип или два конструктора с одинаковыми URL —
   `std/D009` с путём поля.
 
-Плагин `std` пишет `Page.url` как `Route.codec Page.schema [Route.path Home ""
-[] None false, …]`: сегмент — `Route.segment`, `Route.words` или
-`Route.nested`, параметр query — `Route.query`.
+Плагин `std` строит `Page.url` с помощью `Route.codec Page.schema`. Для каждого
+конструктора он задаёт путь, например
+`Route.path Home { path = ""; segments = []; query = None; optional = false }`.
+Сегменты плагин создаёт через `Route.segment`, `Route.words` или `Route.nested`,
+а параметры запроса — через `Route.query`.
 
 `Route.print Page.url value` даёт путь и query, закодированные как UTF-8.
 `Route.parse Page.url text` даёт `Some value` или `None`, если ни один

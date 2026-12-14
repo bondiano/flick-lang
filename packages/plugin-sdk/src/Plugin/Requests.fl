@@ -1,0 +1,27 @@
+/// Named inputs to plugin hooks. The generated entry packs the WIT arguments.
+module Plugin.Requests exposing (CompletionRequest, HoverRequest, DeriveRequest)
+
+import Bytes
+import Plugin.Bindings exposing (Block, DeriveTarget, Fact)
+
+type alias CompletionRequest = {
+  block : Block
+  state : Bytes.Bytes
+  offset : UInt32
+  member : Bool
+}
+
+type alias HoverRequest = {
+  block : Block
+  state : Bytes.Bytes
+  offset : UInt32
+  facts : List Fact
+}
+
+type alias DeriveRequest = {
+  target : DeriveTarget
+  class_name : String
+  args : Option Block
+  module_types : List DeriveTarget
+  state : Bytes.Bytes
+}

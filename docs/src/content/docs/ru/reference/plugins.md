@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: b3df5274cf3f7e2f
+source_hash: cdd32f81789260e4
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -421,6 +421,8 @@ cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin 
 
 Генератор ставит `@export` с точным именем WIT на каждый хук, включая команды интерфейса `flick:command/command@0.1.0`. Для бэкенда тот же инструмент читает `flick-backend/wit` и мир `backend`. Контракт бэкенда включает `describe`, `check-target` и `generate`.
 
+Методы `complete`, `hover` и `derive` класса `CompilerPlugin` получают экземпляр плагина и запись из `Plugin.Requests`. У `CompletionRequest` есть поля `block`, `state`, `offset` и `member`, у `HoverRequest` вместо `member` используется `facts`. Запись `DeriveRequest` содержит `target`, `class_name`, `args`, `module_types` и `state`. Отдельный хук `derive` получает ту же запись без экземпляра. Генератор собирает её из пяти аргументов WIT. Для самого экспорта оставьте [отдельный лимит](../project/) в пять параметров.
+
 `Plugin.Cursor` вызывает парсер компилятора для фрагментов пользовательского кода. `Plugin.Quote` строит арену узлов, сохраняя исходный диапазон каждого узла. Границы диапазона считаются в байтах UTF-8. В строке `a😀b` буква `b` начинается с байта 5 и с позиции 3 в UTF-16. Используйте `Plugin.Source.slice` для получения текста по диапазону. `Plugin.Ir.decode` читает переданный в `transform` снимок CBOR, а `type_at`, `module_at` и `walk` позволяют обращаться к типам, модулям и выражениям по идентификаторам.
 
 ### Разрешения, установка и браузер
@@ -516,7 +518,7 @@ impl Plugin for Tagged {
 применения или в поля записи (пары `(label, value)`);
 `flick!(b @ span, code)` задаёт узлам origin, а `flick!(b, type T)` строит
 тип. Постоянные имена пишутся как есть:
-`flick!(b, Cli.flag (Record.label : Record.Label #field) [#(..&aliases)] #help #multi #spec)`.
+`flick!(b, Cli.flag (Record.label : Record.Label #field) { aliases = [#(..&aliases)]; help = #help } #multi #spec)`.
 Код, который начинается как объявление, строит объявление; его имя пишется
 как есть или `#(expr)`: `flick!(b, let #(name) x : Float = f x)`,
 `flick!(b, size : Int)`, `flick!(b, type alias #(name) = { #(..fields) })`,

@@ -12,3 +12,9 @@ max-params = 1
 [dependencies]
 std = "0.3.0"
 ui = "0.3.0"
+
+[lint.max-params-by-function]
+"App.Shape.derive" = 5
+"App.Shape.wrapped" = 2
+"App.Shape.tight" = 2
+"Another.Module.pair" = 5

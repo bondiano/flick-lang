@@ -5,12 +5,12 @@
 
 gap docs/src/content/docs/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/reference/cli-dsl.md 5101dd1c83d6219c # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/reference/cli-dsl.md 8db0755f15781c75 # the row primitive `Lacks` has no λFlick form
+gap docs/src/content/docs/reference/cli-dsl.md 1fe12c8b7eadefdf # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/http-api.md 45b4a23ddcdbccb8 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/reference/rpc.md 2607fe62b8673ba5 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/classes.md ba407f66e1278e70 # the row primitive `UnionDisjoint` has no λFlick form
 gap docs/src/content/docs/ru/reference/cli-dsl.md 5101dd1c83d6219c # the row primitive `Lacks` has no λFlick form
-gap docs/src/content/docs/ru/reference/cli-dsl.md 8db0755f15781c75 # the row primitive `Lacks` has no λFlick form
+gap docs/src/content/docs/ru/reference/cli-dsl.md 1fe12c8b7eadefdf # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/http-api.md 45b4a23ddcdbccb8 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/reference/rpc.md 2607fe62b8673ba5 # the row primitive `Lacks` has no λFlick form
 gap docs/src/content/docs/ru/spec/08-type-programming-and-edsl.md 9a8524522651a46a # the row primitive `Lacks` has no λFlick form

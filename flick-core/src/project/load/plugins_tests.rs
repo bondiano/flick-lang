@@ -220,6 +220,7 @@ fn library(sources: &mut SourceMap) -> Project {
             targets: BTreeMap::new(),
             sql_dialect: Default::default(),
             allow: Vec::new(),
+            max_params_by_function: Vec::new(),
             no_let_assert: false,
             unused_proof_premises: false,
             thresholds: Thresholds::default(),

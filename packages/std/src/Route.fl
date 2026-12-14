@@ -31,9 +31,17 @@ foreign pure parse from "flick:rt" "routeParse"
 /// whether its last segment may be missing.
 type Path
 
-/// Describes one route constructor, with its path segments, query fields, and
-/// optional trailing segment.
-path : c -> String -> List Segment -> Option (List Query) -> Bool -> Path
+/// The constructor's path, segments and query fields. `optional` lets the
+/// last segment be missing.
+type alias PathOptions = {
+  path : String
+  segments : List Segment
+  query : Option (List Query)
+  optional : Bool
+}
+
+/// Describes one route constructor and the URL it matches.
+path : c -> PathOptions -> Path
 foreign pure path from "flick:rt" "routePath"
 
 /// A segment of a path after the constructor's.

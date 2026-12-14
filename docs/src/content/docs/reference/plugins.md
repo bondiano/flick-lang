@@ -419,6 +419,8 @@ cargo run --locked -p flick-wit -- --plugin-class-entry flick-plugin/wit plugin 
 
 The generator emits the exact WIT name on each `@export`, including the commands of `flick:command/command@0.1.0`. For a backend, the same binding generator reads `flick-backend/wit` and the `backend` world. The backend contract includes `describe`, `check-target` and `generate`.
 
+The `CompilerPlugin` methods `complete`, `hover` and `derive` take the plugin instance and a record from `Plugin.Requests`. A `CompletionRequest` carries `block`, `state`, `offset` and `member`. A `HoverRequest` has `facts` in place of `member`. A `DeriveRequest` carries `target`, `class_name`, `args`, `module_types` and `state`. A standalone `derive` hook takes the same record without the instance. The generator packs the five WIT arguments into that record. Set a [per-function limit](../project/) of five on the export itself.
+
 `Plugin.Cursor` asks the compiler to parse user code. `Plugin.Quote` builds an arena and records the originating source span for each node. A span counts UTF-8 bytes. In `a😀b`, the final letter starts at byte 5 and UTF-16 index 3. Use `Plugin.Source.slice` to read text from a span. `Plugin.Ir.decode` reads the CBOR snapshot passed to `transform`. Use `type_at`, `module_at` and `walk` to traverse its types, modules and expressions by ID.
 
 ### Permissions, installation and browsers
@@ -515,7 +517,7 @@ where it stands:
 application or in the fields of a record (`(label, value)` pairs);
 `flick!(b @ span, code)` gives the nodes their origin, and
 `flick!(b, type T)` builds a type. Fixed names are written as they are:
-`flick!(b, Cli.flag (Record.label : Record.Label #field) [#(..&aliases)] #help #multi #spec)`.
+`flick!(b, Cli.flag (Record.label : Record.Label #field) { aliases = [#(..&aliases)]; help = #help } #multi #spec)`.
 Code that starts as a declaration builds one, its name written or
 `#(expr)`: `flick!(b, let #(name) x : Float = f x)`, `flick!(b, size : Int)`,
 `flick!(b, type alias #(name) = { #(..fields) })`,

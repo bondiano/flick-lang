@@ -62,8 +62,8 @@ instance CompilerPlugin Validate {} =
     }
     { ...defaults; heads = [rule] }
   let expand _ block _ = expand_rule block
-  let complete _ _ _ _ member =
-    if member then
+  let complete _ request =
+    if request.member then
       []
     else
       [
@@ -74,9 +74,9 @@ instance CompilerPlugin Validate {} =
           snippet = None
         },
       ]
-  let hover _ block _ offset _ =
-    match keyword block with
-    | Ok span when span.start <= offset && offset <= span.end ->
+  let hover _ request =
+    match keyword request.block with
+    | Ok span when span.start <= request.offset && request.offset <= span.end ->
       Some {
         span = span
         markdown = "`positive`: an Int greater than zero, or `NotPositive`. No I/O."

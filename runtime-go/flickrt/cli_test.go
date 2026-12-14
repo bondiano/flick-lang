@@ -33,7 +33,7 @@ func TestCliSuggestKeepsTheNearestWithinTwoEdits(t *testing.T) {
 
 func TestCliHelpLaysOutSectionsAsEffect(t *testing.T) {
 	spec := CliSpecHandle(Unit, CliSpecArg(nil, nil, nil, "name", "Who", CliMultiRequired,
-		CliSpecFlag(nil, nil, nil, "loud", []Value{"l"}, "Shout", CliMultiSwitch,
+		CliSpecFlag(nil, nil, nil, "loud", Rec("aliases", []Value{"l"}, "help", "Shout"), CliMultiSwitch,
 			CliSpecDescription("Greets", CliSpecCommand("greet")))))
 	doc := cliHelpFor(cliCommandOf(spec.(*cliSpec)), []string{"greet"}, []*cliGlobal{cliHelpGlobal})
 	want := strings.Join([]string{

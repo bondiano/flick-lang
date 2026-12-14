@@ -24,15 +24,15 @@ const handler = (name) => (o) =>
 const action = (name) => (ctx) => Console.log(`${name} at ${ctx.commandPath.join(" ")}`);
 
 let greet = S.specDescription("Prints a greeting", S.specCommand("greet"));
-greet = S.specFlag(text, null, null, "loud", ["l"], "Print in capitals", S.multiSwitch, greet);
-greet = S.specFlag(int, null, null, "times", ["n"], "How many times", S.multiDefault("1"), greet);
-greet = S.specFlag(text, null, null, "level", [], "", S.multiOptionalValue("auto", S.multiOptional), greet);
+greet = S.specFlag(text, null, null, "loud", { aliases: ["l"], help: "Print in capitals" }, S.multiSwitch, greet);
+greet = S.specFlag(int, null, null, "times", { aliases: ["n"], help: "How many times" }, S.multiDefault("1"), greet);
+greet = S.specFlag(text, null, null, "level", { aliases: [], help: "" }, S.multiOptionalValue("auto", S.multiOptional), greet);
 greet = S.specArg(text, null, null, "name", "Who to greet", S.multiRequired, greet);
 greet = S.specExample("tool greet Ada", "Greet Ada", greet);
 greet = S.specHandle(handler("greet"), greet);
 
 let sum = S.specShortDescription("Adds", S.specCommand("sum"));
-sum = S.specFlag(text, null, null, "tag", [], "A tag", S.multiMany, sum);
+sum = S.specFlag(text, null, null, "tag", { aliases: [], help: "A tag" }, S.multiMany, sum);
 sum = S.specArg(int, null, null, "numbers", "", S.multiSome, sum);
 sum = S.specHandle(handler("sum"), sum);
 
@@ -41,12 +41,12 @@ add = S.specArg(text, null, null, "url", "", S.multiRequired, add);
 add = S.specHandle(handler("add"), add);
 let remote = S.specDescription("Manage remotes", S.specCommand("remote"));
 remote = S.specAction("force", "Skip checks", action("force"), remote);
-remote = S.specFlag(text, null, null, "remote_name", [], "The remote", S.multiDefault("origin"), remote);
+remote = S.specFlag(text, null, null, "remote_name", { aliases: [], help: "The remote" }, S.multiDefault("origin"), remote);
 remote = S.specGroup(S.specSubcommand(add, "Add one", remote));
 
 let tool = S.specDescription("Project tools", S.specCommand("tool"));
-tool = S.specFlag(text, null, null, "verbose", ["v"], "Verbose output", S.multiSwitch, tool);
-tool = S.specFlag(text, null, null, "profile", [], "Profile name", S.multiOptional, tool);
+tool = S.specFlag(text, null, null, "verbose", { aliases: ["v"], help: "Verbose output" }, S.multiSwitch, tool);
+tool = S.specFlag(text, null, null, "profile", { aliases: [], help: "Profile name" }, S.multiOptional, tool);
 tool = S.specAction("dry", "Show the plan", action("dry"), tool);
 tool = S.specGroup(S.specSubcommand(remote, "", S.specSubcommand(sum, "", S.specSubcommand(greet, "", tool))));
 

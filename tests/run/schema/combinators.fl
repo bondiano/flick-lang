@@ -97,17 +97,23 @@ let page =
 page_url : Url Page
 let page_url =
   Route.codec page [
-    Route.path Home "" [] None false,
-    Route.path User "user" [Route.segment Schema.number] None false,
-    Route.path
-      Search
-      "search"
-      []
-      (Some [
-        Route.query "page" Schema.number true,
-        Route.query "q" Schema.string false,
-      ])
-      false,
+    Route.path Home { path = ""; segments = []; query = None; optional = false },
+    Route.path User {
+      path = "user"
+      segments = [Route.segment Schema.number]
+      query = None
+      optional = false
+    },
+    Route.path Search {
+      path = "search"
+      segments = []
+      query =
+        Some [
+          Route.query "page" Schema.number true,
+          Route.query "q" Schema.string false,
+        ]
+      optional = false
+    },
   ]
 
 /// The JSON of `value`, or why it has none.

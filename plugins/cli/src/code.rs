@@ -46,7 +46,7 @@ pub fn arena(block: &Block, command: &Command) -> Arena {
     b.finish(root)
 }
 
-/// `Cli.flag label aliases help multi spec` or `Cli.arg label help multi
+/// `Cli.flag label options multi spec` or `Cli.arg label help multi
 /// spec`: the label names the field, and the multiplicity is of the type
 /// written, `Cli.default (d : T)` or `(Cli.many : Cli.Multi _ T)`.
 fn param(b: &mut Builder, block: &Block, p: &Param, spec: NodeId) -> NodeId {
@@ -58,7 +58,7 @@ fn param(b: &mut Builder, block: &Block, p: &Param, spec: NodeId) -> NodeId {
     };
     let label = flick!(b, (Record.label : Record.Label #field));
     if p.flag {
-        flick!(b, Cli.flag #label [#(..&p.aliases)] #(p.help) #multi #spec)
+        flick!(b, Cli.flag #label { aliases = [#(..&p.aliases)]; help = #(p.help) } #multi #spec)
     } else {
         flick!(b, Cli.arg #label #(p.help) #multi #spec)
     }

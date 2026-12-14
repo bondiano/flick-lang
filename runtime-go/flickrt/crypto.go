@@ -53,12 +53,13 @@ func CryptoDigest(algorithm, data Value) Value {
 }
 
 // CryptoPbkdf2 is PBKDF2 (RFC 8018) over HMAC, as Web Crypto's `deriveBits`.
-func CryptoPbkdf2(algorithm, iterations, length, salt, password Value) Value {
-	rounds, size := int(iterations.(int32)), int(length.(int32))
+func CryptoPbkdf2(options, salt, password Value) Value {
+	o := record(options)
+	rounds, size := int(o.Get("iterations").(int32)), int(o.Get("length").(int32))
 	if rounds <= 0 || size <= 0 {
 		return Fail(NewData(cryptoErrorTag, "Crypto.pbkdf2: iterations and length must be positive"))
 	}
-	prf := hmac.New(cryptoHash(algorithm), []byte(byteString(password)))
+	prf := hmac.New(cryptoHash(o.Get("algorithm")), []byte(byteString(password)))
 	s := []byte(byteString(salt))
 	out := make([]byte, 0, size+prf.Size())
 	u := make([]byte, 0, prf.Size())

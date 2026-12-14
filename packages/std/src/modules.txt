@@ -51,6 +51,7 @@ Fln.Lex.Text
 Fln.Lex.Strings
 Fln.Lex
 Fln.Number
+Fln.Parse.State
 Fln.Parse
 Fln.Fast
 Fln.Path
@@ -117,6 +118,7 @@ HashRing
 PriorityQueue
 OrderedMap
 Fln.Entity.Core
+Fln.Entity.Fields
 Fln.Entity.Codec
 Fln.Entity
 OrderedSet

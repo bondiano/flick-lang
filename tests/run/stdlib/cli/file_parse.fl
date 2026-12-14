@@ -17,8 +17,7 @@ let data =
   Cli.command "data"
   |> Cli.flag
     (Record.label : Record.Label "data")
-    []
-    "A data file"
+    { aliases = []; help = "A data file" }
     (Cli.required |> Cli.file_parse None)
   |> Cli.handle (fun (o : DataOptions) -> Platform.stdout_line o.data)
 

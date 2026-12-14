@@ -46,10 +46,12 @@ pub(super) fn route_rt_template(b: &ExprBuilder, bind: &str, stages: usize) -> O
             &["lbl", "s", "opt"],
             b.tuple(vec![b.loc("lbl"), b.loc("s"), b.loc("opt")]),
         )),
-        ("routePath", 5) => Some(b.lam(
-            &["ctor", "path", "segs", "query", "opt"],
+        ("routePath", 2) => Some(b.lam(
+            &["ctor", "options"],
             b.block(
                 vec![
+                    b.let_("segs", b.field(b.loc("options"), "segments")),
+                    b.let_("query", b.field(b.loc("options"), "query")),
                     b.let_(
                         "arity",
                         b.add_i(
@@ -78,10 +80,10 @@ pub(super) fn route_rt_template(b: &ExprBuilder, bind: &str, stages: usize) -> O
                     "$Path",
                     vec![
                         b.loc("tag"),
-                        b.loc("path"),
+                        b.field(b.loc("options"), "path"),
                         b.loc("segs"),
                         b.loc("query"),
-                        b.loc("opt"),
+                        b.field(b.loc("options"), "optional"),
                     ],
                 ),
             ),

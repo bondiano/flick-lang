@@ -21,3 +21,7 @@ world = "plugin"
 fs-read = ["stated.txt", "fixture.txt"]
 env = ["PAIRS_VALUE"]
 net = ["127.0.0.1"]
+
+# The plugin world fixes the derive export at five positional arguments.
+[lint.max-params-by-function]
+"Pairs.Entry.derive" = 5
