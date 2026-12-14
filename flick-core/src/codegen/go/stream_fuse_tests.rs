@@ -141,7 +141,7 @@ fn fn_block<'a>(src: &'a str, header_prefix: &str) -> &'a str {
 
 #[test]
 fn streams_bench_fuses_all_pipelines_with_zero_value_buffers_and_box_list_int() {
-    let bench_src = include_str!("../../../../tools/bench/streams.fl");
+    let bench_src = include_str!("../../../../tools/bench/streams/src/App/Main.fl");
     let rel = build_stream_go(bench_src, true);
     let main_go = find_go(&rel, "m_App_Main.go");
 

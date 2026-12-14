@@ -1,0 +1,5 @@
+Err ["line 7: missing SKU", "line 7: units must be positive", "line 9: units must be positive"]
+Err ["line 7: missing SKU", "line 7: units must be positive"]
+Ok (Some { sku = "PEN", units = 2 })
+Ok None
+Ok []

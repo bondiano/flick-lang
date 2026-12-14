@@ -1,0 +1,147 @@
+// Unique justified quantified functional-dependency improvements, alpha-equivalent
+// diamonds, direct-vs-derived subsumption, FD-only premise variables, multi-FD
+// chains, higher-kinded FDs, and agreeing tagged multi-parameter FDs resolve cleanly.
+module App.QuantifiedFdPass exposing (..)
+
+type T x = T x
+
+type User = User
+
+type Admin = Admin
+
+type LeftTag = LeftTag
+
+type RightTag = RightTag
+
+type Mid = Mid
+
+type Out = Out
+
+type CovPair a b = CovPair a b
+
+type Identity a = Identity a
+
+type WrapT (m : Type -> Type) a = WrapT (m a)
+
+instance Functor Identity =
+  let map f (Identity x) = Identity (f x)
+
+instance Applicative Identity =
+  let pure x = Identity x
+
+  let map2 f (Identity a) (Identity b) = Identity (f a b)
+
+instance Monad Identity =
+  let flat_map f (Identity x) = f x
+
+class P x =
+  p_tag : x -> Int
+
+class P x => SubP x =
+  sub_p_tag : x -> Int
+
+class Q x =
+  q_tag : x -> String
+
+instance P User =
+  let p_tag _ = 1
+
+instance SubP User =
+  let sub_p_tag _ = 2
+
+instance P Admin =
+  let p_tag _ = 3
+
+instance Q User =
+  let q_tag _ = "q"
+
+class Collection c a | c -> a =
+  element : c -> a
+
+class Collection c a => SubColl c a | c -> a =
+  sub_element : c -> a
+
+class (forall x. P x => Collection (T x) Int) => HasP m =
+  has_p : m -> Int
+
+class (forall y. P y => Collection (T y) Int) => HasPAlpha m =
+  has_p_alpha : m -> Int
+
+class (forall x. SubP x => SubColl (T x) Int) => HasSubColl m =
+  has_sub : m -> Int
+
+// Unique justified quantified FD infers `Int`.
+unique_quant_fd : (forall x. P x => Collection (T x) Int) => T User -> String
+let unique_quant_fd c = show (element c)
+
+// Alpha-equivalent diamond collapses and infers `Int`.
+diamond_quant_fd : (HasP Unit, HasPAlpha Unit) => T User -> String
+let diamond_quant_fd c = show (element c)
+
+// Direct quantified constraint subsumes agreeing derived superclass projection.
+subsumed_quant_fd : (HasP Unit, HasSubColl Unit) => T User -> String
+let subsumed_quant_fd c = show (element c)
+
+// FD-only premise variable: `Base a s` determines `s` inside `List s`.
+class Base a s | a -> s =
+  base : a -> s
+
+instance Base User String =
+  let base _ = "u"
+
+fd_only_premise : (forall a s. Base a s => Collection (T a) (List s)) => T User -> String
+let fd_only_premise c = show (element c)
+
+// Agreeing multi-parameter FDs with distinct non-FD tags succeed in both orders.
+class Marked c a tag | c -> a =
+  marked : c -> tag -> a
+
+marked_agree_pq :
+  (forall x. P x => Marked (T x) Int LeftTag, forall x. Q x => Marked (T x) Int RightTag) =>
+  T User -> String
+let marked_agree_pq c = show (marked c LeftTag)
+
+marked_agree_qp :
+  (forall x. Q x => Marked (T x) Int RightTag, forall x. P x => Marked (T x) Int LeftTag) =>
+  T User -> String
+let marked_agree_qp c = show (marked c LeftTag)
+
+// Higher-kinded quantified FD.
+class StateLike (m : Type -> Type) s | m -> s =
+  get_state : m s -> s
+
+hkt_unique : (forall m. Monad m => StateLike (WrapT m) Int) => WrapT Identity Int -> String
+let hkt_unique w = show (get_state w)
+
+// Multi-FD chain across classes and within a single class.
+class AB a b | a -> b =
+  ab : a -> b
+
+class BC b c | b -> c =
+  bc : b -> c
+
+instance BC Mid Out =
+  let bc _ = Out
+
+chain_across : (forall x. P x => AB (T x) Mid) => T User -> Out
+let chain_across c = bc (ab c)
+
+class Chain a b c | a -> b, b -> c =
+  chain_op : a -> (b, c)
+
+chain_same_class : (forall x. P x => Chain (T x) Int String) => T User -> String
+let chain_same_class c =
+  match chain_op c with
+  | (n, s) -> show n ++ s
+
+// Equality-based FD with variance: exact match improves, known target uses variance.
+class MapOut a b | a -> b =
+  map_out : a -> b
+
+variance_exact_and_known :
+  (forall x. P x => MapOut (CovPair x (Unit ->{Async} Unit)) Int) =>
+  (Unit ->{Async} Unit) -> (String, Int)
+let variance_exact_and_known f = (
+  show (map_out (CovPair User f)),
+  map_out (CovPair User (fun () -> ())),
+)
