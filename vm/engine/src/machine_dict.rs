@@ -111,6 +111,42 @@ impl Machine<'_, '_> {
         )
     }
 
+    pub(super) fn try_fast_load_pool(
+        &mut self,
+        base: usize,
+        dst: usize,
+        pool_id: usize,
+        hit_pc: usize,
+    ) -> Option<Result<usize, Error>> {
+        if self.guard_mode != super::machine::GuardMode::Normal
+            || self.attn.has_debug()
+            || matches!(self.sandbox.saved_heap_limit, SavedHeapLimit::Restore(_))
+            || self.pool_cache.len() <= pool_id
+            || self.pool_cache[pool_id].is_empty()
+        {
+            return None;
+        }
+        let guards_ok =
+            self.image.dict_pool[pool_id]
+                .guard_globals
+                .iter()
+                .all(|&(g_idx, init_code)| {
+                    self.image.globals.get(g_idx) == Some(&init_code)
+                        && !matches!(self.globals.get(g_idx), Some(GlobalState::Initializing))
+                });
+        if !guards_ok {
+            return None;
+        }
+        let cached = self.pool_cache[pool_id].clone_rep();
+        if !cached.needs_heap_drop() && !cached.needs_admit() {
+            return Some(self.store_reg_at(base, dst, cached).map(|()| hit_pc));
+        }
+        match self.dup_reg(&cached) {
+            Ok(dup) => Some(self.store_reg_at(base, dst, dup).map(|()| hit_pc)),
+            Err(err) => Some(Err(err)),
+        }
+    }
+
     pub(super) fn exec_load_pool(
         &mut self,
         dst: usize,

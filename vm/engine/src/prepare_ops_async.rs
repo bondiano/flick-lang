@@ -4,10 +4,14 @@
 //! Kept as dedicated `translate_*` functions so the Lean base translation
 //! (`Flick.Bytecode.transOp`) maps 1-to-1 onto each memory-IR operation.
 
-use flick_core::ir::memory::{AsyncIntrinsic, CodeId, LayerIntrinsic, Local, LocalArrayIntrinsic};
+use flick_core::ir::memory::{
+    AsyncIntrinsic, CodeId, Intrinsic, LayerIntrinsic, Local, LocalArrayIntrinsic, MemorySpan,
+};
 
 use super::opcode::Instr;
+use super::opcode_types::PrepareError;
 use super::prepare::{Lowering, Tokens};
+use super::prepare_ops::unsupported;
 
 impl Lowering<'_> {
     pub(super) fn translate_task(
@@ -327,6 +331,24 @@ impl Lowering<'_> {
             dst,
             op,
             args: tokens.take_all(args),
+        }
+    }
+
+    pub(super) fn translate_other_intrinsic(
+        code: CodeId,
+        kind: Intrinsic,
+        args: &[Local],
+        dst: usize,
+        tokens: &mut Tokens,
+        span: Option<MemorySpan>,
+    ) -> Result<Instr, PrepareError> {
+        match (kind, args) {
+            (Intrinsic::ListSortBy, [cmp, list]) => Ok(Instr::ListSortBy {
+                dst,
+                cmp: tokens.take(*cmp),
+                list: tokens.take(*list),
+            }),
+            _ => Err(unsupported(code, format!("Intrinsic::{kind:?}"), span)),
         }
     }
 }

@@ -116,6 +116,9 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             intrinsic(ids, ctor, *dst, Intrinsic::HostService(*op), args)
         }
         Instr::Cli { dst, op, args } => intrinsic(ids, ctor, *dst, Intrinsic::Cli(*op), args),
+        Instr::ListSortBy { dst, cmp, list } => {
+            intrinsic(ids, ctor, *dst, Intrinsic::ListSortBy, &[*cmp, *list])
+        }
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => unreachable!("a certificate has no native FFI call"),
         #[cfg(feature = "vm-plugins")]

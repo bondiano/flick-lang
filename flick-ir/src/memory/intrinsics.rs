@@ -73,6 +73,8 @@ pub enum Intrinsic {
     Host(HostPrimitive),
     /// O(N) counted Int range `[from, ..., until - 1]`.
     ListRange,
+    /// Native stable list sort by comparator (`List.sort_by cmp xs`).
+    ListSortBy,
     /// Allocates a single-flight `Lazy r e a` cell from a delayed task.
     LazyMake,
     /// Allocates an unsynchronized fiber-local `Lazy r e a` cell (O3) from a delayed task.

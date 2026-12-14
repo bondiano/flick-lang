@@ -13,7 +13,7 @@ use super::machine::{
     PendingProvideResult, RegVal,
 };
 use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
-use super::machine_fast_loop::FastExit;
+use super::machine_fast_loop::{BudgetSync, FastExit};
 use flick_vm_kernel::SandboxAbort;
 
 impl Machine<'_, '_> {
@@ -44,6 +44,129 @@ impl Machine<'_, '_> {
             }
             StepFailure::Evaluator(err) => Err(err),
         }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot call argument copy inlined into the batched Engine loop"
+        )
+    )]
+    pub(super) fn take_fast_args(
+        &mut self,
+        base: usize,
+        args: &[usize],
+    ) -> Option<[RegVal; super::opcode::MAX_TAIL_ARGS]> {
+        let mut vals = [const { RegVal::Empty }; super::opcode::MAX_TAIL_ARGS];
+        for (idx, &src) in args.iter().enumerate() {
+            let v = mem::replace(&mut self.registers[base + src], RegVal::Empty);
+            if v.is_occupied() {
+                vals[idx] = v;
+            } else {
+                for prev in (0..idx).rev() {
+                    self.registers[base + args[prev]] =
+                        mem::replace(&mut vals[prev], RegVal::Empty);
+                }
+                return None;
+            }
+        }
+        Some(vals)
+    }
+
+    #[inline]
+    pub(super) fn rem_fuel_in_batch(&self, sync: &BudgetSync) -> u64 {
+        self.fuel - (sync.synced - sync.budget)
+    }
+
+    #[inline]
+    pub(super) fn consume_fast_fuel(&mut self, sync: &mut BudgetSync, amount: u64) -> bool {
+        let delta = sync.synced - sync.budget;
+        let rem = self.fuel - delta;
+        if rem < amount {
+            return false;
+        }
+        self.fuel -= amount;
+        let after = rem - amount;
+        if sync.budget > after {
+            let trim = sync.budget - after;
+            sync.synced -= trim;
+            sync.budget -= trim;
+        }
+        true
+    }
+
+    #[inline]
+    pub(super) fn admit_fast_return(&self, reg: &RegVal) -> Result<(), Error> {
+        match reg {
+            RegVal::Object(tok) => self.heap.admit_ordinary_object(tok.id()),
+            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => reg
+                .value_rep()
+                .and_then(|rep| self.heap.admit_ordinary(&rep)),
+            _ => Ok(()),
+        }
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    pub(super) fn finish_fast_store_return(
+        &mut self,
+        reg: RegVal,
+        code: usize,
+        pc: usize,
+        base: usize,
+        sync: &mut BudgetSync,
+    ) -> Option<FastExit> {
+        if let Err(error) = self.admit_fast_return(&reg) {
+            self.pending = Some(reg);
+            self.flush_budget(sync);
+            self.frames.last_mut().expect("running frame").pc = pc + 1;
+            return Some(FastExit::StepError { code, pc, error });
+        }
+        if self.registers[base..].iter().any(RegVal::needs_heap_drop) {
+            return self.finish_fast_store_return_leftover(reg, code, pc, base, sync);
+        }
+        self.registers.truncate(base);
+        let popped = self.frames.pop().expect("returning frame");
+        let End::Store(dst) = popped.end else {
+            unreachable!("verified End::Store");
+        };
+        let caller = self.frames.last().expect("caller frame");
+        let caller_base = caller.base;
+        self.current_evidence = caller.evidence;
+        self.store_raw_at(caller_base, dst, reg);
+        None
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn finish_fast_store_return_leftover(
+        &mut self,
+        reg: RegVal,
+        code: usize,
+        pc: usize,
+        base: usize,
+        sync: &mut BudgetSync,
+    ) -> Option<FastExit> {
+        self.pending = Some(reg);
+        let popped = self.frames.pop().expect("returning frame");
+        let mut leftover = Vec::new();
+        for r in self.registers.drain(base..) {
+            Self::reg_into_roots(r, &mut leftover);
+        }
+        if let Err(error) = self.heap.drop_values(leftover) {
+            self.flush_budget(sync);
+            return Some(FastExit::StepError { code, pc, error });
+        }
+        let reg = self.pending.take().expect("staged return value");
+        let End::Store(dst) = popped.end else {
+            unreachable!("verified End::Store");
+        };
+        let caller = self.frames.last().expect("caller frame");
+        let caller_base = caller.base;
+        self.current_evidence = caller.evidence;
+        self.store_raw_at(caller_base, dst, reg);
+        None
     }
 
     #[allow(clippy::too_many_lines)]

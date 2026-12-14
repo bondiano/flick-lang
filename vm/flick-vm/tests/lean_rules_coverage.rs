@@ -407,6 +407,7 @@ fn every_memory_ir_operation_has_a_lean_rule_and_matches_lean_syntax() {
         Intrinsic::LayerMerge,
         Intrinsic::PrintLine,
         Intrinsic::Show,
+        Intrinsic::ListSortBy,
     ] {
         let name = lean_rule_for_intrinsic(kind).as_lean_name();
         assert!(lean_rules.contains(name), "missing intrinsic rule {name}");

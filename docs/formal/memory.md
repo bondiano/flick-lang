@@ -134,8 +134,10 @@ resuming discontinues the captured frames through `Destination::Discontinue`
 Tail-call optimization reuses the current frame in place when it has no
 remaining instructions, locals, frame-owned variables/iterators, or recovery
 boundary. List tail patterns (`[x, ...rest]`) produce O(1) `Data::ListSlice`
-views over the flat backing list instead of copying tails, and `List.range`
-lowers to linear `Intrinsic::ListRange`. `flick-model/tests/model/memory_stage2.rs`
+views over the flat backing list instead of copying tails, `List.range`
+lowers to linear `Intrinsic::ListRange`, and `List.sort` / `List.sort_by` /
+`List.sort_with` lower to linear `Intrinsic::ListSortBy` (resumable native
+merge sort over comparator closures across Reference and Engine frames). `flick-model/tests/model/memory_stage2.rs`
 pins 89/91 `tests/run/model.txt` cases (all except the two dynamic `Layer.effect`
 cases deferred to Stage 4), newly unlocked Stage 2 `tests/run` and `tests/rt`
 cases, and fuel-prefix sweeps with external aliases across destructuring,

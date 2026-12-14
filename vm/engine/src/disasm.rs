@@ -252,7 +252,10 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
         | Instr::Try { .. }
         | Instr::TryCall(_) => Some("effects"),
         Instr::Task { .. } | Instr::Await { .. } | Instr::AsyncOp { .. } => Some("async"),
-        Instr::HostIntrinsic { .. } | Instr::HostService { .. } | Instr::Cli { .. } => Some("host"),
+        Instr::HostIntrinsic { .. }
+        | Instr::HostService { .. }
+        | Instr::Cli { .. }
+        | Instr::ListSortBy { .. } => Some("host"),
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => Some("host"),
         #[cfg(feature = "vm-plugins")]

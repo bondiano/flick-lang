@@ -59,6 +59,7 @@ fn minimal_valid_prepared() -> Prepared {
         scalar_arms: BTreeMap::new(),
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
+        binary_closures: BTreeMap::new(),
     }
 }
 
@@ -481,5 +482,6 @@ fn clone_prepared(src: &Prepared) -> Prepared {
         scalar_arms: src.scalar_arms.clone(),
         scalar_try_callees: src.scalar_try_callees.clone(),
         pure_unit_arms: src.pure_unit_arms.clone(),
+        binary_closures: src.binary_closures.clone(),
     }
 }

@@ -50,6 +50,7 @@ impl Intrinsic {
             | Self::FloatMin
             | Self::FloatMax
             | Self::ListRange
+            | Self::ListSortBy
             | Self::AcquireRelease
             | Self::RecordGet
             | Self::RecordRemove

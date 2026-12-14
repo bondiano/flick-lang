@@ -182,6 +182,7 @@ pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerif
             }
         }
     }
+    verify_binary_closures(prepared, fn_count)?;
     for (pool_id, entry) in prepared.dict_pool.iter().enumerate() {
         for &(g_idx, init_code) in &entry.guard_globals {
             if g_idx >= prepared.globals.len() {
@@ -291,6 +292,24 @@ fn verify_pool_kind(
                 }
                 verify_pool_val(prepared, pool_id, val)?;
             }
+        }
+    }
+    Ok(())
+}
+
+fn verify_binary_closures(prepared: &Prepared, fn_count: usize) -> Result<(), BytecodeVerifyError> {
+    for (&(entry_code, outer_caps), &direct_code) in &prepared.binary_closures {
+        if entry_code >= fn_count || direct_code >= fn_count {
+            return Err(BytecodeVerifyError::module(format!(
+                "binary_closures[({entry_code}, {outer_caps})] -> fn#{direct_code} out of bounds (functions: {fn_count})"
+            )));
+        }
+        let expected = outer_caps + 2;
+        let actual = prepared.functions[direct_code].params.len();
+        if actual != expected {
+            return Err(BytecodeVerifyError::module(format!(
+                "binary_closures[({entry_code}, {outer_caps})] -> fn#{direct_code} expected {expected} params, got {actual}"
+            )));
         }
     }
     Ok(())

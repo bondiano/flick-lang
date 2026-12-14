@@ -7,9 +7,7 @@ use flick_ir::{Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
 use super::lazy_scope::has_standard_shape;
-use super::{
-    BinOp, Code, Env, Expr, Intrinsic, Local, Lower, LowerError, Operation, Pat, Span, Stmt,
-};
+use super::{BinOp, Code, Env, Expr, Intrinsic, Local, Lower, LowerError, Pat, Span, Stmt};
 
 impl Lower<'_> {
     pub(super) fn core_list_foreign(
@@ -30,17 +28,7 @@ impl Lower<'_> {
             return Some(self.intrinsic(Intrinsic::List(kind), false, vec![], block, span));
         }
         if from == "flick:rt" && bind == "listSortBy" && stages == 2 {
-            let expr = super::core_lists_cb::sort_by_template(span);
-            return Some(self.expr(&expr, &Env::new(), block).and_then(|function| {
-                let argument = self.intrinsic(
-                    Intrinsic::List(ListIntrinsic::Length),
-                    false,
-                    vec![],
-                    block,
-                    span,
-                )?;
-                block.emit(Operation::Apply { function, argument }, span)
-            }));
+            return Some(self.intrinsic(Intrinsic::ListSortBy, false, vec![], block, span));
         }
         if let Some(expr) = core_data_template(from, bind, stages, span)
             .or_else(|| super::core_lists_cb::template(from, bind, stages, span))

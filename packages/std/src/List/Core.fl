@@ -213,7 +213,7 @@ let sort_by order xs =
           base + width + j
       pass (2 * width) (picked n source ys)
   pass 1 xs
-  @native "flick:rt" "listSortBy" when js || go
+  @native "flick:rt" "listSortBy" when js || go || vm
     arity 2
     retention call
 

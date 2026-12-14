@@ -391,6 +391,7 @@ fn stage2_operations_and_intrinsics_round_trip() {
         &mut operations,
         &[
             Intrinsic::ListRange,
+            Intrinsic::ListSortBy,
             Intrinsic::LazyMake,
             Intrinsic::LazyMakeLocal,
             Intrinsic::LazyForce,

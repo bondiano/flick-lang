@@ -294,6 +294,33 @@ impl Machine<'_, '_> {
         Ok(code)
     }
 
+    pub(super) fn try_fast_global_at(
+        &mut self,
+        base: usize,
+        dst: usize,
+        id: usize,
+    ) -> Option<Result<(), Error>> {
+        let GlobalState::Ready(reg) = &self.globals[id] else {
+            return None;
+        };
+        if !reg.needs_heap_drop() && !reg.needs_admit() {
+            return Some(self.store_reg_at(base, dst, reg.clone_rep()));
+        }
+        let rep = match reg.value_rep() {
+            Ok(rep) => rep,
+            Err(err) => return Some(Err(err)),
+        };
+        if reg.needs_admit()
+            && let Err(err) = self.heap.admit_ordinary(&rep)
+        {
+            return Some(Err(err));
+        }
+        match self.heap.dup(&rep) {
+            Ok(val) => Some(self.store_reg_at(base, dst, RegVal::from_value(val))),
+            Err(err) => Some(Err(err)),
+        }
+    }
+
     pub(super) fn load_global(&mut self, id: usize, dst: usize) -> Result<(), Error> {
         match &self.globals[id] {
             GlobalState::Ready(reg) => {
@@ -379,6 +406,7 @@ impl Machine<'_, '_> {
                 }
             }
             End::CliStep { state, dst } => self.complete_cli_step(*state, dst)?,
+            End::ListSort { state, dst } => self.complete_list_sort_step(state, dst)?,
             End::GeneratorStep { gen_id, dst } => {
                 let ignored = self.pending.take().expect("generator return");
                 self.drop_reg(ignored)?;

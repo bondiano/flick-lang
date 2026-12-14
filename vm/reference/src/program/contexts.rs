@@ -125,6 +125,7 @@ impl Machine<'_, '_> {
                 self.primitive_result(binding, value)?;
             }
             Intrinsic::Cli(op) => self.cli_intrinsic(op, binding)?,
+            Intrinsic::ListSortBy => self.list_sort_intrinsic(binding)?,
             _ => unreachable!("control and metered intrinsics dispatched above"),
         }
         Ok(())
@@ -313,6 +314,43 @@ impl Machine<'_, '_> {
         }
         let step = std_cli::resume_run(state, self.heap, returned, &mut hooks)?;
         self.drive_cli_step(step, binding)
+    }
+
+    fn list_sort_intrinsic(&mut self, binding: Local) -> Result<(), Error> {
+        let list = self.scratch.pop().expect("list sort list operand");
+        let cmp = self.scratch.pop().expect("list sort comparator operand");
+        let step = stdlib::start_sort_by(
+            self.heap,
+            cmp,
+            list,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_sort_step(step, binding)
+    }
+
+    fn complete_list_sort_step(
+        &mut self,
+        state: ListSortState,
+        binding: Local,
+    ) -> Result<(), Error> {
+        let returned = self.pending.take().expect("list sort callback return");
+        let step = stdlib::resume_sort_by(
+            state,
+            self.heap,
+            returned,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_sort_step(step, binding)
+    }
+
+    fn drive_list_sort_step(&mut self, step: ListSortStep, binding: Local) -> Result<(), Error> {
+        match step {
+            ListSortStep::Return(value) => self.store(binding, value),
+            ListSortStep::Call { callee, arg, state } => {
+                self.scratch.extend([callee, arg]);
+                self.apply_fresh(Destination::ListSort { state, binding })
+            }
+        }
     }
 
     fn drive_cli_step(&mut self, step: CliStep, binding: Local) -> Result<(), Error> {

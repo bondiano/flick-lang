@@ -14,6 +14,7 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{CompiledFunction, DirectCallOp, Instr, Prepared};
+use super::opt_direct_binary::populate_binary_closures;
 use super::opt_direct_body::{
     CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, synthesize_direct_function,
 };
@@ -139,11 +140,8 @@ pub(super) fn optimize_direct_calls(
             &mut used_locals,
         );
     }
-    if used_globals.is_empty() && used_locals.is_empty() {
-        return;
-    }
-
-    // 4. Synthesize direct entry points for every used candidate.
+    // 4. Synthesize direct entry points for every used candidate (plus binary
+    //    comparators for `ListSortBy`).
     let mut next_ir: CodeId = prepared
         .ir_codes
         .iter()
@@ -208,6 +206,13 @@ pub(super) fn optimize_direct_calls(
         );
         created += 1;
     }
+
+    let known_locals: BTreeMap<(usize, usize), usize> = local_targets
+        .iter()
+        .filter(|(_, t)| t.arity == 2)
+        .map(|(&k, t)| (k, t.direct_code))
+        .collect();
+    populate_binary_closures(prepared, &known_locals, session_mode, &mut next_ir);
 
     if global_targets.is_empty() && local_targets.is_empty() {
         return;
@@ -456,7 +461,7 @@ type RawCallMatch = (usize, Vec<usize>, Vec<usize>, Vec<usize>, usize, bool);
 /// Matches a saturated curried call starting at `start_pc` (`Global` or `Closure`
 /// producing `init_fn_slot`), with `arity` sequential `Apply`/`TailApply` steps
 /// and only pure non-faulting intervening argument-computation instructions.
-fn match_curried_call_site(
+pub(super) fn match_curried_call_site(
     instrs: &[Instr],
     start_pc: usize,
     init_fn_slot: usize,

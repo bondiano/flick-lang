@@ -157,6 +157,7 @@ pub fn prepare_session_with_opts(
         scalar_arms: BTreeMap::new(),
         scalar_try_callees: BTreeMap::new(),
         pure_unit_arms: BTreeMap::new(),
+        binary_closures: BTreeMap::new(),
     };
     apply_prepare_opts(&mut prepared, opts, true);
     Ok(prepared)
@@ -268,6 +269,7 @@ pub fn extend_prepared(
         scalar_arms: prepared.scalar_arms.clone(),
         scalar_try_callees: prepared.scalar_try_callees.clone(),
         pure_unit_arms: prepared.pure_unit_arms.clone(),
+        binary_closures: prepared.binary_closures.clone(),
     };
     if let Err(err) = verify_bytecode(&candidate) {
         return Err(PrepareError::Unsupported {

@@ -220,6 +220,9 @@ pub struct Prepared {
     pub scalar_try_callees: BTreeMap<usize, ScalarTryTemplate>,
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub pure_unit_arms: BTreeMap<usize, Vec<(usize, usize)>>,
+    /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub binary_closures: BTreeMap<(usize, usize), usize>,
 }
 
 impl Prepared {
