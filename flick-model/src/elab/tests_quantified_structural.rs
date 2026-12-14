@@ -30,6 +30,7 @@ fn add_carrier(d: &mut Decls, name: &str, sup: Type) {
         Class {
             params: vec![Name::from("m")],
             supers: vec![sup],
+            fundeps: vec![],
             methods: vec![],
         },
     );
@@ -42,6 +43,7 @@ fn add_prelude_eq_ord(d: &mut Decls) {
         Class {
             params: vec![Name::from("a")],
             supers: vec![],
+            fundeps: vec![],
             methods: vec![Name::from("eq")],
         },
     );
@@ -66,6 +68,7 @@ fn add_prelude_eq_ord(d: &mut Decls) {
         Class {
             params: vec![Name::from("a")],
             supers: vec![pre_dict("Eq", vec![var("a")])],
+            fundeps: vec![],
             methods: vec![Name::from("compare")],
         },
     );

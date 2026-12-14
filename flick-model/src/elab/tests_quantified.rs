@@ -30,6 +30,7 @@ pub(super) fn add_unary_class(
         Class {
             params: vec![Name::from(param)],
             supers,
+            fundeps: vec![],
             methods: vec![],
         },
     );
@@ -409,6 +410,7 @@ fn rose_tree_decls() -> (Decls, Kind, QuantConstraint, QuantConstraint) {
             Class {
                 params: vec![Name::from("a")],
                 supers,
+                fundeps: vec![],
                 methods: vec![],
             },
         );

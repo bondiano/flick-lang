@@ -404,14 +404,12 @@ impl Checker<'_> {
                 }
             }
         }
-        if self.improve_by_givens(&module, &name, &args, &givens.atomic) {
-            let improved = self.canon(c);
-            // an assumption with an error in it unifies yet fixes nothing:
-            // that error is reported already
-            if improved == *c {
-                return Outcome::Solved(Dict::Error);
+        match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain) {
+            super::solve_support::AtomicFdResult::Conflict(paths) => {
+                return Outcome::Conflict(c.clone(), paths);
             }
-            return self.entail(&improved, givens, chain);
+            super::solve_support::AtomicFdResult::Improved(outcome) => return outcome,
+            super::solve_support::AtomicFdResult::None => {}
         }
         let outcome = if let Some(class) = which(&RECORD_CLASSES, &module, &name) {
             self.primitive(c, class, &args, givens, chain)

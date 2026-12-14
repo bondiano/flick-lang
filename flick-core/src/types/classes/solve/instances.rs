@@ -6,6 +6,7 @@ use super::{ClosedGivens, Outcome, QuantGiven, QuantStep};
 use crate::diagnostics::codes;
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst};
+use crate::types::classes::solve_fundep::FdAnalysis;
 use crate::types::classes::{Dict, split, vars};
 use crate::types::env::Instance;
 use crate::types::ty::Type;
@@ -55,15 +56,6 @@ impl Checker<'_> {
             return Some(Outcome::Stuck);
         }
         None
-    }
-
-    fn show_quant(&self, q: &QuantGiven) -> String {
-        let ty = Type::Forall {
-            vars: q.vars.clone(),
-            constraints: q.premises.clone(),
-            body: Box::new(q.head.clone()),
-        };
-        self.show(&ty)
     }
 
     pub(super) fn by_instance(
@@ -134,8 +126,27 @@ impl Checker<'_> {
                     .iter()
                     .map(|(i, _)| format!("instance `{}`", i.name)),
             );
+            paths.sort();
+            paths.dedup();
             return Outcome::Conflict(c.clone(), paths);
         }
+        // Equality-based functional-dependency coherence across all quantified
+        // givens and global instances together before committing any match or
+        // type refinement.
+        let fd_improvements = match self.analyze_fundeps(givens, &instances, class, args) {
+            FdAnalysis::Conflict {
+                paths,
+                globals_only,
+                global_names,
+            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names),
+            FdAnalysis::Ok {
+                improvements,
+                unknown: fd_unknown,
+            } => {
+                unknown |= fd_unknown;
+                improvements
+            }
+        };
         // Only commit when a unique evidence path matches and no other candidate
         // is still `Unknown`, so refining a metavariable can never silently
         // switch the chosen dictionary.
@@ -148,24 +159,14 @@ impl Checker<'_> {
             return self.by_context(instance, subst, givens, chain);
         }
         if inst_matched.len() > 1 {
-            // Two sibling imported instances can both match only after
-            // `imported_conflicts` has already reported `FLICK-C003`; avoid
-            // cascading a misleading `FLICK-C002` at every call site.
-            let already_overlapping = inst_matched.iter().any(|(instance, _)| {
-                self.diagnostics
-                    .iter()
-                    .any(|d| d.code == codes::C003 && d.message.contains(&instance.name))
-            });
-            if already_overlapping {
+            if self.already_reported_overlap(&inst_matched) {
                 return Outcome::Solved(Dict::Error);
             }
             unknown = true;
         }
-        if self.improve_by_quant_givens(&givens.quant, class, args)
-            || self.improve_by_instances(&instances, class, args)
+        if let Some(outcome) = self.apply_fd_improvements(c, args, &fd_improvements, givens, chain)
         {
-            let c = self.canon(c);
-            return self.entail(&c, givens, chain);
+            return outcome;
         }
         // an assumption may still apply once the unknown types are known
         unknown |= givens
@@ -177,6 +178,36 @@ impl Checker<'_> {
         } else {
             Outcome::Missing(c.clone(), None)
         }
+    }
+
+    fn fd_conflict_outcome(
+        &self,
+        c: &Type,
+        paths: Vec<String>,
+        globals_only: bool,
+        global_names: &[String],
+    ) -> Outcome {
+        if globals_only
+            && global_names.iter().any(|name| {
+                self.diagnostics.iter().any(|d| {
+                    (d.code == codes::C003 || d.code == codes::C004) && d.message.contains(name)
+                })
+            })
+        {
+            return Outcome::Solved(Dict::Error);
+        }
+        Outcome::Conflict(c.clone(), paths)
+    }
+
+    fn already_reported_overlap(&self, inst_matched: &[(&Instance, Subst)]) -> bool {
+        // Two sibling imported instances can both match only after
+        // `imported_conflicts` has already reported `FLICK-C003`; avoid
+        // cascading a misleading `FLICK-C002` at every call site.
+        inst_matched.iter().any(|(instance, _)| {
+            self.diagnostics
+                .iter()
+                .any(|d| d.code == codes::C003 && d.message.contains(&instance.name))
+        })
     }
 
     fn collapse_subsumed_quant_matches(&mut self, quant_matched: &mut Vec<(&QuantGiven, Subst)>) {
