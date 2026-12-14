@@ -121,6 +121,9 @@ pub(super) fn remap_skolems(ty: &Type, skolems: &mut Vec<u32>, budget: &mut usiz
                 result,
             })
         }
+        Type::Erased(inner) => Some(Type::Erased(Box::new(remap_skolems(
+            inner, skolems, budget,
+        )?))),
         Type::Tuple(items) => {
             let mut out = Vec::with_capacity(items.len());
             for item in items {
