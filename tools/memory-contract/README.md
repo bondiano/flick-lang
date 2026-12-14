@@ -78,7 +78,7 @@ component were `98c4b4e2c6ee` and `3e366e1fe7d8`.
 | VM Reference allocations and frees | 23,114 | 22,717 |
 | VM Engine allocations and frees, native off | 18,326 | 17,946 |
 | VM Engine allocations and frees, native on | 12,402 | 12,125 |
-| VM Engine native region calls | 9,496 | 9,507 |
+| VM Engine native region calls | 9,667 | 9,678 |
 
 These counters describe one run and set no limits.
 
@@ -155,6 +155,6 @@ Wasm — `98c4b4e2c6ee` и `3e366e1fe7d8`.
 | Выделения и освобождения в VM Reference | 23 114 | 22 717 |
 | Выделения и освобождения в VM Engine без нативного исполнения | 18 326 | 17 946 |
 | Выделения и освобождения в VM Engine с нативным исполнением | 12 402 | 12 125 |
-| Вызовы нативных регионов VM Engine | 9 496 | 9 507 |
+| Вызовы нативных регионов VM Engine | 9 667 | 9 678 |
 
 Эти числа описывают один прогон и не задают лимиты.
