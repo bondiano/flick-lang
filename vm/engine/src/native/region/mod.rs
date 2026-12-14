@@ -26,6 +26,8 @@ mod emit_ops_arith;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_cmp;
 #[cfg(feature = "wasm-region-emit")]
+mod emit_ops_conv;
+#[cfg(feature = "wasm-region-emit")]
 mod emit_ops_data;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_match;
