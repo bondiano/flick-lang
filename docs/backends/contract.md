@@ -369,13 +369,16 @@ Each step runs in a fresh directory beside the output directory, at the
 same depth, so relative paths resolve as they do from the output. The
 directory holds only the step's declared inputs: artifacts and earlier
 outputs at their paths, side inputs at `.flick-inputs/<id>`. Afterwards
-the host reads back only the declared outputs, each a regular file within
-the artifact limit; a symlink, a directory, a missing output or a failing
-exit is `FLICK-P050` with the end of the tool's output. Undeclared files are
-dropped with the directory. Step outputs join the build's artifacts, so the
-build cache, keyed by the request, the component, tool and runtime pins and
-every input, reuses them; a changed input, component or tool runs the
-steps again.
+the host reads back only the declared outputs. Each must be a regular file.
+The host applies the publication limit of 256 MiB per declared executable
+and 32 MiB per other file. Artifacts returned directly by the component
+remain limited to 32 MiB each, including executables. An oversized tool
+output, a symlink, a directory, a missing output or a failing exit is
+`FLICK-P050`. On a failing exit the diagnostic includes the end of the tool's
+output. Undeclared files are dropped with the directory. Step outputs join
+the build's artifacts. The build cache reuses them under a key covering the
+request, component, tool and runtime pins and every input. A changed input,
+component or tool runs the steps again.
 
 Cancellation reaches every part: SIGINT or SIGTERM, once backend work has
 begun, cancels the guest call through the engine epoch, the input snapshot,
@@ -584,6 +587,14 @@ configured by the host. Output accounting runs during canonical ABI lifting,
 so aliased guest buffers cannot first allocate an unbounded Rust reply.
 Wasmtime engine/JIT and other embedder allocations are separate from the
 store's memory budget and still require process-level measurement.
+
+Each `generate` call gets 10 billion Wasmtime fuel units by default. The
+positive integer `[build] backend-fuel` sets the project budget and
+`--backend-fuel` overrides it for one invocation. The host grants the full
+budget independently to the first call and its determinism replay. The
+setting leaves preflight, other component calls, plugins and memory limits
+unchanged. Fuel exhaustion during generation reports `FLICK-P013`.
+
 A call may use 4 MiB of Wasm call stack, and exhausting it reports that the
 backend ran out of its stack. A guest's stack in its own linear memory is
 fixed when it is linked and counts toward its memory budget. The official
