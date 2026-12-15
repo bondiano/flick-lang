@@ -3,21 +3,23 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flick_ir::{ExprKind, ItemKind, Module, Pat};
+use flick_ir::{Dict, ExprKind, ItemKind, Module, Pat};
 
-use crate::opt::eval::materialize::{ctor_key, expr_cost};
+use crate::opt::eval::materialize::{ctor_key, expr_cost, global_key};
 use crate::opt::eval::value::{each_expr_pat, walk_pat};
 
 /// Combined module analysis result computed in one iterative AST walk.
 pub(super) struct ModuleAnalysis {
     pub(super) visible_external_ctors: HashSet<String>,
+    pub(super) visible_external_globals: HashSet<String>,
     pub(super) single_use_private: HashMap<String, usize>,
 }
 
-/// Collects visible external constructors and single-use private top-level
-/// definition node sizes in a single iterative walk over `module`.
+/// Collects visible external constructors/globals and single-use private
+/// top-level definition node sizes in a single iterative walk over `module`.
 pub(super) fn analyze_module(module: &Module, exported: &dyn Fn(&str) -> bool) -> ModuleAnalysis {
-    let mut visible = HashSet::new();
+    let mut visible_ctors = HashSet::new();
+    let mut visible_globals = HashSet::new();
     let mut refs: HashMap<String, usize> = HashMap::new();
     for item in &module.items {
         item.each_body(&mut |expr| {
@@ -33,13 +35,26 @@ pub(super) fn analyze_module(module: &Module, exported: &dyn Fn(&str) -> bool) -
                             refs.insert(name.clone(), 1);
                         }
                     }
+                    ExprKind::Global {
+                        module: m, name, ..
+                    } => {
+                        visible_globals.insert(global_key(m, name));
+                    }
                     ExprKind::Con(c) if c.module != module.name => {
-                        visible.insert(ctor_key(&c.module, &c.ty, &c.name));
+                        visible_ctors.insert(ctor_key(&c.module, &c.ty, &c.name));
+                    }
+                    ExprKind::Dicts(_, dicts) => {
+                        for d in dicts {
+                            collect_dict_globals(d, &module.name, &mut visible_globals);
+                        }
+                    }
+                    ExprKind::Method { dict, .. } => {
+                        collect_dict_globals(dict, &module.name, &mut visible_globals);
                     }
                     _ => {}
                 }
                 each_expr_pat(e, true, &mut |pat| {
-                    collect_pat_ctors(pat, &module.name, &mut visible);
+                    collect_pat_ctors(pat, &module.name, &mut visible_ctors);
                 });
                 e.each_child(&mut |child| stack.push(child));
             }
@@ -59,8 +74,33 @@ pub(super) fn analyze_module(module: &Module, exported: &dyn Fn(&str) -> bool) -
         }
     }
     ModuleAnalysis {
-        visible_external_ctors: visible,
+        visible_external_ctors: visible_ctors,
+        visible_external_globals: visible_globals,
         single_use_private: sizes,
+    }
+}
+
+fn collect_dict_globals(root: &Dict, current_module: &str, out: &mut HashSet<String>) {
+    let mut stack = vec![root];
+    while let Some(d) = stack.pop() {
+        match d {
+            Dict::Value { module, name } if module != current_module => {
+                out.insert(global_key(module, name));
+            }
+            Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
+                for a in args {
+                    stack.push(a);
+                }
+            }
+            Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => stack.push(dict),
+            Dict::Apply { func, args } => {
+                stack.push(func);
+                for a in args {
+                    stack.push(a);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

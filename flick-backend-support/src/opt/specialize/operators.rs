@@ -116,7 +116,45 @@ pub(in crate::opt) fn instantiate(
     lang: &Known<'_>,
     preserve_types: bool,
 ) {
-    e.each_child_mut(&mut |c| instantiate(c, given, lang, preserve_types));
+    if given.is_empty() {
+        return;
+    }
+    match &mut e.kind {
+        ExprKind::Abstract(dicts, inner) => {
+            let shadowed: Vec<(&str, &Dict)> = given
+                .iter()
+                .copied()
+                .filter(|(n, _)| !dicts.iter().any(|d| d == n))
+                .collect();
+            instantiate(inner, &shadowed, lang, preserve_types);
+            return;
+        }
+        ExprKind::Block(stmts, result) => {
+            for stmt in stmts {
+                match stmt {
+                    flick_ir::Stmt::Fun { dicts, value, .. } if !dicts.is_empty() => {
+                        let shadowed: Vec<(&str, &Dict)> = given
+                            .iter()
+                            .copied()
+                            .filter(|(n, _)| !dicts.iter().any(|d| d == n))
+                            .collect();
+                        instantiate(value, &shadowed, lang, preserve_types);
+                    }
+                    flick_ir::Stmt::Let { value, .. }
+                    | flick_ir::Stmt::Var { value, .. }
+                    | flick_ir::Stmt::Assign(_, value)
+                    | flick_ir::Stmt::Expr(value)
+                    | flick_ir::Stmt::Fun { value, .. } => {
+                        instantiate(value, given, lang, preserve_types);
+                    }
+                }
+            }
+            instantiate(result, given, lang, preserve_types);
+            operator(e, lang, preserve_types);
+            return;
+        }
+        _ => e.each_child_mut(&mut |c| instantiate(c, given, lang, preserve_types)),
+    }
     match &mut e.kind {
         ExprKind::Method { dict, .. } => *dict = resolve(dict, given, lang),
         ExprKind::Dicts(_, dicts) => {
@@ -144,6 +182,25 @@ fn resolve(d: &Dict, given: &[(&str, &Dict)], lang: &Known<'_>) -> Dict {
             name: name.clone(),
             args: args.iter().map(|a| resolve(a, given, lang)).collect(),
         },
+        Dict::Structural { class, fields } => Dict::Structural {
+            class: class.clone(),
+            fields: fields.iter().map(|f| resolve(f, given, lang)).collect(),
+        },
+        Dict::Apply { func, args } => Dict::Apply {
+            func: Box::new(resolve(func, given, lang)),
+            args: args.iter().map(|a| resolve(a, given, lang)).collect(),
+        },
+        Dict::Lambda { params, body } => {
+            let shadowed: Vec<(&str, &Dict)> = given
+                .iter()
+                .copied()
+                .filter(|(n, _)| !params.iter().any(|p| p == n))
+                .collect();
+            Dict::Lambda {
+                params: params.clone(),
+                body: Box::new(resolve(body, &shadowed, lang)),
+            }
+        }
         _ => d.clone(),
     };
     known(&d, lang).unwrap_or(d)

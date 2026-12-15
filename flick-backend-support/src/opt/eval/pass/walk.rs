@@ -6,7 +6,8 @@ use flick_ir::{Arm, BinOp, Expr, ExprKind, Lit, Stage};
 
 use super::block::shadow_pat;
 use super::{EvalAttempt, Hint, PassCtx};
-use crate::opt::eval::value::Env;
+use crate::opt::eval::materialize::contains_callable;
+use crate::opt::eval::value::{Env, Value};
 
 /// Maximum AST recursion depth during the module walk (keeps native & WASM safe).
 const MAX_WALK_DEPTH: u32 = 256;
@@ -127,6 +128,9 @@ impl<'a> PassCtx<'a, '_> {
                     (fh, ah)
                 };
                 if !is_pure || func_hint != Hint::Concrete || arg_hint != Hint::Concrete {
+                    if callee_flag && func_hint == Hint::Concrete {
+                        self.try_eval_prefix(func, env);
+                    }
                     return Hint::NonConcrete;
                 }
                 if is_pure_app_callee {
@@ -136,12 +140,18 @@ impl<'a> PassCtx<'a, '_> {
             }
             ExprKind::Block(..) => self.visit_block(e, env, depth),
             ExprKind::Match(scrutinee, _) => {
-                if self.visit_expr(scrutinee, env, false, depth + 1) == Hint::Concrete
+                let scrutinee_hint = self.visit_expr(scrutinee, env, false, depth + 1);
+                if scrutinee_hint == Hint::Concrete
                     && self.try_eval_and_replace(e, env) != EvalAttempt::Stopped
                 {
                     return Hint::Concrete;
                 }
-                if let ExprKind::Match(_, arms) = &mut e.kind {
+                if let ExprKind::Match(scrutinee, arms) = &mut e.kind {
+                    if scrutinee_hint == Hint::Concrete
+                        && matches!(scrutinee.kind, ExprKind::Global { .. } | ExprKind::Local(_))
+                    {
+                        let _ = self.try_eval_and_replace(scrutinee, env);
+                    }
                     self.visit_arms(arms, env, depth);
                 }
                 Hint::NonConcrete
@@ -268,6 +278,48 @@ impl<'a> PassCtx<'a, '_> {
             EvalAttempt::Replaced | EvalAttempt::KnownKept => Hint::Concrete,
             EvalAttempt::Stopped => Hint::NonConcrete,
         }
+    }
+
+    fn try_eval_prefix<'e>(&mut self, mut e: &'e mut Expr, env: &Env<'e>)
+    where
+        'a: 'e,
+    {
+        if !self.spine_has_callable_data(e, env) {
+            return;
+        }
+        loop {
+            if !matches!(
+                e.kind,
+                ExprKind::App {
+                    stage: Stage::Pure,
+                    ..
+                }
+            ) {
+                return;
+            }
+            if self.try_eval_call_site(e, env) != Hint::NonConcrete {
+                return;
+            }
+            match &mut e.kind {
+                ExprKind::App {
+                    func,
+                    stage: Stage::Pure,
+                    ..
+                } => e = func,
+                _ => return,
+            }
+        }
+    }
+
+    fn spine_has_callable_data<'e>(&mut self, e: &'e Expr, env: &Env<'e>) -> bool
+    where
+        'a: 'e,
+    {
+        let (_, args) = e.pure_spine();
+        args.into_iter().any(|arg| {
+            self.eval_for_env(arg, env)
+                .is_some_and(|val| !matches!(val, Value::Callable(_)) && contains_callable(&val))
+        })
     }
 }
 

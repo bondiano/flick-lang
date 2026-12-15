@@ -1,6 +1,6 @@
 //! Type substitution and template matching helpers for optimization passes.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 #[cfg(feature = "typed-ir")]
 use flick_ir::{Arm, Constructor, ExprKind, Stmt, TypeInterner};
@@ -199,7 +199,7 @@ fn subst_pat(pat: &mut Pat, subst: &[(&str, &TypeRef)], interner: &mut TypeInter
 pub(super) fn match_type(
     _template: &IrType,
     _concrete: &TypeRef,
-    _out: &mut HashMap<String, TypeRef>,
+    _out: &mut BTreeMap<String, TypeRef>,
 ) {
 }
 
@@ -209,7 +209,7 @@ pub(super) fn match_type(
 pub(super) fn match_type(
     template: &IrType,
     concrete: &TypeRef,
-    out: &mut HashMap<String, TypeRef>,
+    out: &mut BTreeMap<String, TypeRef>,
 ) {
     match (template, &**concrete) {
         (IrType::Var(v), _) => {
@@ -231,11 +231,39 @@ pub(super) fn match_type(
                 match_type(t, c, out);
             }
         }
+        (
+            IrType::App { head: h1, args: a1 },
+            IrType::Named {
+                module,
+                name,
+                args: a2,
+            },
+        ) if a2.len() >= a1.len() => {
+            let split = a2.len() - a1.len();
+            let head_concrete = TypeRef::new(IrType::Named {
+                module: module.clone(),
+                name: name.clone(),
+                args: a2[..split].to_vec(),
+            });
+            match_type(h1, &head_concrete, out);
+            for (t, c) in a1.iter().zip(&a2[split..]) {
+                match_type(t, c, out);
+            }
+        }
         (IrType::App { head: h1, args: a1 }, IrType::App { head: h2, args: a2 })
-            if a1.len() == a2.len() =>
+            if a2.len() >= a1.len() =>
         {
-            match_type(h1, h2, out);
-            for (t, c) in a1.iter().zip(a2) {
+            let split = a2.len() - a1.len();
+            if split == 0 {
+                match_type(h1, h2, out);
+            } else {
+                let head_concrete = TypeRef::new(IrType::App {
+                    head: h2.clone(),
+                    args: a2[..split].to_vec(),
+                });
+                match_type(h1, &head_concrete, out);
+            }
+            for (t, c) in a1.iter().zip(&a2[split..]) {
                 match_type(t, c, out);
             }
         }
@@ -303,7 +331,7 @@ pub(super) fn match_type(
             }
         }
         (IrType::Forall { vars, body: b1, .. }, IrType::Forall { body: b2, .. }) => {
-            let mut inner = HashMap::new();
+            let mut inner = BTreeMap::new();
             match_type(b1, b2, &mut inner);
             for (k, v) in inner {
                 if !vars.iter().any(|bv| bv == &k) {
@@ -340,4 +368,208 @@ pub(super) fn filter_binder_types(
         .filter(|(n, _)| names.contains(&n.as_str()))
         .cloned()
         .collect()
+}
+
+/// Returns `true` if `ty` contains any free type variable.
+#[cfg(feature = "typed-ir")]
+pub(super) fn has_free_type_var(ty: &IrType) -> bool {
+    !type_vars_bound(ty, &mut Vec::new())
+}
+
+/// Returns `true` if every free type variable inside `e` is present in `allowed`.
+#[cfg(feature = "typed-ir")]
+pub(super) fn all_free_type_vars_in<'a>(e: &'a Expr, allowed: &[&'a str]) -> bool {
+    let mut bound: Vec<&'a str> = allowed.to_vec();
+    expr_type_vars_bound(e, &mut bound)
+}
+
+#[cfg(feature = "typed-ir")]
+fn type_vars_bound<'a>(ty: &'a IrType, bound: &mut Vec<&'a str>) -> bool {
+    match ty {
+        IrType::Var(v) => bound.iter().any(|b| b == v),
+        IrType::Named { args, .. } | IrType::Tuple(args) => {
+            args.iter().all(|a| type_vars_bound(a, bound))
+        }
+        IrType::App { head, args } => {
+            type_vars_bound(head, bound) && args.iter().all(|a| type_vars_bound(a, bound))
+        }
+        IrType::Fun { param, result, .. } => {
+            type_vars_bound(param, bound) && type_vars_bound(result, bound)
+        }
+        IrType::Record { fields, tail } => {
+            tail.as_deref().is_none_or(|t| bound.contains(&t))
+                && fields.iter().all(|(_, f)| type_vars_bound(f, bound))
+        }
+        IrType::Forall {
+            vars,
+            constraints,
+            body,
+        } => {
+            let mark = bound.len();
+            bound.extend(vars.iter().map(String::as_str));
+            let ok = constraints
+                .iter()
+                .all(|c| c.args.iter().all(|a| type_vars_bound(a, bound)))
+                && type_vars_bound(body, bound);
+            bound.truncate(mark);
+            ok
+        }
+        IrType::Exists {
+            binder,
+            contract,
+            body,
+        } => {
+            let ok_contract = type_vars_bound(contract, bound);
+            if !ok_contract {
+                return false;
+            }
+            let mark = bound.len();
+            bound.push(binder.as_str());
+            let ok = type_vars_bound(body, bound);
+            bound.truncate(mark);
+            ok
+        }
+    }
+}
+
+#[cfg(feature = "typed-ir")]
+fn con_type_vars_bound<'a>(con: &'a Constructor, bound: &mut Vec<&'a str>) -> bool {
+    con.fields.iter().all(|f| type_vars_bound(f, bound))
+        && con.type_args.iter().all(|a| type_vars_bound(a, bound))
+}
+
+#[cfg(feature = "typed-ir")]
+fn pat_type_vars_bound<'a>(pat: &'a Pat, bound: &mut Vec<&'a str>) -> bool {
+    match pat {
+        Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => true,
+        Pat::Tuple(items) | Pat::Or(items) => items.iter().all(|p| pat_type_vars_bound(p, bound)),
+        Pat::List(items, rest) => items
+            .iter()
+            .chain(rest.as_deref())
+            .all(|p| pat_type_vars_bound(p, bound)),
+        Pat::Record(fields) => fields.iter().all(|(_, p)| pat_type_vars_bound(p, bound)),
+        Pat::Con(con, items) => {
+            con_type_vars_bound(con, bound) && items.iter().all(|p| pat_type_vars_bound(p, bound))
+        }
+    }
+}
+
+#[cfg(feature = "typed-ir")]
+fn arm_type_vars_bound<'a>(arm: &'a Arm, bound: &mut Vec<&'a str>) -> bool {
+    pat_type_vars_bound(&arm.pat, bound)
+        && arm
+            .binder_types
+            .iter()
+            .all(|(_, ty)| type_vars_bound(ty, bound))
+        && arm
+            .guard
+            .as_ref()
+            .is_none_or(|g| expr_type_vars_bound(g, bound))
+        && expr_type_vars_bound(&arm.body, bound)
+}
+
+#[cfg(feature = "typed-ir")]
+fn stmt_type_vars_bound<'a>(stmt: &'a Stmt, bound: &mut Vec<&'a str>) -> bool {
+    match stmt {
+        Stmt::Let {
+            pat,
+            binder_types,
+            value,
+        } => {
+            pat_type_vars_bound(pat, bound)
+                && binder_types
+                    .iter()
+                    .all(|(_, ty)| type_vars_bound(ty, bound))
+                && expr_type_vars_bound(value, bound)
+        }
+        Stmt::Var { ty, value, .. } => {
+            ty.as_ref().is_none_or(|t| type_vars_bound(t, bound))
+                && expr_type_vars_bound(value, bound)
+        }
+        Stmt::Assign(_, value) | Stmt::Expr(value) => expr_type_vars_bound(value, bound),
+        Stmt::Fun {
+            type_params,
+            dict_constraints,
+            ty,
+            value,
+            ..
+        } => {
+            let mark = bound.len();
+            bound.extend(type_params.iter().map(String::as_str));
+            let ok = dict_constraints
+                .iter()
+                .all(|c| c.args.iter().all(|a| type_vars_bound(a, bound)))
+                && ty.as_ref().is_none_or(|t| type_vars_bound(t, bound))
+                && expr_type_vars_bound(value, bound);
+            bound.truncate(mark);
+            ok
+        }
+    }
+}
+
+#[cfg(feature = "typed-ir")]
+fn expr_type_vars_bound<'a>(e: &'a Expr, bound: &mut Vec<&'a str>) -> bool {
+    if let Some(ty) = &e.ty
+        && !type_vars_bound(ty, bound)
+    {
+        return false;
+    }
+    match &e.kind {
+        ExprKind::Global { type_args, .. } | ExprKind::Method { type_args, .. } => {
+            type_args.iter().all(|a| type_vars_bound(a, bound))
+        }
+        ExprKind::Con(con) => con_type_vars_bound(con, bound),
+        ExprKind::Lambda { params, body } => {
+            params.iter().all(|p| {
+                p.ty.as_ref().is_none_or(|t| type_vars_bound(t, bound))
+                    && p.binder_types
+                        .iter()
+                        .all(|(_, ty)| type_vars_bound(ty, bound))
+                    && pat_type_vars_bound(&p.pat, bound)
+            }) && expr_type_vars_bound(body, bound)
+        }
+        ExprKind::Block(stmts, result) => {
+            stmts.iter().all(|s| stmt_type_vars_bound(s, bound))
+                && expr_type_vars_bound(result, bound)
+        }
+        ExprKind::Match(scrutinee, arms) => {
+            expr_type_vars_bound(scrutinee, bound)
+                && arms.iter().all(|a| arm_type_vars_bound(a, bound))
+        }
+        ExprKind::Handle(h) => {
+            h.effects.iter().all(|eff| {
+                eff.operations
+                    .iter()
+                    .all(|op| expr_type_vars_bound(&op.function, bound))
+            }) && expr_type_vars_bound(&h.body, bound)
+                && h.ret
+                    .as_ref()
+                    .is_none_or(|r| expr_type_vars_bound(r, bound))
+                && h.errors.iter().all(|a| arm_type_vars_bound(a, bound))
+        }
+        ExprKind::Each {
+            stop,
+            pat,
+            binder_types,
+            source,
+            body,
+        } => {
+            stop.as_ref().is_none_or(|s| expr_type_vars_bound(s, bound))
+                && pat_type_vars_bound(pat, bound)
+                && binder_types
+                    .iter()
+                    .all(|(_, ty)| type_vars_bound(ty, bound))
+                && expr_type_vars_bound(source, bound)
+                && expr_type_vars_bound(body, bound)
+        }
+        _ => {
+            let mut ok = true;
+            e.each_child(&mut |c| {
+                if ok {
+                    ok = expr_type_vars_bound(c, bound);
+                }
+            });
+            ok
+        }
+    }
 }

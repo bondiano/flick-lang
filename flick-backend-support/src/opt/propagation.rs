@@ -92,29 +92,7 @@ fn propagate(stmts: &mut Vec<Stmt>, result: &mut Expr, arity: Arity) -> bool {
         }
     }
     let later = later_uses(stmts, result);
-    let completed: Vec<bool> = (stmts.iter().enumerate())
-        .map(|(i, stmt)| match (stmt, later[i]) {
-            (
-                Stmt::Let {
-                    pat: Pat::Bind(_),
-                    value: v,
-                    ..
-                },
-                Some((1, _)),
-            ) if walk::known_method(v) => true,
-            (
-                Stmt::Let {
-                    pat: Pat::Bind(name),
-                    value: v,
-                    ..
-                },
-                Some((1, _)),
-            ) if applied_to_atoms(v) => {
-                partial(v, arity).is_some_and(|rest| completes(&stmts[i + 1..], result, name, rest))
-            }
-            _ => false,
-        })
-        .collect();
+    let completed = completed_bindings(stmts, result, &later, arity);
     let before = stmts.len();
     let mut moving: HashMap<String, Expr> = HashMap::new();
     let mut kept = Vec::with_capacity(before);
@@ -162,6 +140,51 @@ fn propagate(stmts: &mut Vec<Stmt>, result: &mut Expr, arity: Arity) -> bool {
     place(result, &mut moving);
     *stmts = kept;
     stmts.len() != before
+}
+
+fn completed_bindings(
+    stmts: &[Stmt],
+    result: &Expr,
+    later: &[Option<(usize, usize)>],
+    arity: Arity,
+) -> Vec<bool> {
+    stmts
+        .iter()
+        .enumerate()
+        .map(|(i, stmt)| match (stmt, later[i]) {
+            (
+                Stmt::Let {
+                    pat: Pat::Bind(_),
+                    value: v,
+                    ..
+                },
+                Some((1, _)),
+            ) if walk::known_method(v) => true,
+            (
+                Stmt::Let {
+                    pat: Pat::Bind(name),
+                    value: v,
+                    ..
+                },
+                Some((1, _)),
+            ) if applied_to_atoms(v) => {
+                partial(v, arity).is_some_and(|rest| completes(&stmts[i + 1..], result, name, rest))
+            }
+            (
+                Stmt::Let {
+                    pat: Pat::Bind(name),
+                    value: v,
+                    ..
+                },
+                Some((1, _)),
+            ) if beta_ready_lambda(v)
+                .is_some_and(|params| completes_pure(&stmts[i + 1..], result, name, params)) =>
+            {
+                true
+            }
+            _ => false,
+        })
+        .collect()
 }
 
 /// Puts the values of `moving` where `e` reads their locals: an atom is
@@ -237,16 +260,35 @@ fn applied_to_atoms(e: &Expr) -> bool {
 /// Whether the statements `stmts` and `result` read `name` as the function
 /// of an application of at least `rest` arguments.
 fn completes(stmts: &[Stmt], result: &Expr, name: &str, rest: usize) -> bool {
-    fn applies(e: &Expr, name: &str, rest: usize) -> bool {
+    completes_with_stage(stmts, result, name, rest, false)
+}
+
+/// Whether `stmts` and `result` read `name` as the function of a pure
+/// application of at least `rest` arguments.
+fn completes_pure(stmts: &[Stmt], result: &Expr, name: &str, rest: usize) -> bool {
+    completes_with_stage(stmts, result, name, rest, true)
+}
+
+fn completes_with_stage(
+    stmts: &[Stmt],
+    result: &Expr,
+    name: &str,
+    rest: usize,
+    pure_only: bool,
+) -> bool {
+    fn applies(e: &Expr, name: &str, rest: usize, pure_only: bool) -> bool {
         let (mut head, mut args) = (e, 0);
-        while let ExprKind::App { func, .. } = &head.kind {
+        while let ExprKind::App { func, stage, .. } = &head.kind {
+            if pure_only && *stage != flick_ir::Stage::Pure {
+                break;
+            }
             (head, args) = (func, args + 1);
         }
         if matches!(&head.kind, ExprKind::Local(l) if l == name) {
             return args >= rest;
         }
         let mut found = false;
-        e.each_child(&mut |c| found |= applies(c, name, rest));
+        e.each_child(&mut |c| found |= applies(c, name, rest, pure_only));
         found
     }
     let in_stmt = |s: &Stmt| match s {
@@ -254,9 +296,28 @@ fn completes(stmts: &[Stmt], result: &Expr, name: &str, rest: usize) -> bool {
         | Stmt::Var { value: v, .. }
         | Stmt::Assign(_, v)
         | Stmt::Expr(v)
-        | Stmt::Fun { value: v, .. } => applies(v, name, rest),
+        | Stmt::Fun { value: v, .. } => applies(v, name, rest, pure_only),
     };
-    stmts.iter().any(in_stmt) || applies(result, name, rest)
+    stmts.iter().any(in_stmt) || applies(result, name, rest, pure_only)
+}
+
+fn beta_ready_lambda(e: &Expr) -> Option<usize> {
+    let ExprKind::Lambda { params, body } = &e.kind else {
+        return None;
+    };
+    if params.is_empty()
+        || params
+            .iter()
+            .any(|p| p.stage != flick_ir::Stage::Pure || !super::inline::simple(&p.pat))
+        || matches!(
+            &body.kind,
+            ExprKind::Storage(storage) if matches!(storage.op, flick_ir::StorageOp::RegionParam { .. })
+        )
+        || super::inline::exits(body)
+    {
+        return None;
+    }
+    Some(params.len())
 }
 
 /// Drops statements whose value is unused and whose evaluation shows

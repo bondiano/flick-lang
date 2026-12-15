@@ -16,17 +16,25 @@ pub(crate) fn bind_poly_fun<'a>(
     dicts: &'a [String],
     value: &'a Expr,
     env: &Env<'a>,
+    poly_types: bool,
+    export_safe: bool,
     budget: &mut EvalBudget,
 ) -> Result<Env<'a>, StopReason> {
     budget.charge_steps(1)?;
     let bytes = CLOSURE_BYTES.saturating_add(u32::try_from(name.len()).unwrap_or(u32::MAX));
     budget.charge_bytes(bytes)?;
+    let closure_env = if poly_types {
+        env.mark_from_def()
+    } else {
+        env.clone()
+    };
     let closure = Value::Callable(Rc::new(Callable::Closure {
-        env: env.clone(),
+        env: closure_env,
         dict_params: dicts,
         params: &[],
         body: value,
         rec_group: &[],
+        export_safe,
     }));
     Ok(env.with(rc_str(name), closure))
 }
@@ -95,10 +103,16 @@ impl<'a> Machine<'a, '_> {
                 Stmt::Fun {
                     name,
                     rec: false,
+                    type_params,
                     dicts,
                     value,
                     ..
                 } => {
+                    let fn_env = if type_params.is_empty() {
+                        env.clone()
+                    } else {
+                        env.mark_from_def()
+                    };
                     if dicts.is_empty() {
                         self.push_frame(
                             FrameKind::Block {
@@ -106,11 +120,22 @@ impl<'a> Machine<'a, '_> {
                                 stmts: tail,
                                 result,
                             },
-                            env.clone(),
+                            env,
                         )?;
-                        return Ok(Control::Eval { expr: value, env });
+                        return Ok(Control::Eval {
+                            expr: value,
+                            env: fn_env,
+                        });
                     }
-                    env = bind_poly_fun(name, dicts, value, &env, self.budget)?;
+                    env = bind_poly_fun(
+                        name,
+                        dicts,
+                        value,
+                        &env,
+                        !type_params.is_empty(),
+                        self.export_safe,
+                        self.budget,
+                    )?;
                     stmts = tail;
                 }
                 Stmt::Fun { rec: true, .. } => {

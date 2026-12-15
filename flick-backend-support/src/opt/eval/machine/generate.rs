@@ -62,7 +62,7 @@ impl<'a> Machine<'a, '_> {
                     items.push(value);
                     return Ok(Control::Return(Value::Unit));
                 }
-                FrameKind::CallBoundary | FrameKind::LeaveGlobal => break,
+                FrameKind::CallBoundary { .. } | FrameKind::LeaveGlobal { .. } => break,
                 _ => {}
             }
         }
@@ -87,7 +87,7 @@ impl<'a> Machine<'a, '_> {
             .get(Lang::ShowMethod)
             .ok_or(StopReason::UnknownOp)?;
         self.push_frame(FrameKind::ShowListMethod { items }, Env::default())?;
-        self.enter_method(element.clone(), show, 0)
+        self.enter_method(element.clone(), show, None, 0)
     }
 
     /// Appends the shown element before `next` to `text`, then shows the next one.

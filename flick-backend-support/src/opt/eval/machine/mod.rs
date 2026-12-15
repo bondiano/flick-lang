@@ -7,6 +7,7 @@
 mod apply;
 mod block;
 mod call;
+mod dict;
 mod frame;
 mod generate;
 mod list;
@@ -36,6 +37,7 @@ pub(super) struct Machine<'a, 'b> {
     budget: &'b mut EvalBudget,
     frames: Vec<Frame<'a>>,
     active_globals: Vec<&'a Expr>,
+    export_safe: bool,
 }
 
 impl<'a, 'b> Machine<'a, 'b> {
@@ -52,6 +54,7 @@ impl<'a, 'b> Machine<'a, 'b> {
             budget,
             frames: Vec::new(),
             active_globals: Vec::new(),
+            export_safe: true,
         }
     }
 
@@ -62,6 +65,24 @@ impl<'a, 'b> Machine<'a, 'b> {
         Ok(())
     }
 
+    /// Reuses a top-of-stack `CallBoundary` for tail calls, or pushes a new one
+    /// saving `self.export_safe`, then activates `export_safe`.
+    pub(super) fn enter_call_boundary(&mut self, export_safe: bool) -> Result<(), StopReason> {
+        if !matches!(
+            self.frames.last().map(|f| &f.kind),
+            Some(FrameKind::CallBoundary { .. })
+        ) {
+            self.push_frame(
+                FrameKind::CallBoundary {
+                    prev_export_safe: self.export_safe,
+                },
+                Env::default(),
+            )?;
+        }
+        self.export_safe = export_safe;
+        Ok(())
+    }
+
     #[inline(never)]
     fn make_closure(
         &mut self,
@@ -69,6 +90,7 @@ impl<'a, 'b> Machine<'a, 'b> {
         dict_params: &'a [String],
         params: &'a [Param],
         body: &'a Expr,
+        export_safe: bool,
     ) -> Result<Control<'a>, StopReason> {
         self.budget.charge_bytes(CLOSURE_BYTES)?;
         Ok(Control::Return(Value::Callable(Rc::new(
@@ -78,6 +100,7 @@ impl<'a, 'b> Machine<'a, 'b> {
                 params,
                 body,
                 rec_group: &[],
+                export_safe,
             },
         ))))
     }
@@ -144,7 +167,7 @@ impl<'a, 'b> Machine<'a, 'b> {
         mut self,
         expr: &'a Expr,
         env: Env<'a>,
-        dict_env: DictEnv<'a>,
+        dict_env: &DictEnv<'a>,
     ) -> EvalOutcome<'a> {
         let env = if dict_env.is_empty() {
             env
@@ -181,8 +204,14 @@ impl<'a, 'b> Machine<'a, 'b> {
                 };
             }
             ExprKind::Var(_) => return Err(StopReason::DynamicRead),
-            ExprKind::Global { module, name, .. } => return self.step_global(module, name),
-            ExprKind::Method { dict, name, .. } => return self.step_method(dict, name, &env),
+            ExprKind::Global {
+                module,
+                name,
+                type_args,
+            } => return self.step_global(module, name, type_args, expr.ty.as_ref(), &env),
+            ExprKind::Method { dict, name, .. } => {
+                return self.step_method(dict, name, expr.ty.as_ref(), &env);
+            }
             ExprKind::Con(ctor) => {
                 self.budget.charge_bytes(SLOT_BYTES)?;
                 return Ok(Control::Return(Value::Con {
@@ -191,9 +220,15 @@ impl<'a, 'b> Machine<'a, 'b> {
                     dicts: empty_dicts(),
                 }));
             }
-            ExprKind::Dicts(inner, dicts) => return self.step_dicts(inner, dicts, env),
-            ExprKind::Abstract(names, inner) => return self.make_closure(env, names, &[], inner),
-            ExprKind::Lambda { params, body } => return self.make_closure(env, &[], params, body),
+            ExprKind::Dicts(inner, dicts) => {
+                return self.step_dicts(inner, dicts, expr.ty.as_ref(), env);
+            }
+            ExprKind::Abstract(names, inner) => {
+                return self.make_closure(env, names, &[], inner, self.export_safe);
+            }
+            ExprKind::Lambda { params, body } => {
+                return self.make_closure(env, &[], params, body, self.export_safe);
+            }
             ExprKind::Block(stmts, result) => return self.step_block(stmts, result, env),
             ExprKind::App {
                 func,

@@ -494,10 +494,14 @@ let compose_lens (Lens inner) (Lens outer) =
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
-  let l1 = Lens { read = .inner; write = ({ ..._2; inner = _1 }) }
-  let l2 = Lens { read = .x; write = ({ ..._2; x = _1 }) }
-  let Lens combined = compose_lens l2 l1
   let mut z = 0
+  let l1 = Lens { read = .inner; write = ({ ..._2; inner = _1 }) }
+  let l2 =
+    if z == 0 then
+      Lens { read = .x; write = ({ ..._2; x = _1 }) }
+    else
+      Lens { read = .y; write = ({ ..._2; y = _1 }) }
+  let Lens combined = compose_lens l2 l1
   let s = { inner = { x = z + 1; y = 2 }; id = 7 }
   let updated = combined.write (z + 42) s
   z = 1

@@ -60,9 +60,19 @@ impl<'a> PassCtx<'a, '_> {
                     break;
                 };
                 let stmt_hint = match first {
-                    Stmt::Let { value: rhs, .. } | Stmt::Expr(rhs) => {
-                        self.visit_expr(rhs, &env, false, depth + 1)
+                    Stmt::Let {
+                        pat, value: rhs, ..
+                    } => {
+                        let h = self.visit_expr(rhs, &env, false, depth + 1);
+                        if h == Hint::Concrete
+                            && !matches!(pat, Pat::Bind(_) | Pat::Wild)
+                            && matches!(rhs.kind, ExprKind::Global { .. } | ExprKind::Local(_))
+                        {
+                            let _ = self.try_eval_and_replace(rhs, &env);
+                        }
+                        h
                     }
+                    Stmt::Expr(rhs) => self.visit_expr(rhs, &env, false, depth + 1),
                     Stmt::Fun {
                         rec: false,
                         dicts,
@@ -100,14 +110,26 @@ impl<'a> PassCtx<'a, '_> {
                     Stmt::Fun {
                         name,
                         rec: false,
+                        type_params,
                         dicts,
                         value,
                         ..
                     } => {
                         let next = if !dicts.is_empty() {
-                            self.bind_poly_fun_in_env(name, dicts, value, &env)
+                            self.bind_poly_fun_in_env(
+                                name,
+                                dicts,
+                                value,
+                                !type_params.is_empty(),
+                                &env,
+                            )
                         } else if stmt_hint == Hint::Concrete {
-                            self.eval_for_env(value, &env)
+                            let eval_env = if type_params.is_empty() {
+                                env.clone()
+                            } else {
+                                env.mark_from_def()
+                            };
+                            self.eval_for_env(value, &eval_env)
                                 .map(|val| env.with(rc_str(name), val))
                         } else {
                             None
@@ -144,13 +166,14 @@ impl<'a> PassCtx<'a, '_> {
         name: &str,
         dicts: &'e [String],
         value: &'e Expr,
+        poly_types: bool,
         env: &Env<'e>,
     ) -> Option<Env<'e>>
     where
         'a: 'e,
     {
         let mut budget = self.new_trial_budget()?;
-        let res = bind_poly_fun(name, dicts, value, env, &mut budget);
+        let res = bind_poly_fun(name, dicts, value, env, poly_types, true, &mut budget);
         *self.module_steps_remaining = budget.module_steps_remaining;
         res.ok()
     }

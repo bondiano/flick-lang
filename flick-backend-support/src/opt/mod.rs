@@ -364,23 +364,37 @@ fn run_round(
             }
         }
     }
+    run_eval_pass(module, ctx, foreign, &arities, st);
+}
+
+fn run_eval_pass(
+    module: &mut Module,
+    ctx: &OptimizeContext<'_>,
+    foreign: &inline::Foreign<'_>,
+    arities: &dyn Fn(&str, &str) -> Option<usize>,
+    st: &mut RoundState,
+) {
     let eval_lookup = devirt::Lookup::new(module, ctx.definitions, ctx.lang);
-    if eval::run_module_pass_with_types(
+    if eval::run_module_pass_with_opt(
         module,
         ctx.exported,
         &eval_lookup,
         ctx.definitions,
+        ctx.generics,
+        foreign,
+        arities,
         ctx.lang,
         ctx.primitives,
         ctx.eval_config,
         &mut st.module_steps,
         &mut st.retries,
         &mut st.counters,
+        &mut st.fresh,
         st.preserve_types,
     ) {
         for item in &mut module.items {
             for body in bodies(item) {
-                simplify_with(body, &arities, ctx.lang, st.preserve_types);
+                simplify_with(body, arities, ctx.lang, st.preserve_types);
             }
         }
     }

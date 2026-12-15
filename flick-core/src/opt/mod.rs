@@ -171,6 +171,8 @@ pub use portable::*;
 mod compose_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod eval_definitions_tests;
+#[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]
+mod eval_fn_records_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod eval_generate_tests;
 #[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]

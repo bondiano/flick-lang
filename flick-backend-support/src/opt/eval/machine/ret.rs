@@ -22,8 +22,12 @@ impl<'a> Machine<'a, '_> {
     ) -> Result<Control<'a>, StopReason> {
         let Frame { kind, mut env } = frame;
         match kind {
-            FrameKind::CallBoundary => Ok(Control::Return(value)),
-            FrameKind::LeaveGlobal => {
+            FrameKind::CallBoundary { prev_export_safe } => {
+                self.export_safe = prev_export_safe;
+                Ok(Control::Return(value))
+            }
+            FrameKind::LeaveGlobal { prev_export_safe } => {
+                self.export_safe = prev_export_safe;
                 self.active_globals.pop();
                 Ok(Control::Return(value))
             }
@@ -52,16 +56,18 @@ impl<'a> Machine<'a, '_> {
                         params,
                         body,
                         rec_group,
+                        export_safe,
                     } if dict_params.len() == dicts.len() => {
                         let next_env =
                             self.bind_dict_params(c_env, rec_group, dict_params, &dicts, 0)?;
                         if params.is_empty() {
+                            self.enter_call_boundary(*export_safe)?;
                             Ok(Control::Eval {
                                 expr: body,
                                 env: next_env,
                             })
                         } else {
-                            self.make_closure(next_env, &[], params, body)
+                            self.make_closure(next_env, &[], params, body, *export_safe)
                         }
                     }
                     _ => Err(StopReason::UnknownOp),
@@ -75,8 +81,18 @@ impl<'a> Machine<'a, '_> {
                 }
                 _ => Err(StopReason::UnsafeContext),
             },
-            FrameKind::DictMethod { method } => match value {
-                Value::Dict(dict) => self.enter_method((*dict).clone(), method, 0),
+            FrameKind::DictMethod {
+                method,
+                #[cfg(feature = "typed-ir")]
+                expected,
+            } => match value {
+                Value::Dict(dict) => {
+                    #[cfg(feature = "typed-ir")]
+                    let expected_ref = expected.as_ref();
+                    #[cfg(not(feature = "typed-ir"))]
+                    let expected_ref: Option<&flick_ir::TypeRef> = None;
+                    self.enter_method((*dict).clone(), method, expected_ref, 0)
+                }
                 _ => Err(StopReason::UnsafeContext),
             },
             FrameKind::If {
@@ -323,10 +339,12 @@ impl<'a> Machine<'a, '_> {
             // escapes the expression being evaluated and must remain residual.
             while let Some(frame) = self.frames.pop() {
                 match frame.kind {
-                    FrameKind::CallBoundary => {
+                    FrameKind::CallBoundary { prev_export_safe } => {
+                        self.export_safe = prev_export_safe;
                         return Ok(Control::Return(Value::Con { ctor, args, dicts }));
                     }
-                    FrameKind::LeaveGlobal => {
+                    FrameKind::LeaveGlobal { prev_export_safe } => {
+                        self.export_safe = prev_export_safe;
                         self.active_globals.pop();
                     }
                     _ => {}
