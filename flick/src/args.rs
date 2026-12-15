@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::num::NonZeroU64;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
@@ -213,6 +214,10 @@ pub struct BuildArguments {
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
 
+    /// Wasmtime fuel per backend generation call. Overrides `build.backend-fuel`.
+    #[arg(long, value_name = "N")]
+    pub backend_fuel: Option<NonZeroU64>,
+
     /// Which top-level values a release build labels `Module.name`; by
     /// default `build.labels` of the project.
     #[arg(long, value_enum)]
@@ -372,6 +377,10 @@ pub struct TestArguments {
     /// `debug` or `release`; by default `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
+
+    /// Wasmtime fuel per backend generation call. Overrides `build.backend-fuel`.
+    #[arg(long, value_name = "N")]
+    pub backend_fuel: Option<NonZeroU64>,
 
     /// Target backend; by default `build.target` of the project.
     #[arg(long, value_name = "NAME")]

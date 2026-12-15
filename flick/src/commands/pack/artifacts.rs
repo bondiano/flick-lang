@@ -309,6 +309,7 @@ mod tests {
                 out_dir: None,
                 emit_ir: None,
                 profile: Some(ProfileArgument::Release),
+                backend_fuel: None,
                 labels: None,
                 inputs: false,
                 watch: false,

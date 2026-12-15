@@ -224,7 +224,7 @@ impl BuildCommand {
                 project.as_ref(),
                 &self.options.backend_options,
             ) {
-                Ok(resolved) => resolved,
+                Ok(resolved) => resolved.with_cli_fuel(self.options.backend_fuel),
                 Err(diagnostics) => {
                     return Outcome {
                         sources,

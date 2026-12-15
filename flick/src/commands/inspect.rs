@@ -145,6 +145,7 @@ fn prepare_inspect_target(
             project.as_ref(),
             &options.backend_options,
         )
+        .map(|resolved| resolved.with_cli_fuel(options.backend_fuel))
         .map_err(|diagnostics| Outcome {
             sources,
             diagnostics,

@@ -16,10 +16,12 @@ use std::os::unix::fs::symlink;
 use std::os::windows::fs::{symlink_dir, symlink_file};
 
 use flick_backend::host::runtime::Cancellation;
-use flick_backend::{BuildResult, InputRef, Limits, ToolchainStep, validate_output_paths};
+use flick_backend::{
+    BuildResult, InputRef, Limits, StepOutput, ToolchainStep, validate_output_paths,
+};
 
 use super::tools::Tool;
-use crate::artifact::{Artifact, validate_ancestors};
+use crate::artifact::{Artifact, EXECUTABLE_CACHE_BYTES, file_size_limit, validate_ancestors};
 use crate::publish::Beside;
 
 /// The bytes of a tool's output a failure keeps.
@@ -45,14 +47,17 @@ pub(super) fn run(
     out: &Path,
     cancel: &Cancellation,
 ) -> Result<Vec<Artifact>, Failure> {
-    let mut produced: BTreeMap<&str, Artifact> = BTreeMap::new();
+    let mut produced: BTreeMap<&str, usize> = BTreeMap::new();
     let mut outputs = Vec::new();
+    // Bound the bytes retained across steps before allocation. Publication
+    // checks the full serialized set, including metadata and shared files.
+    let mut remaining = EXECUTABLE_CACHE_BYTES;
     for &i in order {
         let step = &result.steps[i];
         let work = Beside::new(out).map_err(|e| failed(step, &e.to_string()))?;
         for input in &step.inputs {
-            let (path, bytes) =
-                input_file(input, result, &produced, sources).map_err(|why| failed(step, &why))?;
+            let (path, bytes) = input_file(input, result, &produced, &outputs, sources)
+                .map_err(|why| failed(step, &why))?;
             write(&work.path().join(path), bytes).map_err(|e| failed(step, &e.to_string()))?;
         }
         for (path, target) in reads.get(&i).into_iter().flatten() {
@@ -61,14 +66,10 @@ pub(super) fn run(
         }
         execute(step, tools, work.path(), cancel)?;
         for output in &step.outputs {
-            let file = read_output(work.path(), &output.path).map_err(|why| failed(step, &why))?;
-            let artifact = Artifact {
-                path: output.path.clone(),
-                contents: file,
-                kind: output.kind,
-            };
-            outputs.push(artifact.clone());
-            produced.insert(&output.id, artifact);
+            let artifact = read_output(work.path(), output, &mut remaining)
+                .map_err(|why| failed(step, &why))?;
+            produced.insert(&output.id, outputs.len());
+            outputs.push(artifact);
         }
     }
     Ok(outputs)
@@ -103,13 +104,14 @@ fn failed(step: &ToolchainStep, why: &str) -> Failure {
 fn input_file<'a>(
     input: &'a InputRef,
     result: &'a BuildResult,
-    produced: &'a BTreeMap<&str, Artifact>,
+    produced: &BTreeMap<&str, usize>,
+    outputs: &'a [Artifact],
     sources: &'a BTreeMap<String, Vec<u8>>,
 ) -> Result<(String, &'a [u8]), String> {
     match input {
         InputRef::Artifact(id) => produced
             .get(id.as_str())
-            .map(|a| (a.path.clone(), a.contents.as_slice()))
+            .map(|&i| (outputs[i].path.clone(), outputs[i].contents.as_slice()))
             .or_else(|| {
                 (result.artifacts.iter())
                     .find(|a| &a.id == id)
@@ -137,7 +139,8 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// A declared output must be a regular file inside the directory; a tool
 /// that leaves a symlink or a directory there fails.
-fn read_output(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
+fn read_output(dir: &Path, output: &StepOutput, remaining: &mut usize) -> Result<Artifact, String> {
+    let path = &output.path;
     validate_ancestors(dir, Path::new(path))?;
     let full = dir.join(path);
     let metadata = fs::symlink_metadata(&full)
@@ -147,13 +150,31 @@ fn read_output(dir: &Path, path: &str) -> Result<Vec<u8>, String> {
             "the declared output `{path}` is not a regular file"
         ));
     }
-    let limit = Limits::default().artifact_bytes;
-    if usize::try_from(metadata.len()).is_ok_and(|n| n > limit) {
+    let limit = file_size_limit(output.kind);
+    let size = usize::try_from(metadata.len()).unwrap_or(usize::MAX);
+    if size > limit {
         return Err(format!(
-            "the declared output `{path}` exceeds its size limit"
+            "the declared output `{path}` exceeds its size limit ({} bytes, limit {limit} bytes)",
+            metadata.len()
         ));
     }
-    fs::read(full).map_err(|e| e.to_string())
+    *remaining = remaining.checked_sub(size).ok_or_else(|| {
+        format!("the declared output `{path}` exceeds the remaining total output budget of {remaining} bytes")
+    })?;
+    let mut contents = Vec::with_capacity(size);
+    fs::File::open(full)
+        .and_then(|file| file.take(size as u64 + 1).read_to_end(&mut contents))
+        .map_err(|e| e.to_string())?;
+    if contents.len() != size {
+        return Err(format!(
+            "the declared output `{path}` changed size while being read"
+        ));
+    }
+    Ok(Artifact {
+        path: path.clone(),
+        contents,
+        kind: output.kind,
+    })
 }
 
 fn execute(

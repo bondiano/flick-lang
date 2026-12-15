@@ -1,6 +1,7 @@
 //! Arguments of the project, run, dependency and tooling commands.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use clap::{Args, ValueEnum};
@@ -73,6 +74,10 @@ pub struct RunArguments {
     /// `debug` or `release`; by default `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
+
+    /// Wasmtime fuel per backend generation call. Overrides `build.backend-fuel`.
+    #[arg(long, value_name = "N")]
+    pub backend_fuel: Option<NonZeroU64>,
 
     /// Ignore `@native` overrides and lower Flick fallback bodies (for conformance testing).
     #[arg(long)]
@@ -396,6 +401,10 @@ pub struct InspectArguments {
     /// `build.profile` of the project.
     #[arg(long, value_enum)]
     pub profile: Option<ProfileArgument>,
+
+    /// Wasmtime fuel per backend generation call for `--emit output`. Overrides `build.backend-fuel`.
+    #[arg(long, value_name = "N")]
+    pub backend_fuel: Option<NonZeroU64>,
 
     /// Ignore `@native` overrides and lower Flick fallback bodies (for conformance testing).
     #[arg(long)]

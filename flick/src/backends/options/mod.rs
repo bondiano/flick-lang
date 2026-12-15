@@ -12,6 +12,7 @@ mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::num::NonZeroU64;
 
 #[cfg(feature = "wasm-backends")]
 use flick_backend::OptionValue;
@@ -312,9 +313,16 @@ fn unknown_target_diagnostic(name: &str, project: Option<&Project>) -> Diagnosti
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ResolvedOptions {
     pub values: BTreeMap<String, Vec<String>>,
+    /// Host policy for this invocation. Never sent to the component as a target option.
+    pub backend_fuel: Option<NonZeroU64>,
 }
 
 impl ResolvedOptions {
+    pub(crate) fn with_cli_fuel(mut self, fuel: Option<NonZeroU64>) -> Self {
+        self.backend_fuel = fuel.or(self.backend_fuel);
+        self
+    }
+
     pub(crate) fn flag(&self, name: &str) -> bool {
         self.values
             .get(name)
@@ -346,6 +354,9 @@ impl ResolvedOptions {
 
     pub(crate) fn cache_key(&self) -> String {
         let mut out = String::new();
+        if let Some(fuel) = self.backend_fuel {
+            let _ = write!(out, "backend-fuel={fuel};");
+        }
         for (name, values) in &self.values {
             let _ = write!(out, "{name}={values:?};");
         }
@@ -374,7 +385,10 @@ impl ResolvedOptions {
             "runtime".into(),
             vec![if rt { "rt" } else { "effect" }.into()],
         );
-        Self { values }
+        Self {
+            values,
+            backend_fuel: None,
+        }
     }
 }
 

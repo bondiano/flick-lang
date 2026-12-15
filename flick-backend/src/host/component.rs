@@ -1,8 +1,11 @@
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use flick_wasmtime_host::{Cancellation, MemoryLimits, memory_limits, verify_sha256_pin};
+use flick_wasmtime_host::{
+    Cancellation, MemoryLimits, describe_trap, memory_limits, verify_sha256_pin,
+};
 use wasmtime::{Engine, Error, Store};
 
 use super::command as commands;
@@ -151,6 +154,7 @@ pub struct WasmBackend {
     descriptor: Descriptor,
     image: Arc<Image>,
     budget: Budget,
+    generation_fuel: u64,
     cancellation: Cancellation,
     /// Where the last `check_target` or `generate` spent its time.
     last_call: Mutex<Option<CallTimings>>,
@@ -194,6 +198,7 @@ impl WasmBackend {
             descriptor,
             image,
             budget,
+            generation_fuel: budget.fuel,
             cancellation,
             last_call: Mutex::new(None),
         })
@@ -201,6 +206,21 @@ impl WasmBackend {
 
     pub fn cancellation(&self) -> Cancellation {
         self.cancellation.clone()
+    }
+
+    /// Share the verified image without changing the backend cached by pin.
+    /// Only `generate` and its determinism replay use the new fuel limit.
+    #[must_use]
+    pub fn with_generation_fuel(&self, fuel: NonZeroU64) -> Self {
+        Self {
+            pin: self.pin.clone(),
+            descriptor: self.descriptor.clone(),
+            image: Arc::clone(&self.image),
+            budget: self.budget,
+            generation_fuel: fuel.get(),
+            cancellation: self.cancellation.clone(),
+            last_call: Mutex::new(None),
+        }
     }
 
     /// Project templates the component provides, surfacing component errors.
@@ -453,6 +473,7 @@ impl Backend for WasmBackend {
             self.budget,
             &self.cancellation,
             |i, store| i.call_check_target(store, &request),
+            describe_trap,
             &mut timed,
         );
         *self

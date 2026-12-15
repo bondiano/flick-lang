@@ -84,6 +84,7 @@ impl Image {
             budget,
             cancellation,
             call,
+            describe_trap,
             &mut CallTimings::default(),
         )
     }
@@ -95,28 +96,21 @@ impl Image {
         budget: Budget,
         cancellation: &Cancellation,
         call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
+        trap: impl Fn(&wasmtime::Error) -> String,
         timed: &mut CallTimings,
     ) -> Result<T, String> {
         let started = Instant::now();
         let mut store = Store::new(self.component.engine(), state);
         store.limiter(|state| &mut state.limits);
-        prepare(&mut store, budget.fuel, budget.output).map_err(|e| describe_trap(&e))?;
+        prepare(&mut store, budget.fuel, budget.output).map_err(|e| trap(&e))?;
         let _active = cancellation.enter(&mut store)?;
-        let instance = self
-            .pre
-            .instantiate(&mut store)
-            .map_err(|e| describe_trap(&e))?;
+        let instance = self.pre.instantiate(&mut store).map_err(|e| trap(&e))?;
         timed.instantiate = started.elapsed();
         let called = Instant::now();
         let result = call(&instance, &mut store);
         timed.guest = called.elapsed();
-        let result = result.map_err(|e| {
-            store
-                .data()
-                .violation
-                .clone()
-                .unwrap_or_else(|| describe_trap(&e))
-        })?;
+        let result =
+            result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| trap(&e)))?;
         if let Some(violation) = store.data().violation.as_ref() {
             return Err(violation.clone());
         }

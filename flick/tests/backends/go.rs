@@ -4,10 +4,56 @@
 
 use std::fs;
 
+use flick_core::build::go::executable;
+
 use super::CONFIG;
 use super::common::{flick_in, project};
 
 const MAIN: &str = "module App exposing (main)\n\nimport Host\nimport Platform\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (20 + 22))\n";
+
+#[test]
+#[ignore = "requires Go"]
+fn backend_fuel_applies_to_generation_and_cli_overrides_the_project() {
+    let config = format!(
+        "{CONFIG}[build]\ntarget = \"go\"\nbackend-fuel = 1\n[tools]\n\"flick/go\" = [\"go\"]\n"
+    );
+    let root = project(
+        "go_backend_fuel",
+        &[("flick.toml", &config), ("src/App.fl", MAIN)],
+    );
+    let build = |args: &[&str]| {
+        let mut cmd = vec!["build", "--profile", "release", "--offline"];
+        cmd.extend_from_slice(args);
+        flick_in(&root, &cmd)
+    };
+    let low = build(&[]);
+    let errors = String::from_utf8_lossy(&low.stderr);
+    assert!(
+        !low.status.success()
+            && errors.contains("FLICK-P013")
+            && errors.contains("generation: ran out of its fuel (limit 1)")
+            && errors.contains("--backend-fuel"),
+        "{errors}"
+    );
+    assert!(!root.join("dist").exists());
+    let ok = build(&["--backend-fuel", "30000000000", "--timings"]);
+    assert!(ok.status.success(), "{ok:?}");
+    let executable = root.join("dist").join(executable("main"));
+    let published = fs::read(&executable).expect("executable");
+    let cached = build(&["--backend-fuel=30000000000"]);
+    assert!(cached.status.success(), "{cached:?}");
+    assert!(String::from_utf8_lossy(&cached.stderr).contains("Restoring cached artifacts"));
+    for (args, limit) in [(&[][..], 1), (&["--backend-fuel", "2", "--emit-ir"][..], 2)] {
+        let failed = build(args);
+        let errors = String::from_utf8_lossy(&failed.stderr);
+        assert!(
+            !failed.status.success()
+                && errors.contains(&format!("generation: ran out of its fuel (limit {limit})")),
+            "{errors}"
+        );
+        assert_eq!(fs::read(&executable).expect("last good build"), published);
+    }
+}
 
 #[test]
 #[ignore = "requires Go"]

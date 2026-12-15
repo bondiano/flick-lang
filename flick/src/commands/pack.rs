@@ -98,6 +98,7 @@ pub fn pack(options: &PackArguments, global: &GlobalArguments) -> Outcome {
                 out_dir: Some(stage.join("dist").to_string_lossy().into_owned()),
                 emit_ir: None,
                 profile: Some(ProfileArgument::Release),
+                backend_fuel: None,
                 labels: None,
                 watch: false,
                 inputs: false,

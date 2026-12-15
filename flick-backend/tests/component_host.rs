@@ -8,6 +8,7 @@ mod preparation;
 #[path = "component_host/session.rs"]
 mod session;
 
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::thread;
@@ -251,6 +252,30 @@ fn component_failures_are_rejected_before_any_generation_is_returned() {
         });
         assert!(compile(&backend, &request).is_err(), "{case}");
     }
+}
+
+#[test]
+#[ignore = "build the real component fixture with `just wasm-backends`"]
+fn generation_fuel_is_local_to_both_calls_of_one_build() {
+    let (backend, request) = fixture(Budget::default());
+    let limited = backend.with_generation_fuel(NonZeroU64::MIN);
+    let mut inputs =
+        DeclaredInputs::new(&request.inputs, |_| Some(common::TEXT.as_bytes().to_vec()))
+            .expect("declared inputs");
+    limited
+        .check_target(&request, &mut inputs)
+        .expect("preflight retains its own budget");
+    let (first, replay) = limited.generate_twice(&request, &mut inputs);
+    for call in [first, replay.expect("replay")] {
+        let errors = call.outcome.expect_err("the generator runs out of fuel");
+        assert_eq!(errors[0].code, "P013");
+        assert!(
+            errors[0]
+                .message
+                .contains("generation: ran out of its fuel")
+        );
+    }
+    compile(&backend, &request).expect("the shared backend still has its original budget");
 }
 
 #[test]

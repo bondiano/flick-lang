@@ -73,9 +73,17 @@ impl Artifact {
     }
 }
 
-/// Maximum size in bytes of an in-process standalone executable artifact
-/// (such as a debug-profile `flick-vm` binary with an appended `.fvm` image).
-pub const EXECUTABLE_ARTIFACT_BYTES: usize = 256 << 20;
+/// Host-built executables include linked runtimes and debug symbols.
+const EXECUTABLE_ARTIFACT_BYTES: usize = 256 << 20;
+
+/// The backend component's own payload limits are checked separately.
+pub(crate) fn file_size_limit(kind: ArtifactKind) -> usize {
+    if kind == ArtifactKind::Executable {
+        EXECUTABLE_ARTIFACT_BYTES
+    } else {
+        Limits::default().artifact_bytes
+    }
+}
 
 /// Maximum serialized build-cache payload size when executable
 /// artifacts are present.
@@ -84,14 +92,10 @@ pub const EXECUTABLE_CACHE_BYTES: usize = 512 << 20;
 pub fn validate(files: &[Artifact]) -> Result<(), String> {
     let limits = Limits::default();
     validate_output_paths(files.iter().map(|f| f.path.as_str()), limits)?;
-    if files.iter().any(|f| {
-        let limit = if f.kind == ArtifactKind::Executable {
-            EXECUTABLE_ARTIFACT_BYTES
-        } else {
-            limits.artifact_bytes
-        };
-        f.contents.len() > limit
-    }) {
+    if files
+        .iter()
+        .any(|f| f.contents.len() > file_size_limit(f.kind))
+    {
         return Err("a build artifact exceeds its file size limit".into());
     }
     let has_exe = files.iter().any(|f| f.kind == ArtifactKind::Executable);
