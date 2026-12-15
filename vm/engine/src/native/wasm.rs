@@ -16,7 +16,7 @@ use crate::opcode::BitOp;
 
 use super::MAX_INPUTS;
 use super::period::{PeriodicRemainder, literal_remainder};
-use super::plan::{Comparison, Condition, Expr, IntLoopPlan};
+use super::plan::{BodyStep, Comparison, Condition, Expr, IntLoopPlan};
 
 /// Normal completion status returned from the compiled loop function.
 pub(super) const STATUS_OK: i32 = 0;
@@ -179,9 +179,13 @@ fn emit_budget_check_and_sub(body: &mut Function, cost: i64, exit_depth_inside_i
     body.instruction(&Instruction::LocalSet(BUDGET_LOCAL));
 }
 
-fn emit_conditional_exit(body: &mut Function, condition: &Condition, depth: u32) {
-    emit_expr(body, &condition.left, None);
-    emit_expr(body, &condition.right, None);
+fn emit_comparison(
+    body: &mut Function,
+    condition: &Condition,
+    remainder: RemainderSubstitution<'_>,
+) {
+    emit_expr(body, &condition.left, remainder);
+    emit_expr(body, &condition.right, remainder);
     body.instruction(&match condition.op {
         Comparison::Eq => Instruction::I32Eq,
         Comparison::Ne => Instruction::I32Ne,
@@ -190,6 +194,10 @@ fn emit_conditional_exit(body: &mut Function, condition: &Condition, depth: u32)
         Comparison::Gt => Instruction::I32GtS,
         Comparison::Ge => Instruction::I32GeS,
     });
+}
+
+fn emit_conditional_exit(body: &mut Function, condition: &Condition, depth: u32) {
+    emit_comparison(body, condition, None);
     body.instruction(&Instruction::I32Eqz);
     body.instruction(&Instruction::BrIf(depth));
 }
@@ -197,9 +205,31 @@ fn emit_conditional_exit(body: &mut Function, condition: &Condition, depth: u32)
 type RemainderSubstitution<'a> = Option<(PeriodicRemainder, &'a Instruction<'a>)>;
 
 fn emit_updates(body: &mut Function, plan: &IntLoopPlan, remainder: RemainderSubstitution<'_>) {
-    for update in &plan.updates {
-        emit_expr(body, &update.value, remainder);
-        body.instruction(&Instruction::LocalSet(local_index(update.cell)));
+    emit_steps(body, &plan.steps, remainder);
+}
+
+fn emit_steps(body: &mut Function, steps: &[BodyStep], remainder: RemainderSubstitution<'_>) {
+    for step in steps {
+        match step {
+            BodyStep::Update(update) => {
+                emit_expr(body, &update.value, remainder);
+                body.instruction(&Instruction::LocalSet(local_index(update.cell)));
+            }
+            BodyStep::If {
+                condition,
+                then_steps,
+                else_steps,
+            } => {
+                emit_comparison(body, condition, remainder);
+                body.instruction(&Instruction::If(BlockType::Empty));
+                emit_steps(body, then_steps, remainder);
+                if !else_steps.is_empty() {
+                    body.instruction(&Instruction::Else);
+                    emit_steps(body, else_steps, remainder);
+                }
+                body.instruction(&Instruction::End);
+            }
+        }
     }
 }
 
@@ -240,6 +270,16 @@ fn emit_expr(body: &mut Function, expr: &Expr, remainder: RemainderSubstitution<
                 _ => unreachable!("IntLoopPlan only emits binary i32 bitops"),
             };
             body.instruction(&instr);
+        }
+        Expr::Select {
+            condition,
+            then_val,
+            else_val,
+        } => {
+            emit_expr(body, then_val, remainder);
+            emit_expr(body, else_val, remainder);
+            emit_comparison(body, condition, remainder);
+            body.instruction(&Instruction::Select);
         }
         Expr::Binary(op, operands) => {
             emit_expr(body, &operands.0, remainder);

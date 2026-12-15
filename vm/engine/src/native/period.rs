@@ -3,7 +3,7 @@
 use flick_core::ir::BinOp;
 use flick_core::numeric::Arith;
 
-use super::plan::{Condition, Expr, IntLoopPlan};
+use super::plan::{BodyStep, Condition, Expr, IntLoopPlan};
 
 /// Comparison operator for the `while` condition of an [`IntLoopPlan`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,6 +28,17 @@ impl Comparison {
             _ => return None,
         })
     }
+
+    pub(super) const fn negated(self) -> Self {
+        match self {
+            Self::Eq => Self::Ne,
+            Self::Ne => Self::Eq,
+            Self::Lt => Self::Ge,
+            Self::Ge => Self::Lt,
+            Self::Le => Self::Gt,
+            Self::Gt => Self::Le,
+        }
+    }
 }
 
 impl Expr {
@@ -37,6 +48,16 @@ impl Expr {
             Self::Neg(inner) | Self::BitNot(inner) => 1 + inner.node_count(),
             Self::Binary(_, pair) | Self::BitBinary(_, pair) => {
                 1 + pair.0.node_count() + pair.1.node_count()
+            }
+            Self::Select {
+                condition,
+                then_val,
+                else_val,
+            } => {
+                1 + condition.left.node_count()
+                    + condition.right.node_count()
+                    + then_val.node_count()
+                    + else_val.node_count()
             }
         }
     }
@@ -61,7 +82,14 @@ impl PeriodicRemainder {
         else {
             return None;
         };
-        let (step, updates) = plan.updates.split_last()?;
+        let mut flat = Vec::with_capacity(plan.steps.len());
+        for step in &plan.steps {
+            let BodyStep::Update(update) = step else {
+                return None;
+            };
+            flat.push(update);
+        }
+        let (&step, updates) = flat.split_last()?;
         let Expr::Binary(Arith::Sub, operands) = &step.value else {
             return None;
         };
@@ -100,6 +128,14 @@ fn find_small_period(expr: &Expr, counter: usize) -> Option<i32> {
                 .or_else(|| find_small_period(&operands.1, counter))
         }
         Expr::Neg(value) | Expr::BitNot(value) => find_small_period(value, counter),
+        Expr::Select {
+            condition,
+            then_val,
+            else_val,
+        } => find_small_period(&condition.left, counter)
+            .or_else(|| find_small_period(&condition.right, counter))
+            .or_else(|| find_small_period(then_val, counter))
+            .or_else(|| find_small_period(else_val, counter)),
         Expr::Constant(_) | Expr::Input(_) => None,
     }
 }
@@ -154,7 +190,7 @@ mod tests {
                 left: Expr::Input(counter),
                 right: Expr::Constant(0),
             },
-            updates,
+            steps: updates.into_iter().map(BodyStep::Update).collect(),
             iter_cost: 8,
         }
     }

@@ -14,10 +14,10 @@ use super::MAX_INPUTS;
 use super::ref_globals::RefGlobals;
 
 /// Maximum instruction count of a loop helper eligible for native compilation.
-const MAX_INSTRUCTIONS: usize = 64;
+pub(super) const MAX_INSTRUCTIONS: usize = 256;
 
 /// Upper bound on expression tree nodes to prevent exponential expansion on `Dup`.
-const MAX_EXPR_NODES: usize = 128;
+const MAX_EXPR_NODES: usize = 256;
 
 /// Kind of mutable cell backing a loop cell parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,8 +45,19 @@ pub(crate) struct IntLoopPlan {
     pub(crate) exit: usize,
     pub(crate) inputs: Vec<LoopInput>,
     pub(crate) condition: Condition,
-    pub(crate) updates: Vec<Update>,
+    pub(crate) steps: Vec<BodyStep>,
     pub(crate) iter_cost: u64,
+}
+
+/// Ordered control-flow and cell-update step inside a loop body.
+#[derive(Debug, Clone)]
+pub(crate) enum BodyStep {
+    Update(Update),
+    If {
+        condition: Condition,
+        then_steps: Vec<BodyStep>,
+        else_steps: Vec<BodyStep>,
+    },
 }
 
 /// One ordered cell update executed inside the loop body.
@@ -65,28 +76,20 @@ pub(crate) struct Condition {
 }
 
 impl Condition {
+    #[must_use]
+    pub(super) fn inverted(&self) -> Self {
+        Self {
+            op: self.op.negated(),
+            left: self.left.clone(),
+            right: self.right.clone(),
+        }
+    }
+
     /// Estimates the simple bound distance for `i < limit` / `i > limit` loops
     /// so lazy browser backends skip Wasm instantiation on tiny loops.
     #[must_use]
     pub(crate) fn estimated_bound_span(&self, values: &[i32; MAX_INPUTS]) -> Option<u32> {
-        let eval_atom = |expr: &Expr| -> Option<i64> {
-            match *expr {
-                Expr::Constant(c) => Some(i64::from(c)),
-                Expr::Input(idx) => values.get(idx).map(|&v| i64::from(v)),
-                _ => None,
-            }
-        };
-        let l = eval_atom(&self.left)?;
-        let r = eval_atom(&self.right)?;
-        let span = match self.op {
-            Comparison::Lt => (r - l).max(0),
-            Comparison::Le => (r - l + 1).max(0),
-            Comparison::Gt => (l - r).max(0),
-            Comparison::Ge => (l - r + 1).max(0),
-            Comparison::Ne => (r - l).abs(),
-            Comparison::Eq => return None,
-        };
-        Some(u32::try_from(span).unwrap_or(u32::MAX))
+        super::plan_branch::estimate_bound_span(self, values)
     }
 }
 
@@ -102,151 +105,63 @@ pub(crate) enum Expr {
     BitBinary(BitOp, Box<(Self, Self)>),
     Neg(Box<Self>),
     BitNot(Box<Self>),
+    Select {
+        condition: Box<Condition>,
+        then_val: Box<Self>,
+        else_val: Box<Self>,
+    },
 }
 
 impl IntLoopPlan {
     /// Attempts to recognize `function` as an eligible pure `i32` loop body.
     pub(crate) fn analyze(function: &CompiledFunction, ref_globals: &RefGlobals) -> Option<Self> {
-        if function.params.len() > MAX_INPUTS || function.instructions.len() > MAX_INSTRUCTIONS {
-            return None;
-        }
-        let branch_idx = function.instructions.iter().position(|instr| {
-            matches!(instr, Instr::Branch { .. } | Instr::CompareBranch { .. })
-        })?;
-        let (Instr::Branch {
-            then_pc, else_pc, ..
-        }
-        | Instr::CompareBranch {
-            then_pc, else_pc, ..
-        }) = function.instructions[branch_idx]
-        else {
-            return None;
-        };
-        if then_pc != branch_idx + 1 || else_pc <= then_pc {
-            return None;
-        }
-        let body = function.instructions.get(then_pc..else_pc)?;
-        let exit = function.instructions.get(else_pc..)?;
-
-        let mut builder = Builder::new(function, ref_globals)?;
-        for instr in &function.instructions[..branch_idx] {
-            builder.step(instr, Phase::Condition)?;
-        }
-        let condition = match function.instructions[branch_idx] {
-            Instr::Branch { condition, .. } => {
-                let Value::Condition(cond) = builder.take(condition)? else {
-                    return None;
-                };
-                cond
-            }
-            Instr::CompareBranch {
-                op, left, right, ..
-            } => {
-                let cmp = Comparison::from_binop(op)?;
-                let left_expr = builder.source_int(left)?.expr;
-                let right_expr = builder.source_int(right)?.expr;
-                Condition {
-                    op: cmp,
-                    left: left_expr,
-                    right: right_expr,
-                }
-            }
-            _ => return None,
-        };
-
-        let exit_slots = builder.slots.clone();
-        let (last, updates) = body.split_last()?;
-        for instr in updates {
-            builder.step(instr, Phase::Body)?;
-        }
-        match *last {
-            Instr::ReturnUnit => {}
-            Instr::Return { value } => {
-                if !matches!(builder.take(value)?, Value::Unit) {
-                    return None;
-                }
-            }
-            _ => return None,
-        }
-        if builder.slots.iter().any(Option::is_some) || builder.updates.is_empty() {
-            return None;
-        }
-        let exit_loop_id = extract_exit_id(exit, exit_slots)?;
-        let iter_cost = u64::try_from(branch_idx + 1 + body.len())
-            .unwrap_or(1)
-            .max(1);
-        Some(Self {
-            exit: exit_loop_id,
-            inputs: builder.inputs,
-            condition,
-            updates: builder.updates,
-            iter_cost,
-        })
+        super::plan_branch::analyze_plan(function, ref_globals)
     }
-}
-
-fn extract_exit_id(instructions: &[Instr], mut slots: Vec<Option<Value>>) -> Option<usize> {
-    let [
-        prefix @ ..,
-        Instr::LoopExit {
-            id,
-            value: Some(unit),
-        },
-        Instr::Return { .. },
-    ] = instructions
-    else {
-        return None;
-    };
-    for instr in prefix {
-        match *instr {
-            Instr::Drop { src } => {
-                slots.get_mut(src)?.take()?;
-            }
-            Instr::Literal {
-                dst,
-                value: Immediate::Unit,
-            } => write_slot(&mut slots, dst, Value::Unit)?,
-            _ => return None,
-        }
-    }
-    let exited_unit = matches!(slots.get_mut(*unit)?.take()?, Value::Unit);
-    (exited_unit && slots.iter().all(Option::is_none)).then_some(*id)
 }
 
 #[derive(Clone)]
-enum Value {
+pub(super) struct BoolCondition {
+    pub(super) cond: Condition,
+    pub(super) read_epoch: Option<usize>,
+}
+
+#[derive(Clone)]
+pub(super) enum Value {
     Unit,
+    Bool(bool),
     Param(usize),
     Int(IntValue),
-    Condition(Condition),
+    Condition(BoolCondition),
     RefGetFn,
     RefSetFn,
     RefSetPartial(usize),
 }
 
 #[derive(Clone)]
-struct IntValue {
-    expr: Expr,
+pub(super) struct IntValue {
+    pub(super) expr: Expr,
     // Any cell write invalidates deferred reads because distinct cells are checked dynamically.
-    read_epoch: Option<usize>,
+    pub(super) read_epoch: Option<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
+pub(super) enum Phase {
     Condition,
     Body,
 }
 
-struct Builder<'a> {
-    ref_globals: &'a RefGlobals,
-    slots: Vec<Option<Value>>,
-    inputs: Vec<LoopInput>,
-    updates: Vec<Update>,
-    total_nodes: usize,
+#[derive(Clone)]
+pub(super) struct Builder<'a> {
+    pub(super) ref_globals: &'a RefGlobals,
+    pub(super) slots: Vec<Option<Value>>,
+    pub(super) inputs: Vec<LoopInput>,
+    pub(super) updates: Vec<Update>,
+    pub(super) write_epoch: usize,
+    pub(super) total_nodes: usize,
 }
 
 impl<'a> Builder<'a> {
-    fn new(function: &CompiledFunction, ref_globals: &'a RefGlobals) -> Option<Self> {
+    pub(super) fn new(function: &CompiledFunction, ref_globals: &'a RefGlobals) -> Option<Self> {
         let mut slots = vec![None; function.slots];
         for (index, &slot) in function.params.iter().enumerate() {
             write_slot(&mut slots, slot, Value::Param(index))?;
@@ -256,17 +171,57 @@ impl<'a> Builder<'a> {
             slots,
             inputs: vec![LoopInput::Ignored; function.params.len()],
             updates: Vec::new(),
+            write_epoch: 0,
             total_nodes: 0,
         })
     }
 
-    fn account_nodes(&mut self, expr: &Expr) -> Option<()> {
+    pub(super) fn push_update(&mut self, update: Update) {
+        self.updates.push(update);
+        self.write_epoch += 1;
+    }
+
+    pub(super) fn account_nodes(&mut self, expr: &Expr) -> Option<()> {
         self.total_nodes = self.total_nodes.checked_add(expr.node_count())?;
         (self.total_nodes <= MAX_EXPR_NODES).then_some(())
     }
 
-    fn take(&mut self, slot: usize) -> Option<Value> {
+    pub(super) fn take(&mut self, slot: usize) -> Option<Value> {
         self.slots.get_mut(slot)?.take()
+    }
+
+    pub(super) fn take_valid_condition(&mut self, slot: usize) -> Option<BoolCondition> {
+        match self.take(slot)? {
+            Value::Condition(bc)
+                if bc.read_epoch.is_none() || bc.read_epoch == Some(self.write_epoch) =>
+            {
+                Some(bc)
+            }
+            Value::Bool(b) => Some(BoolCondition {
+                cond: bool_to_condition(b),
+                read_epoch: None,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn build_compare(
+        &mut self,
+        op: BinOp,
+        left: ValueSource,
+        right: ValueSource,
+    ) -> Option<BoolCondition> {
+        let cmp = Comparison::from_binop(op)?;
+        let left_val = self.source_int(left)?;
+        let right_val = self.source_int(right)?;
+        Some(BoolCondition {
+            cond: Condition {
+                op: cmp,
+                left: left_val.expr,
+                right: right_val.expr,
+            },
+            read_epoch: left_val.read_epoch.or(right_val.read_epoch),
+        })
     }
 
     fn mark_cell(&mut self, index: usize, kind: CellKind, write: bool) -> Option<usize> {
@@ -304,7 +259,7 @@ impl<'a> Builder<'a> {
         self.mark_cell(index, kind, write)
     }
 
-    fn take_int(&mut self, slot: usize) -> Option<IntValue> {
+    pub(super) fn take_int(&mut self, slot: usize) -> Option<IntValue> {
         match self.take(slot)? {
             Value::Param(index) => {
                 let input = self.inputs.get_mut(index)?;
@@ -319,7 +274,7 @@ impl<'a> Builder<'a> {
                 })
             }
             Value::Int(value)
-                if value.read_epoch.is_none() || value.read_epoch == Some(self.updates.len()) =>
+                if value.read_epoch.is_none() || value.read_epoch == Some(self.write_epoch) =>
             {
                 Some(value)
             }
@@ -327,14 +282,14 @@ impl<'a> Builder<'a> {
         }
     }
 
-    fn source_int(&mut self, source: ValueSource) -> Option<IntValue> {
+    pub(super) fn source_int(&mut self, source: ValueSource) -> Option<IntValue> {
         match source {
             ValueSource::Slot(slot) => self.take_int(slot),
             ValueSource::Cell(slot) => {
                 let index = self.peek_cell(slot, CellKind::Var, false)?;
                 Some(IntValue {
                     expr: Expr::Input(index),
-                    read_epoch: Some(self.updates.len()),
+                    read_epoch: Some(self.write_epoch),
                 })
             }
             ValueSource::Immediate(Immediate::Int(value)) => Some(IntValue {
@@ -389,24 +344,26 @@ impl<'a> Builder<'a> {
                 left_val.read_epoch.or(right_val.read_epoch),
             );
         }
-        if phase == Phase::Condition
-            && let Some(cmp) = Comparison::from_binop(op)
-        {
+        if let Some(cmp) = Comparison::from_binop(op) {
             let left_val = self.source_int(left)?;
             let right_val = self.source_int(right)?;
-            return Some(Value::Condition(Condition {
-                op: cmp,
-                left: left_val.expr,
-                right: right_val.expr,
+            return Some(Value::Condition(BoolCondition {
+                cond: Condition {
+                    op: cmp,
+                    left: left_val.expr,
+                    right: right_val.expr,
+                },
+                read_epoch: left_val.read_epoch.or(right_val.read_epoch),
             }));
         }
+        let _ = phase;
         None
     }
 
     fn read_cell_val(&self, index: usize) -> Value {
         Value::Int(IntValue {
             expr: Expr::Input(index),
-            read_epoch: Some(self.updates.len()),
+            read_epoch: Some(self.write_epoch),
         })
     }
 
@@ -422,7 +379,7 @@ impl<'a> Builder<'a> {
             }
             Value::RefSetPartial(index) if phase == Phase::Body => {
                 let value = self.take_int(argument)?.expr;
-                self.updates.push(Update { cell: index, value });
+                self.push_update(Update { cell: index, value });
                 Some(Value::Unit)
             }
             _ => None,
@@ -442,13 +399,13 @@ impl<'a> Builder<'a> {
             Instr::VarSet { dst, var, value } if phase == Phase::Body => {
                 let cell = self.take_cell(var, CellKind::Var, true)?;
                 let value = self.take_int(value)?.expr;
-                self.updates.push(Update { cell, value });
+                self.push_update(Update { cell, value });
                 (dst, Value::Unit)
             }
             Instr::WriteCell { var, value } if phase == Phase::Body => {
                 let cell = self.take_cell(var, CellKind::Var, true)?;
                 let value = self.take_int(value)?.expr;
-                self.updates.push(Update { cell, value });
+                self.push_update(Update { cell, value });
                 return Some(());
             }
             Instr::UpdateCell {
@@ -464,7 +421,7 @@ impl<'a> Builder<'a> {
                 }
                 let expr = Expr::Binary(arith, Box::new((Expr::Input(cell), right_val.expr)));
                 self.account_nodes(&expr)?;
-                self.updates.push(Update { cell, value: expr });
+                self.push_update(Update { cell, value: expr });
                 return Some(());
             }
             Instr::RefGet { dst, cell } => {
@@ -474,7 +431,7 @@ impl<'a> Builder<'a> {
             Instr::RefSet { dst, cell, value } if phase == Phase::Body => {
                 let index = self.take_cell(cell, CellKind::Ref, true)?;
                 let value = self.take_int(value)?.expr;
-                self.updates.push(Update { cell: index, value });
+                self.push_update(Update { cell: index, value });
                 (dst, Value::Unit)
             }
             Instr::Global { dst, global } if self.ref_globals.is_ref_get(global) => {
@@ -498,12 +455,16 @@ impl<'a> Builder<'a> {
         write_slot(&mut self.slots, dst, val)
     }
 
-    fn step(&mut self, instruction: &Instr, phase: Phase) -> Option<()> {
+    pub(super) fn step(&mut self, instruction: &Instr, phase: Phase) -> Option<()> {
         let (dst, value) = match *instruction {
             Instr::Literal {
                 dst,
                 value: Immediate::Unit,
             } => (dst, Value::Unit),
+            Instr::Literal {
+                dst,
+                value: Immediate::Bool(value),
+            } => (dst, Value::Bool(value)),
             Instr::Literal {
                 dst,
                 value: Immediate::Int(value),
@@ -514,14 +475,35 @@ impl<'a> Builder<'a> {
                     read_epoch: None,
                 }),
             ),
+            Instr::Move { dst, src } => (dst, self.take(src)?),
+            Instr::Not { dst, src } => {
+                let bc = self.take_valid_condition(src)?;
+                (
+                    dst,
+                    Value::Condition(BoolCondition {
+                        cond: bc.cond.inverted(),
+                        read_epoch: bc.read_epoch,
+                    }),
+                )
+            }
             Instr::Dup { src, dst } => match self.slots.get(src)?.as_ref()? {
+                Value::Unit => (dst, Value::Unit),
+                Value::Bool(b) => (dst, Value::Bool(*b)),
                 Value::Param(param) => (dst, Value::Param(*param)),
                 Value::Int(val)
-                    if val.read_epoch.is_none() || val.read_epoch == Some(self.updates.len()) =>
+                    if val.read_epoch.is_none() || val.read_epoch == Some(self.write_epoch) =>
                 {
                     let cloned = val.clone();
                     self.account_nodes(&cloned.expr)?;
                     (dst, Value::Int(cloned))
+                }
+                Value::Condition(bc)
+                    if bc.read_epoch.is_none() || bc.read_epoch == Some(self.write_epoch) =>
+                {
+                    let cloned = bc.clone();
+                    self.account_nodes(&cloned.cond.left)?;
+                    self.account_nodes(&cloned.cond.right)?;
+                    (dst, Value::Condition(cloned))
                 }
                 _ => return None,
             },
@@ -572,7 +554,19 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn write_slot(slots: &mut [Option<Value>], slot: usize, value: Value) -> Option<()> {
+pub(super) fn bool_to_condition(value: bool) -> Condition {
+    Condition {
+        op: if value {
+            Comparison::Eq
+        } else {
+            Comparison::Ne
+        },
+        left: Expr::Constant(0),
+        right: Expr::Constant(0),
+    }
+}
+
+pub(super) fn write_slot(slots: &mut [Option<Value>], slot: usize, value: Value) -> Option<()> {
     let current = slots.get_mut(slot)?;
     if current.is_some() {
         return None;

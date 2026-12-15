@@ -35,6 +35,7 @@ pub struct PrepareOpts {
     pub try_unit_arm: bool,
     pub direct_calls: bool,
     pub scalarize_calls: bool,
+    pub join_calls: bool,
 }
 
 impl Default for PrepareOpts {
@@ -44,7 +45,7 @@ impl Default for PrepareOpts {
 }
 
 impl PrepareOpts {
-    /// Enables intra-block fusion and all 6 bytecode preparation optimizations.
+    /// Enables intra-block fusion and all bytecode preparation optimizations.
     #[must_use]
     pub const fn all() -> Self {
         Self {
@@ -57,6 +58,7 @@ impl PrepareOpts {
             try_unit_arm: true,
             direct_calls: true,
             scalarize_calls: true,
+            join_calls: true,
         }
     }
 
@@ -73,6 +75,7 @@ impl PrepareOpts {
             try_unit_arm: false,
             direct_calls: false,
             scalarize_calls: false,
+            join_calls: false,
         }
     }
 
