@@ -135,6 +135,19 @@ pub enum ArrayOp {
     ToList,
 }
 
+/// Compiler-solved row primitive witness (`Lacks`, `UnionDisjoint`, `Remove`,
+/// `Project`, `Map`, `Labels`, `PathParams`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RowPrimitive {
+    Lacks,
+    UnionDisjoint,
+    Remove,
+    Project,
+    Map,
+    Labels,
+    PathParams,
+}
+
 /// `c`: a constant of Γ₀ (§1.5).
 #[derive(Clone, Debug)]
 pub enum Const {
@@ -145,6 +158,8 @@ pub enum Const {
     Label(Name),
     /// Compiler-solved row-field witness (`HasField`, `HasMutableField`, `HasAtomicField`).
     RowField(StorageFieldMode),
+    /// Compiler-solved row relation witness (`Lacks`, `UnionDisjoint`, `Remove`, `Project`, `Map`, `Labels`, `PathParams`).
+    RowPrimitive(RowPrimitive),
     RefMake,
     RefGet,
     RefSet,
@@ -221,7 +236,7 @@ impl RegionOp {
 impl Const {
     pub fn arity(&self) -> usize {
         match self {
-            Const::Label(_) | Const::RowField(_) => 0,
+            Const::Label(_) | Const::RowField(_) | Const::RowPrimitive(_) => 0,
             Const::Storage(Storage::Store(..) | Storage::Borrow(_))
             | Const::RefSet
             | Const::LayerMerge
@@ -258,6 +273,7 @@ impl Const {
             self,
             Const::Label(_)
                 | Const::RowField(_)
+                | Const::RowPrimitive(_)
                 | Const::LayerSucceed(_)
                 | Const::LayerEffect(_)
                 | Const::LayerMerge

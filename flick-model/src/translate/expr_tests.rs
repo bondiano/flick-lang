@@ -140,3 +140,131 @@ fn orelse_lowers_to_canonical_option_match() {
         "expected canonical two-arm match, got {inner:?}"
     );
 }
+
+#[test]
+fn for_loop_inside_pure_mut_block_calls_local_helper_and_evaluates() {
+    use crate::eval::{Machine, Outcome};
+    use crate::run;
+    use crate::syntax::{Lit as ModelLit, Path as ModelPath};
+
+    let source = r"
+module App.Main exposing (count, count_direct, answer, answer_direct)
+
+type alias Counter = { mut n : Int }
+
+bump : Local s Counter ->{mut s} Unit
+let bump c = c.n = c.n + 1
+
+count : List Bool -> Int
+let count flags = mut s {
+  let c : Local s Counter = { n = 0 }
+  for flag <- flags do { if flag then bump c }
+  c.n
+}
+
+count_direct : List Bool -> Int
+let count_direct flags = mut s {
+  let c : Local s Counter = { n = 0 }
+  for flag <- flags do { if flag then c.n = c.n + 1 }
+  c.n
+}
+
+answer : Int
+let answer = count [true, false, true, true]
+
+answer_direct : Int
+let answer_direct = count_direct [true, false, true]
+";
+    let modules = run::compile_source(source).expect("source compiles");
+    let program = run::program(&modules);
+    let errors = run::check(&modules, &program);
+    assert!(errors.is_empty(), "model check errors: {errors:?}");
+
+    let outcome =
+        Machine::new(&program, 500_000).run(Term::Global(ModelPath::new("App.Main", "answer")));
+    assert!(
+        matches!(outcome, Outcome::Value(Term::Lit(ModelLit::Int(3)))),
+        "expected 3, got {outcome:?}"
+    );
+    let outcome = Machine::new(&program, 500_000)
+        .run(Term::Global(ModelPath::new("App.Main", "answer_direct")));
+    assert!(
+        matches!(outcome, Outcome::Value(Term::Lit(ModelLit::Int(2)))),
+        "expected 2, got {outcome:?}"
+    );
+}
+
+#[test]
+fn option_question_mark_translates_checks_and_short_circuits() {
+    use crate::eval::{Machine, Outcome};
+    use crate::run;
+    use crate::syntax::{Lit as ModelLit, Path as ModelPath};
+
+    let source = r"
+module App.Main exposing (add, sum_some, sum_none)
+
+add : Option Int -> Option Int -> Option Int
+let add a b = Some (a? + b?)
+
+sum_some : Int
+let sum_some = add (Some 3) (Some 4) orelse 0
+
+sum_none : Int
+let sum_none = add (Some 3) None orelse 99
+";
+    let modules = run::compile_source(source).expect("source compiles");
+    let program = run::program(&modules);
+    let errors = run::check(&modules, &program);
+    assert!(errors.is_empty(), "model check errors: {errors:?}");
+
+    let outcome =
+        Machine::new(&program, 500_000).run(Term::Global(ModelPath::new("App.Main", "sum_some")));
+    assert!(
+        matches!(outcome, Outcome::Value(Term::Lit(ModelLit::Int(7)))),
+        "expected 7, got {outcome:?}"
+    );
+    let outcome =
+        Machine::new(&program, 500_000).run(Term::Global(ModelPath::new("App.Main", "sum_none")));
+    assert!(
+        matches!(outcome, Outcome::Value(Term::Lit(ModelLit::Int(99)))),
+        "expected 99, got {outcome:?}"
+    );
+}
+
+#[test]
+fn cli_block_with_lacks_and_union_disjoint_checks_in_model() {
+    use crate::check::check_program;
+    use crate::run;
+    use crate::syntax::Name;
+    use std::collections::HashSet;
+
+    let source = r#"
+module App.Main exposing (board)
+import Cli
+import Host
+import Platform
+
+board : Cli.Command {Host.Console} none
+let board = cli "board" {
+  flag loud : Bool
+  arg stop : String
+  handle fun { loud; stop } ->
+    Platform.stdout_line (if loud then String.to_upper stop else stop)
+}
+"#;
+    let modules = run::compile_source(source).expect("cli example compiles");
+    let program = run::program(&modules);
+    let decls = run::decls(&modules);
+    let checked: HashSet<Name> = modules
+        .iter()
+        .map(|m| Name::from(m.name.as_str()))
+        .collect();
+    let errors: Vec<_> = check_program(&program, &decls, &checked)
+        .into_iter()
+        .filter(|(_, e)| {
+            !(e.message.ends_with("has no type in the model")
+                || (e.rule == "Translation" && e.message.starts_with("no native for")))
+        })
+        .collect();
+    assert!(errors.is_empty(), "model check errors: {errors:?}");
+}

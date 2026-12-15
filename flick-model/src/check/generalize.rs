@@ -226,6 +226,9 @@ impl Checker<'_> {
             self.metas(src, &mut waiting);
             self.metas(elem, &mut waiting);
         }
+        for (_, dict, _) in &self.row_primitives {
+            self.metas(dict, &mut waiting);
+        }
         for m in region_metas.into_iter().chain(waiting) {
             self.slots[m as usize].level = self.slots[m as usize].level.min(self.level);
         }

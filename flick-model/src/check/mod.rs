@@ -29,6 +29,7 @@ mod pattern;
 mod regions;
 mod row_facts;
 mod row_instances;
+mod row_primitives;
 mod rows;
 mod runtime;
 mod subtyping;
@@ -60,7 +61,7 @@ use flick_ir::StorageFieldMode;
 
 use crate::decls::Decls;
 use crate::eval::Program;
-use crate::syntax::{Name, Path, Term};
+use crate::syntax::{Name, Path, RowPrimitive, Term};
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 pub use compat::{
@@ -94,6 +95,8 @@ pub fn error<T>(rule: &'static str, message: impl Into<String>) -> Check<T> {
         message: message.into(),
     })
 }
+
+type PendingRowPrimitive = (RowPrimitive, Type, Vec<(Name, Scheme)>);
 
 /// What a meta is solved to.
 #[derive(Clone, Debug)]
@@ -141,6 +144,7 @@ pub struct Checker<'d> {
     structural: Vec<StructuralPending>,
     /// Compiler-solved row-field witnesses (`HasField` / `HasMutableField` / `HasAtomicField`).
     row_fields: Vec<(StorageFieldMode, Type)>,
+    row_primitives: Vec<PendingRowPrimitive>,
     /// Erased record-union premises with their lexical assumptions.
     overlays: Vec<([Type; 3], Vec<[Type; 3]>)>,
     overlay_givens: Vec<[Type; 3]>,
@@ -215,6 +219,7 @@ impl<'d> Checker<'d> {
             solving_row_upper: false,
             structural: Vec::new(),
             row_fields: Vec::new(),
+            row_primitives: Vec::new(),
             overlays: Vec::new(),
             overlay_givens: Vec::new(),
             ordered: Vec::new(),
@@ -282,6 +287,7 @@ impl<'d> Checker<'d> {
     /// Settles the rows and checks what waited for a type.
     fn finish(&mut self) -> Check<()> {
         self.solve_overlays(false)?;
+        self.solve_row_primitives(false)?;
         for (src, elem, givens) in mem::take(&mut self.iterables) {
             let found = self
                 .iterable_element(&src, &givens, true)?
@@ -298,6 +304,7 @@ impl<'d> Checker<'d> {
             for (mode, dict) in mem::take(&mut self.row_fields) {
                 self.check_row_field(mode, &dict)?;
             }
+            self.solve_row_primitives(false)?;
         }
         for t in mem::take(&mut self.ordered) {
             self.ordered_operand(&t)?;
@@ -307,6 +314,7 @@ impl<'d> Checker<'d> {
         self.check_row_instances()?;
         self.close_widened_rows()?;
         self.solve_overlays(true)?;
+        self.solve_row_primitives(true)?;
         self.solve_regions()
     }
 }

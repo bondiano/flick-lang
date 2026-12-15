@@ -1,6 +1,9 @@
 //! A loop body returns either its value or a lexical exit, alongside state.
 //! Exit values cross scope callbacks as ordinary results, so scopes close normally.
 mod for_each;
+mod local_fix;
+
+pub(super) use local_fix::{effectful, has_local_storage_step};
 
 use super::{
     Tr,
@@ -43,38 +46,6 @@ pub(super) fn some(p: Pat) -> Pat {
 }
 pub(super) fn none() -> Pat {
     Pat::Con(con("Option", "None", 0), Rc::from([]))
-}
-pub(super) fn effectful(e: &ir::Expr) -> bool {
-    if matches!(
-        e.kind,
-        ExprKind::App {
-            stage: ir::Stage::Runtime | ir::Stage::Sync,
-            ..
-        } | ExprKind::Await(_)
-            | ExprKind::Handle(_)
-            | ExprKind::Generate {
-                strict: false,
-                sync: true,
-                ..
-            }
-    ) {
-        return true;
-    }
-    if let ExprKind::Generate {
-        strict: false,
-        sync: false,
-        limit,
-        ..
-    } = &e.kind
-    {
-        return limit.as_deref().is_some_and(effectful);
-    }
-    if matches!(e.kind, ExprKind::Lambda { .. } | ExprKind::Task(_)) {
-        return false;
-    }
-    let mut found = false;
-    e.each_child(&mut |c| found |= effectful(c));
-    found
 }
 
 pub(super) fn state_pattern(first: Pat, names: &[Name]) -> Pat {
@@ -424,6 +395,9 @@ impl Tr<'_> {
         self.control_loops.push(id.to_string());
         let effectful = self.iteration_effectful(body)
             || condition.is_some_and(|c| self.iteration_effectful(c));
+        let local = !effectful
+            && (self.iteration_local_storage(body)
+                || condition.is_some_and(|c| self.iteration_local_storage(c)));
         let call = |t| {
             if effectful {
                 Term::Await(Rc::new(t))
@@ -506,11 +480,6 @@ impl Tr<'_> {
         };
         let function = state_function(&state, Pat::Wild, &names, dispatch);
         self.control_loops.pop();
-        Term::LetRec(
-            name.clone(),
-            None,
-            Rc::new(function),
-            Rc::new(call(Term::app(Term::Var(name), initial))),
-        )
+        self.loop_rec(name, function, initial, effectful, local)
     }
 }

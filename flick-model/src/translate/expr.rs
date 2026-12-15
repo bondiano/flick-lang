@@ -76,24 +76,33 @@ impl Tr<'_> {
         }
     }
 
-    fn delayed_expr(&mut self, body: &ir::Expr) -> Term {
+    fn delayed_expr(&mut self, body: &ir::Expr, pure_stage: bool, allow_unwrap: bool) -> Term {
         let versions = mem::take(&mut self.versions);
         let cells = mem::take(&mut self.cells);
         let resumptions = mem::take(&mut self.resumptions);
         let control = self.control.take();
         let error_action = self.error_action.take();
-        let body = self.expr(body);
+        let prev_pure_stage = mem::replace(&mut self.pure_stage, pure_stage);
+        let prev_pure_local_depth = mem::replace(&mut self.pure_local_depth, 0);
+        let body = if allow_unwrap && super::unwrap::contains_unwrap(body) {
+            self.unwrap_body(body)
+        } else {
+            self.expr(body)
+        };
         self.versions = versions;
         self.cells = cells;
         self.resumptions = resumptions;
         self.control = control;
         self.error_action = error_action;
+        self.pure_stage = prev_pure_stage;
+        self.pure_local_depth = prev_pure_local_depth;
         body
     }
 
     fn lambda_expr(&mut self, params: &[ir::Param], body: &ir::Expr) -> Term {
         let mut stage_has_runtime = has_runtime_step(body);
-        let mut body = self.delayed_expr(body);
+        let pure_stage = params.last().is_none_or(|p| p.stage == ir::Stage::Pure);
+        let mut body = self.delayed_expr(body, pure_stage, true);
         for p in params.iter().rev() {
             if p.stage == ir::Stage::Runtime && !stage_has_runtime {
                 body = Term::Let(
@@ -241,7 +250,7 @@ impl Tr<'_> {
             ExprKind::Neg(num, x) => Term::app(Term::prim(Prim::Neg(*num)), self.expr(x)),
             ExprKind::Ignore(x) => Term::Let("_".into(), None, rc(self.expr(x)), rc(Term::unit())),
             ExprKind::Await(x) => Term::Await(rc(self.expr(x))),
-            ExprKind::Task(x) => Term::Task(rc(self.delayed_expr(x))),
+            ExprKind::Task(x) => Term::Task(rc(self.delayed_expr(x, false, false))),
             ExprKind::Generate {
                 body,
                 strict,
@@ -367,7 +376,7 @@ impl Tr<'_> {
         }
     }
 
-    fn arms(&mut self, arms: &[ir::Arm]) -> Rc<[Arm]> {
+    pub(super) fn arms(&mut self, arms: &[ir::Arm]) -> Rc<[Arm]> {
         arms.iter()
             .map(|a| Arm {
                 pat: pat(&a.pat),
@@ -380,9 +389,14 @@ impl Tr<'_> {
     /// A handler of effects: the function of each operation as it is.
     pub(super) fn handler(&mut self, h: &ir::Handler) -> Handler {
         let effects = self.handled_effects(h);
+        let prev_pure_stage = mem::replace(&mut self.pure_stage, false);
+        let prev_pure_local_depth = mem::replace(&mut self.pure_local_depth, 0);
+        let body = self.expr(&h.body);
+        self.pure_stage = prev_pure_stage;
+        self.pure_local_depth = prev_pure_local_depth;
         Handler {
             effects,
-            body: self.expr(&h.body),
+            body,
             ret: h.ret.as_ref().map(|r| self.handler_return(r)),
             errors: self.arms(&h.errors),
         }
@@ -409,7 +423,7 @@ impl Tr<'_> {
     }
 }
 
-fn binary(op: BinOp, a: Term, b: Term) -> Term {
+pub(super) fn binary(op: BinOp, a: Term, b: Term) -> Term {
     let prim = match op {
         // short-circuit
         BinOp::And => return cond(a, b, Term::bool(false)),

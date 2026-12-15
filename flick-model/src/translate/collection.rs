@@ -83,6 +83,7 @@ impl Tr<'_> {
         let head = self.fresh("head");
         let tail = self.fresh("tail");
         let task = self.iteration_effectful(body);
+        let local = !task && self.iteration_local_storage(body);
         let call = |term| {
             if task {
                 Term::Await(Rc::new(term))
@@ -115,12 +116,7 @@ impl Tr<'_> {
             step
         };
         let function = Term::lam(&seq, step);
-        Term::LetRec(
-            name.clone(),
-            None,
-            Rc::new(function),
-            Rc::new(call(Term::app(Term::Var(name), source))),
-        )
+        self.loop_rec(name, function, source, task, local)
     }
 
     pub(super) fn lazy_collection(

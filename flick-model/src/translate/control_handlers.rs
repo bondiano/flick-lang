@@ -5,7 +5,7 @@ use std::rc::Rc;
 use super::{
     Tr,
     expr::stuck,
-    loops::{effectful, result, rpat},
+    loops::{effectful, has_local_storage_step, result, rpat},
 };
 use crate::{
     handler::{Handled, Handler, Op},
@@ -29,7 +29,11 @@ impl Tr<'_> {
         self.catch_failure(body, xs, true)
     }
     pub(super) fn iteration_effectful(&self, e: &ir::Expr) -> bool {
-        effectful(e) || (!self.cells.is_empty() && self.cell_step(e))
+        effectful(e, self.pure_local_depth > 0, self.pure_stage)
+            || (!self.cells.is_empty() && self.cell_step(e))
+    }
+    pub(super) fn iteration_local_storage(&self, e: &ir::Expr) -> bool {
+        self.pure_local_depth > 0 && has_local_storage_step(e)
     }
     fn cell_step(&self, e: &ir::Expr) -> bool {
         if matches!(

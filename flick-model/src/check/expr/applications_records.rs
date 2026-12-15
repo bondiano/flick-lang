@@ -159,6 +159,9 @@ impl Checker<'_> {
                 } else {
                     self.check(a, &p)?;
                 }
+                if !self.row_primitives.is_empty() {
+                    self.solve_row_primitives(false)?;
+                }
                 let s_live = live_stage(&s, &self.qualifier(f));
                 self.perform(&s_live)?;
                 let r = (*r).clone();

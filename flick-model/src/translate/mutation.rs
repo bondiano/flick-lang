@@ -223,7 +223,8 @@ impl Tr<'_> {
                 if let StorageOp::Region { region } = &storage.op
                     && let [body] = storage.operands.as_slice() =>
             {
-                super::expr::under_block(region, self.joined(body, xs))
+                let body = self.with_pure_local(|tr| tr.joined(body, xs));
+                super::expr::under_block(region, body)
             }
             ExprKind::App { func, arg, .. } if is_lang(func, Lang::ScopeRun) => {
                 self.scope_with(arg, &|tr, body| tr.joined(body, xs))
