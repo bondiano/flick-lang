@@ -125,6 +125,25 @@ fn project_from(toml: &str) -> Project {
 }
 
 #[test]
+fn backend_fuel_is_a_positive_host_option_for_component_generation() {
+    use crate::args::CommandArguments;
+    use clap::Parser;
+
+    for verb in ["build", "run", "dev", "test", "inspect"] {
+        let mut args = vec!["flick", verb];
+        if verb == "inspect" {
+            args.extend(["App", "--emit", "output"]);
+        }
+        args.push("--backend-fuel");
+        let parse = |value| CommandArguments::try_parse_from(args.iter().copied().chain([value]));
+        assert!(parse("30000000000").is_ok(), "{verb}");
+        for invalid in ["0", "-1", "none", "18446744073709551616"] {
+            assert!(parse(invalid).is_err(), "{verb} accepted {invalid}");
+        }
+    }
+}
+
+#[test]
 fn removed_cli_flags_fail_with_p057_and_stop_at_double_dash() {
     let cases: &[(&[&str], &str)] = &[
         (&["build", "--emit", "js"], "--target js"),

@@ -231,6 +231,10 @@ impl Package {
         let environment = tools::settable();
         component::cancel_on_signals();
         let generation = prepared.with_optional_go_templates(|prepared| {
+            let backend = self
+                .backend
+                .generator(output.options.backend_fuel)
+                .map_err(Failure::Rejected)?;
             let policy = Policy {
                 toolchains: &prepared.request.toolchains,
                 environment: &environment,
@@ -241,7 +245,7 @@ impl Package {
             };
             if timing {
                 match flick_backend::generate_with_timings(
-                    &*self.backend,
+                    &*backend,
                     &prepared.request,
                     &policy,
                     |id| prepared.bytes.get(id).cloned(),
@@ -255,7 +259,7 @@ impl Package {
                 }
             } else {
                 flick_backend::generate(
-                    &*self.backend,
+                    &*backend,
                     &prepared.request,
                     &policy,
                     |id| prepared.bytes.get(id).cloned(),

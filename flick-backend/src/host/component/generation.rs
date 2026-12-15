@@ -4,7 +4,10 @@ use std::sync::PoisonError;
 use std::time::Instant;
 use std::{panic, thread};
 
-use super::{State, WasmBackend, bindings, convert};
+use flick_wasmtime_host::describe_trap;
+use wasmtime::Trap;
+
+use super::{Budget, State, WasmBackend, bindings, convert};
 use crate::{BuildRequest, BuildResult, CallTimings, Diagnostic, GenerateCall, Inputs};
 
 /// A call's stack, as large as the main thread's: Wasm may use 4 MiB of it.
@@ -90,11 +93,22 @@ impl WasmBackend {
         state: State,
         timed: &mut CallTimings,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
+        let fuel = self.generation_fuel;
         let outcome = self.image.call_timed(
             state,
-            self.budget,
+            Budget { fuel, ..self.budget },
             &self.cancellation,
             |i, store| i.call_generate(store, request),
+            |error| {
+                let reason = describe_trap(error);
+                if matches!(error.downcast_ref::<Trap>(), Some(Trap::OutOfFuel)) {
+                    format!(
+                        "{reason} (limit {fuel}). Increase `build.backend-fuel` or pass `--backend-fuel`."
+                    )
+                } else {
+                    reason
+                }
+            },
             timed,
         );
         match outcome {

@@ -252,6 +252,7 @@ pub fn build_into_generation_for(
             out_dir: Some(generation.path().to_string_lossy().into_owned()),
             emit_ir: None,
             profile: options.profile,
+            backend_fuel: options.backend_fuel,
             labels: None,
             watch: false,
             inputs: false,

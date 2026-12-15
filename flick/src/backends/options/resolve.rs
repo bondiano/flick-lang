@@ -127,7 +127,10 @@ pub(crate) fn resolve(
     }
 
     if diagnostics.is_empty() {
-        Ok(ResolvedOptions { values })
+        Ok(ResolvedOptions {
+            values,
+            backend_fuel: project.and_then(|p| p.config.build.backend_fuel),
+        })
     } else {
         Err(diagnostics)
     }

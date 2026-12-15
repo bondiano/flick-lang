@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn backend_fuel_is_a_positive_integer_for_generation_only() {
+    let manifest = "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\n";
+    let defaults = parse_text(manifest).expect("defaults");
+    let config = parse_text(&format!("{manifest}backend-fuel = 30_000_000_000\n"))
+        .expect("large backend budget");
+    assert_eq!(defaults.build.backend_fuel, None);
+    assert_eq!(
+        config.build.backend_fuel.expect("configured fuel").get(),
+        30_000_000_000
+    );
+    assert_eq!(config.checked(), defaults.checked());
+    for value in ["0", "-1", "\"100\"", "18446744073709551616"] {
+        let text = format!("{manifest}backend-fuel = {value}\n");
+        let err = parse_text(&text).expect_err(value);
+        assert_eq!(err.code, codes::P005, "{value}: {}", err.message);
+        assert_eq!(&text[err.span.expect("invalid fuel").range()], value);
+    }
+}
+
+#[test]
 fn target_tables_and_build_target_parse_open_names() {
     let config = parse_text(
         "schema-version = 1\n[project]\nkind = \"lib\"\n\

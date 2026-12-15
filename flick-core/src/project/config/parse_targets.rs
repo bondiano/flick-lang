@@ -1,6 +1,7 @@
 //! Parsing and validation of `[build]` and `[target.<name>]` in `flick.toml`.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU64;
 use std::{fmt, ops};
 
 use serde::{Deserialize, Deserializer, de};
@@ -106,6 +107,7 @@ pub(super) struct RawBuild {
     profile: Option<Profile>,
     target: Option<Spanned<String>>,
     backend: Option<Spanned<BackendPackage>>,
+    backend_fuel: Option<NonZeroU64>,
     environment: Option<Spanned<BackendEnvironment>>,
     solver_steps: Option<u32>,
     solver_depth: Option<u32>,
@@ -217,6 +219,7 @@ pub(super) fn parse_build(
         target: raw.target.map(Spanned::into_inner),
         target_span,
         backend: raw.backend.map(Spanned::into_inner),
+        backend_fuel: raw.backend_fuel,
         environment: raw.environment.map(Spanned::into_inner),
         environment_span,
         solver_steps: raw.solver_steps.unwrap_or(types::Limits::default().steps),

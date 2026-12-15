@@ -6,6 +6,7 @@
 
 use std::fs::{self, File};
 use std::io::Read;
+use std::num::NonZeroU64;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -70,6 +71,21 @@ impl Lazy {
             .get_or_init(|| load(&self.pin, &self.source))
             .as_ref()
             .map_err(|why| refusal(&self.pin, why))
+    }
+
+    /// A build can override fuel without changing any other user of this pin.
+    pub(super) fn generator(
+        self: &Arc<Self>,
+        fuel: Option<NonZeroU64>,
+    ) -> Result<Arc<dyn Backend>, Vec<Diagnostic>> {
+        match fuel {
+            Some(fuel) => Ok(Arc::new(
+                self.wasm()
+                    .map_err(Self::refused)?
+                    .with_generation_fuel(fuel),
+            )),
+            None => Ok(self.clone()),
+        }
     }
 
     fn refused(why: String) -> Vec<Diagnostic> {

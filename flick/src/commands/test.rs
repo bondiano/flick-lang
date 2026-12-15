@@ -140,7 +140,7 @@ fn prepare(
             Some(&project),
             &options.backend_options,
         ) {
-            Ok(resolved) => resolved,
+            Ok(resolved) => resolved.with_cli_fuel(options.backend_fuel),
             Err(diagnostics) => {
                 drop(progress);
                 return fail(&sources, diagnostics);

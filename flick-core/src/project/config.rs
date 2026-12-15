@@ -5,6 +5,8 @@
 
 #[cfg(feature = "native-project")]
 use std::collections::BTreeMap;
+#[cfg(feature = "native-project")]
+use std::num::NonZeroU64;
 
 use crate::codegen::Labels;
 use crate::diagnostics::Code;
@@ -278,6 +280,9 @@ pub struct Build {
     /// An exact backend package pin.
     #[cfg(feature = "native-project")]
     pub backend: Option<BackendPackage>,
+    /// Wasmtime fuel per backend generation call. Omission uses the host default.
+    #[cfg(feature = "native-project")]
+    pub backend_fuel: Option<NonZeroU64>,
     /// Backend plus host/platform; absent means the selected backend's default.
     pub environment: Option<BackendEnvironment>,
     /// Source span of `[build] environment`.
@@ -440,6 +445,8 @@ impl Default for Build {
             target_span: None,
             #[cfg(feature = "native-project")]
             backend: None,
+            #[cfg(feature = "native-project")]
+            backend_fuel: None,
             environment: None,
             environment_span: None,
             solver_steps: types::Limits::default().steps,
