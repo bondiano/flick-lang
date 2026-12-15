@@ -1,0 +1,28 @@
+/// Higher-order transformer composition: `ComposeT t u` behaves as a single
+/// `MonadTrans` stacking `t` over `u` without requiring redundant intermediate
+/// `Monad` constraints.
+module Mtl.ComposeT exposing (ComposeT(..), run)
+
+import Mtl.Classes exposing (MonadTrans(..), lift)
+
+/// Composes two monad transformers `t` and `u` into one transformer `t (u m) a`.
+type ComposeT (t : (Type -> Type) -> Type -> Type) (u : (Type -> Type) -> Type -> Type) (m : Type ->
+  Type) a =
+  | ComposeT (t (u m) a)
+
+/// Removes the `ComposeT` wrapper, preserving any captures of the underlying action.
+run : (ComposeT t u m a)^c -> (t (u m) a)^c
+let run (ComposeT action) = action
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Functor (ComposeT t u m) =
+  let map f (ComposeT action) = ComposeT (map f action)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Applicative (ComposeT t u m) =
+  let pure value = ComposeT (pure value)
+  let map2 f (ComposeT left) (ComposeT right) = ComposeT (map2 f left right)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Monad (ComposeT t u m) =
+  let flat_map f (ComposeT action) = ComposeT (flat_map (fun value -> run (f value)) action)
+
+instance (MonadTrans t, MonadTrans u) => MonadTrans (ComposeT t u) =
+  let lift action = ComposeT (lift (lift action))

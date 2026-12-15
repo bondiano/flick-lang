@@ -123,6 +123,7 @@ codegen/patterns
 codegen/pure_main
 codegen/quantified_structural
 codegen/quantified_superclasses
+codegen/quantified_compose_t
 codegen/quantified_std_containers
 codegen/question
 codegen/ranges

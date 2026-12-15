@@ -36,6 +36,8 @@ mod tests_quantified;
 #[cfg(test)]
 mod tests_quantified_cache;
 #[cfg(test)]
+mod tests_quantified_compose;
+#[cfg(test)]
 mod tests_quantified_core;
 #[cfg(test)]
 mod tests_quantified_fd;

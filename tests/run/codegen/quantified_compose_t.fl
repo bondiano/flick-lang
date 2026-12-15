@@ -1,0 +1,343 @@
+// Higher-order transformer composition (`ComposeT`) execution oracle across
+// both parenthesizations, ReaderT/WriterT/StateT/ExceptT stacks, repeated
+// transformer constructors, error short-circuiting, capture qualifiers, and
+// one-time effect evaluation over an Eff base.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+class (forall m. Monad m => Monad (t m)) => MonadTrans (t : (Type -> Type) -> Type -> Type) =
+  lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
+
+type ComposeT (t : (Type -> Type) -> Type -> Type) (u : (Type -> Type) -> Type -> Type) (m : Type ->
+  Type) a =
+  | ComposeT (t (u m) a)
+
+run_compose : (ComposeT t u m a)^c -> (t (u m) a)^c
+let run_compose (ComposeT action) = action
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Functor (ComposeT t u m) =
+  let map f (ComposeT action) = ComposeT (map f action)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Applicative (ComposeT t u m) =
+  let pure value = ComposeT (pure value)
+  let map2 f (ComposeT left) (ComposeT right) = ComposeT (map2 f left right)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Monad (ComposeT t u m) =
+  let flat_map f (ComposeT action) = ComposeT (flat_map (fun value -> run_compose (f value)) action)
+
+instance (MonadTrans t, MonadTrans u) => MonadTrans (ComposeT t u) =
+  let lift action = ComposeT (lift (lift action))
+
+type Identity a = Identity a
+
+run_id : (Identity a)^c -> a^c
+let run_id (Identity x) = x
+
+instance Functor Identity =
+  let map f (Identity x) = Identity (f x)
+
+instance Applicative Identity =
+  let pure x = Identity x
+  let map2 f (Identity a) (Identity b) = Identity (f a b)
+
+instance Monad Identity =
+  let flat_map f (Identity x) = f x
+
+type ReaderT r (m : Type -> Type) a = ReaderT (r -> m a)
+
+run_reader : (ReaderT r m a)^c -> r^d -> (m a)^(c + d)
+let run_reader (ReaderT f) r = f r
+
+ask_r : Applicative m => ReaderT r m r
+let ask_r = ReaderT (pure _)
+
+instance Functor m => Functor (ReaderT r m) =
+  let map f (ReaderT g) = ReaderT (fun r -> map f (g r))
+
+instance Applicative m => Applicative (ReaderT r m) =
+  let pure x = ReaderT (fun _ -> pure x)
+  let map2 f left right = ReaderT (fun r -> map2 f (run_reader left r) (run_reader right r))
+
+instance Monad m => Monad (ReaderT r m) =
+  let flat_map f action =
+    ReaderT (fun r -> do {
+      x <- run_reader action r
+      run_reader (f x) r
+    })
+
+instance MonadTrans (ReaderT r) =
+  let lift ma = ReaderT (fun _ -> ma)
+
+type ExceptT e (m : Type -> Type) a = ExceptT (m (Result e a))
+
+run_except : (ExceptT e m a)^c -> (m (Result e a))^c
+let run_except (ExceptT ma) = ma
+
+throw_e : Applicative m => e^c -> (ExceptT e m a)^c
+let throw_e err = ExceptT (pure (Err err))
+
+instance Functor m => Functor (ExceptT e m) =
+  let map f (ExceptT ma) = ExceptT (map (Result.map f) ma)
+
+instance Monad m => Applicative (ExceptT e m) =
+  let pure x = ExceptT (pure (Ok x))
+  let map2 f left right =
+    ExceptT
+      (do {
+        first <- run_except left
+        match first with
+        | Err e -> pure (Err e)
+        | Ok a -> do {
+          second <- run_except right
+          pure (map (f a) second)
+        }
+      })
+
+instance Monad m => Monad (ExceptT e m) =
+  let flat_map f action =
+    ExceptT
+      (do {
+        res <- run_except action
+        match res with
+        | Err e -> pure (Err e)
+        | Ok x -> run_except (f x)
+      })
+
+instance MonadTrans (ExceptT e) =
+  let lift ma = ExceptT (map Ok ma)
+
+type WriterT w (m : Type -> Type) a = WriterT (m (a, w))
+
+run_writer : (WriterT w m a)^c -> (m (a, w))^c
+let run_writer (WriterT ma) = ma
+
+tell_w : Applicative m => w^c -> (WriterT w m Unit)^c
+let tell_w output = WriterT (pure ((), output))
+
+instance Functor m => Functor (WriterT w m) =
+  let map f (WriterT ma) = WriterT (map (fun (a, w) -> (f a, w)) ma)
+
+instance (Monoid w, Applicative m) => Applicative (WriterT w m) =
+  let pure x = WriterT (pure (x, empty))
+  let map2 f (WriterT l) (WriterT r) =
+    WriterT (map2 (fun (a, w1) (b, w2) -> (f a b, combine w1 w2)) l r)
+
+instance (Monoid w, Monad m) => Monad (WriterT w m) =
+  let flat_map f (WriterT ma) =
+    WriterT
+      (do {
+        (a, w1) <- ma
+        (b, w2) <- run_writer (f a)
+        pure (b, combine w1 w2)
+      })
+
+instance Monoid w => MonadTrans (WriterT w) =
+  let lift ma = WriterT (map (_, empty) ma)
+
+type StateT s (m : Type -> Type) a = StateT (s -> m (a, s))
+
+run_state : (StateT s m a)^c -> s^d -> (m (a, s))^(c + d)
+let run_state (StateT step) s = step s
+
+add_state : Applicative m => Int -> StateT Int m Unit
+let add_state delta = StateT (fun current -> pure ((), current + delta))
+
+instance Functor m => Functor (StateT s m) =
+  let map f (StateT step) = StateT (fun s -> map (fun (a, next) -> (f a, next)) (step s))
+
+instance Monad m => Applicative (StateT s m) =
+  let pure x = StateT (fun s -> pure (x, s))
+  let map2 f left right =
+    StateT (fun s -> do {
+      (a, s1) <- run_state left s
+      (b, s2) <- run_state right s1
+      pure (f a b, s2)
+    })
+
+instance Monad m => Monad (StateT s m) =
+  let flat_map f action =
+    StateT (fun s -> do {
+      (a, s1) <- run_state action s
+      run_state (f a) s1
+    })
+
+instance MonadTrans (StateT s) =
+  let lift ma =
+    StateT (fun s -> do {
+      a <- ma
+      pure (a, s)
+    })
+
+// Generic helpers exercising Monad, Applicative, and Functor solely via MonadTrans.
+add_fee : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee fee base = do {
+  subtotal <- lift base
+  pure (subtotal + fee)
+}
+
+add_fee_mapped : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee_mapped fee base = map (+ fee) (lift base)
+
+add_two_lifted : (MonadTrans tr, Monad m) => (m Int)^c -> (m Int)^c -> (tr m Int)^c
+let add_two_lifted a b = map2 (+) (lift a) (lift b)
+
+compose_left_three :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t u) v m Int)^c
+let compose_left_three fee base = add_fee fee base
+
+compose_right_three :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT t (ComposeT u v) m Int)^c
+let compose_right_three fee base = add_fee fee base
+
+compose_four :
+  (MonadTrans t1, MonadTrans t2, MonadTrans t3, MonadTrans t4, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t1 t2) (ComposeT t3 t4) m Int)^c
+let compose_four fee base = do {
+  a <- add_fee_mapped fee base
+  b <- add_two_lifted (pure 10) (pure 5)
+  pure (a + b)
+}
+
+run_left_rwe :
+  ComposeT (ComposeT (ReaderT String) (WriterT (List String))) (ExceptT String) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_left_rwe action env =
+  run_id (run_except (run_writer (run_reader (run_compose (run_compose action)) env)))
+
+run_right_rwe :
+  ComposeT (ReaderT String) (ComposeT (WriterT (List String)) (ExceptT String)) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_right_rwe action env =
+  run_id (run_except (run_writer (run_compose (run_reader (run_compose action) env))))
+
+run_parenthesizations : Unit ->{Host.Console; AppError} Unit
+let run_parenthesizations () =
+  let left_step : ComposeT
+    (ComposeT (ReaderT String) (WriterT (List String)))
+    (ExceptT String)
+    Identity
+    Int = do {
+    base <- compose_left_three 200 (pure 2500)
+    _ <- ComposeT (ComposeT (lift (tell_w ["rate"])))
+    region <- ComposeT (ComposeT ask_r)
+    _ <- ComposeT (ComposeT (lift (tell_w [region])))
+    pure (base + 50)
+  }
+  let right_step : ComposeT
+    (ReaderT String)
+    (ComposeT (WriterT (List String)) (ExceptT String))
+    Identity
+    Int = do {
+    base <- compose_right_three 200 (pure 2500)
+    _ <- ComposeT (lift (ComposeT (tell_w ["rate"])))
+    region <- ComposeT ask_r
+    _ <- ComposeT (lift (ComposeT (tell_w [region])))
+    pure (base + 50)
+  }
+  let left_ok = run_left_rwe left_step "us"
+  let right_ok = run_right_rwe right_step "us"
+  Platform.stdout_line ("left_ok=" ++ show left_ok)
+  Platform.stdout_line ("right_ok=" ++ show right_ok)
+  Platform.stdout_line ("ok_equiv=" ++ show (left_ok == right_ok))
+
+  let left_fail : ComposeT
+    (ComposeT (ReaderT String) (WriterT (List String)))
+    (ExceptT String)
+    Identity
+    Int = do {
+    _ <- ComposeT (ComposeT (lift (tell_w ["before"])))
+    _ <- ComposeT (ComposeT (lift (lift (throw_e "out_of_stock"))))
+    _ <- ComposeT (ComposeT (lift (tell_w ["after"])))
+    pure 999
+  }
+  let right_fail : ComposeT
+    (ReaderT String)
+    (ComposeT (WriterT (List String)) (ExceptT String))
+    Identity
+    Int = do {
+    _ <- ComposeT (lift (ComposeT (tell_w ["before"])))
+    _ <- ComposeT (lift (ComposeT (lift (throw_e "out_of_stock"))))
+    _ <- ComposeT (lift (ComposeT (tell_w ["after"])))
+    pure 999
+  }
+  let left_err = run_left_rwe left_fail "us"
+  let right_err = run_right_rwe right_fail "us"
+  Platform.stdout_line ("left_err=" ++ show left_err)
+  Platform.stdout_line ("err_equiv=" ++ show (left_err == right_err))
+
+run_depth_and_repeated : Unit ->{Host.Console; AppError} Unit
+let run_depth_and_repeated () =
+  let four_action : ComposeT
+    (ComposeT (ReaderT String) (StateT Int))
+    (ComposeT (WriterT (List String)) (ExceptT String))
+    Identity
+    Int = do {
+    _ <- ComposeT (ComposeT (lift (add_state 7)))
+    _ <- ComposeT (lift (ComposeT (tell_w ["step"])))
+    compose_four 200 (pure 2500)
+  }
+  let four_out =
+    run_id
+      (run_except
+        (run_writer
+          (run_compose (run_state (run_reader (run_compose (run_compose four_action)) "us") 10))))
+  Platform.stdout_line ("four_layer=" ++ show four_out)
+
+  let repeated : ComposeT (ComposeT (ReaderT Int) (ReaderT Int)) (ReaderT Int) Identity Int = do {
+    base <- compose_left_three 77 (pure 2500)
+    r1 <- ComposeT (ComposeT ask_r)
+    r2 <- ComposeT (ComposeT (lift ask_r))
+    r3 <- ComposeT (lift ask_r)
+    pure (base + r1 + r2 + r3)
+  }
+  let repeated_out =
+    run_id (run_reader (run_reader (run_reader (run_compose (run_compose repeated)) 100) 20) 3)
+  Platform.stdout_line ("repeated=" ++ show repeated_out)
+
+run_eff_once : Unit ->{Host.Console; AppError} Unit
+let run_eff_once () =
+  let runs = Ref.make 0
+  let skipped = Ref.make 0
+  base_eff : Eff none none Int
+  let base_eff = task {
+    Ref.increment runs
+    2500
+  }
+  after_err : Eff none none Int
+  let after_err = task {
+    Ref.increment skipped
+    1
+  }
+  let eff_ok_action : ComposeT
+    (ComposeT (ReaderT String) (WriterT (List String)))
+    (ExceptT String)
+    (Eff none none)
+    Int =
+    compose_left_three 200 base_eff
+  let eff_ok =
+    await (run_except (run_writer (run_reader (run_compose (run_compose eff_ok_action)) "us")))
+  let eff_err_action : ComposeT
+    (ReaderT String)
+    (ComposeT (WriterT (List String)) (ExceptT String))
+    (Eff none none)
+    Int = do {
+    _ <- ComposeT (lift (ComposeT (lift (throw_e "abort"))))
+    compose_right_three 1 after_err
+  }
+  let eff_err =
+    await (run_except (run_writer (run_compose (run_reader (run_compose eff_err_action) "us"))))
+  Platform.stdout_line ("eff_ok=" ++ show eff_ok ++ " runs=" ++ show (Ref.get runs))
+  Platform.stdout_line ("eff_err=" ++ show eff_err ++ " skipped=" ++ show (Ref.get skipped))
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  run_parenthesizations ()
+  run_depth_and_repeated ()
+  run_eff_once ()

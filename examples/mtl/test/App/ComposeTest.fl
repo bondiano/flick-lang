@@ -1,0 +1,167 @@
+module App.ComposeTest
+
+import App.Compose exposing (
+  add_fee,
+  add_fee_mapped,
+  add_two_lifted,
+  compose_captured,
+  compose_four,
+  compose_left_three,
+  compose_right_three,
+)
+import Mtl.Classes exposing (ask, lift, put, get, tell, throw_error)
+import Mtl.ComposeT as ComposeT exposing (ComposeT(..))
+import Mtl.ExceptT as ExceptT exposing (ExceptT)
+import Mtl.Identity as Identity exposing (Identity)
+import Mtl.ReaderT as ReaderT exposing (ReaderT)
+import Mtl.StateT as StateT exposing (StateT)
+import Mtl.WriterT as WriterT exposing (WriterT)
+import Ref
+import Test exposing (expect, to)
+
+run_left_rwe :
+  ComposeT (ComposeT (ReaderT String) (WriterT (List String))) (ExceptT String) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_left_rwe action env =
+  Identity.run (ExceptT.run (WriterT.run (ReaderT.run (ComposeT.run (ComposeT.run action)) env)))
+
+run_right_rwe :
+  ComposeT (ReaderT String) (ComposeT (WriterT (List String)) (ExceptT String)) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_right_rwe action env =
+  Identity.run (ExceptT.run (WriterT.run (ComposeT.run (ReaderT.run (ComposeT.run action) env))))
+
+suite "ComposeT higher-order transformer composition" {
+  test "left and right parenthesizations match on ReaderT, WriterT and ExceptT success" {
+    left_action :
+      ComposeT (ComposeT (ReaderT String) (WriterT (List String))) (ExceptT String) Identity Int
+    let left_action = do {
+      base <- compose_left_three 200 (pure 2500)
+      _ <- ComposeT (ComposeT (lift (tell ["rate"])))
+      region <- ComposeT (ComposeT ask)
+      _ <- ComposeT (ComposeT (lift (tell [region])))
+      pure (base + 50)
+    }
+    right_action :
+      ComposeT (ReaderT String) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Int
+    let right_action = do {
+      base <- compose_right_three 200 (pure 2500)
+      _ <- ComposeT (lift (ComposeT (tell ["rate"])))
+      region <- ComposeT ask
+      _ <- ComposeT (lift (ComposeT (tell [region])))
+      pure (base + 50)
+    }
+    let left_res = run_left_rwe left_action "us"
+    let right_res = run_right_rwe right_action "us"
+    expect left_res |> to.equal (Ok (2750, ["rate", "us"]))
+    expect right_res |> to.equal left_res
+  }
+
+  test "error propagation short-circuits identically in both parenthesizations" {
+    left_fail :
+      ComposeT (ComposeT (ReaderT String) (WriterT (List String))) (ExceptT String) Identity Int
+    let left_fail = do {
+      _ <- ComposeT (ComposeT (lift (tell ["before"])))
+      _ <- ComposeT (ComposeT (lift (lift (throw_error "out_of_stock"))))
+      _ <- ComposeT (ComposeT (lift (tell ["after"])))
+      pure 999
+    }
+    right_fail :
+      ComposeT (ReaderT String) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Int
+    let right_fail = do {
+      _ <- ComposeT (lift (ComposeT (tell ["before"])))
+      _ <- ComposeT (lift (ComposeT (lift (throw_error "out_of_stock"))))
+      _ <- ComposeT (lift (ComposeT (tell ["after"])))
+      pure 999
+    }
+    let left_res = run_left_rwe left_fail "us"
+    let right_res = run_right_rwe right_fail "us"
+    expect left_res |> to.equal (Err "out_of_stock")
+    expect right_res |> to.equal left_res
+  }
+
+  test "depth-4 balanced ComposeT threads ReaderT, StateT, WriterT and ExceptT" {
+    action :
+      ComposeT
+        (ComposeT (ReaderT String) (StateT Int))
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int
+    let action = do {
+      _ <-
+        ComposeT
+          (ComposeT
+            (lift
+              (do {
+                s <- get
+                put (s + 7)
+              })))
+      _ <- ComposeT (lift (ComposeT (tell ["step"])))
+      compose_four 200 (pure 2500)
+    }
+    let out =
+      Identity.run
+        (ExceptT.run
+          (WriterT.run
+            (ComposeT.run (StateT.run (ReaderT.run (ComposeT.run (ComposeT.run action)) "us") 10))))
+    expect out |> to.equal (Ok ((2715, 17), ["step"]))
+  }
+
+  test "repeated transformer constructors compose without redundant Monad constraints" {
+    triple : ComposeT (ComposeT (ReaderT Int) (ReaderT Int)) (ReaderT Int) Identity Int
+    let triple = do {
+      base <- compose_left_three 77 (pure 2500)
+      r1 <- ComposeT (ComposeT ask)
+      r2 <- ComposeT (ComposeT (lift ask))
+      r3 <- ComposeT (lift ask)
+      pure (base + r1 + r2 + r3)
+    }
+    let mapped : ComposeT (ReaderT Int) (ReaderT Int) Identity Int = add_fee_mapped 10 (pure 32)
+    let combined : ComposeT (ReaderT Int) (ReaderT Int) Identity Int =
+      add_two_lifted (pure 20) (pure 22)
+    expect
+      (Identity.run
+        (ReaderT.run (ReaderT.run (ReaderT.run (ComposeT.run (ComposeT.run triple)) 100) 20) 3))
+    |> to.equal 2700
+    expect (Identity.run (ReaderT.run (ReaderT.run (ComposeT.run mapped) 1) 2)) |> to.equal 42
+    expect (Identity.run (ReaderT.run (ReaderT.run (ComposeT.run combined) 1) 2)) |> to.equal 42
+  }
+
+  test "captures and one-time effect evaluation survive composed Eff stacks" {
+    let runs = Ref.make 0
+    let skipped = Ref.make 0
+    base : Eff none none Int
+    let base = task {
+      Ref.increment runs
+      2500
+    }
+    after_err : Eff none none Int
+    let after_err = task {
+      Ref.increment skipped
+      1
+    }
+    let fee = 200
+    ok_action : ComposeT (ReaderT String) (ExceptT String) (Eff none none) Int
+    let ok_action = compose_captured (+ fee) base
+    let ok_result = await (ExceptT.run (ReaderT.run (ComposeT.run ok_action) "us"))
+    expect ok_result |> to.equal (Ok 2700)
+    expect (Ref.get runs) |> to.equal 1
+
+    err_action :
+      ComposeT
+        (ReaderT String)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        (Eff none none)
+        Int
+    let err_action = do {
+      _ <- ComposeT (lift (ComposeT (lift (throw_error "abort"))))
+      add_fee 1 after_err
+    }
+    let err_result =
+      await (ExceptT.run (WriterT.run (ComposeT.run (ReaderT.run (ComposeT.run err_action) "us"))))
+    expect err_result |> to.equal (Err "abort")
+    expect (Ref.get skipped) |> to.equal 0
+  }
+}

@@ -272,10 +272,71 @@ invariants: unordered hash collections (`HashMap`, `HashSet`) omit `Ord` and
 `Hash` because their layout depends on a custom `EqHash` witness rather than
 a canonical order; lazy sequences (`Seq`) omit eager `Eq`/`Ord`/`Hash`/`Show`
 and `Schema.Serializable` because they may be infinite; and `Redacted` masks
-`Show` and omits `Schema.Serializable` to avoid leaking secrets. Value
-sendability across task/actor boundaries is a compiler-owned boundary check
+`Show` and omits `Schema.Serializable` to avoid leaking secrets. Value sendability across task/actor boundaries is a compiler-owned boundary check
 rather than a user-implementable class, so `std` does not declare a `Sendable`
 type class.
+
+### Composing transformers
+
+Quantified superclasses also close over higher-order transformer composition.
+`ComposeT t u` stacks two `MonadTrans` layers into a single transformer whose
+`Functor`, `Applicative`, `Monad`, and `MonadTrans` instances derive every
+intermediate dictionary from `MonadTrans t`, `MonadTrans u`, and `Monad m`
+alone:
+
+```flick
+# class (forall m. Monad m => Monad (t m)) =>
+#   MonadTrans (t : (Type -> Type) -> Type -> Type) =
+#   lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
+#
+type ComposeT
+  (t : (Type -> Type) -> Type -> Type)
+  (u : (Type -> Type) -> Type -> Type)
+  (m : Type -> Type)
+  a = ComposeT (t (u m) a)
+
+run_compose : (ComposeT t u m a)^c -> (t (u m) a)^c
+let run_compose (ComposeT action) = action
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Functor (ComposeT t u m) =
+  let map f (ComposeT action) = ComposeT (map f action)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Applicative (ComposeT t u m) =
+  let pure value = ComposeT (pure value)
+  let map2 f (ComposeT left) (ComposeT right) = ComposeT (map2 f left right)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Monad (ComposeT t u m) =
+  let flat_map f (ComposeT action) =
+    ComposeT (flat_map (fun value -> run_compose (f value)) action)
+
+instance (MonadTrans t, MonadTrans u) => MonadTrans (ComposeT t u) =
+  let lift action = ComposeT (lift (lift action))
+
+add_fee : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee fee base = do {
+  subtotal <- lift base
+  pure (subtotal + fee)
+}
+
+compose_left :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t u) v m Int)^c
+let compose_left fee base = add_fee fee base
+
+compose_right :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT t (ComposeT u v) m Int)^c
+let compose_right fee base = add_fee fee base
+```
+
+Both parenthesizations (`ComposeT (ComposeT t u) v` and
+`ComposeT t (ComposeT u v)`) resolve `MonadTrans`, `Monad`, `Applicative`, and
+`Functor` without explicit intermediate `Monad` constraints, including repeated
+transformer constructors and transformers with contexts such as `Monoid w`.
+Evidence resolution guarantees well-typed, coherent dictionaries; algebraic
+`Functor`, `Applicative`, `Monad`, and `MonadTrans` laws remain separate from
+dictionary existence and are verified by tests on concrete composed stacks
+rather than universally proved by the checker.
 
 ## Resolution
 
@@ -347,6 +408,18 @@ The budget is per definition: `solver-steps` (100 000) and `solver-depth`
 restrictions still apply, but context-assisted FD improvement is not a proof
 of unbounded termination. Every resolution and improvement retry consumes
 the budget; running out is never a success.
+
+For deep quantified transformer stacks under the default limits:
+
+| Stack shape (depth `d`) | Solver steps | Solver max depth | Observed guard under default limits |
+| - | - | - | - |
+| Direct abstract stack `t1 (… (td m) …)` with `d` lifts | `3d + 3` with canonical cache (99 at `d = 32`; `O(d²)` dict nodes) | `d + 1` (33 at `d = 32`) | Parser nesting stops raw syntax at `200` (`FLICK-S007`); tight budgets emit `FLICK-C009` |
+| Linear `ComposeT` chain (left or right, distinct leaves) | `2d + 6` (70 at `d = 32`; `2d + 11` dict nodes) | `d` (32 at `d = 32`) | Via type aliases: passes at `d = 256`, emits `FLICK-C009` at `d = 257` |
+| Balanced binary `ComposeT` tree (distinct leaves) | `2d + 6` (70 at `d = 32`; `2d + 11` dict nodes) | `⌈log₂ d⌉ + 1` (6 at `d = 32`) | Repeated-leaf doubling aliases reuse cached subtrees (1 024 leaves in 36 steps, depth 11); exceeding `solver-steps` emits `FLICK-C009` |
+
+All three failure boundaries emit structured diagnostics (`FLICK-S007` or
+`FLICK-C009`) without stack overflow. The reference model (`flick-model`)
+enforces an independent entailment depth guard of `64` (`ElabError::DepthLimit`).
 
 ## Records and tuples
 
