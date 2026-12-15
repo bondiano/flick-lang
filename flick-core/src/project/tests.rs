@@ -3,17 +3,16 @@ use std::io;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use super::config::{Build, Config, Kind};
+use super::config::{Config, Kind};
 #[cfg(feature = "native-project")]
 use super::discover;
 use super::{
     Host, Project, check, companion_module, compile, is_companion, is_module_name, module_name,
     module_path, normalize,
 };
-use crate::diagnostics::{Severity, codes};
+use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::implicit_packages::IMPLICIT_PACKAGES;
 use crate::source::SourceMap;
-use crate::types::Thresholds;
 
 struct Memory(BTreeMap<PathBuf, String>);
 
@@ -68,32 +67,22 @@ fn library(sources: &mut SourceMap) -> Project {
         root: PathBuf::from("/p"),
         config_file: sources.add("flick.toml", ""),
         workspace: None,
-        config: Config {
-            kind: Kind::Lib,
-            source_dir: "src".into(),
-            test_dir: "test".into(),
-            proof_dir: "proofs".into(),
-            entries: Vec::new(),
-            dependencies: Vec::new(),
-            std_prelude: true,
-            target_dependencies: Vec::new(),
-            package: None,
-            host: None,
-            build: Build::default(),
-            #[cfg(feature = "native-project")]
-            targets: BTreeMap::new(),
-            sql_dialect: Default::default(),
-            allow: Vec::new(),
-            max_params_by_function: Vec::new(),
-            no_let_assert: false,
-            unused_proof_premises: false,
-            thresholds: Thresholds::default(),
-            #[cfg(feature = "native-project")]
-            plugins: BTreeMap::new(),
-            #[cfg(feature = "native-project")]
-            tools: BTreeMap::new(),
-        },
+        config: Config::default(),
     }
+}
+
+/// Check a lint fixture in a project that explicitly permits partial bindings.
+pub(crate) fn check_allowing_let_assert(text: &str) -> Vec<Diagnostic> {
+    let host = memory(&[("src/Probe.fl", text)]);
+    let mut sources = SourceMap::default();
+    let mut project = library(&mut sources);
+    project.config.no_let_assert = false;
+    check(
+        &host,
+        &mut sources,
+        Some(&project),
+        &[project.source_root().join("Probe.fl")],
+    )
 }
 
 fn run_library(host: &Memory, roots: &[&str]) -> Vec<String> {

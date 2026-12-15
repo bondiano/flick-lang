@@ -59,8 +59,7 @@ enum RawScript {
 struct RawLint {
     #[serde(default)]
     allow: Vec<Spanned<String>>,
-    #[serde(default)]
-    no_let_assert: bool,
+    no_let_assert: Option<bool>,
     #[serde(default)]
     unused_proof_premises: bool,
     max_function_lines: Option<Spanned<i64>>,
@@ -403,7 +402,7 @@ fn config(
         sql_dialect,
         allow,
         max_params_by_function,
-        no_let_assert: lint.no_let_assert,
+        no_let_assert: lint.no_let_assert.unwrap_or(super::DEFAULT_NO_LET_ASSERT),
         unused_proof_premises: lint.unused_proof_premises,
         thresholds,
         plugins,

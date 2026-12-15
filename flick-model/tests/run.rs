@@ -19,6 +19,9 @@ use flick_model::syntax::Path as ModelPath;
 use flick_model::translate::instance;
 use flick_test_support::entries;
 
+#[path = "support/fixture.rs"]
+mod fixture;
+
 /// Steps a case may take: enough for every case listed, few enough that a
 /// loop in the model fails fast.
 const FUEL: u64 = 50_000_000;
@@ -201,8 +204,8 @@ fn model_prints_what_the_builds_print() {
         let file = root().join(format!("{case}.fl"));
         let expected = fs::read_to_string(root().join(format!("{case}.stdout")))
             .expect("every case has a `.stdout`");
-        let modules = match run::compile(&file) {
-            Ok(m) => m,
+        let modules = match fixture::compile(&file) {
+            Ok(modules) => modules,
             Err(e) => {
                 failures.push(format!("{case}: does not compile:\n{e}"));
                 continue;
@@ -308,7 +311,7 @@ fn every_case() -> Vec<String> {
 /// Why the model does not run `case` as the builds do; `None` when it does.
 fn gap(case: &str, portable: bool) -> Option<String> {
     let file = root().join(format!("{case}.fl"));
-    let Ok(modules) = run::compile(&file) else {
+    let Ok(modules) = fixture::compile(&file) else {
         return Some("does not compile alone".to_owned());
     };
     let program = run::program(&modules);

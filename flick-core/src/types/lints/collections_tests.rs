@@ -1,5 +1,5 @@
-use crate::diagnostics::codes;
-use crate::types::lint_tests::{HEAD, assert_fix, check, fixed};
+use crate::diagnostics::{Severity, codes};
+use crate::types::lint_tests::{HEAD, assert_fix, check, check_allowing_let_assert, fixed};
 
 const NUMS: &str = "import List\n\nf : List Float -> Option Float\n";
 const ANY: &str = "import List\n\nf : List Float -> Bool\n";
@@ -139,8 +139,13 @@ fn t047_marks_fix_unsafe_for_partial_or_opaque_predicates() {
         "first : List Int -> Option Int\nlet first items = List.head (List.filter (fun n -> Int.unsafe_div 10 n > 1) items)\n",
     ];
     for body in cases {
-        let text = format!("{HEAD}{body}");
-        let diagnostics = check(&text);
+        // This in-memory project has no implicit Std.Prelude.
+        let text = format!("{HEAD}import List\nimport Int\n{body}");
+        let diagnostics = check_allowing_let_assert(&text);
+        assert!(
+            diagnostics.iter().all(|d| d.severity != Severity::Error),
+            "{body}: {diagnostics:?}"
+        );
         let warning = diagnostics
             .iter()
             .find(|d| d.code == codes::T047)

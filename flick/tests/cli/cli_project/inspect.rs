@@ -120,3 +120,100 @@ fn inspect_output_release_matches_build_release() {
     assert_eq!(code(&debug_inspected), Some(0), "{debug_inspected:?}");
     assert_ne!(String::from_utf8_lossy(&debug_inspected.stdout), expected);
 }
+
+#[test]
+fn inspect_defects_traces_resolved_references_and_rechecks_edits() {
+    let manifest = format!(
+        "{LIB}\n[dependencies]\nstd = \"{}\"\n[lint]\nno-let-assert = false\n",
+        env!("CARGO_PKG_VERSION")
+    );
+    let first = r#"module Lib.Start exposing (first)
+
+first : List String -> String
+let first stops =
+  let names = stops
+  let assert [name, ..._] = names as "empty route"
+  name
+"#;
+    let routes = r#"module Lib.Routes exposing (..)
+
+import Lib.Start as Route
+import Effect
+import Exit
+
+check_route : List String -> Unit
+let check_route stops = ignore (Route.first stops)
+
+missing : Int -> String
+let missing n = if n == 0 then todo "missing" else show n
+
+abort : String ->{} String
+let abort text = Effect.die text
+
+quotient : Int -> Int
+let quotient n = Int.unsafe_div 12 n
+
+data : String -> Exit e String
+let data reason = Exit.die reason
+
+type error EmptyRoute
+safe : List String ->{; EmptyRoute} String
+let safe stops =
+  let [name, ..._] = stops else Fail.fail EmptyRoute
+  name
+
+later : String -> String
+let rec later s = if s == "" then missing 0 else later ""
+
+alias : List String -> String
+let alias = Route.first
+
+unsafe_route : List String ->{} String
+let unsafe_route stops = Effect.or_die (safe stops)
+
+unsafe_layer : Layer ri e ro -> Layer ri none ro
+let unsafe_layer x = Layer.or_die x
+"#;
+    let dir = project(
+        "cli_inspect_defects",
+        &[
+            ("flick.toml", &manifest),
+            ("src/Lib/Start.fl", first),
+            ("src/Lib/Routes.fl", routes),
+        ],
+    );
+    let inspect = |module: &str| {
+        let out = flick_in(&dir, &["inspect", module, "--emit", "defects"]);
+        assert_eq!(code(&out), Some(0), "{out:?}");
+        String::from_utf8(out.stdout).expect("utf-8 report")
+    };
+    assert_eq!(
+        inspect("Lib.Routes"),
+        "Potential defects in Lib.Routes\n\
+         Lib.Routes.abort -> Effect.die (Lib.Routes:14)\n\
+         Lib.Routes.alias -> Lib.Start.first -> let assert (Lib.Start:6)\n\
+         Lib.Routes.check_route -> Lib.Start.first -> let assert (Lib.Start:6)\n\
+         Lib.Routes.later -> Lib.Routes.missing -> todo (Lib.Routes:11)\n\
+         Lib.Routes.missing -> todo (Lib.Routes:11)\n\
+         Lib.Routes.quotient -> Int.unsafe_div (Lib.Routes:17)\n\
+         Lib.Routes.unsafe_layer -> Layer.or_die (Lib.Routes:38)\n\
+         Lib.Routes.unsafe_route -> Effect.or_die (Lib.Routes:35)\n"
+    );
+
+    fs::write(
+        dir.join("src/Lib/Start.fl"),
+        first
+            .replace("let assert", "let")
+            .replace("as \"empty route\"", "else \"unknown\""),
+    )
+    .expect("edit");
+    assert_eq!(
+        inspect("Lib.Start"),
+        "Potential defects in Lib.Start\nNo known defect sources found.\n"
+    );
+    let after = inspect("Lib.Routes");
+    assert!(
+        !after.contains("Lib.Start") && after.contains("Effect.die"),
+        "{after}"
+    );
+}

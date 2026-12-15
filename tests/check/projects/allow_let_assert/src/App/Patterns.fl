@@ -1,0 +1,19 @@
+module App.Patterns exposing (..)
+
+asserted : List Int -> Int
+let asserted items =
+  let assert [x, ...rest] = items as "no items"
+  x + List.length rest
+
+first_some : List (Option Float) -> Option Float
+let first_some options = do {
+  let assert [first, ..._rest] = options
+  x <- first
+  pure (x + 1)
+}
+
+always : (Float, Float) -> Float
+let always pair =
+  let assert (a, b) = pair
+  //  ^^^^^^ FLICK-T025 `let assert` cannot fail, use `let`
+  a + b

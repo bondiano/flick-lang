@@ -208,8 +208,10 @@ async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
   // 2. Partition tests/language/test/Language/*.fl into batches of 4 suites so
   // each emitted .fvm image stays well within #992's 2M CBOR verifier budget.
   const testDir = path.join(languageDir, "test", "Language");
-  // the official packages the corpus declares
-  const dependencies = readFileSync(path.join(languageDir, "flick.toml"), "utf8").match(/^\[dependencies\]\n(?:.+\n?)*/m)[0];
+  // Batches need the same packages and lint policy as the native suite.
+  const settings = readFileSync(path.join(languageDir, "flick.toml"), "utf8")
+    .split(/(?=^\[)/m)
+    .filter((table) => /^\[(?:lint|dependencies)\]/.test(table));
   const suiteFiles = readdirSync(testDir)
     .filter((name) => name.endsWith(".fl"))
     .sort();
@@ -246,7 +248,7 @@ async function verifyLanguageCorpus(vmWasm, flickBin, workDir, seed, env) {
           'profile = "debug"',
           'target = "vm"',
           "",
-          dependencies,
+          ...settings,
         ].join("\n"),
       );
       cpSync(path.join(languageDir, "src", "Language"), stageSrc, { recursive: true });

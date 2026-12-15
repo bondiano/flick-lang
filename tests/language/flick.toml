@@ -6,6 +6,10 @@ entry = "Language.Main"
 source-dir = "src"
 test-dir = "test"
 
+[lint]
+# Language.Effects checks the runtime defect of a failed assertion.
+no-let-assert = false
+
 [build]
 out-dir = "dist"
 profile = "debug"

@@ -205,7 +205,7 @@ See [modules.md](../modules/).
 | `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
 | `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
-| `assert` | `let assert` binds a pattern that may not match, and fails when it does not | `let assert [x, ..._] = xs as "no items"` |
+| `assert` | With `no-let-assert = false`, a failed pattern in `let assert` raises a defect | `let assert [x, ..._] = xs as "no items"` |
 | `type` | declares an ADT, `type alias` a transparent alias | `type Shape = Circle Float \| Empty` |
 | `opaque` | hides a type's representation outside its module | `opaque type alias UserId = String` |
 | `where` | the predicate of a `refined` type; the goal of a `proof` or a `law`; a filter in `sql { … }` | `where user.id == params.id` |

@@ -38,7 +38,7 @@ dialect = "postgresql"
 
 [lint]
 allow = ["FLICK-T021"]
-no-let-assert = false
+no-let-assert = true
 short-functions = "require"
 unused-proof-premises = false
 max-function-lines = 60
@@ -66,7 +66,7 @@ max-params = 4
 | `build.labels` | what a release build labels `Module.name` for debugging tools: `"all"` (the values of every type marked `@label`: atoms, views, actions), `"components"` (those of the kind `component`: views and actions) or `"none"`; debug labels all; `flick build --labels` overrides it | `"all"` |
 | `sql.dialect` | the SQL dialect of `sql table` and `sql { … }` (see [sql.md](../sql/)): `"postgresql"` or `"sqlite"`; `"mysql"`, `"clickhouse"` and `"oracle"` are recognized but not supported yet | `"postgresql"` |
 | `lint.allow` | warning codes not reported, such as `"FLICK-T021"`; errors cannot be turned off | `[]` |
-| `lint.no-let-assert` | `true` makes every `let assert` an error (`FLICK-T027`), in `flick check`, `build`, `test` and the editor | `false` |
+| `lint.no-let-assert` | Reject `let assert` in blocks (`FLICK-T027`) in `flick check`, `build`, `test` and the editor. Set to `false` to allow [pattern assertions](../types/#patterns) for internal invariants. | `true` |
 | `lint.short-functions` | `"require"` makes a `fun`, a section, an application hole or a composition with a shorter equivalent form (the function itself, an accessor, an operator, a partial application, an operator or expression section, an application hole) an error with a safe fix (`FLICK-T097`), `"warn"` a warning, `"off"` reports nothing | `"require"` |
 | `lint.unused-proof-premises` | `true` warns about unused premises in checked proofs (`FLICK-T092`), in `flick prove` and the editor | `false` |
 | `lint.max-function-lines` | lines of a function body past which `FLICK-T036` warns | `60` |

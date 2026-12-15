@@ -419,6 +419,30 @@ let main () =
 }
 
 #[test]
+fn let_assert_is_rejected_by_default_and_rechecked_after_manifest_edits() {
+    let source = "module App.Main exposing (first)\nfirst : List Int -> Int\nlet first xs =\n  let assert [x, ..._] = xs\n  x\n";
+    let manifest = "schema-version = 1\n[project]\nkind = \"lib\"\n";
+    let dir = common::project(
+        "check_let_assert",
+        &[("flick.toml", manifest), ("src/App/Main.fl", source)],
+    );
+    for (lint, allowed) in [
+        ("", false),
+        ("[lint]\nno-let-assert = false\n", true),
+        ("[lint]\n", false),
+    ] {
+        fs::write(dir.join("flick.toml"), format!("{manifest}{lint}")).expect("manifest");
+        let out = common::flick_in(&dir, &["check"]);
+        assert_eq!(out.status.success(), allowed, "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).contains("FLICK-T027"),
+            !allowed,
+            "{out:?}"
+        );
+    }
+}
+
+#[test]
 fn t047_fix_does_not_short_circuit_partial_filter_predicate() {
     let text = r#"module App.Main exposing (main)
 
@@ -437,7 +461,8 @@ main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (show (first [Some 1, None]))
 "#;
-    let files = [("flick.toml", common::APP), ("src/App/Main.fl", text)];
+    let manifest = format!("{}\n[lint]\nno-let-assert = false\n", common::APP);
+    let files = [("flick.toml", manifest.as_str()), ("src/App/Main.fl", text)];
     let dir = common::project("check_fix_t047_partial_pred", &files);
     let fixed_out = common::flick_in(&dir, &["check", "--fix", "--only", "T047"]);
     assert_eq!(fixed_out.status.code(), Some(0), "{fixed_out:?}");

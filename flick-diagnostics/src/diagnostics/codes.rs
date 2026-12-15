@@ -86,7 +86,7 @@ codes! {
     T024 = Types 24, "type hole";
     T025 = Types 25, "`let assert` with a pattern that matches every value";
     T026 = Types 26, "`let assert` outside a block";
-    T027 = Types 27, "`let assert` in a project with `[lint] no-let-assert`";
+    T027 = Types 27, "`let assert` without an explicit opt-in";
     T028 = Types 28, "`else ()` an `if` does not need";
     T029 = Types 29, "`do` over `Eff`, which a `task` with direct calls says";
     T030 = Types 30, "a binding of a `do` block only returned";

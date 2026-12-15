@@ -34,7 +34,7 @@ const origin = Astro.site?.origin ?? "";
 const prefix = `${base}${ru ? "/ru" : ""}`;
 const text = texts(locale);
 const title = text("Flick — Functions that do what they say", "Flick — сигнатура как контракт");
-const description = text("Flick checks the services and errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и возможные ошибки функций по их сигнатурам. Компилируйте код в JavaScript, Go или WebAssembly либо запускайте его на Flick VM.");
+const description = text("Flick checks the services and typed errors in function signatures. Compile to JavaScript, Go or WebAssembly. Run code directly on the built-in Flick VM.", "Flick проверяет зависимости и типизированные ошибки функций по их сигнатурам. Компилируйте код в JavaScript, Go или WebAssembly либо запускайте его на Flick VM.");
 const heroHtml = renderToString(uiRenderStatic(await runPromise<Ui>(() => initial_view(ru))));
 
 const repository = "https://github.com/bondiano/flick-lang";
@@ -43,7 +43,7 @@ const signatureLine = (loadView ?? "").split("\n").findIndex((line) => line.star
 
 const legend = [
   { line: "needs", names: [["Users", "users"], ["Log", "log"]], body: text("The services it needs. A call to any other service does not compile.", "Функции нужны оба сервиса. Без `Log` в сигнатуре код не скомпилируется.") },
-  { line: "fails", names: [["NotFound", "fails"]], body: text("How it can fail. Handle it with `try`, or it stays in the caller's signature.", "Пользователь не найден. Обработайте ошибку через `try` или укажите её в сигнатуре вызывающей функции.") },
+  { line: "fails", names: [["NotFound", "fails"]], body: text("The user was not found. Handle this error with `try`, or it stays in the caller's signature.", "Пользователь не найден. Обработайте ошибку через `try` или укажите её в сигнатуре вызывающей функции.") },
   { line: "returns", names: [["UserView", "returns"]], body: text("What it returns. The body gets there with plain calls: no `yield`, no `flatMap`.", "Тип результата. В теле функции достаточно обычных вызовов без `yield` и `flatMap`.") },
 ];
 
@@ -126,7 +126,7 @@ const names: Record<Stop, string> = {
         <div class="hero-copy">
           <h1 id="hero-title">{text("Functions that", "Сигнатура —")}<br /><span>{text("do what they say.", "это контракт.")}</span></h1>
           <div class="hero-support">
-            <p>{text("Flick is a language for the browser, server and CLI. A function’s signature tells you which services it needs and how it can fail. The compiler checks both.", "Flick — язык для браузера, сервера и CLI. В сигнатуре функции указывают её зависимости и возможные ошибки. Компилятор сверяет их с кодом.")}</p>
+            <p>{text("Flick is a language for the browser, server and CLI. A function’s signature lists the services it needs and the typed errors it can raise. The compiler checks both.", "Flick — язык для браузера, сервера и CLI. В сигнатуре функции указывают нужные ей сервисы и типизированные ошибки. Компилятор сверяет их с кодом.")}</p>
             <p>{text("Compile to JavaScript, Go or ", "Компилируйте код в JavaScript, Go или ")}<a href="#wasm-title">WebAssembly</a>{text(". Run code directly on ", " либо запускайте его на встроенной ")}<a href="#vm-title">Flick VM</a>.</p>
           </div>
           <div class="hero-actions">
@@ -151,7 +151,7 @@ const names: Record<Stop, string> = {
         </nav>
         <section class="stop" style={place("read")} aria-labelledby="read-title">
           <h2 id="read-title">{text("Read the signature", "Как читать сигнатуру")}</h2>
-          <p class="stop-lead" set:html={inlineCode(text("Every named function has one, right above its `let`. It is the whole contract: what the function takes, what it needs, how it can fail and what it returns.", "У каждой именованной функции есть сигнатура. В строке над `let` указаны типы аргументов и результата, нужные сервисы и возможные ошибки."))} />
+          <p class="stop-lead" set:html={inlineCode(text("Every top-level function has a signature above its `let`. It lists the argument and return types, required services and typed errors. Runtime defects stay outside the signature.", "У каждой функции верхнего уровня над `let` есть сигнатура. В ней указаны типы аргументов и результата, нужные сервисы и типизированные ошибки. Дефекты в сигнатуру не входят."))} />
           <div class="read-grid">
             <div class="read-code">
               <Sample name="load_view" focus={signatureLine} />
@@ -244,7 +244,7 @@ const names: Record<Stop, string> = {
           <h2 id="unread-title">{text("For code you didn't write", "Как читать чужой код")}</h2>
           <div class="split">
             <div class="split-text">
-              <p class="stop-lead">{text("A teammate, a library or a model wrote it, and now you are reviewing it. The signature tells you what it needs and how it fails before you read the body.", "Код написал коллега, автор библиотеки или языковая модель? Начните с сигнатуры. В ней видны зависимости и возможные ошибки функции.")}</p>
+              <p class="stop-lead">{text("A teammate, a library or a model wrote it, and now you are reviewing it. The signature shows you the dependencies and typed errors before you read the body.", "Код написал коллега, автор библиотеки или языковая модель? Начните с сигнатуры. В ней видны зависимости и типизированные ошибки функции.")}</p>
           <p class="stop-text" set:html={inlineCode(text("Mistakes are compile errors with codes. `flick explain FLICK-E002` explains one, and `--diagnostics json` gives tools one event per line. The source stays about as long as the same app in Go and React: 29,979 tokens against 29,778 by GPT's tokenizer on 2026-11-18, for this one app. `node tools/tokens/index.mjs` repeats the count.", "Если код не соответствует сигнатуре, компилятор укажет на ошибку. Команда `flick explain FLICK-E002` объяснит ошибку из примера. С флагом `--diagnostics json` каждое сообщение выводится отдельной строкой в формате JSON. В коде Conduit токенизатор GPT насчитал 29 979 токенов для Flick и 29 778 для Go и React (18 ноября 2026 года). Повторить подсчёт можно командой `node tools/tokens/index.mjs`."))} />
             </div>
             <div class="sign-panel sign-output">
@@ -268,7 +268,7 @@ const names: Record<Stop, string> = {
             <ul class="proved">
               <li><b>{text("Well-typed programs do not get stuck", "Корректно типизированные программы не застревают")}</b><code>T1</code></li>
               <li><b>{text("Pure code makes only pure steps", "Чистое вычисление состоит только из чистых шагов")}</b><code>T2a</code></li>
-              <li><b>{text("Runtime code keeps to its row", "Возможны только эффекты и ошибки из строки эффектов")}</b><code>T2b</code></li>
+              <li><b>{text("Runtime code keeps to its row", "Эффекты и типизированные ошибки остаются в пределах строки эффектов")}</b><code>T2b</code></li>
               <li><b>{text("Code uses a region only while it is live", "К региону можно обращаться только до его закрытия")}</b><code>T4′</code></li>
             </ul>
           </div>

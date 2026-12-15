@@ -5,6 +5,8 @@
 // shared by the modules below, loaded once
 #[path = "../support/causes.rs"]
 pub mod causes;
+#[path = "../support/fixture.rs"]
+mod fixture;
 mod live_support;
 #[path = "../support/recovery.rs"]
 mod recovery;

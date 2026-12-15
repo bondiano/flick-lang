@@ -1,7 +1,7 @@
 ---
 title: Flick за несколько минут
 description: От первой функции до эффектов, библиотек и инструментов Flick на коротких примерах.
-source_hash: c199104c52f95c67
+source_hash: 61e1c93286bb569c
 ---
 
 Начнём со списка станций и напишем приложение командной строки.
@@ -82,19 +82,20 @@ let seat_label seat =
 let labels = (seat_label None, seat_label (Some 4))   // ("A?", "A04")
 ```
 
-Промежуточные выражения в блоке и `if` без `else` должны возвращать `()` типа `Unit`. Чтобы отбросить другое значение, используйте `ignore`. Пишите `let assert`, только если уверены, что образец подойдёт. При несовпадении во время выполнения возникнет дефект.
+Промежуточные выражения в блоке и `if` без `else` должны возвращать `()` типа `Unit`. Чтобы отбросить другое значение, используйте `ignore`.
+
+По типу результата `Option String` видно, что у маршрута может не быть первой остановки. Если список пуст, `else` возвращает `None` из самой функции. В стандартной библиотеке так работает `List.head`.
 
 ```flick
-first : List String -> String
+first : List String -> Option String
 let first stops =
-  let assert [name, ..._] = stops as "empty route"
-  name
+  let [name, ..._] = stops else None
+  Some name
 
-check_route : List String -> Unit
-let check_route stops = ignore (first stops)
+let starts = (first [], first ["Oslo", "Bergen"])   // (None, Some "Oslo")
 ```
 
-[Блоки](../../reference/bindings/#блоки) · [Ветка `else`](../../reference/bindings/#сопоставление-с-let--else) · [Проверка образца](../../reference/types/#образцы)
+[Блоки](../../reference/bindings/#блоки) · [Ветка `else`](../../reference/bindings/#сопоставление-с-let--else) · [Образцы](../../reference/types/#образцы)
 
 ## 4. Функции и обратные вызовы
 

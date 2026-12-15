@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::slice;
 
+use crate::fixture;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
@@ -53,7 +54,7 @@ fn stage3_language_suites_pass_with_zero_leaks() {
     for &(suite, _) in &suites {
         files.push(lang_root.join(format!("test/Language/{suite}.fl")));
     }
-    let modules = run::compile_files(&files).expect("language suites compile");
+    let modules = fixture::compile_files(&files, Some(false)).expect("language suites compile");
     let entries: Vec<_> = suites
         .iter()
         .map(|&(s, _)| ModelPath::new(&format!("Language.{s}"), "tests"))

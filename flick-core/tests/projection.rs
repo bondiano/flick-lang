@@ -17,6 +17,9 @@ use flick_core::source::SourceMap;
 use flick_core::types::builtins;
 use flick_test_support::{files as fixture_files, par_map};
 
+#[path = "../../tests/fixture.rs"]
+mod fixture;
+
 struct Files;
 
 impl Host for Files {
@@ -26,6 +29,12 @@ impl Host for Files {
 
     fn display(&self, path: &Path) -> String {
         path.display().to_string()
+    }
+
+    // Keep the stage rules of standalone files for this corpus.
+    #[cfg(feature = "native-project")]
+    fn stages_by_class(&self, _: &project::Project) -> bool {
+        false
     }
 
     fn packages(&self) -> Option<&'static [&'static str]> {
@@ -45,7 +54,8 @@ fn projection_and_executable_share_the_analysis() {
     par_map(&paths, |path| {
         let roots = [path.clone()];
         let mut sources = SourceMap::default();
-        let analysis = project::analyze(&Files, &mut sources, None, &roots);
+        let project = fixture::project(path, &mut sources);
+        let analysis = project::analyze(&Files, &mut sources, project.as_ref(), &roots);
         // warnings are fine: programs may leave names unused or `echo` values
         assert!(
             analysis
@@ -56,7 +66,10 @@ fn projection_and_executable_share_the_analysis() {
             path.display(),
             analysis.diagnostics
         );
-        let (_, compilation) = project::compile(&Files, &mut SourceMap::default(), None, &roots);
+        let mut build_sources = SourceMap::default();
+        let project = fixture::project(path, &mut build_sources);
+        let (_, compilation) =
+            project::compile(&Files, &mut build_sources, project.as_ref(), &roots);
         let fingerprint =
             analysis_fingerprint(&analysis.compilation).expect("publishable fingerprint");
         assert_eq!(

@@ -370,6 +370,8 @@ pub struct ExpandArguments {
 pub enum Representation {
     Ast,
     TypedIr,
+    /// Trace references to known sources of runtime defects.
+    Defects,
     Output,
     Iface,
     Variance,

@@ -392,7 +392,7 @@ fn a_changed_library_project_or_compiler_checks_again() {
     fs::write(&config, moved).expect("write");
     assert_eq!(flick(&root, "cache", &["check"]), Some(0));
     // one that it reads does not
-    fs::write(&config, format!("{app}\n[lint]\nno-let-assert = true\n")).expect("write");
+    fs::write(&config, format!("{app}\n[lint]\nno-let-assert = false\n")).expect("write");
     assert_eq!(flick(&root, "cache", &["check"]), Some(1));
 
     // the sources of a path library
