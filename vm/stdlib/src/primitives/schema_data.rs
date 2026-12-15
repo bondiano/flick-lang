@@ -153,9 +153,53 @@ pub(super) fn record_from_entries(
         }
     }
     if sorted {
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
+        sort_utf16_entries(&mut fields);
     }
     alloc_utf16_record(heap, fields)
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sort_utf16_entries(items: &mut [(Vec<u16>, Value)]) {
+    let n = items.len();
+    let mut gap = 1usize;
+    while gap < n / 3 {
+        gap = gap * 3 + 1;
+    }
+    while gap > 0 {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap && items[j - gap].0 > items[j].0 {
+                items.swap(j - gap, j);
+                j -= gap;
+            }
+        }
+        gap /= 3;
+    }
+}
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(crate) fn sort_named_utf16_values(items: &mut [(String, Value)]) {
+    let n = items.len();
+    let mut gap = 1usize;
+    while gap < n / 3 {
+        gap = gap * 3 + 1;
+    }
+    while gap > 0 {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap
+                && items[j - gap]
+                    .0
+                    .encode_utf16()
+                    .cmp(items[j].0.encode_utf16())
+                    .is_gt()
+            {
+                items.swap(j - gap, j);
+                j -= gap;
+            }
+        }
+        gap /= 3;
+    }
 }
 
 pub(super) fn record_lookup(
@@ -354,7 +398,7 @@ fn xml_node(
                 for [key, val] in fields.as_chunks::<2>().0 {
                     sorted.push((heap.utf16_units(key)?, val.representation()));
                 }
-                sorted.sort_by(|a, b| a.0.cmp(&b.0));
+                sort_utf16_entries(&mut sorted);
                 for (k, v) in &sorted {
                     let ks = String::from_utf16_lossy(k);
                     xml_node(heap, lines, &xml_name(&ks), v, depth + 1, &ks, fuel)?;
@@ -372,7 +416,7 @@ fn xml_node(
                     .iter()
                     .map(|(k, v)| (k.clone(), v.representation()))
                     .collect();
-                sorted.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+                sort_named_utf16_values(&mut sorted);
                 for (k, v) in &sorted {
                     xml_node(heap, lines, &xml_name(k), v, depth + 1, k, fuel)?;
                 }

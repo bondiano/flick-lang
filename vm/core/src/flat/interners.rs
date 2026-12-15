@@ -328,7 +328,21 @@ pub fn intern_shape(fields: &[FieldId]) -> ShapeId {
             .enumerate()
             .map(|(i, &fid)| (fid, u16::try_from(i).expect("record shape overflow")))
             .collect();
-        pairs.sort_by_key(|&(fid, _)| fid);
+        let n = pairs.len();
+        let mut gap = 1usize;
+        while gap < n / 3 {
+            gap = gap * 3 + 1;
+        }
+        while gap > 0 {
+            for i in gap..n {
+                let mut j = i;
+                while j >= gap && pairs[j - gap].0 > pairs[j].0 {
+                    pairs.swap(j - gap, j);
+                    j -= gap;
+                }
+            }
+            gap /= 3;
+        }
         Box::leak(pairs.into_boxed_slice())
     } else {
         &[]

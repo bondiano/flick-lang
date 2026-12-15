@@ -491,17 +491,11 @@ fn step_instr(
             succ_pcs.push(*target);
             terminates = true;
         }
-        Instr::Branch {
-            then_pc, else_pc, ..
-        }
-        | Instr::CompareBranch {
-            then_pc, else_pc, ..
-        }
-        | Instr::MatchBranch {
-            then_pc, else_pc, ..
-        } => {
-            succ_pcs.push(*then_pc);
-            succ_pcs.push(*else_pc);
+        Instr::Branch { .. }
+        | Instr::CompareBranch { .. }
+        | Instr::MatchBranch { .. }
+        | Instr::CompareOrdBranch { .. } => {
+            instr.for_each_pc_target(|pc| succ_pcs.push(pc));
             terminates = true;
         }
         Instr::ListGetBranch {
@@ -513,8 +507,7 @@ fn step_instr(
             if let Some(d) = *dst {
                 slots[d] = Some(ValueFact::Unknown);
             }
-            succ_pcs.push(*some_pc);
-            succ_pcs.push(*none_pc);
+            succ_pcs.extend([*some_pc, *none_pc]);
             terminates = true;
         }
         _ => {

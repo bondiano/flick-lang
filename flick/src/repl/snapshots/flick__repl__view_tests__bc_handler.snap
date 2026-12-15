@@ -2,7 +2,7 @@
 source: flick/src/repl/view_tests.rs
 expression: handler
 ---
-… 4 lines of session code
+… 18 lines of session code
 
 fn f0 <Repl.View.it>() [slots=1] ; [native-region: vm-only (async)]
   0000: task r0, f1 []
@@ -16,10 +16,15 @@ fn f1(r0, r1) [slots=5] ; [native-region: vm-only (effects)]
   0004: handle r4, body=r3, [Repl.P1.Ask.ask=>r2]
   0005: return r4
 
-fn f2(r0, r1) [slots=3] ; [native-region: candidate]
+fn f2(r0, r1) [slots=10] ; [native-region: candidate]
   0000: drop r0
-  0001: tail_call r2, f4(r1) ; [fused: tail-call]
-  0002: return r2
+  0001: match_branch r1, (), -> 0002, else 0005 ; [fused: match-branch]
+  0002: drop r1
+  0003: lit r6, 41
+  0004: return r6
+  0005: drop r1
+  0006: match_fail
+  0007: return r9
 
 fn f3(r0, r1) [slots=7] ; [native-region: vm-only (effects)]
   0000: drop r0
@@ -28,16 +33,3 @@ fn f3(r0, r1) [slots=7] ; [native-region: vm-only (effects)]
   0003: perform_unit_memo r4, Repl.P1.Ask.ask(r3) ; [fused: unit-memo]
   0004: compute r6, +, r4, 1 ; [fused: compute]
   0005: return r6
-
-fn f4(r0) [slots=5] ; [native-region: candidate]
-  0000: match_branch r0, (), -> 0001, else 0004 ; [fused: match-branch]
-  0001: drop r0
-  0002: lit r3, 41
-  0003: return r3
-  0004: tail_call r4, f6(r0) ; [fused: tail-call]
-  0005: return r4
-
-fn f6(r0) [slots=2] ; [native-region: candidate]
-  0000: drop r0
-  0001: match_fail
-  0002: return r1

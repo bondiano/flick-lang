@@ -175,6 +175,18 @@ pub(super) fn flat_equal(heap: &mut FlatHeap, a: FlatVal, b: FlatVal) -> Result<
         return Ok(a.raw() == b.raw());
     }
     if a.is_ptr() != b.is_ptr() {
+        if let Some(tid) = a.as_nominal_tag_id()
+            && let Ok((bt, 0, 0, _)) = heap.aggregate_info(b)
+            && bt.raw() == tid
+        {
+            return Ok(true);
+        }
+        if let Some(tid) = b.as_nominal_tag_id()
+            && let Ok((at, 0, 0, _)) = heap.aggregate_info(a)
+            && at.raw() == tid
+        {
+            return Ok(true);
+        }
         return Ok(false);
     }
     let pa = heap.check_ptr(a)?;

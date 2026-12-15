@@ -413,29 +413,7 @@ fn compute_jump_in_degree(instrs: &[Instr], len: usize) -> Vec<usize> {
         }
     };
     for instr in instrs {
-        match instr {
-            Instr::Branch {
-                then_pc, else_pc, ..
-            }
-            | Instr::CompareBranch {
-                then_pc, else_pc, ..
-            }
-            | Instr::MatchBranch {
-                then_pc, else_pc, ..
-            } => {
-                add(*then_pc);
-                add(*else_pc);
-            }
-            Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => add(*hit_pc),
-            Instr::ClosureSpec(op) if op.hit_pc != 0 => add(op.hit_pc),
-            Instr::TryCall(op) => add(op.hit_pc),
-            Instr::CallDirect(op) | Instr::TailCallDirect(op) => add(op.hit_pc),
-            Instr::Jump { target }
-            | Instr::GuardInlined {
-                miss_pc: target, ..
-            } => add(*target),
-            _ => {}
-        }
+        instr.for_each_pc_target(&mut add);
     }
     deg
 }

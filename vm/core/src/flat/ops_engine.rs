@@ -67,9 +67,13 @@ impl FlatHeap {
         fields.extend(dicts);
         match rep {
             ValueRep::Cell => {
-                let val = self.construct_tagged(tag, ordinary_fields, &fields);
-                self.set_layout(val, layout);
-                Ok(val)
+                if layout.is_some() {
+                    let val = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
+                    self.set_layout(val, layout);
+                    Ok(val)
+                } else {
+                    Ok(self.construct_tagged(tag, ordinary_fields, &fields))
+                }
             }
             ValueRep::Aggregate => Ok(self.alloc_aggregate(tag, ordinary_fields, &fields)),
         }
@@ -193,9 +197,13 @@ impl FlatHeap {
         } else {
             self.stats.reuse_fallbacks += 1;
             self.drop_val(candidate)?;
-            let out = self.construct_tagged(tag, ordinary_fields, &fields);
-            self.set_layout(out, layout);
-            Ok(out)
+            if layout.is_some() {
+                let out = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
+                self.set_layout(out, layout);
+                Ok(out)
+            } else {
+                Ok(self.construct_tagged(tag, ordinary_fields, &fields))
+            }
         }
     }
 

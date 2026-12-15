@@ -23,7 +23,7 @@ def optimizeUnitMemoFn (bf : BFunction) : BFunction :=
 def isPreUnitMemo : BInstr → Bool
   | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
-  | .listGetBranch .. => false
+  | .listGetBranch .. | .compareOrdBranch .. => false
   | _ => true
 
 def canOptimizeUnitMemo (bp : BProgram) : Bool :=

@@ -88,7 +88,27 @@ impl ShapePool {
             .all(|pair| canonical_record_key_cmp(&pair[0].0, &pair[1].0).is_lt())
         {
             let mut indices: Vec<_> = (0..fields.len()).collect();
-            indices.sort_unstable_by(|&a, &b| canonical_record_key_cmp(&fields[a].0, &fields[b].0));
+            let n = indices.len();
+            let mut gap = 1usize;
+            while gap < n / 3 {
+                gap = gap * 3 + 1;
+            }
+            while gap > 0 {
+                for i in gap..n {
+                    let mut j = i;
+                    while j >= gap
+                        && canonical_record_key_cmp(
+                            &fields[indices[j - gap]].0,
+                            &fields[indices[j]].0,
+                        )
+                        .is_gt()
+                    {
+                        indices.swap(j - gap, j);
+                        j -= gap;
+                    }
+                }
+                gap /= 3;
+            }
             // Some unchecked host/image paths can supply duplicate names. Preserve their existing lookup semantics.
             if indices
                 .windows(2)

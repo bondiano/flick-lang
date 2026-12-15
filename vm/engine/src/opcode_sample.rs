@@ -540,6 +540,13 @@ impl InstrKind {
                 some_pc: pc1,
                 none_pc: pc2,
             },
+            Self::CompareOrdBranch => Instr::CompareOrdBranch {
+                left: s1,
+                right: s2,
+                lt_pc: pc1,
+                eq_pc: pc2,
+                gt_pc: pc1,
+            },
         }
     }
 }

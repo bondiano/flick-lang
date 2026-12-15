@@ -416,6 +416,9 @@ impl FlatHeap {
     }
 
     pub fn aggregate_info(&self, val: FlatVal) -> Result<(TagId, usize, usize, bool), Error> {
+        if let Some(raw_tag) = val.as_nominal_tag_id() {
+            return Ok((TagId::from_raw(raw_tag), 0, 0, false));
+        }
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
         let kind = word0_kind(w0);

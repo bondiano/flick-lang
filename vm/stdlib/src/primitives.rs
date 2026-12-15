@@ -102,6 +102,7 @@ mod record_ops;
 mod regexp_ops;
 mod scalar;
 mod schema_data;
+pub(crate) use schema_data::sort_named_utf16_values;
 mod schema_fln_encode;
 mod schema_fln_leaves;
 mod schema_leaves;

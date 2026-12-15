@@ -1,12 +1,12 @@
 //! NaN-boxed `Val64` representation, 1-word `TAG_NOMINAL` packing, linear-memory
 //! object headers, and interned region metadata tables.
 
-use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::memory::Intrinsic;
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
+use flick_vm_core::record_shapes::sort_strings_utf16;
 
 use super::select::RegionPlan;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
@@ -166,12 +166,6 @@ pub(crate) const fn try_pack_nominal(tag_id: u32, inner: u64) -> Option<u64> {
     }
 }
 
-/// Canonical UTF-16 code-unit order used by Flick records (`machine_dict.rs:198`).
-#[must_use]
-pub(crate) fn cmp_utf16(a: &str, b: &str) -> Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
-}
-
 /// Interned tables shared between the emitted Wasm module and `"flick_vm"` host helpers.
 #[derive(Debug, Default)]
 pub struct RegionTables {
@@ -260,7 +254,7 @@ impl RegionTables {
             }
         }
         let mut sorted_fields: Vec<String> = rec_field_set.into_iter().collect();
-        sorted_fields.sort_by(|a, b| cmp_utf16(a, b));
+        sort_strings_utf16(&mut sorted_fields);
         for field in sorted_fields {
             let id = tables.record_fields.len();
             tables.record_field_ids.insert(field.clone(), id);

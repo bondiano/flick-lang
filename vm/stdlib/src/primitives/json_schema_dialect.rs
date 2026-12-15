@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::JsonSchemaIntrinsic;
+use flick_vm_core::record_shapes::sort_strings_utf16;
 
 use super::json_pointer_ops::{format_uri_fragment, parse_uri_fragment};
 use super::json_schema_conv::{Adapter, Converter};
@@ -407,7 +408,7 @@ fn to_openapi_3_1(multi: &JNode) -> Result<JNode, Error> {
             invalid.push(k.clone());
         }
     }
-    invalid.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    sort_strings_utf16(&mut invalid);
     let mut key_map = BTreeMap::new();
     for k in &invalid {
         let base = sanitize_openapi_key(k);

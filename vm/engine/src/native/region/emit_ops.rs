@@ -144,6 +144,15 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             some_pc,
             none_pc,
         } => emit_list_get_branch(em, *dst, *index, *list, *some_pc, *none_pc),
+        Instr::CompareOrdBranch {
+            left,
+            right,
+            lt_pc,
+            eq_pc,
+            gt_pc,
+        } => {
+            super::emit_ops_seq::emit_compare_ord_branch(em, *left, *right, *lt_pc, *eq_pc, *gt_pc);
+        }
         Instr::Not { .. } | Instr::Neg { .. } => emit_neg_or_not(em, instr),
         Instr::Construct {
             dst,

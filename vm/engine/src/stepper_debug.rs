@@ -217,6 +217,9 @@ fn register_preview(heap: &FlatHeap, reg: RegVal) -> String {
     if let Some((code, _)) = reg.as_static_closure() {
         return format!("<closure f{code}>");
     }
+    if let Some(raw_tag) = reg.as_nominal_tag_id() {
+        return format!("{} (0 fields)", TagId::from_raw(raw_tag).as_str());
+    }
     let Ok(ptr) = heap.check_ptr(reg) else {
         return "<scalar>".to_owned();
     };

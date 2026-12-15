@@ -162,7 +162,24 @@ impl FlatHeap {
             .windows(2)
             .all(|pair| canonical_record_key_cmp(pair[0].0.as_str(), pair[1].0.as_str()).is_lt());
         if !was_sorted {
-            named.sort_by(|(a, _), (b, _)| canonical_record_key_cmp(a.as_str(), b.as_str()));
+            let n = named.len();
+            let mut gap = 1usize;
+            while gap < n / 3 {
+                gap = gap * 3 + 1;
+            }
+            while gap > 0 {
+                for i in gap..n {
+                    let mut j = i;
+                    while j >= gap
+                        && canonical_record_key_cmp(named[j - gap].0.as_str(), named[j].0.as_str())
+                            .is_gt()
+                    {
+                        named.swap(j - gap, j);
+                        j -= gap;
+                    }
+                }
+                gap /= 3;
+            }
         }
         let field_ids: Vec<FieldId> = named.iter().map(|&(f, _)| f).collect();
         let vals: Vec<FlatVal> = named.into_iter().map(|(_, v)| v).collect();

@@ -91,3 +91,29 @@ pub fn canonical_record_key_cmp(a: &str, b: &str) -> Ordering {
         (None, None) => a.encode_utf16().cmp(b.encode_utf16()),
     }
 }
+
+/// Sorts strings in UTF-16 code-unit order without instantiating `slice::sort`
+/// per call site in `wasm32` builds.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub fn sort_strings_utf16(items: &mut [String]) {
+    let n = items.len();
+    let mut gap = 1usize;
+    while gap < n / 3 {
+        gap = gap * 3 + 1;
+    }
+    while gap > 0 {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap
+                && items[j - gap]
+                    .encode_utf16()
+                    .cmp(items[j].encode_utf16())
+                    .is_gt()
+            {
+                items.swap(j - gap, j);
+                j -= gap;
+            }
+        }
+        gap /= 3;
+    }
+}

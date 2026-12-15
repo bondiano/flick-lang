@@ -18,7 +18,10 @@ use flick_core::ir::{Pat, Rep};
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_join_calls::thread_jumps;
 use super::opt_list_get_inline::splice_direct_list_get_calls;
-use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_map};
+use super::opt_pc::{
+    collect_jump_targets, compact_reachable, compute_fallback_pcs, rewrite_with_pc_map,
+    slot_dead_from_pcs,
+};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
 
 const MAX_ROUNDS: usize = 4;
@@ -240,9 +243,6 @@ fn scan_else_some_arm(instrs: &[Instr], mut pc: usize, opt: usize) -> Option<Els
     None
 }
 
-/// Checks that `slot` is never read before being overwritten along any path
-/// reachable from `[some_pc, none_pc]` after `prim_pc` is replaced by
-/// `ListGetBranch`.
 fn slot_dead_from(
     instrs: &[Instr],
     prim_pc: usize,
@@ -250,34 +250,7 @@ fn slot_dead_from(
     none_pc: usize,
     slot: usize,
 ) -> bool {
-    let len = instrs.len();
-    let mut seen = vec![false; len];
-    let mut work = vec![some_pc, none_pc];
-    while let Some(pc) = work.pop() {
-        if pc >= len || seen[pc] {
-            continue;
-        }
-        seen[pc] = true;
-        if pc == prim_pc {
-            continue;
-        }
-        let ins = &instrs[pc];
-        if instr_reads_slot(ins, slot) {
-            return false;
-        }
-        if instr_writes_slot(ins, slot) {
-            continue;
-        }
-        if !ins.meta().control.ends_block() && pc + 1 < len {
-            work.push(pc + 1);
-        }
-        ins.for_each_pc_target(|t| {
-            if t < len && !seen[t] {
-                work.push(t);
-            }
-        });
-    }
-    true
+    slot_dead_from_pcs(instrs, prim_pc, &[some_pc, none_pc], slot)
 }
 
 fn is_commutable_prefix_instr(ins: &Instr, opt: usize, index: usize, list: usize) -> bool {
@@ -465,49 +438,6 @@ fn emit_drop_pad(
         _ => out.push((Instr::Jump { target: body_pc }, None)),
     }
     Some(start_rel)
-}
-
-fn compact_reachable(func: &mut CompiledFunction) {
-    let len = func.instructions.len();
-    if len == 0 {
-        return;
-    }
-    let mut reach = vec![false; len];
-    let mut stack = vec![0usize];
-    while let Some(pc) = stack.pop() {
-        if pc >= len || reach[pc] {
-            continue;
-        }
-        reach[pc] = true;
-        let instr = &func.instructions[pc];
-        if !instr.meta().control.ends_block() && pc + 1 < len {
-            stack.push(pc + 1);
-        }
-        instr.for_each_pc_target(|t| {
-            if t < len && !reach[t] {
-                stack.push(t);
-            }
-        });
-    }
-    if reach.iter().all(|&r| r) {
-        return;
-    }
-    let repls = func
-        .instructions
-        .iter()
-        .zip(&func.spans)
-        .enumerate()
-        .map(|(pc, (ins, &sp))| {
-            if reach[pc] {
-                vec![(ins.clone(), sp)]
-            } else {
-                Vec::new()
-            }
-        })
-        .collect();
-    let (new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);
-    func.instructions = new_instrs;
-    func.spans = new_spans;
 }
 
 fn fuse_list_get_in_function(func: &mut CompiledFunction) -> bool {

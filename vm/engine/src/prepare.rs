@@ -17,9 +17,11 @@ use super::opcode::{
 };
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
+use super::opt_dict_spec::optimize_dict_specs;
 use super::opt_direct_call::optimize_direct_calls;
 use super::opt_join_calls::optimize_join_calls;
 use super::opt_list_get::optimize_list_get;
+use super::opt_match_unpack::optimize_match_unpack_and_ord;
 use super::opt_owned_proj::optimize_owned_projections;
 use super::opt_pc::renumber_field_sites;
 use super::opt_scalar_pass::optimize_scalar_handlers;
@@ -223,6 +225,12 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.list_get_fuse {
         optimize_list_get(prepared, session_mode);
+    }
+    if opts.dict_spec {
+        optimize_dict_specs(prepared, session_mode);
+    }
+    if opts.match_unpack {
+        optimize_match_unpack_and_ord(prepared);
     }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();

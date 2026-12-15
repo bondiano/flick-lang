@@ -1,5 +1,6 @@
 //! Data, cell, and primitive instruction execution helpers for the Engine.
 
+use std::cmp::Ordering;
 use std::mem;
 
 use flick_core::ir::BinOp;
@@ -7,7 +8,10 @@ use flick_core::ir::memory::{CellLayout, Intrinsic, ValueRep};
 use flick_core::numeric::{Num, int_arith};
 
 use flick_vm_core::Error;
-use flick_vm_core::flat::{FlatVal, OBJ_VAR_CELL, intern_tag, word0_kind, word1_aux_id};
+use flick_vm_core::flat::{
+    FlatVal, OBJ_VAR_CELL, TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT, intern_tag,
+    word0_kind, word1_aux_id,
+};
 use flick_vm_core::record_shapes::RecordShapeConfig;
 use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
@@ -356,6 +360,75 @@ impl Machine<'_, '_> {
             }
             (Some(_), None) => Ok(some_pc),
             (None, _) => Ok(none_pc),
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn exec_compare_ord_branch(
+        &mut self,
+        base: usize,
+        left: usize,
+        right: usize,
+        lt_pc: usize,
+        eq_pc: usize,
+        gt_pc: usize,
+    ) -> Result<usize, Error> {
+        let a = self.take_reg_at(base, left)?;
+        let b = match self.take_reg_at(base, right) {
+            Ok(v) => v,
+            Err(err) => {
+                self.scratch.push(a);
+                return Err(err);
+            }
+        };
+        if let (Some(x), Some(y)) = (a.as_int(), b.as_int()) {
+            self.fuel = self.fuel.checked_sub(1).ok_or(Error::OutOfFuel)?;
+            return Ok(match x.cmp(&y) {
+                Ordering::Less => lt_pc,
+                Ordering::Equal => eq_pc,
+                Ordering::Greater => gt_pc,
+            });
+        }
+        if let (Ok(sa), Ok(sb)) = (self.heap.string_slice(a), self.heap.string_slice(b)) {
+            let cost = 1u64.saturating_add((sa.len().saturating_add(sb.len())) as u64);
+            let ord = if sa.is_ascii() && sb.is_ascii() {
+                sa.as_bytes().cmp(sb.as_bytes())
+            } else {
+                sa.encode_utf16().cmp(sb.encode_utf16())
+            };
+            let _ = self.heap.drop_val(a);
+            let _ = self.heap.drop_val(b);
+            self.fuel = self.fuel.checked_sub(cost).ok_or(Error::OutOfFuel)?;
+            return Ok(match ord {
+                Ordering::Less => lt_pc,
+                Ordering::Equal => eq_pc,
+                Ordering::Greater => gt_pc,
+            });
+        }
+        let fuel = &mut self.fuel;
+        let args = [a, b];
+        let res = flat_eval_cold_to_val(self.heap, &args, |cold, cold_args| {
+            stdlib::eval_primitive(
+                cold,
+                Intrinsic::PrimitiveCompare,
+                cold_args,
+                &mut FuelCounter(fuel),
+            )
+        });
+        let _ = self.heap.drop_val(a);
+        let _ = self.heap.drop_val(b);
+        let ord_val = res?;
+        let tag = self.heap.tagged_info(ord_val).map(|(t, _, _)| t);
+        let _ = self.heap.drop_val(ord_val);
+        let tag = tag?;
+        if tag == TAG_ORDERING_LT {
+            Ok(lt_pc)
+        } else if tag == TAG_ORDERING_EQ {
+            Ok(eq_pc)
+        } else if tag == TAG_ORDERING_GT {
+            Ok(gt_pc)
+        } else {
+            Err(Error::PatternKind("Prelude.Ordering"))
         }
     }
 }

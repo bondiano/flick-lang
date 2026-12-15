@@ -1,4 +1,23 @@
-use flick_vm_core::record_shapes::canonical_record_key_cmp;
+use flick_vm_core::record_shapes::{canonical_record_key_cmp, sort_strings_utf16};
+
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn sort_record_entries(out: &mut [(String, Value)]) {
+    let n = out.len();
+    let mut gap = 1usize;
+    while gap < n / 3 {
+        gap = gap * 3 + 1;
+    }
+    while gap > 0 {
+        for i in gap..n {
+            let mut j = i;
+            while j >= gap && canonical_record_key_cmp(&out[j - gap].0, &out[j].0).is_gt() {
+                out.swap(j - gap, j);
+                j -= gap;
+            }
+        }
+        gap /= 3;
+    }
+}
 
 fn list_range(
     heap: &mut Heap,
@@ -75,7 +94,7 @@ fn record_extend(
             return Err(err);
         }
     }
-    out.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    sort_record_entries(&mut out);
     heap.record(out)
 }
 
@@ -113,7 +132,7 @@ fn record_remove(
             }
         }
     }
-    out.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    sort_record_entries(&mut out);
     heap.record(out)
 }
 
@@ -142,7 +161,7 @@ fn record_project(
             }
         }
     }
-    out.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    sort_record_entries(&mut out);
     heap.record(out)
 }
 
@@ -182,7 +201,7 @@ fn record_merge_disjoint(
             }
         }
     }
-    out.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    sort_record_entries(&mut out);
     heap.record(out)
 }
 
@@ -222,7 +241,7 @@ fn record_overlay(
             }
         }
     }
-    fields.sort_by(|a, b| canonical_record_key_cmp(&a.0, &b.0));
+    sort_record_entries(&mut fields);
     heap.record(fields)
 }
 
@@ -237,7 +256,7 @@ fn record_labels(heap: &mut Heap, record: &Value, fuel: Fuel<'_>) -> Result<Valu
         charge(fuel, fields.len().saturating_add(1))?;
         fields.iter().map(|(k, _)| k.clone()).collect()
     };
-    labels.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+    sort_strings_utf16(&mut labels);
     let mut values = Vec::with_capacity(labels.len());
     for label in labels {
         match heap.literal(&Lit::String(label)) {

@@ -22,8 +22,9 @@ use std::collections::BTreeSet;
 use flick_core::ir::memory::MemorySpan;
 
 use super::opcode::{CompiledFunction, DirectCallOp, Immediate, Instr, Prepared};
-use super::opt_list_get_inline::is_option_match_helper;
-use super::opt_pc::{collect_jump_targets, compute_fallback_pcs};
+use super::opt_pc::{
+    collect_jump_targets, compute_fallback_pcs, compute_live_ref_counts, compute_reachability,
+};
 use super::opt_slots::instr_writes_slot;
 use super::verify_bytecode_opt::function_return_arity;
 
@@ -78,6 +79,7 @@ fn is_target_eligible(
     target_code: usize,
     global_inits: &BTreeSet<usize>,
     reachable: &[Vec<bool>],
+    live_ref_counts: &[usize],
 ) -> bool {
     if target_code == caller_code
         || target_code >= prepared.functions.len()
@@ -85,9 +87,13 @@ fn is_target_eligible(
     {
         return false;
     }
-    // Reject recursive or mutually-recursive targets so iterative rounds
-    // always terminate without self-splicing cycles.
-    if reachable[target_code][target_code] || reachable[target_code][caller_code] {
+    // Reject recursive/mutually-recursive targets unless `target_code` is a
+    // unique single-caller helper arm of a live caller, which collapses the
+    // match-arm chain cleanly into the cycle head without duplication.
+    let acyclic = !reachable[target_code][target_code] && !reachable[target_code][caller_code];
+    let unique_arm = live_ref_counts.get(caller_code).copied().unwrap_or(0) > 0
+        && live_ref_counts.get(target_code).copied().unwrap_or(0) == 1;
+    if !acyclic && !unique_arm {
         return false;
     }
     let target_fn = &prepared.functions[target_code];
@@ -99,43 +105,6 @@ fn is_target_eligible(
         return false;
     }
     !target_fn.instructions.iter().any(is_frame_scoped_instr)
-}
-
-pub(super) fn compute_reachability(prepared: &Prepared) -> Vec<Vec<bool>> {
-    let n = prepared.functions.len();
-    let mut adj = vec![vec![false; n]; n];
-    for (src, func) in prepared.functions.iter().enumerate() {
-        for instr in &func.instructions {
-            match instr {
-                Instr::Call { code, .. }
-                | Instr::TailCall { code, .. }
-                | Instr::Loop { code, .. }
-                | Instr::Closure { code, .. }
-                | Instr::FunctionBoundary { code, .. } => {
-                    if *code < n {
-                        adj[src][*code] = true;
-                    }
-                }
-                Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.code < n => {
-                    adj[src][op.code] = true;
-                }
-                _ => {}
-            }
-        }
-    }
-    for k in 0..n {
-        for i in 0..n {
-            if !adj[i][k] {
-                continue;
-            }
-            for j in 0..n {
-                if adj[k][j] {
-                    adj[i][j] = true;
-                }
-            }
-        }
-    }
-    adj
 }
 
 pub(super) fn has_distinct_elements(slots: &[usize]) -> bool {
@@ -204,6 +173,7 @@ fn plan_function_splices(
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
     reachable: &[Vec<bool>],
+    live_ref_counts: &[usize],
     session_mode: bool,
 ) -> Option<(Vec<ChunkPlan>, usize)> {
     let caller = &prepared.functions[caller_code];
@@ -233,11 +203,7 @@ fn plan_function_splices(
                         && pc + 1 < old_len
                         && !jump_targets.contains(&(pc + 1))
                         && !fallback_pcs[pc + 1]
-                        && matches!(caller.instructions[pc + 1], Instr::Return { value } if value == *dst)
-                        && prepared
-                            .functions
-                            .get(*code)
-                            .is_some_and(is_option_match_helper) =>
+                        && matches!(caller.instructions[pc + 1], Instr::Return { value } if value == *dst) =>
                 {
                     Some((*dst, *code, args, 2usize, true))
                 }
@@ -246,7 +212,14 @@ fn plan_function_splices(
         };
 
         if let Some((dst, code, args, span_len, is_tail)) = candidate
-            && is_target_eligible(prepared, caller_code, code, global_inits, reachable)
+            && is_target_eligible(
+                prepared,
+                caller_code,
+                code,
+                global_inits,
+                reachable,
+                live_ref_counts,
+            )
         {
             let target_fn = &prepared.functions[code];
             if target_fn.params.len() == args.len()
@@ -525,6 +498,16 @@ pub(super) fn thread_jumps(instrs: &mut [Instr]) {
                 *then_pc = resolve(*then_pc);
                 *else_pc = resolve(*else_pc);
             }
+            Instr::CompareOrdBranch {
+                lt_pc,
+                eq_pc,
+                gt_pc,
+                ..
+            } => {
+                *lt_pc = resolve(*lt_pc);
+                *eq_pc = resolve(*eq_pc);
+                *gt_pc = resolve(*gt_pc);
+            }
             _ => {}
         }
     }
@@ -535,24 +518,38 @@ fn splice_function(
     caller_code: usize,
     global_inits: &BTreeSet<usize>,
     reachable: &[Vec<bool>],
+    live_ref_counts: &[usize],
     session_mode: bool,
 ) -> Option<CompiledFunction> {
-    let (plans, next_slots) =
-        plan_function_splices(prepared, caller_code, global_inits, reachable, session_mode)?;
+    let (plans, next_slots) = plan_function_splices(
+        prepared,
+        caller_code,
+        global_inits,
+        reachable,
+        live_ref_counts,
+        session_mode,
+    )?;
     Some(apply_chunk_plans(prepared, caller_code, plans, next_slots))
 }
 
 /// Splices non-recursive join/branch/match helper calls directly into callers'
 /// instruction streams using intra-frame jumps.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn optimize_join_calls(prepared: &mut Prepared, session_mode: bool) {
     let global_inits: BTreeSet<usize> = prepared.globals.iter().copied().collect();
     for _ in 0..MAX_ROUNDS {
         let reachable = compute_reachability(prepared);
+        let live_ref_counts = compute_live_ref_counts(prepared);
         let mut updates: Vec<(usize, CompiledFunction)> = Vec::new();
         for code in 0..prepared.functions.len() {
-            if let Some(updated) =
-                splice_function(prepared, code, &global_inits, &reachable, session_mode)
-            {
+            if let Some(updated) = splice_function(
+                prepared,
+                code,
+                &global_inits,
+                &reachable,
+                &live_ref_counts,
+                session_mode,
+            ) {
                 updates.push((code, updated));
             }
         }

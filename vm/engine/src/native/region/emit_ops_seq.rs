@@ -2,17 +2,17 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
-use flick_core::ir::memory::ValueRep;
+use flick_core::ir::memory::{Intrinsic, ValueRep};
 use wasm_encoder::{BlockType, Instruction};
 
-use super::arena::{FN_ARENA_ALLOC, mem0};
+use super::arena::{FN_ARENA_ALLOC, GL_BAILOUT_CODE, mem0};
 use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
-use super::emit_ops_arith::emit_expect_tag_ptr_kind;
+use super::emit_ops_arith::{IMP_PRIM_INTRINSIC, emit_expect_tag_ptr_kind, push_ops};
 use super::emit_ops_data::emit_construct_by_tag_id;
 use super::layout::{
-    BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, TAG_INT, TAG_MASK,
-    TAG_PTR, TAG_SHIFT,
+    BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, RegionIntrinsic,
+    SCRATCH_ARGS_ADDR, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT,
 };
 
 /// Validates that `source` is a flat `$list` or `OBJ_LIST_SLICE`, setting
@@ -192,5 +192,128 @@ pub(crate) fn emit_list_get_branch(
     em.push_else();
     emit_fuel_tick(&mut em.f);
     em.jump_to_pc(none_pc);
+    em.pop_end();
+}
+
+/// Emits a 3-way fused `CompareOrdBranch` inline for `TAG_INT`, falling back to
+/// `IMP_PRIM_INTRINSIC(PrimitiveCompare)` for non-`Int` values.
+#[expect(
+    clippy::too_many_lines,
+    reason = "inline 3-way Int comparison fast path plus PrimitiveCompare fallback"
+)]
+pub(crate) fn emit_compare_ord_branch(
+    em: &mut FnEmitter<'_, '_>,
+    left: usize,
+    right: usize,
+    lt_pc: usize,
+    eq_pc: usize,
+    gt_pc: usize,
+) {
+    let ls = em.slot(left);
+    let rs = em.slot(right);
+    let int_prefix = ((0x3FFF << 4) | TAG_INT) as i64;
+    push_ops(
+        em,
+        &[
+            Instruction::LocalGet(ls),
+            Instruction::LocalTee(em.s_i64_0),
+            Instruction::I64Const(46),
+            Instruction::I64ShrU,
+            Instruction::I64Const(int_prefix),
+            Instruction::I64Eq,
+            Instruction::LocalGet(rs),
+            Instruction::LocalTee(em.s_i64_1),
+            Instruction::I64Const(46),
+            Instruction::I64ShrU,
+            Instruction::I64Const(int_prefix),
+            Instruction::I64Eq,
+            Instruction::I32And,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    emit_fuel_tick(&mut em.f);
+    push_ops(
+        em,
+        &[
+            Instruction::LocalGet(em.s_i64_0),
+            Instruction::I32WrapI64,
+            Instruction::LocalTee(em.s_i32_0),
+            Instruction::LocalGet(em.s_i64_1),
+            Instruction::I32WrapI64,
+            Instruction::LocalTee(em.s_i32_1),
+            Instruction::I32LtS,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(lt_pc);
+    em.push_else();
+    push_ops(
+        em,
+        &[
+            Instruction::LocalGet(em.s_i32_0),
+            Instruction::LocalGet(em.s_i32_1),
+            Instruction::I32GtS,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(gt_pc);
+    em.push_else();
+    em.jump_to_pc(eq_pc);
+    em.pop_end();
+    em.pop_end();
+    em.push_else();
+    let lt_tid = i32::try_from(em.ctx.tables.intern_tag("Prelude.Ordering.LT")).expect("lt tid");
+    let gt_tid = i32::try_from(em.ctx.tables.intern_tag("Prelude.Ordering.GT")).expect("gt tid");
+    let kidx = em
+        .ctx
+        .tables
+        .intern_intrinsic(RegionIntrinsic::Intrinsic(Intrinsic::PrimitiveCompare));
+    push_ops(
+        em,
+        &[
+            Instruction::I32Const(SCRATCH_ARGS_ADDR),
+            Instruction::LocalGet(em.s_i64_0),
+            Instruction::I64Store(mem0(0, 3)),
+            Instruction::I32Const(SCRATCH_ARGS_ADDR + 8),
+            Instruction::LocalGet(em.s_i64_1),
+            Instruction::I64Store(mem0(0, 3)),
+            Instruction::I32Const(kidx),
+            Instruction::I32Const(2),
+            Instruction::Call(IMP_PRIM_INTRINSIC),
+            Instruction::LocalSet(em.s_i64_2),
+            Instruction::GlobalGet(GL_BAILOUT_CODE),
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    push_ops(em, &[Instruction::I64Const(0), Instruction::Return]);
+    em.pop_end();
+    push_ops(
+        em,
+        &[
+            Instruction::LocalGet(em.s_i64_2),
+            Instruction::I32WrapI64,
+            Instruction::I32Load(mem0(4, 2)),
+            Instruction::LocalTee(em.s_i32_0),
+            Instruction::I32Const(lt_tid),
+            Instruction::I32Eq,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(lt_pc);
+    em.push_else();
+    push_ops(
+        em,
+        &[
+            Instruction::LocalGet(em.s_i32_0),
+            Instruction::I32Const(gt_tid),
+            Instruction::I32Eq,
+        ],
+    );
+    em.push_if(BlockType::Empty);
+    em.jump_to_pc(gt_pc);
+    em.push_else();
+    em.jump_to_pc(eq_pc);
+    em.pop_end();
+    em.pop_end();
     em.pop_end();
 }

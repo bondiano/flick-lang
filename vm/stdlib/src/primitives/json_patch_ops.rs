@@ -5,6 +5,7 @@ use std::mem;
 
 use flick_core::ir::Lit;
 use flick_core::opt::json_string;
+use flick_vm_core::record_shapes::sort_strings_utf16;
 
 use super::json_pointer_ops::{escape_token, unescape_token};
 use super::list_ops::{dup_reps, slice_reps};
@@ -140,7 +141,7 @@ pub(super) fn collect_diff(
             all.insert(k.clone());
         }
         let mut sorted: Vec<String> = all.into_iter().collect();
-        sorted.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+        sort_strings_utf16(&mut sorted);
         for k in sorted {
             let at = format!("{path}/{}", escape_token(&k));
             let ov = o_pairs.iter().find(|(ok, _)| ok == &k).map(|(_, v)| v);

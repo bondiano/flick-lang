@@ -143,6 +143,17 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "{mn} {d}, r{list}[r{index}], -> {some_pc:04}, else {none_pc:04} ; [fused: list-get]"
             )
         }
+        Instr::CompareOrdBranch {
+            left,
+            right,
+            lt_pc,
+            eq_pc,
+            gt_pc,
+        } => {
+            format!(
+                "{mn} r{left}, r{right}, lt -> {lt_pc:04}, eq -> {eq_pc:04}, gt -> {gt_pc:04} ; [fused: compare-ord]"
+            )
+        }
         _ => return None,
     };
     Some(text)

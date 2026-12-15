@@ -316,6 +316,19 @@ impl Instr {
                     some_pc: mp(*some_pc),
                     none_pc: mp(*none_pc),
                 },
+                Self::CompareOrdBranch {
+                    left,
+                    right,
+                    lt_pc,
+                    eq_pc,
+                    gt_pc,
+                } => Self::CompareOrdBranch {
+                    left: ms(*left),
+                    right: ms(*right),
+                    lt_pc: mp(*lt_pc),
+                    eq_pc: mp(*eq_pc),
+                    gt_pc: mp(*gt_pc),
+                },
             }
         )
     }
