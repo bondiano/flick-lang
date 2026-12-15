@@ -18,6 +18,10 @@ crate-type = ["cdylib", "rlib"]
 name = "flick-literal-runner"
 path = "src/bin/flick_literal_runner.rs"
 
+[[example]]
+name = "interfaces"
+crate-type = ["cdylib"]
+
 [features]
 guest = []
 

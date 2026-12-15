@@ -4,11 +4,11 @@ use std::{error, fmt};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::Inputs;
-use crate::request::validate_size;
+use crate::request::{measure_size, validate_request_sized};
 use crate::validate::diagnostics;
 use crate::{
     Backend, BuildRequest, BuildResult, DeclaredInputs, Diagnostic, Policy, Severity, cache_key,
-    handshake, validate_request, validate_result,
+    handshake, validate_result,
 };
 
 #[derive(Debug)]
@@ -91,12 +91,18 @@ impl GenerateCall {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct CallTimings {
-    /// Reading and hashing the declared inputs again and converting the request.
+    /// Preparing the call's state and converting the request.
     pub prepare: Duration,
     /// A fresh store and instance of the component.
     pub instantiate: Duration,
     /// The guest's own work, from the call to its return.
     pub guest: Duration,
+    /// Declared inputs hashed by SHA-256 during this call's preparation
+    /// (`0` when borrowing a verified snapshot).
+    pub input_digests: usize,
+    /// Request CBOR size checks performed during this call's preparation
+    /// (`0` when the driver already checked the request size).
+    pub request_size_checks: usize,
 }
 
 /// Per-stage durations collected by [`generate_with_timings`].
@@ -129,6 +135,12 @@ pub struct StageTimings {
     pub generate_first_call: Option<CallTimings>,
     /// The parts of the replayed `generate`, when the backend measures its calls.
     pub generate_replay_call: Option<CallTimings>,
+    /// Total inputs verified with SHA-256 across the driver snapshot and all backend calls.
+    pub input_digests: usize,
+    /// Total reads that copied bytes out of the driver's verified input snapshot.
+    pub input_copies: usize,
+    /// Total full request CBOR size checks across the driver and all backend calls.
+    pub request_size_checks: usize,
 }
 
 /// Run static handshake, target preflight and generation in that order.
@@ -178,7 +190,7 @@ fn preflight_handshake(
     backend: &dyn Backend,
     request: &BuildRequest,
     policy: &Policy,
-) -> Result<crate::Descriptor, Failure> {
+) -> Result<(crate::Descriptor, usize), Failure> {
     let protocol = Failure::Protocol;
     if let Some(pin) = backend.loaded_pin()
         && pin != &request.backend
@@ -195,9 +207,9 @@ fn preflight_handshake(
         }]));
     }
     backend.check_cancelled().map_err(Failure::Rejected)?;
-    let sized = validate_size(request, policy.limits);
+    let sized = measure_size(request, policy.limits);
     backend.check_cancelled().map_err(Failure::Rejected)?;
-    sized.map_err(protocol)?;
+    let request_bytes = sized.map_err(protocol)?;
     let descriptor = backend.describe();
     handshake(&request.backend, &descriptor, &request.target).map_err(protocol)?;
     // Bound declarations before reading content supplied by the host.
@@ -210,7 +222,7 @@ fn preflight_handshake(
             "backend side inputs exceed their total input limit".into(),
         ));
     }
-    Ok(descriptor)
+    Ok((descriptor, request_bytes))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -224,19 +236,19 @@ fn generate_inner(
 ) -> Result<Generated, Failure> {
     let protocol = Failure::Protocol;
     let t_handshake = timings.is_some().then(Instant::now);
-    let descriptor = preflight_handshake(backend, request, policy)?;
+    let (descriptor, request_bytes) = preflight_handshake(backend, request, policy)?;
     if let (Some(t), Some(record)) = (t_handshake, timings.as_deref_mut()) {
         record.handshake = t.elapsed();
     }
 
     let t_snapshot = timings.is_some().then(Instant::now);
-    let mut inputs = snapshot(backend, request, &mut read)?;
+    let mut inputs = snapshot(backend, request, request_bytes, &mut read)?;
     if let (Some(t), Some(record)) = (t_snapshot, timings.as_deref_mut()) {
         record.input_snapshot = t.elapsed();
     }
 
     let t_validate_req = timings.is_some().then(Instant::now);
-    let validated = validate_request(request, &mut inputs, policy.limits);
+    let validated = validate_request_sized(request, &mut inputs, policy.limits);
     backend.check_cancelled().map_err(Failure::Rejected)?;
     validated.map_err(protocol)?;
     if let (Some(t), Some(record)) = (t_validate_req, timings.as_deref_mut()) {
@@ -317,9 +329,13 @@ fn generate_inner(
         if result != repeated {
             return Err(Failure::Unstable);
         }
-        if let (Some(t), Some(record)) = (t_val2, timings) {
+        if let (Some(t), Some(record)) = (t_val2, timings.as_deref_mut()) {
             record.replay_validation = t.elapsed();
         }
+    }
+
+    if let Some(record) = timings {
+        record_input_counts(record, &inputs);
     }
 
     Ok(Generated {
@@ -327,6 +343,27 @@ fn generate_inner(
         order,
         replayed: verify_determinism,
     })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn record_input_counts(record: &mut StageTimings, inputs: &DeclaredInputs) {
+    let calls = [
+        record.check_target_call,
+        record.generate_first_call,
+        record.generate_replay_call,
+    ];
+    record.input_digests = inputs.digests()
+        + calls
+            .into_iter()
+            .flatten()
+            .map(|c| c.input_digests)
+            .sum::<usize>();
+    record.input_copies = inputs.copies();
+    record.request_size_checks = 1 + calls
+        .into_iter()
+        .flatten()
+        .map(|c| c.request_size_checks)
+        .sum::<usize>();
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -353,9 +390,9 @@ fn generate_wasm(
         }]));
     }
     backend.check_cancelled().map_err(Failure::Rejected)?;
-    let sized = validate_size(request, policy.limits);
+    let sized = measure_size(request, policy.limits);
     backend.check_cancelled().map_err(Failure::Rejected)?;
-    sized.map_err(protocol)?;
+    let request_bytes = sized.map_err(protocol)?;
     let descriptor = backend.describe();
     handshake(&request.backend, &descriptor, &request.target).map_err(protocol)?;
     let size = request
@@ -367,8 +404,8 @@ fn generate_wasm(
             "backend side inputs exceed their total input limit".into(),
         ));
     }
-    let mut inputs = snapshot(backend, request, &mut read)?;
-    let validated = validate_request(request, &mut inputs, policy.limits);
+    let mut inputs = snapshot(backend, request, request_bytes, &mut read)?;
+    let validated = validate_request_sized(request, &mut inputs, policy.limits);
     backend.check_cancelled().map_err(Failure::Rejected)?;
     validated.map_err(protocol)?;
     let refused = |found: Vec<Diagnostic>, inputs: &mut DeclaredInputs| match diagnostics(
@@ -430,10 +467,11 @@ fn generate_wasm(
 fn snapshot(
     backend: &dyn Backend,
     request: &BuildRequest,
+    request_bytes: usize,
     mut read: impl FnMut(&str) -> Option<Vec<u8>>,
 ) -> Result<DeclaredInputs, Failure> {
     backend.check_cancelled().map_err(Failure::Rejected)?;
-    let inputs = DeclaredInputs::new(&request.inputs, |id| {
+    let inputs = DeclaredInputs::new_for_request(request, request_bytes, |id| {
         backend.check_cancelled().ok()?;
         let bytes = read(id);
         backend.check_cancelled().ok()?;

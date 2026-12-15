@@ -81,6 +81,9 @@ fn timed_generation_records_stages_and_detects_unstable_replay() {
         timed_generated.cache_key(&request),
         expected.cache_key(&request)
     );
+    assert_eq!(timings.input_digests, request.inputs.len());
+    assert_eq!(timings.input_copies, 0);
+    assert_eq!(timings.request_size_checks, 1);
     assert!(
         timings.handshake
             + timings.input_snapshot

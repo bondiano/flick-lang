@@ -19,6 +19,16 @@ pub fn validate_request(
     limits: Limits,
 ) -> Result<Program, String> {
     validate_size(request, limits)?;
+    validate_request_sized(request, inputs, limits)
+}
+
+/// [`validate_request`] when the caller has already verified the request's
+/// serialized size against `limits`.
+pub(crate) fn validate_request_sized(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+    limits: Limits,
+) -> Result<Program, String> {
     if request.target.backend_api != VERSION {
         return Err("request is for another backend API".into());
     }
@@ -51,7 +61,14 @@ pub fn validate_request(
         }
         manifest.insert(input.id.as_str(), input.kind);
     }
-    let texts = sources::validate(request, &program, &manifest, inputs)?;
+    let declared = inputs.declared().cloned();
+    let owned_texts;
+    let text_refs: Vec<&str> = if let Some(declared) = &declared {
+        sources::validate_declared(request, &program, &manifest, declared)?
+    } else {
+        owned_texts = sources::validate(request, &program, &manifest, inputs)?;
+        owned_texts.iter().map(|s| s.as_str()).collect()
+    };
     let modules = graph::modules(request, &program, &manifest, limits)?;
     let files: Result<BTreeSet<_>, _> = (0..program.files.len())
         .map(|i| u32::try_from(i).map(FileId::new))
@@ -69,7 +86,6 @@ pub fn validate_request(
     if !problems.is_empty() {
         return Err(format!("invalid backend IR: {}", problems.join("; ")));
     }
-    let text_refs: Vec<&str> = texts.iter().map(|s| s.as_str()).collect();
     validate_source_spans(&program, &text_refs)?;
     sources::validate_inline_spans(request, &text_refs)?;
     sources::validate_export_spans(request, &text_refs)?;
@@ -147,13 +163,19 @@ impl<'a> RequestMetadata<'a> {
     }
 }
 
-pub(super) fn validate_size(request: &BuildRequest, limits: Limits) -> Result<(), String> {
+pub(crate) fn measure_size(request: &BuildRequest, limits: Limits) -> Result<usize, String> {
     let remaining = limits
         .request_bytes
         .checked_sub(request.program.len())
         .ok_or_else(|| "backend request exceeds its total input limit".to_owned())?;
-    ciborium::into_writer(&RequestMetadata::of(request), Budget(remaining))
-        .map_err(|_| "backend request exceeds its total input limit".into())
+    let mut budget = Budget(remaining);
+    ciborium::into_writer(&RequestMetadata::of(request), &mut budget)
+        .map_err(|_| "backend request exceeds its total input limit".to_owned())?;
+    Ok(request.program.len() + (remaining - budget.0))
+}
+
+pub(super) fn validate_size(request: &BuildRequest, limits: Limits) -> Result<(), String> {
+    measure_size(request, limits).map(|_| ())
 }
 
 fn side_data(
