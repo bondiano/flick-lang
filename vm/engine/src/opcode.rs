@@ -15,7 +15,7 @@ use flick_vm_core::Value;
 use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 pub use super::opcode_types::{
-    CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
+    BitOp, CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
     PreparedOp, SpecCaptureSource, SpecRecipe,
 };
 pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats};
@@ -141,6 +141,12 @@ pub enum Instr {
         dst: usize,
         num: Num,
         src: usize,
+    },
+    IntBit {
+        dst: usize,
+        op: BitOp,
+        left: ValueSource,
+        right: Option<ValueSource>,
     },
     Primitive {
         dst: usize,

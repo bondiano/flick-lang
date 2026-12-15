@@ -14,8 +14,7 @@ use super::opt_pc::{
     collect_jump_targets, compute_fallback_pcs, is_block_end, remap_instr_targets,
 };
 use super::opt_short_body::{
-    ShortPureTemplate, SpliceEmit, analyze_short_pure, build_spliced_chunk,
-    compute_recursive_codes, shift_rel_targets,
+    ShortPureTemplate, SpliceEmit, analyze_short_pure, build_spliced_chunk, compute_recursive_codes,
 };
 use super::opt_slots::{collect_branch_targets, instr_dst};
 use super::opt_tail_fwd::{elide_local_inlined_closures, forward_tail_calls};
@@ -236,7 +235,7 @@ fn splice_in_function(
             let call_dst = instr_dst(&old_instrs[pc]);
             for (mut ins, sp, remap_old) in emit.items {
                 if !remap_old {
-                    shift_rel_targets(&mut ins, base_new_pc);
+                    ins.remap_pc_targets_in_place(|pc| pc + base_new_pc);
                 }
                 out_instrs.push(ins);
                 out_spans.push(sp);

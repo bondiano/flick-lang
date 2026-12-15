@@ -333,6 +333,7 @@ impl Machine<'_, '_> {
             | Instr::Compute { .. }
             | Instr::Not { .. }
             | Instr::Neg { .. }
+            | Instr::IntBit { .. }
             | Instr::Construct { .. }
             | Instr::DropReuse { .. }
             | Instr::Reuse { .. }

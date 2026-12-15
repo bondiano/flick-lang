@@ -9,14 +9,14 @@ use super::arena::mem0;
 use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::{
     emit_box_i32, emit_box_i64, emit_box_small_num, emit_box_u64, emit_box_word_obj,
-    emit_load_i64_source, push_ops,
+    emit_check_both_tag, emit_load_i64_source, emit_load_source, push_ops,
 };
 use super::layout::{
     BAILOUT_GUARD, OBJ_BOXED_F64, OBJ_I64, OBJ_KIND_MASK, OBJ_U64, SMALL_FLOAT32, SMALL_INT8,
     SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_INT, TAG_MASK, TAG_PTR, TAG_SHIFT,
     TAG_SMALL_NUM,
 };
-use crate::opcode::ValueSource;
+use crate::opcode::{BitOp, ValueSource};
 
 pub(crate) fn is_inline_fixed_width(fw: FixedWidthIntrinsic) -> bool {
     !matches!(
@@ -78,33 +78,45 @@ pub(crate) fn emit_fixed_width_intrinsic(
         FixedWidthIntrinsic::ToFloat32 => emit_to_float(em, args[0], false),
         FixedWidthIntrinsic::ToFloat64 => emit_to_float(em, args[0], true),
         FixedWidthIntrinsic::Int64BitNot => {
-            emit_load_i64_source(em, ValueSource::Slot(args[0]));
-            push_ops(em, &[I::I64Const(-1), I::I64Xor]);
-            if !unboxed_dst {
-                emit_box_i64(em);
-            }
+            emit_int_bit_into(
+                em,
+                BitOp::Int64BitNot,
+                ValueSource::Slot(args[0]),
+                None,
+                unboxed_dst,
+            );
         }
         FixedWidthIntrinsic::Int64BitAnd
         | FixedWidthIntrinsic::Int64BitOr
         | FixedWidthIntrinsic::Int64BitXor => {
-            emit_load_i64_source(em, ValueSource::Slot(args[0]));
-            em.f.instruction(&I::LocalSet(em.s_i64_0));
-            emit_load_i64_source(em, ValueSource::Slot(args[1]));
-            em.f.instruction(&I::LocalSet(em.s_i64_1));
             let op = match fw {
-                FixedWidthIntrinsic::Int64BitAnd => I::I64And,
-                FixedWidthIntrinsic::Int64BitOr => I::I64Or,
-                _ => I::I64Xor,
+                FixedWidthIntrinsic::Int64BitAnd => BitOp::Int64BitAnd,
+                FixedWidthIntrinsic::Int64BitOr => BitOp::Int64BitOr,
+                _ => BitOp::Int64BitXor,
             };
-            push_ops(em, &[I::LocalGet(em.s_i64_0), I::LocalGet(em.s_i64_1), op]);
-            if !unboxed_dst {
-                emit_box_i64(em);
-            }
+            emit_int_bit_into(
+                em,
+                op,
+                ValueSource::Slot(args[0]),
+                Some(ValueSource::Slot(args[1])),
+                unboxed_dst,
+            );
         }
         FixedWidthIntrinsic::Int64ShiftLeft
         | FixedWidthIntrinsic::Int64ShiftRight
         | FixedWidthIntrinsic::Int64ShiftRightUnsigned => {
-            emit_i64_shift(em, fw, args[0], args[1], unboxed_dst);
+            let op = match fw {
+                FixedWidthIntrinsic::Int64ShiftLeft => BitOp::Int64ShiftLeft,
+                FixedWidthIntrinsic::Int64ShiftRight => BitOp::Int64ShiftRight,
+                _ => BitOp::Int64ShiftRightUnsigned,
+            };
+            emit_int_bit_into(
+                em,
+                op,
+                ValueSource::Slot(args[0]),
+                Some(ValueSource::Slot(args[1])),
+                unboxed_dst,
+            );
         }
         FixedWidthIntrinsic::ShowInt64
         | FixedWidthIntrinsic::ShowUInt64
@@ -114,20 +126,96 @@ pub(crate) fn emit_fixed_width_intrinsic(
     em.f.instruction(&I::LocalSet(d));
 }
 
-fn emit_i64_shift(
+pub(crate) fn emit_int_bit_into(
     em: &mut FnEmitter<'_, '_>,
-    fw: FixedWidthIntrinsic,
-    val_slot: usize,
-    shift_arg: usize,
+    op: BitOp,
+    left: ValueSource,
+    right: Option<ValueSource>,
     unboxed_dst: bool,
 ) {
-    emit_load_i64_source(em, ValueSource::Slot(val_slot));
+    if !op.is_int64() {
+        emit_load_source(em, left);
+        if op == BitOp::BitNot {
+            em.f.instruction(&I::LocalTee(em.s_i64_0));
+            em.f.instruction(&I::LocalSet(em.s_i64_1));
+            emit_check_both_tag(em, TAG_INT);
+            push_ops(
+                em,
+                &[
+                    I::LocalGet(em.s_i64_0),
+                    I::I32WrapI64,
+                    I::I32Const(-1),
+                    I::I32Xor,
+                ],
+            );
+            emit_box_i32(em);
+            return;
+        }
+        em.f.instruction(&I::LocalSet(em.s_i64_0));
+        emit_load_source(em, right.expect("binary i32 bitop"));
+        em.f.instruction(&I::LocalSet(em.s_i64_1));
+        emit_check_both_tag(em, TAG_INT);
+        let wasm_op = match op {
+            BitOp::BitAnd => I::I32And,
+            BitOp::BitOr => I::I32Or,
+            BitOp::BitXor => I::I32Xor,
+            BitOp::ShiftLeft => I::I32Shl,
+            BitOp::ShiftRight => I::I32ShrS,
+            BitOp::ShiftRightUnsigned => I::I32ShrU,
+            _ => unreachable!("checked !op.is_int64() && op != BitNot"),
+        };
+        push_ops(
+            em,
+            &[
+                I::LocalGet(em.s_i64_0),
+                I::I32WrapI64,
+                I::LocalGet(em.s_i64_1),
+                I::I32WrapI64,
+                wasm_op,
+            ],
+        );
+        emit_box_i32(em);
+        return;
+    }
+
+    match op {
+        BitOp::Int64BitNot => {
+            emit_load_i64_source(em, left);
+            push_ops(em, &[I::I64Const(-1), I::I64Xor]);
+        }
+        BitOp::Int64BitAnd | BitOp::Int64BitOr | BitOp::Int64BitXor => {
+            emit_load_i64_source(em, left);
+            em.f.instruction(&I::LocalSet(em.s_i64_0));
+            emit_load_i64_source(em, right.expect("binary i64 bitop"));
+            em.f.instruction(&I::LocalSet(em.s_i64_1));
+            let wasm_op = match op {
+                BitOp::Int64BitAnd => I::I64And,
+                BitOp::Int64BitOr => I::I64Or,
+                _ => I::I64Xor,
+            };
+            push_ops(
+                em,
+                &[I::LocalGet(em.s_i64_0), I::LocalGet(em.s_i64_1), wasm_op],
+            );
+        }
+        BitOp::Int64ShiftLeft | BitOp::Int64ShiftRight | BitOp::Int64ShiftRightUnsigned => {
+            emit_i64_shift(em, op, left, right.expect("i64 shift count"));
+        }
+        _ => unreachable!("checked op.is_int64()"),
+    }
+    if !unboxed_dst {
+        emit_box_i64(em);
+    }
+}
+
+fn emit_i64_shift(em: &mut FnEmitter<'_, '_>, op: BitOp, left: ValueSource, right: ValueSource) {
+    emit_load_i64_source(em, left);
     em.f.instruction(&I::LocalSet(em.s_i64_0));
-    let shift_slot = em.slot(shift_arg);
+    emit_load_source(em, right);
+    em.f.instruction(&I::LocalTee(em.s_i64_1));
     push_ops(
         em,
         &[
-            I::LocalGet(shift_slot),
             I::I64Const(46),
             I::I64ShrU,
             I::I64Const(((0x3FFF << 4) | TAG_INT) as i64),
@@ -137,24 +225,21 @@ fn emit_i64_shift(
     em.push_if(BlockType::Empty);
     em.emit_bail(BAILOUT_GUARD);
     em.pop_end();
-    let shift_op = match fw {
-        FixedWidthIntrinsic::Int64ShiftLeft => I::I64Shl,
-        FixedWidthIntrinsic::Int64ShiftRight => I::I64ShrS,
+    let shift_op = match op {
+        BitOp::Int64ShiftLeft => I::I64Shl,
+        BitOp::Int64ShiftRight => I::I64ShrS,
         _ => I::I64ShrU,
     };
     push_ops(
         em,
         &[
             I::LocalGet(em.s_i64_0),
-            I::LocalGet(shift_slot),
+            I::LocalGet(em.s_i64_1),
             I::I32WrapI64,
             I::I64ExtendI32U,
             shift_op,
         ],
     );
-    if !unboxed_dst {
-        emit_box_i64(em);
-    }
 }
 
 fn emit_convert_i64_to_float(em: &mut FnEmitter<'_, '_>, signed: bool, wide: bool) {

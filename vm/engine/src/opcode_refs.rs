@@ -26,6 +26,7 @@ impl Instr {
             Self::Compute { .. } => InstrKind::Compute,
             Self::Not { .. } => InstrKind::Not,
             Self::Neg { .. } => InstrKind::Neg,
+            Self::IntBit { .. } => InstrKind::IntBit,
             Self::Primitive { .. } => InstrKind::Primitive,
             Self::StringPredicate { .. } => InstrKind::StringPredicate,
             Self::HostIntrinsic { .. } => InstrKind::HostIntrinsic,
@@ -184,6 +185,7 @@ impl Instr {
             | Self::Compute { .. }
             | Self::Not { .. }
             | Self::Neg { .. }
+            | Self::IntBit { .. }
             | Self::Primitive { .. }
             | Self::StringPredicate { .. }
             | Self::HostIntrinsic { .. }
@@ -316,6 +318,7 @@ impl Instr {
             | Self::Compute { .. }
             | Self::Not { .. }
             | Self::Neg { .. }
+            | Self::IntBit { .. }
             | Self::Primitive { .. }
             | Self::StringPredicate { .. }
             | Self::HostIntrinsic { .. }

@@ -399,6 +399,9 @@ pub(super) const fn is_safe_intervening(instr: &Instr) -> bool {
         Instr::Compute { left, right, .. } => {
             !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_))
         }
+        Instr::IntBit { left, right, .. } => {
+            !matches!(left, ValueSource::Cell(_)) && !matches!(right, Some(ValueSource::Cell(_)))
+        }
         Instr::ClosureSpec(op) => op.hit_pc == 0,
         _ => false,
     }

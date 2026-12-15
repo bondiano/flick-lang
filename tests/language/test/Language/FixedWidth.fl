@@ -209,6 +209,41 @@ let tests = [
         UInt64.bit_not 0u64,
       )
   ),
+  Test.test "Int64 bitop boundaries (0, 1, 63, 64, 65, -1) and curried bitops" (fun () ->
+    Test.equal
+      (
+        5i64,
+        -8i64,
+        -8i64,
+        2i64,
+        Int64.min_value,
+        Int64.min_value,
+        Int64.min_value,
+        -1i64,
+        1i64,
+        3i64,
+        -3i64,
+        -1i64,
+        9223372036854775807i64,
+        15i64,
+      )
+      (
+        Int64.shift_left 5i64 0,
+        Int64.shift_right (-8i64) 0,
+        Int64.shift_right_unsigned (-8i64) 0,
+        Int64.shift_left 1i64 65,
+        Int64.shift_right Int64.min_value 64,
+        Int64.shift_right_unsigned Int64.min_value 64,
+        Int64.shift_left 1i64 (-1),
+        Int64.shift_right Int64.min_value (-1),
+        Int64.shift_right_unsigned Int64.min_value (-1),
+        Int64.bit_and (-5i64) 3i64,
+        Int64.bit_or (-8i64) 5i64,
+        Int64.bit_xor (-1i64) 0i64,
+        Int64.bit_not Int64.min_value,
+        List.fold_left Int64.bit_or 0i64 [1i64, 2i64, 4i64, 8i64],
+      )
+  ),
   Test.test "checked arithmetic reports overflow, underflow, and division by zero" (fun () ->
     Test.equal (true, true, true, true, Ok (-127i8), true, true, true, Ok 100u64) (
       is_err (Int8.checked_add 127i8 1i8),

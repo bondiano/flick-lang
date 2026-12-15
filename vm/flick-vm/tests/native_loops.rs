@@ -10,6 +10,7 @@ use std::time::Instant;
 
 use flick_core::ir::Lit;
 use flick_core::ir::memory::Name;
+use flick_vm::engine;
 use flick_vm::engine::native::{self, BailoutHook, BailoutKind};
 use flick_vm::reference::{self, Heap, HostMode, ProgramOutcome, Value};
 
@@ -500,4 +501,71 @@ fn armed_timer_with_empty_run_queue_triggers_scheduler_active_bailout() {
             assert_eq!(counters.bailouts_of(BailoutKind::SchedulerActive), 1);
         }
     }
+}
+
+#[test]
+fn issue_1854_shift_right_loop_counters_and_single_native_region() {
+    let entry = Name::new("Loops.Test", "shift_right_sum");
+    let program = lower_source(LOOPS_SRC, slice::from_ref(&entry));
+    let n = 100_000i32;
+    let expected = 624_950_000i32;
+
+    let mut h_t1 = Heap::new();
+    let prepared_t1 = engine::prepare(&program, &entry).expect("prepare Tier 1");
+    let (r_t1, metrics_t1) = engine::execute_prepared_outcome_measured(
+        &mut h_t1,
+        &prepared_t1,
+        vec![Value::Int(n)],
+        2_000_000,
+        HostMode::Deterministic,
+    );
+    assert!(matches!(
+        r_t1.outcome,
+        ProgramOutcome::Returned(Value::Int(v)) if v == expected
+    ));
+    let allocs_t1 = h_t1.stats().allocations;
+    h_t1.finish().expect("Tier 1 zero leaks");
+    assert!(
+        metrics_t1.dispatches <= 800_250,
+        "expected <= 8 instructions/iter on Tier 1, got {}",
+        metrics_t1.dispatches
+    );
+    assert!(
+        metrics_t1.frames <= 10,
+        "expected 0 extra frames/iter on Tier 1, got {}",
+        metrics_t1.frames
+    );
+    assert!(
+        allocs_t1 <= 10,
+        "expected 0 heap allocations/iter on Tier 1, got {allocs_t1}"
+    );
+
+    let prepared_t2 = native::prepare(&program, &entry).expect("prepare Tier 2");
+    let (t2, counters_t2) = run_native_prepared(&prepared_t2, &[n], 2_000_000, BailoutHook::None);
+    assert_eq!(t2, expected);
+    if native::is_native_regions_enabled() {
+        assert_eq!(counters_t2.native_calls, 1);
+        assert_eq!(counters_t2.loop_bailouts, 0);
+        assert_eq!(counters_t2.region_bailouts, 0);
+        assert!(
+            counters_t2.instructions_dispatched < 100,
+            "expected loop in 1 native region, got {} instrs",
+            counters_t2.instructions_dispatched
+        );
+    }
+
+    let bit_entry = Name::new("Loops.Test", "bit_ops_loop");
+    let bit_program = lower_source(LOOPS_SRC, slice::from_ref(&bit_entry));
+    assert_differential(
+        &bit_program,
+        &bit_entry,
+        &[
+            &[0, -1],
+            &[1, 7],
+            &[31, i32::MIN],
+            &[32, 0x5555_5555],
+            &[1000, -1],
+        ],
+        true,
+    );
 }

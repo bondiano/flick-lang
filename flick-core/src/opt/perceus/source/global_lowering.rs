@@ -366,7 +366,7 @@ fn writes(kind: Intrinsic) -> bool {
     )
 }
 
-fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) -> bool {
+pub(super) fn foreign_intrinsic_adapter_valid(value: &Foreign, kind: Intrinsic) -> bool {
     let adapter = &value.adapter;
     let internal_owned = matches!(
         kind,

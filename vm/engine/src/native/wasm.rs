@@ -12,6 +12,8 @@ use wasm_encoder::{
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use wasmparser::Validator;
 
+use crate::opcode::BitOp;
+
 use super::MAX_INPUTS;
 use super::period::{PeriodicRemainder, literal_remainder};
 use super::plan::{Comparison, Condition, Expr, IntLoopPlan};
@@ -219,6 +221,25 @@ fn emit_expr(body: &mut Function, expr: &Expr, remainder: RemainderSubstitution<
             body.instruction(&Instruction::I32Const(0));
             emit_expr(body, value, remainder);
             body.instruction(&Instruction::I32Sub);
+        }
+        Expr::BitNot(value) => {
+            emit_expr(body, value, remainder);
+            body.instruction(&Instruction::I32Const(-1));
+            body.instruction(&Instruction::I32Xor);
+        }
+        Expr::BitBinary(op, operands) => {
+            emit_expr(body, &operands.0, remainder);
+            emit_expr(body, &operands.1, remainder);
+            let instr = match op {
+                BitOp::BitAnd => Instruction::I32And,
+                BitOp::BitOr => Instruction::I32Or,
+                BitOp::BitXor => Instruction::I32Xor,
+                BitOp::ShiftLeft => Instruction::I32Shl,
+                BitOp::ShiftRight => Instruction::I32ShrS,
+                BitOp::ShiftRightUnsigned => Instruction::I32ShrU,
+                _ => unreachable!("IntLoopPlan only emits binary i32 bitops"),
+            };
+            body.instruction(&instr);
         }
         Expr::Binary(op, operands) => {
             emit_expr(body, &operands.0, remainder);

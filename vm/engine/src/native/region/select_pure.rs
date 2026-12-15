@@ -11,7 +11,9 @@ use flick_core::ir::memory::{
 };
 use flick_core::numeric::{Arith, Num};
 
-use crate::opcode::{CompiledFunction, Immediate, Instr, Prepared as EnginePrepared, ValueSource};
+use crate::opcode::{
+    BitOp, CompiledFunction, Immediate, Instr, Prepared as EnginePrepared, ValueSource,
+};
 use crate::opcode_meta::Purity;
 
 pub(super) fn collect_transitive_deps(
@@ -91,6 +93,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::Compute { .. }
                 | Instr::Not { .. }
                 | Instr::Neg { .. }
+                | Instr::IntBit { .. }
                 | Instr::Primitive { .. }
                 | Instr::ListCb { .. }
                 | Instr::StringPredicate { .. }
@@ -427,6 +430,11 @@ pub(super) fn compute_unboxed_i64(func: &CompiledFunction) -> Vec<bool> {
                     direct_base[*dst] = true;
                 }
             }
+            Instr::IntBit { dst, op, .. } if op.is_int64() => {
+                if *dst < n {
+                    direct_base[*dst] = true;
+                }
+            }
             Instr::Primitive {
                 dst,
                 kind: Intrinsic::FixedWidth(fw),
@@ -470,6 +478,23 @@ pub(super) fn compute_unboxed_i64(func: &CompiledFunction) -> Vec<bool> {
                 reject(&mut cand, *var);
                 if let ValueSource::Cell(c) = *right {
                     reject(&mut cand, c);
+                }
+            }
+            Instr::IntBit {
+                op, left, right, ..
+            } if op.is_int64() => {
+                if let ValueSource::Cell(c) = *left {
+                    reject(&mut cand, c);
+                }
+                if let Some(ValueSource::Cell(c)) = *right {
+                    reject(&mut cand, c);
+                }
+                if matches!(
+                    op,
+                    BitOp::Int64ShiftLeft | BitOp::Int64ShiftRight | BitOp::Int64ShiftRightUnsigned
+                ) && let Some(ValueSource::Slot(r)) = *right
+                {
+                    reject(&mut cand, r);
                 }
             }
             Instr::Primitive {

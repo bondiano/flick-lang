@@ -50,8 +50,11 @@ module Loops.Test exposing (
   numeric_workload,
   timeout_loop,
   spawn_loop,
+  shift_right_sum,
+  bit_ops_loop,
 )
 
+import Int
 import Ref
 import Std.Base exposing (timeout_option)
 
@@ -283,6 +286,28 @@ let spawn_loop n =
       i = i - 1
     acc
   }
+
+shift_right_sum : Int -> Int
+let shift_right_sum n =
+  let mut k = 0
+  let mut s = 0
+  while k < n do
+    s = s + Int.shift_right k 3
+    k = k + 1
+  s
+
+bit_ops_loop : Int -> Int -> Int
+let bit_ops_loop n mask =
+  let mut k = 0
+  let mut s = 0
+  while k < n do
+    let a = Int.bit_and (Int.bit_or k 3) mask
+    let b = Int.bit_xor a (Int.bit_not k)
+    let c = Int.shift_left b 1
+    let d = Int.shift_right_unsigned c 2
+    s = s + Int.shift_right d 1
+    k = k + 1
+  s
 ";
 
 struct MemHost<'a>(&'a str);

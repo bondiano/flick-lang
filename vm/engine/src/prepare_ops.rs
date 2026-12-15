@@ -6,11 +6,10 @@
 //! aggregate, dictionary, reuse, and variable/loop translators live in
 //! [`super::prepare_ops_data`].
 
+use flick_core::ir::Lit;
 use flick_core::ir::memory::{
     CodeId, HostPrimitive, Intrinsic, Local, MemorySpan, Name, Operation,
 };
-use flick_core::ir::{BinOp, Lit};
-use flick_core::numeric::Num;
 
 use super::opcode::{Immediate, Instr, PrepareError};
 use super::prepare::{Lowering, Tokens};
@@ -343,36 +342,6 @@ impl Lowering<'_> {
         }
     }
 
-    pub(super) fn translate_binary(
-        op: BinOp,
-        left: Local,
-        right: Local,
-        dst: usize,
-        tokens: &mut Tokens,
-    ) -> Instr {
-        Instr::Binary {
-            dst,
-            op,
-            left: tokens.take(left),
-            right: tokens.take(right),
-        }
-    }
-
-    pub(super) fn translate_not(value: Local, dst: usize, tokens: &mut Tokens) -> Instr {
-        Instr::Not {
-            dst,
-            src: tokens.take(value),
-        }
-    }
-
-    pub(super) fn translate_neg(num: Num, value: Local, dst: usize, tokens: &mut Tokens) -> Instr {
-        Instr::Neg {
-            dst,
-            num,
-            src: tokens.take(value),
-        }
-    }
-
     #[allow(clippy::too_many_lines)]
     pub(super) fn translate_intrinsic(
         code: CodeId,
@@ -382,6 +351,9 @@ impl Lowering<'_> {
         span: Option<MemorySpan>,
         tokens: &mut Tokens,
     ) -> Result<Instr, PrepareError> {
+        if let Some(instr) = Self::try_bitop_instr(kind, args, dst, tokens) {
+            return Ok(instr);
+        }
         if stdlib::is_metered_primitive(kind) {
             return Ok(Instr::Primitive {
                 dst,

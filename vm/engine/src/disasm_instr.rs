@@ -48,6 +48,20 @@ fn format_basic_instr(prepared: &Prepared, instr: &Instr) -> Option<String> {
         ),
         Instr::Not { dst, src } => format!("{mn} r{dst}, r{src}"),
         Instr::Neg { dst, num, src } => format!("{mn}.{num:?} r{dst}, r{src}"),
+        Instr::IntBit {
+            dst,
+            op,
+            left,
+            right,
+        } => match right {
+            Some(right) => format!(
+                "{mn}.{} r{dst}, {}, {}",
+                op.mnemonic(),
+                fmt_source(*left),
+                fmt_source(*right)
+            ),
+            None => format!("{mn}.{} r{dst}, {}", op.mnemonic(), fmt_source(*left)),
+        },
         Instr::Primitive { dst, kind, args } => {
             format!("{mn} r{dst}, {kind:?}({})", fmt_regs(args))
         }

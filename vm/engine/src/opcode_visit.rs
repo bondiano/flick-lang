@@ -178,6 +178,12 @@ impl Instr {
                 visit_value_source(*left, &mut f);
                 visit_value_source(*right, &mut f);
             }
+            Self::IntBit { left, right, .. } => {
+                visit_value_source(*left, &mut f);
+                if let Some(right) = right {
+                    visit_value_source(*right, &mut f);
+                }
+            }
             Self::UpdateCell { var, right, .. } => {
                 f(*var);
                 visit_value_source(*right, &mut f);
@@ -362,6 +368,7 @@ impl Instr {
             | Self::Compute { dst, .. }
             | Self::Not { dst, .. }
             | Self::Neg { dst, .. }
+            | Self::IntBit { dst, .. }
             | Self::Primitive { dst, .. }
             | Self::StringPredicate { dst, .. }
             | Self::HostIntrinsic { dst, .. }

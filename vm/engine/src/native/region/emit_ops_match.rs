@@ -2,7 +2,7 @@
 
 #![cfg(feature = "wasm-region-emit")]
 
-use flick_core::ir::{Lit, Pat};
+use flick_core::ir::{Lit, Pat, Rep};
 use wasm_encoder::{BlockType, Instruction, ValType};
 
 use super::arena::{FN_ARENA_ALLOC, mem0};
@@ -10,7 +10,6 @@ use super::emit::emit_fuel_tick;
 use super::emit_calls::FnEmitter;
 use super::emit_ops::emit_check_bail;
 use super::emit_ops_arith::{IMP_PRIM_MATCH, emit_expect_tag_ptr_kind};
-use super::facts::is_simple_flag_pattern;
 use super::layout::{
     BAILOUT_GUARD, OBJ_CLOSURE, OBJ_DICT, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_TAGGED, TAG_BOOL,
     TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_SHIFT, UNKNOWN_TABLE_IDX, val_unit,
@@ -359,5 +358,18 @@ pub(crate) fn emit_match_flag(em: &mut FnEmitter<'_, '_>, object: usize, pattern
             em.pop_end();
         }
         _ => unreachable!("is_simple_flag_pattern"),
+    }
+}
+
+pub(crate) fn is_simple_flag_pattern(pattern: &Pat) -> bool {
+    match pattern {
+        Pat::Wild | Pat::Lit(Lit::Bool(_) | Lit::Int(_)) => true,
+        Pat::Tuple(items) => items.is_empty(),
+        Pat::List(items, rest) => items.is_empty() && rest.is_none(),
+        Pat::Con(con, items) => {
+            matches!(con.rep, Rep::Tagged)
+                && items.iter().all(|p| matches!(p, Pat::Wild | Pat::Bind(_)))
+        }
+        _ => false,
     }
 }

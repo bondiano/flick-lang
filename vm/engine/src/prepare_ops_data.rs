@@ -1,14 +1,18 @@
 //! Data, reuse, aggregate, dictionary, variable, and loop translators for the Engine.
 
+use flick_core::ir::BinOp;
 use flick_core::ir::Pat;
 #[cfg(any(feature = "vm-plugins", not(target_arch = "wasm32")))]
 use flick_core::ir::memory::ForeignCallSpec;
-use flick_core::ir::memory::{CellLayout, CodeId, DictionaryEntry, Local, MemorySpan, ValueRep};
+use flick_core::ir::memory::{
+    CellLayout, CodeId, DictionaryEntry, Intrinsic, Local, MemorySpan, ValueRep,
+};
+use flick_core::numeric::Num;
 
 #[cfg(feature = "vm-plugins")]
 use flick_core::ir::ForeignMode;
 
-use super::opcode::{Instr, PrepareError};
+use super::opcode::{BitOp, Instr, PrepareError, ValueSource};
 use super::prepare::{Lowering, Tokens};
 use super::prepare_ops::unsupported;
 #[cfg(feature = "vm-plugins")]
@@ -429,5 +433,62 @@ impl Lowering<'_> {
             intrinsic: spec.mode == ForeignMode::Pure,
             args: tokens.take_all(args),
         }
+    }
+
+    pub(super) fn translate_binary(
+        op: BinOp,
+        left: Local,
+        right: Local,
+        dst: usize,
+        tokens: &mut Tokens,
+    ) -> Instr {
+        Instr::Binary {
+            dst,
+            op,
+            left: tokens.take(left),
+            right: tokens.take(right),
+        }
+    }
+
+    pub(super) fn translate_not(value: Local, dst: usize, tokens: &mut Tokens) -> Instr {
+        Instr::Not {
+            dst,
+            src: tokens.take(value),
+        }
+    }
+
+    pub(super) fn translate_neg(num: Num, value: Local, dst: usize, tokens: &mut Tokens) -> Instr {
+        Instr::Neg {
+            dst,
+            num,
+            src: tokens.take(value),
+        }
+    }
+
+    pub(super) fn try_bitop_instr(
+        kind: Intrinsic,
+        args: &[Local],
+        dst: usize,
+        tokens: &mut Tokens,
+    ) -> Option<Instr> {
+        let op = BitOp::from_intrinsic(kind)?;
+        if op.is_unary() {
+            let &[a] = args else { return None };
+            return Some(Instr::IntBit {
+                dst,
+                op,
+                left: ValueSource::Slot(tokens.take(a)),
+                right: None,
+            });
+        }
+        let &[a, b] = args else { return None };
+        let left = ValueSource::Slot(tokens.take(a));
+        let right = ValueSource::Slot(tokens.take(b));
+        Some(Instr::IntBit {
+            dst,
+            op,
+            left,
+            right: Some(right),
+        })
     }
 }

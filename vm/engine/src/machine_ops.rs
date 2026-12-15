@@ -72,6 +72,15 @@ impl Machine<'_, '_> {
                 let reg = self.eval_compute_reg_at(base, *op, *left, *right)?;
                 self.store_reg_at(base, *dst, reg)?;
             }
+            Instr::IntBit {
+                dst,
+                op,
+                left,
+                right,
+            } => {
+                let reg = self.eval_int_bit_at(base, *op, *left, *right)?;
+                self.store_reg_at(base, *dst, reg)?;
+            }
             Instr::Not { dst, src } => {
                 let reg = self.take_reg_at(base, *src)?;
                 let Some(b) = reg.as_bool() else {
@@ -202,6 +211,7 @@ impl Machine<'_, '_> {
             | Instr::Compute { .. }
             | Instr::Not { .. }
             | Instr::Neg { .. }
+            | Instr::IntBit { .. }
             | Instr::Construct { .. }
             | Instr::DropReuse { .. }
             | Instr::Reuse { .. }

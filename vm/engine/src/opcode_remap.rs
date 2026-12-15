@@ -188,6 +188,12 @@ impl Instr {
                     left: remap_source(*left, &ms),
                     right: remap_source(*right, &ms),
                 },
+                Self::IntBit { dst, op, left, right } => Self::IntBit {
+                    dst: ms(*dst),
+                    op: *op,
+                    left: remap_source(*left, &ms),
+                    right: right.map(|r| remap_source(r, &ms)),
+                },
                 Self::ReuseRecord { dst, object, fields } => Self::ReuseRecord {
                     dst: ms(*dst),
                     object: ms(*object),

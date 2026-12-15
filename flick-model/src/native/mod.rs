@@ -77,7 +77,10 @@ natives! {
     RT, "bytesToList", 1 => binary::bytes_to_list;
     RT, "bitAnd", 2 => binary::bit_and;
     RT, "bitOr", 2 => binary::bit_or;
+    RT, "bitXor", 2 => binary::bit_xor;
+    RT, "bitNot", 1 => binary::bit_not;
     RT, "shiftLeft", 2 => binary::shift_left;
+    RT, "shiftRight", 2 => binary::shift_right;
     RT, "shiftRightUnsignedInt", 2 => binary::shift_right_unsigned;
     RT, "int64BitAnd", 2 => numbers::int64_bit_and;
     RT, "int64BitOr", 2 => numbers::int64_bit_or;

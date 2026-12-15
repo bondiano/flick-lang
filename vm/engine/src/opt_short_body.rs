@@ -291,9 +291,15 @@ fn is_pure_local_op(instr: &Instr) -> bool {
         Instr::Primitive { kind, .. } => {
             matches!(kind, Intrinsic::PrimitiveCompare | Intrinsic::PrimitiveHash)
         }
-        Instr::Compute { left, right, .. } => {
-            !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_))
-        }
+        Instr::Compute { left, right, .. }
+        | Instr::IntBit {
+            left,
+            right: Some(right),
+            ..
+        } => !matches!(left, ValueSource::Cell(_)) && !matches!(right, ValueSource::Cell(_)),
+        Instr::IntBit {
+            left, right: None, ..
+        } => !matches!(left, ValueSource::Cell(_)),
         Instr::ClosureSpec(op) => op.hit_pc == 0,
         _ => false,
     }
@@ -359,6 +365,12 @@ fn verify_linear_cleanup(
 fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -> bool {
     let take = |s: usize, lv: &mut BTreeSet<usize>| s < max_slots && lv.remove(&s);
     let borrow = |s: usize, lv: &BTreeSet<usize>| s < max_slots && lv.contains(&s);
+    let take_all = |xs: &[usize], lv: &mut BTreeSet<usize>| xs.iter().all(|&s| take(s, lv));
+    let source_ok = |src: ValueSource, lv: &mut BTreeSet<usize>| match src {
+        ValueSource::Slot(s) => take(s, lv),
+        ValueSource::Immediate(_) => true,
+        ValueSource::Cell(_) => false,
+    };
 
     let inputs_ok = match instr {
         Instr::Literal { .. }
@@ -401,17 +413,9 @@ fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -
             argument: right,
             ..
         } => take(*left, live) && take(*right, live),
-        Instr::Compute { left, right, .. } => {
-            let l_ok = match left {
-                ValueSource::Slot(s) => take(*s, live),
-                ValueSource::Immediate(_) => true,
-                ValueSource::Cell(_) => false,
-            };
-            l_ok && match right {
-                ValueSource::Slot(s) => take(*s, live),
-                ValueSource::Immediate(_) => true,
-                ValueSource::Cell(_) => false,
-            }
+        Instr::Compute { left, right, .. } => source_ok(*left, live) && source_ok(*right, live),
+        Instr::IntBit { left, right, .. } => {
+            source_ok(*left, live) && right.is_none_or(|r| source_ok(r, live))
         }
         Instr::Construct { fields, dicts, .. } => {
             fields.iter().chain(dicts.iter()).all(|&s| take(s, live))
@@ -426,14 +430,12 @@ fn step_linear_op(instr: &Instr, max_slots: usize, live: &mut BTreeSet<usize>) -
             take(*object, live) && fields.iter().all(|&(_, s)| take(s, live))
         }
         Instr::Record { fields, .. } => fields.iter().all(|&(_, s)| take(s, live)),
-        Instr::Update { object, values, .. } => {
-            take(*object, live) && values.iter().all(|&s| take(s, live))
-        }
-        Instr::Closure { captures, .. } => captures.iter().all(|&s| take(s, live)),
-        Instr::ClosureSpec(op) => op.captures.iter().all(|&s| take(s, live)),
+        Instr::Update { object, values, .. } => take(*object, live) && take_all(values, live),
+        Instr::Closure { captures, .. } => take_all(captures, live),
+        Instr::ClosureSpec(op) => take_all(&op.captures, live),
         Instr::Dictionary { entries, .. } => entries.iter().all(|&(_, s, _)| take(s, live)),
         Instr::Call { args, .. } | Instr::TailCall { args, .. } | Instr::Primitive { args, .. } => {
-            args.iter().all(|&s| take(s, live))
+            take_all(args, live)
         }
         _ => false,
     };
@@ -580,53 +582,43 @@ pub(super) fn build_spliced_chunk(
 }
 
 fn adjust_trailing_call_mode(instr: &mut Instr, is_tail_site: bool) {
-    if is_tail_site {
-        match instr {
-            Instr::Call { dst, code, args } if args.len() <= MAX_TAIL_ARGS => {
-                *instr = Instr::TailCall {
-                    dst: *dst,
-                    code: *code,
-                    args: mem::take(args),
-                };
-            }
-            Instr::Apply {
-                dst,
-                function,
-                argument,
-            } => {
-                *instr = Instr::TailApply {
-                    dst: *dst,
-                    function: *function,
-                    argument: *argument,
-                };
-            }
-            _ => {}
+    match instr {
+        Instr::Call { dst, code, args } if is_tail_site && args.len() <= MAX_TAIL_ARGS => {
+            *instr = Instr::TailCall {
+                dst: *dst,
+                code: *code,
+                args: mem::take(args),
+            };
         }
-    } else {
-        match instr {
-            Instr::TailCall { dst, code, args } => {
-                *instr = Instr::Call {
-                    dst: *dst,
-                    code: *code,
-                    args: mem::take(args),
-                };
-            }
-            Instr::TailApply {
-                dst,
-                function,
-                argument,
-            } => {
-                *instr = Instr::Apply {
-                    dst: *dst,
-                    function: *function,
-                    argument: *argument,
-                };
-            }
-            _ => {}
+        Instr::Apply {
+            dst,
+            function,
+            argument,
+        } if is_tail_site => {
+            *instr = Instr::TailApply {
+                dst: *dst,
+                function: *function,
+                argument: *argument,
+            };
         }
+        Instr::TailCall { dst, code, args } if !is_tail_site => {
+            *instr = Instr::Call {
+                dst: *dst,
+                code: *code,
+                args: mem::take(args),
+            };
+        }
+        Instr::TailApply {
+            dst,
+            function,
+            argument,
+        } if !is_tail_site => {
+            *instr = Instr::Apply {
+                dst: *dst,
+                function: *function,
+                argument: *argument,
+            };
+        }
+        _ => {}
     }
-}
-
-pub(super) fn shift_rel_targets(instr: &mut Instr, base_pc: usize) {
-    instr.remap_pc_targets_in_place(|pc| pc + base_pc);
 }

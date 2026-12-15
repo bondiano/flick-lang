@@ -12,7 +12,7 @@ use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
 use super::flat_cold_boundary::flat_eval_cold_to_val;
 use super::machine::Machine;
-use super::opcode::ValueSource;
+use super::opcode::{BitOp, Immediate, ValueSource};
 
 impl Machine<'_, '_> {
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -307,6 +307,124 @@ impl Machine<'_, '_> {
     fn read_cell_source_at(&mut self, base: usize, slot: usize) -> Result<FlatVal, Error> {
         let handle = self.peek_var_at(base, slot)?;
         self.heap.var_get(handle, self.execution)
+    }
+
+    #[inline]
+    pub(super) fn eval_int_bit_at(
+        &mut self,
+        base: usize,
+        op: BitOp,
+        left: ValueSource,
+        right: Option<ValueSource>,
+    ) -> Result<FlatVal, Error> {
+        if !op.is_int64() {
+            let a = self.read_i32_bit_source_at(base, left)?;
+            let out = match op {
+                BitOp::BitNot => !a,
+                BitOp::BitAnd => a & self.read_i32_bit_opt_at(base, right)?,
+                BitOp::BitOr => a | self.read_i32_bit_opt_at(base, right)?,
+                BitOp::BitXor => a ^ self.read_i32_bit_opt_at(base, right)?,
+                BitOp::ShiftLeft => {
+                    a.wrapping_shl(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+                }
+                BitOp::ShiftRight => {
+                    a.wrapping_shr(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+                }
+                BitOp::ShiftRightUnsigned => a
+                    .cast_unsigned()
+                    .wrapping_shr(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+                    .cast_signed(),
+                BitOp::Int64BitAnd
+                | BitOp::Int64BitOr
+                | BitOp::Int64BitXor
+                | BitOp::Int64BitNot
+                | BitOp::Int64ShiftLeft
+                | BitOp::Int64ShiftRight
+                | BitOp::Int64ShiftRightUnsigned => unreachable!("checked !op.is_int64()"),
+            };
+            return Ok(FlatVal::from_int(out));
+        }
+
+        let a = self.read_i64_bit_source_at(base, left)?;
+        let out = match op {
+            BitOp::Int64BitNot => !a,
+            BitOp::Int64BitAnd => a & self.read_i64_bit_opt_at(base, right)?,
+            BitOp::Int64BitOr => a | self.read_i64_bit_opt_at(base, right)?,
+            BitOp::Int64BitXor => a ^ self.read_i64_bit_opt_at(base, right)?,
+            BitOp::Int64ShiftLeft => {
+                a.wrapping_shl(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+            }
+            BitOp::Int64ShiftRight => {
+                a.wrapping_shr(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+            }
+            BitOp::Int64ShiftRightUnsigned => a
+                .cast_unsigned()
+                .wrapping_shr(self.read_i32_bit_opt_at(base, right)?.cast_unsigned())
+                .cast_signed(),
+            BitOp::BitAnd
+            | BitOp::BitOr
+            | BitOp::BitXor
+            | BitOp::BitNot
+            | BitOp::ShiftLeft
+            | BitOp::ShiftRight
+            | BitOp::ShiftRightUnsigned => unreachable!("checked op.is_int64()"),
+        };
+        Ok(self.heap.from_int64(out))
+    }
+
+    #[inline]
+    fn read_i32_bit_opt_at(
+        &mut self,
+        base: usize,
+        source: Option<ValueSource>,
+    ) -> Result<i32, Error> {
+        let src = source.ok_or(Error::UnsupportedOperation("missing bitop operand"))?;
+        self.read_i32_bit_source_at(base, src)
+    }
+
+    #[inline]
+    fn read_i64_bit_opt_at(
+        &mut self,
+        base: usize,
+        source: Option<ValueSource>,
+    ) -> Result<i64, Error> {
+        let src = source.ok_or(Error::UnsupportedOperation("missing bitop operand"))?;
+        self.read_i64_bit_source_at(base, src)
+    }
+
+    #[inline]
+    fn read_i32_bit_source_at(&mut self, base: usize, source: ValueSource) -> Result<i32, Error> {
+        match source {
+            ValueSource::Immediate(Immediate::Int(n)) => Ok(n),
+            ValueSource::Immediate(_) => Err(Error::ExpectedInt),
+            ValueSource::Slot(_) | ValueSource::Cell(_) => {
+                let reg = self.read_source_reg_at(base, source)?;
+                if let Some(n) = reg.as_int() {
+                    Ok(n)
+                } else {
+                    if reg.is_ptr() {
+                        self.heap.drop_val(reg)?;
+                    }
+                    Err(Error::ExpectedInt)
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn read_i64_bit_source_at(&mut self, base: usize, source: ValueSource) -> Result<i64, Error> {
+        match source {
+            ValueSource::Immediate(Immediate::Int64(n)) => Ok(n),
+            ValueSource::Immediate(_) => Err(Error::ExpectedInt),
+            ValueSource::Slot(_) | ValueSource::Cell(_) => {
+                let reg = self.read_source_reg_at(base, source)?;
+                let res = self.heap.as_int64(reg);
+                if reg.is_ptr() {
+                    self.heap.drop_val(reg)?;
+                }
+                res
+            }
+        }
     }
 
     #[inline]

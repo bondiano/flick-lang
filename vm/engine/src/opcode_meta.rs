@@ -162,6 +162,7 @@ define_opcode_table! {
     Compute => ("compute", Some("compute"), Pure, Local, Always, Dynamic, Fallthrough),
     Not => ("not", Some("not_"), Pure, Local, Always, Fixed(1), Fallthrough),
     Neg => ("neg", Some("neg"), Pure, Local, Always, Dynamic, Fallthrough),
+    IntBit => ("bitop", Some("intrinsic"), Pure, Local, Always, Dynamic, Fallthrough),
     Primitive => ("prim", Some("intrinsic"), ConditionalIntrinsic, WorkerCond, NativeCond, Dynamic, Fallthrough),
     StringPredicate => ("str_pred", Some("intrinsic"), Pure, Local, Always, Fixed(1), Fallthrough),
     HostIntrinsic => ("host_prim", Some("intrinsic"), ConditionalIntrinsic, WorkerCond, NativeCond, Dynamic, Fallthrough),

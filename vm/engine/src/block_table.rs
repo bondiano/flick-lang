@@ -33,6 +33,7 @@ pub const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::Drop { .. }
         | Instr::Not { .. }
         | Instr::Neg { .. }
+        | Instr::IntBit { .. }
         | Instr::StringPredicate { .. }
         | Instr::Construct { .. }
         | Instr::DropReuse { .. }
