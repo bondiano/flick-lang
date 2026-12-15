@@ -293,18 +293,18 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819`)
-  models the eight bytecode preparation optimization passes (`poolClosedDicts`,
+  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855`)
+  models the nine bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
-  `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`, and
-  `optimizeScalarizeCalls`, chained in `optimizeAll`) over fuel-erased
+  `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
+  `optimizeScalarizeCalls`, and `optimizeJoinCalls`, chained in `optimizeAll`) over fuel-erased
   bidirectional trace-and-outcome simulation (`PassSim`), proving each pass
   sound (`poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`,
   `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`,
-  `directCall_sim`, `scalarizeCall_sim`, and `optimizeAll_sim`) and composing
+  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, and `optimizeAll_sim`) and composing
   end to end with `translate_correct` (`PassSim.compose_translate`,
-  `directCall_translate_correct`, `scalarizeCall_translate_correct`, and
-  `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
+  `directCall_translate_correct`, `scalarizeCall_translate_correct`,
+  `joinCalls_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
   (`FlatHeap/{Layout,Sim}.lean`, `#1820`) models the Engine's 8-byte NaN-boxed
   `FlatVal` representation and `FlatHeap` compact inline headers/slots with
   interned `TagId`/`FieldId`/`ShapeId` tables, proving encoding tag injectivity

@@ -21,6 +21,8 @@ mod measured;
 pub(crate) mod period;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod plan;
+#[cfg(feature = "wasm-region-emit")]
+pub(crate) mod plan_branch;
 #[cfg(feature = "vm-plugins")]
 mod plugins;
 #[cfg(feature = "wasm-region-emit")]

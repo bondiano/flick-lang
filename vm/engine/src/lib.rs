@@ -94,6 +94,7 @@ mod opt_direct_binary;
 mod opt_direct_body;
 mod opt_direct_call;
 mod opt_direct_rec;
+mod opt_join_calls;
 mod opt_owned_proj;
 mod opt_pc;
 mod opt_remap;

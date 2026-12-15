@@ -99,6 +99,14 @@ Imported by `Formal.Axioms` so `lake build --wfail` verifies every
 #guard_msgs in
 #print axioms Flick.Bytecode.scalarizeCall_translate_correct
 
+/-- info: 'Flick.Bytecode.joinCalls_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.joinCalls_sim
+
+/-- info: 'Flick.Bytecode.joinCalls_translate_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.Bytecode.joinCalls_translate_correct
+
 /-- info: 'Flick.Bytecode.optimizeAll_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms Flick.Bytecode.optimizeAll_sim
