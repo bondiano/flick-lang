@@ -3,6 +3,7 @@
 
 use super::{Tr, stuck};
 use crate::syntax::{Const, Name, Storage, StorageOwner as ModelOwner, Term};
+use flick_core::ir::{Expr, ExprKind};
 use flick_ir::{IrType, StorageExpr, StorageFieldMode, StorageOp, StorageOwner};
 
 pub(in crate::translate) fn under_block(region: &str, body: Term) -> Term {
@@ -25,10 +26,11 @@ impl Tr<'_> {
         match (op, args) {
             (op, args) if op.is_array() => self.local_array(op, args),
             (StorageOp::Region { region } | StorageOp::RegionParam { region }, [body]) => {
-                let body = self.expr(body);
                 if matches!(op, StorageOp::Region { .. }) {
+                    let body = self.with_pure_local(|tr| tr.expr(body));
                     under_block(region, body)
                 } else {
+                    let body = self.expr(body);
                     apply(
                         Storage::Parameter(region.as_str().into()),
                         Term::lam("_", body),
@@ -103,7 +105,7 @@ impl Tr<'_> {
             }
             (StorageOp::Borrow { region }, [cell, callback]) => {
                 let borrow = apply(Storage::Borrow(region.as_str().into()), self.expr(cell));
-                Term::app(borrow, self.expr(callback))
+                Term::app(borrow, self.borrow_callback(callback))
             }
             (StorageOp::Store { owner: o, field }, [cell, value]) => {
                 let Some(o) = owner(o) else {
@@ -113,6 +115,18 @@ impl Tr<'_> {
                 Term::app(store, self.expr(value))
             }
             _ => stuck("unsupported storage operation"),
+        }
+    }
+
+    fn borrow_callback(&mut self, callback: &Expr) -> Term {
+        if self.pure_stage
+            && let ExprKind::Lambda { params, body } = &callback.kind
+            && let [param] = params.as_slice()
+        {
+            let inner = self.with_pure_local(|tr| tr.expr(body));
+            self.param(&param.pat, inner)
+        } else {
+            self.expr(callback)
         }
     }
 }

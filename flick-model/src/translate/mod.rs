@@ -23,6 +23,7 @@ mod mutation_errors;
 mod mutation_handlers;
 mod resumptions;
 pub mod types;
+mod unwrap;
 
 use std::{collections::HashMap, rc::Rc};
 
@@ -35,7 +36,7 @@ use crate::decls::Decls;
 use crate::eval::Program;
 use crate::native;
 use crate::subst::binders;
-use crate::syntax::{Arm, Const, GETTER, Lit, Name, Path, RegionOp, Term};
+use crate::syntax::{Arm, Const, GETTER, Lit, Name, Path, RegionOp, RowPrimitive, Term};
 use crate::types::Scheme;
 
 fn control(e: &ir::Expr) -> bool {
@@ -136,6 +137,8 @@ struct Tr<'a> {
     control: Option<String>,
     error_action: Option<Name>,
     pub(super) control_loops: Vec<String>,
+    pub(super) pure_stage: bool,
+    pub(super) pure_local_depth: usize,
 }
 
 impl<'a> Tr<'a> {
@@ -160,7 +163,19 @@ impl<'a> Tr<'a> {
             control: None,
             error_action: None,
             control_loops: Vec::new(),
+            pure_stage: true,
+            pure_local_depth: 0,
         }
+    }
+
+    pub(super) fn with_pure_local<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        if !self.pure_stage {
+            return f(self);
+        }
+        self.pure_local_depth += 1;
+        let out = f(self);
+        self.pure_local_depth -= 1;
+        out
     }
 
     pub(super) fn local_scheme(&self, name: &str) -> Option<Rc<Scheme>> {
@@ -189,6 +204,8 @@ impl<'a> Tr<'a> {
 
     fn item(&mut self, item: &ir::Item, program: &mut Program) {
         self.current_item.clear();
+        self.pure_stage = true;
+        self.pure_local_depth = 0;
         let globals = &mut program.globals;
         match &item.kind {
             ItemKind::Value {
@@ -314,6 +331,23 @@ fn dict(d: &Dict) -> Term {
                 }
                 "HasAtomicField" | "Record.HasAtomicField" => {
                     Term::konst(Const::RowField(StorageFieldMode::Atomic))
+                }
+                "Lacks" | "Record.Lacks" => Term::konst(Const::RowPrimitive(RowPrimitive::Lacks)),
+                "UnionDisjoint" | "Record.UnionDisjoint" => {
+                    Term::konst(Const::RowPrimitive(RowPrimitive::UnionDisjoint))
+                }
+                "Remove" | "Record.Remove" => {
+                    Term::konst(Const::RowPrimitive(RowPrimitive::Remove))
+                }
+                "Project" | "Record.Project" => {
+                    Term::konst(Const::RowPrimitive(RowPrimitive::Project))
+                }
+                "Map" | "Record.Map" => Term::konst(Const::RowPrimitive(RowPrimitive::Map)),
+                "Labels" | "Record.Labels" => {
+                    Term::konst(Const::RowPrimitive(RowPrimitive::Labels))
+                }
+                "PathParams" | "HttpApi.Derive.PathParams" | "Derive.PathParams" => {
+                    Term::konst(Const::RowPrimitive(RowPrimitive::PathParams))
                 }
                 _ => Term::Stuck(format!("the row primitive `{constraint}`").into()),
             }

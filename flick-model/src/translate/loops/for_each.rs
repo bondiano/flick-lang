@@ -80,6 +80,7 @@ impl Tr<'_> {
         let head = self.fresh("head");
         let tail = self.fresh("tail");
         let task = self.iteration_effectful(body);
+        let local = !task && self.iteration_local_storage(body);
         let call = |t| if task { Term::Await(Rc::new(t)) } else { t };
         let initial = self.pack(seq_iter(source), xs);
         let names: Vec<_> = xs.iter().map(|x| self.fresh(x)).collect();
@@ -162,12 +163,7 @@ impl Tr<'_> {
             step
         };
         let function = state_function(&arg, Pat::Var(seq), &names, step);
-        Term::LetRec(
-            name.clone(),
-            None,
-            Rc::new(function),
-            Rc::new(call(Term::app(Term::Var(name), initial))),
-        )
+        self.loop_rec(name, function, initial, task, local)
     }
 
     pub(super) fn loop_arms(

@@ -39,6 +39,7 @@ impl Checker<'_> {
                 return Ok(Type::app(Type::con("Record", "Label"), Types::symbol(name)));
             }
             Const::RowField(mode) => return self.row_field_const(*mode),
+            Const::RowPrimitive(prim) => return Ok(self.row_primitive_const(*prim)),
             Const::RefMake | Const::RefGet | Const::RefSet => ref_constant(c),
             Const::Raise => {
                 let e = Row::var(Var::Named("e".into()));
