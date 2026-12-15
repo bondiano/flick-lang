@@ -239,25 +239,41 @@ fn pure_multi_arg_callbacks_call_uncurried_workers_and_stage_lambdas_keep_currie
 #[test]
 fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_some() {
     let js = release_rt_with_builtins(
-        "module App exposing (sum_local, escape_list)\n\n\
+        "module App exposing (sum_local, unboxed_local, escape_list)\n\n\
          import List\n\nsum_local : Int -> Int\n\
          let sum_local n =\n\
          \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n\
          \x20 List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\n\
+         unboxed_local : List Int -> Int\n\
+         let unboxed_local raw =\n\
+         \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) raw\n\
+         \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
+         \x20 s + List.length xs\n\n\
          escape_list : Int -> List (Option Int)\n\
          let escape_list n = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n",
     );
-    let local_fn = js
-        .split("export const escape_list")
+    let fused_fn = js
+        .split("export const unboxed_local")
         .next()
-        .expect("sum_local before escape_list");
+        .expect("sum_local before unboxed_local");
     assert!(
-        !local_fn.contains("_tag: \"Some\""),
-        "non-escaping local List (Option Int) must unbox without Some wrappers:\n{js}"
+        !fused_fn.contains("_tag: \"Some\"")
+            && !fused_fn.contains("!== null")
+            && !fused_fn.contains("=== null"),
+        "single-use local List (Option Int) chain must fuse into scalar loop without Some/null:\n{js}"
+    );
+    let unboxed_fn = js
+        .split("export const unboxed_local")
+        .nth(1)
+        .and_then(|rest| rest.split("export const escape_list").next())
+        .expect("unboxed_local body");
+    assert!(
+        !unboxed_fn.contains("_tag: \"Some\""),
+        "non-escaping multi-use local List (Option Int) must unbox without Some wrappers:\n{js}"
     );
     assert!(
-        local_fn.contains("!== null") || local_fn.contains("=== null"),
-        "non-escaping local List (Option Int) must branch on null sentinel:\n{js}"
+        unboxed_fn.contains("!== null") || unboxed_fn.contains("=== null"),
+        "non-escaping multi-use local List (Option Int) must branch on null sentinel:\n{js}"
     );
     let escape_fn = js
         .split("export const escape_list")
@@ -266,6 +282,34 @@ fn unboxed_local_list_of_option_prim_skips_some_allocation_while_escaping_keeps_
     assert!(
         escape_fn.contains("_tag: \"Some\""),
         "escaping List (Option Int) must retain boxed Some objects:\n{js}"
+    );
+}
+
+#[test]
+fn unboxed_local_list_of_option_prim_from_range_skips_some_allocation() {
+    let js = release_rt_with_builtins(
+        "module App exposing (unboxed_range)\n\n\
+         import List\n\nunboxed_range : Int -> Int\n\
+         let unboxed_range n =\n\
+         \x20 let xs = List.map (fun i -> if i % 2 == 0 then Some i else None) (List.range 0 n)\n\
+         \x20 let s = List.fold_left (fun acc o -> match o with | Some x -> acc + x | None -> acc) 0 xs\n\
+         \x20 s + List.length xs\n",
+    );
+    let body = js
+        .split("export const unboxed_range")
+        .nth(1)
+        .expect("unboxed_range body");
+    assert!(
+        !body.contains("_tag: \"Some\""),
+        "multi-use local List (Option Int) from List.range must unbox without Some wrappers:\n{body}"
+    );
+    assert!(
+        body.contains("!== null") || body.contains("=== null"),
+        "multi-use local List (Option Int) from List.range must branch on null sentinel:\n{body}"
+    );
+    assert!(
+        body.contains("new Array("),
+        "multi-use local List (Option Int) from List.range must preallocate array:\n{body}"
     );
 }
 

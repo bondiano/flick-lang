@@ -38,6 +38,7 @@ import Formal.Axioms.Bytecode
 import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
 import Formal.Axioms.QuantSuper
+import Formal.Axioms.ListFuse
 import Formal.HotSwap
 import Formal.Ownership
 

@@ -27,21 +27,30 @@ use flick_ir::{IrType, Lang, Span, TypeRef};
 /// Fuses combinators of `e` and below into the `for`s they take; `fresh`
 /// numbers the names it binds.
 pub fn fuse(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
+    fuse_for(e, fresh, lang)
+}
+
+pub(super) fn fuse_for(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
     let mut changed = false;
-    e.each_child_mut(&mut |c| changed |= fuse(c, fresh, lang));
+    e.each_child_mut(&mut |c| changed |= fuse_for(c, fresh, lang));
     changed |= combinator(e, fresh, lang) || nested(e);
     changed
 }
 
 /// The function a combinator applies: a lambda of one simple parameter is
 /// applied in place, any other function is bound once before the loop.
-enum Function {
+pub(super) enum Function {
     Lambda(Pat, Option<TypeRef>, Box<Expr>),
     Bound(String, Option<TypeRef>, Option<TypeRef>),
 }
 
 impl Function {
-    fn of(f: Expr, in_place: bool, fresh: &mut usize, hoisted: &mut Vec<Stmt>) -> Function {
+    pub(super) fn of(
+        f: Expr,
+        in_place: bool,
+        fresh: &mut usize,
+        hoisted: &mut Vec<Stmt>,
+    ) -> Function {
         if in_place
             && let ExprKind::Lambda { params, body } = &f.kind
             && let [param] = &params[..]
@@ -68,7 +77,7 @@ impl Function {
     }
 
     /// The function applied to `arg`.
-    fn apply(&self, arg: Expr) -> Expr {
+    pub(super) fn apply(&self, arg: Expr) -> Expr {
         let span = arg.span;
         match self {
             Function::Lambda(Pat::Bind(name), param_ty, body) => {
@@ -112,7 +121,7 @@ impl Function {
     }
 }
 
-fn fresh_name(fresh: &mut usize) -> String {
+pub(super) fn fresh_name(fresh: &mut usize) -> String {
     *fresh += 1;
     format!("$fuse{fresh}")
 }
@@ -333,7 +342,7 @@ fn lambda_total(f: &Expr) -> bool {
 
 /// Whether the body of a `for` evaluates nothing that can throw or
 /// diverge: its sources, guards, bindings and elements.
-fn total(body: &Expr) -> bool {
+pub(super) fn total(body: &Expr) -> bool {
     match &body.kind {
         ExprKind::Yield(value) => droppable(value),
         ExprKind::Each { source, body, .. } => droppable(source) && total(body),
@@ -361,7 +370,7 @@ fn unit(span: Span) -> Expr {
 }
 
 /// The `Yield`s of a `for`'s body: not those of a `for` or a function in it.
-fn yields(body: &Expr) -> usize {
+pub(super) fn yields(body: &Expr) -> usize {
     match &body.kind {
         ExprKind::Yield(_) => 1,
         ExprKind::Generate { .. } | ExprKind::Lambda { .. } => 0,
@@ -374,7 +383,7 @@ fn yields(body: &Expr) -> usize {
 }
 
 /// Replaces each `Yield v` of a `for`'s body by `f v`.
-fn map_yields(body: &mut Expr, f: &mut dyn FnMut(Expr) -> Expr) {
+pub(super) fn map_yields(body: &mut Expr, f: &mut dyn FnMut(Expr) -> Expr) {
     match &mut body.kind {
         ExprKind::Yield(value) => {
             let value = mem::replace(&mut **value, unit(body.span));

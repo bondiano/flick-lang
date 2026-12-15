@@ -531,6 +531,14 @@ signature and golden certificates.
   and the simulation uses a many-to-one hoisted cell relation (`World.H`) across the loop's
   binders. Like O1b, O4 holds of the literals only: concurrent forces of the hoisted cell may die
   without waiters, and re-evaluating `e` per iteration has no syntactic potential bound.
+- **Fusion of `List.map`, `List.filter`, and `List.fold_left`** (`Formal/Equiv/ListFuse.lean`,
+  `Formal/Equiv/ListFuse/`, `Formal/Axioms/ListFuse.lean`): `Equiv.map_fold_ctxEquiv`,
+  `Equiv.filter_fold_ctxEquiv`, and `Equiv.map_filter_fold_ctxEquiv` prove contextual equivalence
+  (`CtxEquiv`) of fusing pure, total (`PureFn`, `PurePred`, `PureFn2`, non-throwing, `Tm.NoDrec`)
+  `map`, `filter`, and `fold_left` pipelines over a list value into a single `fold_left` pass via
+  the pure-join simulation (`ctxEquiv_of_pure_join`, `JoinTm`, `csteps_join`). Like O1b and O4,
+  these hold for the literals (`CtxEquiv`) and cover the core calculus, not the Rust optimizer or
+  JS/Go runtimes.
 - **Eta-reduction** (`Formal/Equiv/Eta.lean`, `elaboration.md` §1.5): `Equiv.eta` proves
   contextual equivalence of the literals (`CtxEquiv`) between `fun x -> f x`, in the core
   `lam (app (f.rename (· + 1)) (var 0))`, and `f`, when `f` is a variable or a value of the core,
