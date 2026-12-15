@@ -15,10 +15,10 @@
   <a href="./editors/README.md">Editor setup</a>
 </p>
 
-Flick is a language for whole apps: the browser, the server and the command
-line. A function's signature says what it needs and how it can fail, the
-compiler holds the body to it, and the code still reads like plain code. It
-compiles to JavaScript and TypeScript, where effects run on a small runtime
+Flick is a language for the browser, the server and the command line.
+A function's signature names the services it needs and the typed errors it
+can raise. The compiler checks both. Flick compiles to JavaScript and
+TypeScript, where effects run on a small runtime
 of Flick's own and parts of the standard library still use
 [Effect](https://effect.website/) through an adapter, and to Go for a
 standalone executable.
@@ -45,9 +45,10 @@ let main () =
   Platform.stdout_line (message (Hello "Flick"))
 ```
 
-`message` is pure: its arrow is a plain `->`. `main` runs in the runtime, so its
-arrow has braces: they name the services it needs, here the console it prints
-to, and after a `;` how it can fail.
+`message` is pure and has a plain `->` arrow. The braces on `main`'s arrow
+name the console service it needs. Typed errors would go after a `;` inside
+the braces. [Runtime defects](./docs/src/content/docs/start/why.md#where-the-promise-stops)
+stay outside the signature.
 Generated programs are ordinary ES modules.
 
 ## Install

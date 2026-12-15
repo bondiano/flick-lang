@@ -19,6 +19,9 @@ use flick_core::types;
 use flick_ir::Program;
 use flick_test_support::{files as fixture_files, par_map};
 
+#[path = "../../tests/fixture.rs"]
+mod fixture;
+
 struct Files {
     all_packages: bool,
 }
@@ -68,7 +71,21 @@ fn compiled(project: Option<&project::Project>, roots: &[PathBuf], what: &str) -
     let host = Files {
         all_packages: project.is_none(),
     };
-    let (diagnostics, compilation) = project::compile(&host, &mut sources, project, roots);
+    let fixture = roots
+        .first()
+        .filter(|_| project.is_none())
+        .and_then(|path| fixture::project(path, &mut sources));
+    // Keep the stage rules of standalone files for this corpus.
+    let rt = project.is_none().then_some(false);
+    let (diagnostics, compilation, _) = project::compile_with(
+        &host,
+        &mut sources,
+        project.or(fixture.as_ref()),
+        roots,
+        None,
+        rt,
+        None,
+    );
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return 0;
     }

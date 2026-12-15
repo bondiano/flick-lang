@@ -1,7 +1,6 @@
 // `do` sequences through the Prelude's `Monad` whatever `flat_map` is in
 // scope: guards need `Alternative`, a statement without `<-` is bound to
-// nothing, `let` and `let assert` scope over the rest, and the monad may be
-// any `Monad m`.
+// nothing, `let` scopes over the rest, and the monad may be any `Monad m`.
 module App.Do exposing (pairs, evens, twice, first_some, flat_map, chained)
 
 /// Not the method: `do` does not call it.
@@ -32,7 +31,7 @@ let twice m = do {
 
 first_some : List (Option Float) -> Option Float
 let first_some options = do {
-  let assert [first, ..._rest] = options
+  first <- List.head options
   x <- first
   pure (x + 1)
 }

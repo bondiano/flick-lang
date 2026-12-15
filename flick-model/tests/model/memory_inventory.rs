@@ -9,9 +9,6 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 use std::{env, fs};
 
-use flick_core::diagnostics::Severity;
-use flick_core::project;
-use flick_core::source::SourceMap;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
@@ -19,13 +16,14 @@ use flick_vm::reference::{
     Error as MemoryError, ExecutionReport, Heap, HostBridge, HostMode, ProgramOutcome, Value,
 };
 
+use crate::fixture;
 use crate::memory_tier1_diff::is_tier1_subset;
 
 mod examples;
 mod helpers;
 mod summary;
 mod tier1;
-use helpers::{FsHost, compile_self_spawn_entry, describe_outcome_detail, load_doc_expectations};
+use helpers::{compile_self_spawn_entry, describe_outcome_detail, load_doc_expectations};
 use summary::CorpusSummary;
 use tier1::verify_tier1_main_diff;
 
@@ -112,7 +110,7 @@ fn check_file_fixture_with_expect(
     let expects_nonzero_exit = doc_expect == Some("ui")
         || fs::read_to_string(path.with_extension("exit")).is_ok_and(|code| code.trim() != "0");
 
-    let Ok(modules) = run::compile(path) else {
+    let Ok(modules) = fixture::compile(path) else {
         summary.total_profiles += 2;
         summary.compile_error += 2;
         return;
@@ -254,33 +252,12 @@ fn check_language_exports(fuel: u64, bridge: &mut HostBridge, summary: &mut Corp
     let mut roots: Vec<PathBuf> = fixture_files(&dir.join("src"), "fl");
     roots.extend(test_files.iter().cloned());
     roots.sort();
-    let canonical: Vec<PathBuf> = roots
-        .into_iter()
-        .map(|p| project::normalize(&fs::canonicalize(&p).expect("canonical path")))
-        .collect();
-    let dir = project::normalize(&fs::canonicalize(&dir).expect("canonical language dir"));
-    let mut sources = SourceMap::default();
-    let config_file = sources.add(dir.join("flick.toml").display().to_string(), "");
-    let project = project::Project {
-        root: dir,
-        config: project::Config {
-            kind: project::config::Kind::App,
-            sql_dialect: "postgres",
-            dependencies: crate::std_dependency(),
-            ..project::Config::default()
-        },
-        config_file,
-        workspace: None,
-    };
-    let (diagnostics, compilation) =
-        project::compile(&FsHost, &mut sources, Some(&project), &canonical);
-    let has_errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
-    if has_errors {
+    let Ok(modules) = fixture::compile_files(&roots, None) else {
         summary.total_profiles += test_files.len() * 2;
         summary.compile_error += test_files.len() * 2;
         return;
-    }
-    for module in &compilation.modules {
+    };
+    for module in &modules {
         if !module.interface.exports_value("tests") {
             continue;
         }
@@ -288,8 +265,7 @@ fn check_language_exports(fuel: u64, bridge: &mut HostBridge, summary: &mut Corp
         for release in [false, true] {
             summary.total_profiles += 1;
             let profile = if release { "release" } else { "debug" };
-            let counted = match run::counted_main_with_bridge(&compilation.modules, &entry, release)
-            {
+            let counted = match run::counted_main_with_bridge(&modules, &entry, release) {
                 Ok(counted) => counted,
                 Err(error) => {
                     summary.record_unsupported(&error);
@@ -339,7 +315,7 @@ fn check_language_exports(fuel: u64, bridge: &mut HostBridge, summary: &mut Corp
                     module.name
                 ));
             }
-            if let Ok(closed) = run::counted_main(&compilation.modules, &entry, release)
+            if let Ok(closed) = run::counted_main(&modules, &entry, release)
                 && is_tier1_subset(&closed.program, &closed.entry, closed.root.as_ref())
             {
                 verify_tier1_main_diff(&closed, &module.name, profile, fuel, summary);

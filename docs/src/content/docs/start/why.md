@@ -38,8 +38,9 @@ would not compile.
 
 - **Pure code is pure.** `a -> b` is a pure function. A runtime call inside one
   is `FLICK-E001`.
-- **Services and errors are named.** A body that needs a service or an error its
-  signature does not name is `FLICK-E002`. The compiler offers to add it.
+- **Services and typed errors are named.** If the signature omits a required
+  service or an unhandled typed error, the compiler reports `FLICK-E002`
+  and offers to add it.
 - **Errors get handled.** `try … with` removes `NotFound` only when its handlers
   cover every value of it. Otherwise the error stays in the caller's signature.
 - **Every top-level function has a signature.** One without it is
@@ -117,7 +118,7 @@ is `None`.
 
 Concurrency is explicit. `task` builds work without starting it;
 `parallel` runs both computations concurrently and returns their results.
-The service and error requirements still appear in the function's signature.
+The function's signature still lists its required services and typed errors.
 
 ```flick
 # opaque type alias UserId = String
@@ -211,7 +212,7 @@ of Flick modules. On Go, bindings are written by hand for now. See
 ## Code you did not write
 
 A teammate, a library or a model wrote it, and you are reviewing it. The
-signature tells you what it needs and how it fails before you read the body.
+signature shows you the dependencies and typed errors before you read the body.
 Mistakes are compile errors with codes, `flick explain <code>` explains a code,
 and `--diagnostics json` gives tools one event per line.
 

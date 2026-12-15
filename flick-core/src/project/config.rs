@@ -311,6 +311,8 @@ pub struct TargetOption {
     pub value_span: Span,
 }
 
+const DEFAULT_NO_LET_ASSERT: bool = true;
+
 /// What checking a module reads of a project's configuration: the key of
 /// modules kept between runs holds this of it and nothing else, so no other
 /// setting, and no place of one in `flick.toml`, checks them again.
@@ -328,7 +330,7 @@ impl Default for Checked<'_> {
         Checked {
             max_params_by_function: &[],
             limits: types::Limits::default(),
-            no_let_assert: false,
+            no_let_assert: DEFAULT_NO_LET_ASSERT,
             thresholds: types::Thresholds::default(),
         }
     }
@@ -416,7 +418,7 @@ impl Default for Config {
             sql_dialect: "",
             allow: Vec::new(),
             max_params_by_function: Vec::new(),
-            no_let_assert: false,
+            no_let_assert: DEFAULT_NO_LET_ASSERT,
             unused_proof_premises: false,
             thresholds: Thresholds::default(),
             #[cfg(feature = "native-project")]

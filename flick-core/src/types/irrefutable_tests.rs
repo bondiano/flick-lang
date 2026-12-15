@@ -1,5 +1,6 @@
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::SourceMap;
+use crate::types::lint_tests::check_allowing_let_assert;
 
 const HEAD: &str = "module Probe exposing (f)\n\n";
 
@@ -85,32 +86,59 @@ fn a_list_literal_let_can_become_a_tuple() {
 }
 
 #[test]
-fn a_refutable_let_can_become_a_let_assert() {
-    assert_fix(
-        "f : List Float -> Float\nlet f xs =\n  let [x, ...rest] = xs\n  x\n",
-        "use `let assert`",
-        "f : List Float -> Float\nlet f xs =\n  let assert [x, ...rest] = xs\n  x\n",
-    );
+fn a_refutable_let_never_suggests_a_runtime_assertion() {
+    let text = format!("{HEAD}f : List Float -> Float\nlet f xs =\n  let [x, ..._] = xs\n  x\n");
+    for diagnostics in [check(&text), check_allowing_let_assert(&text)] {
+        let d = diagnostics
+            .iter()
+            .find(|d| d.code == codes::T009)
+            .expect("T009");
+        assert_eq!(
+            d.fixes
+                .iter()
+                .map(|f| f.message.as_str())
+                .collect::<Vec<_>>(),
+            ["use `match`"]
+        );
+    }
 }
 
 #[test]
 fn an_assert_that_cannot_fail_becomes_a_let() {
-    let text = format!(
-        "{HEAD}f : (Float, Float) -> Float\nlet f pair =\n  let assert (a, b) = pair\n  a + b\n"
-    );
-    let d = check(&text)
-        .into_iter()
-        .find(|d| d.code.to_string() == "FLICK-T025")
-        .expect("T025");
-    assert_eq!(d.severity, Severity::Warning);
-    let mut out = text.clone();
-    for edit in d.fixes[0].edits.iter().rev() {
-        out.replace_range(
-            edit.span.start as usize..edit.span.end as usize,
-            &edit.replacement,
+    for suffix in ["", " as \"bad pair\""] {
+        let text = format!(
+            "{HEAD}f : (Float, Float) -> Float\nlet f pair =\n  let assert (a, b) = pair{suffix}\n  a + b\n"
         );
+        for (diagnostics, code, severity) in [
+            (check(&text), codes::T027, Severity::Error),
+            (
+                check_allowing_let_assert(&text),
+                codes::T025,
+                Severity::Warning,
+            ),
+        ] {
+            let d = diagnostics
+                .iter()
+                .find(|d| d.code == code)
+                .expect("assert diagnostic");
+            assert_eq!(d.severity, severity);
+            assert_eq!(d.fixes[0].message, "use `let`");
+            let mut out = text.clone();
+            for edit in d.fixes[0].edits.iter().rev() {
+                out.replace_range(
+                    edit.span.start as usize..edit.span.end as usize,
+                    &edit.replacement,
+                );
+            }
+            assert_eq!(
+                out,
+                format!(
+                    "{HEAD}f : (Float, Float) -> Float\nlet f pair =\n  let (a, b) = pair\n  a + b\n"
+                )
+            );
+            assert!(check(&out).is_empty());
+        }
     }
-    assert_eq!(out, text.replace("let assert (a, b)", "let (a, b)"));
 }
 
 #[test]

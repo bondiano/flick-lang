@@ -80,19 +80,20 @@ let seat_label seat =
 let labels = (seat_label None, seat_label (Some 4))   // ("A?", "A04")
 ```
 
-A statement before the result must return `Unit` (`()`). Without `else`, an `if` must also return `Unit`. Use `ignore` to discard a value. A failed `let assert` raises a defect, so reserve it for a condition you expect to hold.
+A statement before the result must return `Unit` (`()`). Without `else`, an `if` must also return `Unit`. Use `ignore` to discard a value.
+
+A route can have no stops. The result type `Option String` tells callers to expect that case. Here `else` returns `None` from the function itself. The standard library provides the same operation as `List.head`.
 
 ```flick
-first : List String -> String
+first : List String -> Option String
 let first stops =
-  let assert [name, ..._] = stops as "empty route"
-  name
+  let [name, ..._] = stops else None
+  Some name
 
-check_route : List String -> Unit
-let check_route stops = ignore (first stops)
+let starts = (first [], first ["Oslo", "Bergen"])   // (None, Some "Oslo")
 ```
 
-[Blocks](../../reference/bindings/#blocks) · [Early fallback](../../reference/bindings/#pattern-matching-with-let--else) · [Pattern assertions](../../reference/types/#patterns)
+[Blocks](../../reference/bindings/#blocks) · [Early fallback](../../reference/bindings/#pattern-matching-with-let--else) · [Patterns](../../reference/types/#patterns)
 
 ## 4. Functions and callbacks
 

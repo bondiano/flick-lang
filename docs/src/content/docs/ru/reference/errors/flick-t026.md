@@ -1,15 +1,16 @@
 ---
 title: "FLICK-T026"
-source_hash: "e64659fec6c7b076"
+source_hash: "b3f746df65360d5b"
 ---
 
-`let assert` останавливает программу, если его шаблон не совпадает. Значение верхнего уровня вычисляется при загрузке модуля, и модуль не может завершиться с ошибкой во время загрузки: поместите `let assert` внутри блока функции или `match` поверх значения.
+Модуль вычисляет значения верхнего уровня при загрузке. На этом уровне
+Flick запрещает `let assert` даже при `no-let-assert = false`. Обработайте
+все варианты через `match` или верните из функции `Option`, если значение
+может отсутствовать.
 
 ```flick
 module App.Config exposing (port)
 
-port : List Float -> Float
-let port ports =
-  let assert [first, ..._] = ports as "no port configured"
-  first
+port : List Float -> Option Float
+let port = List.head
 ```

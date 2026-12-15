@@ -1,6 +1,7 @@
 //! `flick inspect` and `flick doc`: tools over the checked project.
 
 mod batch;
+mod defects;
 pub use batch::inspect_batch;
 mod doc;
 pub use doc::doc;
@@ -342,6 +343,7 @@ fn inspect_module(
             Ok(syntax::parse(source, module.file).tree.debug_dump(source))
         }
         Representation::TypedIr => Ok(ir::print(&module.ir)),
+        Representation::Defects => Ok(defects::report(checked, &module_name)),
         Representation::Variance => Ok(format_interface_summary(&module.interface, &|export| {
             compiled_param_names(checked, export).or_else(|| builtin_param_names(export))
         })),

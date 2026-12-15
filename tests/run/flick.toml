@@ -12,6 +12,10 @@ source-dir = ".empty"
 test-dir = ".empty"
 proof-dir = ".empty"
 
+[lint]
+# codegen/let_assert exercises the explicit opt-in on both backends.
+no-let-assert = false
+
 [dependencies]
 std = { path = "../../packages/std" }
 stream = { path = "../../packages/stream" }

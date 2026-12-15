@@ -82,15 +82,6 @@ impl Checker<'_> {
             if let Some(edit) = self.match_fix(pat, node, decl, value, rest) {
                 diagnostic = diagnostic.with_fix(|| ("use `match`", vec![edit]));
             }
-            if let Some(kw) = decl.child_tokens().find(|t| t.kind == K::LetKw)
-                && !self.options.no_let_assert
-            {
-                let edit = diagnostics::Edit {
-                    span: Span::new(self.file, kw.end, kw.end),
-                    replacement: " assert".to_owned(),
-                };
-                diagnostic = diagnostic.with_fix(|| ("use `let assert`", vec![edit]));
-            }
         }
         self.diagnostics.push(diagnostic);
     }
@@ -119,37 +110,58 @@ impl Checker<'_> {
         };
         // its failure names the place of the `assert`
         self.want(Type::lang(Lang::CallSite), span);
-        if self.options.no_let_assert {
-            let message = "`let assert` is not allowed in this project (`[lint] no-let-assert`); \
-                           use `match` to handle every case";
-            let mut diagnostic = diagnostics::Diagnostic::error(codes::T027, message, span);
+        let irrefutable = self.missed(pat, ty).is_none();
+        let mut diagnostic = if self.options.no_let_assert {
+            let help = if irrefutable {
+                "this pattern matches every value, use `let`"
+            } else {
+                "handle missing cases with `let ... else` or `match`"
+            };
+            diagnostics::Diagnostic::error(
+                codes::T027,
+                format!(
+                    "`let assert` is not allowed in this project (`[lint] no-let-assert` defaults to true); {help}"
+                ),
+                span,
+            )
+        } else if irrefutable {
+            diagnostics::Diagnostic::new(
+                codes::T025,
+                Severity::Warning,
+                "this pattern matches every value: `let assert` cannot fail, use `let`",
+            )
+            .with_span(span)
+        } else {
+            return;
+        };
+        if irrefutable {
+            diagnostic = diagnostic.with_fix(|| {
+                let end =
+                    kw.end + u32::from(self.text.as_bytes().get(kw.end as usize) == Some(&b' '));
+                let mut edits = vec![diagnostics::Edit {
+                    span: Span::new(self.file, kw.start, end),
+                    replacement: String::new(),
+                }];
+                // Only an assertion can have an `as "message"` suffix.
+                if let Some(as_kw) = decl.child_tokens().find(|t| t.kind == K::AsKw)
+                    && let Some(message) = decl.child_tokens().find(|t| t.kind == K::String)
+                {
+                    let start =
+                        as_kw.start - u32::from(self.text[..as_kw.start as usize].ends_with(' '));
+                    edits.push(diagnostics::Edit {
+                        span: Span::new(self.file, start, message.end),
+                        replacement: String::new(),
+                    });
+                }
+                ("use `let`", edits)
+            });
+        } else {
             let value = let_parts(decl, self.text).body;
             if let Some(edit) = self.match_fix(pat, pattern, decl, value, rest) {
                 diagnostic = diagnostic.with_fix(|| ("use `match`", vec![edit]));
             }
-            self.diagnostics.push(diagnostic);
-        } else if self.missed(pat, ty).is_none() {
-            self.diagnostics.push(
-                diagnostics::Diagnostic::new(
-                    codes::T025,
-                    Severity::Warning,
-                    "this pattern matches every value: `let assert` cannot fail, use `let`",
-                )
-                .with_span(span)
-                .with_fix(|| {
-                    // the space after `assert` goes with it
-                    let end = kw.end
-                        + u32::from(self.text.as_bytes().get(kw.end as usize) == Some(&b' '));
-                    (
-                        "use `let`",
-                        vec![diagnostics::Edit {
-                            span: Span::new(self.file, kw.start, end),
-                            replacement: String::new(),
-                        }],
-                    )
-                }),
-            );
         }
+        self.diagnostics.push(diagnostic);
     }
 
     /// `let p = e` and the rest of its block become `match e with | p -> rest`,

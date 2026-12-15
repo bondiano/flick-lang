@@ -7,7 +7,7 @@ module App.Matching exposing (
   lists,
   rests,
   prefixes,
-  asserted,
+  with_default,
   everything,
 )
 
@@ -63,9 +63,9 @@ let prefixes items =
   | [a, b, ..._] -> a + b
   | [] -> 0
 
-asserted : List Int -> Int
-let asserted items =
-  let assert [x, ...rest] = items as "no items"
+with_default : List Int -> Int
+let with_default items =
+  let [x, ...rest] = items else 0
   x + List.length rest
 
 everything : List Float -> List Float

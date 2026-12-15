@@ -2,20 +2,17 @@
 //! inventory corpora (`tests/run`, `tests/rt`, `docs`, `tests/language`,
 //! `examples/`).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
-use flick_core::diagnostics::Severity;
-use flick_core::project;
-use flick_core::source::SourceMap;
 use flick_model::run;
 use flick_model::syntax::Path as ModelPath;
 use flick_test_support::files as fixture_files;
 use flick_vm::engine;
 use flick_vm::reference::{Heap, HostMode};
 
-use super::helpers::{FsHost, describe_outcome_detail};
+use super::helpers::describe_outcome_detail;
 use super::{CorpusSummary, DEBUG_FUEL, examples, outcome_tag, repo};
+use crate::fixture;
 use crate::memory_tier1_diff::is_tier1_subset;
 
 pub(super) fn verify_tier1_main_diff(
@@ -124,7 +121,7 @@ pub(super) fn verify_tier1_main_diff(
 }
 
 fn check_tier1_file_fixture(path: &Path, label: &str, fuel: u64, summary: &mut CorpusSummary) {
-    let Ok(modules) = run::compile(path) else {
+    let Ok(modules) = fixture::compile(path) else {
         return;
     };
     let Ok(main) = run::main_of(&modules) else {
@@ -148,38 +145,18 @@ fn check_tier1_language_suites(fuel: u64, summary: &mut CorpusSummary) {
     let mut roots: Vec<PathBuf> = fixture_files(&dir.join("src"), "fl");
     roots.extend(test_files.iter().cloned());
     roots.sort();
-    let canonical: Vec<PathBuf> = roots
-        .into_iter()
-        .map(|p| project::normalize(&fs::canonicalize(&p).expect("canonical path")))
-        .collect();
-    let dir = project::normalize(&fs::canonicalize(&dir).expect("canonical language dir"));
-    let mut sources = SourceMap::default();
-    let config_file = sources.add(dir.join("flick.toml").display().to_string(), "");
-    let project = project::Project {
-        root: dir,
-        config: project::Config {
-            kind: project::config::Kind::App,
-            sql_dialect: "postgres",
-            dependencies: crate::std_dependency(),
-            ..project::Config::default()
-        },
-        config_file,
-        workspace: None,
-    };
-    let (diagnostics, compilation) =
-        project::compile(&FsHost, &mut sources, Some(&project), &canonical);
-    if diagnostics.iter().any(|d| d.severity == Severity::Error) {
+    let Ok(modules) = fixture::compile_files(&roots, None) else {
         summary.compile_error += 1;
         return;
-    }
-    for module in &compilation.modules {
+    };
+    for module in &modules {
         if !module.interface.exports_value("tests") {
             continue;
         }
         let entry = ModelPath::new(&module.name, "tests");
         for release in [false, true] {
             let profile = if release { "release" } else { "debug" };
-            if let Ok(closed) = run::counted_main(&compilation.modules, &entry, release)
+            if let Ok(closed) = run::counted_main(&modules, &entry, release)
                 && is_tier1_subset(&closed.program, &closed.entry, closed.root.as_ref())
             {
                 summary.total_profiles += 1;

@@ -1,6 +1,7 @@
 //! Helpers for the tests of the lints and their fixes.
 
 use crate::diagnostics::{Code, Diagnostic, Severity};
+pub(crate) use crate::project::check_allowing_let_assert;
 use crate::source::SourceMap;
 
 pub const HEAD: &str = "module Probe exposing (..)\n\n";

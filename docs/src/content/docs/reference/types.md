@@ -264,22 +264,26 @@ by design.
 A `match` must cover every value; `FLICK-T009` shows one that no arm matches.
 Arms with a `when` guard cover nothing. An arm that can never run is the
 warning `FLICK-T010`. A constructor pattern takes exactly the constructor's
-arguments (`FLICK-T018`). Patterns in `let` and in parameters must match every
+arguments (`FLICK-T018`). Patterns in plain `let` and in parameters must match every
 value. A record pattern lists some of the fields.
 
 A list pattern `[a, b]` matches only lists of that length, and `[a, b, ...rest]`
 only lists of at least that length, so `[] | [x, ...rest]` covers every list.
-A list can have any length, so a list pattern in `let` is an error unless it is
-`[...all]`: use `match`, or a tuple when the length is fixed. The error of a
-local `let` offers both as fixes: `match` takes the rest of the block as the
-arm of the pattern and adds an arm `-> todo` for what it misses.
+The pattern `[...all]` works in a plain `let` because it accepts any length.
+In a local binding, handle a possible mismatch with `let … else` or `match`.
+For example, `let [x, ..._] = xs else None` returns `None` from the current
+block for an empty list. The `match` fix for `FLICK-T009` moves the rest of the
+block into the matching arm. Replace each `todo` it adds with the missing
+case's result. For a list literal of fixed length the compiler can also
+suggest a tuple. It never suggests inserting `let assert`.
 
-`let assert p = e` binds `p` when it matches, and otherwise fails like `todo`
-with its place, the message of `as "…"` and the value: `let assert [x, ..._] =
-xs as "no items"`. It belongs in a block, not at the top level of a module
-(`FLICK-T026`); with a pattern that matches every value it is the warning
-`FLICK-T025`. `[lint] no-let-assert` in `flick.toml` makes every `let assert`
-an error (`FLICK-T027`).
+Flick rejects `let assert` in blocks by default (`FLICK-T027`). To check an
+internal invariant, a project can set `no-let-assert = false` under `[lint]`
+in `flick.toml`. Then `let assert [x, ..._] = xs as "no items"` binds `x` on
+a match. An empty list raises a defect with the location, message and value.
+The function's error row does not include that defect. A pattern that always
+matches gets a warning (`FLICK-T025`). At module level `let assert` is always
+an error (`FLICK-T026`).
 
 ## GADTs
 

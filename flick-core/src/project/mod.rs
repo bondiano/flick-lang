@@ -76,6 +76,8 @@ use std::io;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::check_allowing_let_assert;
 
 #[cfg(any(feature = "native-project", not(target_arch = "wasm32")))]
 use crate::diagnostics::Diagnostic;

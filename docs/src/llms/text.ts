@@ -20,7 +20,7 @@ const summary = `# Flick
 
 > Flick is a language for whole apps, where every function does what it says.
 
-A function's signature says what it needs and how it can fail, and the compiler holds its body to it.
+The compiler checks the services and typed errors in a function's signature. Runtime defects stay outside the signature.
 Flick compiles to JavaScript and TypeScript, and to Go. It is alpha, at version 0.1: the console, the clock,
 randomness and the rest of the host are \`Host\` services that signatures name, but a \`foreign\` binding is taken on trust.`;
 

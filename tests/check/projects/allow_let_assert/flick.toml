@@ -1,0 +1,10 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[lint]
+no-let-assert = false
+
+[dependencies]
+std = "0.3.0"

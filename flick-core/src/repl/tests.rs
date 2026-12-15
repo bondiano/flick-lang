@@ -44,6 +44,19 @@ pub(super) fn names(accepted: &Accepted<'_>) -> Vec<String> {
 }
 
 #[test]
+fn let_assert_uses_the_sessions_project_policy() {
+    let mut session = Session::new();
+    let input = "first : List String -> String\nlet first xs =\n  let assert [x, ..._] = xs\n  x";
+    let diagnostics = reject(&mut session, input);
+    assert!(
+        diagnostics.iter().any(|d| d.code == codes::T027),
+        "{diagnostics:?}"
+    );
+    session.project.config.no_let_assert = false;
+    accept(&mut session, input);
+}
+
+#[test]
 fn each_phrase_kind_checks_as_a_module_of_its_own() {
     let mut session = Session::new();
     let x = accept(&mut session, "let x = 1");

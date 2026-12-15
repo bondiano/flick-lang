@@ -40,13 +40,13 @@ let submit line tally =
 
 /// Takes the lines off the queue as they come, holds each until those
 /// before it have been submitted, and submits them all in order.
-sequence : Settings -> Queue none Line -> Progress ->{Exchange, Async, Host.Console} Tally
+sequence : Settings -> Queue none Line -> Progress ->{Exchange, Async, Host.Console; AppError} Tally
 let sequence settings queue progress =
   let mut held = PriorityQueue.empty
   let mut next = 0
   let mut tally = Tally.empty
   while next < settings.orders do
-    let assert Some (seq, line) = Queue.take queue as "the queue ended before the last command"
+    let Some (seq, line) = Queue.take queue else App.fail "the queue ended before the last command"
     held = PriorityQueue.push seq line held
     let mut ready = true
     while ready do

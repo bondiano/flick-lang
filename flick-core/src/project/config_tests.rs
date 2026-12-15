@@ -43,7 +43,7 @@ fn spec_example_parses_with_defaults() {
         ("src", "test", "proofs")
     );
     assert_eq!(lib.sql_dialect, "postgresql");
-    assert!(!lib.no_let_assert);
+    assert!(lib.no_let_assert);
     let strict =
         parse_text("schema-version = 1\n[project]\nkind = \"lib\"\n[lint]\nno-let-assert = true\n");
     assert!(strict.expect("valid").no_let_assert);
@@ -51,6 +51,16 @@ fn spec_example_parses_with_defaults() {
         "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\nlabels = \"components\"\n",
     );
     assert_eq!(components.expect("valid").build.labels, Labels::Components);
+}
+
+#[test]
+fn let_assert_requires_an_explicit_opt_in() {
+    assert!(Config::default().checked().no_let_assert);
+    assert!(Checked::default().no_let_assert);
+    let manifest = "schema-version = 1\n[project]\nkind = \"lib\"\n[lint]\nmax-params = 3\n";
+    assert!(parse_text(manifest).expect("valid").checked().no_let_assert);
+    let allowed = parse_text(&format!("{manifest}no-let-assert = false\n")).expect("valid");
+    assert!(!allowed.checked().no_let_assert);
 }
 
 #[test]

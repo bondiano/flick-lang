@@ -11,6 +11,14 @@ sources. This page lists each change since 0.1.0 and how to update a project.
 
 ## Source builds after 0.3
 
+Flick now rejects `let assert` by default, including in standalone files
+([`FLICK-T027`](../../reference/errors/flick-t027/)). Use `let … else` or
+`match` for expected cases. For example, return `List.head stops` with the
+result type `Option String` when the route can be empty. The compiler no
+longer suggests inserting `let assert`, even if you set `no-let-assert = false`
+under `[lint]` in `flick.toml` to keep internal assertions. To review potential
+defects, run `flick inspect App.Trip --emit defects` with your module name.
+
 Four functions now group related parameters into records. Use the argument order below and update the compiler, packages and runtimes together.
 
 | Function | New call |

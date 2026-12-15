@@ -76,7 +76,7 @@ pub enum Commands {
     /// Check the compiler, plugins, and the selected backend's toolchain.
     Doctor(DoctorArguments),
     /// Print a representation of a module: AST, typed IR, backend output,
-    /// interface, variance or source mapping.
+    /// interface, variance, potential defects or source mapping.
     Inspect(InspectArguments),
     /// Emit backend output for a batch of standalone modules read from stdin.
     #[command(name = "inspect-batch", hide = true)]

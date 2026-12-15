@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::fixture;
 use flick_core::ir::memory::{Block, CodeId, Exit, Instruction, Name, Operation, Program};
 use flick_model::run;
 use flick_test_support::files as fixture_files;
@@ -257,7 +258,7 @@ fn pure_tests_run_cases_match_tier0_and_checked_in_stdout() {
             .unwrap_or(path)
             .display()
             .to_string();
-        let Ok(modules) = run::compile(path) else {
+        let Ok(modules) = fixture::compile(path) else {
             continue;
         };
         let Ok(main) = run::main_of(&modules) else {
