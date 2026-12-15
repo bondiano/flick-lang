@@ -371,7 +371,10 @@ impl Machine<'_, '_> {
             | Instr::LoopExit { .. }
             | Instr::PerformScalar { .. }
             | Instr::PerformUnitMemo { .. }
-            | Instr::Await { .. } => unreachable!("hot instruction handled before step_cold"),
+            | Instr::Await { .. }
+            | Instr::ListGetBranch { .. } => {
+                unreachable!("hot instruction handled before step_cold")
+            }
         }
         Ok(())
     }

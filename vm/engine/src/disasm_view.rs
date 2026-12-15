@@ -333,6 +333,7 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
             }
         }
         Instr::ReturnMulti { .. } => Some("scalar-return"),
+        Instr::ListGetBranch { .. } => Some("list-get"),
         _ => None,
     }
 }
@@ -383,6 +384,7 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::GuardInlined { .. }
         | Instr::Branch { .. }
         | Instr::CompareBranch { .. }
+        | Instr::ListGetBranch { .. }
         | Instr::Match { .. }
         | Instr::MatchFlag { .. }
         | Instr::MatchBranch { .. }

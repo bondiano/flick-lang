@@ -66,7 +66,8 @@ def inlineShortApplyFn (bp : BProgram) (bf : BFunction) : BFunction :=
 def isPreShortApply : BInstr → Bool
   | .move .. | .jump .. | .guardInlined .. | .unpackOwned .. | .performScalar ..
   | .tryCall .. | .performUnitMemo ..
-  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
+  | .callDirect .. | .tailCallDirect .. | .returnMulti ..
+  | .listGetBranch .. => false
   | _ => true
 
 /-- Eligible image for `inlineShortApplies`: unique function IDs and no prior Commit-3 ops. -/

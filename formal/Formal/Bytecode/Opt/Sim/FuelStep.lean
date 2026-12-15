@@ -201,6 +201,11 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases takeLocals fr values with
       | none => cases s; rfl
       | some p => exact returnMultiFrom_fuel s f p.2 rest p.1
+  | listGetBranch dst index list somePc nonePc =>
+      dsimp only [stepFused, stepOpt]
+      cases takeLocals fr [index, list] with
+      | none => cases s; rfl
+      | some p => cases dst <;> cases s <;> rfl
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

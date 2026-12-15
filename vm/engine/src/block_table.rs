@@ -144,7 +144,8 @@ pub const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::PerformUnitMemo { .. }
         | Instr::CallDirect(_)
         | Instr::TailCallDirect(_)
-        | Instr::ReturnMulti { .. } => false,
+        | Instr::ReturnMulti { .. }
+        | Instr::ListGetBranch { .. } => false,
 
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => false,

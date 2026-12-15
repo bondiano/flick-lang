@@ -135,6 +135,7 @@ impl Instr {
             Self::CallDirect(_) => InstrKind::CallDirect,
             Self::TailCallDirect(_) => InstrKind::TailCallDirect,
             Self::ReturnMulti { .. } => InstrKind::ReturnMulti,
+            Self::ListGetBranch { .. } => InstrKind::ListGetBranch,
         }
     }
 
@@ -270,6 +271,7 @@ impl Instr {
             | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
+            | Self::ListGetBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -412,6 +414,7 @@ impl Instr {
             | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
+            | Self::ListGetBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }

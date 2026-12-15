@@ -13,12 +13,14 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
-use super::opcode::{CompiledFunction, DirectCallOp, Instr, Prepared};
+use super::opcode::{DirectCallOp, Instr, Prepared};
 use super::opt_direct_binary::populate_binary_closures;
 use super::opt_direct_body::{
-    CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, synthesize_direct_function,
+    CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, is_unary_perform_shim,
+    synthesize_direct_function,
 };
 use super::opt_direct_rec::sink_local_closures_to_apply;
+use super::opt_list_get_inline::is_option_match_helper_stub;
 use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_map};
 use super::opt_scalar_pass::match_static_global_closure;
 use super::opt_short_body::{analyze_short_pure, compute_recursive_codes};
@@ -93,6 +95,7 @@ pub(super) fn optimize_direct_calls(
         if skip_short_inlinable
             && !recursive.contains(&chain.leaf_code)
             && !recursive.contains(&chain.entry_code)
+            && !is_option_match_helper_stub(prepared, &prepared.functions[chain.leaf_code])
             && (analyze_short_pure(&prepared.functions[chain.leaf_code]).is_some()
                 || is_unary_perform_shim(&prepared.functions[chain.leaf_code]))
         {
@@ -117,6 +120,7 @@ pub(super) fn optimize_direct_calls(
                     && !chain.has_self_clos()
                     && !recursive.contains(&chain.leaf_code)
                     && !recursive.contains(&chain.entry_code)
+                    && !is_option_match_helper_stub(prepared, &prepared.functions[chain.leaf_code])
                     && (analyze_short_pure(&prepared.functions[chain.leaf_code]).is_some()
                         || is_unary_perform_shim(&prepared.functions[chain.leaf_code]))
                 {
@@ -545,31 +549,4 @@ pub(super) fn match_curried_call_site(
         }
     }
     None
-}
-
-/// True when `func` is a 1-arg captureless effect-operation shim
-/// `[Drop(self), Perform { dicts: [], args: [arg] }, Return(dst)]` that
-/// `opt_scalar_pass` / `opt_unit_memo` fuse directly into zero-frame
-/// `PerformScalar` / `PerformUnitMemo`.
-fn is_unary_perform_shim(func: &CompiledFunction) -> bool {
-    if func.params.len() != 2 || func.instructions.len() != 3 {
-        return false;
-    }
-    let (self_slot, arg_slot) = (func.params[0], func.params[1]);
-    matches!(
-        &func.instructions[..],
-        [
-            Instr::Drop { src },
-            Instr::Perform {
-                dst,
-                dicts,
-                args,
-                ..
-            },
-            Instr::Return { value },
-        ] if *src == self_slot
-            && dicts.is_empty()
-            && args.as_slice() == [arg_slot]
-            && value == dst
-    )
 }

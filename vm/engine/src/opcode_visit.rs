@@ -5,7 +5,7 @@
 
 use super::opcode::{Instr, ValueSource};
 
-fn visit_value_source(src: ValueSource, f: &mut impl FnMut(usize)) {
+fn visit_value_source(src: ValueSource, f: &mut dyn FnMut(usize)) {
     match src {
         ValueSource::Slot(slot) | ValueSource::Cell(slot) => f(slot),
         ValueSource::Immediate(_) => {}
@@ -14,11 +14,16 @@ fn visit_value_source(src: ValueSource, f: &mut impl FnMut(usize)) {
 
 impl Instr {
     /// Invokes `f` for every register slot read by this instruction.
+    pub fn for_each_read_slot(&self, mut f: impl FnMut(usize)) {
+        self.for_each_read_slot_dyn(&mut f);
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub fn for_each_read_slot(&self, mut f: impl FnMut(usize)) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn for_each_read_slot_dyn(&self, f: &mut dyn FnMut(usize)) {
         match self {
             Self::Literal { .. }
             | Self::String { .. }
@@ -160,6 +165,11 @@ impl Instr {
                 cmp: left,
                 list: right,
                 ..
+            }
+            | Self::ListGetBranch {
+                index: left,
+                list: right,
+                ..
             } => {
                 f(*left);
                 f(*right);
@@ -175,18 +185,18 @@ impl Instr {
                 f(*release);
             }
             Self::Compute { left, right, .. } | Self::CompareBranch { left, right, .. } => {
-                visit_value_source(*left, &mut f);
-                visit_value_source(*right, &mut f);
+                visit_value_source(*left, f);
+                visit_value_source(*right, f);
             }
             Self::IntBit { left, right, .. } => {
-                visit_value_source(*left, &mut f);
+                visit_value_source(*left, f);
                 if let Some(right) = right {
-                    visit_value_source(*right, &mut f);
+                    visit_value_source(*right, f);
                 }
             }
             Self::UpdateCell { var, right, .. } => {
                 f(*var);
-                visit_value_source(*right, &mut f);
+                visit_value_source(*right, f);
             }
             Self::Primitive { args, .. }
             | Self::HostService { args, .. }
@@ -324,6 +334,11 @@ impl Instr {
 
     /// Invokes `f` for every register slot written by this instruction.
     pub fn for_each_write_slot(&self, mut f: impl FnMut(usize)) {
+        self.for_each_write_slot_dyn(&mut f);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn for_each_write_slot_dyn(&self, f: &mut dyn FnMut(usize)) {
         if let Self::UnpackOwned {
             reuse_dst, dsts, ..
         } = self
@@ -461,6 +476,7 @@ impl Instr {
                     None
                 }
             }
+            Self::ListGetBranch { dst, .. } => *dst,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]

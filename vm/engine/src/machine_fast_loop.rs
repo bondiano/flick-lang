@@ -218,6 +218,20 @@ impl Machine<'_, '_> {
                         Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                     }
                 }
+                Instr::ListGetBranch {
+                    dst,
+                    index,
+                    list,
+                    some_pc,
+                    none_pc,
+                } => match self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc)
+                {
+                    Ok(next_pc) => {
+                        pc = next_pc;
+                        continue;
+                    }
+                    Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                },
                 Instr::GuardInlined { callee, miss_pc } => {
                     let mut ok = self.guard_mode == GuardMode::Normal
                         && self.sandbox.max_stack_depth.is_none();

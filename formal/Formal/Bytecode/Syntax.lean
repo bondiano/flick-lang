@@ -130,6 +130,8 @@ inductive BInstr where
   | tailCallDirect (dsts : List Nat) (code : Nat) (args : List Nat)
       (guardGlobals : List (Nat × Nat)) (hitPc : Nat)
   | returnMulti (values : List Nat)
+  -- Fused `List.get` + `Option` match instruction (#1858).
+  | listGetBranch (dst : Option Nat) (index list somePc nonePc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

@@ -141,17 +141,32 @@ fn list_length(heap: &FlatHeap, value: FlatVal) -> Result<FlatVal, Error> {
     Ok(FlatVal::from_int(i32::try_from(len).unwrap_or(i32::MAX)))
 }
 
-fn list_get(heap: &mut FlatHeap, index: FlatVal, list: FlatVal) -> Result<FlatVal, Error> {
+pub(super) fn list_get_elem(
+    heap: &mut FlatHeap,
+    index: FlatVal,
+    list: FlatVal,
+    need_val: bool,
+) -> Result<Option<FlatVal>, Error> {
     let idx = index.as_int().ok_or(Error::ExpectedInt)?;
     let (backing, offset, len) = heap.list_view(list)?;
     if let Ok(i) = usize::try_from(idx)
         && i < len
     {
-        let slot = backing_slot(heap, backing.word_idx, offset + i)?;
-        let owned = heap.dup(slot)?;
-        alloc_option_some(heap, owned)
+        if need_val {
+            let slot = backing_slot(heap, backing.word_idx, offset + i)?;
+            Ok(Some(heap.dup(slot)?))
+        } else {
+            Ok(Some(FlatVal::UNIT))
+        }
     } else {
-        alloc_option_none(heap)
+        Ok(None)
+    }
+}
+
+fn list_get(heap: &mut FlatHeap, index: FlatVal, list: FlatVal) -> Result<FlatVal, Error> {
+    match list_get_elem(heap, index, list, true)? {
+        Some(owned) => alloc_option_some(heap, owned),
+        None => alloc_option_none(heap),
     }
 }
 

@@ -131,6 +131,18 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 .join(", ");
             format!("{mn} ({val_list}) ; [fused: scalar-return]")
         }
+        Instr::ListGetBranch {
+            dst,
+            index,
+            list,
+            some_pc,
+            none_pc,
+        } => {
+            let d = dst.map_or_else(|| "_".to_owned(), |r| format!("r{r}"));
+            format!(
+                "{mn} {d}, r{list}[r{index}], -> {some_pc:04}, else {none_pc:04} ; [fused: list-get]"
+            )
+        }
         _ => return None,
     };
     Some(text)

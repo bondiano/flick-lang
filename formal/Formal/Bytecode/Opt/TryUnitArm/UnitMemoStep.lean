@@ -256,6 +256,7 @@ theorem stepInstr_optimizeUnitMemo_same {bp : BProgram}
   | callDirect _ _ _ _ _ => nomatch hpre
   | tailCallDirect _ _ _ _ _ => nomatch hpre
   | returnMulti _ => nomatch hpre
+  | listGetBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first
       | rfl

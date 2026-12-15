@@ -74,6 +74,9 @@ impl Lower<'_> {
                 if let Some(local) = self.try_saturated_scalar_bitop(expr, env, block, span)? {
                     return Ok(local);
                 }
+                if let Some(local) = self.try_saturated_list_get(expr, env, block, span)? {
+                    return Ok(local);
+                }
                 if let Some(local) = self.try_fallback_boundary_call(expr, env, block, false)? {
                     return Ok(local);
                 }
@@ -440,5 +443,69 @@ impl Lower<'_> {
             span,
         )?;
         Ok(Some(out))
+    }
+
+    fn try_saturated_list_get(
+        &mut self,
+        expr: &Expr,
+        env: &Env,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Option<Local>, LowerError> {
+        use flick_ir::ForeignMode;
+        use lazy_scope::has_standard_shape;
+        use memory::ListIntrinsic;
+
+        let ExprKind::App {
+            func: inner,
+            arg: arg1,
+            arg_first: arg1_first,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(None);
+        };
+        let ExprKind::App {
+            func: head,
+            arg: arg0,
+            ..
+        } = &inner.kind
+        else {
+            return Ok(None);
+        };
+        let ExprKind::Global { module, name, .. } = &head.kind else {
+            return Ok(None);
+        };
+        let Some(ItemKind::Foreign(value)) = self
+            .sources
+            .get(&Name::new(module, name))
+            .map(|item| &item.kind)
+        else {
+            return Ok(None);
+        };
+        if value.mode != ForeignMode::Pure
+            || value.dicts != 0
+            || value.stages.len() != 2
+            || !has_standard_shape(value)
+            || value.binding.module_export() != Some(("flick:rt", "listGet"))
+        {
+            return Ok(None);
+        }
+        let (l0, l1) = if *arg1_first {
+            let l1 = self.expr(arg1, env, block)?;
+            (self.expr(arg0, env, block)?, l1)
+        } else {
+            let l0 = self.expr(arg0, env, block)?;
+            (l0, self.expr(arg1, env, block)?)
+        };
+        block
+            .emit(
+                Operation::Intrinsic {
+                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    args: vec![l0, l1],
+                },
+                span,
+            )
+            .map(Some)
     }
 }

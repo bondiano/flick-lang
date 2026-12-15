@@ -253,6 +253,17 @@ impl Machine<'_, '_> {
                 };
                 self.frame_mut().pc = if cond { *then_pc } else { *else_pc };
             }
+            Instr::ListGetBranch {
+                dst,
+                index,
+                list,
+                some_pc,
+                none_pc,
+            } => {
+                let next_pc =
+                    self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc)?;
+                self.frame_mut().pc = next_pc;
+            }
             Instr::GuardInlined { callee, miss_pc } => {
                 self.exec_guard_inlined(*callee, *miss_pc);
             }
