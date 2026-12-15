@@ -271,6 +271,7 @@ define_opcode_table! {
     CallDirect => ("call_direct", Some("callDirect"), Pure, WalkTargets, Always, Dynamic, GuardJump),
     TailCallDirect => ("tail_call_direct", Some("tailCallDirect"), Pure, WalkTargets, Always, Dynamic, GuardJump),
     ReturnMulti => ("return_multi", Some("returnMulti"), Impure, Local, Never, Fixed(1), Terminator),
+    ListGetBranch => ("list_get_branch", Some("listGetBranch"), Pure, Local, Always, Fixed(1), Branch),
 }
 
 const _: () = assert!(

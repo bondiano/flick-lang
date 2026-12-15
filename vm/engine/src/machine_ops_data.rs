@@ -312,4 +312,50 @@ impl Machine<'_, '_> {
         };
         self.finish_primitive(dst, res)
     }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    pub(super) fn exec_list_get_branch(
+        &mut self,
+        base: usize,
+        dst: Option<usize>,
+        index: usize,
+        list: usize,
+        some_pc: usize,
+        none_pc: usize,
+    ) -> Result<usize, Error> {
+        let idx_val = self.take_reg_at(base, index)?;
+        let list_val = match self.take_reg_at(base, list) {
+            Ok(val) => val,
+            Err(err) => {
+                self.scratch.push(idx_val);
+                return Err(err);
+            }
+        };
+        let found =
+            match super::flat_list::list_get_elem(self.heap, idx_val, list_val, dst.is_some()) {
+                Ok(found) => found,
+                Err(err) => {
+                    self.scratch.push(idx_val);
+                    self.scratch.push(list_val);
+                    return Err(err);
+                }
+            };
+        if let Err(err) = self.heap.drop_val(list_val) {
+            if let Some(val) = found
+                && dst.is_some()
+            {
+                self.scratch.push(val);
+            }
+            return Err(err);
+        }
+        match (found, dst) {
+            (Some(val), Some(d)) => {
+                self.store_reg_at(base, d, val)?;
+                Ok(some_pc)
+            }
+            (Some(_), None) => Ok(some_pc),
+            (None, _) => Ok(none_pc),
+        }
+    }
 }

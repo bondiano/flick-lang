@@ -19,7 +19,8 @@ def optimizeScalarFn (bf : BFunction) : BFunction :=
 /-- True when `instr` does not already use Commit-6 instructions. -/
 def isPreScalar : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
-  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
+  | .callDirect .. | .tailCallDirect .. | .returnMulti ..
+  | .listGetBranch .. => false
   | _ => true
 
 def canOptimizeScalar (bp : BProgram) : Bool :=

@@ -11,11 +11,13 @@ use super::emit_calls::FnEmitter;
 use super::emit_ops_arith::emit_expect_tag_ptr_kind;
 use super::emit_ops_data::emit_construct_by_tag_id;
 use super::layout::{
-    BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, TAG_MASK, TAG_PTR,
-    TAG_SHIFT,
+    BAILOUT_GUARD, OBJ_KIND_MASK, OBJ_LIST_ITER, OBJ_LIST_SLICE, OBJ_TAGGED, TAG_INT, TAG_MASK,
+    TAG_PTR, TAG_SHIFT,
 };
 
-pub(crate) fn emit_seq_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
+/// Validates that `source` is a flat `$list` or `OBJ_LIST_SLICE`, setting
+/// `s_i32_1 = backing_ptr`, `s_i32_2 = offset`, and `s_i32_3 = len`.
+fn emit_unpack_list_view(em: &mut FnEmitter<'_, '_>, source: usize) {
     let list_tid = i32::try_from(em.ctx.tables.intern_tag("$list")).expect("list tag");
     let s = em.slot(source);
     em.f.instruction(&Instruction::LocalGet(s));
@@ -59,15 +61,23 @@ pub(crate) fn emit_seq_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usiz
     em.pop_end();
     em.f.instruction(&Instruction::LocalGet(em.s_i32_1));
     em.f.instruction(&Instruction::I32Load(mem0(12, 2)));
-    em.f.instruction(&Instruction::LocalTee(em.s_i32_2));
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_2));
     em.f.instruction(&Instruction::LocalGet(em.s_i32_1));
     em.f.instruction(&Instruction::I32Load(mem0(4, 2)));
-    em.f.instruction(&Instruction::I32Add);
     em.f.instruction(&Instruction::LocalSet(em.s_i32_3));
     em.f.instruction(&Instruction::LocalGet(em.s_i32_1));
     em.f.instruction(&Instruction::I32Load(mem0(8, 2)));
     em.f.instruction(&Instruction::LocalSet(em.s_i32_1));
     em.pop_end();
+}
+
+pub(crate) fn emit_seq_open(em: &mut FnEmitter<'_, '_>, dst: usize, source: usize) {
+    emit_unpack_list_view(em, source);
+    // end = offset + len
+    em.f.instruction(&Instruction::LocalGet(em.s_i32_2));
+    em.f.instruction(&Instruction::LocalGet(em.s_i32_3));
+    em.f.instruction(&Instruction::I32Add);
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_3));
 
     em.f.instruction(&Instruction::I32Const(16));
     em.f.instruction(&Instruction::Call(FN_ARENA_ALLOC));
@@ -133,5 +143,54 @@ pub(crate) fn emit_seq_next(em: &mut FnEmitter<'_, '_>, dst: usize, iterator: us
     em.push_else();
     let none_tid = em.ctx.tables.intern_tag("Prelude.Option.None");
     emit_construct_by_tag_id(em, dst, none_tid, false, &[], &[], ValueRep::Cell);
+    em.pop_end();
+}
+
+pub(crate) fn emit_list_get_branch(
+    em: &mut FnEmitter<'_, '_>,
+    dst: Option<usize>,
+    index: usize,
+    list: usize,
+    some_pc: usize,
+    none_pc: usize,
+) {
+    let idx_slot = em.slot(index);
+    em.f.instruction(&Instruction::LocalGet(idx_slot));
+    em.f.instruction(&Instruction::I64Const(46));
+    em.f.instruction(&Instruction::I64ShrU);
+    em.f.instruction(&Instruction::I64Const(((0x3FFF << 4) | TAG_INT) as i64));
+    em.f.instruction(&Instruction::I64Ne);
+    em.push_if(BlockType::Empty);
+    em.emit_bail(BAILOUT_GUARD);
+    em.pop_end();
+    em.f.instruction(&Instruction::LocalGet(idx_slot));
+    em.f.instruction(&Instruction::I32WrapI64);
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_0));
+
+    emit_unpack_list_view(em, list);
+
+    // Unsigned `idx < len` simultaneously rejects negative `i32` and `>= len`
+    // because arena-resident list lengths fit well below `2^31`.
+    em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
+    em.f.instruction(&Instruction::LocalGet(em.s_i32_3));
+    em.f.instruction(&Instruction::I32LtU);
+    em.push_if(BlockType::Empty);
+    if let Some(d_slot) = dst {
+        em.f.instruction(&Instruction::LocalGet(em.s_i32_1));
+        em.f.instruction(&Instruction::LocalGet(em.s_i32_2));
+        em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
+        em.f.instruction(&Instruction::I32Add);
+        em.f.instruction(&Instruction::I32Const(3));
+        em.f.instruction(&Instruction::I32Shl);
+        em.f.instruction(&Instruction::I32Add);
+        em.f.instruction(&Instruction::I64Load(mem0(16, 3)));
+        let d = em.slot(d_slot);
+        em.f.instruction(&Instruction::LocalSet(d));
+    }
+    emit_fuel_tick(&mut em.f);
+    em.jump_to_pc(some_pc);
+    em.push_else();
+    emit_fuel_tick(&mut em.f);
+    em.jump_to_pc(none_pc);
     em.pop_end();
 }

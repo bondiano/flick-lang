@@ -504,6 +504,19 @@ fn step_instr(
             succ_pcs.push(*else_pc);
             terminates = true;
         }
+        Instr::ListGetBranch {
+            dst,
+            some_pc,
+            none_pc,
+            ..
+        } => {
+            if let Some(d) = *dst {
+                slots[d] = Some(ValueFact::Unknown);
+            }
+            succ_pcs.push(*some_pc);
+            succ_pcs.push(*none_pc);
+            terminates = true;
+        }
         _ => {
             instr.for_each_write_slot(|dst| {
                 slots[dst] = Some(ValueFact::Unknown);

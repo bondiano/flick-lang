@@ -14,6 +14,7 @@ import Formal.Bytecode.Opt.TryUnitArm
 import Formal.Bytecode.Opt.DirectCall
 import Formal.Bytecode.Opt.ScalarizeCall
 import Formal.Bytecode.Opt.JoinCalls
+import Formal.Bytecode.Opt.ListGet
 import Formal.Bytecode.Opt.Pipeline
 
 /-!

@@ -115,6 +115,7 @@ const EXPECTED_WORKER_LOCAL: &[InstrKind] = &[
     InstrKind::ReturnMulti,
     InstrKind::Branch,
     InstrKind::CompareBranch,
+    InstrKind::ListGetBranch,
     InstrKind::Jump,
 ];
 
@@ -257,6 +258,7 @@ fn pure_instruction_set_matches_pre_refactor_snapshot() {
         InstrKind::SeqNext,
         InstrKind::Branch,
         InstrKind::CompareBranch,
+        InstrKind::ListGetBranch,
         InstrKind::Return,
         InstrKind::ReturnUnit,
         InstrKind::Loop,

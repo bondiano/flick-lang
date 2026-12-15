@@ -418,6 +418,11 @@ fn jumps_into_range(instr: &Instr, lo: usize, hi: usize) -> bool {
         }
         | Instr::MatchBranch {
             then_pc, else_pc, ..
+        }
+        | Instr::ListGetBranch {
+            some_pc: then_pc,
+            none_pc: else_pc,
+            ..
         } => in_r(*then_pc) || in_r(*else_pc),
         Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => in_r(*hit_pc),
         Instr::ClosureSpec(op) => op.hit_pc != 0 && in_r(op.hit_pc),

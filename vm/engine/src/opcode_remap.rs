@@ -8,7 +8,7 @@ use super::opcode::{
     ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Instr, TryCallOp, ValueSource,
 };
 
-fn remap_source(vs: ValueSource, map_slot: &impl Fn(usize) -> usize) -> ValueSource {
+fn remap_source(vs: ValueSource, map_slot: &dyn Fn(usize) -> usize) -> ValueSource {
     match vs {
         ValueSource::Slot(s) => ValueSource::Slot(map_slot(s)),
         ValueSource::Cell(c) => ValueSource::Cell(map_slot(c)),
@@ -16,13 +16,13 @@ fn remap_source(vs: ValueSource, map_slot: &impl Fn(usize) -> usize) -> ValueSou
     }
 }
 
-fn map_slots(slots: &[usize], map_slot: &impl Fn(usize) -> usize) -> Vec<usize> {
+fn map_slots(slots: &[usize], map_slot: &dyn Fn(usize) -> usize) -> Vec<usize> {
     slots.iter().map(|&s| map_slot(s)).collect()
 }
 
 fn map_named(
     fields: &[(String, usize)],
-    map_slot: &impl Fn(usize) -> usize,
+    map_slot: &dyn Fn(usize) -> usize,
 ) -> Vec<(String, usize)> {
     fields
         .iter()
@@ -48,8 +48,8 @@ macro_rules! remap_instr {
                         $( $cf_s: ($ms)(*$cf_s), )*
                         $( $cf_c: *$cf_c, )*
                         $( $cf_k: $cf_k.clone(), )*
-                        $( $cf_v: map_slots($cf_v, &$ms), )*
-                        $( $cf_o: $cf_o.map(&$ms), )*
+                        $( $cf_v: map_slots($cf_v, $ms), )*
+                        $( $cf_o: $cf_o.map($ms), )*
                     }
                 }
             )+
@@ -63,18 +63,25 @@ impl Instr {
     /// through `map_slot` and every intra-function PC target through `map_pc`.
     ///
     /// Leaves [`Instr::ClosureSpec`]'s `hit_pc` at `0` when it is the no-skip sentinel.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "exhaustive remap over every Instr variant"
-    )]
     #[must_use]
     pub fn remap_slots_and_pcs(
         &self,
         map_slot: impl Fn(usize) -> usize,
         map_pc: impl Fn(usize) -> usize,
     ) -> Self {
-        let ms = |s: usize| map_slot(s);
-        let mp = |pc: usize| map_pc(pc);
+        self.remap_slots_and_pcs_dyn(&map_slot, &map_pc)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "exhaustive remap over every Instr variant"
+    )]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn remap_slots_and_pcs_dyn(
+        &self,
+        ms: &dyn Fn(usize) -> usize,
+        mp: &dyn Fn(usize) -> usize,
+    ) -> Self {
         remap_instr!(
             self, ms, mp,
             slots_only {
@@ -185,23 +192,23 @@ impl Instr {
                 Self::Compute { dst, op, left, right } => Self::Compute {
                     dst: ms(*dst),
                     op: *op,
-                    left: remap_source(*left, &ms),
-                    right: remap_source(*right, &ms),
+                    left: remap_source(*left, ms),
+                    right: remap_source(*right, ms),
                 },
                 Self::IntBit { dst, op, left, right } => Self::IntBit {
                     dst: ms(*dst),
                     op: *op,
-                    left: remap_source(*left, &ms),
-                    right: right.map(|r| remap_source(r, &ms)),
+                    left: remap_source(*left, ms),
+                    right: right.map(|r| remap_source(r, ms)),
                 },
                 Self::ReuseRecord { dst, object, fields } => Self::ReuseRecord {
                     dst: ms(*dst),
                     object: ms(*object),
-                    fields: map_named(fields, &ms),
+                    fields: map_named(fields, ms),
                 },
                 Self::Record { dst, fields } => Self::Record {
                     dst: ms(*dst),
-                    fields: map_named(fields, &ms),
+                    fields: map_named(fields, ms),
                 },
                 Self::MatchBranch { object, pattern, then_pc, else_pc } => Self::MatchBranch {
                     object: ms(*object),
@@ -213,7 +220,7 @@ impl Instr {
                     dst: ms(op.dst),
                     base_code: op.base_code,
                     spec_code: op.spec_code,
-                    captures: map_slots(&op.captures, &ms),
+                    captures: map_slots(&op.captures, ms),
                     guard_globals: op.guard_globals.clone(),
                     kept_captures: op.kept_captures.clone(),
                     hoisted: op.hoisted.clone(),
@@ -231,7 +238,7 @@ impl Instr {
                 Self::UpdateCell { var, op, right } => Self::UpdateCell {
                     var: ms(*var),
                     op: *op,
-                    right: remap_source(*right, &ms),
+                    right: remap_source(*right, ms),
                 },
                 Self::Handle { dst, body, operations, ret, errors } => Self::Handle {
                     dst: ms(*dst),
@@ -252,8 +259,8 @@ impl Instr {
                 },
                 Self::CompareBranch { op, left, right, then_pc, else_pc } => Self::CompareBranch {
                     op: *op,
-                    left: remap_source(*left, &ms),
-                    right: remap_source(*right, &ms),
+                    left: remap_source(*left, ms),
+                    right: remap_source(*right, ms),
                     then_pc: mp(*then_pc),
                     else_pc: mp(*else_pc),
                 },
@@ -274,27 +281,40 @@ impl Instr {
                     callee_code: op.callee_code,
                     callee_captures: op.callee_captures,
                     guard_globals: op.guard_globals.clone(),
-                    args: map_slots(&op.args, &ms),
+                    args: map_slots(&op.args, ms),
                     sel_code: op.sel_code,
-                    sel_captures: map_slots(&op.sel_captures, &ms),
+                    sel_captures: map_slots(&op.sel_captures, ms),
                     hit_pc: mp(op.hit_pc),
                 })),
                 Self::CallDirect(op) => Self::CallDirect(Box::new(DirectCallOp {
-                    dsts: map_slots(&op.dsts, &ms),
+                    dsts: map_slots(&op.dsts, ms),
                     code: op.code,
-                    args: map_slots(&op.args, &ms),
+                    args: map_slots(&op.args, ms),
                     guard_globals: op.guard_globals.clone(),
                     hit_pc: mp(op.hit_pc),
                 })),
                 Self::TailCallDirect(op) => Self::TailCallDirect(Box::new(DirectCallOp {
-                    dsts: map_slots(&op.dsts, &ms),
+                    dsts: map_slots(&op.dsts, ms),
                     code: op.code,
-                    args: map_slots(&op.args, &ms),
+                    args: map_slots(&op.args, ms),
                     guard_globals: op.guard_globals.clone(),
                     hit_pc: mp(op.hit_pc),
                 })),
                 Self::ReturnMulti { values } => Self::ReturnMulti {
-                    values: map_slots(values, &ms),
+                    values: map_slots(values, ms),
+                },
+                Self::ListGetBranch {
+                    dst,
+                    index,
+                    list,
+                    some_pc,
+                    none_pc,
+                } => Self::ListGetBranch {
+                    dst: dst.map(ms),
+                    index: ms(*index),
+                    list: ms(*list),
+                    some_pc: mp(*some_pc),
+                    none_pc: mp(*none_pc),
                 },
             }
         )

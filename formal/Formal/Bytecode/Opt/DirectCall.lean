@@ -12,6 +12,20 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
+theorem actionSafe_to_macroCase_dc {bp bp' : BProgram} {s : State}
+    (hnt : ¬ s.isTerminal)
+    (heq : stepByteNoFuel bp' s = stepByteNoFuel bp s)
+    (hsafe : ActionSafe (IsDirectCallMidPc bp) (stepByteNoFuel bp s)) :
+    MacroCase bp bp' (fun x y => x = y ∧ StateSafe (IsDirectCallMidPc bp) x) s s := by
+  cases hstep : stepByteNoFuel bp s with
+  | stuck => exact .stuck hstep (heq.trans hstep)
+  | pure _ s' =>
+      rw [hstep] at hsafe
+      exact .pure (.succ hnt hstep (.zero s')) (.succ hnt (heq.trans hstep) (.zero s')) ⟨rfl, hsafe⟩
+  | host _ _ _ =>
+      rw [hstep] at hsafe
+      exact .host hstep (heq.trans hstep) fun resp w => ⟨rfl, hsafe resp w⟩
+
 /-- Bidirectional simulation for direct multi-argument calls and in-place tail
 calls (`#1819`). -/
 theorem directCall_sim (bp : BProgram) : PassSim bp (optimizeDirectCalls bp) := by

@@ -533,6 +533,13 @@ impl InstrKind {
             Self::ReturnMulti => Instr::ReturnMulti {
                 values: vec![s1, s2],
             },
+            Self::ListGetBranch => Instr::ListGetBranch {
+                dst: if fuzz { Some(dst) } else { None },
+                index: s1,
+                list: s2,
+                some_pc: pc1,
+                none_pc: pc2,
+            },
         }
     }
 }

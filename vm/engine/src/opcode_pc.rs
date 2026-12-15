@@ -9,11 +9,16 @@ impl Instr {
     ///
     /// For [`Instr::ClosureSpec`], `hit_pc == 0` is the no-skip sentinel and is
     /// not visited.
+    pub fn for_each_pc_target(&self, mut f: impl FnMut(usize)) {
+        self.for_each_pc_target_dyn(&mut f);
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub fn for_each_pc_target(&self, mut f: impl FnMut(usize)) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn for_each_pc_target_dyn(&self, f: &mut dyn FnMut(usize)) {
         match self {
             Self::Branch {
                 then_pc, else_pc, ..
@@ -23,6 +28,11 @@ impl Instr {
             }
             | Self::MatchBranch {
                 then_pc, else_pc, ..
+            }
+            | Self::ListGetBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 f(*then_pc);
                 f(*else_pc);
@@ -153,11 +163,16 @@ impl Instr {
     /// Remaps every intra-function PC target in place using `map_pc`.
     ///
     /// Leaves [`Instr::ClosureSpec`] untouched when `hit_pc == 0`.
+    pub fn remap_pc_targets_in_place(&mut self, map_pc: impl Fn(usize) -> usize) {
+        self.remap_pc_targets_dyn(&map_pc);
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub fn remap_pc_targets_in_place(&mut self, map_pc: impl Fn(usize) -> usize) {
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    fn remap_pc_targets_dyn(&mut self, map_pc: &dyn Fn(usize) -> usize) {
         match self {
             Self::Branch {
                 then_pc, else_pc, ..
@@ -167,6 +182,11 @@ impl Instr {
             }
             | Self::MatchBranch {
                 then_pc, else_pc, ..
+            }
+            | Self::ListGetBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 *then_pc = map_pc(*then_pc);
                 *else_pc = map_pc(*else_pc);

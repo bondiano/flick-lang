@@ -110,7 +110,8 @@ def optimizeDirectCallFn (bp : BProgram) (bf : BFunction) : BFunction :=
   | none => bf
 
 def isPreDirectCall : BInstr → Bool
-  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
+  | .callDirect .. | .tailCallDirect .. | .returnMulti ..
+  | .listGetBranch .. => false
   | _ => true
 
 def canOptimizeDirectCalls (bp : BProgram) : Bool :=
@@ -458,23 +459,10 @@ theorem stepInstr_preDirectCall_eq {bp : BProgram} (hcan : canOptimizeDirectCall
   | callDirect _ _ _ _ _ => nomatch hpre
   | tailCallDirect _ _ _ _ _ => nomatch hpre
   | returnMulti _ => nomatch hpre
+  | listGetBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first
       | rfl
       | (simp only [stepInstr, stepFused, stepOpt, hsh, hglob, hpool, hfn_some])
-
-theorem actionSafe_to_macroCase_dc {bp bp' : BProgram} {s : State}
-    (hnt : ¬ s.isTerminal)
-    (heq : stepByteNoFuel bp' s = stepByteNoFuel bp s)
-    (hsafe : ActionSafe (IsDirectCallMidPc bp) (stepByteNoFuel bp s)) :
-    MacroCase bp bp' (fun x y => x = y ∧ StateSafe (IsDirectCallMidPc bp) x) s s := by
-  cases hstep : stepByteNoFuel bp s with
-  | stuck => exact .stuck hstep (heq.trans hstep)
-  | pure _ s' =>
-      rw [hstep] at hsafe
-      exact .pure (.succ hnt hstep (.zero s')) (.succ hnt (heq.trans hstep) (.zero s')) ⟨rfl, hsafe⟩
-  | host _ _ _ =>
-      rw [hstep] at hsafe
-      exact .host hstep (heq.trans hstep) fun resp w => ⟨rfl, hsafe resp w⟩
 
 end Flick.Bytecode

@@ -13,12 +13,14 @@ def isBaseOrFusedNonPool : BInstr → Bool
   | .loadPool .. | .closureSpec .. | .move .. | .jump ..
   | .guardInlined .. | .unpackOwned .. | .performScalar ..
   | .tryCall .. | .performUnitMemo ..
-  | .callDirect .. | .tailCallDirect .. | .returnMulti .. => false
+  | .callDirect .. | .tailCallDirect .. | .returnMulti ..
+  | .listGetBranch .. => false
   | _ => true
 
 /-- True when `instr` never jumps to target `badPc`. -/
 def instrAvoidsPc (badPc : Nat) : BInstr → Bool
-  | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e =>
+  | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
+  | .listGetBranch _ _ _ t e =>
       t != badPc && e != badPc
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => h != badPc

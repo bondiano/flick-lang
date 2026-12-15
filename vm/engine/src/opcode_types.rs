@@ -36,6 +36,7 @@ pub struct PrepareOpts {
     pub direct_calls: bool,
     pub scalarize_calls: bool,
     pub join_calls: bool,
+    pub list_get_fuse: bool,
 }
 
 impl Default for PrepareOpts {
@@ -59,6 +60,7 @@ impl PrepareOpts {
             direct_calls: true,
             scalarize_calls: true,
             join_calls: true,
+            list_get_fuse: true,
         }
     }
 
@@ -76,6 +78,7 @@ impl PrepareOpts {
             direct_calls: false,
             scalarize_calls: false,
             join_calls: false,
+            list_get_fuse: false,
         }
     }
 
@@ -111,6 +114,7 @@ pub struct PreparedStats {
     pub call_direct: usize,
     pub tail_call_direct: usize,
     pub return_multi: usize,
+    pub list_get_branch: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -273,6 +277,7 @@ impl Prepared {
                     Instr::CallDirect(_) => stats.call_direct += 1,
                     Instr::TailCallDirect(_) => stats.tail_call_direct += 1,
                     Instr::ReturnMulti { .. } => stats.return_multi += 1,
+                    Instr::ListGetBranch { .. } => stats.list_get_branch += 1,
                     _ => {}
                 }
             }

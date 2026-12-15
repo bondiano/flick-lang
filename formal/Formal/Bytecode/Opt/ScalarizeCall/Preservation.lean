@@ -287,6 +287,7 @@ theorem stepInstr_preScalarize_eq {bp : BProgram} (hcan : canScalarizeCalls bp =
       dsimp only [stepInstr, stepFused, stepOpt]
       rw [directCallFast_optimizeScalarizeCalls hcan _ _ _ _ _ _ _ _ true hne]
   | returnMulti _ => nomatch hpre
+  | listGetBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first
       | rfl

@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::MemorySpan;
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan};
 use flick_core::numeric::Num;
 
 use super::block_table::compute_block_lengths;
@@ -265,7 +265,11 @@ pub(super) fn is_hoistable_arg_instr(instr: &Instr) -> bool {
         | Instr::Closure { .. }
         | Instr::VarGet { .. }
         | Instr::ReadCell { .. }
-        | Instr::IntBit { .. } => true,
+        | Instr::IntBit { .. }
+        | Instr::Primitive {
+            kind: Intrinsic::List(ListIntrinsic::Get),
+            ..
+        } => true,
         Instr::Binary { op, .. } | Instr::Compute { op, .. } => {
             !matches!(op, BinOp::Arith(_, Num::BigInt))
         }
@@ -508,4 +512,31 @@ fn synthesize_plain_direct(prepared: &Prepared, chain: &CurriedChain) -> Option<
         debug: leaf.debug.clone(),
         block_len,
     })
+}
+
+/// True when `func` is a 1-arg captureless effect-operation shim
+/// `[Drop(self), Perform { dicts: [], args: [arg] }, Return(dst)]` that
+/// `opt_scalar_pass` / `opt_unit_memo` fuse directly into zero-frame
+/// `PerformScalar` / `PerformUnitMemo`.
+pub(super) fn is_unary_perform_shim(func: &CompiledFunction) -> bool {
+    if func.params.len() != 2 || func.instructions.len() != 3 {
+        return false;
+    }
+    let (self_slot, arg_slot) = (func.params[0], func.params[1]);
+    matches!(
+        &func.instructions[..],
+        [
+            Instr::Drop { src },
+            Instr::Perform {
+                dst,
+                dicts,
+                args,
+                ..
+            },
+            Instr::Return { value },
+        ] if *src == self_slot
+            && dicts.is_empty()
+            && args.as_slice() == [arg_slot]
+            && value == dst
+    )
 }

@@ -668,6 +668,17 @@ pub enum Instr {
     ReturnMulti {
         values: Vec<usize>,
     },
+    /// Fused bounds-checked list element read and `Option` branch (`#1858`):
+    /// consumes `index` (`Int`) and `list` (`List` / `ListSlice`). When
+    /// `0 <= index < len`, duplicates the element into `dst` (if `Some`) and
+    /// jumps to `some_pc`; otherwise jumps to `none_pc` without allocating.
+    ListGetBranch {
+        dst: Option<usize>,
+        index: usize,
+        list: usize,
+        some_pc: usize,
+        none_pc: usize,
+    },
 }
 
 /// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],

@@ -270,6 +270,11 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
             }
             | Instr::MatchBranch {
                 then_pc, else_pc, ..
+            }
+            | Instr::ListGetBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 leaders.insert(*then_pc);
                 leaders.insert(*else_pc);

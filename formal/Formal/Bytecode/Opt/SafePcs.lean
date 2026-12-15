@@ -48,7 +48,8 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 
 /-- Explicit intra-function jump targets of a bytecode instruction. -/
 def BInstr.jumpTargets : BInstr → List Nat
-  | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e => [t, e]
+  | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
+  | .listGetBranch _ _ _ t e => [t, e]
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
@@ -365,6 +366,28 @@ theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
     rename_i rVals
     simp only [stepFused]
     exact returnMulti_step_safe_in hsf hrest hms hcs hfbs
+  · -- listGetBranch
+    rename_i lgDst lgIdx lgLst lgSome lgNone
+    simp only [stepFused, stepOpt]
+    have hsome_ok : ¬ Bad code lgSome := htgts lgSome (by simp [BInstr.jumpTargets])
+    cases ht : takeLocals f [lgIdx, lgLst] with
+    | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+    | some p =>
+        rcases p with ⟨vs, f1⟩
+        have hpc1 : f1.pc = some (code, pcNext) := (takeLocals_pc ht).trans hfpc
+        refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+        intro g hg; simp only [List.mem_cons] at hg
+        rcases hg with rfl | hg
+        · cases lgDst with
+          | none =>
+              intro c pc hp
+              simp [jump, hpc1] at hp
+              obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+          | some d =>
+              intro c pc hp
+              simp [Frame.setLocal, jump, hpc1] at hp
+              obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+        · exact hrest g hg
 
 theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
