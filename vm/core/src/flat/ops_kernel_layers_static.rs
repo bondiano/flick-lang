@@ -1,7 +1,5 @@
 //! Static layer-to-context evaluation on [`super::FlatHeap`].
 
-use std::collections::BTreeMap;
-
 use super::cold::{ColdObject, FlatLayerData};
 use super::heap::FlatHeap;
 use super::layout::{OBJ_LAYER, word0_kind, word1_aux_id};
@@ -15,7 +13,7 @@ impl FlatHeap {
         layer: FlatVal,
         fuel: &mut u64,
     ) -> Result<FlatVal, Error> {
-        let mut map: BTreeMap<String, FlatVal> = BTreeMap::new();
+        let mut map: crate::StringMap<FlatVal> = crate::StringMap::new();
         let mut stack = vec![layer];
         while let Some(v) = stack.pop() {
             if *fuel == 0 {

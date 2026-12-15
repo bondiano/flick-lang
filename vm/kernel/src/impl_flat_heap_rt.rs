@@ -1,7 +1,5 @@
 //! Flat [`FlatHeap`] implementation of [`KernelRuntimeHeap`].
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::memory::LayerIntrinsic;
 use flick_vm_core::flat::cold::{FlatExitData, FlatIteratorState};
 use flick_vm_core::flat::ops_kernel_context::FlatContextOutcome;
@@ -168,14 +166,14 @@ impl KernelRuntimeHeap for FlatHeap {
     fn k_alloc_captured_env(
         &mut self,
         services: Vec<FlatVal>,
-        refs: BTreeMap<String, FlatVal>,
+        refs: flick_vm_core::StringMap<FlatVal>,
     ) -> FlatVal {
         self.alloc_captured_env(services, refs)
     }
     fn k_captured_env_parts(
         &mut self,
         val: &FlatVal,
-    ) -> Result<(Vec<FlatVal>, BTreeMap<String, FlatVal>), Error> {
+    ) -> Result<(Vec<FlatVal>, flick_vm_core::StringMap<FlatVal>), Error> {
         self.captured_env_parts(*val)
     }
     fn k_alloc_cached_run_task(&mut self, execution: usize, id: usize) -> FlatVal {
@@ -293,10 +291,10 @@ impl KernelRuntimeHeap for FlatHeap {
         self.service_tag_key(*val)
     }
     fn k_alloc_context_empty(&mut self) -> FlatVal {
-        self.alloc_context(BTreeMap::new())
+        self.alloc_context(flick_vm_core::StringMap::new())
     }
     fn k_alloc_context_entry(&mut self, key: String, val: FlatVal) -> FlatVal {
-        let mut map = BTreeMap::new();
+        let mut map = flick_vm_core::StringMap::new();
         map.insert(key, val);
         self.alloc_context(map)
     }

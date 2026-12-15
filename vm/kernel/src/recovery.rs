@@ -1,11 +1,10 @@
 //! Shared typed-error recovery (`Try` / `RecoveryResult`) and failure
 //! election state and transitions across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
-use flick_vm_core::{CauseToken, Error, charge_fuel_u64 as charge};
+use flick_vm_core::{CauseToken, Error, IdMap, charge_fuel_u64 as charge};
 
 use crate::evidence::OwnerEvidence;
 use crate::kernel_heap::KernelHeap;
@@ -26,7 +25,7 @@ pub struct RecoveryState<B, C = CauseToken> {
 pub fn recovery_marker<H: KernelRuntimeHeap, B>(
     heap: &H,
     execution: usize,
-    recoveries: &BTreeMap<usize, RecoveryState<B, H::Cause>>,
+    recoveries: &IdMap<RecoveryState<B, H::Cause>>,
     value: &H::Val,
     id: usize,
 ) -> Result<Option<H::Val>, Error> {
@@ -64,7 +63,7 @@ pub fn elect_pending_failure<H: KernelHeap>(
 /// Drops all saved recovery cause roots during teardown.
 pub fn cleanup_recoveries<H: KernelHeap, B>(
     heap: &H,
-    recoveries: &mut BTreeMap<usize, RecoveryState<B, H::Cause>>,
+    recoveries: &mut IdMap<RecoveryState<B, H::Cause>>,
     roots: &mut Vec<H::Val>,
 ) {
     roots.extend(
@@ -78,7 +77,7 @@ pub fn cleanup_recoveries<H: KernelHeap, B>(
 /// and dropping the retained cause token.
 pub fn abandon_recovery<H: KernelHeap, B>(
     heap: &mut H,
-    recoveries: &mut BTreeMap<usize, RecoveryState<B, H::Cause>>,
+    recoveries: &mut IdMap<RecoveryState<B, H::Cause>>,
     current_owner: &mut usize,
     current_evidence: &mut Option<OwnerEvidence>,
     id: usize,
@@ -103,7 +102,7 @@ pub fn start_recovery_selector<H: KernelHeap, B: Copy, Sel>(
     fuel: &mut u64,
     failure: &mut Option<H::Cause>,
     failure_elected: &mut bool,
-    recoveries: &mut BTreeMap<usize, RecoveryState<B, H::Cause>>,
+    recoveries: &mut IdMap<RecoveryState<B, H::Cause>>,
     next_recovery: &mut usize,
     current_owner: usize,
     current_evidence: Option<OwnerEvidence>,
@@ -170,10 +169,8 @@ pub trait RecoveryHost {
     fn r_scratch_mut(&mut self) -> &mut Vec<Self::Val>;
     fn r_current_owner_mut(&mut self) -> &mut usize;
     fn r_current_evidence_mut(&mut self) -> &mut Option<OwnerEvidence>;
-    fn r_recoveries(&self) -> &BTreeMap<usize, RecoveryState<Self::Binding, Self::Cause>>;
-    fn r_recoveries_mut(
-        &mut self,
-    ) -> &mut BTreeMap<usize, RecoveryState<Self::Binding, Self::Cause>>;
+    fn r_recoveries(&self) -> &IdMap<RecoveryState<Self::Binding, Self::Cause>>;
+    fn r_recoveries_mut(&mut self) -> &mut IdMap<RecoveryState<Self::Binding, Self::Cause>>;
     fn r_recovery_selector_inputs(
         &mut self,
     ) -> RecoverySelectorInputs<'_, Self::Heap, Self::Val, Self::Cause, Self::Binding>;
@@ -219,7 +216,7 @@ pub struct RecoverySelectorInputs<'a, H, V, C, B> {
     pub fuel: &'a mut u64,
     pub failure: &'a mut Option<C>,
     pub failure_elected: &'a mut bool,
-    pub recoveries: &'a mut BTreeMap<usize, RecoveryState<B, C>>,
+    pub recoveries: &'a mut IdMap<RecoveryState<B, C>>,
     pub next_recovery: &'a mut usize,
     pub pending_handler: &'a mut Option<V>,
     pub current_owner: usize,

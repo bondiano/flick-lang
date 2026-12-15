@@ -1,7 +1,5 @@
 //! Engine adapters for `flick-vm-kernel` scopes, finalizers, and close state machines.
 
-use std::collections::BTreeMap;
-
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::scope_close::{
@@ -48,7 +46,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
         (self.heap, &mut self.owners)
     }
 
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, BoxedClosingScope<Self>> {
+    fn closing_scopes_mut(&mut self) -> &mut flick_vm_core::IdMap<BoxedClosingScope<Self>> {
         &mut self.closing_scopes
     }
 

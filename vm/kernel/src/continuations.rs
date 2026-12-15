@@ -1,12 +1,11 @@
 //! Shared effect invocation stepping, one-shot continuation application,
 //! handler completion/failure, and handler-root cleanup.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::MemorySpan;
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap};
 
 use crate::evidence::OwnerEvidence;
 use crate::handlers::{
@@ -72,11 +71,9 @@ pub trait ContinuationHost {
     fn c_activations_mut(
         &mut self,
     ) -> &mut ActivationMap<Self::OpKey, Self::Val, Self::Scalar, Self::Memo>;
-    fn c_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment<Self::Frames, Self::Binding>>;
-    fn c_continuations_mut(
-        &mut self,
-    ) -> &mut BTreeMap<usize, CapturedSlot<Self::Frames, Self::Binding>>;
-    fn c_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation<Self::Val, Self::Binding>>;
+    fn c_segments_mut(&mut self) -> &mut IdMap<Segment<Self::Frames, Self::Binding>>;
+    fn c_continuations_mut(&mut self) -> &mut IdMap<CapturedSlot<Self::Frames, Self::Binding>>;
+    fn c_invocations_mut(&mut self) -> &mut IdMap<Invocation<Self::Val, Self::Binding>>;
 
     fn c_apply_invocation_step(
         &mut self,
@@ -420,7 +417,7 @@ pub fn cleanup_handlers<H: ContinuationHost>(host: &mut H, roots: &mut Vec<H::Va
 pub fn drain_dropped_continuations<H: KernelRuntimeHeap, Frames, B>(
     heap: &mut H,
     execution: usize,
-    continuations: &mut BTreeMap<usize, CapturedSlot<Frames, B>>,
+    continuations: &mut IdMap<CapturedSlot<Frames, B>>,
 ) {
     let dropped = heap.k_take_dropped_continuations(execution);
     for id in dropped {

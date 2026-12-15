@@ -1,8 +1,6 @@
 //! Export path converting [`ColdObject`] entries on [`super::FlatHeap`] back to
 //! Reference [`Heap`]/[`Value`]/[`Data`].
 
-use std::collections::BTreeMap;
-
 use crate::causes::{CauseData, DefectSpec, StoredReason};
 use crate::heap::{
     ArenaHandle, Data, DictionaryValue, Error, GraphData, GraphEdge, GraphNode, GraphWalkerData,
@@ -14,9 +12,10 @@ use super::cold::{
     FlatStoredReason,
 };
 use super::heap::FlatHeap;
-use super::marshal::{MarshalOutState, alloc_cold_tagged, export_value};
+use super::marshal::{MarshalOutState, alloc_cold_tagged, export_val_slice, export_value};
 use super::marshal_export_cold::{clone_leaf_data, export_cli_spec, export_exit, export_queue};
 
+#[inline(never)]
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive ColdObject export dispatch"
@@ -47,10 +46,7 @@ pub(crate) fn export_cold(
             let flat_self = flat.ptr_val_at(ptr);
             state.seen.insert(ptr, allocated.representation());
             state.reverse_seen.insert(id, flat_self);
-            let mut out = Vec::with_capacity(fields.len());
-            for &f in fields {
-                out.push(export_value(flat, cold, f, state)?);
-            }
+            let out = export_val_slice(flat, cold, fields, state)?;
             if let Data::LocalArray { fields: dst, .. } = &mut cold.object_mut(id)?.data {
                 *dst = out;
             }
@@ -90,10 +86,7 @@ pub(crate) fn export_cold(
             state.seen.insert(ptr, handle.representation());
             state.reverse_seen.insert(id, flat.ptr_val_at(ptr));
             state.owned_slots.insert(ptr, allocated);
-            let mut out = Vec::with_capacity(contents.len());
-            for &c in contents {
-                out.push(export_value(flat, cold, c, state)?);
-            }
+            let out = export_val_slice(flat, cold, contents, state)?;
             if let Data::Arena { contents: dst, .. } = &mut cold.object_mut(id)?.data {
                 *dst = out;
             }
@@ -174,10 +167,7 @@ pub(crate) fn export_cold(
                     captures,
                     limit,
                 } => {
-                    let mut caps = Vec::with_capacity(captures.len());
-                    for &c in captures {
-                        caps.push(export_value(flat, cold, c, state)?);
-                    }
+                    let caps = export_val_slice(flat, cold, captures, state)?;
                     SeqData::Generator {
                         execution: *execution,
                         code: *code,
@@ -242,7 +232,7 @@ pub(crate) fn export_cold(
             out
         }
         ColdObject::Context(map) => {
-            let mut out = BTreeMap::new();
+            let mut out = crate::StringMap::new();
             for (k, &v) in map {
                 out.insert(k.clone(), export_value(flat, cold, v, state)?);
             }
@@ -278,11 +268,7 @@ pub(crate) fn export_cold(
                 },
                 FlatLayerData::Fresh(v) => LayerData::Fresh(export_value(flat, cold, *v, state)?),
                 FlatLayerData::MergeAll(items) => {
-                    let mut out = Vec::with_capacity(items.len());
-                    for &v in items {
-                        out.push(export_value(flat, cold, v, state)?);
-                    }
-                    LayerData::MergeAll(out)
+                    LayerData::MergeAll(export_val_slice(flat, cold, items, state)?)
                 }
                 FlatLayerData::OrDie(v) => LayerData::OrDie(export_value(flat, cold, *v, state)?),
             };
@@ -293,10 +279,7 @@ pub(crate) fn export_cold(
             code,
             captures,
         } => {
-            let mut caps = Vec::with_capacity(captures.len());
-            for &c in captures {
-                caps.push(export_value(flat, cold, c, state)?);
-            }
+            let caps = export_val_slice(flat, cold, captures, state)?;
             cold.allocate(Data::Task {
                 execution: *execution,
                 code: *code,
@@ -311,11 +294,8 @@ pub(crate) fn export_cold(
             })
         }
         ColdObject::CapturedEnv { services, refs } => {
-            let mut sv = Vec::with_capacity(services.len());
-            for &s in services {
-                sv.push(export_value(flat, cold, s, state)?);
-            }
-            let mut rv = BTreeMap::new();
+            let sv = export_val_slice(flat, cold, services, state)?;
+            let mut rv = crate::StringMap::new();
             for (k, &v) in refs {
                 rv.insert(k.clone(), export_value(flat, cold, v, state)?);
             }
@@ -351,10 +331,7 @@ pub(crate) fn export_cold(
             ordinary_fields,
             fields,
         } => {
-            let mut out = Vec::with_capacity(fields.len());
-            for &f in fields {
-                out.push(export_value(flat, cold, f, state)?);
-            }
+            let out = export_val_slice(flat, cold, fields, state)?;
             Value::Aggregate {
                 tag: tag.as_str().to_owned(),
                 ordinary_fields: *ordinary_fields,
@@ -366,10 +343,7 @@ pub(crate) fn export_cold(
             ordinary_fields,
             fields,
         } => {
-            let mut out = Vec::with_capacity(fields.len());
-            for &f in fields {
-                out.push(export_value(flat, cold, f, state)?);
-            }
+            let out = export_val_slice(flat, cold, fields, state)?;
             alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
         }
         ColdObject::LargeRecord { shape, fields } => {
@@ -387,10 +361,7 @@ pub(crate) fn export_cold(
             code,
             captures,
         } => {
-            let mut caps = Vec::with_capacity(captures.len());
-            for &c in captures {
-                caps.push(export_value(flat, cold, c, state)?);
-            }
+            let caps = export_val_slice(flat, cold, captures, state)?;
             cold.allocate(Data::Closure {
                 execution: *execution,
                 code: *code,
@@ -411,10 +382,7 @@ pub(crate) fn export_cold(
             })
         }
         ColdObject::HamtBranch { bitmap, children } => {
-            let mut out = Vec::with_capacity(children.len());
-            for &c in children {
-                out.push(export_value(flat, cold, c, state)?);
-            }
+            let out = export_val_slice(flat, cold, children, state)?;
             cold.allocate(Data::HamtBranch {
                 bitmap: *bitmap,
                 children: out,
@@ -460,14 +428,8 @@ pub(crate) fn export_cold(
             })))
         }
         ColdObject::GraphWalker(w) => {
-            let mut indices = Vec::with_capacity(w.indices.len());
-            for &idx in &w.indices {
-                indices.push(export_value(flat, cold, idx, state)?);
-            }
-            let mut values = Vec::with_capacity(w.values.len());
-            for &val in &w.values {
-                values.push(export_value(flat, cold, val, state)?);
-            }
+            let indices = export_val_slice(flat, cold, &w.indices, state)?;
+            let values = export_val_slice(flat, cold, &w.values, state)?;
             cold.allocate(Data::GraphWalker(GraphWalkerData { indices, values }))
         }
         ColdObject::SpanDefect { spec, .. } => cold.allocate(Data::Defect(

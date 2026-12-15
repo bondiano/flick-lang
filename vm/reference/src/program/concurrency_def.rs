@@ -19,7 +19,7 @@ impl DeferredHost for Machine<'_, '_> {
         self.active_fiber
     }
 
-    fn d_deferreds_mut(&mut self) -> &mut BTreeMap<usize, DeferredState> {
+    fn d_deferreds_mut(&mut self) -> &mut flick_vm_core::IdMap<DeferredState> {
         &mut self.deferreds
     }
 
@@ -43,7 +43,7 @@ impl DeferredHost for Machine<'_, '_> {
         &mut self.next_rng
     }
 
-    fn d_isaac_rngs_mut(&mut self) -> &mut BTreeMap<usize, primitives::IsaacRng> {
+    fn d_isaac_rngs_mut(&mut self) -> &mut flick_vm_core::IdMap<primitives::IsaacRng> {
         &mut self.isaac_rngs
     }
 

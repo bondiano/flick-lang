@@ -1,8 +1,6 @@
 //! Kernel-facing `FlatHeap` runtime operations for recovery markers, cause
 //! combinators, concurrency handles, and layer evaluation.
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::memory::{CodeId, LayerIntrinsic};
 
 use super::cold::{ColdObject, FlatExitData, FlatLayerData, FlatStoredReason};
@@ -103,7 +101,7 @@ impl FlatHeap {
     pub fn alloc_captured_env(
         &mut self,
         services: Vec<FlatVal>,
-        refs: BTreeMap<String, FlatVal>,
+        refs: crate::StringMap<FlatVal>,
     ) -> FlatVal {
         self.alloc_cold(OBJ_COLD, 0, ColdObject::CapturedEnv { services, refs })
     }
@@ -111,7 +109,7 @@ impl FlatHeap {
     pub fn captured_env_parts(
         &mut self,
         val: FlatVal,
-    ) -> Result<(Vec<FlatVal>, BTreeMap<String, FlatVal>), Error> {
+    ) -> Result<(Vec<FlatVal>, crate::StringMap<FlatVal>), Error> {
         let ptr = self.check_ptr(val)?;
         if word0_kind(self.word0(ptr)) != OBJ_COLD {
             return Err(Error::ExpectedObject);
@@ -124,7 +122,7 @@ impl FlatHeap {
         for s in sv_reps {
             sv.push(self.dup(s)?);
         }
-        let mut rv = BTreeMap::new();
+        let mut rv = crate::StringMap::new();
         for (k, v) in ref_reps {
             rv.insert(k, self.dup(v)?);
         }

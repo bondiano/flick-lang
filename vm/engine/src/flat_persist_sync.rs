@@ -1,8 +1,6 @@
 //! Incremental synchronization between a stepped Engine [`FlatHeap`] and
 //! caller-owned persistent state on a cold [`Heap`].
 
-use std::collections::BTreeMap;
-#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::collections::HashMap;
 use std::mem;
 
@@ -72,10 +70,10 @@ pub(crate) fn drop_flat_outcome(heap: &mut FlatHeap, outcome: KernelOutcome<Flat
 /// Engine [`FlatHeap`] and caller-owned cold [`Heap`].
 #[derive(Default)]
 pub(crate) struct PersistSync {
-    cold_to_flat: BTreeMap<ObjectId, FlatVal>,
-    flat_to_cold_rep: BTreeMap<u32, Value>,
-    global_sigs: BTreeMap<usize, ColdSig>,
-    global_flat_bits: BTreeMap<usize, u64>,
+    cold_to_flat: HashMap<ObjectId, FlatVal>,
+    flat_to_cold_rep: HashMap<u32, Value>,
+    global_sigs: flick_vm_core::IdMap<ColdSig>,
+    global_flat_bits: flick_vm_core::IdMap<u64>,
     synced_cells: usize,
     synced_lazies: usize,
 }

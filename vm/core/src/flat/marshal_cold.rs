@@ -1,7 +1,5 @@
 //! Cold-object import helpers for [`super::marshal`].
 
-use std::collections::BTreeMap;
-
 use crate::causes::{DefectSpec, StoredReason};
 use crate::heap::{Data, Error, Heap, IteratorState, LayerData, LazyState, ObjectId, SeqData};
 
@@ -13,10 +11,11 @@ use super::heap::FlatHeap;
 use super::layout::{
     OBJ_CAUSE, OBJ_COLD, OBJ_LAYER, OBJ_LOCAL_ARRAY, OBJ_REUSE_TOKEN, OBJ_SEQ, word1_aux_id,
 };
-use super::marshal::{MarshalInState, import_object_id, import_value};
+use super::marshal::{MarshalInState, import_object_id, import_val_slice, import_value};
 use super::marshal_export_cold::{clone_leaf_data, import_cli_spec, import_exit, import_queue};
 use super::val::FlatVal;
 
+#[inline(never)]
 #[expect(
     clippy::too_many_lines,
     reason = "exhaustive Data cold-object import dispatch"
@@ -47,10 +46,7 @@ pub(crate) fn import_cold_object(
         } => {
             let (aid, flat_arena) = flat.alloc_arena(*execution);
             state.seen.insert(id, flat_arena);
-            let mut items = Vec::with_capacity(contents.len());
-            for c in contents {
-                items.push(import_value(cold, flat, &c.representation(), state)?);
-            }
+            let items = import_val_slice(cold, flat, contents, state)?;
             let ptr = flat.check_id(aid)?;
             let cold_idx = word1_aux_id(flat.word1(ptr));
             if let Some(ColdObject::Arena { contents: dst, .. }) = flat.cold_get_mut(cold_idx) {
@@ -68,10 +64,7 @@ pub(crate) fn import_cold_object(
                 },
             );
             state.seen.insert(id, arr);
-            let mut items = Vec::with_capacity(fields.len());
-            for f in fields {
-                items.push(import_value(cold, flat, &f.representation(), state)?);
-            }
+            let items = import_val_slice(cold, flat, fields, state)?;
             let ptr = flat.check_ptr(arr)?;
             let cold_idx = word1_aux_id(flat.word1(ptr));
             if let Some(ColdObject::LocalArray { fields: dst, .. }) = flat.cold_get_mut(cold_idx) {
@@ -168,7 +161,7 @@ pub(crate) fn import_cold_object(
         }
         Data::ServiceTag { key } => flat.alloc_service_tag(key.clone()),
         Data::Context(map) => {
-            let mut out = BTreeMap::new();
+            let mut out = crate::StringMap::new();
             for (k, v) in map {
                 out.insert(
                     k.clone(),
@@ -218,11 +211,7 @@ pub(crate) fn import_cold_object(
                     FlatLayerData::Fresh(import_value(cold, flat, &v.representation(), state)?)
                 }
                 LayerData::MergeAll(items) => {
-                    let mut out = Vec::with_capacity(items.len());
-                    for v in items {
-                        out.push(import_value(cold, flat, &v.representation(), state)?);
-                    }
-                    FlatLayerData::MergeAll(out)
+                    FlatLayerData::MergeAll(import_val_slice(cold, flat, items, state)?)
                 }
                 LayerData::OrDie(v) => {
                     FlatLayerData::OrDie(import_value(cold, flat, &v.representation(), state)?)
@@ -249,10 +238,7 @@ pub(crate) fn import_cold_object(
                     captures,
                     limit,
                 } => {
-                    let mut caps = Vec::with_capacity(captures.len());
-                    for c in captures {
-                        caps.push(import_value(cold, flat, &c.representation(), state)?);
-                    }
+                    let caps = import_val_slice(cold, flat, captures, state)?;
                     FlatSeqData::Generator {
                         execution: *execution,
                         code: *code,
@@ -283,10 +269,7 @@ pub(crate) fn import_cold_object(
             code,
             captures,
         } => {
-            let mut caps = Vec::with_capacity(captures.len());
-            for c in captures {
-                caps.push(import_value(cold, flat, &c.representation(), state)?);
-            }
+            let caps = import_val_slice(cold, flat, captures, state)?;
             flat.alloc_cold(
                 OBJ_COLD,
                 0,
@@ -309,11 +292,8 @@ pub(crate) fn import_cold_object(
             )
         }
         Data::CapturedEnv { services, refs } => {
-            let mut sv = Vec::with_capacity(services.len());
-            for s in services {
-                sv.push(import_value(cold, flat, &s.representation(), state)?);
-            }
-            let mut rv = BTreeMap::new();
+            let sv = import_val_slice(cold, flat, services, state)?;
+            let mut rv = crate::StringMap::new();
             for (k, v) in refs {
                 rv.insert(
                     k.clone(),
@@ -347,10 +327,7 @@ pub(crate) fn import_cold_object(
             )
         }
         Data::HamtBranch { bitmap, children } => {
-            let mut out = Vec::with_capacity(children.len());
-            for c in children {
-                out.push(import_value(cold, flat, &c.representation(), state)?);
-            }
+            let out = import_val_slice(cold, flat, children, state)?;
             flat.alloc_cold(
                 OBJ_COLD,
                 0,
@@ -400,14 +377,8 @@ pub(crate) fn import_cold_object(
             )
         }
         Data::GraphWalker(w) => {
-            let mut indices = Vec::with_capacity(w.indices.len());
-            for idx in &w.indices {
-                indices.push(import_value(cold, flat, &idx.representation(), state)?);
-            }
-            let mut values = Vec::with_capacity(w.values.len());
-            for val in &w.values {
-                values.push(import_value(cold, flat, &val.representation(), state)?);
-            }
+            let indices = import_val_slice(cold, flat, &w.indices, state)?;
+            let values = import_val_slice(cold, flat, &w.values, state)?;
             flat.alloc_cold(
                 OBJ_COLD,
                 0,

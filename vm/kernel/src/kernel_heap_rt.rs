@@ -1,8 +1,6 @@
 //! Extended [`KernelRuntimeHeap`] supertrait for sequences, iterators,
 //! concurrency handles, layers, contexts, and cold boundary marshaling.
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::memory::LayerIntrinsic;
 use flick_vm_core::{CauseToken, Error, Heap, ObjectId, Value};
 
@@ -75,12 +73,12 @@ pub trait KernelRuntimeHeap: KernelHeap {
     fn k_alloc_captured_env(
         &mut self,
         services: Vec<Self::Val>,
-        refs: BTreeMap<String, Self::Val>,
+        refs: flick_vm_core::StringMap<Self::Val>,
     ) -> Self::Val;
     fn k_captured_env_parts(
         &mut self,
         val: &Self::Val,
-    ) -> Result<(Vec<Self::Val>, BTreeMap<String, Self::Val>), Error>;
+    ) -> Result<(Vec<Self::Val>, flick_vm_core::StringMap<Self::Val>), Error>;
     fn k_alloc_cached_run_task(&mut self, execution: usize, id: usize) -> Self::Val;
     fn k_alloc_cached_invalidate_task(&mut self, execution: usize, id: usize) -> Self::Val;
     fn k_values_equal(

@@ -134,6 +134,10 @@ pub use list_sort::{
     ListSortStep, resume_direct_sort_by, resume_sort_by, resume_sort_by_on, start_sort_by,
     start_sort_by_on,
 };
+pub use numeric::{
+    hash_combine, hash_mix, hash_number, hash_optimize, hash_signed, hash_unsigned,
+    hash_utf16_units, native_tag,
+};
 pub use outcome_ops::describe_defect;
 
 /// Reports whether `kind` is handled by the tier-neutral pure primitive dispatcher.

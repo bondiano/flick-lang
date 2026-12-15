@@ -1,10 +1,10 @@
 //! Dynamic `Layer` parallel merge-all, build completion/discard, and `MemoMap`
 //! teardown/observer release shared across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem;
 
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap};
 use flick_vm_stdlib::runtime::coop::MEMO_REF_KEY;
 
 use crate::async_types::{
@@ -322,7 +322,7 @@ pub fn discard_layer_build_finish<H: LayerHost>(
 /// (returning its scope owner to close) when observers reach zero.
 pub fn release_memo_observer<H: KernelHeap, B>(
     heap: &mut H,
-    memo_maps: &mut BTreeMap<usize, MemoMapState<B, H::Val, H::Cause, H::Id>>,
+    memo_maps: &mut IdMap<MemoMapState<B, H::Val, H::Cause, H::Id>>,
     memo_id: usize,
     layer_id: H::Id,
     entry_owner: usize,
@@ -355,7 +355,7 @@ pub fn release_memo_observer<H: KernelHeap, B>(
 /// Drains all cached ready/failed layer values from `memo_maps` on teardown.
 pub fn cleanup_memo_maps<H: KernelHeap, B>(
     heap: &H,
-    memo_maps: &mut BTreeMap<usize, MemoMapState<B, H::Val, H::Cause, H::Id>>,
+    memo_maps: &mut IdMap<MemoMapState<B, H::Val, H::Cause, H::Id>>,
     roots: &mut Vec<H::Val>,
 ) {
     for m in mem::take(memo_maps).into_values() {

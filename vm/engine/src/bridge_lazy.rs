@@ -1,7 +1,5 @@
 //! Engine adapters for `flick-vm-kernel` lazy cells and root cell/lazy teardown.
 
-use std::collections::BTreeMap;
-
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::lazy::{self as kernel_lazy, LazyHost};
@@ -35,11 +33,11 @@ impl LazyHost for Machine<'_, '_> {
         &mut self.lazies
     }
 
-    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<FlatId, Vec<(usize, usize)>> {
+    fn z_lazy_waiters_mut(&mut self) -> &mut flick_vm_core::KeyedSlab<FlatId, Vec<(usize, usize)>> {
         &mut self.lazy_waiters
     }
 
-    fn z_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn z_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 

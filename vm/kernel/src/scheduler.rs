@@ -1,7 +1,7 @@
 //! Shared cooperative scheduler, timer queue, and `TestClock` stepping across
 //! Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use flick_vm_core::Error;
@@ -30,19 +30,21 @@ pub trait SchedulerHost {
     fn s_virtual_now_ns(&self) -> u64;
     fn s_virtual_now_ns_mut(&mut self) -> &mut u64;
     fn s_next_timer_mut(&mut self) -> &mut usize;
-    fn s_timers_mut(&mut self) -> &mut BTreeMap<(u64, usize), TimerEntry<Self::Binding>>;
+    fn s_timers_mut(
+        &mut self,
+    ) -> &mut flick_vm_core::KeyedSlab<(u64, usize), TimerEntry<Self::Binding>>;
     fn s_run_queue_mut(&mut self) -> &mut VecDeque<usize>;
-    fn s_parked_fibers_mut(&mut self) -> &mut BTreeMap<usize, Self::FiberCtx>;
+    fn s_parked_fibers_mut(&mut self) -> &mut flick_vm_core::IdMap<Self::FiberCtx>;
     fn s_fiber_table(
         &self,
-    ) -> &BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn s_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn s_owners_mut(&mut self) -> &mut [OwnerState<Self::Val, Self::Cause, Self::Id>];
     fn s_root_defects_mut(&mut self) -> &mut Vec<Self::Cause>;
     fn s_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance<Self::Binding>>;
-    fn s_fiber_refs(&self) -> &BTreeMap<String, Self::Val>;
+    fn s_fiber_refs(&self) -> &flick_vm_core::StringMap<Self::Val>;
     fn s_heap_mut(&mut self) -> &mut Self::Heap;
     fn s_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
 

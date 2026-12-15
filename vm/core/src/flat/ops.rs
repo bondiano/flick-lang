@@ -16,23 +16,19 @@ use crate::heap::{Error, ObjectId};
 type HeaderInfo = (u8, u8, u16, u32, u32, u16, u16);
 
 impl FlatHeap {
-    #[inline]
     pub fn from_int64(&mut self, n: i64) -> FlatVal {
         self.alloc_scalar64(OBJ_I64, n.cast_unsigned())
     }
 
-    #[inline]
     pub fn from_uint64(&mut self, n: u64) -> FlatVal {
         self.alloc_scalar64(OBJ_U64, n)
     }
 
-    #[inline]
     pub fn from_float(&mut self, f: f64) -> FlatVal {
         FlatVal::try_from_float(f)
             .unwrap_or_else(|| self.alloc_scalar64(OBJ_BOXED_F64, f.to_bits()))
     }
 
-    #[inline]
     pub fn as_int64(&self, val: FlatVal) -> Result<i64, Error> {
         let ptr = self.check_ptr(val)?;
         if word0_kind(self.word0(ptr)) != OBJ_I64 {
@@ -41,7 +37,6 @@ impl FlatHeap {
         Ok(self.word1(ptr).cast_signed())
     }
 
-    #[inline]
     pub fn as_uint64(&self, val: FlatVal) -> Result<u64, Error> {
         let ptr = self.check_ptr(val)?;
         if word0_kind(self.word0(ptr)) != OBJ_U64 {
@@ -50,7 +45,6 @@ impl FlatHeap {
         Ok(self.word1(ptr))
     }
 
-    #[inline]
     pub fn as_float(&self, val: FlatVal) -> Result<f64, Error> {
         if let Some(f) = val.as_unboxed_float() {
             return Ok(f);
@@ -70,6 +64,10 @@ impl FlatHeap {
             }
             return Ok(val);
         }
+        self.dup_ptr(val)
+    }
+
+    fn dup_ptr(&mut self, val: FlatVal) -> Result<FlatVal, Error> {
         let ptr = self.check_ptr(val)?;
         let w0 = self.word0(ptr);
         if word0_kind(w0) == OBJ_REUSE_TOKEN {
@@ -80,7 +78,6 @@ impl FlatHeap {
         Ok(val)
     }
 
-    #[inline]
     pub fn dup_id(&mut self, id: FlatId) -> Result<FlatVal, Error> {
         self.dup(id.to_ptr_val())
     }
@@ -90,6 +87,10 @@ impl FlatHeap {
         if !val.is_ptr() {
             return Ok(());
         }
+        self.drop_ptr(val)
+    }
+
+    fn drop_ptr(&mut self, val: FlatVal) -> Result<(), Error> {
         let ptr = self.check_ptr(val)?;
         self.stats.drops += 1;
         let rc = self.dec_rc(ptr);

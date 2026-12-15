@@ -1,7 +1,6 @@
 //! Engine adapters for `flick-vm-kernel` async, mask, `bracket`/`ensuring`/`on_exit`,
 //! cached cell, and cutoff completion/unwinding `End` variants.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_vm_core::Error;
@@ -55,11 +54,11 @@ impl AsyncEndHost for Machine<'_, '_> {
         &mut self.current_owner
     }
 
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, FlatVal> {
+    fn a_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<FlatVal> {
         &mut self.fiber_refs
     }
 
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState> {
+    fn a_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState> {
         &mut self.cached_cells
     }
 

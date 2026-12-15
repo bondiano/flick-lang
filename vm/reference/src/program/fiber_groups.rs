@@ -39,11 +39,11 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self.owners
     }
 
-    fn g_groups(&self) -> &BTreeMap<usize, FiberGroupState> {
+    fn g_groups(&self) -> &flick_vm_core::IdMap<FiberGroupState> {
         &self.fiber_groups
     }
 
-    fn g_groups_mut(&mut self) -> &mut BTreeMap<usize, FiberGroupState> {
+    fn g_groups_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberGroupState> {
         &mut self.fiber_groups
     }
 
@@ -51,15 +51,15 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self.next_group
     }
 
-    fn g_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn g_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn g_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn g_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
-    fn g_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn g_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -87,7 +87,7 @@ impl FiberGroupHost for Machine<'_, '_> {
         self.snapshot_active_services()
     }
 
-    fn g_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn g_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Value>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -97,7 +97,7 @@ impl FiberGroupHost for Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: Value,
         services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        fiber_refs: flick_vm_core::StringMap<Value>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)

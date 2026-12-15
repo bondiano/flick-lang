@@ -1,6 +1,5 @@
 //! Reference [`Heap`] implementation of [`KernelRuntimeHeap`].
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
@@ -214,14 +213,14 @@ impl KernelRuntimeHeap for Heap {
     fn k_alloc_captured_env(
         &mut self,
         services: Vec<Value>,
-        refs: BTreeMap<String, Value>,
+        refs: flick_vm_core::StringMap<Value>,
     ) -> Value {
         self.allocate(Data::CapturedEnv { services, refs })
     }
     fn k_captured_env_parts(
         &mut self,
         val: &Value,
-    ) -> Result<(Vec<Value>, BTreeMap<String, Value>), Error> {
+    ) -> Result<(Vec<Value>, flick_vm_core::StringMap<Value>), Error> {
         ref_captured_env_parts(self, val)
     }
     fn k_alloc_cached_run_task(&mut self, execution: usize, id: usize) -> Value {
@@ -326,10 +325,10 @@ impl KernelRuntimeHeap for Heap {
         service_tag_key(self, val).map(ToOwned::to_owned)
     }
     fn k_alloc_context_empty(&mut self) -> Value {
-        self.allocate(Data::Context(BTreeMap::new()))
+        self.allocate(Data::Context(flick_vm_core::StringMap::new()))
     }
     fn k_alloc_context_entry(&mut self, key: String, val: Value) -> Value {
-        let mut map = BTreeMap::new();
+        let mut map = flick_vm_core::StringMap::new();
         map.insert(key, val);
         self.allocate(Data::Context(map))
     }
@@ -469,7 +468,7 @@ pub(crate) fn ref_layer_build_step(
 pub(crate) fn ref_captured_env_parts(
     heap: &mut Heap,
     val: &Value,
-) -> Result<(Vec<Value>, BTreeMap<String, Value>), Error> {
+) -> Result<(Vec<Value>, flick_vm_core::StringMap<Value>), Error> {
     let Value::Object(tok) = val else {
         return Err(Error::ExpectedObject);
     };
@@ -491,7 +490,7 @@ pub(crate) fn ref_captured_env_parts(
     for s in sv_reps {
         sv.push(heap.dup(&s)?);
     }
-    let mut rv = BTreeMap::new();
+    let mut rv = flick_vm_core::StringMap::new();
     for (k, r) in ref_reps {
         rv.insert(k, heap.dup(&r)?);
     }

@@ -1,7 +1,7 @@
 //! Shared cooperative fiber context, spawn, wait, interrupt, sleep, cached
 //! cell, and service/ref snapshot helpers across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use flick_vm_core::{CauseToken, DefectSpec, Error};
@@ -33,7 +33,7 @@ pub struct FiberContext<V, Frame, Discard, Op, Extra, C = CauseToken> {
     pub arguments: VecDeque<V>,
     pub inherited_services: Vec<V>,
     pub inherited_tail_ops: Vec<Op>,
-    pub fiber_refs: BTreeMap<String, V>,
+    pub fiber_refs: flick_vm_core::StringMap<V>,
     pub mask_depth: usize,
     pub interrupt_requested: Option<u64>,
     pub seeded_random: Option<usize>,
@@ -61,7 +61,7 @@ impl<V, Frame, Discard, Op, Extra: Default, C> FiberContext<V, Frame, Discard, O
             arguments: VecDeque::new(),
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
-            fiber_refs: BTreeMap::new(),
+            fiber_refs: flick_vm_core::StringMap::new(),
             mask_depth: 0,
             interrupt_requested: None,
             seeded_random: None,
@@ -118,9 +118,9 @@ pub fn duplicate_service_reps<H: KernelHeap>(
 /// Duplicates the current fiber's `fiber_refs` map cleanly.
 pub fn snapshot_fiber_refs<H: KernelHeap>(
     heap: &mut H,
-    fiber_refs: &BTreeMap<String, H::Val>,
-) -> Result<BTreeMap<String, H::Val>, Error> {
-    let mut out = BTreeMap::new();
+    fiber_refs: &flick_vm_core::StringMap<H::Val>,
+) -> Result<flick_vm_core::StringMap<H::Val>, Error> {
+    let mut out = flick_vm_core::StringMap::new();
     let pairs: Vec<(String, H::Val)> = fiber_refs
         .iter()
         .map(|(k, v)| (k.clone(), v.clone_rep()))
@@ -156,22 +156,22 @@ pub trait FiberOpsHost {
     fn f_owner_index(&self, val: &Self::Val) -> Result<usize, Error>;
     fn f_fiber_table(
         &self,
-    ) -> &BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn f_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
-    fn f_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState<Self::Val>>;
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    fn f_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState<Self::Val>>;
     fn f_next_cached_mut(&mut self) -> &mut usize;
 
     fn f_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
-    fn f_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Self::Val>, Error>;
+    fn f_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
     fn f_spawn_raw_fiber(
         &mut self,
         owner: usize,
         evidence: Option<OwnerEvidence>,
         task: Self::Val,
         services: Vec<Self::Val>,
-        refs: BTreeMap<String, Self::Val>,
+        refs: flick_vm_core::StringMap<Self::Val>,
         parent_mask: usize,
     ) -> Result<usize, Error>;
     fn f_check_active_interrupt(&mut self) -> Result<bool, Error>;

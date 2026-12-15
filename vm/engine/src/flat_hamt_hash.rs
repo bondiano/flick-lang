@@ -14,18 +14,20 @@ use flick_vm_core::flat::layout::{
 use flick_vm_core::flat::{
     FlatHeap, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME, TAG_TUPLE, TagId, intern_tag,
 };
-use flick_vm_stdlib::primitives::binary_metered;
+use flick_vm_stdlib::primitives::{
+    binary_metered, hash_combine as combine, hash_mix as mix, hash_number,
+    hash_optimize as optimize, hash_signed as signed, hash_unsigned as unsigned, hash_utf16_units,
+    native_tag,
+};
 
 pub(super) const MAP_TAG_NAME: &str = "HashMap.HashMap.$Map";
 pub(super) const SET_TAG_NAME: &str = "HashSet.HashSet.$Set";
 const PRIM_HASH_DICT_KEY: &str = "$prim_hash";
 
-#[inline]
 pub(super) fn unsupported(reason: &str) -> Error {
     Error::UnsupportedPrimitive(reason.to_owned())
 }
 
-#[inline]
 pub(super) fn flat_charge(fuel: &mut u64, work: usize) -> Result<(), Error> {
     let amount = u64::try_from(work).map_err(|_| Error::OutOfFuel)?;
     *fuel = fuel.checked_sub(amount).ok_or(Error::OutOfFuel)?;
@@ -40,37 +42,6 @@ pub(super) const fn to_u32(hash: i32) -> u32 {
 #[inline]
 pub(super) const fn to_i32(hash: u32) -> i32 {
     i32::from_ne_bytes(hash.to_ne_bytes())
-}
-
-#[inline]
-pub(super) const fn signed(value: u32) -> i32 {
-    i32::from_ne_bytes(value.to_ne_bytes())
-}
-
-#[inline]
-pub(super) const fn unsigned(value: i32) -> u32 {
-    u32::from_ne_bytes(value.to_ne_bytes())
-}
-
-#[inline]
-const fn optimize(value: u32) -> u32 {
-    (value & 0xbfff_ffff) | ((value >> 1) & 0x4000_0000)
-}
-
-#[inline]
-const fn mix(value: u32) -> u32 {
-    let mut value = value ^ (value >> 16);
-    value = value.wrapping_mul(0x85eb_ca6b);
-    value ^= value >> 13;
-    value = value.wrapping_mul(0xc2b2_ae35);
-    value ^ (value >> 16)
-}
-
-#[inline]
-const fn combine(left: u32, right: u32) -> u32 {
-    mix(left
-        .wrapping_mul(0x9e37_79b1)
-        .wrapping_add(right.wrapping_mul(0x85eb_ca6b)))
 }
 
 fn hash_string(text: &str, fuel: &mut u64) -> Result<u32, Error> {
@@ -88,38 +59,7 @@ fn hash_string(text: &str, fuel: &mut u64) -> Result<u32, Error> {
 }
 
 fn hash_utf16(units: &[u16], fuel: &mut u64) -> Result<u32, Error> {
-    let mut hash = 5381_u32;
-    for &unit in units.iter().rev() {
-        flat_charge(fuel, 1)?;
-        hash = hash.wrapping_mul(33) ^ u32::from(unit);
-    }
-    Ok(optimize(hash))
-}
-
-fn hash_number(value: f64) -> i32 {
-    if let Ok(integer) = value.to_string().parse::<i32>() {
-        return signed(optimize(unsigned(integer)));
-    }
-    let bits = if value.is_nan() {
-        0x7ff8_0000_0000_0000
-    } else {
-        value.to_bits()
-    };
-    let bytes = bits.to_be_bytes();
-    let high = u32::from_be_bytes(bytes[..4].try_into().expect("high word"));
-    let low = u32::from_be_bytes(bytes[4..].try_into().expect("low word"));
-    signed(optimize(combine(high, low)))
-}
-
-fn native_tag(id: &str) -> String {
-    let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
-    });
-    format!(
-        "{}#{:012x}",
-        id.rsplit('.').next().expect("constructor name"),
-        hash >> 16
-    )
+    hash_utf16_units(units, || flat_charge(fuel, 1))
 }
 
 pub(super) fn flat_hash(heap: &FlatHeap, val: FlatVal, fuel: &mut u64) -> Result<i32, Error> {

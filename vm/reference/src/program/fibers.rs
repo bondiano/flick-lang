@@ -60,7 +60,7 @@ impl Machine<'_, '_> {
 
     fn collect_dest_services(
         dest: &Destination,
-        providers: &BTreeMap<usize, Provider>,
+        providers: &flick_vm_core::IdMap<Provider>,
         reps: &mut Vec<Value>,
     ) {
         match dest {
@@ -85,7 +85,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Value>, Error> {
         fibers::snapshot_fiber_refs(self.heap, &self.fiber_refs)
     }
 
@@ -149,7 +149,7 @@ impl Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: Value,
         services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        fiber_refs: flick_vm_core::StringMap<Value>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         let tail_ops = match self.snapshot_active_tail_ops() {

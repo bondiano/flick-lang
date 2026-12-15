@@ -1,10 +1,10 @@
 //! Shared fiber parking, yielding, interruption, and wakeup helpers across
 //! Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap};
 
 use crate::async_types::{
     FiberOutcome, FiberRecord, LayerBuildTarget, ParkReason, PendingProvideResult,
@@ -32,12 +32,11 @@ pub trait FiberWakeHost {
     fn w_request_parked_interrupt_and_is_masked(&mut self, target: usize, by: u64) -> bool;
 
     fn w_run_queue_mut(&mut self) -> &mut VecDeque<usize>;
-    fn w_fiber_table(
-        &self,
-    ) -> &BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    fn w_fiber_table(&self)
+    -> &IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn w_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn w_owners_mut(&mut self) -> &mut [OwnerState<Self::Val, Self::Cause, Self::Id>];
     fn w_lazy_waiters_remove_fiber(&mut self, lazy_id: Self::Id, target: usize);
 

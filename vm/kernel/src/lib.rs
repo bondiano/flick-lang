@@ -66,6 +66,7 @@ pub use async_types::{
     SupervisorHook, TestClockAdvance, TimeoutKind, TimerAction, TimerEntry,
 };
 pub use evidence::OwnerEvidence;
+pub use flick_vm_core::keyed_slab::{IdMap, KeyedSlab, StringMap};
 pub use kernel_heap::{KernelHeap, KernelReason};
 pub use kernel_heap_rt::KernelRuntimeHeap;
 pub use observer::{KernelObserver, NoopObserver};

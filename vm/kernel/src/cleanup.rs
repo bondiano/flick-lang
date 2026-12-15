@@ -2,11 +2,10 @@
 //! resource teardown, discard queue chaining, and execution cleanup helpers across
 //! Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
-use flick_vm_core::{DefectSpec, Error, charge_fuel_u64};
+use flick_vm_core::{DefectSpec, Error, IdMap, charge_fuel_u64};
 
 use crate::async_types::{FiberOutcome, FiberRecord, GeneratorRun, GeneratorSlot};
 use crate::generators;
@@ -17,7 +16,7 @@ use crate::value::{KernelCause, KernelLanguageExit, KernelOutcome, KernelValue};
 
 /// Aliased generator slot map parameterized over [`CleanupHost`] associated types.
 pub type CleanupGeneratorMap<Frames, Code, Binding, Val> =
-    BTreeMap<usize, GeneratorSlot<Frames, Code, Binding, Val>>;
+    IdMap<GeneratorSlot<Frames, Code, Binding, Val>>;
 
 /// Host abstraction implemented by Reference and Engine `Machine` types to drive
 /// exit conversion, error raising, frame-resource release, and execution teardown.
@@ -281,7 +280,7 @@ pub fn queue_discard_frames<H: CleanupHost>(host: &mut H, frames: H::Frames) {
 /// common to both Reference and Engine teardown.
 pub fn drain_fiber_outcomes_and_supervisors<H: KernelHeap, B>(
     heap: &H,
-    fiber_table: &mut BTreeMap<usize, FiberRecord<B, H::Val, H::Cause, H::Id>>,
+    fiber_table: &mut IdMap<FiberRecord<B, H::Val, H::Cause, H::Id>>,
     roots: &mut Vec<H::Val>,
 ) {
     for rec in mem::take(fiber_table).into_values() {
@@ -299,7 +298,7 @@ pub fn drain_fiber_outcomes_and_supervisors<H: KernelHeap, B>(
 
 /// Drains generator slots into `roots` using caller-supplied captured frame drainer.
 pub fn drain_generators<Frames, Code, Binding, V>(
-    generators_map: &mut BTreeMap<usize, GeneratorSlot<Frames, Code, Binding, V>>,
+    generators_map: &mut IdMap<GeneratorSlot<Frames, Code, Binding, V>>,
     roots: &mut Vec<V>,
     drain_frames: impl FnMut(Frames, &mut Vec<V>),
 ) {

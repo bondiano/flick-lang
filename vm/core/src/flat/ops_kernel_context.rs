@@ -1,6 +1,5 @@
 //! Kernel-facing `FlatHeap` runtime operations for `Context.*` maps and lists.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
@@ -31,7 +30,7 @@ impl FlatHeap {
         Ok(())
     }
 
-    pub fn clone_context_map(&mut self, val: FlatVal) -> Result<BTreeMap<String, FlatVal>, Error> {
+    pub fn clone_context_map(&mut self, val: FlatVal) -> Result<crate::StringMap<FlatVal>, Error> {
         let ptr = self.check_ptr(val).map_err(|_| Error::ExpectedContext)?;
         if word0_kind(self.word0(ptr)) != OBJ_CONTEXT {
             return Err(Error::ExpectedContext);
@@ -40,7 +39,7 @@ impl FlatHeap {
             Some(ColdObject::Context(map)) => map.clone(),
             _ => return Err(Error::ExpectedContext),
         };
-        let mut out = BTreeMap::new();
+        let mut out = crate::StringMap::new();
         for (k, v) in cloned {
             match self.dup(v) {
                 Ok(dv) => {
@@ -56,7 +55,7 @@ impl FlatHeap {
     }
 
     pub fn merge_context_values(&mut self, contexts: Vec<FlatVal>) -> Result<FlatVal, Error> {
-        let mut merged: BTreeMap<String, FlatVal> = BTreeMap::new();
+        let mut merged: crate::StringMap<FlatVal> = crate::StringMap::new();
         let mut iter = contexts.into_iter();
         while let Some(ctx) = iter.next() {
             let map = match self.clone_context_map(ctx) {
@@ -110,14 +109,14 @@ impl FlatHeap {
         let out = match op {
             LayerIntrinsic::ContextEmpty => {
                 self.drop_values(mem::take(scratch))?;
-                self.alloc_context(BTreeMap::new())
+                self.alloc_context(crate::StringMap::new())
             }
             LayerIntrinsic::ContextMake => {
                 let imp = scratch.pop().expect("impl");
                 let tag = scratch.pop().expect("tag");
                 let key = self.service_tag_key(tag)?;
                 self.drop_val(tag)?;
-                let mut map = BTreeMap::new();
+                let mut map = crate::StringMap::new();
                 map.insert(key, imp);
                 self.alloc_context(map)
             }
@@ -214,7 +213,7 @@ impl FlatHeap {
                     Some(ColdObject::Context(map)) => map.get(&key).copied(),
                     _ => return Err(Error::ExpectedContext),
                 };
-                let mut map = BTreeMap::new();
+                let mut map = crate::StringMap::new();
                 if let Some(val) = found {
                     map.insert(key, self.dup(val)?);
                 }

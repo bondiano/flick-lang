@@ -1,6 +1,5 @@
 //! Frame, compact register-value, global, loop, recovery, owner-evidence, and end types for the Engine.
 
-use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::VecDeque;
 
@@ -216,7 +215,7 @@ pub(super) enum ColdEnd {
         dst: usize,
     },
     RestoreEnvRefs {
-        previous: BTreeMap<String, FlatVal>,
+        previous: flick_vm_core::StringMap<FlatVal>,
         dst: usize,
     },
     RestoreRandom {

@@ -1,7 +1,6 @@
 //! Engine adapters for `flick-vm-kernel` handler installation, epoch-cached
 //! lookup, service/console fallback, and tail/abort/control dispatch.
 
-use std::collections::BTreeMap;
 use std::iter;
 
 use flick_core::ir::memory::MemorySpan;
@@ -101,23 +100,23 @@ impl HandlerHost for Machine<'_, '_> {
         self.dup_reg(*val)
     }
 
-    fn h_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+    fn h_activations_mut(&mut self) -> &mut flick_vm_core::IdMap<Activation> {
         &mut self.activations
     }
 
-    fn h_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+    fn h_segments_mut(&mut self) -> &mut flick_vm_core::IdMap<Segment> {
         &mut self.segments
     }
 
-    fn h_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+    fn h_continuations_mut(&mut self) -> &mut flick_vm_core::IdMap<CapturedSlot> {
         &mut self.continuations
     }
 
-    fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+    fn h_invocations_mut(&mut self) -> &mut flick_vm_core::IdMap<Invocation> {
         &mut self.invocations
     }
 
-    fn h_providers(&self) -> &BTreeMap<usize, Provider> {
+    fn h_providers(&self) -> &flick_vm_core::IdMap<Provider> {
         &self.providers
     }
 

@@ -1,10 +1,9 @@
 //! Dynamic `Layer` build phase, memo map management, and `Layer.provide` staging.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
-use flick_vm_core::Error;
+use flick_vm_core::{Error, KeyedSlab};
 use flick_vm_stdlib::runtime::coop::MEMO_REF_KEY;
 
 use crate::async_types::{
@@ -27,7 +26,7 @@ pub fn alloc_memo_map<H: LayerHost>(host: &mut H, parent: Option<usize>) -> usiz
         id,
         MemoMapState {
             parent,
-            entries: BTreeMap::new(),
+            entries: KeyedSlab::new(),
         },
     );
     id

@@ -1,12 +1,11 @@
 //! Shared `Deferred`, `TestClock` advance, and `Random.with_seed` semantics across
 //! Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::AsyncIntrinsic;
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap};
 use flick_vm_stdlib::primitives;
 
 use crate::async_types::{DeferredOutcome, DeferredState, ParkReason, TestClockAdvance};
@@ -35,13 +34,13 @@ pub trait DeferredHost {
     fn d_heap_mut(&mut self) -> &mut Self::Heap;
     fn d_execution(&self) -> usize;
     fn d_active_fiber(&self) -> usize;
-    fn d_deferreds_mut(&mut self) -> &mut BTreeMap<usize, DeferredState<Self::Binding, Self::Val>>;
+    fn d_deferreds_mut(&mut self) -> &mut IdMap<DeferredState<Self::Binding, Self::Val>>;
     fn d_next_deferred_mut(&mut self) -> &mut usize;
     fn d_virtual_now_mut(&mut self) -> &mut u64;
     fn d_test_clock_mode(&self) -> bool;
     fn d_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance<Self::Binding>>;
     fn d_next_rng_mut(&mut self) -> &mut usize;
-    fn d_isaac_rngs_mut(&mut self) -> &mut BTreeMap<usize, primitives::IsaacRng>;
+    fn d_isaac_rngs_mut(&mut self) -> &mut IdMap<primitives::IsaacRng>;
     fn d_seeded_random_mut(&mut self) -> &mut Option<usize>;
 
     fn d_check_active_interrupt(&mut self) -> Result<bool, Error>;

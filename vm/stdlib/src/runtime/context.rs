@@ -1,6 +1,5 @@
 //! Tier-neutral pure `Context.*` map and reference primitives (Stage 4A).
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
@@ -29,7 +28,7 @@ pub fn service_tag_key<'a>(heap: &'a Heap, val: &Value) -> Result<&'a str, Error
 pub fn expect_context_map<'a>(
     heap: &'a Heap,
     val: &Value,
-) -> Result<&'a BTreeMap<String, Value>, Error> {
+) -> Result<&'a flick_vm_core::StringMap<Value>, Error> {
     let Value::Object(tok) = val else {
         return Err(Error::ExpectedContext);
     };
@@ -39,12 +38,15 @@ pub fn expect_context_map<'a>(
     Ok(map)
 }
 
-pub fn clone_context_map(heap: &mut Heap, val: &Value) -> Result<BTreeMap<String, Value>, Error> {
+pub fn clone_context_map(
+    heap: &mut Heap,
+    val: &Value,
+) -> Result<flick_vm_core::StringMap<Value>, Error> {
     let pairs: Vec<(String, Value)> = expect_context_map(heap, val)?
         .iter()
         .map(|(k, v)| (k.clone(), v.representation()))
         .collect();
-    let mut out = BTreeMap::new();
+    let mut out = flick_vm_core::StringMap::new();
     for (k, rep) in pairs {
         match heap.dup(&rep) {
             Ok(v) => {
@@ -60,7 +62,7 @@ pub fn clone_context_map(heap: &mut Heap, val: &Value) -> Result<BTreeMap<String
 }
 
 pub fn merge_context_values(heap: &mut Heap, contexts: Vec<Value>) -> Result<Value, Error> {
-    let mut merged: BTreeMap<String, Value> = BTreeMap::new();
+    let mut merged: flick_vm_core::StringMap<Value> = flick_vm_core::StringMap::new();
     let mut iter = contexts.into_iter();
     while let Some(ctx) = iter.next() {
         let map = match clone_context_map(heap, &ctx) {
@@ -96,14 +98,14 @@ pub fn eval_pure_context(
     let out = match op {
         LayerIntrinsic::ContextEmpty => {
             heap.drop_values(mem::take(scratch))?;
-            heap.allocate(Data::Context(BTreeMap::new()))
+            heap.allocate(Data::Context(flick_vm_core::StringMap::new()))
         }
         LayerIntrinsic::ContextMake => {
             let imp = scratch.pop().expect("impl");
             let tag = scratch.pop().expect("tag");
             let key = service_tag_key(heap, &tag)?.to_owned();
             heap.drop_value(tag)?;
-            let mut map = BTreeMap::new();
+            let mut map = flick_vm_core::StringMap::new();
             map.insert(key, imp);
             heap.allocate(Data::Context(map))
         }
@@ -232,7 +234,7 @@ fn exec_context_pick(heap: &mut Heap, scratch: &mut Vec<Value>) -> Result<Contex
     let rep = expect_context_map(heap, &ctx)?
         .get(&key)
         .map(Value::representation);
-    let mut map = BTreeMap::new();
+    let mut map = flick_vm_core::StringMap::new();
     if let Some(r) = rep {
         map.insert(key, heap.dup(&r)?);
     }

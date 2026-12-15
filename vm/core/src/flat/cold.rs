@@ -241,7 +241,7 @@ pub enum ColdObject {
     ServiceTag {
         key: String,
     },
-    Context(BTreeMap<String, FlatVal>),
+    Context(crate::StringMap<FlatVal>),
     ContextRef {
         key: String,
         default_fn: FlatVal,
@@ -258,7 +258,7 @@ pub enum ColdObject {
     },
     CapturedEnv {
         services: Vec<FlatVal>,
-        refs: BTreeMap<String, FlatVal>,
+        refs: crate::StringMap<FlatVal>,
     },
     Dictionary {
         entries: Vec<(DictLabelId, FlatDictVal)>,

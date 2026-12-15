@@ -1,13 +1,13 @@
 //! Shared effect handler installation, perform dispatch, control cutoff,
 //! and abort/tail/control operation invocation across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-use flick_vm_core::{Error, Value};
+use flick_vm_core::{Error, IdMap, Value};
 
 use crate::async_types::Provider;
 use crate::evidence::OwnerEvidence;
@@ -138,7 +138,7 @@ pub struct PerformSpec<'a, B> {
 
 /// Map of live handler activations keyed by activation ID.
 pub type ActivationMap<OpKey, V, Scalar, Memo> =
-    BTreeMap<usize, Activation<InstalledOperation<OpKey, V, Scalar, Memo>, V>>;
+    IdMap<Activation<InstalledOperation<OpKey, V, Scalar, Memo>, V>>;
 
 /// Pushes every heap root owned by `activation` into `roots`.
 pub fn activation_roots<OpKey, V: KernelValue, Scalar, Memo>(
@@ -190,12 +190,10 @@ pub trait HandlerHost {
     fn h_activations_mut(
         &mut self,
     ) -> &mut ActivationMap<Self::OpKey, Self::Val, Self::Scalar, Self::Memo>;
-    fn h_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment<Self::Frames, Self::Binding>>;
-    fn h_continuations_mut(
-        &mut self,
-    ) -> &mut BTreeMap<usize, CapturedSlot<Self::Frames, Self::Binding>>;
-    fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation<Self::Val, Self::Binding>>;
-    fn h_providers(&self) -> &BTreeMap<usize, Provider<Self::Val>>;
+    fn h_segments_mut(&mut self) -> &mut IdMap<Segment<Self::Frames, Self::Binding>>;
+    fn h_continuations_mut(&mut self) -> &mut IdMap<CapturedSlot<Self::Frames, Self::Binding>>;
+    fn h_invocations_mut(&mut self) -> &mut IdMap<Invocation<Self::Val, Self::Binding>>;
+    fn h_providers(&self) -> &IdMap<Provider<Self::Val>>;
     fn h_set_ready(&mut self, id: usize);
 
     fn h_apply_handle(

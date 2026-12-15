@@ -1,5 +1,4 @@
 //! One executing selector owns the whole cause; result markers never become values.
-use std::collections::BTreeMap;
 
 use flick_vm_kernel::recovery::{
     self as kernel_recovery, RecoveryHost, RecoverySelectorInputs, cleanup_recoveries,
@@ -45,11 +44,11 @@ impl RecoveryHost for Machine<'_, '_> {
         &mut self.current_evidence
     }
 
-    fn r_recoveries(&self) -> &BTreeMap<usize, RecoveryState> {
+    fn r_recoveries(&self) -> &flick_vm_core::IdMap<RecoveryState> {
         &self.recoveries
     }
 
-    fn r_recoveries_mut(&mut self) -> &mut BTreeMap<usize, RecoveryState> {
+    fn r_recoveries_mut(&mut self) -> &mut flick_vm_core::IdMap<RecoveryState> {
         &mut self.recoveries
     }
 

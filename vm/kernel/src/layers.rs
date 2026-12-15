@@ -1,8 +1,6 @@
 //! Shared `Layer` execution, service lookup, `Provider` scopes, and `Context`
 //! / `Context.Reference` operations across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::memory::LayerIntrinsic;
 use flick_vm_core::{DefectSpec, Error, ObjectId, Value};
 
@@ -36,7 +34,7 @@ pub struct ParkedLayerBuildSpec<V = Value> {
     pub owner: usize,
     pub ev: Option<OwnerEvidence>,
     pub services: Vec<V>,
-    pub refs: BTreeMap<String, V>,
+    pub refs: flick_vm_core::StringMap<V>,
     pub layer: V,
     pub memo_id: usize,
 }
@@ -46,7 +44,7 @@ pub struct ParkedLayerBuildSpec<V = Value> {
 pub struct ServiceLookupCtx<'a, H: KernelRuntimeHeap> {
     pub heap: &'a mut H,
     pub inherited: &'a [H::Val],
-    pub providers: &'a BTreeMap<usize, Provider<H::Val>>,
+    pub providers: &'a flick_vm_core::IdMap<Provider<H::Val>>,
     pub root: Option<usize>,
     pub fuel: &'a mut u64,
 }
@@ -83,31 +81,31 @@ pub trait LayerHost {
     fn l_alloc_fiber_id(&mut self) -> usize;
     fn l_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn l_run_queue_push_back(&mut self, fiber: usize);
     fn l_insert_parked_layer_build(&mut self, spec: ParkedLayerBuildSpec<Self::Val>);
 
-    fn l_fiber_refs(&self) -> &BTreeMap<String, Self::Val>;
-    fn l_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Self::Val>;
-    fn l_providers_mut(&mut self) -> &mut BTreeMap<usize, Provider<Self::Val>>;
+    fn l_fiber_refs(&self) -> &flick_vm_core::StringMap<Self::Val>;
+    fn l_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<Self::Val>;
+    fn l_providers_mut(&mut self) -> &mut flick_vm_core::IdMap<Provider<Self::Val>>;
     fn l_alloc_provider_id(&mut self) -> Result<usize, Error>;
     fn l_root(&self) -> Option<usize>;
     fn l_set_root(&mut self, root: Option<usize>);
 
     fn l_memo_maps(
         &self,
-    ) -> &BTreeMap<usize, MemoMapState<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &flick_vm_core::IdMap<MemoMapState<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn l_memo_maps_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, MemoMapState<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut flick_vm_core::IdMap<MemoMapState<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn l_next_memo_mut(&mut self) -> &mut usize;
     fn l_pending_provides_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, PendingProvide<Self::Binding, Self::Val>>;
+    ) -> &mut flick_vm_core::IdMap<PendingProvide<Self::Binding, Self::Val>>;
     fn l_next_provide_mut(&mut self) -> &mut usize;
     fn l_coords_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, CoordState<Self::Binding, Self::Val, Self::Cause>>;
+    ) -> &mut flick_vm_core::IdMap<CoordState<Self::Binding, Self::Val, Self::Cause>>;
     fn l_alloc_coord_id(&mut self) -> usize;
 
     fn l_store_value(&mut self, binding: Self::Binding, val: Self::Val) -> Result<(), Error>;
@@ -124,7 +122,7 @@ pub trait LayerHost {
     fn l_bump_handler_epoch(&mut self);
     fn l_lookup_frame_service(&mut self, effect: &str) -> Result<Option<Self::Val>, Error>;
     fn l_snapshot_services_for_merge(&mut self) -> Result<Vec<Self::Val>, Error>;
-    fn l_snapshot_refs_for_merge(&mut self) -> Result<BTreeMap<String, Self::Val>, Error>;
+    fn l_snapshot_refs_for_merge(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
 
     fn l_park_current(&mut self, reason: ParkReason<Self::Binding, Self::Id>) -> Result<(), Error>;
     fn l_wake_fiber_build_value(

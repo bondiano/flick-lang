@@ -15,7 +15,6 @@ use super::layout::{
 use super::val::FlatVal;
 
 impl FlatHeap {
-    #[inline]
     pub fn check_byte_limit(&mut self) -> Result<(), Error> {
         if self.byte_limit_hit() {
             return Err(Error::LimitExceeded(LimitKind::HeapMemory));
@@ -23,7 +22,6 @@ impl FlatHeap {
         Ok(())
     }
 
-    #[inline]
     pub fn is_unique_node(&self, val: FlatVal) -> Result<bool, Error> {
         if !self.reuse_enabled || !val.is_ptr() {
             return Ok(false);
@@ -37,12 +35,10 @@ impl FlatHeap {
         self.stats.reuses += 1;
     }
 
-    #[inline]
     pub fn alloc_hamt_leaf(&mut self, hash: u32, entries: Vec<(FlatVal, FlatVal)>) -> FlatVal {
         self.alloc_cold(OBJ_COLD, 0, ColdObject::HamtLeaf { hash, entries })
     }
 
-    #[inline]
     pub fn alloc_hamt_branch(&mut self, bitmap: u32, children: Vec<FlatVal>) -> FlatVal {
         self.alloc_cold(OBJ_COLD, 0, ColdObject::HamtBranch { bitmap, children })
     }

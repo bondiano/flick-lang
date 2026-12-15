@@ -1,11 +1,10 @@
 //! Shared C0–C6 scope closing state machine, hook driving, and child-owner
 //! retirement across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
-use flick_vm_core::{DefectSpec, Error};
+use flick_vm_core::{DefectSpec, Error, IdMap};
 
 use crate::async_types::ParkReason;
 use crate::kernel_heap::KernelHeap;
@@ -58,7 +57,7 @@ pub trait ScopeCloseHost: Sized {
         &mut Self::Heap,
         &mut [OwnerState<Self::Val, Self::Cause, Self::Id>],
     );
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, BoxedClosingScope<Self>>;
+    fn closing_scopes_mut(&mut self) -> &mut IdMap<BoxedClosingScope<Self>>;
     fn active_fiber_id(&self) -> usize;
     fn current_owner_mut(&mut self) -> &mut usize;
     fn mask_depth(&self) -> usize;

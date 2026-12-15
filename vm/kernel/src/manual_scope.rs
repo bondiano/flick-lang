@@ -1,16 +1,14 @@
 //! Shared manual scope ownership (`OwnerNew`, `OwnerRun`, `OwnerClose`) and
 //! captured service/fiber-ref environment helpers (`EnvCapture`, `EnvRun`).
 
-use std::collections::BTreeMap;
-
-use flick_vm_core::{Error, Value};
+use flick_vm_core::{Error, StringMap, Value};
 
 use crate::kernel_heap_rt::KernelRuntimeHeap;
 
 /// Unpacked services, fiber-refs, and rooted task from `CapturedEnv`.
 pub struct CapturedEnvRun<V = Value> {
     pub services: Vec<V>,
-    pub refs: BTreeMap<String, V>,
+    pub refs: StringMap<V>,
     pub task: V,
 }
 

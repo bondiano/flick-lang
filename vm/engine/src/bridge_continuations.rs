@@ -1,8 +1,6 @@
 //! Engine adapters for `flick-vm-kernel` handler invocations, continuation
 //! resumption, discontinuation, and handler cleanup.
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::memory::MemorySpan;
 use flick_vm_core::Error;
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
@@ -127,19 +125,19 @@ impl ContinuationHost for Machine<'_, '_> {
         cause
     }
 
-    fn c_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+    fn c_activations_mut(&mut self) -> &mut flick_vm_core::IdMap<Activation> {
         &mut self.activations
     }
 
-    fn c_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+    fn c_segments_mut(&mut self) -> &mut flick_vm_core::IdMap<Segment> {
         &mut self.segments
     }
 
-    fn c_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+    fn c_continuations_mut(&mut self) -> &mut flick_vm_core::IdMap<CapturedSlot> {
         &mut self.continuations
     }
 
-    fn c_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+    fn c_invocations_mut(&mut self) -> &mut flick_vm_core::IdMap<Invocation> {
         &mut self.invocations
     }
 

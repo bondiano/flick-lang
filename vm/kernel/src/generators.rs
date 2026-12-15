@@ -1,11 +1,10 @@
 //! Shared strict/lazy sequence opening, iteration, generator yield, and
 //! teardown across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::CodeId;
-use flick_vm_core::{Error, Value};
+use flick_vm_core::{Error, IdMap, Value};
 
 use crate::async_types::{GeneratorRun, GeneratorSlot};
 use crate::kernel_heap_rt::KernelRuntimeHeap;
@@ -44,7 +43,7 @@ pub fn open_iterator<H: KernelRuntimeHeap, CF, Code, B>(
     execution: usize,
     source: H::Val,
     id: usize,
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B, H::Val>>,
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, H::Val>>,
     resolve_code: impl FnOnce(CodeId) -> Result<Code, Error>,
 ) -> Result<(H::Val, H::Val), Error> {
     if let Ok((backing_id, offset, len)) = heap.k_list_view(&source) {
@@ -104,7 +103,7 @@ pub fn advance_iterator<H: KernelRuntimeHeap>(
 /// Returns `true` when the generator hit its take/limit budget of 0 and
 /// must discard/abort remaining frames, or `false` when suspended cleanly.
 pub fn suspend_yield_slot<CF: Default, Code, B, V>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B, V>>,
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
     gen_id: usize,
     owner: usize,
     yield_binding: B,
@@ -128,7 +127,7 @@ pub fn suspend_yield_slot<CF: Default, Code, B, V>(
 
 /// Marks a lazy generator done on unwind or EOF.
 pub fn mark_generator_done<CF, Code, B, V>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B, V>>,
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
     gen_id: usize,
 ) {
     if let Some(slot) = generators.get_mut(&gen_id) {
@@ -138,7 +137,7 @@ pub fn mark_generator_done<CF, Code, B, V>(
 
 /// Drains retained heap roots across all live generator slots on teardown.
 pub fn cleanup_generators<CF, Code, B, V>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B, V>>,
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
     roots: &mut Vec<V>,
     mut drain_frames: impl FnMut(CF, &mut Vec<V>),
 ) {

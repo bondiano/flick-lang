@@ -1,6 +1,6 @@
 //! Engine adapters for `flick-vm-kernel` fibers, wakeups, interrupts, and fiber groups.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem;
 
 use flick_core::types::OpClass;
@@ -73,11 +73,11 @@ impl FiberWakeHost for Machine<'_, '_> {
         &mut self.run_queue
     }
 
-    fn w_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn w_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -227,15 +227,15 @@ impl FiberOpsHost for Machine<'_, '_> {
         self.owner_index(val)
     }
 
-    fn f_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn f_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn f_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn f_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
-    fn f_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState> {
+    fn f_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState> {
         &mut self.cached_cells
     }
 
@@ -247,7 +247,7 @@ impl FiberOpsHost for Machine<'_, '_> {
         self.snapshot_active_services()
     }
 
-    fn f_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, FlatVal>, Error> {
+    fn f_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -257,7 +257,7 @@ impl FiberOpsHost for Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: FlatVal,
         services: Vec<FlatVal>,
-        fiber_refs: BTreeMap<String, FlatVal>,
+        fiber_refs: flick_vm_core::StringMap<FlatVal>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)
@@ -412,7 +412,7 @@ impl Machine<'_, '_> {
 
     fn collect_end_services(
         end: &End,
-        providers: &BTreeMap<usize, Provider>,
+        providers: &flick_vm_core::IdMap<Provider>,
         reps: &mut Vec<FlatVal>,
     ) {
         match end {
@@ -441,7 +441,9 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, FlatVal>, Error> {
+    pub(super) fn snapshot_fiber_refs(
+        &mut self,
+    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         snapshot_fiber_refs(self.heap, &self.fiber_refs)
     }
 
@@ -499,7 +501,7 @@ impl Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: FlatVal,
         services: Vec<FlatVal>,
-        fiber_refs: BTreeMap<String, FlatVal>,
+        fiber_refs: flick_vm_core::StringMap<FlatVal>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         let tail_ops = match self.snapshot_active_tail_ops() {

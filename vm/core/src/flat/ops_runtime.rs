@@ -2,8 +2,6 @@
 //! arenas, lazy thunks, iterators, recovery, admission guards, and dictionary
 //! closures.
 
-use std::collections::BTreeMap;
-
 use flick_core::ir::Lit;
 use flick_core::ir::memory::{self, MemorySpan};
 
@@ -249,7 +247,7 @@ impl FlatHeap {
         self.alloc_cold(OBJ_SERVICE_TAG, 0, ColdObject::ServiceTag { key })
     }
 
-    pub fn alloc_context(&mut self, map: BTreeMap<String, FlatVal>) -> FlatVal {
+    pub fn alloc_context(&mut self, map: crate::StringMap<FlatVal>) -> FlatVal {
         self.alloc_cold(OBJ_CONTEXT, 0, ColdObject::Context(map))
     }
 

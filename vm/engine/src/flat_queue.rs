@@ -41,6 +41,7 @@ pub(super) fn eval_queue_flat(
     }
 }
 
+#[inline(never)]
 pub(super) fn build_step_result(
     heap: &mut FlatHeap,
     tag: i32,
@@ -65,6 +66,7 @@ const fn decode_strategy(raw: i32) -> QueueStrategy {
     }
 }
 
+#[inline(never)]
 fn queue_new(
     heap: &mut FlatHeap,
     cap_val: FlatVal,
@@ -127,6 +129,7 @@ fn try_push_single(heap: &mut FlatHeap, ptr: u32, item: FlatVal) -> Result<PushO
     }
 }
 
+#[inline(never)]
 fn offer_fast(heap: &mut FlatHeap, item: FlatVal, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let code = match try_push_single(heap, ptr, item)? {
@@ -138,6 +141,7 @@ fn offer_fast(heap: &mut FlatHeap, item: FlatVal, q_val: FlatVal) -> Result<Flat
     Ok(FlatVal::from_int(code))
 }
 
+#[inline(never)]
 fn offer_park(
     heap: &mut FlatHeap,
     item: FlatVal,
@@ -165,7 +169,21 @@ fn offer_park(
     Ok(FlatVal::from_int(wid))
 }
 
-#[expect(clippy::too_many_lines, reason = "strategy-dispatched batch offer")]
+fn dup_slice_checked(heap: &mut FlatHeap, vals: &[FlatVal]) -> Result<Vec<FlatVal>, Error> {
+    let mut owned = Vec::with_capacity(vals.len());
+    for &v in vals {
+        match heap.dup(v) {
+            Ok(dv) => owned.push(dv),
+            Err(err) => {
+                heap.drop_values(owned)?;
+                return Err(err);
+            }
+        }
+    }
+    Ok(owned)
+}
+
+#[inline(never)]
 fn offer_all_fast(
     heap: &mut FlatHeap,
     xs: FlatVal,
@@ -198,16 +216,7 @@ fn offer_all_fast(
             let extra = len.saturating_mul(8);
             heap.check_queue_growth(extra)?;
             let vals = slice_vals(heap, xs)?;
-            let mut owned = Vec::with_capacity(vals.len());
-            for v in vals {
-                match heap.dup(v) {
-                    Ok(dv) => owned.push(dv),
-                    Err(err) => {
-                        heap.drop_values(owned)?;
-                        return Err(err);
-                    }
-                }
-            }
+            let owned = dup_slice_checked(heap, &vals)?;
             heap.with_queue_mut(ptr, |q| q.items.extend(owned))?;
             heap.check_byte_limit()?;
             let empty = alloc_list(heap, &[])?;
@@ -227,16 +236,7 @@ fn offer_all_fast(
             flat_charge(fuel, push_cnt)?;
             let evict_cnt = cur_len.saturating_add(push_cnt).saturating_sub(cap_n);
             let all_vals = slice_vals(heap, xs)?;
-            let mut owned = Vec::with_capacity(push_cnt);
-            for &v in &all_vals[push_from..push_from + push_cnt] {
-                match heap.dup(v) {
-                    Ok(dv) => owned.push(dv),
-                    Err(err) => {
-                        heap.drop_values(owned)?;
-                        return Err(err);
-                    }
-                }
-            }
+            let owned = dup_slice_checked(heap, &all_vals[push_from..push_from + push_cnt])?;
             let evicted = heap.with_queue_mut(ptr, |q| {
                 let take_n = evict_cnt.min(q.items.len());
                 let evicted: Vec<FlatVal> = q.items.drain(..take_n).collect();
@@ -255,16 +255,7 @@ fn offer_all_fast(
                 flat_charge(fuel, push_cnt)?;
                 heap.check_queue_growth(push_cnt.saturating_mul(8))?;
                 let all_vals = slice_vals(heap, xs)?;
-                let mut owned = Vec::with_capacity(push_cnt);
-                for &v in &all_vals[..push_cnt] {
-                    match heap.dup(v) {
-                        Ok(dv) => owned.push(dv),
-                        Err(err) => {
-                            heap.drop_values(owned)?;
-                            return Err(err);
-                        }
-                    }
-                }
+                let owned = dup_slice_checked(heap, &all_vals[..push_cnt])?;
                 heap.with_queue_mut(ptr, |q| q.items.extend(owned))?;
                 heap.check_byte_limit()?;
             }
@@ -309,6 +300,7 @@ fn decode_option_flat(heap: &FlatHeap, value: FlatVal) -> Result<Option<FlatVal>
     Err(Error::PatternKind("Option"))
 }
 
+#[inline(never)]
 fn queue_finish(
     heap: &mut FlatHeap,
     clear_val: FlatVal,
@@ -410,6 +402,7 @@ fn queue_finish(
     )
 }
 
+#[inline(never)]
 fn cancel_offer(
     heap: &mut FlatHeap,
     wid_val: FlatVal,
@@ -426,6 +419,7 @@ fn cancel_offer(
     Ok(FlatVal::UNIT)
 }
 
+#[inline(never)]
 fn cancel_take(
     heap: &mut FlatHeap,
     wid_val: FlatVal,
@@ -442,18 +436,21 @@ fn cancel_take(
     Ok(FlatVal::UNIT)
 }
 
+#[inline(never)]
 fn done_deferred(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let rep = heap.queue_state(ptr)?.done_d;
     heap.dup(rep)
 }
 
+#[inline(never)]
 fn queue_size(heap: &FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let len = heap.queue_state(ptr)?.items.len();
     Ok(FlatVal::from_int(i32::try_from(len).unwrap_or(i32::MAX)))
 }
 
+#[inline(never)]
 fn queue_is_full(heap: &FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     Ok(FlatVal::from_bool(heap.queue_state(ptr)?.is_full()))

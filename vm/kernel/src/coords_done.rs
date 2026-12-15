@@ -1,10 +1,10 @@
 //! Shared structured concurrency coordinator completion (`All`, `WaitAll`,
 //! `OwnerHookWait`) and teardown cleanup across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem;
 
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap};
 
 use crate::async_types::{
     AllMode, CachedCellState, CachedEntry, CoordKind, CoordState, DeferredOutcome, DeferredState,
@@ -384,10 +384,10 @@ fn finish_coord_all<H: CoordHost>(
 /// and fiber groups on machine teardown.
 pub fn cleanup_coords_and_groups<H: KernelHeap, B>(
     heap: &H,
-    deferreds: &mut BTreeMap<usize, DeferredState<B, H::Val>>,
-    cached_cells: &mut BTreeMap<usize, CachedCellState<H::Val>>,
-    coords: &mut BTreeMap<usize, CoordState<B, H::Val, H::Cause>>,
-    fiber_groups: &mut BTreeMap<usize, FiberGroupState<B, H::Val, H::Cause>>,
+    deferreds: &mut IdMap<DeferredState<B, H::Val>>,
+    cached_cells: &mut IdMap<CachedCellState<H::Val>>,
+    coords: &mut IdMap<CoordState<B, H::Val, H::Cause>>,
+    fiber_groups: &mut IdMap<FiberGroupState<B, H::Val, H::Cause>>,
     roots: &mut Vec<H::Val>,
 ) {
     for def in mem::take(deferreds).into_values() {

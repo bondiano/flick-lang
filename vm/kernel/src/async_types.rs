@@ -1,7 +1,9 @@
 //! Shared fiber, group, coordinator, deferred, cached-cell, generator, and
 //! layer state types shared between Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+
+use flick_vm_core::IdMap;
 
 use flick_vm_core::{CauseToken, ObjectId, Value};
 
@@ -136,7 +138,7 @@ pub struct FiberGroupState<B, V = Value, C = CauseToken> {
     pub kind: FiberGroupKind,
     pub owner: usize,
     pub closed: bool,
-    pub entries: BTreeMap<usize, FiberGroupEntry<V>>,
+    pub entries: IdMap<FiberGroupEntry<V>>,
     pub next_entry: usize,
     pub first_failure: Option<C>,
     pub join_waiters: Vec<(usize, B)>,
@@ -307,5 +309,5 @@ pub struct MemoEntry<B, V = Value, C = CauseToken> {
 /// Hierarchical layer memoization map scoped to a `Layer.run` or `Layer.fresh`.
 pub struct MemoMapState<B, V = Value, C = CauseToken, Id = ObjectId> {
     pub parent: Option<usize>,
-    pub entries: BTreeMap<Id, MemoEntry<B, V, C>>,
+    pub entries: flick_vm_core::KeyedSlab<Id, MemoEntry<B, V, C>>,
 }

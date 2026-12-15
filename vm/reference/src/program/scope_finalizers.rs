@@ -221,11 +221,11 @@ impl LazyHost for Machine<'_, '_> {
         &mut self.lazies
     }
 
-    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<ObjectId, Vec<(usize, Local)>> {
+    fn z_lazy_waiters_mut(&mut self) -> &mut flick_vm_core::KeyedSlab<ObjectId, Vec<(usize, Local)>> {
         &mut self.lazy_waiters
     }
 
-    fn z_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn z_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 

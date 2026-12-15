@@ -83,7 +83,6 @@ impl FlatHeap {
         Err(Error::ExpectedOwner)
     }
 
-    #[inline]
     pub fn verify_owner(&self, val: FlatVal) -> Result<(usize, usize), Error> {
         let (heap_id, exec, index) = self.owner_parts(val)?;
         if heap_id != self.identity {

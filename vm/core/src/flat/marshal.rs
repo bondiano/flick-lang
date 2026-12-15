@@ -44,6 +44,46 @@ impl MarshalOutState {
     }
 }
 
+pub(crate) fn import_val_slice(
+    cold: &Heap,
+    flat: &mut FlatHeap,
+    vals: &[Value],
+    state: &mut MarshalInState,
+) -> Result<Vec<FlatVal>, Error> {
+    let mut out = Vec::with_capacity(vals.len());
+    for v in vals {
+        out.push(import_value(cold, flat, &v.representation(), state)?);
+    }
+    Ok(out)
+}
+
+pub(crate) fn export_val_slice(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    vals: &[FlatVal],
+    state: &mut MarshalOutState,
+) -> Result<Vec<Value>, Error> {
+    let mut out = Vec::with_capacity(vals.len());
+    for &v in vals {
+        out.push(export_value(flat, cold, v, state)?);
+    }
+    Ok(out)
+}
+
+fn export_ptr_slots(
+    flat: &FlatHeap,
+    cold: &mut Heap,
+    ptr: u32,
+    count: usize,
+    state: &mut MarshalOutState,
+) -> Result<Vec<Value>, Error> {
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push(export_value(flat, cold, flat.slot(ptr, i), state)?);
+    }
+    Ok(out)
+}
+
 pub fn import_value(
     cold: &Heap,
     flat: &mut FlatHeap,
@@ -89,10 +129,7 @@ pub fn import_value(
             ordinary_fields,
             fields,
         } => {
-            let mut fvals = Vec::with_capacity(fields.len());
-            for f in fields {
-                fvals.push(import_value(cold, flat, f, state)?);
-            }
+            let fvals = import_val_slice(cold, flat, fields, state)?;
             Ok(flat.alloc_aggregate(TagId::intern(tag), *ordinary_fields, &fvals))
         }
         Value::Object(t) => import_object_id(cold, flat, t.id, state),
@@ -127,10 +164,6 @@ pub fn import_cause(
     Ok(FlatCause::from_val_unchecked(val))
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "exhaustive Data object import dispatch"
-)]
 pub(crate) fn import_object_id(
     cold: &Heap,
     flat: &mut FlatHeap,
@@ -149,10 +182,7 @@ pub(crate) fn import_object_id(
             ..
         } => {
             let tag_id = TagId::intern(tag);
-            let mut fvals = Vec::with_capacity(fields.len());
-            for f in fields {
-                fvals.push(import_value(cold, flat, &f.representation(), state)?);
-            }
+            let fvals = import_val_slice(cold, flat, fields, state)?;
             flat.construct_tagged(tag_id, *ordinary_fields, &fvals)
         }
         Data::Record(fields) => match fields {
@@ -174,10 +204,7 @@ pub(crate) fn import_object_id(
                 let fids: Vec<FieldId> =
                     shape.labels().iter().map(|k| FieldId::intern(k)).collect();
                 let shape_id = super::intern_shape(&fids);
-                let mut vals = Vec::with_capacity(values.len());
-                for v in values {
-                    vals.push(import_value(cold, flat, &v.representation(), state)?);
-                }
+                let vals = import_val_slice(cold, flat, values, state)?;
                 if order.is_empty() {
                     flat.alloc_record_shaped(shape_id, &vals)
                 } else {
@@ -190,10 +217,7 @@ pub(crate) fn import_object_id(
             code,
             captures,
         } => {
-            let mut caps = Vec::with_capacity(captures.len());
-            for c in captures {
-                caps.push(import_value(cold, flat, &c.representation(), state)?);
-            }
+            let caps = import_val_slice(cold, flat, captures, state)?;
             flat.alloc_closure(*execution, *code, &caps)
         }
         Data::ListSlice {
@@ -371,10 +395,7 @@ pub(crate) fn export_ptr(
                         ordinary_fields,
                         fields,
                     }) => {
-                        let mut out = Vec::with_capacity(fields.len());
-                        for &f in fields {
-                            out.push(export_value(flat, cold, f, state)?);
-                        }
+                        let out = export_val_slice(flat, cold, fields, state)?;
                         alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
                     }
                     _ => return Err(Error::ExpectedObject),
@@ -383,10 +404,7 @@ pub(crate) fn export_ptr(
                 let tag = TagId::from_raw(word1_aux_id(w1)).as_str();
                 let sc = word0_slot_count(w0) as usize;
                 let ord = word1_meta(w1) as usize;
-                let mut out = Vec::with_capacity(sc);
-                for i in 0..sc {
-                    out.push(export_value(flat, cold, flat.slot(ptr, i), state)?);
-                }
+                let out = export_ptr_slots(flat, cold, ptr, sc, state)?;
                 alloc_cold_tagged(cold, tag, ord, out)
             }
         }
@@ -426,10 +444,7 @@ pub(crate) fn export_ptr(
                         code,
                         captures,
                     }) => {
-                        let mut caps = Vec::with_capacity(captures.len());
-                        for &fv in captures {
-                            caps.push(export_value(flat, cold, fv, state)?);
-                        }
+                        let caps = export_val_slice(flat, cold, captures, state)?;
                         cold.allocate(Data::Closure {
                             execution: *execution,
                             code: *code,
@@ -442,10 +457,7 @@ pub(crate) fn export_ptr(
                 let code = word1_aux_id(w1);
                 let execution = word1_meta(w1) as usize;
                 let sc = word0_slot_count(w0) as usize;
-                let mut caps = Vec::with_capacity(sc);
-                for i in 0..sc {
-                    caps.push(export_value(flat, cold, flat.slot(ptr, i), state)?);
-                }
+                let caps = export_ptr_slots(flat, cold, ptr, sc, state)?;
                 cold.allocate(Data::Closure {
                     execution,
                     code,
@@ -486,10 +498,7 @@ pub(crate) fn export_ptr(
             let sc = word0_slot_count(w0) as usize;
             let tag = TagId::from_raw(word1_aux_id(w1)).as_str().to_owned();
             let ord = word1_meta(w1) as usize;
-            let mut out = Vec::with_capacity(sc);
-            for i in 0..sc {
-                out.push(export_value(flat, cold, flat.slot(ptr, i), state)?);
-            }
+            let out = export_ptr_slots(flat, cold, ptr, sc, state)?;
             Value::Aggregate {
                 tag,
                 ordinary_fields: ord,

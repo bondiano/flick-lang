@@ -48,7 +48,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
         (self.heap, &mut self.owners)
     }
 
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, Box<ClosingScopeState>> {
+    fn closing_scopes_mut(&mut self) -> &mut flick_vm_core::IdMap<Box<ClosingScopeState>> {
         &mut self.closing_scopes
     }
 

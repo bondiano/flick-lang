@@ -1,7 +1,6 @@
 //! Shared `FiberSet`, `FiberMap`, and `FiberHandle` creation, membership,
 //! lookup, and removal semantics across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use flick_core::ir::memory::AsyncIntrinsic;
@@ -46,20 +45,22 @@ pub trait FiberGroupHost {
     fn g_current_owner(&self) -> usize;
     fn g_owners(&self) -> &[OwnerState<Self::Val, Self::Cause, Self::Id>];
     fn g_owners_mut(&mut self) -> &mut [OwnerState<Self::Val, Self::Cause, Self::Id>];
-    fn g_groups(&self) -> &BTreeMap<usize, FiberGroupState<Self::Binding, Self::Val, Self::Cause>>;
+    fn g_groups(
+        &self,
+    ) -> &flick_vm_core::IdMap<FiberGroupState<Self::Binding, Self::Val, Self::Cause>>;
     fn g_groups_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberGroupState<Self::Binding, Self::Val, Self::Cause>>;
+    ) -> &mut flick_vm_core::IdMap<FiberGroupState<Self::Binding, Self::Val, Self::Cause>>;
     fn g_next_group_mut(&mut self) -> &mut usize;
     fn g_fiber_table(
         &self,
-    ) -> &BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn g_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn g_coords_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, CoordState<Self::Binding, Self::Val, Self::Cause>>;
+    ) -> &mut flick_vm_core::IdMap<CoordState<Self::Binding, Self::Val, Self::Cause>>;
 
     fn g_alloc_fiber_id(&mut self) -> usize;
     fn g_alloc_coord_id(&mut self) -> usize;
@@ -67,14 +68,14 @@ pub trait FiberGroupHost {
     fn g_interrupt_cause(&mut self, by: u64) -> Result<Self::Cause, Error>;
     fn g_request_interrupt(&mut self, fiber: usize, by: u64) -> Result<(), Error>;
     fn g_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
-    fn g_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Self::Val>, Error>;
+    fn g_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
     fn g_spawn_raw_fiber(
         &mut self,
         owner: usize,
         evidence: Option<OwnerEvidence>,
         task: Self::Val,
         services: Vec<Self::Val>,
-        refs: BTreeMap<String, Self::Val>,
+        refs: flick_vm_core::StringMap<Self::Val>,
         parent_mask: usize,
     ) -> Result<usize, Error>;
     fn g_park_current(&mut self, reason: ParkReason<Self::Binding, Self::Id>) -> Result<(), Error>;
@@ -156,7 +157,7 @@ pub fn exec_fiber_group_intrinsic<H: FiberGroupHost>(
                     kind,
                     owner,
                     closed,
-                    entries: BTreeMap::new(),
+                    entries: flick_vm_core::IdMap::new(),
                     next_entry: 0,
                     first_failure: None,
                     join_waiters: Vec::new(),

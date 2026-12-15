@@ -1,10 +1,9 @@
 //! Shared async-boundary, masked-cleanup, fiber-ref, cached-cell, and cutoff
 //! end/destination handlers across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::mem;
 
-use flick_vm_core::Error;
+use flick_vm_core::{Error, StringMap};
 
 use crate::async_types::{CachedCellState, CachedEntry};
 use crate::kernel_heap::{KernelHeap, KernelReason};
@@ -32,8 +31,8 @@ pub trait AsyncEndHost {
     fn a_mask_depth(&self) -> usize;
     fn a_set_mask_depth(&mut self, depth: usize);
     fn a_current_owner_mut(&mut self) -> &mut usize;
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Self::Val>;
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState<Self::Val>>;
+    fn a_fiber_refs_mut(&mut self) -> &mut StringMap<Self::Val>;
+    fn a_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState<Self::Val>>;
 
     fn a_take_pending(&mut self) -> Self::Val;
     fn a_take_opt_pending(&mut self) -> Option<Self::Val>;
@@ -324,7 +323,7 @@ pub fn deliver_restore_fiber_ref<H: AsyncEndHost>(
 
 pub fn deliver_restore_env_refs<H: AsyncEndHost>(
     host: &mut H,
-    previous: BTreeMap<String, H::Val>,
+    previous: StringMap<H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let old = mem::replace(host.a_fiber_refs_mut(), previous);

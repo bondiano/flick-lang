@@ -1,6 +1,5 @@
 //! Engine adapters for `flick-vm-kernel` coordinators, races, deferreds, test clocks, and RNG.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::AsyncIntrinsic;
@@ -66,7 +65,7 @@ impl CoordHost for Machine<'_, '_> {
             .push(Finalizer::CloseChildOwner(child_owner));
     }
 
-    fn c_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn c_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -74,11 +73,11 @@ impl CoordHost for Machine<'_, '_> {
         &mut self.next_coord
     }
 
-    fn c_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn c_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -98,7 +97,7 @@ impl CoordHost for Machine<'_, '_> {
         self.snapshot_active_services()
     }
 
-    fn c_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, FlatVal>, Error> {
+    fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -106,7 +105,10 @@ impl CoordHost for Machine<'_, '_> {
         self.fiber_services_for_spawn(fid)
     }
 
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, FlatVal>, Error> {
+    fn c_fiber_refs_for_spawn(
+        &mut self,
+        fid: usize,
+    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.fiber_refs_for_spawn(fid)
     }
 
@@ -120,7 +122,7 @@ impl CoordHost for Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: FlatVal,
         services: Vec<FlatVal>,
-        fiber_refs: BTreeMap<String, FlatVal>,
+        fiber_refs: flick_vm_core::StringMap<FlatVal>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)
@@ -227,7 +229,7 @@ impl DeferredHost for Machine<'_, '_> {
         self.active_fiber
     }
 
-    fn d_deferreds_mut(&mut self) -> &mut BTreeMap<usize, DeferredState> {
+    fn d_deferreds_mut(&mut self) -> &mut flick_vm_core::IdMap<DeferredState> {
         &mut self.deferreds
     }
 
@@ -251,7 +253,7 @@ impl DeferredHost for Machine<'_, '_> {
         &mut self.next_rng
     }
 
-    fn d_isaac_rngs_mut(&mut self) -> &mut BTreeMap<usize, primitives::IsaacRng> {
+    fn d_isaac_rngs_mut(&mut self) -> &mut flick_vm_core::IdMap<primitives::IsaacRng> {
         &mut self.isaac_rngs
     }
 
@@ -440,7 +442,7 @@ impl Machine<'_, '_> {
 
     fn collect_end_services_rep(
         end: &End,
-        providers: &BTreeMap<usize, Provider>,
+        providers: &flick_vm_core::IdMap<Provider>,
         reps: &mut Vec<FlatVal>,
     ) {
         match end {
@@ -472,12 +474,12 @@ impl Machine<'_, '_> {
     pub(super) fn fiber_refs_for_spawn(
         &mut self,
         fid: usize,
-    ) -> Result<BTreeMap<String, FlatVal>, Error> {
+    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         if fid == self.active_fiber {
             return self.snapshot_fiber_refs();
         }
         let Some(ctx) = self.parked_fibers.get(&fid) else {
-            return Ok(BTreeMap::new());
+            return Ok(flick_vm_core::StringMap::new());
         };
         snapshot_fiber_refs(self.heap, &ctx.fiber_refs)
     }

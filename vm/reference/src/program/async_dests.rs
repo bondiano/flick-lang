@@ -34,11 +34,11 @@ impl AsyncEndHost for Machine<'_, '_> {
         &mut self.current_owner
     }
 
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value> {
+    fn a_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<Value> {
         &mut self.fiber_refs
     }
 
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState> {
+    fn a_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState> {
         &mut self.cached_cells
     }
 

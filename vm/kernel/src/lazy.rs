@@ -2,11 +2,10 @@
 //! failure caching, waiter handoff, and teardown detachment for Reference and
 //! Engine VMs.
 
-use std::collections::BTreeMap;
 use std::fmt;
 use std::mem;
 
-use flick_vm_core::Error;
+use flick_vm_core::{Error, IdMap, KeyedSlab};
 
 use crate::async_types::{FiberRecord, ParkReason};
 use crate::kernel_heap::KernelHeap;
@@ -26,10 +25,10 @@ pub trait LazyHost {
     fn z_heap(&self) -> &Self::Heap;
     fn z_heap_mut(&mut self) -> &mut Self::Heap;
     fn z_lazies_mut(&mut self) -> &mut Vec<Self::Val>;
-    fn z_lazy_waiters_mut(&mut self) -> &mut BTreeMap<Self::Id, Vec<(usize, Self::Binding)>>;
+    fn z_lazy_waiters_mut(&mut self) -> &mut KeyedSlab<Self::Id, Vec<(usize, Self::Binding)>>;
     fn z_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn z_run_queue_push_back(&mut self, fib: usize);
 
     fn z_take_pending(&mut self) -> Self::Val;
@@ -102,8 +101,7 @@ pub fn force_lazy<H: LazyHost>(
         }
         KernelLazyStep::Wait => {
             host.z_lazy_waiters_mut()
-                .entry(lazy_id)
-                .or_default()
+                .get_or_insert_default(lazy_id)
                 .push((active, binding));
             host.z_park_lazy(ParkReason::Lazy { lazy_id })
         }

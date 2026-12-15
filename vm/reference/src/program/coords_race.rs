@@ -25,7 +25,7 @@ impl Machine<'_, '_> {
         res
     }
 
-    fn fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Value>, Error> {
+    fn fiber_refs_for_spawn(&mut self, fid: usize) -> Result<flick_vm_core::StringMap<Value>, Error> {
         if fid == self.active_fiber {
             return self.snapshot_fiber_refs();
         }

@@ -2,7 +2,7 @@
 //! `Fiber.*_all`, `race*`, `timeout*`) and parent-interrupt propagation across
 //! Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::fmt;
 
 use flick_core::ir::memory::AsyncIntrinsic;
@@ -37,22 +37,25 @@ pub trait CoordHost {
     fn c_owners_add_finalizer_close_child(&mut self, parent_owner: usize, child_owner: usize);
     fn c_coords_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, CoordState<Self::Binding, Self::Val, Self::Cause>>;
+    ) -> &mut flick_vm_core::IdMap<CoordState<Self::Binding, Self::Val, Self::Cause>>;
     fn c_next_coord_mut(&mut self) -> &mut usize;
     fn c_fiber_table(
         &self,
-    ) -> &BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
     fn c_fiber_table_mut(
         &mut self,
-    ) -> &mut BTreeMap<usize, FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
 
     fn c_fiber_id_of(&self, val: &Self::Val) -> Result<usize, Error>;
     fn c_fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Self::Val, Error>;
     fn c_check_active_interrupt(&mut self) -> Result<bool, Error>;
     fn c_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
-    fn c_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Self::Val>, Error>;
+    fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
     fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Self::Val>, Error>;
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Self::Val>, Error>;
+    fn c_fiber_refs_for_spawn(
+        &mut self,
+        fid: usize,
+    ) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
     fn c_fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence>;
     fn c_spawn_raw_fiber(
         &mut self,
@@ -60,7 +63,7 @@ pub trait CoordHost {
         evidence: Option<OwnerEvidence>,
         task: Self::Val,
         services: Vec<Self::Val>,
-        refs: BTreeMap<String, Self::Val>,
+        refs: flick_vm_core::StringMap<Self::Val>,
         parent_mask: usize,
     ) -> Result<usize, Error>;
     fn c_request_interrupt(&mut self, fiber: usize, by: u64) -> Result<(), Error>;

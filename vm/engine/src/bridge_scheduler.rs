@@ -1,7 +1,7 @@
 //! Engine adapters for `flick-vm-kernel` cooperative scheduler, timers,
 //! `TestClock` stepping, child completion, and root defect combining.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::{
@@ -66,7 +66,7 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.next_timer
     }
 
-    fn s_timers_mut(&mut self) -> &mut BTreeMap<(u64, usize), TimerEntry> {
+    fn s_timers_mut(&mut self) -> &mut flick_vm_core::KeyedSlab<(u64, usize), TimerEntry> {
         &mut self.timers
     }
 
@@ -74,15 +74,15 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.run_queue
     }
 
-    fn s_parked_fibers_mut(&mut self) -> &mut BTreeMap<usize, FiberContext> {
+    fn s_parked_fibers_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberContext> {
         &mut self.parked_fibers
     }
 
-    fn s_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn s_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn s_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn s_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -98,7 +98,7 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.test_clock_waiter
     }
 
-    fn s_fiber_refs(&self) -> &BTreeMap<String, FlatVal> {
+    fn s_fiber_refs(&self) -> &flick_vm_core::StringMap<FlatVal> {
         &self.fiber_refs
     }
 

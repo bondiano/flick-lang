@@ -49,11 +49,11 @@ impl FiberWakeHost for Machine<'_, '_> {
         &mut self.run_queue
     }
 
-    fn w_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn w_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 

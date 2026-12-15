@@ -9,6 +9,7 @@ use super::flat_hamt_hash::{
 };
 use super::flat_queue::build_step_result;
 
+#[inline(never)]
 fn empty_status_step(heap: &mut FlatHeap, ptr: u32) -> Result<FlatVal, Error> {
     let cause_rep = match &heap.queue_state(ptr)?.status {
         FlatQueueStatus::Open => return build_step_result(heap, 3, FlatVal::UNIT, &[]),
@@ -19,6 +20,22 @@ fn empty_status_step(heap: &mut FlatHeap, ptr: u32) -> Result<FlatVal, Error> {
     build_step_result(heap, 2, cause, &[])
 }
 
+fn finish_popped_list(
+    heap: &mut FlatHeap,
+    items: &[FlatVal],
+    woken: Vec<FlatVal>,
+) -> Result<FlatVal, Error> {
+    let list = match alloc_list(heap, items) {
+        Ok(v) => v,
+        Err(err) => {
+            heap.drop_values(woken)?;
+            return Err(err);
+        }
+    };
+    build_step_result(heap, 0, list, &woken)
+}
+
+#[inline(never)]
 pub(super) fn take_fast(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let popped = heap.with_queue_mut(ptr, |q| {
@@ -35,6 +52,7 @@ pub(super) fn take_fast(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, 
     }
 }
 
+#[inline(never)]
 pub(super) fn take_step(
     heap: &mut FlatHeap,
     q_val: FlatVal,
@@ -82,6 +100,7 @@ pub(super) fn take_step(
     empty_status_step(heap, ptr)
 }
 
+#[inline(never)]
 pub(super) fn peek_fast(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let front_rep = heap.queue_state(ptr)?.items.front().copied();
@@ -93,6 +112,7 @@ pub(super) fn peek_fast(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, 
     }
 }
 
+#[inline(never)]
 pub(super) fn peek_step(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, Error> {
     let ptr = heap.expect_queue_ptr(q_val)?;
     let front_rep = {
@@ -123,6 +143,7 @@ pub(super) fn peek_step(heap: &mut FlatHeap, q_val: FlatVal) -> Result<FlatVal, 
     alloc_tuple(heap, &[FlatVal::from_int(2), cause])
 }
 
+#[inline(never)]
 pub(super) fn take_all_step(
     heap: &mut FlatHeap,
     q_val: FlatVal,
@@ -186,6 +207,7 @@ pub(super) fn take_all_step(
     empty_status_step(heap, ptr)
 }
 
+#[inline(never)]
 pub(super) fn take_up_to(
     heap: &mut FlatHeap,
     max_val: FlatVal,
@@ -220,31 +242,18 @@ pub(super) fn take_up_to(
             let woken = q.drain_offers_into_items();
             (chunk, woken)
         })?;
-        let chunk_list = match alloc_list(heap, &chunk) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(woken)?;
-                return Err(err);
-            }
-        };
-        return build_step_result(heap, 0, chunk_list, &woken);
+        return finish_popped_list(heap, &chunk, woken);
     }
     if rendezvous_offer {
         let waiter = heap
             .with_queue_mut(ptr, |q| q.offers.pop_front())?
             .expect("non-empty rendezvous offers");
-        let chunk_list = match alloc_list(heap, &[waiter.item]) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_val(waiter.deferred)?;
-                return Err(err);
-            }
-        };
-        return build_step_result(heap, 0, chunk_list, &[waiter.deferred]);
+        return finish_popped_list(heap, &[waiter.item], vec![waiter.deferred]);
     }
     empty_status_step(heap, ptr)
 }
 
+#[inline(never)]
 pub(super) fn queue_clear(
     heap: &mut FlatHeap,
     q_val: FlatVal,
@@ -267,27 +276,13 @@ pub(super) fn queue_clear(
             let woken = q.drain_offers_into_items();
             (drained, woken)
         })?;
-        let list = match alloc_list(heap, &drained) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_values(woken)?;
-                return Err(err);
-            }
-        };
-        return build_step_result(heap, 0, list, &woken);
+        return finish_popped_list(heap, &drained, woken);
     }
     if rendezvous_offer {
         let waiter = heap
             .with_queue_mut(ptr, |q| q.offers.pop_front())?
             .expect("non-empty rendezvous offers");
-        let list = match alloc_list(heap, &[waiter.item]) {
-            Ok(v) => v,
-            Err(err) => {
-                heap.drop_val(waiter.deferred)?;
-                return Err(err);
-            }
-        };
-        return build_step_result(heap, 0, list, &[waiter.deferred]);
+        return finish_popped_list(heap, &[waiter.item], vec![waiter.deferred]);
     }
     let cause_rep = match &heap.queue_state(ptr)?.status {
         FlatQueueStatus::Failed(cause) => Some(*cause),
@@ -302,6 +297,7 @@ pub(super) fn queue_clear(
     }
 }
 
+#[inline(never)]
 pub(super) fn park_take(
     heap: &mut FlatHeap,
     deferred: FlatVal,
@@ -322,6 +318,7 @@ pub(super) fn park_take(
     Ok(FlatVal::from_int(wid))
 }
 
+#[inline(never)]
 pub(super) fn drain_takes(
     heap: &mut FlatHeap,
     q_val: FlatVal,
