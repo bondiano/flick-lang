@@ -122,11 +122,11 @@ the program or script and are never parsed by `flick`.
 ### Code generation budget
 
 If a build reports `FLICK-P013` with `generation: ran out of its fuel`,
-increase the generator's budget. For example, this Go release build allows
+increase the generator's budget. For example, this release build allows
 30 billion units.
 
 ```sh
-flick build --target go --profile release --backend-fuel 30000000000
+flick build --profile release --backend-fuel 30000000000
 ```
 
 On `build`, `run`, `dev`, `test` and `inspect --emit output`, `--backend-fuel <n>`
@@ -195,8 +195,8 @@ other files in a shared output directory stay. Files built alone, outside a
 project, list what the build wrote in `.flick-files` of the output instead,
 and the next build into it removes the listed files it no longer writes.
 
-Each executable produced by a host tool, such as `flick-main` from `go build`,
-can be up to 256 MiB. Other tool outputs and artifacts returned directly by
+Each executable produced by a host tool can be up to 256 MiB.
+Other tool outputs and artifacts returned directly by
 the backend component have a 32 MiB limit per file. If a tool exceeds its
 output limit, Flick reports `FLICK-P050` and keeps the previous build.
 
@@ -493,7 +493,8 @@ Removed legacy flags (`FLICK-P057`) for `flick/js`:
 
 ### `flick/go` backend (`--target go`)
 
-Selected by `--target go` or `[build] target = "go"`.
+Selected by `--target go` or `[build] target = "go"`. The 256 MiB executable
+limit applies to the linked binary that `go build` creates, such as `flick-main`.
 
 | Command | What it does |
 | - | - |
