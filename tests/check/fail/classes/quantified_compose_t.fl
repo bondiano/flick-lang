@@ -1,0 +1,184 @@
+// Negative checks for ComposeT: a missing transformed Monad, missing Monoid
+// context, missing base Monad, strict overlap, and superclass cycles cannot be
+// hidden behind ComposeT.
+module App.QuantifiedComposeTFail exposing (..)
+
+class (forall m. Monad m => Monad (t m)) => MonadTrans (t : (Type -> Type) -> Type -> Type) =
+  lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
+
+type ComposeT
+  (t : (Type -> Type) -> Type -> Type)
+  (u : (Type -> Type) -> Type -> Type)
+  (m : Type -> Type)
+  a = ComposeT (t (u m) a)
+
+run_compose : (ComposeT t u m a)^c -> (t (u m) a)^c
+let run_compose (ComposeT action) = action
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Functor (ComposeT t u m) =
+  let map f (ComposeT action) = ComposeT (map f action)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Applicative (ComposeT t u m) =
+  let pure value = ComposeT (pure value)
+  let map2 f (ComposeT left) (ComposeT right) = ComposeT (map2 f left right)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Monad (ComposeT t u m) =
+  let flat_map f (ComposeT action) = ComposeT (flat_map (fun value -> run_compose (f value)) action)
+
+instance (MonadTrans t, MonadTrans u) => MonadTrans (ComposeT t u) =
+  let lift action = ComposeT (lift (lift action))
+
+type Identity a = Identity a
+
+instance Functor Identity =
+  let map f (Identity x) = Identity (f x)
+
+instance Applicative Identity =
+  let pure x = Identity x
+  let map2 f (Identity a) (Identity b) = Identity (f a b)
+
+instance Monad Identity =
+  let flat_map f (Identity x) = f x
+
+type ReaderT r (m : Type -> Type) a = ReaderT (r -> m a)
+
+run_reader : (ReaderT r m a)^c -> r^d -> (m a)^(c + d)
+let run_reader (ReaderT f) r = f r
+
+instance Functor m => Functor (ReaderT r m) =
+  let map f (ReaderT g) = ReaderT (fun r -> map f (g r))
+
+instance Applicative m => Applicative (ReaderT r m) =
+  let pure x = ReaderT (fun _ -> pure x)
+  let map2 f left right = ReaderT (fun r -> map2 f (run_reader left r) (run_reader right r))
+
+instance Monad m => Monad (ReaderT r m) =
+  let flat_map f action =
+    ReaderT (fun r -> do {
+      x <- run_reader action r
+      run_reader (f x) r
+    })
+
+instance MonadTrans (ReaderT r) =
+  let lift ma = ReaderT (fun _ -> ma)
+
+type WriterT w (m : Type -> Type) a = WriterT (m (a, w))
+
+run_writer : (WriterT w m a)^c -> (m (a, w))^c
+let run_writer (WriterT ma) = ma
+
+instance Functor m => Functor (WriterT w m) =
+  let map f (WriterT ma) = WriterT (map (fun (a, w) -> (f a, w)) ma)
+
+instance (Monoid w, Applicative m) => Applicative (WriterT w m) =
+  let pure x = WriterT (pure (x, empty))
+  let map2 f (WriterT l) (WriterT r) =
+    WriterT (map2 (fun (a, w1) (b, w2) -> (f a b, combine w1 w2)) l r)
+
+instance (Monoid w, Monad m) => Monad (WriterT w m) =
+  let flat_map f (WriterT ma) =
+    WriterT
+      (do {
+        (a, w1) <- ma
+        (b, w2) <- run_writer (f a)
+        pure (b, combine w1 w2)
+      })
+
+instance Monoid w => MonadTrans (WriterT w) =
+  let lift ma = WriterT (map (_, empty) ma)
+
+type BadT (m : Type -> Type) a = BadT (m a)
+type NoMonad a = NoMonad a
+type NoMonoid = NoMonoid Int
+
+use_trans : (MonadTrans tr, Monad m) => m Int -> tr m Int
+let use_trans ma = do {
+  x <- lift ma
+  pure (x + 1)
+}
+
+// Missing transformed Monad on BadT cannot hide behind ComposeT (either slot).
+bad_left : ComposeT BadT (ReaderT String) Identity Int
+let bad_left = use_trans (Identity 1)
+
+bad_right : ComposeT (ReaderT String) BadT Identity Int
+let bad_right = use_trans (Identity 1)
+
+// Missing Monoid on WriterT cannot hide behind ComposeT.
+bad_monoid : ComposeT (WriterT NoMonoid) (ReaderT String) Identity Int
+let bad_monoid = use_trans (Identity 1)
+
+// Missing base Monad cannot hide behind ComposeT.
+bad_base : ComposeT (ReaderT String) (ReaderT Int) NoMonad Int
+let bad_base = use_trans (NoMonad 1)
+
+// Quantified given `MonadTrans (ComposeT t u)` overlaps global `Monad (ComposeT t u m)`.
+overlap_compose : (MonadTrans (ComposeT t u), MonadTrans t, MonadTrans u, Monad m) => m Int -> ComposeT t u m Int
+let overlap_compose ma = do {
+  x <- lift ma
+  pure (x + 1)
+}
+
+// Direct self-cycle through MonadTrans context fails with C001.
+type SelfLoopT (m : Type -> Type) a = SelfLoopT (m a)
+
+instance (MonadTrans SelfLoopT, Monad m) => Functor (SelfLoopT m) =
+  let map f (SelfLoopT ma) = SelfLoopT (map f ma)
+
+instance (MonadTrans SelfLoopT, Monad m) => Applicative (SelfLoopT m) =
+  let pure x = SelfLoopT (pure x)
+  let map2 f (SelfLoopT a) (SelfLoopT b) = SelfLoopT (map2 f a b)
+
+instance (MonadTrans SelfLoopT, Monad m) => Monad (SelfLoopT m) =
+  let flat_map f (SelfLoopT ma) = SelfLoopT (flat_map (fun a -> match f a with | SelfLoopT mb -> mb) ma)
+
+instance MonadTrans SelfLoopT =
+  let lift ma = SelfLoopT ma
+
+// Mutual instance superclass cycle fails with C008.
+type CycleA (m : Type -> Type) a = CycleA (m a)
+type CycleB (m : Type -> Type) a = CycleB (m a)
+
+instance (MonadTrans CycleB, Monad m) => Functor (CycleA m) =
+  let map f (CycleA ma) = CycleA (map f ma)
+
+instance (MonadTrans CycleB, Monad m) => Applicative (CycleA m) =
+  let pure x = CycleA (pure x)
+  let map2 f (CycleA a) (CycleA b) = CycleA (map2 f a b)
+
+instance (MonadTrans CycleB, Monad m) => Monad (CycleA m) =
+  let flat_map f (CycleA ma) = CycleA (flat_map (fun a -> match f a with | CycleA mb -> mb) ma)
+
+instance MonadTrans CycleA =
+  let lift ma = CycleA ma
+
+instance (MonadTrans CycleA, Monad m) => Functor (CycleB m) =
+  let map f (CycleB ma) = CycleB (map f ma)
+
+instance (MonadTrans CycleA, Monad m) => Applicative (CycleB m) =
+  let pure x = CycleB (pure x)
+  let map2 f (CycleB a) (CycleB b) = CycleB (map2 f a b)
+
+instance (MonadTrans CycleA, Monad m) => Monad (CycleB m) =
+  let flat_map f (CycleB ma) = CycleB (flat_map (fun a -> match f a with | CycleB mb -> mb) ma)
+
+instance MonadTrans CycleB =
+  let lift ma = CycleB ma
+
+// Non-shrinking ComposeT context on an instance violates Paterson termination (C007).
+type BadWrap (m : Type -> Type) a = BadWrap (m a)
+
+instance (MonadTrans (ComposeT BadWrap BadWrap), Monad m) => Functor (BadWrap m) =
+  let map f (BadWrap ma) = BadWrap (map f ma)
+
+//~ FLICK-C001 @102:16-102:25 no instance for `MonadTrans BadT`, needed for `MonadTrans (ComposeT BadT (ReaderT String))`
+//~ FLICK-C001 @105:17-105:26 no instance for `MonadTrans BadT`, needed for `MonadTrans (ComposeT (ReaderT String) BadT)`
+//~ FLICK-C001 @109:18-109:27 no instance for `Monoid NoMonoid`, needed for `MonadTrans (ComposeT (WriterT NoMonoid) (ReaderT String))`
+//~ FLICK-C001 @113:16-113:25 no instance for `Monad NoMonad`
+//~ FLICK-C003 @118:5-118:7 conflicting evidence for `Monad (ComposeT t u m)`
+//~ FLICK-C003 @119:3-119:7 conflicting evidence for `Applicative (ComposeT t u m)`
+//~ FLICK-C003 @128:1-130:66 conflicting evidence for `Functor (SelfLoopT m)`
+//~ FLICK-C003 @132:1-133:105 conflicting evidence for `Applicative (SelfLoopT m)`
+//~ FLICK-C001 @135:1-136:29 `MonadTrans SelfLoopT` needs quantified superclass `Monad m => Monad (SelfLoopT m)`, but cannot deduce `MonadTrans SelfLoopT`
+//~ FLICK-C008 @152:1-153:26 the superclass dictionaries of `MonadTrans CycleA` form a cycle: MonadTrans CycleA -> MonadTrans CycleB -> MonadTrans CycleA
+//~ FLICK-C007 @171:1-172:46 the context `MonadTrans (ComposeT BadWrap BadWrap)` is not smaller than the head `Functor (BadWrap m)`

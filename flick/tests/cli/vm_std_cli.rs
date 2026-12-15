@@ -301,7 +301,7 @@ fn test_mtl_example_all_suites_on_default_tier_and_reference_oracle() {
     let parsed: serde_json::Value =
         serde_json::from_str(&stdout(&t1)).expect("valid JSON test report");
     assert_eq!(parsed["seed"], 7);
-    assert_eq!(parsed["passed"], 163);
+    assert_eq!(parsed["passed"], 170);
     assert_eq!(parsed["failed"], 0);
     let eff_laws_count = parsed["tests"]
         .as_array()

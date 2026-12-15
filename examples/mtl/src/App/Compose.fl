@@ -1,0 +1,62 @@
+/// Cross-module generic combinators over `ComposeT` exercising quantified
+/// superclasses across multi-layer transformer stacks without intermediate
+/// `Monad` constraints.
+module App.Compose exposing (
+  add_fee,
+  add_fee_mapped,
+  add_two_lifted,
+  compose_left_three,
+  compose_right_three,
+  compose_four,
+  compose_captured,
+)
+
+import Mtl.Classes exposing (MonadTrans(..), lift)
+import Mtl.ComposeT exposing (ComposeT(..))
+
+/// Lifts a base subtotal through an abstract transformer using `MonadTrans`'s
+/// quantified `Monad` superclass.
+add_fee : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee fee base = do {
+  subtotal <- lift base
+  pure (subtotal + fee)
+}
+
+/// Uses the transitive `Functor` superclass of `MonadTrans`.
+add_fee_mapped : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee_mapped fee base = map (+ fee) (lift base)
+
+/// Uses the transitive `Applicative` superclass of `MonadTrans`.
+add_two_lifted : (MonadTrans tr, Monad m) => (m Int)^c -> (m Int)^c -> (tr m Int)^c
+let add_two_lifted left right = map2 (+) (lift left) (lift right)
+
+/// Left-associated triple transformer composition `ComposeT (ComposeT t u) v`.
+compose_left_three :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t u) v m Int)^c
+let compose_left_three fee base = add_fee fee base
+
+/// Right-associated triple transformer composition `ComposeT t (ComposeT u v)`.
+compose_right_three :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT t (ComposeT u v) m Int)^c
+let compose_right_three fee base = add_fee fee base
+
+/// Depth-4 balanced composition `ComposeT (ComposeT t1 t2) (ComposeT t3 t4)`.
+compose_four :
+  (MonadTrans t1, MonadTrans t2, MonadTrans t3, MonadTrans t4, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t1 t2) (ComposeT t3 t4) m Int)^c
+let compose_four fee base = do {
+  a <- add_fee_mapped fee base
+  b <- add_two_lifted (pure 10) (pure 5)
+  pure (a + b)
+}
+
+/// Preserves capture qualifiers across a callback and lifted computation.
+compose_captured :
+  (MonadTrans t, MonadTrans u, Monad m) =>
+  (Int -> Int)^c -> (m Int)^d -> (ComposeT t u m Int)^(c + d)
+let compose_captured adjust base = do {
+  subtotal <- lift base
+  pure (adjust subtotal)
+}

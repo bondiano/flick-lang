@@ -22,6 +22,7 @@ codegen/category_classes
 codegen/classes
 codegen/quantified_structural
 codegen/quantified_superclasses
+codegen/quantified_compose_t
 codegen/quantified_std_containers
 codegen/closures
 codegen/counted_failures

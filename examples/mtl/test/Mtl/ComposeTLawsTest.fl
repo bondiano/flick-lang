@@ -1,0 +1,173 @@
+// Property-based law tests for `ComposeT` (Functor, Applicative, Monad, and
+// MonadTrans laws on concrete composed transformer stacks).
+//
+// Scope distinction: these properties *test* algebraic laws across generated
+// samples on concrete stacks; they are not universal formal proofs. Lean proves
+// calculus-level dictionary typing, reduction, and quantified superclass
+// coherence, not algebraic laws of arbitrary user-written instances.
+module Mtl.ComposeTLawsTest exposing (tests)
+
+import Gen
+import Mtl.Classes exposing (ask, lift)
+import Mtl.ComposeT as ComposeT exposing (ComposeT(..))
+import Mtl.ExceptT as ExceptT exposing (ExceptT)
+import Mtl.Identity as Identity exposing (Identity)
+import Mtl.ReaderT as ReaderT exposing (ReaderT)
+import Mtl.WriterT as WriterT exposing (WriterT(..))
+import Test
+
+ints : Gen.Gen Float
+let ints = Gen.map Int.to_float (Gen.int (0 - 20) 20)
+
+functions : Gen.Gen (Float -> Float)
+let functions = Gen.function ints
+
+logs : Gen.Gen (List String)
+let logs = Gen.list 3 (Gen.map ("k:\{_}") ints)
+
+results : Gen.Gen (Result String Float)
+let results = Gen.map (fun (ok, n) -> if ok then Ok n else Err "err:\{n}") (Gen.pair Gen.bool ints)
+
+to_results : Gen.Gen (Float -> Result String Float)
+let to_results = Gen.function results
+
+triple : Gen.Gen a -> Gen.Gen b -> Gen.Gen c -> Gen.Gen (a, b, c)
+let triple ga gb gc = Gen.map (fun ((a, b), c) -> (a, b, c)) (Gen.pair (Gen.pair ga gb) gc)
+
+run_re : Float -> ComposeT (ReaderT Float) (ExceptT String) Identity a -> Result String a
+let run_re env action = Identity.run (ExceptT.run (ReaderT.run (ComposeT.run action) env))
+
+make_re : (Float -> Result String a) -> ComposeT (ReaderT Float) (ExceptT String) Identity a
+let make_re f = ComposeT (ReaderT (fun env -> ExceptT.from_result (f env)))
+
+run_left :
+  Float ->
+  ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity a ->
+  Result String (a, List String)
+let run_left env action =
+  Identity.run (ExceptT.run (WriterT.run (ReaderT.run (ComposeT.run (ComposeT.run action)) env)))
+
+run_right :
+  Float ->
+  ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity a ->
+  Result String (a, List String)
+let run_right env action =
+  Identity.run (ExceptT.run (WriterT.run (ComposeT.run (ReaderT.run (ComposeT.run action) env))))
+
+laws : List Test.Test
+let laws = [
+  Test.property
+    "ComposeT (ReaderT Float) (ExceptT String) Functor, Applicative and Monad laws (tested)"
+    (triple (Gen.pair ints results) (Gen.pair functions functions) (Gen.pair to_results to_results))
+    (fun ((env, res), (f, g), (raw_k1, raw_k2)) ->
+      let action = make_re (fun r -> Result.map (+ r) res)
+      let u = make_re (fun r -> if r < 0 then Err "u" else Ok (fun x -> f x + r))
+      let v = make_re (fun r -> if r == 0 then Err "v" else Ok (fun x -> g x - r))
+      composed :
+        ComposeT (ReaderT Float) (ExceptT String) Identity ((Float -> Float) -> Float -> Float)
+      let composed = map2 (fun h fn -> h fn) (pure (fun fn gn x -> fn (gn x))) u
+      combined : ComposeT (ReaderT Float) (ExceptT String) Identity (Float -> Float)
+      let combined = map2 (fun h fn -> h fn) composed v
+      k1 : Float -> ComposeT (ReaderT Float) (ExceptT String) Identity Float
+      let k1 x = make_re (fun r -> Result.map (+ r) (raw_k1 x))
+      k2 : Float -> ComposeT (ReaderT Float) (ExceptT String) Identity Float
+      let k2 x = make_re (fun r -> Result.map (_ - r) (raw_k2 x))
+      let n =
+        match res with
+        | Ok x -> x
+        | Err _ -> 4
+      Test.all [
+        Test.equal (run_re env action) (run_re env (map identity action)),
+        Test.equal (run_re env (map (fun x -> f (g x)) action)) (run_re env (map f (map g action))),
+        Test.equal
+          (run_re env action)
+          (run_re env (map2 (fun fn x -> fn x) (pure identity) action)),
+        Test.equal
+          (run_re env (map2 (fun fn x -> fn x) combined action))
+          (run_re env (map2 (fun fn x -> fn x) u (map2 (fun fn x -> fn x) v action))),
+        Test.equal
+          (run_re env (pure (f n)))
+          (run_re env (map2 (fun fn x -> fn x) (pure f) (pure n))),
+        Test.equal
+          (run_re env (map2 (fun fn x -> fn x) u (pure n)))
+          (run_re env (map2 (fun fn x -> fn x) (pure (_ n)) u)),
+        Test.equal
+          (run_re env (map f action))
+          (run_re env (map2 (fun fn x -> fn x) (pure f) action)),
+        Test.equal (run_re env (k1 n)) (run_re env (flat_map k1 (pure n))),
+        Test.equal (run_re env action) (run_re env (flat_map pure action)),
+        Test.equal
+          (run_re env (flat_map k2 (flat_map k1 action)))
+          (run_re env (flat_map (fun x -> flat_map k2 (k1 x)) action)),
+        Test.equal
+          (run_re env (map2 (-) action (k1 n)))
+          (run_re env (flat_map (fun x -> map (x -) (k1 n)) action)),
+      ]
+    ),
+  Test.property
+    "ComposeT MonadTrans laws and left/right associativity equivalence (tested)"
+    (triple (Gen.pair ints ints) functions logs)
+    (fun ((env, n), raw_f, entries) ->
+      let source : Identity Float = pure n
+      step : Float -> Identity Float
+      let step x = pure (raw_f x)
+
+      left_pure :
+        ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity Float
+      let left_pure = lift (pure n : Identity Float)
+      left_bound :
+        ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity Float
+      let left_bound = lift (flat_map step source)
+      left_step :
+        Float ->
+        ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity Float
+      let left_step x = lift (step x)
+      left_seq :
+        ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity Float
+      let left_seq = flat_map left_step (lift source)
+
+      right_pure :
+        ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Float
+      let right_pure = lift (pure n : Identity Float)
+      right_bound :
+        ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Float
+      let right_bound = lift (flat_map step source)
+      right_step :
+        Float ->
+        ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Float
+      let right_step x = lift (step x)
+      right_seq :
+        ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Float
+      let right_seq = flat_map right_step (lift source)
+
+      left_logged :
+        ComposeT (ComposeT (ReaderT Float) (WriterT (List String))) (ExceptT String) Identity Float
+      let left_logged = do {
+        r <- ComposeT (ComposeT ask)
+        _ <- ComposeT (ComposeT (lift (WriterT (pure ((), entries)))))
+        x <- lift source
+        pure (r + x)
+      }
+      right_logged :
+        ComposeT (ReaderT Float) (ComposeT (WriterT (List String)) (ExceptT String)) Identity Float
+      let right_logged = do {
+        r <- ComposeT ask
+        _ <- ComposeT (lift (ComposeT (WriterT (pure ((), entries)))))
+        x <- lift source
+        pure (r + x)
+      }
+
+      Test.all [
+        Test.equal (run_left env (pure n)) (run_left env left_pure),
+        Test.equal (run_left env left_bound) (run_left env left_seq),
+        Test.equal (run_right env (pure n)) (run_right env right_pure),
+        Test.equal (run_right env right_bound) (run_right env right_seq),
+        Test.equal (run_left env left_pure) (run_right env right_pure),
+        Test.equal (run_left env left_bound) (run_right env right_bound),
+        Test.equal (run_left env left_logged) (run_right env right_logged),
+      ]
+    ),
+]
+
+tests : List Test.Test
+let tests = [Test.group "ComposeT laws (tested)" laws]

@@ -1,0 +1,229 @@
+// Cross-module higher-order transformer composition (`ComposeT`) conformance
+// tests shared across JS, Go, RT, and VM targets (#1981).
+module Language.QuantifiedComposeT exposing (tests)
+
+import Language.ComposeT exposing (
+  ComposeT(..),
+  ExceptT(..),
+  Identity(..),
+  ReaderT(..),
+  StateT(..),
+  WriterT(..),
+  add_fee,
+  add_fee_mapped,
+  add_state,
+  add_two_lifted,
+  ask_r,
+  compose_captured,
+  compose_four,
+  compose_left_three,
+  compose_right_three,
+  lift,
+  run_compose,
+  run_except,
+  run_id,
+  run_reader,
+  run_state,
+  run_writer,
+  tell_w,
+  throw_e,
+)
+import Ref
+import Test
+
+run_left_rwe :
+  ComposeT (ComposeT (ReaderT String) (WriterT (List String))) (ExceptT String) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_left_rwe action env =
+  run_id (run_except (run_writer (run_reader (run_compose (run_compose action)) env)))
+
+run_right_rwe :
+  ComposeT (ReaderT String) (ComposeT (WriterT (List String)) (ExceptT String)) Identity a ->
+  String ->
+  Result String (a, List String)
+let run_right_rwe action env =
+  run_id (run_except (run_writer (run_compose (run_reader (run_compose action) env))))
+
+tests : List Test.Test
+let tests = [
+  Test.group "ComposeT cross-module transformer composition" [
+    Test.test "left and right parenthesizations match on success and error paths" (fun () ->
+      let left_ok : ComposeT
+        (ComposeT (ReaderT String) (WriterT (List String)))
+        (ExceptT String)
+        Identity
+        Int = do {
+        base <- compose_left_three 200 (pure 2500)
+        _ <- ComposeT (ComposeT (lift (tell_w ["rate"])))
+        region <- ComposeT (ComposeT ask_r)
+        _ <- ComposeT (ComposeT (lift (tell_w [region])))
+        pure (base + 50)
+      }
+      let right_ok : ComposeT
+        (ReaderT String)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int = do {
+        base <- compose_right_three 200 (pure 2500)
+        _ <- ComposeT (lift (ComposeT (tell_w ["rate"])))
+        region <- ComposeT ask_r
+        _ <- ComposeT (lift (ComposeT (tell_w [region])))
+        pure (base + 50)
+      }
+      let left_err : ComposeT
+        (ComposeT (ReaderT String) (WriterT (List String)))
+        (ExceptT String)
+        Identity
+        Int = do {
+        _ <- ComposeT (ComposeT (lift (tell_w ["before"])))
+        _ <- ComposeT (ComposeT (lift (lift (throw_e "out_of_stock"))))
+        _ <- ComposeT (ComposeT (lift (tell_w ["after"])))
+        pure 999
+      }
+      let right_err : ComposeT
+        (ReaderT String)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int = do {
+        _ <- ComposeT (lift (ComposeT (tell_w ["before"])))
+        _ <- ComposeT (lift (ComposeT (lift (throw_e "out_of_stock"))))
+        _ <- ComposeT (lift (ComposeT (tell_w ["after"])))
+        pure 999
+      }
+      let lo = run_left_rwe left_ok "us"
+      let ro = run_right_rwe right_ok "us"
+      let le = run_left_rwe left_err "us"
+      let re = run_right_rwe right_err "us"
+      Test.all [
+        Test.equal lo (Ok (2750, ["rate", "us"])),
+        Test.equal ro lo,
+        Test.equal le (Err "out_of_stock"),
+        Test.equal re le,
+      ]
+    ),
+    Test.test "depth-4 balanced stack and repeated ReaderT constructors" (fun () ->
+      let four : ComposeT
+        (ComposeT (ReaderT String) (StateT Int))
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int = do {
+        _ <- ComposeT (ComposeT (lift (add_state 7)))
+        _ <- ComposeT (lift (ComposeT (tell_w ["step"])))
+        compose_four 200 (pure 2500)
+      }
+      let four_out =
+        run_id
+          (run_except
+            (run_writer
+              (run_compose (run_state (run_reader (run_compose (run_compose four)) "us") 10))))
+      let repeated : ComposeT (ComposeT (ReaderT Int) (ReaderT Int)) (ReaderT Int) Identity Int = do {
+        base <- compose_left_three 77 (pure 2500)
+        r1 <- ComposeT (ComposeT ask_r)
+        r2 <- ComposeT (ComposeT (lift ask_r))
+        r3 <- ComposeT (lift ask_r)
+        pure (base + r1 + r2 + r3)
+      }
+      let repeated_out =
+        run_id (run_reader (run_reader (run_reader (run_compose (run_compose repeated)) 100) 20) 3)
+      let mapped : ComposeT (ReaderT Int) (ReaderT Int) Identity Int = add_fee_mapped 10 (pure 32)
+      let combined : ComposeT (ReaderT Int) (ReaderT Int) Identity Int =
+        add_two_lifted (pure 20) (pure 22)
+      Test.all [
+        Test.equal four_out (Ok ((2715, 17), ["step"])),
+        Test.equal repeated_out 2700,
+        Test.equal (run_id (run_reader (run_reader (run_compose mapped) 1) 2)) 42,
+        Test.equal (run_id (run_reader (run_reader (run_compose combined) 1) 2)) 42,
+      ]
+    ),
+    Test.effect_test
+      "Eff base preserves captures and evaluates effects once"
+      (task {
+        let runs = Ref.make 0
+        let skipped = Ref.make 0
+        let fee = 200
+        base : Eff none none Int
+        let base = task {
+          Ref.increment runs
+          2500
+        }
+        after_err : Eff none none Int
+        let after_err = task {
+          Ref.increment skipped
+          1
+        }
+        let ok_action : ComposeT (ReaderT String) (ExceptT String) (Eff none none) Int =
+          compose_captured (+ fee) base
+        let ok_out = await (run_except (run_reader (run_compose ok_action) "us"))
+        let err_action : ComposeT
+          (ReaderT String)
+          (ComposeT (WriterT (List String)) (ExceptT String))
+          (Eff none none)
+          Int = do {
+          _ <- ComposeT (lift (ComposeT (lift (throw_e "abort"))))
+          add_fee 1 after_err
+        }
+        let err_out =
+          await (run_except (run_writer (run_compose (run_reader (run_compose err_action) "us"))))
+        Test.check
+          (Test.all [
+            Test.equal ok_out (Ok 2700),
+            Test.equal (Ref.get runs) 1,
+            Test.equal err_out (Err "abort"),
+            Test.equal (Ref.get skipped) 0,
+          ])
+      }),
+    Test.test "concrete ComposeT monad and MonadTrans laws (tested)" (fun () ->
+      let base : Identity Int = pure 25
+      f : Int -> Identity Int
+      let f x = pure (x * 2 + 3)
+      let lift_pure_l : ComposeT
+        (ComposeT (ReaderT Int) (WriterT (List String)))
+        (ExceptT String)
+        Identity
+        Int =
+        lift (pure 25 : Identity Int)
+      let lift_pure_r : ComposeT
+        (ReaderT Int)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int =
+        lift (pure 25 : Identity Int)
+      let lift_bind_l : ComposeT
+        (ComposeT (ReaderT Int) (WriterT (List String)))
+        (ExceptT String)
+        Identity
+        Int =
+        lift (flat_map f base)
+      let seq_bind_l : ComposeT
+        (ComposeT (ReaderT Int) (WriterT (List String)))
+        (ExceptT String)
+        Identity
+        Int =
+        flat_map (fun x -> lift (f x)) (lift base)
+      let lift_bind_r : ComposeT
+        (ReaderT Int)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int =
+        lift (flat_map f base)
+      let seq_bind_r : ComposeT
+        (ReaderT Int)
+        (ComposeT (WriterT (List String)) (ExceptT String))
+        Identity
+        Int =
+        flat_map (fun x -> lift (f x)) (lift base)
+      let run_l = fun a ->
+        run_id (run_except (run_writer (run_reader (run_compose (run_compose a)) 9)))
+      let run_r = fun a ->
+        run_id (run_except (run_writer (run_compose (run_reader (run_compose a) 9))))
+      Test.all [
+        Test.equal (run_l lift_pure_l) (run_l (pure 25)),
+        Test.equal (run_r lift_pure_r) (run_r (pure 25)),
+        Test.equal (run_l lift_bind_l) (run_l seq_bind_l),
+        Test.equal (run_r lift_bind_r) (run_r seq_bind_r),
+        Test.equal (run_l lift_bind_l) (run_r lift_bind_r),
+      ]
+    ),
+  ],
+]

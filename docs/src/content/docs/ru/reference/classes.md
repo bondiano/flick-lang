@@ -1,6 +1,6 @@
 ---
 title: "Классы и экземпляры классов"
-source_hash: 3ef25ea2147105d8
+source_hash: 0207b173cb9d9582
 ---
 
 После вывода типов компилятор разрешает ограничения классов: для каждого
@@ -296,6 +296,67 @@ let trees_equal = Node 1 [Node 2 [], Node 3 []] == Node 1 [Node 2 [], Node 3 []]
 запечатанное свойство, а не пользовательский класс типов, поэтому `std` не
 объявляет класс `Sendable`.
 
+### Композиция трансформеров
+
+Квантифицированные суперклассы замкнуты относительно композиции трансформеров
+высшего порядка. `ComposeT t u` объединяет два слоя `MonadTrans` в один
+трансформер, чьи экземпляры `Functor`, `Applicative`, `Monad` и `MonadTrans`
+выводят все промежуточные словари только из `MonadTrans t`, `MonadTrans u` и
+`Monad m`:
+
+```flick
+# class (forall m. Monad m => Monad (t m)) =>
+#   MonadTrans (t : (Type -> Type) -> Type -> Type) =
+#   lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
+#
+type ComposeT
+  (t : (Type -> Type) -> Type -> Type)
+  (u : (Type -> Type) -> Type -> Type)
+  (m : Type -> Type)
+  a = ComposeT (t (u m) a)
+
+run_compose : (ComposeT t u m a)^c -> (t (u m) a)^c
+let run_compose (ComposeT action) = action
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Functor (ComposeT t u m) =
+  let map f (ComposeT action) = ComposeT (map f action)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Applicative (ComposeT t u m) =
+  let pure value = ComposeT (pure value)
+  let map2 f (ComposeT left) (ComposeT right) = ComposeT (map2 f left right)
+
+instance (MonadTrans t, MonadTrans u, Monad m) => Monad (ComposeT t u m) =
+  let flat_map f (ComposeT action) =
+    ComposeT (flat_map (fun value -> run_compose (f value)) action)
+
+instance (MonadTrans t, MonadTrans u) => MonadTrans (ComposeT t u) =
+  let lift action = ComposeT (lift (lift action))
+
+add_fee : (MonadTrans tr, Monad m) => Int -> (m Int)^c -> (tr m Int)^c
+let add_fee fee base = do {
+  subtotal <- lift base
+  pure (subtotal + fee)
+}
+
+compose_left :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT (ComposeT t u) v m Int)^c
+let compose_left fee base = add_fee fee base
+
+compose_right :
+  (MonadTrans t, MonadTrans u, MonadTrans v, Monad m) =>
+  Int -> (m Int)^c -> (ComposeT t (ComposeT u v) m Int)^c
+let compose_right fee base = add_fee fee base
+```
+
+Обе расстановки скобок (`ComposeT (ComposeT t u) v` и
+`ComposeT t (ComposeT u v)`) разрешают `MonadTrans`, `Monad`, `Applicative` и
+`Functor` без явных промежуточных ограничений `Monad`, включая повторяющиеся
+конструкторы трансформеров и контексты вроде `Monoid w`. Разрешение словарей
+гарантирует типизацию и когерентность свидетельств, а алгебраические законы
+`Functor`, `Applicative`, `Monad` и `MonadTrans` проверяются тестами на
+конкретных композициях и не доказываются универсально проверкой типов.
+
 ## Разрешение
 
 Компилятор выводит знак вариантности для каждого параметра класса по его
@@ -379,6 +440,18 @@ let trees_equal = Node 1 [Node 2 [], Node 3 []] == Node 1 [Node 2 [], Node 3 []]
 Остальные неразрешённые ограничения классов сохраняют мономорфность.
 Каждый шаг разрешения и повтор после уточнения расходует лимит.
 Его исчерпание не считается успешным разрешением.
+
+Для глубоких квантифицированных стеков трансформеров при лимитах по умолчанию:
+
+| Форма стека (глубина `d`) | Шаги решателя | Макс. глубина решателя | Наблюдаемая граница при лимитах по умолчанию |
+| - | - | - | - |
+| Прямой абстрактный стек `t1 (… (td m) …)` с `d` вызовами `lift` | `3d + 3` с каноническим кешем (99 при `d = 32`; `O(d²)` узлов словаря) | `d + 1` (33 при `d = 32`) | Парсер ограничивает прямую вложенность на `200` (`FLICK-S007`); меньшие лимиты выдают `FLICK-C009` |
+| Линейная цепочка `ComposeT` (левая или правая, различные листья) | `2d + 6` (70 при `d = 32`; `2d + 11` узлов словаря) | `d` (32 при `d = 32`) | Через псевдонимы типов: проходит при `d = 256`, выдаёт `FLICK-C009` при `d = 257` |
+| Сбалансированное бинарное дерево `ComposeT` (различные листья) | `2d + 6` (70 при `d = 32`; `2d + 11` узлов словаря) | `⌈log₂ d⌉ + 1` (6 при `d = 32`) | Удваивающие псевдонимы с одинаковым листом переиспользуют кеш поддеревьев (1 024 листа за 36 шагов, глубина 11); превышение `solver-steps` выдаёт `FLICK-C009` |
+
+Все три границы выдают структурированные диагностики (`FLICK-S007` или
+`FLICK-C009`) без переполнения стека. Эталонная модель (`flick-model`)
+применяет независимый предел глубины вывода `64` (`ElabError::DepthLimit`).
 
 ## Записи и кортежи
 

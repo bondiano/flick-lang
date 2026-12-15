@@ -1,0 +1,9 @@
+left_ok=Ok (2750, ["rate", "us"])
+right_ok=Ok (2750, ["rate", "us"])
+ok_equiv=true
+left_err=Err "out_of_stock"
+err_equiv=true
+four_layer=Ok ((2715, 17), ["step"])
+repeated=2700
+eff_ok=Ok (2700, []) runs=1
+eff_err=Err "abort" skipped=0
