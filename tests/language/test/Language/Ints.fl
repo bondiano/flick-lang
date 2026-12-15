@@ -258,6 +258,37 @@ let tests = [
     Test.test "shift counts mod 32" (fun () -> Test.equal 2 (Int.shift_left 1 33)),
     Test.test "shift right keeps the sign" (fun () -> Test.equal (-4) (Int.shift_right (-8) 1)),
     Test.test "unsigned shift" (fun () -> Test.equal 2147483644 (Int.shift_right_unsigned (-8) 1)),
+    Test.test "shift boundary counts (0, 31, 32, 33, -1) and negative operands" (fun () ->
+      let min_i = -2147483648
+      Test.equal
+        (5, -8, -8, 1, -1, min_i, 1, min_i, min_i, -1, 1, 0, 2147483647, 3, -3, -1431655766)
+        (
+          Int.shift_left 5 0,
+          Int.shift_right (-8) 0,
+          Int.shift_right_unsigned (-8) 0,
+          Int.shift_left 1 32,
+          Int.shift_right min_i 31,
+          Int.shift_right min_i 32,
+          Int.shift_right_unsigned min_i 31,
+          Int.shift_right_unsigned min_i 32,
+          Int.shift_left 1 (-1),
+          Int.shift_right min_i (-1),
+          Int.shift_right_unsigned min_i (-1),
+          Int.bit_not (-1),
+          Int.bit_not min_i,
+          Int.bit_and (-5) 3,
+          Int.bit_or (-8) 5,
+          Int.bit_xor (-1) 0x5555_5555,
+        )
+    ),
+    Test.test "curried bitops preserve semantics" (fun () ->
+      Test.equal (15, 8, 5, [-1, -2, -16]) (
+        List.fold_left Int.bit_or 0 [1, 2, 4, 8],
+        List.fold_left Int.bit_and (-1) [14, 12, 10],
+        List.fold_left Int.bit_xor 0 [12, 10, 3],
+        List.map Int.bit_not [0, 1, 15],
+      )
+    ),
   ],
   Test.group "into" [
     Test.test "a Float holds every Int" (fun () ->

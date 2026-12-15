@@ -20,8 +20,23 @@ pub(super) fn bit_or(args: &[Term], _: &mut String) -> Result<Term, String> {
     binary(args, |a, b| a | b)
 }
 
+pub(super) fn bit_xor(args: &[Term], _: &mut String) -> Result<Term, String> {
+    binary(args, |a, b| a ^ b)
+}
+
+pub(super) fn bit_not(args: &[Term], _: &mut String) -> Result<Term, String> {
+    match args {
+        [Term::Lit(Lit::Int(a))] => Ok(Term::Lit(Lit::Int(!*a))),
+        _ => Err(format!("expected one Int, got {args:?}")),
+    }
+}
+
 pub(super) fn shift_left(args: &[Term], _: &mut String) -> Result<Term, String> {
     binary(args, |word, n| word.wrapping_shl(n.cast_unsigned()))
+}
+
+pub(super) fn shift_right(args: &[Term], _: &mut String) -> Result<Term, String> {
+    binary(args, |word, n| word.wrapping_shr(n.cast_unsigned()))
 }
 
 pub(super) fn shift_right_unsigned(args: &[Term], _: &mut String) -> Result<Term, String> {

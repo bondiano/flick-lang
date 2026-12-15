@@ -189,6 +189,35 @@ fn fuse_pair(first: &Instr, second: &Instr) -> Option<Instr> {
         });
     }
 
+    if let &Instr::IntBit {
+        dst,
+        op,
+        mut left,
+        mut right,
+    } = second
+    {
+        let (src_dst, src_val) = match *first {
+            Instr::Literal {
+                dst: lit_dst,
+                value,
+            } => (lit_dst, ValueSource::Immediate(value)),
+            Instr::ReadCell { dst: cell_dst, var } => (cell_dst, ValueSource::Cell(var)),
+            _ => return None,
+        };
+        let uses_right = right.is_some_and(|r| uses_slot(r, src_dst));
+        match (uses_slot(left, src_dst), uses_right) {
+            (true, false) => left = src_val,
+            (false, true) => right = Some(src_val),
+            _ => return None,
+        }
+        return Some(Instr::IntBit {
+            dst,
+            op,
+            left,
+            right,
+        });
+    }
+
     match (first, second) {
         (Instr::Project { dst, object, field }, Instr::Drop { src })
             if object == src && dst != object =>

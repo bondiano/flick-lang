@@ -6,7 +6,8 @@ use std::{error, fmt};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
-    self, CellLayout, CodeId, DebugSite, Intrinsic, MemorySpan, Name, ValueRep,
+    self, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic, Intrinsic, MemorySpan,
+    Name, ValueRep,
 };
 use flick_core::types::OpClass;
 #[cfg(feature = "vm-plugins")]
@@ -377,5 +378,115 @@ impl error::Error for PrepareError {
             Self::Plugin(error) => Some(error),
             Self::UnknownEntry(_) | Self::Unsupported { .. } => None,
         }
+    }
+}
+
+/// Pure 32-bit `Int` and 64-bit `Int64` bit operations executed directly by the Engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub enum BitOp {
+    BitAnd,
+    BitOr,
+    BitXor,
+    BitNot,
+    ShiftLeft,
+    ShiftRight,
+    ShiftRightUnsigned,
+    Int64BitAnd,
+    Int64BitOr,
+    Int64BitXor,
+    Int64BitNot,
+    Int64ShiftLeft,
+    Int64ShiftRight,
+    Int64ShiftRightUnsigned,
+}
+
+impl BitOp {
+    #[must_use]
+    pub const fn from_intrinsic(kind: Intrinsic) -> Option<Self> {
+        match kind {
+            Intrinsic::Int(IntIntrinsic::BitAnd) => Some(Self::BitAnd),
+            Intrinsic::Int(IntIntrinsic::BitOr) => Some(Self::BitOr),
+            Intrinsic::Int(IntIntrinsic::BitXor) => Some(Self::BitXor),
+            Intrinsic::Int(IntIntrinsic::BitNot) => Some(Self::BitNot),
+            Intrinsic::Int(IntIntrinsic::ShiftLeft) => Some(Self::ShiftLeft),
+            Intrinsic::Int(IntIntrinsic::ShiftRight) => Some(Self::ShiftRight),
+            Intrinsic::Int(IntIntrinsic::ShiftRightUnsigned) => Some(Self::ShiftRightUnsigned),
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitAnd) => Some(Self::Int64BitAnd),
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitOr) => Some(Self::Int64BitOr),
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitXor) => Some(Self::Int64BitXor),
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitNot) => Some(Self::Int64BitNot),
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftLeft) => {
+                Some(Self::Int64ShiftLeft)
+            }
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftRight) => {
+                Some(Self::Int64ShiftRight)
+            }
+            Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftRightUnsigned) => {
+                Some(Self::Int64ShiftRightUnsigned)
+            }
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn intrinsic(self) -> Intrinsic {
+        match self {
+            Self::BitAnd => Intrinsic::Int(IntIntrinsic::BitAnd),
+            Self::BitOr => Intrinsic::Int(IntIntrinsic::BitOr),
+            Self::BitXor => Intrinsic::Int(IntIntrinsic::BitXor),
+            Self::BitNot => Intrinsic::Int(IntIntrinsic::BitNot),
+            Self::ShiftLeft => Intrinsic::Int(IntIntrinsic::ShiftLeft),
+            Self::ShiftRight => Intrinsic::Int(IntIntrinsic::ShiftRight),
+            Self::ShiftRightUnsigned => Intrinsic::Int(IntIntrinsic::ShiftRightUnsigned),
+            Self::Int64BitAnd => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitAnd),
+            Self::Int64BitOr => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitOr),
+            Self::Int64BitXor => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitXor),
+            Self::Int64BitNot => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitNot),
+            Self::Int64ShiftLeft => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftLeft),
+            Self::Int64ShiftRight => Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftRight),
+            Self::Int64ShiftRightUnsigned => {
+                Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftRightUnsigned)
+            }
+        }
+    }
+
+    #[must_use]
+    pub const fn mnemonic(self) -> &'static str {
+        match self {
+            Self::BitAnd => "bit_and",
+            Self::BitOr => "bit_or",
+            Self::BitXor => "bit_xor",
+            Self::BitNot => "bit_not",
+            Self::ShiftLeft => "shl",
+            Self::ShiftRight => "shr",
+            Self::ShiftRightUnsigned => "ushr",
+            Self::Int64BitAnd => "i64_bit_and",
+            Self::Int64BitOr => "i64_bit_or",
+            Self::Int64BitXor => "i64_bit_xor",
+            Self::Int64BitNot => "i64_bit_not",
+            Self::Int64ShiftLeft => "i64_shl",
+            Self::Int64ShiftRight => "i64_shr",
+            Self::Int64ShiftRightUnsigned => "i64_ushr",
+        }
+    }
+
+    #[must_use]
+    pub const fn is_unary(self) -> bool {
+        matches!(self, Self::BitNot | Self::Int64BitNot)
+    }
+
+    #[must_use]
+    pub const fn is_int64(self) -> bool {
+        matches!(
+            self,
+            Self::Int64BitAnd
+                | Self::Int64BitOr
+                | Self::Int64BitXor
+                | Self::Int64BitNot
+                | Self::Int64ShiftLeft
+                | Self::Int64ShiftRight
+                | Self::Int64ShiftRightUnsigned
+        )
     }
 }

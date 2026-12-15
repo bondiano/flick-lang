@@ -291,6 +291,7 @@ const fn is_pure_local_instr(instr: &Instr) -> bool {
             | Instr::Compute { .. }
             | Instr::Not { .. }
             | Instr::Neg { .. }
+            | Instr::IntBit { .. }
             | Instr::StringPredicate { .. }
             | Instr::Construct { .. }
             | Instr::Reuse { .. }

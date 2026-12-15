@@ -1,8 +1,46 @@
 //! Periodic remainder analysis for positive countdown loops (`divisor in 2..=8`).
 
+use flick_core::ir::BinOp;
 use flick_core::numeric::Arith;
 
-use super::plan::{Comparison, Condition, Expr, IntLoopPlan};
+use super::plan::{Condition, Expr, IntLoopPlan};
+
+/// Comparison operator for the `while` condition of an [`IntLoopPlan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Comparison {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+impl Comparison {
+    pub(super) fn from_binop(op: BinOp) -> Option<Self> {
+        Some(match op {
+            BinOp::Eq | BinOp::Same => Self::Eq,
+            BinOp::NotEq | BinOp::NotSame => Self::Ne,
+            BinOp::Lt => Self::Lt,
+            BinOp::Le => Self::Le,
+            BinOp::Gt => Self::Gt,
+            BinOp::Ge => Self::Ge,
+            _ => return None,
+        })
+    }
+}
+
+impl Expr {
+    pub(super) fn node_count(&self) -> usize {
+        match self {
+            Self::Constant(_) | Self::Input(_) => 1,
+            Self::Neg(inner) | Self::BitNot(inner) => 1 + inner.node_count(),
+            Self::Binary(_, pair) | Self::BitBinary(_, pair) => {
+                1 + pair.0.node_count() + pair.1.node_count()
+            }
+        }
+    }
+}
 
 /// Positive countdown loop whose only counter write is a final decrement by 1
 /// and whose body computes `counter % period` for a small literal `period in 2..=8`.
@@ -57,9 +95,11 @@ fn find_small_period(expr: &Expr, counter: usize) -> Option<i32> {
         return Some(period);
     }
     match expr {
-        Expr::Binary(_, operands) => find_small_period(&operands.0, counter)
-            .or_else(|| find_small_period(&operands.1, counter)),
-        Expr::Neg(value) => find_small_period(value, counter),
+        Expr::Binary(_, operands) | Expr::BitBinary(_, operands) => {
+            find_small_period(&operands.0, counter)
+                .or_else(|| find_small_period(&operands.1, counter))
+        }
+        Expr::Neg(value) | Expr::BitNot(value) => find_small_period(value, counter),
         Expr::Constant(_) | Expr::Input(_) => None,
     }
 }

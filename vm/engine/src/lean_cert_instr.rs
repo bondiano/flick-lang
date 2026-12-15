@@ -104,6 +104,19 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::SeqOpen { dst, source: src }
         | Instr::SeqNext { dst, iterator: src } => format!(".{ctor} {dst} {src}"),
         Instr::Neg { dst, num, src } => format!(".{ctor} {dst} {} {src}", ids.debug(num)),
+        Instr::IntBit {
+            dst,
+            op,
+            left: ValueSource::Slot(left),
+            right,
+        } => {
+            let mut args = vec![*left];
+            if let Some(ValueSource::Slot(right)) = right {
+                args.push(*right);
+            }
+            intrinsic(ids, ctor, *dst, op.intrinsic(), &args)
+        }
+        Instr::IntBit { .. } => unreachable!("fused IntBit in base bytecode"),
         Instr::Primitive { dst, kind, args } => intrinsic(ids, ctor, *dst, *kind, args),
         Instr::StringPredicate {
             dst,

@@ -8,7 +8,7 @@
 use flick_core::ir::BinOp;
 use flick_core::numeric::{Arith, Num};
 
-use crate::opcode::{CompiledFunction, Immediate, Instr, ValueSource};
+use crate::opcode::{BitOp, CompiledFunction, Immediate, Instr, ValueSource};
 
 use super::MAX_INPUTS;
 use super::ref_globals::RefGlobals;
@@ -91,29 +91,7 @@ impl Condition {
 }
 
 /// Supported signed 32-bit integer comparisons.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Comparison {
-    Eq,
-    Ne,
-    Lt,
-    Le,
-    Gt,
-    Ge,
-}
-
-impl Comparison {
-    fn from_binop(op: BinOp) -> Option<Self> {
-        Some(match op {
-            BinOp::Eq | BinOp::Same => Self::Eq,
-            BinOp::NotEq | BinOp::NotSame => Self::Ne,
-            BinOp::Lt => Self::Lt,
-            BinOp::Le => Self::Le,
-            BinOp::Gt => Self::Gt,
-            BinOp::Ge => Self::Ge,
-            _ => return None,
-        })
-    }
-}
+pub(crate) use super::period::Comparison;
 
 /// Pure 32-bit integer expression tree evaluated against current loop inputs/cells.
 #[derive(Debug, Clone)]
@@ -121,17 +99,9 @@ pub(crate) enum Expr {
     Constant(i32),
     Input(usize),
     Binary(Arith, Box<(Self, Self)>),
+    BitBinary(BitOp, Box<(Self, Self)>),
     Neg(Box<Self>),
-}
-
-impl Expr {
-    fn node_count(&self) -> usize {
-        match self {
-            Self::Constant(_) | Self::Input(_) => 1,
-            Self::Neg(inner) => 1 + inner.node_count(),
-            Self::Binary(_, pair) => 1 + pair.0.node_count() + pair.1.node_count(),
-        }
-    }
+    BitNot(Box<Self>),
 }
 
 impl IntLoopPlan {
@@ -375,6 +345,33 @@ impl<'a> Builder<'a> {
         }
     }
 
+    fn finish_int(&mut self, expr: Expr, read_epoch: Option<usize>) -> Option<Value> {
+        self.account_nodes(&expr)?;
+        Some(Value::Int(IntValue { expr, read_epoch }))
+    }
+
+    fn step_bitop(
+        &mut self,
+        op: BitOp,
+        left: ValueSource,
+        right: Option<ValueSource>,
+    ) -> Option<Value> {
+        let left_val = self.source_int(left)?;
+        match right {
+            None if op == BitOp::BitNot => {
+                self.finish_int(Expr::BitNot(Box::new(left_val.expr)), left_val.read_epoch)
+            }
+            Some(right) if !op.is_unary() => {
+                let right_val = self.source_int(right)?;
+                self.finish_int(
+                    Expr::BitBinary(op, Box::new((left_val.expr, right_val.expr))),
+                    left_val.read_epoch.or(right_val.read_epoch),
+                )
+            }
+            _ => None,
+        }
+    }
+
     fn step_binary(
         &mut self,
         op: BinOp,
@@ -387,12 +384,10 @@ impl<'a> Builder<'a> {
         {
             let left_val = self.source_int(left)?;
             let right_val = self.source_int(right)?;
-            let expr = Expr::Binary(arith, Box::new((left_val.expr, right_val.expr)));
-            self.account_nodes(&expr)?;
-            return Some(Value::Int(IntValue {
-                expr,
-                read_epoch: left_val.read_epoch.or(right_val.read_epoch),
-            }));
+            return self.finish_int(
+                Expr::Binary(arith, Box::new((left_val.expr, right_val.expr))),
+                left_val.read_epoch.or(right_val.read_epoch),
+            );
         }
         if phase == Phase::Condition
             && let Some(cmp) = Comparison::from_binop(op)
@@ -565,6 +560,12 @@ impl<'a> Builder<'a> {
                 left,
                 right,
             } => (dst, self.step_binary(op, left, right, phase)?),
+            Instr::IntBit {
+                dst,
+                op,
+                left,
+                right,
+            } if !op.is_int64() => (dst, self.step_bitop(op, left, right)?),
             _ => return self.step_cell_or_global(instruction, phase),
         };
         write_slot(&mut self.slots, dst, value)

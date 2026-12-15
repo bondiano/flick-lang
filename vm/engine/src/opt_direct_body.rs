@@ -264,7 +264,8 @@ pub(super) fn is_hoistable_arg_instr(instr: &Instr) -> bool {
         | Instr::FieldSlot { .. }
         | Instr::Closure { .. }
         | Instr::VarGet { .. }
-        | Instr::ReadCell { .. } => true,
+        | Instr::ReadCell { .. }
+        | Instr::IntBit { .. } => true,
         Instr::Binary { op, .. } | Instr::Compute { op, .. } => {
             !matches!(op, BinOp::Arith(_, Num::BigInt))
         }

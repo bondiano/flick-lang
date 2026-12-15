@@ -189,3 +189,145 @@ fn int64_boundaries_agree_across_model_reference_engine_and_native_region() {
         );
     }
 }
+
+const BITOP_MODEL_DIFF_SRC: &str = r#"module App.BitopDiff exposing (main, pure_bitops)
+
+import Int64
+import List
+
+pure_bitops : Unit -> (Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64, Int64)
+let pure_bitops () =
+  let min_i = -2147483648
+  let min_l = -9223372036854775808i64
+  (
+    Int.shift_left 5 0,
+    Int.shift_right (-8) 0,
+    Int.shift_right_unsigned (-8) 0,
+    Int.shift_left 1 31,
+    Int.shift_left 1 32,
+    Int.shift_left 1 33,
+    Int.shift_left 1 (-1),
+    Int.shift_right min_i (-1),
+    Int.shift_right_unsigned min_i 31,
+    Int.shift_right_unsigned min_i (-1),
+    Int.bit_not min_i,
+    List.fold_left Int.bit_or 0 [1, 2, 4, 8],
+    Int64.shift_left 5i64 0,
+    Int64.shift_right (-8i64) 0,
+    Int64.shift_right_unsigned (-8i64) 0,
+    Int64.shift_left 1i64 63,
+    Int64.shift_left 1i64 64,
+    Int64.shift_left 1i64 65,
+    Int64.shift_left 1i64 (-1),
+    Int64.shift_right min_l (-1),
+    Int64.bit_xor (-1i64) 0x5555_5555_5555_5555i64,
+    List.fold_left Int64.bit_or 0i64 [1i64, 2i64, 4i64, 8i64],
+  )
+
+main : Unit -> String
+let main () =
+  let (a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, b0, b1, b2, b3, b4, b5, b6, b7, b8, b9) = pure_bitops ()
+  show a0 ++ "|" ++ show a1 ++ "|" ++ show a2 ++ "|" ++ show a3 ++ "|" ++ show a4 ++ "|"
+    ++ show a5 ++ "|" ++ show a6 ++ "|" ++ show a7 ++ "|" ++ show a8 ++ "|" ++ show a9 ++ "|"
+    ++ show a10 ++ "|" ++ show a11 ++ "|" ++ Int64.to_string b0 ++ "|" ++ Int64.to_string b1 ++ "|"
+    ++ Int64.to_string b2 ++ "|" ++ Int64.to_string b3 ++ "|" ++ Int64.to_string b4 ++ "|"
+    ++ Int64.to_string b5 ++ "|" ++ Int64.to_string b6 ++ "|" ++ Int64.to_string b7 ++ "|"
+    ++ Int64.to_string b8 ++ "|" ++ Int64.to_string b9
+"#;
+
+#[test]
+fn int_and_int64_bitops_agree_across_model_reference_engine_and_native_region() {
+    let modules = run::compile_source(BITOP_MODEL_DIFF_SRC).expect("compile bitop diff");
+    let model_prog = run::program(&modules);
+    let ran = run::run_main(
+        &model_prog,
+        &ModelPath::new("App.BitopDiff", "main"),
+        10_000_000,
+    );
+    let Outcome::Value(Term::Lit(ModelLit::String(model_text))) = ran.outcome else {
+        panic!(
+            "expected String outcome from flick-model, got {:?}",
+            ran.outcome
+        );
+    };
+    let model_text = model_text.as_ref();
+
+    let entry = Name::new("App.BitopDiff", "main");
+    let ir: Vec<_> = modules.iter().map(|m| (*m.ir).clone()).collect();
+    let program = perceus::lower(ir.iter().chain(build::builtin_modules()), &entry)
+        .expect("lower bitop diff");
+
+    let mut h_ref = Heap::new();
+    let r_ref = execute_program(&mut h_ref, &program, &entry, vec![Value::Unit], 10_000_000)
+        .expect("reference run");
+    let ref_text = h_ref.string(&r_ref.value).expect("ref string").to_owned();
+    h_ref.drop_value(r_ref.value).expect("drop ref");
+    h_ref.finish().expect("ref zero leaks");
+    assert_eq!(ref_text, model_text);
+
+    let mut h_eng = Heap::new();
+    let r_eng = engine::execute_program_outcome(
+        &mut h_eng,
+        &program,
+        &entry,
+        vec![Value::Unit],
+        10_000_000,
+    )
+    .expect("engine exec");
+    let ProgramOutcome::Returned(eng_val) = r_eng.outcome else {
+        panic!("unexpected engine outcome: {:?}", r_eng.outcome);
+    };
+    let eng_text = h_eng.string(&eng_val).expect("engine string").to_owned();
+    h_eng.drop_value(eng_val).expect("drop engine");
+    h_eng.finish().expect("engine zero leaks");
+    assert_eq!(eng_text, model_text);
+
+    let pure_entry = Name::new("App.BitopDiff", "pure_bitops");
+    let pure_program = perceus::lower(ir.iter().chain(build::builtin_modules()), &pure_entry)
+        .expect("lower pure_bitops");
+    let prepared = native::prepare(&pure_program, &pure_entry).expect("native prepare");
+    let mut h_nat = Heap::new();
+    let r_nat = native::execute_prepared_with_region_hook(
+        &mut h_nat,
+        &prepared,
+        vec![Value::Unit],
+        10_000_000,
+        HostMode::Deterministic,
+        RegionBailoutHook::None,
+    );
+    let ProgramOutcome::Returned(nat_val) = r_nat.report.outcome else {
+        panic!("unexpected native outcome: {:?}", r_nat.report.outcome);
+    };
+    let nat_dbg = render_value(&h_nat, &nat_val).expect("render native");
+    h_nat.drop_value(nat_val).expect("drop native");
+    h_nat.finish().expect("native zero leaks");
+
+    let mut h_pure_ref = Heap::new();
+    let r_pure_ref = execute_program(
+        &mut h_pure_ref,
+        &pure_program,
+        &pure_entry,
+        vec![Value::Unit],
+        10_000_000,
+    )
+    .expect("pure reference");
+    let ref_dbg = render_value(&h_pure_ref, &r_pure_ref.value).expect("render pure ref");
+    h_pure_ref
+        .drop_value(r_pure_ref.value)
+        .expect("drop pure ref");
+    h_pure_ref.finish().expect("pure ref zero leaks");
+    assert_eq!(nat_dbg, ref_dbg);
+
+    if native::is_native_regions_enabled() {
+        assert!(
+            r_nat.counters.region_calls >= 1,
+            "expected pure_bitops to run as a native region, got {:?}",
+            r_nat.counters
+        );
+        assert_eq!(
+            r_nat.counters.region_bailouts, 0,
+            "expected 0 region bailouts on pure_bitops, got {:?}",
+            r_nat.counters
+        );
+    }
+}

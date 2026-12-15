@@ -90,6 +90,12 @@ impl InstrKind {
                 num: Num::Int,
                 src: s1,
             },
+            Self::IntBit => Instr::IntBit {
+                dst,
+                op: super::opcode::BitOp::BitAnd,
+                left: ValueSource::Slot(s1),
+                right: Some(ValueSource::Slot(s2)),
+            },
             Self::Primitive => Instr::Primitive {
                 dst,
                 kind: Intrinsic::StringLength,

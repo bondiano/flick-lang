@@ -15,7 +15,7 @@ use super::emit_ops_arith::{
     emit_unbox_i64,
 };
 use super::emit_ops_cmp::{emit_compare_branch, emit_neg_or_not};
-use super::emit_ops_conv::{emit_fixed_width_intrinsic, is_inline_fixed_width};
+use super::emit_ops_conv::{emit_fixed_width_intrinsic, emit_int_bit_into, is_inline_fixed_width};
 use super::emit_ops_data::{
     emit_construct, emit_field, emit_field_slot, emit_project, emit_record,
 };
@@ -116,6 +116,17 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
         } => {
             let unboxed = em.ctx.facts.is_unboxed_i64(em.code, *dst);
             emit_binary_compute_into(em, *op, *left, *right, unboxed);
+            let d = em.slot(*dst);
+            em.f.instruction(&Instruction::LocalSet(d));
+        }
+        Instr::IntBit {
+            dst,
+            op,
+            left,
+            right,
+        } => {
+            let unboxed = em.ctx.facts.is_unboxed_i64(em.code, *dst);
+            emit_int_bit_into(em, *op, *left, *right, unboxed);
             let d = em.slot(*dst);
             em.f.instruction(&Instruction::LocalSet(d));
         }

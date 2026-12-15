@@ -3,8 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flick_core::ir::BinOp;
 use flick_core::ir::memory::{FixedWidthIntrinsic as Fw, Intrinsic, ListIntrinsic};
-use flick_core::ir::{BinOp, Lit, Pat, Rep};
 use flick_core::numeric::Num;
 
 use super::select::RegionPlan;
@@ -308,6 +308,13 @@ fn step_instr(
                 _ => ValueFact::Unknown,
             });
         }
+        Instr::IntBit { dst, op, .. } => {
+            slots[*dst] = Some(if op.is_int64() {
+                ValueFact::Int64
+            } else {
+                ValueFact::Int
+            });
+        }
         Instr::Primitive { dst, kind, .. } => {
             slots[*dst] = Some(match kind {
                 Intrinsic::FixedWidth(fw) if is_unboxed_i64_producer_fw(*fw) => ValueFact::Int64,
@@ -579,19 +586,4 @@ fn build_cfg_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<us
         blocks.push((start, end));
     }
     (blocks, bb_of_pc)
-}
-
-/// Checks if a pattern is a simple single-level constructor/literal/list check suitable
-/// for inline Wasm emission without calling `"flick_vm"::"prim_match"`.
-pub(crate) fn is_simple_flag_pattern(pattern: &Pat) -> bool {
-    match pattern {
-        Pat::Wild | Pat::Lit(Lit::Bool(_) | Lit::Int(_)) => true,
-        Pat::Tuple(items) => items.is_empty(),
-        Pat::List(items, rest) => items.is_empty() && rest.is_none(),
-        Pat::Con(con, items) => {
-            matches!(con.rep, Rep::Tagged)
-                && items.iter().all(|p| matches!(p, Pat::Wild | Pat::Bind(_)))
-        }
-        _ => false,
-    }
 }

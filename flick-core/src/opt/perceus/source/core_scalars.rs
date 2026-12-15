@@ -5,9 +5,10 @@ use std::f64::consts::PI;
 use flick_ir::memory::{
     BigIntIntrinsic, DebugIntrinsic, FixedWidthIntrinsic, FloatIntrinsic, IntIntrinsic,
 };
-use flick_ir::{Arith, Foreign, ForeignMode, Num};
+use flick_ir::{Arith, ExprKind, Foreign, ForeignMode, ItemKind, Num};
 
 use super::expr_builder::ExprBuilder;
+use super::foreign_intrinsic_adapter_valid;
 use super::lazy_scope::has_standard_shape;
 use super::{
     BinOp, Code, Env, Expr, Intrinsic, Lit, Local, Lower, LowerError, Name, Operation, Span, Stmt,
@@ -62,19 +63,72 @@ impl Lower<'_> {
         let expr = scalar_template(from, bind, value.stages.len(), span)?;
         Some(self.expr(&expr, &Env::new(), block))
     }
+
+    pub(super) fn try_saturated_scalar_bitop(
+        &mut self,
+        expr: &Expr,
+        env: &Env,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Option<Local>, LowerError> {
+        let mut cur = expr;
+        let mut applied = Vec::new();
+        while let ExprKind::App {
+            func,
+            arg,
+            arg_first,
+            ..
+        } = &cur.kind
+        {
+            applied.push((arg.as_ref(), *arg_first));
+            cur = func;
+        }
+        let ExprKind::Global { module, name, .. } = &cur.kind else {
+            return Ok(None);
+        };
+        let Some(&item) = self.sources.get(&Name::new(module, name)) else {
+            return Ok(None);
+        };
+        let ItemKind::Foreign(value) = &item.kind else {
+            return Ok(None);
+        };
+        let Some((from, bind)) = value.binding.module_export() else {
+            return Ok(None);
+        };
+        let Some(kind) = bitop_intrinsic(Some(from), bind, value.stages.len()) else {
+            return Ok(None);
+        };
+        if applied.len() != kind.arity()
+            || value.mode != ForeignMode::Pure
+            || !has_standard_shape(value)
+            || !foreign_intrinsic_adapter_valid(value, kind)
+        {
+            return Ok(None);
+        }
+        let args = match *applied.as_slice() {
+            [(arg0, _)] => vec![self.expr(arg0, env, block)?],
+            [(arg1, arg1_first), (arg0, _)] => {
+                let (l0, l1) = if arg1_first {
+                    let l1 = self.expr(arg1, env, block)?;
+                    let l0 = self.expr(arg0, env, block)?;
+                    (l0, l1)
+                } else {
+                    let l0 = self.expr(arg0, env, block)?;
+                    let l1 = self.expr(arg1, env, block)?;
+                    (l0, l1)
+                };
+                vec![l0, l1]
+            }
+            _ => return Ok(None),
+        };
+        block
+            .emit(Operation::Intrinsic { kind, args }, span)
+            .map(Some)
+    }
 }
 
-fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Intrinsic> {
+fn bitop_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Intrinsic> {
     let kind = match (from, bind) {
-        (Some("flick:rt"), "intParse") => Intrinsic::Int(IntIntrinsic::Parse),
-        (Some("flick:rt"), "intFromFloat") => Intrinsic::Int(IntIntrinsic::FromFloat),
-        (Some("flick:rt"), "intTruncate") => Intrinsic::Int(IntIntrinsic::Truncate),
-        (Some("flick:rt"), "intAbs") => Intrinsic::Int(IntIntrinsic::Abs),
-        (Some("flick:rt"), "intCheckedAdd") => Intrinsic::Int(IntIntrinsic::CheckedAdd),
-        (Some("flick:rt"), "intCheckedSub") => Intrinsic::Int(IntIntrinsic::CheckedSub),
-        (Some("flick:rt"), "intCheckedMul") => Intrinsic::Int(IntIntrinsic::CheckedMul),
-        (Some("flick:rt"), "intCheckedDiv") => Intrinsic::Int(IntIntrinsic::CheckedDiv),
-        (Some("flick:rt"), "intCheckedRem") => Intrinsic::Int(IntIntrinsic::CheckedRem),
         (Some("flick:rt"), "bitAnd") => Intrinsic::Int(IntIntrinsic::BitAnd),
         (Some("flick:rt"), "bitOr") => Intrinsic::Int(IntIntrinsic::BitOr),
         (Some("flick:rt"), "bitXor") => Intrinsic::Int(IntIntrinsic::BitXor),
@@ -84,19 +138,6 @@ fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Int
         (Some("flick:rt"), "shiftRightUnsignedInt") => {
             Intrinsic::Int(IntIntrinsic::ShiftRightUnsigned)
         }
-        (Some("flick:rt"), "showInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ShowInt64),
-        (Some("flick:rt"), "showUInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ShowUInt64),
-        (Some("flick:rt"), "toInt8") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt8),
-        (Some("flick:rt"), "toInt16") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt16),
-        (Some("flick:rt"), "toInt32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt32),
-        (Some("flick:rt"), "toInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt64),
-        (Some("flick:rt"), "toUInt8") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt8),
-        (Some("flick:rt"), "toUInt16") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt16),
-        (Some("flick:rt"), "toUInt32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt32),
-        (Some("flick:rt"), "toUInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt64),
-        (Some("flick:rt"), "toFloat32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToFloat32),
-        (Some("flick:rt"), "toFloat64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToFloat64),
-        (Some("flick:rt"), "toBigInt") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToBigInt),
         (Some("flick:rt"), "int64BitAnd") => {
             Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64BitAnd)
         }
@@ -116,6 +157,38 @@ fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Int
         (Some("flick:rt"), "int64ShiftRightUnsigned") => {
             Intrinsic::FixedWidth(FixedWidthIntrinsic::Int64ShiftRightUnsigned)
         }
+        _ => return None,
+    };
+    (kind.arity() == stages).then_some(kind)
+}
+
+fn scalar_intrinsic(from: Option<&str>, bind: &str, stages: usize) -> Option<Intrinsic> {
+    if let Some(kind) = bitop_intrinsic(from, bind, stages) {
+        return Some(kind);
+    }
+    let kind = match (from, bind) {
+        (Some("flick:rt"), "intParse") => Intrinsic::Int(IntIntrinsic::Parse),
+        (Some("flick:rt"), "intFromFloat") => Intrinsic::Int(IntIntrinsic::FromFloat),
+        (Some("flick:rt"), "intTruncate") => Intrinsic::Int(IntIntrinsic::Truncate),
+        (Some("flick:rt"), "intAbs") => Intrinsic::Int(IntIntrinsic::Abs),
+        (Some("flick:rt"), "intCheckedAdd") => Intrinsic::Int(IntIntrinsic::CheckedAdd),
+        (Some("flick:rt"), "intCheckedSub") => Intrinsic::Int(IntIntrinsic::CheckedSub),
+        (Some("flick:rt"), "intCheckedMul") => Intrinsic::Int(IntIntrinsic::CheckedMul),
+        (Some("flick:rt"), "intCheckedDiv") => Intrinsic::Int(IntIntrinsic::CheckedDiv),
+        (Some("flick:rt"), "intCheckedRem") => Intrinsic::Int(IntIntrinsic::CheckedRem),
+        (Some("flick:rt"), "showInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ShowInt64),
+        (Some("flick:rt"), "showUInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ShowUInt64),
+        (Some("flick:rt"), "toInt8") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt8),
+        (Some("flick:rt"), "toInt16") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt16),
+        (Some("flick:rt"), "toInt32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt32),
+        (Some("flick:rt"), "toInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToInt64),
+        (Some("flick:rt"), "toUInt8") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt8),
+        (Some("flick:rt"), "toUInt16") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt16),
+        (Some("flick:rt"), "toUInt32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt32),
+        (Some("flick:rt"), "toUInt64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToUInt64),
+        (Some("flick:rt"), "toFloat32") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToFloat32),
+        (Some("flick:rt"), "toFloat64") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToFloat64),
+        (Some("flick:rt"), "toBigInt") => Intrinsic::FixedWidth(FixedWidthIntrinsic::ToBigInt),
         (None, "Number.isNaN") => Intrinsic::Float(FloatIntrinsic::IsNaN),
         (None, "Number.isFinite") => Intrinsic::Float(FloatIntrinsic::IsFinite),
         (None, "Number.isInteger") => Intrinsic::Float(FloatIntrinsic::IsInteger),

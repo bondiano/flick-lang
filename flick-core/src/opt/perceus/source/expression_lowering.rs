@@ -71,6 +71,9 @@ impl Lower<'_> {
                 if let Some(kind) = saturated_hamt_intrinsic(expr) {
                     return self.saturated_hamt_intrinsic_expr(kind, expr, env, block, span);
                 }
+                if let Some(local) = self.try_saturated_scalar_bitop(expr, env, block, span)? {
+                    return Ok(local);
+                }
                 if let Some(local) = self.try_fallback_boundary_call(expr, env, block, false)? {
                     return Ok(local);
                 }

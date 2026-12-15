@@ -409,6 +409,7 @@ const fn value_instr_family(instr: &Instr) -> Option<&'static str> {
         | Instr::Compute { .. }
         | Instr::Not { .. }
         | Instr::Neg { .. }
+        | Instr::IntBit { .. }
         | Instr::Primitive { .. }
         | Instr::StringPredicate { .. } => Some("alu"),
         Instr::Dup { .. }
