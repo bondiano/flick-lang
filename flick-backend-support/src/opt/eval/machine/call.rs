@@ -122,23 +122,18 @@ impl<'a> Machine<'a, '_> {
                 let val = find_field(&fields, method).ok_or(StopReason::UnknownOp)?;
                 Ok(Control::Return(val.clone()))
             }
-            DictValue::Super { dict: inner, class } => match &*inner {
-                DictValue::Record(fields) => {
-                    let scan_steps = u32::try_from(fields.len()).unwrap_or(u32::MAX);
-                    self.budget.charge_steps(scan_steps)?;
-                    let (_, val) = fields
-                        .iter()
-                        .find(|(k, _)| k.strip_prefix('$') == Some(&*class))
-                        .ok_or(StopReason::UnknownOp)?;
-                    match val {
-                        Value::Dict(super_dict) => {
-                            self.enter_method((**super_dict).clone(), method, depth + 1)
-                        }
-                        _ => Err(StopReason::UnknownOp),
+            DictValue::Super { dict: inner, class } => {
+                match self.resolve_super_step(&inner, &class, depth + 1) {
+                    Ok(super_dict) => self.enter_method(super_dict, method, depth + 1),
+                    Err(StopReason::UnknownOp) => {
+                        self.eval_value_super_for_method(&inner, class, method)
                     }
+                    Err(reason) => Err(reason),
                 }
-                _ => Err(StopReason::UnknownOp),
-            },
+            }
+            DictValue::Value { module, name } => {
+                self.eval_value_dict_for_method(&module, &name, method)
+            }
             DictValue::Structural { class, fields } => {
                 if !shows_structure(&class, method, self.lang) {
                     return Err(StopReason::UnknownOp);
@@ -256,6 +251,28 @@ impl<'a> Machine<'a, '_> {
                 .get_dict(name, self.budget)?
                 .cloned()
                 .ok_or(StopReason::DynamicRead),
+            Dict::Value { module, name } => {
+                let bytes = SLOT_BYTES
+                    .saturating_add(u32::try_from(module.len()).unwrap_or(u32::MAX))
+                    .saturating_add(u32::try_from(name.len()).unwrap_or(u32::MAX));
+                self.budget.charge_bytes(bytes)?;
+                Ok(DictValue::Value {
+                    module: rc_str(module),
+                    name: rc_str(name),
+                })
+            }
+            Dict::Opened { binder, field } => match env.get(binder, self.budget)? {
+                Some(Value::Record(fields)) => {
+                    let scan_steps = u32::try_from(fields.len()).unwrap_or(u32::MAX);
+                    self.budget.charge_steps(scan_steps)?;
+                    match find_field(fields, field) {
+                        Some(Value::Dict(d)) => Ok((**d).clone()),
+                        Some(_) | None => Err(StopReason::UnsafeContext),
+                    }
+                }
+                Some(_) => Err(StopReason::UnsafeContext),
+                None => Err(StopReason::DynamicRead),
+            },
             Dict::Field(local) => match env.get(local, self.budget)? {
                 Some(Value::Dict(d)) => Ok((**d).clone()),
                 Some(_) => Err(StopReason::UnsafeContext),
@@ -263,13 +280,56 @@ impl<'a> Machine<'a, '_> {
             },
             Dict::Super { dict: inner, class } => {
                 let resolved = self.resolve_dict(inner, env, depth + 1)?;
-                let mut cur = &resolved;
-                while let DictValue::Super { dict: nested, .. } = cur {
-                    self.budget.charge_steps(1)?;
-                    cur = nested;
+                match self.resolve_super_step(&resolved, class, depth + 1) {
+                    Ok(super_val) => Ok(super_val),
+                    Err(StopReason::UnknownOp) => {
+                        let super_bytes = SLOT_BYTES
+                            .saturating_add(u32::try_from(class.len()).unwrap_or(u32::MAX));
+                        self.budget.charge_bytes(super_bytes)?;
+                        Ok(DictValue::Super {
+                            dict: Rc::new(resolved),
+                            class: rc_str(class),
+                        })
+                    }
+                    Err(reason) => Err(reason),
                 }
-                if let DictValue::Instance { module, name, args } = cur
-                    && args.is_empty()
+            }
+            _ => Err(StopReason::UnknownOp),
+        }
+    }
+
+    pub(super) fn resolve_super_step(
+        &mut self,
+        resolved: &DictValue<'a>,
+        class: &str,
+        depth: usize,
+    ) -> Result<DictValue<'a>, StopReason> {
+        self.budget.check_depth(self.frames.len() + depth)?;
+        match resolved {
+            DictValue::Record(fields) => {
+                let scan_steps = u32::try_from(fields.len()).unwrap_or(u32::MAX);
+                self.budget.charge_steps(scan_steps)?;
+                let (_, val) = fields
+                    .iter()
+                    .find(|(k, _)| k.strip_prefix('$') == Some(class))
+                    .ok_or(StopReason::UnknownOp)?;
+                match val {
+                    Value::Dict(super_dict) => Ok((**super_dict).clone()),
+                    _ => Err(StopReason::UnknownOp),
+                }
+            }
+            DictValue::Instance { module, name, args } => {
+                if let Some((context, super_dict)) = self.defs.super_dict(module, name, class)
+                    && context.len() == args.len()
+                {
+                    let base_bytes = u32::try_from(context.len())
+                        .unwrap_or(u32::MAX)
+                        .saturating_mul(SLOT_BYTES);
+                    let next_env =
+                        self.bind_dict_params(&Env::default(), &[], context, args, base_bytes)?;
+                    return self.resolve_dict(super_dict, &next_env, depth + 1);
+                }
+                if args.is_empty()
                     && let Some((num_mod, _)) = self.lang.get(Lang::Numeric)
                     && num_mod == &**module
                     && let Some(num_suffix) = name.rsplit(' ').next()
@@ -294,15 +354,66 @@ impl<'a> Machine<'a, '_> {
                         args: empty_dicts(),
                     });
                 }
-                let super_bytes =
-                    SLOT_BYTES.saturating_add(u32::try_from(class.len()).unwrap_or(u32::MAX));
-                self.budget.charge_bytes(super_bytes)?;
-                Ok(DictValue::Super {
-                    dict: Rc::new(resolved),
-                    class: rc_str(class),
-                })
+                Err(StopReason::UnknownOp)
             }
-            _ => Err(StopReason::UnknownOp),
+            DictValue::Super {
+                dict: nested,
+                class: nested_class,
+            } => {
+                self.budget.charge_steps(1)?;
+                let mid = self.resolve_super_step(nested, nested_class, depth + 1)?;
+                self.resolve_super_step(&mid, class, depth + 1)
+            }
+            DictValue::Structural { .. } | DictValue::Value { .. } => Err(StopReason::UnknownOp),
+        }
+    }
+
+    fn eval_value_dict_for_method(
+        &mut self,
+        module: &str,
+        name: &str,
+        method: &'a str,
+    ) -> Result<Control<'a>, StopReason> {
+        let Some((dicts, body)) = self.defs.value(module, name) else {
+            return Err(StopReason::UnknownOp);
+        };
+        if !dicts.is_empty() {
+            return Err(StopReason::UnknownOp);
+        }
+        self.push_frame(FrameKind::DictMethod { method }, Env::default())?;
+        self.enter_global(body, Env::default())
+    }
+
+    fn eval_value_super_for_method(
+        &mut self,
+        inner: &DictValue<'a>,
+        outer_class: Rc<str>,
+        method: &'a str,
+    ) -> Result<Control<'a>, StopReason> {
+        let mut classes = vec![outer_class];
+        let mut cur = inner;
+        loop {
+            match cur {
+                DictValue::Super { dict, class } => {
+                    self.budget.charge_steps(1)?;
+                    classes.push(Rc::clone(class));
+                    cur = dict;
+                }
+                DictValue::Value { module, name } => {
+                    let Some((dicts, body)) = self.defs.value(module, name) else {
+                        return Err(StopReason::UnknownOp);
+                    };
+                    if !dicts.is_empty() {
+                        return Err(StopReason::UnknownOp);
+                    }
+                    self.push_frame(FrameKind::DictMethod { method }, Env::default())?;
+                    for class in classes {
+                        self.push_frame(FrameKind::DictSuper { class }, Env::default())?;
+                    }
+                    return self.enter_global(body, Env::default());
+                }
+                _ => return Err(StopReason::UnknownOp),
+            }
         }
     }
 }

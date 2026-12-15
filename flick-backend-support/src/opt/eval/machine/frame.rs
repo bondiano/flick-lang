@@ -48,6 +48,10 @@ pub(super) enum FrameKind<'a> {
     AppReady { first: Value<'a>, arg_first: bool },
     /// Applying resolved dictionaries to an evaluated dictionary abstraction.
     ApplyDicts { dicts: Rc<Vec<DictValue<'a>>> },
+    /// Projecting a superclass from an evaluated named dictionary value.
+    DictSuper { class: Rc<str> },
+    /// Resolving a class method after evaluating a named dictionary value.
+    DictMethod { method: &'a str },
     /// Conditional branch selection after evaluating condition.
     If {
         then_expr: &'a Expr,

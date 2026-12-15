@@ -175,6 +175,8 @@ mod eval_definitions_tests;
 mod eval_generate_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod eval_primitives_tests;
+#[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]
+mod eval_show_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod eval_structural_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]

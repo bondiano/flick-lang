@@ -23,7 +23,7 @@ use super::Generics;
 use super::types::subst_types;
 use super::walk::respan;
 use crate::Known;
-use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
+use crate::ir::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 
 /// A generic function or method offered across modules: its quantified type
 /// parameters, dictionary parameters, dictionary constraints, and body.
@@ -166,10 +166,42 @@ pub(super) fn specialize_with_types(
 }
 
 /// The type and dictionary parameters and body of the value `name` of
-/// `module`, or of the method `<instance>#<method>` and the dictionaries of
-/// its instance's context, when its body names only what `exported` allows
-/// of `module`, so a copy in another module can reach all it uses.
+/// `module`, or of the method `<instance>#<method>` or superclass dictionary
+/// `<instance>^<super_class>` over its instance's context, when its body names
+/// only what `exported` allows of `module`, so a copy in another module can
+/// reach all it uses.
 pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) -> Option<Generic> {
+    // `<instance>^<super_class>`: a unique superclass dictionary of an instance
+    if let Some((instance, super_class)) = name.split_once('^') {
+        let (context, super_dict, span) = module.items.iter().find_map(|item| {
+            let ItemKind::Instance { info, .. } = &item.kind else {
+                return None;
+            };
+            if info.name != instance {
+                return None;
+            }
+            let mut matches = info.supers.iter().filter(|(c, _)| c == super_class);
+            let (_, dict) = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            Some((info.context.as_slice(), dict, item.span))
+        })?;
+        let body = Expr::new(
+            ExprKind::Dicts(
+                Box::new(Expr::new(ExprKind::Lit(Lit::Unit), span)),
+                vec![super_dict.clone()],
+            ),
+            span,
+        );
+        return Some(Generic {
+            type_params: Vec::new(),
+            dicts: context.to_vec(),
+            dict_constraints: Vec::new(),
+            body,
+            projection: None,
+        });
+    }
     // `<instance>#<method>`: a method of an instance, over its context
     let method = name.split_once('#');
     let (type_params, dicts, dict_constraints, body) =

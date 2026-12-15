@@ -68,6 +68,17 @@ impl<'a> Machine<'a, '_> {
                 },
                 _ => Err(StopReason::UnknownOp),
             },
+            FrameKind::DictSuper { class } => match value {
+                Value::Dict(dict) => {
+                    let super_dict = self.resolve_super_step(&dict, &class, 0)?;
+                    Ok(Control::Return(Value::Dict(Rc::new(super_dict))))
+                }
+                _ => Err(StopReason::UnsafeContext),
+            },
+            FrameKind::DictMethod { method } => match value {
+                Value::Dict(dict) => self.enter_method((*dict).clone(), method, 0),
+                _ => Err(StopReason::UnsafeContext),
+            },
             FrameKind::If {
                 then_expr,
                 else_expr,
