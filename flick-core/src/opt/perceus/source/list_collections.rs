@@ -7,7 +7,7 @@
 //! tails and `ListConcat` are a quadratic-copy baseline; this makes no linear-time
 //! or FBIP claim.
 use super::kept_for_call;
-use flick_ir::memory::Intrinsic;
+use flick_ir::memory::{Intrinsic, ListCallbackIntrinsic};
 use flick_ir::{
     Adapter, Arith, Constructor, Copies, Foreign, ForeignMode, Num, Rep, ResultAdapter, Shape,
 };
@@ -142,20 +142,31 @@ fn supports(value: &Foreign, kind: Collection) -> bool {
 
 pub(super) fn expression(value: &Foreign, span: Span) -> Option<Expr> {
     let kind = kind(value)?;
+    if matches!(
+        kind,
+        Collection::FlatMap | Collection::Fold | Collection::FoldRight
+    ) {
+        return None;
+    }
     supports(value, kind).then(|| Builder(span).collection(kind))
 }
 
-/// Exact pure observer bindings that lower directly to an O(1) intrinsic.
+/// Exact pure collection and observer bindings that lower directly to VM intrinsics.
 pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
-    predicates::intrinsic(value)
-}
-
-/// Templates whose readonly-array ABI needs a shallow `ArrayToList` boundary.
-pub(super) fn array_expression(value: &Foreign, span: Span) -> Option<Expr> {
-    predicates::expression(value, span).or_else(|| {
-        (kind(value) == Some(Collection::FlatMap) && supports(value, Collection::FlatMap))
-            .then(|| Builder(span).flat_map())
-    })
+    if let Some(kind) = predicates::intrinsic(value) {
+        return Some(kind);
+    }
+    let kind = kind(value)?;
+    if !supports(value, kind) {
+        return None;
+    }
+    let cb = match kind {
+        Collection::Fold => ListCallbackIntrinsic::Fold,
+        Collection::FoldRight => ListCallbackIntrinsic::FoldRight,
+        Collection::FlatMap => ListCallbackIntrinsic::FlatMap,
+        _ => return None,
+    };
+    Some(Intrinsic::ListCallback(cb))
 }
 
 // Private, hygienic binders: these closed templates never mention user locals
@@ -263,11 +274,11 @@ impl Builder {
         match kind {
             Collection::Map => self.map(),
             Collection::Map2 => self.map2(),
-            Collection::FlatMap => self.flat_map(),
-            Collection::Fold => self.fold(),
-            Collection::FoldRight => self.fold_right(),
             Collection::Hash => self.hash(),
             Collection::Equals | Collection::Compare => self.compare(kind),
+            Collection::FlatMap | Collection::Fold | Collection::FoldRight => {
+                unreachable!("collection lowered as Intrinsic::ListCallback")
+            }
         }
     }
     fn map(&self) -> Expr {
@@ -335,62 +346,6 @@ impl Builder {
                 self.lambda(
                     &["input"],
                     self.apply("loop", vec![self.lit(Lit::Int(7)), self.local("input")]),
-                ),
-            ),
-        )
-    }
-    fn fold(&self) -> Expr {
-        // Transfer the accumulator through the callback exactly once, before
-        // visiting the next element. Empty input returns the seed untouched.
-        let more = self.block(
-            vec![Stmt::let_bind(
-                Self::bind("next"),
-                self.apply("callback", vec![self.local("acc"), self.local("head")]),
-            )],
-            self.apply("loop", vec![self.local("next"), self.local("tail")]),
-        );
-        let body = self.at(ExprKind::Match(
-            Box::new(self.local("items")),
-            vec![
-                Self::arm(Self::empty(), self.local("acc")),
-                Self::arm(Self::cons("head", "tail"), more),
-            ],
-        ));
-        self.lambda(
-            &["callback"],
-            self.block(
-                vec![self.function("loop", &["acc", "items"], body)],
-                self.lambda(
-                    &["acc", "input"],
-                    self.apply("loop", vec![self.local("acc"), self.local("input")]),
-                ),
-            ),
-        )
-    }
-    fn fold_right(&self) -> Expr {
-        // Recurse before even the first curried application of the callback:
-        // a pure callback may already diverge or defect at that first stage.
-        let more = self.block(
-            vec![Stmt::let_bind(
-                Self::bind("rest"),
-                self.apply("loop", vec![self.local("acc"), self.local("tail")]),
-            )],
-            self.apply("callback", vec![self.local("head"), self.local("rest")]),
-        );
-        let body = self.at(ExprKind::Match(
-            Box::new(self.local("items")),
-            vec![
-                Self::arm(Self::empty(), self.local("acc")),
-                Self::arm(Self::cons("head", "tail"), more),
-            ],
-        ));
-        self.lambda(
-            &["callback"],
-            self.block(
-                vec![self.function("loop", &["acc", "items"], body)],
-                self.lambda(
-                    &["acc", "input"],
-                    self.apply("loop", vec![self.local("acc"), self.local("input")]),
                 ),
             ),
         )

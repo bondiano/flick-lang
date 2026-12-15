@@ -163,6 +163,29 @@ impl Machine<'_, '_> {
             }
             return self.exec_update_cell_slow(base, var, &handle, op, Value::Int(a), right_val);
         }
+        if op == BinOp::ListConcat {
+            let right_val = self.read_source_at(base, right)?;
+            if let Err(err) = self.take_reg_at(base, var) {
+                self.scratch.push(right_val);
+                return Err(err);
+            }
+            let slot = match self.heap.var_contents_mut(self.execution, &handle) {
+                Ok(slot) => slot,
+                Err(err) => {
+                    self.scratch.push(right_val);
+                    return Err(err);
+                }
+            };
+            let left_val = mem::replace(slot, Value::Unit);
+            let result = stdlib::eval_list_concat_owned(
+                self.heap,
+                left_val,
+                right_val,
+                &mut FuelCounter(&mut self.fuel),
+            )?;
+            *self.heap.var_contents_mut(self.execution, &handle)? = result;
+            return Ok(());
+        }
         let left_rep = self
             .heap
             .var_contents(self.execution, &handle)?

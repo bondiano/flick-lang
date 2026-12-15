@@ -392,6 +392,8 @@ fn stage2_operations_and_intrinsics_round_trip() {
         &[
             Intrinsic::ListRange,
             Intrinsic::ListSortBy,
+            Intrinsic::ListCallback(ListCallbackIntrinsic::FindIndex),
+            Intrinsic::ListCallback(ListCallbackIntrinsic::Fold),
             Intrinsic::LazyMake,
             Intrinsic::LazyMakeLocal,
             Intrinsic::LazyForce,

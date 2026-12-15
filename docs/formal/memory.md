@@ -133,11 +133,19 @@ resuming discontinues the captured frames through `Destination::Discontinue`
 
 Tail-call optimization reuses the current frame in place when it has no
 remaining instructions, locals, frame-owned variables/iterators, or recovery
-boundary. List tail patterns (`[x, ...rest]`) produce O(1) `Data::ListSlice`
-views over the flat backing list instead of copying tails, `List.range`
-lowers to linear `Intrinsic::ListRange`, and `List.sort` / `List.sort_by` /
-`List.sort_with` lower to linear `Intrinsic::ListSortBy` (resumable native
-merge sort over comparator closures across Reference and Engine frames). `flick-model/tests/model/memory_stage2.rs`
+boundary. List tail patterns (`[x, ...rest]`) and slice intrinsics
+(`take`, `drop`, `slice`, `take_right`, `drop_right`) produce O(1)
+`Data::ListSlice` views over the flat backing list instead of copying tails,
+`List.range` lowers to linear `Intrinsic::ListRange`, `List.sort` /
+`List.sort_by` / `List.sort_with` lower to linear `Intrinsic::ListSortBy`
+(resumable native merge sort over comparator closures across Reference and
+Engine frames), callback list operations (`map_indexed`, `filter`, `filter_map`,
+`flat_map`, `find`, `find_index`, `any`, `all`, `partition`, `fold_left`,
+`fold_right`) lower to linear `Intrinsic::ListCallback` (resumable continuation
+state machines supporting early exit, algebraic effects, and direct Engine frame
+reuse), and consuming `++` (`BinOp::ListConcat`) appends in place in amortized
+O(1) time when the receiver has a uniquely owned backing while preserving
+immutable slice semantics when shared. `flick-model/tests/model/memory_stage2.rs`
 pins 89/91 `tests/run/model.txt` cases (all except the two dynamic `Layer.effect`
 cases deferred to Stage 4), newly unlocked Stage 2 `tests/run` and `tests/rt`
 cases, and fuel-prefix sweeps with external aliases across destructuring,

@@ -168,6 +168,7 @@ define_opcode_table! {
     HostService => ("host_service", Some("intrinsic"), Impure, WorkerCond, Never, Dynamic, Fallthrough),
     Cli => ("cli", Some("intrinsic"), Impure, Denied("a command-line operation"), Never, Dynamic, Fallthrough),
     ListSortBy => ("list_sort_by", Some("intrinsic"), Impure, Local, Never, Dynamic, Call),
+    ListCb => ("list_cb", Some("intrinsic"), Impure, Local, Never, Dynamic, Call),
     #[cfg(not(target_arch = "wasm32"))]
     NativeFfi => ("native_ffi", None, Impure, Denied("a native C FFI call"), Never, Dynamic, Call),
     #[cfg(feature = "vm-plugins")]

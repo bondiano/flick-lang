@@ -5,18 +5,18 @@
 use std::cmp::Ordering;
 use std::str;
 
-use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic, ListIntrinsic};
+use flick_core::ir::memory::{FloatIntrinsic, IntIntrinsic, Intrinsic};
 use flick_core::numeric::{Arith, Num, int_arith};
 use flick_core::opt::{js_log, js_number, json_string};
 
 use super::layout::{
-    BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_KIND_MASK, OBJ_LIST_SLICE, OBJ_RECORD, OBJ_STRING,
-    OBJ_TAGGED, OBJ_UTF16, RegionIntrinsic, SCRATCH_ARGS_ADDR, SMALL_FLOAT32, SMALL_INT8,
-    SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_NOMINAL, TAG_PTR,
-    TAG_UNIT, is_tagged, nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num,
-    val_tag,
+    BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_KIND_MASK, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16,
+    RegionIntrinsic, SCRATCH_ARGS_ADDR, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8,
+    SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_NOMINAL, TAG_PTR, TAG_UNIT, is_tagged,
+    nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num, val_tag,
 };
 use super::runtime_cmp::values_order;
+use super::runtime_list_ops::exec_list_intrinsic;
 use super::runtime_ops::{ArenaCtx, small_bits};
 use crate::native::backend::ArenaHost;
 use flick_vm_stdlib::primitives::show_utf16_string;
@@ -308,67 +308,6 @@ fn show_val(ctx: &ArenaCtx<'_>, v: u64) -> Option<String> {
                 }
                 _ => None,
             }
-        }
-        _ => None,
-    }
-}
-
-fn exec_list_intrinsic(ctx: &mut ArenaCtx<'_>, op: ListIntrinsic, args: &[u64]) -> Option<u64> {
-    if op == ListIntrinsic::Length {
-        let len = ctx.list_or_tuple_len(args[0])?;
-        return Some(val_int(i32::try_from(len).unwrap_or(i32::MAX)));
-    }
-    let some_tag = ctx.tables().tag_ids.get("Prelude.Option.Some").copied()? as u32;
-    let none_tag = ctx.tables().tag_ids.get("Prelude.Option.None").copied()? as u32;
-    let list_tag = ctx.tables().tag_ids.get("$list").copied()? as u32;
-    match op {
-        ListIntrinsic::Get => {
-            if !is_tagged(args[0]) || val_tag(args[0]) != TAG_INT {
-                return None;
-            }
-            let idx = val_payload32(args[0]) as i32;
-            let (backing, off, len) = ctx.list_view(args[1])?;
-            if let Ok(i) = u32::try_from(idx)
-                && i < len
-            {
-                let item = ctx.read_u64(backing + 16 + (off + i) * 8)?;
-                ctx.alloc_tagged(some_tag, 1, &[item], false)
-            } else {
-                ctx.alloc_tagged(none_tag, 0, &[], false)
-            }
-        }
-        ListIntrinsic::Take | ListIntrinsic::Drop => {
-            if !is_tagged(args[0]) || val_tag(args[0]) != TAG_INT {
-                return None;
-            }
-            let n = u32::try_from((val_payload32(args[0]) as i32).max(0)).unwrap_or(0);
-            let (backing, off, len) = ctx.list_view(args[1])?;
-            let cut = n.min(len);
-            let (new_off, new_len) = if op == ListIntrinsic::Take {
-                (off, cut)
-            } else {
-                (off + cut, len - cut)
-            };
-            if new_len == 0 {
-                return ctx.alloc_tagged(list_tag, 0, &[], false);
-            }
-            let ptr = ctx.alloc_bytes(16)?;
-            ctx.write_u32(ptr, OBJ_LIST_SLICE);
-            ctx.write_u32(ptr + 4, new_len);
-            ctx.write_u32(ptr + 8, backing);
-            ctx.write_u32(ptr + 12, new_off);
-            Some(val_ptr(ptr))
-        }
-        ListIntrinsic::Reverse => {
-            let (backing, off, len) = ctx.list_view(args[0])?;
-            if !ctx.charge_fuel(u64::from(len)) {
-                return None;
-            }
-            let mut elems = Vec::with_capacity(len as usize);
-            for i in (0..len).rev() {
-                elems.push(ctx.read_u64(backing + 16 + (off + i) * 8)?);
-            }
-            ctx.alloc_tagged(list_tag, elems.len() as u32, &elems, false)
         }
         _ => None,
     }

@@ -50,6 +50,7 @@ mod machine_drive;
 mod machine_entry;
 mod machine_fast_loop;
 mod machine_frame;
+mod machine_list_cb;
 mod machine_list_sort;
 mod machine_native;
 #[cfg(feature = "wasm-region-emit")]

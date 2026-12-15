@@ -31,18 +31,29 @@ mod tests {
                     module.name,
                     foreign.name
                 );
-                let template = expression(foreign, item.span).expect("exact live adapter");
-                assert!(free(&template).is_empty());
-                pure(&template);
-                assert_eq!(
-                    callback_mentions(&template),
-                    1,
-                    "one callback application site per loop iteration"
-                );
-                let program = lower([module], &memory::Name::new(&module.name, &foreign.name))
-                    .expect("ordinary template lowers");
-                assert_eq!(memory::validate_program(&program), Ok(()));
-                assert!(program.functions.len() > 2);
+                if matches!(
+                    kind,
+                    Collection::Fold | Collection::FoldRight | Collection::FlatMap
+                ) {
+                    assert!(intrinsic(foreign).is_some(), "intrinsic for {kind:?}");
+                    assert!(expression(foreign, item.span).is_none());
+                    let program = lower([module], &memory::Name::new(&module.name, &foreign.name))
+                        .expect("intrinsic lowers");
+                    assert_eq!(memory::validate_program(&program), Ok(()));
+                } else {
+                    let template = expression(foreign, item.span).expect("exact live adapter");
+                    assert!(free(&template).is_empty());
+                    pure(&template);
+                    assert_eq!(
+                        callback_mentions(&template),
+                        1,
+                        "one callback application site per loop iteration"
+                    );
+                    let program = lower([module], &memory::Name::new(&module.name, &foreign.name))
+                        .expect("ordinary template lowers");
+                    assert_eq!(memory::validate_program(&program), Ok(()));
+                    assert!(program.functions.len() > 2);
+                }
                 for (index, mutate) in mutations(foreign).into_iter().enumerate() {
                     let mut changed = module.clone();
                     let ItemKind::Foreign(value) = &mut changed
@@ -58,6 +69,11 @@ mod tests {
                     mutation_count += 1;
                     assert!(
                         expression(value, item.span).is_none(),
+                        "{} mutation {index}: {value:#?}",
+                        foreign.name
+                    );
+                    assert!(
+                        intrinsic(value).is_none(),
                         "{} mutation {index}: {value:#?}",
                         foreign.name
                     );
@@ -219,65 +235,10 @@ mod sequencing_tests {
             _ => panic!("ordinary pure local application"),
         }
     }
-    fn arguments(expression: &Expr) -> Vec<&str> {
-        let mut expression = expression;
-        let mut args = Vec::new();
-        while let ExprKind::App { func, arg, .. } = &expression.kind {
-            let ExprKind::Local(name) = &arg.kind else {
-                panic!("explicitly bound local argument")
-            };
-            args.push(name.as_str());
-            expression = func;
-        }
-        args.reverse();
-        args
-    }
     #[test]
-    fn right_fold_recurses_before_the_first_callback_stage_with_head_then_accumulator() {
+    fn map_and_hash_evaluate_callback_once_before_recursive_step() {
         let builder = Builder(Span::new(FileId::new(0), 0, 0));
-        let expression = builder.collection(Collection::FoldRight);
-        let ExprKind::Lambda { params, body } = &expression.kind else {
-            panic!("callback stage")
-        };
-        assert_eq!(params.len(), 1);
-        let ExprKind::Block(functions, final_stages) = &body.kind else {
-            panic!("closed local loop")
-        };
-        assert_eq!(functions.len(), 1);
-        let ExprKind::Lambda { params, body } = &final_stages.kind else {
-            panic!("seed and input remain callable stages")
-        };
-        assert_eq!(params.len(), 2);
-        assert_eq!(callee(body), "$collection.loop");
-        assert_eq!(arguments(body), ["$collection.acc", "$collection.input"]);
-        let Stmt::Fun { value, .. } = &functions[0] else {
-            panic!("loop")
-        };
-        let ExprKind::Lambda { body, .. } = &value.kind else {
-            panic!("loop parameters")
-        };
-        let ExprKind::Match(_, arms) = &body.kind else {
-            panic!("list traversal")
-        };
-        let ExprKind::Block(statements, callback) = &arms[1].body.kind else {
-            panic!("explicit recursion-before-callback sequencing")
-        };
-        assert_eq!(statements.len(), 1);
-        let Stmt::Let { value: recur, .. } = &statements[0] else {
-            panic!("tail result bound first")
-        };
-        assert_eq!(callee(recur), "$collection.loop");
-        assert_eq!(arguments(recur), ["$collection.acc", "$collection.tail"]);
-        assert_eq!(callee(callback), "$collection.callback");
-        assert_eq!(
-            arguments(callback),
-            ["$collection.head", "$collection.rest"]
-        );
-    }
-    #[test]
-    fn map_hash_and_fold_evaluate_callback_once_before_recursive_step() {
-        let builder = Builder(Span::new(FileId::new(0), 0, 0));
-        for kind in [Collection::Map, Collection::Hash, Collection::Fold] {
+        for kind in [Collection::Map, Collection::Hash] {
             let expression = builder.collection(kind);
             let ExprKind::Lambda { body, .. } = &expression.kind else {
                 panic!("callback stage")
@@ -312,7 +273,7 @@ mod sequencing_tests {
                     };
                     assert_eq!(callee(recur), "$collection.loop");
                 }
-                Collection::Hash | Collection::Fold => {
+                Collection::Hash => {
                     assert_eq!(statements.len(), 1);
                     assert_eq!(callee(result), "$collection.loop");
                 }

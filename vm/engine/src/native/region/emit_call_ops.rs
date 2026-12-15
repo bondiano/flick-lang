@@ -203,10 +203,21 @@ pub(crate) fn emit_apply(
         return;
     }
 
+    let d = em.slot(dst);
+    let f = em.slot(function);
+    let a = em.slot(argument);
+    emit_indirect_apply(em, d, f, a, is_tail);
+}
+
+pub(crate) fn emit_indirect_apply(
+    em: &mut FnEmitter<'_, '_>,
+    dst_local: u32,
+    fn_local: u32,
+    arg_local: u32,
+    is_tail: bool,
+) {
     emit_fuel_tick(&mut em.f);
-    let fslot = em.slot(function);
-    let aslot = em.slot(argument);
-    em.f.instruction(&Instruction::LocalGet(fslot));
+    em.f.instruction(&Instruction::LocalGet(fn_local));
     em.f.instruction(&Instruction::LocalTee(em.s_i64_0));
 
     // Must be tagged
@@ -268,7 +279,7 @@ pub(crate) fn emit_apply(
 
     if is_tail {
         em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
-        em.f.instruction(&Instruction::LocalGet(aslot));
+        em.f.instruction(&Instruction::LocalGet(arg_local));
         em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
         em.f.instruction(&Instruction::ReturnCallIndirect {
             type_index: em.ctx.apply_type_idx,
@@ -277,14 +288,13 @@ pub(crate) fn emit_apply(
     } else {
         emit_stack_enter(em);
         em.f.instruction(&Instruction::LocalGet(em.s_i64_0));
-        em.f.instruction(&Instruction::LocalGet(aslot));
+        em.f.instruction(&Instruction::LocalGet(arg_local));
         em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
         em.f.instruction(&Instruction::CallIndirect {
             type_index: em.ctx.apply_type_idx,
             table_index: 0,
         });
-        let d = em.slot(dst);
-        em.f.instruction(&Instruction::LocalSet(d));
+        em.f.instruction(&Instruction::LocalSet(dst_local));
         emit_stack_leave(em);
         em.emit_check_bail_or_unwind();
     }

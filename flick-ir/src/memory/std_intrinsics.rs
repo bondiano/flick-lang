@@ -305,6 +305,54 @@ impl ListIntrinsic {
     }
 }
 
+/// Resumable callback-taking list intrinsics for `packages/std/src/List/Core.fl`,
+/// `packages/core/src/Instances.fl`, and `packages/std/src/Std/Base.fl`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListCallbackIntrinsic {
+    MapIndexed,
+    Filter,
+    FilterMap,
+    FlatMap,
+    Find,
+    FindIndex,
+    Any,
+    All,
+    Partition,
+    Fold,
+    FoldRight,
+}
+
+impl ListCallbackIntrinsic {
+    pub const fn arity(self) -> usize {
+        match self {
+            Self::Fold | Self::FoldRight => 3,
+            Self::MapIndexed
+            | Self::Filter
+            | Self::FilterMap
+            | Self::FlatMap
+            | Self::Find
+            | Self::FindIndex
+            | Self::Any
+            | Self::All
+            | Self::Partition => 2,
+        }
+    }
+
+    pub const fn callback_arity(self) -> usize {
+        match self {
+            Self::MapIndexed | Self::Fold | Self::FoldRight => 2,
+            Self::Filter
+            | Self::FilterMap
+            | Self::FlatMap
+            | Self::Find
+            | Self::FindIndex
+            | Self::Any
+            | Self::All
+            | Self::Partition => 1,
+        }
+    }
+}
+
 /// Pure non-callback `ReadonlyRecord` map intrinsics for `packages/core/src/Record.fl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RecordIntrinsic {

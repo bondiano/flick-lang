@@ -228,7 +228,7 @@ impl Machine<'_, '_> {
         }
     }
 
-    fn match_binary_closure(&self, callee: &Value) -> Option<(usize, bool)> {
+    pub(super) fn match_binary_closure(&self, callee: &Value) -> Option<(usize, bool)> {
         if self.image.binary_closures.is_empty() {
             return None;
         }
@@ -299,7 +299,7 @@ impl Machine<'_, '_> {
         self.push_call(direct_code, call_args, End::ListSort { state, dst })
     }
 
-    fn extract_binary_captures(&self, cmp: &Value) -> Option<Vec<Value>> {
+    pub(super) fn extract_binary_captures(&self, cmp: &Value) -> Option<Vec<Value>> {
         let Value::Object(tok) = cmp else {
             return None;
         };

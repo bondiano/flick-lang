@@ -3,9 +3,10 @@
 use std::collections::BTreeMap;
 use std::mem;
 
+use flick_core::ir::BinOp;
 use flick_core::ir::memory::{self, Exit, Function, Instruction, Local, Operation};
 use flick_vm_core::{Data, Error, Heap, Unmetered, Value};
-use flick_vm_stdlib::{eval_binary, eval_neg, eval_not};
+use flick_vm_stdlib::{eval_binary, eval_list_concat_owned, eval_neg, eval_not};
 
 const DENSE_LOCALS: usize = 256;
 
@@ -419,6 +420,9 @@ fn operation(heap: &mut Heap, locals: &mut Locals, value: &Operation) -> Result<
         Operation::Binary { op, left, right } => {
             let left = take(locals, *left)?;
             let right = take(locals, *right)?;
+            if *op == BinOp::ListConcat {
+                return eval_list_concat_owned(heap, left, right, &mut Unmetered);
+            }
             let result = eval_binary(heap, *op, &left, &right, &mut Unmetered)?;
             heap.drop_values(vec![left, right])?;
             Ok(result)

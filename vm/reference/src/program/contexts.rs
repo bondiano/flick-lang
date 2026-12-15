@@ -126,6 +126,7 @@ impl Machine<'_, '_> {
             }
             Intrinsic::Cli(op) => self.cli_intrinsic(op, binding)?,
             Intrinsic::ListSortBy => self.list_sort_intrinsic(binding)?,
+            Intrinsic::ListCallback(op) => self.list_cb_intrinsic(op, binding)?,
             _ => unreachable!("control and metered intrinsics dispatched above"),
         }
         Ok(())
@@ -349,6 +350,54 @@ impl Machine<'_, '_> {
             ListSortStep::Call { callee, arg, state } => {
                 self.scratch.extend([callee, arg]);
                 self.apply_fresh(Destination::ListSort { state, binding })
+            }
+        }
+    }
+
+    fn list_cb_intrinsic(
+        &mut self,
+        op: ListCallbackIntrinsic,
+        binding: Local,
+    ) -> Result<(), Error> {
+        let list = self.scratch.pop().expect("list callback list operand");
+        let acc = if op.arity() == 3 {
+            Some(self.scratch.pop().expect("list callback seed operand"))
+        } else {
+            None
+        };
+        let cb = self.scratch.pop().expect("list callback closure operand");
+        let step = stdlib::start_list_cb(
+            self.heap,
+            op,
+            cb,
+            acc,
+            list,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_cb_step(step, binding)
+    }
+
+    fn complete_list_cb_step(
+        &mut self,
+        state: ListCbState,
+        binding: Local,
+    ) -> Result<(), Error> {
+        let returned = self.pending.take().expect("list callback return");
+        let step = stdlib::resume_list_cb(
+            state,
+            self.heap,
+            returned,
+            &mut FuelCounter(&mut self.fuel),
+        )?;
+        self.drive_list_cb_step(step, binding)
+    }
+
+    fn drive_list_cb_step(&mut self, step: ListCbStep, binding: Local) -> Result<(), Error> {
+        match step {
+            ListCbStep::Return(value) => self.store(binding, value),
+            ListCbStep::Call { callee, arg, state } => {
+                self.scratch.extend([callee, arg]);
+                self.apply_fresh(Destination::ListCb { state, binding })
             }
         }
     }

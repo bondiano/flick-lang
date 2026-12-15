@@ -6,7 +6,7 @@
 
 use flick_core::ir::memory::{
     AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
-    LocalArrayIntrinsic, ValueRep,
+    ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -120,6 +120,11 @@ impl InstrKind {
                 dst,
                 cmp: s1,
                 list: s2,
+            },
+            Self::ListCb => Instr::ListCb {
+                dst,
+                op: ListCallbackIntrinsic::MapIndexed,
+                args: args_var(),
             },
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi => Instr::NativeFfi {

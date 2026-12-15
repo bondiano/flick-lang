@@ -115,6 +115,7 @@ impl Machine<'_, '_> {
             | Destination::RaiseFromCatch
             | Destination::CliStep { .. }
             | Destination::ListSort { .. }
+            | Destination::ListCb { .. }
             | Destination::HostApplyChain { .. }
             | Destination::DiscardFinalizer => false,
         }

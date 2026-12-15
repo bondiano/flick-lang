@@ -32,6 +32,7 @@ impl Instr {
             Self::HostService { .. } => InstrKind::HostService,
             Self::Cli { .. } => InstrKind::Cli,
             Self::ListSortBy { .. } => InstrKind::ListSortBy,
+            Self::ListCb { .. } => InstrKind::ListCb,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { .. } => InstrKind::NativeFfi,
             #[cfg(feature = "vm-plugins")]
@@ -189,6 +190,7 @@ impl Instr {
             | Self::HostService { .. }
             | Self::Cli { .. }
             | Self::ListSortBy { .. }
+            | Self::ListCb { .. }
             | Self::Construct { .. }
             | Self::DropReuse { .. }
             | Self::Reuse { .. }
@@ -320,6 +322,7 @@ impl Instr {
             | Self::HostService { .. }
             | Self::Cli { .. }
             | Self::ListSortBy { .. }
+            | Self::ListCb { .. }
             | Self::Construct { .. }
             | Self::DropReuse { .. }
             | Self::Reuse { .. }

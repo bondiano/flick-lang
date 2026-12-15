@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use flick_ir::memory::ListIntrinsic;
+use flick_ir::memory::{ListCallbackIntrinsic, ListIntrinsic};
 use flick_ir::{Foreign, ForeignMode};
 
 use super::expr_builder::{ExprBuilder, arm};
@@ -29,6 +29,9 @@ impl Lower<'_> {
         }
         if from == "flick:rt" && bind == "listSortBy" && stages == 2 {
             return Some(self.intrinsic(Intrinsic::ListSortBy, false, vec![], block, span));
+        }
+        if let Some(kind) = list_callback_intrinsic(from, bind, stages) {
+            return Some(self.intrinsic(Intrinsic::ListCallback(kind), false, vec![], block, span));
         }
         if let Some(expr) = core_data_template(from, bind, stages, span)
             .or_else(|| super::core_lists_cb::template(from, bind, stages, span))
@@ -116,6 +119,23 @@ fn list_intrinsic(from: &str, bind: &str, stages: usize) -> Option<ListIntrinsic
         _ => return None,
     };
     (kind.arity() == stages).then_some(kind)
+}
+
+fn list_callback_intrinsic(from: &str, bind: &str, stages: usize) -> Option<ListCallbackIntrinsic> {
+    if from != "flick:rt" {
+        return None;
+    }
+    let kind = match bind {
+        "listMapIndexed" => ListCallbackIntrinsic::MapIndexed,
+        "listFilter" => ListCallbackIntrinsic::Filter,
+        "listFilterMap" => ListCallbackIntrinsic::FilterMap,
+        "listFind" => ListCallbackIntrinsic::Find,
+        "listFindIndex" => ListCallbackIntrinsic::FindIndex,
+        "listAll" => ListCallbackIntrinsic::All,
+        "listPartition" => ListCallbackIntrinsic::Partition,
+        _ => return None,
+    };
+    (stages == 2).then_some(kind)
 }
 
 fn core_data_template(from: &str, bind: &str, stages: usize, span: Span) -> Option<Expr> {

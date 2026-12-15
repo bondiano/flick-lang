@@ -185,6 +185,7 @@ impl Instr {
             Self::Primitive { args, .. }
             | Self::HostService { args, .. }
             | Self::Cli { args, .. }
+            | Self::ListCb { args, .. }
             | Self::Closure { captures: args, .. }
             | Self::Call { args, .. }
             | Self::TailCall { args, .. }
@@ -367,6 +368,7 @@ impl Instr {
             | Self::HostService { dst, .. }
             | Self::Cli { dst, .. }
             | Self::ListSortBy { dst, .. }
+            | Self::ListCb { dst, .. }
             | Self::Construct { dst, .. }
             | Self::DropReuse { dst, .. }
             | Self::Reuse { dst, .. }

@@ -110,6 +110,7 @@ impl Machine<'_, '_> {
                 state.drain_roots(&mut roots);
                 self.heap.drop_values(roots)?;
             }
+            Destination::ListCb { state, .. } => self.unwind_list_cb(*state)?,
             Destination::GenerateStrict { items, .. } => self.heap.drop_values(items)?,
             Destination::GeneratorStep { gen_id, .. } => {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {
@@ -211,6 +212,12 @@ impl Machine<'_, '_> {
 
     fn unwind_lazy(&mut self, lazy: &LazyHandle) -> Result<(), Error> {
         kernel_lazy::unwind_lazy(self, lazy)
+    }
+
+    fn unwind_list_cb(&mut self, state: primitives::ListCbState) -> Result<(), Error> {
+        let mut roots = Vec::new();
+        state.drain_roots(&mut roots);
+        self.heap.drop_values(roots)
     }
 
     pub(super) fn reset_lazy_or_handoff(&mut self, lazy: &LazyHandle) -> Result<(), Error> {

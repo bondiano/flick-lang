@@ -4,7 +4,7 @@ use std::mem;
 
 use flick_core::ir::memory::{
     AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
-    LocalArrayIntrinsic, ValueRep,
+    ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -153,6 +153,11 @@ pub enum Instr {
         dst: usize,
         cmp: usize,
         list: usize,
+    },
+    ListCb {
+        dst: usize,
+        op: ListCallbackIntrinsic,
+        args: Vec<usize>,
     },
     #[cfg(not(target_arch = "wasm32"))]
     NativeFfi {

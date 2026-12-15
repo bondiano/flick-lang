@@ -254,6 +254,14 @@ impl Machine<'_, '_> {
         left_val: Value,
         right_val: Value,
     ) -> Result<Value, Error> {
+        if op == BinOp::ListConcat {
+            return stdlib::eval_list_concat_owned(
+                self.heap,
+                left_val,
+                right_val,
+                &mut FuelCounter(&mut self.fuel),
+            );
+        }
         self.scratch.push(left_val);
         self.scratch.push(right_val);
         let res = stdlib::eval_binary_slice(
