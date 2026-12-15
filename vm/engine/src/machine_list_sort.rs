@@ -130,6 +130,61 @@ impl Machine<'_, '_> {
         None
     }
 
+    #[inline]
+    fn fast_scalar_compare(&self, left: FlatVal, right: FlatVal) -> Option<Ordering> {
+        if let (Some(a), Some(b)) = (left.as_int(), right.as_int()) {
+            Some(a.cmp(&b))
+        } else if let (Some(a), Some(b)) = (left.as_unboxed_float(), right.as_unboxed_float()) {
+            if a.is_nan() || b.is_nan() {
+                Some(a.is_nan().cmp(&b.is_nan()))
+            } else {
+                a.partial_cmp(&b)
+            }
+        } else if let (Ok(a), Ok(b)) = (self.heap.as_int64(left), self.heap.as_int64(right)) {
+            Some(a.cmp(&b))
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    pub(super) fn try_fast_compare_ord_branch(
+        &mut self,
+        base: usize,
+        left_slot: usize,
+        right_slot: usize,
+        targets: [usize; 3],
+        sync: &mut BudgetSync,
+    ) -> Option<Result<usize, Error>> {
+        if left_slot == right_slot {
+            return None;
+        }
+        let left = self.registers[base + left_slot];
+        let right = self.registers[base + right_slot];
+        let ord = self.fast_scalar_compare(left, right)?;
+        if !self.consume_fast_fuel(sync, 1) {
+            return Some(Err(Error::OutOfFuel));
+        }
+        self.registers[base + left_slot] = FlatVal::UNINIT;
+        self.registers[base + right_slot] = FlatVal::UNINIT;
+        if left.is_ptr()
+            && let Err(err) = self.heap.drop_val(left)
+        {
+            let _ = self.heap.drop_val(right);
+            return Some(Err(err));
+        }
+        if right.is_ptr()
+            && let Err(err) = self.heap.drop_val(right)
+        {
+            return Some(Err(err));
+        }
+        Some(Ok(match ord {
+            Ordering::Less => targets[0],
+            Ordering::Equal => targets[1],
+            Ordering::Greater => targets[2],
+        }))
+    }
+
     pub(super) fn try_fast_primitive_compare(
         &mut self,
         base: usize,
@@ -142,19 +197,7 @@ impl Machine<'_, '_> {
         }
         let left = self.registers[base + args[0]];
         let right = self.registers[base + args[1]];
-        let ord = if let (Some(a), Some(b)) = (left.as_int(), right.as_int()) {
-            a.cmp(&b)
-        } else if let (Some(a), Some(b)) = (left.as_unboxed_float(), right.as_unboxed_float()) {
-            if a.is_nan() || b.is_nan() {
-                a.is_nan().cmp(&b.is_nan())
-            } else {
-                a.partial_cmp(&b).expect("non-NaN floating comparison")
-            }
-        } else if let (Ok(a), Ok(b)) = (self.heap.as_int64(left), self.heap.as_int64(right)) {
-            a.cmp(&b)
-        } else {
-            return None;
-        };
+        let ord = self.fast_scalar_compare(left, right)?;
         if !self.consume_fast_fuel(sync, 1) {
             return Some(Err(Error::OutOfFuel));
         }

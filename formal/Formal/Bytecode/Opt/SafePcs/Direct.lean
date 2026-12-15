@@ -296,4 +296,62 @@ theorem returnMulti_step_safe_in {Bad : CodeId → Nat → Prop}
                   · exact actionSafe_pure ⟨hrest, trivial, hcs, hfbs⟩
           | _ => exact actionSafe_pure ⟨hrest, trivial, hcs, hfbs⟩
 
+theorem listGetBranch_step_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat}
+    {lgDst : Option Local} {lgIdx lgLst lgSome lgNone : Nat}
+    (hfpc : f.pc = some (code, pcNext))
+    (hsome_ok : ¬ Bad code lgSome)
+    (hframes : FramesSafe Bad (f :: rest))
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOpt bp s f rest (.listGetBranch lgDst lgIdx lgLst lgSome lgNone)) := by
+  simp only [stepOpt]
+  cases ht : takeLocals f [lgIdx, lgLst] with
+  | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+  | some p =>
+      rcases p with ⟨vs, f1⟩
+      have hpc1 : f1.pc = some (code, pcNext) := (takeLocals_pc ht).trans hfpc
+      refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+      intro g hg; simp only [List.mem_cons] at hg
+      rcases hg with rfl | hg
+      · cases lgDst with
+        | none =>
+            intro c pc hp
+            simp [jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+        | some d =>
+            intro c pc hp
+            simp [Frame.setLocal, jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+      · exact hrest g hg
+
+theorem compareOrdBranch_step_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat}
+    {coLeft coRight coLt coEq coGt : Nat}
+    (hfpc : f.pc = some (code, pcNext))
+    (hlt_ok : ¬ Bad code coLt)
+    (hframes : FramesSafe Bad (f :: rest))
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOpt bp s f rest (.compareOrdBranch coLeft coRight coLt coEq coGt)) := by
+  simp only [stepOpt]
+  cases ht : takeLocals f [coLeft, coRight] with
+  | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+  | some p =>
+      rcases p with ⟨vs, f1⟩
+      have hpc1 : f1.pc = some (code, pcNext) := (takeLocals_pc ht).trans hfpc
+      refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+      intro g hg; simp only [List.mem_cons] at hg
+      rcases hg with rfl | hg
+      · intro c pc hp
+        simp [jump, hpc1] at hp
+        obtain ⟨rfl, rfl⟩ := hp; exact hlt_ok
+      · exact hrest g hg
+
 end Flick.Bytecode

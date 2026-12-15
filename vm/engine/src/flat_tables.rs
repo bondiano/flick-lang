@@ -2,8 +2,6 @@
 //! patterns attached to [`Prepared`] so Engine execution incurs zero runtime
 //! string allocations on `Construct`, `Match`, `Record`, and `Field` paths.
 
-use std::collections::BTreeSet;
-
 use flick_vm_core::flat::patterns::CompiledFlatPat;
 use flick_vm_core::flat::{FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag};
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
@@ -54,7 +52,8 @@ impl FlatPreparedTables {
         for entry in &prepared.dict_pool {
             match &entry.kind {
                 PoolNodeKind::Record { fields } => {
-                    pool_records.push(Some(compile_record_fields(fields, |(n, _)| n.as_str())));
+                    let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+                    pool_records.push(Some(compile_record_names(&names)));
                 }
                 _ => pool_records.push(None),
             }
@@ -86,9 +85,8 @@ impl FlatPreparedTables {
                     }
                     Instr::Record { fields, .. } | Instr::ReuseRecord { fields, .. } => {
                         let idx = u32::try_from(tables.records.len()).expect("aux overflow");
-                        tables
-                            .records
-                            .push(compile_record_fields(fields, |(n, _)| n.as_str()));
+                        let names: Vec<&str> = fields.iter().map(|(n, _)| n.as_str()).collect();
+                        tables.records.push(compile_record_names(&names));
                         idx
                     }
                     Instr::Update { labels, .. } => {
@@ -115,22 +113,26 @@ impl FlatPreparedTables {
     }
 }
 
-fn compile_record_fields<T>(fields: &[T], name_of: impl Fn(&T) -> &str) -> CompiledRecordSpec {
-    let mut seen = BTreeSet::new();
+fn compile_record_names(names: &[&str]) -> CompiledRecordSpec {
     let mut duplicate = None;
-    let mut raw_fields: Vec<FieldId> = Vec::with_capacity(fields.len());
-    let mut keyed: Vec<(&str, FieldId, usize)> = Vec::with_capacity(fields.len());
-    for (i, item) in fields.iter().enumerate() {
-        let name = name_of(item);
-        if duplicate.is_none() && !seen.insert(name) {
+    let mut raw_fields: Vec<FieldId> = Vec::with_capacity(names.len());
+    let mut keyed: Vec<(&str, FieldId, usize)> = Vec::with_capacity(names.len());
+    for (i, &name) in names.iter().enumerate() {
+        let fid = intern_field(name);
+        if duplicate.is_none() && raw_fields.contains(&fid) {
             duplicate = Some(name.to_owned());
         }
-        let fid = intern_field(name);
         raw_fields.push(fid);
         keyed.push((name, fid, i));
     }
     let raw_shape = intern_shape(&raw_fields);
-    keyed.sort_by(|(a, _, _), (b, _, _)| canonical_record_key_cmp(a, b));
+    for i in 1..keyed.len() {
+        let mut j = i;
+        while j > 0 && canonical_record_key_cmp(keyed[j - 1].0, keyed[j].0).is_gt() {
+            keyed.swap(j - 1, j);
+            j -= 1;
+        }
+    }
     let shape_fields: Vec<FieldId> = keyed.iter().map(|&(_, fid, _)| fid).collect();
     let shape = intern_shape(&shape_fields);
     let canon_perm = keyed.into_iter().map(|(_, _, idx)| idx).collect();

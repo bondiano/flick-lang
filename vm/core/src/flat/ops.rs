@@ -167,6 +167,18 @@ impl FlatHeap {
         ordinary_fields: usize,
         fields: &[FlatVal],
     ) -> FlatVal {
+        if fields.is_empty() && ordinary_fields == 0 && !tag.as_str().starts_with('$') {
+            return FlatVal::nominal(tag.raw());
+        }
+        self.construct_tagged_boxed(tag, ordinary_fields, fields)
+    }
+
+    pub fn construct_tagged_boxed(
+        &mut self,
+        tag: TagId,
+        ordinary_fields: usize,
+        fields: &[FlatVal],
+    ) -> FlatVal {
         let flags = if ordinary_fields == fields.len() {
             OBJ_FLAG_ORDINARY_TAG
         } else {
@@ -195,6 +207,9 @@ impl FlatHeap {
     }
 
     pub fn tagged_info(&self, val: FlatVal) -> Result<(TagId, usize, usize), Error> {
+        if let Some(raw_tag) = val.as_nominal_tag_id() {
+            return Ok((TagId::from_raw(raw_tag), 0, 0));
+        }
         let ptr = self.check_ptr(val)?;
         let w0 = self.words[ptr as usize];
         if word0_kind(w0) != OBJ_TAGGED {
@@ -224,6 +239,9 @@ impl FlatHeap {
         expected_tag: TagId,
         expected_arity: usize,
     ) -> Option<u32> {
+        if expected_arity == 0 && val == FlatVal::nominal(expected_tag.raw()) {
+            return Some(0);
+        }
         let ptr = self.check_ptr(val).ok()?;
         let w0 = self.words[ptr as usize];
         if word0_kind(w0) != OBJ_TAGGED {

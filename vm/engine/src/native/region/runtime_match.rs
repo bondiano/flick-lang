@@ -68,7 +68,13 @@ fn exec_match(ctx: &mut ArenaCtx<'_>, pat: &Pat, root: u64, flag_only: bool) -> 
         }
         return ctx.alloc_tagged(match_tag, 1, &[val_bool(false)], false);
     };
-    bindings.sort_by(|a, b| a.0.cmp(b.0));
+    for i in 1..bindings.len() {
+        let mut j = i;
+        while j > 0 && bindings[j - 1].0 > bindings[j].0 {
+            bindings.swap(j - 1, j);
+            j -= 1;
+        }
+    }
     let mut fields = Vec::with_capacity(1 + bindings.len());
     fields.push(val_bool(true));
     for (_, place) in bindings {

@@ -136,16 +136,22 @@ impl Instr {
             Self::TailCallDirect(_) => InstrKind::TailCallDirect,
             Self::ReturnMulti { .. } => InstrKind::ReturnMulti,
             Self::ListGetBranch { .. } => InstrKind::ListGetBranch,
+            Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
         }
     }
 
     /// Invokes `f` for every compiled function code index referenced directly by
     /// this instruction.
+    pub fn for_each_code_ref(&self, mut f: impl FnMut(usize)) {
+        self.for_each_code_ref_dyn(&mut f);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub fn for_each_code_ref(&self, mut f: impl FnMut(usize)) {
+    fn for_each_code_ref_dyn(&self, f: &mut dyn FnMut(usize)) {
         match self {
             Self::Call { code, .. }
             | Self::TailCall { code, .. }
@@ -272,6 +278,7 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::ListGetBranch { .. }
+            | Self::CompareOrdBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -286,11 +293,16 @@ impl Instr {
 
     /// Invokes `f` for every global index referenced directly by this instruction
     /// (including guard globals on specialized instructions).
+    pub fn for_each_global_ref(&self, mut f: impl FnMut(usize)) {
+        self.for_each_global_ref_dyn(&mut f);
+    }
+
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive match over every Instr variant"
     )]
-    pub fn for_each_global_ref(&self, mut f: impl FnMut(usize)) {
+    fn for_each_global_ref_dyn(&self, f: &mut dyn FnMut(usize)) {
         match self {
             Self::Global { global, .. } => f(*global),
             Self::ClosureSpec(op) => {
@@ -415,6 +427,7 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::ListGetBranch { .. }
+            | Self::CompareOrdBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }

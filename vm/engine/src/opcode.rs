@@ -679,6 +679,17 @@ pub enum Instr {
         some_pc: usize,
         none_pc: usize,
     },
+    /// Fused 3-way primitive comparison and `Ordering` branch (`#1849`):
+    /// consumes `left` and `right`, compares them identically to
+    /// `Intrinsic::PrimitiveCompare`, and jumps directly to `lt_pc`, `eq_pc`,
+    /// or `gt_pc` without constructing an `Ordering` value.
+    CompareOrdBranch {
+        left: usize,
+        right: usize,
+        lt_pc: usize,
+        eq_pc: usize,
+        gt_pc: usize,
+    },
 }
 
 /// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],

@@ -293,18 +293,18 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858`)
-  models the ten bytecode preparation optimization passes (`poolClosedDicts`,
+  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849`)
+  models the eleven bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
   `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
-  `optimizeScalarizeCalls`, `optimizeJoinCalls`, and `optimizeListGet`, chained in `optimizeAll`) over fuel-erased
+  `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, and `optimizeCompareOrd`, chained in `optimizeAll`) over fuel-erased
   bidirectional trace-and-outcome simulation (`PassSim`), proving each pass
   sound (`poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`,
   `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`,
-  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, and `optimizeAll_sim`) and composing
+  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, `compareOrd_sim`, and `optimizeAll_sim`) and composing
   end to end with `translate_correct` (`PassSim.compose_translate`,
   `directCall_translate_correct`, `scalarizeCall_translate_correct`,
-  `joinCalls_translate_correct`, `listGet_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
+  `joinCalls_translate_correct`, `listGet_translate_correct`, `compareOrd_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
   (`FlatHeap/{Layout,Sim}.lean`, `#1820`) models the Engine's 8-byte NaN-boxed
   `FlatVal` representation and `FlatHeap` compact inline headers/slots with
   interned `TagId`/`FieldId`/`ShapeId` tables, proving encoding tag injectivity

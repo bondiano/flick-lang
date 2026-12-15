@@ -11,6 +11,7 @@ use std::mem;
 use flick_core::ir::Lit;
 
 use crate::hooks::{VmHooks, charge};
+use crate::primitives::sort_named_utf16_values;
 use flick_vm_core::{Data, DictionaryValue, Error, Heap, Value};
 
 use super::args::{self, Action};
@@ -386,7 +387,7 @@ fn invoke_param_parser(
 
 fn finish_parsing(mut state: CliRunState, heap: &mut Heap) -> Result<CliStep, Error> {
     let mut fields = mem::take(&mut state.built_fields);
-    fields.sort_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+    sort_named_utf16_values(&mut fields);
     let handler = state.handler.take();
     let options = match heap.record(fields) {
         Ok(v) => v,

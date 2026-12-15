@@ -315,6 +315,14 @@ pub fn export_value(
             captures: Vec::new(),
         }));
     }
+    if let Some(raw_tag) = val.as_nominal_tag_id() {
+        return Ok(alloc_cold_tagged(
+            cold,
+            TagId::from_raw(raw_tag).as_str(),
+            0,
+            Vec::new(),
+        ));
+    }
     if let Ok((heap_id, exec, idx)) = flat.owner_parts(val) {
         let out_heap = if heap_id == flat.identity() {
             cold.identity

@@ -142,6 +142,17 @@ impl Machine<'_, '_> {
             count_native,
         };
 
+        macro_rules! reload_top {
+            ($this:expr, $img:expr, $code:ident, $pc:ident, $base:ident, $instrs:ident, $blens:ident) => {{
+                let top = $this.frames.last().expect("running frame");
+                $code = top.code;
+                $pc = top.pc;
+                $base = top.base;
+                $instrs = $img.functions[$code].instructions.as_slice();
+                $blens = &$img.functions[$code].block_len;
+            }};
+        }
+
         let top = self.frames.last().expect("running frame");
         let mut code = top.code;
         let mut pc = top.pc;
@@ -232,6 +243,29 @@ impl Machine<'_, '_> {
                     }
                     Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                 },
+                Instr::CompareOrdBranch {
+                    left,
+                    right,
+                    lt_pc,
+                    eq_pc,
+                    gt_pc,
+                } => {
+                    if let Some(res) = self.try_fast_compare_ord_branch(
+                        base,
+                        *left,
+                        *right,
+                        [*lt_pc, *eq_pc, *gt_pc],
+                        &mut sync,
+                    ) {
+                        match res {
+                            Ok(next_pc) => {
+                                pc = next_pc;
+                                continue;
+                            }
+                            Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                        }
+                    }
+                }
                 Instr::GuardInlined { callee, miss_pc } => {
                     let mut ok = self.guard_mode == GuardMode::Normal
                         && self.sandbox.max_stack_depth.is_none();
@@ -342,12 +376,7 @@ impl Machine<'_, '_> {
                     {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("caller frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 Instr::Return { value } if self.can_fast_store_return() => {
@@ -360,12 +389,7 @@ impl Machine<'_, '_> {
                     {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("caller frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 Instr::Return { value } if self.can_fast_list_sort_return() => {
@@ -378,12 +402,7 @@ impl Machine<'_, '_> {
                     {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("list sort continuation frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 Instr::Return { value } if self.can_fast_list_cb_return() => {
@@ -396,12 +415,7 @@ impl Machine<'_, '_> {
                     {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("list cb continuation frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 Instr::ReturnUnit if self.can_fast_list_cb_return() => {
@@ -415,12 +429,7 @@ impl Machine<'_, '_> {
                     ) {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("list cb continuation frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 Instr::ReturnUnit if self.can_fast_store_return() => {
@@ -429,12 +438,7 @@ impl Machine<'_, '_> {
                     {
                         return (sync.total_steps, exit);
                     }
-                    let caller = self.frames.last().expect("caller frame");
-                    code = caller.code;
-                    pc = caller.pc;
-                    base = caller.base;
-                    instrs = image.functions[code].instructions.as_slice();
-                    block_lens = &image.functions[code].block_len;
+                    reload_top!(self, image, code, pc, base, instrs, block_lens);
                     continue;
                 }
                 other if is_straight_line_batchable(other) => {
@@ -463,12 +467,7 @@ impl Machine<'_, '_> {
             if next_budget == 0 {
                 return (sync.total_steps, FastExit::Continue);
             }
-            let top = self.frames.last().expect("running frame");
-            code = top.code;
-            pc = top.pc;
-            base = top.base;
-            instrs = image.functions[code].instructions.as_slice();
-            block_lens = &image.functions[code].block_len;
+            reload_top!(self, image, code, pc, base, instrs, block_lens);
         }
     }
 }

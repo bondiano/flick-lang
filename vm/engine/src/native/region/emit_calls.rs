@@ -282,6 +282,19 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
                     leaders.insert(pc + 1);
                 }
             }
+            Instr::CompareOrdBranch {
+                lt_pc,
+                eq_pc,
+                gt_pc,
+                ..
+            } => {
+                leaders.insert(*lt_pc);
+                leaders.insert(*eq_pc);
+                leaders.insert(*gt_pc);
+                if pc + 1 < len {
+                    leaders.insert(pc + 1);
+                }
+            }
             Instr::Jump { target }
             | Instr::GuardInlined {
                 miss_pc: target, ..

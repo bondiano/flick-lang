@@ -131,6 +131,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::Branch { .. }
                 | Instr::CompareBranch { .. }
                 | Instr::ListGetBranch { .. }
+                | Instr::CompareOrdBranch { .. }
         ) || is_plugin_call(instr)
     })
 }
@@ -168,6 +169,12 @@ pub(super) fn entry_applies_impure_closure(
                 none_pc: else_pc,
                 ..
             } => Some((*then_pc).min(*else_pc)),
+            Instr::CompareOrdBranch {
+                lt_pc,
+                eq_pc,
+                gt_pc,
+                ..
+            } => Some((*lt_pc).min(*eq_pc).min(*gt_pc)),
             _ => None,
         })
         .filter(|&pc| pc > 0)

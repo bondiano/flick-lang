@@ -185,7 +185,8 @@ impl Machine<'_, '_> {
             true,
             true,
         )?;
-        self.finish_primitive(dst, res)
+        self.finish_primitive(dst, res)?;
+        self.deliver_host_interrupt_after_host_call()
     }
 
     #[cold]

@@ -219,7 +219,13 @@ fn find_ret_agg_ctor(
                 if *dst == ret_slot && (2..=MAX_SCALAR_AGG_FIELDS).contains(&fields.len()) =>
             {
                 let mut pairs: Vec<(String, usize)> = fields.clone();
-                pairs.sort_by(|a, b| a.0.cmp(&b.0));
+                for i in 1..pairs.len() {
+                    let mut j = i;
+                    while j > 0 && pairs[j - 1].0 > pairs[j].0 {
+                        pairs.swap(j - 1, j);
+                        j -= 1;
+                    }
+                }
                 let mut uniq = BTreeSet::new();
                 let mut labels = Vec::with_capacity(pairs.len());
                 let mut slots = Vec::with_capacity(pairs.len());

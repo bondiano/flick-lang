@@ -115,7 +115,13 @@ impl<'a> FrameNames<'a> {
     /// binds captures, parameters and helper arguments in no source order.
     pub fn dedup(values: Vec<(usize, DebugValue)>) -> Vec<DebugValue> {
         let mut values = values;
-        values.sort_by_key(|(order, _)| *order);
+        for i in 1..values.len() {
+            let mut j = i;
+            while j > 0 && values[j - 1].0 > values[j].0 {
+                values.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         let mut out: Vec<DebugValue> = Vec::with_capacity(values.len());
         for (_, value) in values {
             if let Some(same) = out.iter_mut().find(|known| known.name == value.name) {
@@ -124,7 +130,13 @@ impl<'a> FrameNames<'a> {
                 out.push(value);
             }
         }
-        out.sort_by(|a, b| a.name.cmp(&b.name));
+        for i in 1..out.len() {
+            let mut j = i;
+            while j > 0 && out[j - 1].name > out[j].name {
+                out.swap(j - 1, j);
+                j -= 1;
+            }
+        }
         out
     }
 }

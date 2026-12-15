@@ -12,7 +12,7 @@ use crate::machine_state::RegVal;
 use crate::native::backend::ArenaHost;
 use crate::native::hooks::RegionBailoutKind;
 use crate::opcode::Prepared as EnginePrepared;
-use flick_vm_core::flat::{FlatHeap, FlatVal};
+use flick_vm_core::flat::{FlatHeap, FlatVal, TagId};
 
 fn intern_tag_host(host: &mut dyn ArenaHost, tag: &str) -> u32 {
     if let Some(&id) = host.host_data().tables.tag_ids.get(tag) {
@@ -132,6 +132,11 @@ fn marshal_flat(
                         .copied()
                         .unwrap_or(UNKNOWN_TABLE_IDX);
                     results.push(val_static_closure(code, tid));
+                } else if let Some(raw_tag) = val.as_nominal_tag_id() {
+                    let tag_str = TagId::from_raw(raw_tag).as_str();
+                    let tag_id = intern_tag_host(host, tag_str);
+                    let out = alloc_tagged_mem(host, tag_id, 0, &[], false, false)?;
+                    results.push(out);
                 } else {
                     marshal_ptr(
                         host,

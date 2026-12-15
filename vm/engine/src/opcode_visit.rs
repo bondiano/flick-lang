@@ -170,7 +170,8 @@ impl Instr {
                 index: left,
                 list: right,
                 ..
-            } => {
+            }
+            | Self::CompareOrdBranch { left, right, .. } => {
                 f(*left);
                 f(*right);
             }
@@ -495,6 +496,7 @@ impl Instr {
             | Self::ReturnMulti { .. }
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
+            | Self::CompareOrdBranch { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }
             | Self::UnpackOwned { .. } => None,

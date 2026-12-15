@@ -308,7 +308,13 @@ fn parse_section_directory(
         slices.insert(tag, &bytes[start..end]);
     }
 
-    ranges.sort_unstable_by_key(|&(start, _, _)| start);
+    for i in 1..ranges.len() {
+        let mut j = i;
+        while j > 0 && ranges[j - 1].0 > ranges[j].0 {
+            ranges.swap(j - 1, j);
+            j -= 1;
+        }
+    }
     for pair in ranges.windows(2) {
         if pair[0].1 > pair[1].0 {
             return Err(ImageError::Corrupt(format!(

@@ -28,21 +28,21 @@ use super::opt_slots::{instr_reads_slot, instr_writes_slot};
 use super::opt_tail_fwd::forward_tail_calls;
 
 /// Hard cap on synthesized direct entry-point functions per prepared image.
-const MAX_DIRECT_FUNCTIONS: usize = 256;
+pub(super) const MAX_DIRECT_FUNCTIONS: usize = 256;
 const DET_DIRECT_CODE_BASE: CodeId = 0xA000_0000;
 static SESSION_DIRECT_CODE_NEXT: AtomicU32 = AtomicU32::new(0xB000_0000);
 
 #[derive(Clone)]
-struct GlobalTarget {
-    init_code: usize,
-    arity: usize,
-    direct_code: usize,
+pub(super) struct GlobalTarget {
+    pub(super) init_code: usize,
+    pub(super) arity: usize,
+    pub(super) direct_code: usize,
 }
 
 #[derive(Clone)]
-struct LocalTarget {
-    arity: usize,
-    direct_code: usize,
+pub(super) struct LocalTarget {
+    pub(super) arity: usize,
+    pub(super) direct_code: usize,
 }
 
 struct MatchedCallSite {
@@ -96,7 +96,8 @@ pub(super) fn optimize_direct_calls(
             && !recursive.contains(&chain.leaf_code)
             && !recursive.contains(&chain.entry_code)
             && !is_option_match_helper_stub(prepared, &prepared.functions[chain.leaf_code])
-            && (analyze_short_pure(&prepared.functions[chain.leaf_code]).is_some()
+            && (analyze_short_pure(&prepared.functions[chain.leaf_code])
+                .is_some_and(|t| !t.has_trailing_call && !t.has_inner_call)
                 || is_unary_perform_shim(&prepared.functions[chain.leaf_code]))
         {
             continue;
@@ -121,7 +122,8 @@ pub(super) fn optimize_direct_calls(
                     && !recursive.contains(&chain.leaf_code)
                     && !recursive.contains(&chain.entry_code)
                     && !is_option_match_helper_stub(prepared, &prepared.functions[chain.leaf_code])
-                    && (analyze_short_pure(&prepared.functions[chain.leaf_code]).is_some()
+                    && (analyze_short_pure(&prepared.functions[chain.leaf_code])
+                        .is_some_and(|t| !t.has_trailing_call && !t.has_inner_call)
                         || is_unary_perform_shim(&prepared.functions[chain.leaf_code]))
                 {
                     continue;
@@ -218,17 +220,28 @@ pub(super) fn optimize_direct_calls(
         .collect();
     populate_binary_closures(prepared, &known_locals, session_mode, &mut next_ir);
 
-    if global_targets.is_empty() && local_targets.is_empty() {
-        return;
+    if !global_targets.is_empty() || !local_targets.is_empty() {
+        // 5. Rewrite saturated call sites across ALL functions (both original and
+        //    newly synthesized direct entry points, enabling self- and mutual-recursion!).
+        let total_fns = prepared.functions.len();
+        let _ = orig_fn_count;
+        for func_idx in 0..total_fns {
+            rewrite_call_sites_in_function(prepared, func_idx, &global_targets, &local_targets);
+        }
     }
 
-    // 5. Rewrite saturated call sites across ALL functions (both original and
-    //    newly synthesized direct entry points, enabling self- and mutual-recursion!).
-    let total_fns = prepared.functions.len();
-    let _ = orig_fn_count;
-    for func_idx in 0..total_fns {
-        rewrite_call_sites_in_function(prepared, func_idx, &global_targets, &local_targets);
-    }
+    super::opt_direct_pool::optimize_direct_pool_and_nested(
+        prepared,
+        session_mode,
+        skip_short_inlinable,
+        &recursive,
+        &global_chains,
+        &local_chains,
+        &mut global_targets,
+        &mut local_targets,
+        &mut next_ir,
+        &mut created,
+    );
 }
 
 pub(super) fn register_synth_function(

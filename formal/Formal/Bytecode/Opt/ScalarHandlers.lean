@@ -43,6 +43,7 @@ theorem stepInstr_optimizeScalar_same {bp : BProgram}
   | tailCallDirect _ _ _ _ _ => nomatch hpre
   | returnMulti _ => nomatch hpre
   | listGetBranch _ _ _ _ _ => nomatch hpre
+  | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first
       | rfl

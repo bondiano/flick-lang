@@ -10,11 +10,10 @@ use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_join_calls::{
     ChunkPlan, MAX_CALLER_INSTRS, MAX_CALLER_SLOTS, SpliceSite, apply_chunk_plans,
-    can_bind_params_directly, compute_callee_offsets, compute_reachability, has_distinct_elements,
-    is_frame_scoped_instr,
+    can_bind_params_directly, compute_callee_offsets, has_distinct_elements, is_frame_scoped_instr,
 };
 use super::opt_list_get::{is_none_pat, is_some_bind, is_some_wild};
-use super::opt_pc::{collect_jump_targets, compute_fallback_pcs};
+use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, compute_reachability};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
 use super::verify_bytecode_opt::function_return_arity;
 
@@ -216,7 +215,15 @@ fn plan_direct_splices(
                     })
                 );
 
-            if (has_fused || consumes_list_get)
+            let small_option_consumer = !has_fused
+                && !consumes_list_get
+                && target_fn.instructions.len() <= 24
+                && target_fn
+                    .params
+                    .iter()
+                    .any(|&p| callee_matches_option_param(target_fn, p));
+
+            if (has_fused || consumes_list_get || small_option_consumer)
                 && target_fn.instructions.len() <= MAX_SPLICED_CALLEE_INSTRS
                 && function_return_arity(target_fn) == 1
                 && !callee_has_disallowed_ops(target_fn)

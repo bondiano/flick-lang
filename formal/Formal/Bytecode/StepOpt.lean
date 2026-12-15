@@ -328,6 +328,14 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
             | some d => (jump f1 somePc).setLocal d .unit
             | none => jump f1 somePc
           .pure .intrinsic_pure { s with heap := h3, frames := f2 :: rest }
+  | .compareOrdBranch left right ltPc _eqPc _gtPc =>
+      match takeLocals f [left, right] with
+      | none => .pure .intrinsic_pure ({ s with frames := f :: rest }.halt (.fault .invalidLocal))
+      | some (vs, f1) =>
+          let h1 := s.heap.dropVals dropFuelConst vs
+          let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
+          let h3 := h2.dropVal dropFuelConst res
+          .pure .intrinsic_pure { s with heap := h3, frames := jump f1 ltPc :: rest }
   | _ => .stuck
 
 end Flick.Bytecode

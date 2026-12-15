@@ -17,7 +17,7 @@ use super::opcode::{CompiledFunction, Instr, MAX_TAIL_ARGS, Prepared};
 use super::opt_direct_rec::synthesize_self_rec_direct;
 use super::opt_pc::{collect_jump_targets, rewrite_with_pc_map};
 use super::opt_short_apply::is_ref_set_partial_wrapper;
-use super::opt_slots::{entry_block_end, instr_reads_slot, instr_writes_slot};
+use super::opt_slots::{collect_branch_targets, instr_reads_slot, instr_writes_slot};
 
 /// Symbolic origin of one capture slot inside a curried chain `f_0 -> ... -> f_{N-1}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -306,7 +306,14 @@ fn synthesize_plain_direct(prepared: &Prepared, chain: &CurriedChain) -> Option<
     let self_slot = leaf.params[0];
     let last_arg_slot = leaf.params[1];
     let len = leaf.instructions.len();
-    let entry_end = entry_block_end(&leaf.instructions);
+    let branch_targets = collect_branch_targets(&leaf.instructions);
+    let mut entry_end = len;
+    for (pc, ins) in leaf.instructions.iter().enumerate() {
+        if (pc > 0 && branch_targets.contains(&pc)) || ins.meta().control.ends_block() {
+            entry_end = pc;
+            break;
+        }
+    }
 
     // Special case: `leaf_caps` empty and `self_slot` is only ever `Drop`ped
     // (possibly inside branches). Delete all `Drop { src: self_slot }`.

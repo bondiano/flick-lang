@@ -37,6 +37,16 @@ impl Instr {
                 f(*then_pc);
                 f(*else_pc);
             }
+            Self::CompareOrdBranch {
+                lt_pc,
+                eq_pc,
+                gt_pc,
+                ..
+            } => {
+                f(*lt_pc);
+                f(*eq_pc);
+                f(*gt_pc);
+            }
             Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => f(*hit_pc),
             Self::TryCall(op) => f(op.hit_pc),
             Self::CallDirect(op) | Self::TailCallDirect(op) => f(op.hit_pc),
@@ -190,6 +200,16 @@ impl Instr {
             } => {
                 *then_pc = map_pc(*then_pc);
                 *else_pc = map_pc(*else_pc);
+            }
+            Self::CompareOrdBranch {
+                lt_pc,
+                eq_pc,
+                gt_pc,
+                ..
+            } => {
+                *lt_pc = map_pc(*lt_pc);
+                *eq_pc = map_pc(*eq_pc);
+                *gt_pc = map_pc(*gt_pc);
             }
             Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => {
                 *hit_pc = map_pc(*hit_pc);

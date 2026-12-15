@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 
 use flick_core::ir::memory::MemorySpan;
 
-use super::opcode::{Instr, Prepared};
+use super::opcode::{CompiledFunction, Instr, PoolNodeKind, PoolVal, Prepared};
+use super::opt_slots::{instr_reads_slot, instr_writes_slot};
 
 /// Returns the set of instruction indices that are control-flow jump targets.
 pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
@@ -17,6 +18,19 @@ pub(super) fn collect_jump_targets(instructions: &[Instr]) -> BTreeSet<usize> {
         });
     }
     targets
+}
+
+/// Counts incoming PC target references for each instruction index `0..=len`.
+pub(super) fn collect_target_counts(instructions: &[Instr]) -> Vec<usize> {
+    let mut counts = vec![0usize; instructions.len() + 1];
+    for instr in instructions {
+        instr.for_each_pc_target(|pc| {
+            if let Some(slot) = counts.get_mut(pc) {
+                *slot += 1;
+            }
+        });
+    }
+    counts
 }
 
 /// Marks every instruction index belonging to a guard's slow-path fallback region
@@ -131,4 +145,268 @@ pub(super) fn renumber_field_sites(prepared: &mut Prepared) {
         }
     }
     prepared.record_read_sites = next_site;
+}
+
+/// Removes unreachable instructions from `func` starting from PC `0` and
+/// remaps all surviving PC targets.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn compact_reachable(func: &mut CompiledFunction) {
+    let len = func.instructions.len();
+    if len == 0 {
+        return;
+    }
+    let mut reach = vec![false; len];
+    let mut stack = vec![0usize];
+    while let Some(pc) = stack.pop() {
+        if pc >= len || reach[pc] {
+            continue;
+        }
+        reach[pc] = true;
+        let instr = &func.instructions[pc];
+        if !instr.meta().control.ends_block() && pc + 1 < len {
+            stack.push(pc + 1);
+        }
+        instr.for_each_pc_target(|t| {
+            if t < len && !reach[t] {
+                stack.push(t);
+            }
+        });
+    }
+    if reach.iter().all(|&r| r) {
+        return;
+    }
+    let repls = func
+        .instructions
+        .iter()
+        .zip(&func.spans)
+        .enumerate()
+        .map(|(pc, (ins, &sp))| {
+            if reach[pc] {
+                vec![(ins.clone(), sp)]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    let (new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);
+    func.instructions = new_instrs;
+    func.spans = new_spans;
+}
+
+/// Returns `true` when `slot` is never read before being overwritten along any
+/// control-flow path starting from `starts` (skipping `skip_pc`).
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn slot_dead_from_pcs(
+    instrs: &[Instr],
+    skip_pc: usize,
+    starts: &[usize],
+    slot: usize,
+) -> bool {
+    let len = instrs.len();
+    let mut seen = vec![false; len];
+    let mut work: Vec<usize> = starts.to_vec();
+    while let Some(pc) = work.pop() {
+        if pc >= len || seen[pc] {
+            continue;
+        }
+        seen[pc] = true;
+        if pc == skip_pc {
+            continue;
+        }
+        let ins = &instrs[pc];
+        if instr_reads_slot(ins, slot) {
+            return false;
+        }
+        if instr_writes_slot(ins, slot) {
+            continue;
+        }
+        if !ins.meta().control.ends_block() && pc + 1 < len {
+            work.push(pc + 1);
+        }
+        ins.for_each_pc_target(|t| {
+            if t < len && !seen[t] {
+                work.push(t);
+            }
+        });
+    }
+    true
+}
+
+/// Computes transitive call/code reachability across `prepared.functions`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn compute_reachability(prepared: &Prepared) -> Vec<Vec<bool>> {
+    let n = prepared.functions.len();
+    let mut adj = vec![vec![false; n]; n];
+    for (src, func) in prepared.functions.iter().enumerate() {
+        for instr in &func.instructions {
+            match instr {
+                Instr::Call { code, .. }
+                | Instr::TailCall { code, .. }
+                | Instr::Loop { code, .. }
+                | Instr::Closure { code, .. }
+                | Instr::FunctionBoundary { code, .. } => {
+                    if *code < n {
+                        adj[src][*code] = true;
+                    }
+                }
+                Instr::CallDirect(op) | Instr::TailCallDirect(op) if op.code < n => {
+                    adj[src][op.code] = true;
+                }
+                _ => {}
+            }
+        }
+    }
+    for k in 0..n {
+        for i in 0..n {
+            if !adj[i][k] {
+                continue;
+            }
+            for j in 0..n {
+                if adj[k][j] {
+                    adj[i][j] = true;
+                }
+            }
+        }
+    }
+    adj
+}
+
+fn collect_pool_entry_codes(prepared: &Prepared, root_id: usize, out: &mut Vec<usize>) {
+    let mut stack = vec![root_id];
+    let mut seen = vec![false; prepared.dict_pool.len()];
+    while let Some(id) = stack.pop() {
+        let Some(flag) = seen.get_mut(id) else {
+            continue;
+        };
+        if *flag {
+            continue;
+        }
+        *flag = true;
+        let entry = &prepared.dict_pool[id];
+        let push_val = |v: &PoolVal, out: &mut Vec<usize>, stack: &mut Vec<usize>| match v {
+            PoolVal::StaticClosure(c) => out.push(*c),
+            PoolVal::Node(child) => stack.push(*child),
+            PoolVal::Immediate(_) | PoolVal::String(_) => {}
+        };
+        match &entry.kind {
+            PoolNodeKind::Closure { code, captures } => {
+                out.push(*code);
+                for v in captures {
+                    push_val(v, out, &mut stack);
+                }
+            }
+            PoolNodeKind::Dictionary { entries } => {
+                for (_, _, v) in entries {
+                    push_val(v, out, &mut stack);
+                }
+            }
+            PoolNodeKind::Tagged { fields, dicts, .. } => {
+                for v in fields.iter().chain(dicts.iter()) {
+                    push_val(v, out, &mut stack);
+                }
+            }
+            PoolNodeKind::Record { fields } => {
+                for (_, v) in fields {
+                    push_val(v, out, &mut stack);
+                }
+            }
+        }
+    }
+}
+
+/// Counts static incoming references to each function from live code reachable
+/// from `prepared.globals`. Direct `Call`/`TailCall` instructions contribute
+/// `1`, while globals, pool entries, closures, loops, handlers, and direct-call
+/// sites contribute `2` so only unique `Call`/`TailCall` helper targets score `1`.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+pub(super) fn compute_live_ref_counts(prepared: &Prepared) -> Vec<usize> {
+    let n = prepared.functions.len();
+    let mut counts = vec![0usize; n];
+    let mut visited = vec![false; n];
+    let mut work = Vec::new();
+    let add =
+        |c: usize, w: usize, counts: &mut [usize], visited: &mut [bool], q: &mut Vec<usize>| {
+            if c < n {
+                counts[c] = counts[c].saturating_add(w);
+                if !visited[c] {
+                    visited[c] = true;
+                    q.push(c);
+                }
+            }
+        };
+    for &init_code in &prepared.globals {
+        add(init_code, 2, &mut counts, &mut visited, &mut work);
+    }
+    let mut pool_codes = Vec::new();
+    while let Some(u) = work.pop() {
+        for instr in &prepared.functions[u].instructions {
+            match instr {
+                Instr::Call { code, .. } | Instr::TailCall { code, .. } => {
+                    add(*code, 1, &mut counts, &mut visited, &mut work);
+                }
+                Instr::LoadPool { pool_id, .. } => {
+                    pool_codes.clear();
+                    collect_pool_entry_codes(prepared, *pool_id, &mut pool_codes);
+                    for &c in &pool_codes {
+                        add(c, 2, &mut counts, &mut visited, &mut work);
+                    }
+                }
+                _ => {
+                    instr.for_each_code_ref(|c| {
+                        add(c, 2, &mut counts, &mut visited, &mut work);
+                    });
+                    instr.for_each_global_ref(|g| {
+                        if let Some(&init_c) = prepared.globals.get(g) {
+                            add(init_c, 2, &mut counts, &mut visited, &mut work);
+                        }
+                    });
+                }
+            }
+        }
+    }
+    counts
+}
+
+/// Checks that `[span_start..span_end)` is a self-contained guard-jump span
+/// with no external incoming jumps to `(span_start + 1)..=span_end` and no
+/// outgoing internal jumps outside `(span_start + 1)..=span_end`.
+pub(super) fn is_self_contained_span(
+    instrs: &[Instr],
+    span_start: usize,
+    span_end: usize,
+    target_counts: &[usize],
+) -> bool {
+    if span_end <= span_start || span_end > instrs.len() {
+        return false;
+    }
+    let span_len = span_end - span_start;
+    let mut internal = vec![0usize; span_len + 1];
+    let mut ok = true;
+    for ins in &instrs[span_start..span_end] {
+        ins.for_each_pc_target(|t| {
+            if t > span_start && t <= span_end {
+                internal[t - span_start] += 1;
+            } else {
+                ok = false;
+            }
+        });
+        if !ok {
+            return false;
+        }
+    }
+    (1..=span_len).all(|rel| target_counts[span_start + rel] == internal[rel])
+}
+
+/// Collects all slots read or written by instructions in `instrs[start..end]`.
+pub(super) fn collect_span_slots(instrs: &[Instr], start: usize, end: usize) -> BTreeSet<usize> {
+    let mut slots = BTreeSet::new();
+    for ins in &instrs[start..end] {
+        ins.for_each_read_slot(|s| {
+            slots.insert(s);
+        });
+        ins.for_each_write_slot(|s| {
+            slots.insert(s);
+        });
+    }
+    slots
 }

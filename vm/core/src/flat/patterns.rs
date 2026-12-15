@@ -221,6 +221,55 @@ pub fn test_compiled(
     fuel: &mut u64,
 ) -> Result<bool, Error> {
     flat.admit_ordinary(root)?;
+    if let CompiledFlatPat::Con(con, items) = pattern
+        && matches!(con.rep, CompiledConRep::Tagged)
+        && items.iter().all(|p| matches!(p, CompiledFlatPat::Wild))
+    {
+        charge(fuel, 1)?;
+        let (tag, ord, len) = if let Some(raw) = root.as_nominal_tag_id() {
+            let tag = TagId::from_raw(raw);
+            tagged_boundary(tag.as_str(), 0, 0)?;
+            (tag, 0, 0)
+        } else {
+            let ptr = flat
+                .check_ptr(root)
+                .map_err(|_| Error::PatternKind("constructor"))?;
+            let k = word0_kind(flat.word0(ptr));
+            if k != OBJ_TAGGED && k != OBJ_AGGREGATE {
+                return Err(Error::PatternKind("constructor"));
+            }
+            let (tag, ord, len) = tagged_fields_info(flat, ptr)?;
+            tagged_boundary(tag.as_str(), ord, len)?;
+            (tag, ord, len)
+        };
+        charge(
+            fuel,
+            con.tag_cost
+                .saturating_add(tag.byte_len())
+                .saturating_add(2),
+        )?;
+        if tag != con.tag {
+            return Ok(false);
+        }
+        if items.len() != len {
+            return Err(Error::PatternLayout {
+                expected: items.len(),
+                actual: len,
+            });
+        }
+        if ord != con.arity || len - ord != con.dicts {
+            return Err(Error::PatternEvidenceLayout {
+                expected_fields: con.arity,
+                actual_fields: ord,
+                expected_dicts: con.dicts,
+                actual_dicts: len - ord,
+            });
+        }
+        if !items.is_empty() {
+            charge(fuel, items.len().saturating_mul(2))?;
+        }
+        return Ok(true);
+    }
     Ok(select(flat, root, pattern, fuel)?.is_some())
 }
 
@@ -438,6 +487,11 @@ pub(super) fn tagged(
     kind: &'static str,
 ) -> Result<(TaggedSrc, TagId, usize, usize), Error> {
     let val = actual(flat, root, place)?;
+    if let Some(raw_tag) = val.as_nominal_tag_id() {
+        let tag = TagId::from_raw(raw_tag);
+        tagged_boundary(tag.as_str(), 0, 0)?;
+        return Ok((TaggedSrc::Agg, tag, 0, 0));
+    }
     let ptr = flat.check_ptr(val).map_err(|_| Error::PatternKind(kind))?;
     let k = word0_kind(flat.word0(ptr));
     if k != OBJ_TAGGED && k != OBJ_AGGREGATE {

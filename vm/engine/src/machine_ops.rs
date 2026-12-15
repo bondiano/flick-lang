@@ -264,6 +264,17 @@ impl Machine<'_, '_> {
                     self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc)?;
                 self.frame_mut().pc = next_pc;
             }
+            Instr::CompareOrdBranch {
+                left,
+                right,
+                lt_pc,
+                eq_pc,
+                gt_pc,
+            } => {
+                let next_pc =
+                    self.exec_compare_ord_branch(base, *left, *right, *lt_pc, *eq_pc, *gt_pc)?;
+                self.frame_mut().pc = next_pc;
+            }
             Instr::GuardInlined { callee, miss_pc } => {
                 self.exec_guard_inlined(*callee, *miss_pc);
             }

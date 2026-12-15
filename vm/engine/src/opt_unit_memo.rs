@@ -318,6 +318,7 @@ const fn is_pure_local_instr(instr: &Instr) -> bool {
             | Instr::MatchFail
             | Instr::Branch { .. }
             | Instr::CompareBranch { .. }
+            | Instr::CompareOrdBranch { .. }
             | Instr::Jump { .. }
             | Instr::Return { .. }
             | Instr::ReturnUnit
