@@ -1,41 +1,38 @@
 //! Dynamic `Layer` parallel merge-all, build completion/discard, and `MemoMap`
 //! teardown/observer release shared across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem;
 
-use flick_vm_core::{Data, Error, Heap, ObjectId, Value};
-use flick_vm_stdlib::FuelCounter;
-use flick_vm_stdlib::primitives;
+use flick_vm_core::{Error, IdMap};
 use flick_vm_stdlib::runtime::coop::MEMO_REF_KEY;
 
 use crate::async_types::{
     AllMode, CoordKind, CoordState, FiberRecord, LayerBuildTarget, MemoEntryState, MemoMapState,
     ParkReason,
 };
-use crate::evidence::{OwnerEvidence, owner_handle};
+use crate::evidence::OwnerEvidence;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::layer_build::deliver_layer_build_ok;
 use crate::layers::{LayerBuildFinishArgs, LayerHost, ParkedLayerBuildSpec};
 use crate::scopes::{Finalizer, OwnerState, ScopeOutcome};
 
 /// Installs `memo_id` as the active fiber's `MEMO_REF_KEY`, returning any previous value.
-pub fn set_fiber_memo<H: LayerHost>(host: &mut H, memo_id: usize) -> Option<Value> {
+pub fn set_fiber_memo<H: LayerHost>(host: &mut H, memo_id: usize) -> Option<H::Val> {
     let execution = host.l_execution();
-    let val = host.l_heap_mut().allocate(Data::MemoMap {
-        execution,
-        id: memo_id,
-    });
+    let val = host.l_heap_mut().k_alloc_memo_map(execution, memo_id);
     host.l_fiber_refs_mut().insert(MEMO_REF_KEY.to_owned(), val)
 }
 
 /// Restores `MEMO_REF_KEY` on the active fiber, dropping the displaced value.
-pub fn restore_fiber_memo<H: LayerHost>(host: &mut H, prev: Option<Value>) -> Result<(), Error> {
+pub fn restore_fiber_memo<H: LayerHost>(host: &mut H, prev: Option<H::Val>) -> Result<(), Error> {
     let replaced = match prev {
         Some(v) => host.l_fiber_refs_mut().insert(MEMO_REF_KEY.to_owned(), v),
         None => host.l_fiber_refs_mut().remove(MEMO_REF_KEY),
     };
     if let Some(old) = replaced {
-        host.l_heap_mut().drop_value(old)?;
+        host.l_heap_mut().k_drop(old)?;
     }
     Ok(())
 }
@@ -44,7 +41,7 @@ pub fn restore_fiber_memo<H: LayerHost>(host: &mut H, prev: Option<Value>) -> Re
 /// their built contexts in order.
 pub fn start_layer_merge_all<H: LayerHost>(
     host: &mut H,
-    layers: Vec<Value>,
+    layers: Vec<H::Val>,
     memo_id: usize,
     parent_owner: usize,
     or_die: bool,
@@ -64,19 +61,16 @@ pub fn start_layer_merge_all<H: LayerHost>(
     for (idx, (layer, sub_owner)) in layers.into_iter().zip(scopes.iter().copied()).enumerate() {
         let services = host.l_snapshot_services_for_merge()?;
         let mut refs = host.l_snapshot_refs_for_merge()?;
-        let memo_val = host.l_heap_mut().allocate(Data::MemoMap {
-            execution,
-            id: memo_id,
-        });
+        let memo_val = host.l_heap_mut().k_alloc_memo_map(execution, memo_id);
         if let Some(old) = refs.insert(MEMO_REF_KEY.to_owned(), memo_val) {
-            host.l_heap_mut().drop_value(old)?;
+            host.l_heap_mut().k_drop(old)?;
         }
         let child_id = host.l_alloc_fiber_id();
-        let ev = Some(OwnerEvidence::from_owner(&owner_handle(
-            host.l_heap(),
+        let ev = Some(OwnerEvidence {
+            heap: host.l_heap().k_identity(),
             execution,
-            sub_owner,
-        )));
+            index: sub_owner,
+        });
         host.l_insert_parked_layer_build(ParkedLayerBuildSpec {
             fiber: child_id,
             owner: sub_owner,
@@ -119,14 +113,14 @@ pub fn start_layer_merge_all<H: LayerHost>(
 /// Completes a successful dynamic layer build frame and wakes any memo waiters.
 pub fn complete_layer_build_ok<H: LayerHost>(
     host: &mut H,
-    args: LayerBuildFinishArgs<H::Binding>,
+    args: LayerBuildFinishArgs<H::Binding, H::Val, H::Id>,
 ) -> Result<(), Error> {
     let ctx = host.l_take_pending_value()?;
     host.l_set_current_owner(args.prev_owner);
     host.l_set_current_evidence(args.prev_ev);
     restore_fiber_memo(host, args.prev_memo)?;
     if let Some((mid, lid)) = args.memo_entry {
-        let cached = host.l_heap_mut().dup(&ctx)?;
+        let cached = host.l_heap_mut().k_dup(&ctx)?;
         let waiters = if let Some(entry) = host
             .l_memo_maps_mut()
             .get_mut(&mid)
@@ -140,11 +134,11 @@ pub fn complete_layer_build_ok<H: LayerHost>(
                 Vec::new()
             }
         } else {
-            host.l_heap_mut().drop_value(cached)?;
+            host.l_heap_mut().k_drop(cached)?;
             Vec::new()
         };
         for (wf, _or_die, wt) in waiters {
-            let dup = host.l_heap_mut().dup(&ctx)?;
+            let dup = host.l_heap_mut().k_dup(&ctx)?;
             host.l_wake_fiber_build_value(wf, wt, dup)?;
         }
     } else {
@@ -159,14 +153,14 @@ pub fn complete_layer_build_ok<H: LayerHost>(
 /// and initiates scope closing/defect election.
 pub fn complete_layer_build_err<H: LayerHost>(
     host: &mut H,
-    args: LayerBuildFinishArgs<H::Binding>,
+    args: LayerBuildFinishArgs<H::Binding, H::Val, H::Id>,
 ) -> Result<(), Error> {
     host.l_set_current_owner(args.prev_owner);
     host.l_set_current_evidence(args.prev_ev);
     restore_fiber_memo(host, args.prev_memo)?;
     let mut cause = host.l_take_failure();
     if let Some((mid, lid)) = args.memo_entry {
-        let cached = host.l_heap_mut().dup_cause(&cause)?;
+        let cached = host.l_heap_mut().k_dup_cause(&cause)?;
         let waiters = if let Some(entry) = host
             .l_memo_maps_mut()
             .get_mut(&mid)
@@ -180,21 +174,21 @@ pub fn complete_layer_build_err<H: LayerHost>(
                 Vec::new()
             }
         } else {
-            host.l_heap_mut().drop_cause(cached)?;
+            host.l_heap_mut().k_drop_cause(cached)?;
             Vec::new()
         };
         for (wf, w_or_die, wt) in waiters {
-            let mut dup = host.l_heap_mut().dup_cause(&cause)?;
+            let mut dup = host.l_heap_mut().k_dup_cause(&cause)?;
             if w_or_die {
                 let conv = {
                     let (heap, fuel) = host.l_heap_and_fuel_mut();
-                    primitives::fails_to_dies_cause(heap, &dup, &mut FuelCounter(fuel))
+                    heap.k_fails_to_dies_cause(&dup, fuel)
                 };
-                host.l_heap_mut().drop_cause(dup)?;
+                host.l_heap_mut().k_drop_cause(dup)?;
                 dup = match conv {
                     Ok(c) => c,
                     Err(err) => {
-                        host.l_heap_mut().drop_cause(cause)?;
+                        host.l_heap_mut().k_drop_cause(cause)?;
                         return Err(err);
                     }
                 };
@@ -205,15 +199,15 @@ pub fn complete_layer_build_err<H: LayerHost>(
     if args.or_die {
         let conv = {
             let (heap, fuel) = host.l_heap_and_fuel_mut();
-            primitives::fails_to_dies_cause(heap, &cause, &mut FuelCounter(fuel))
+            heap.k_fails_to_dies_cause(&cause, fuel)
         };
-        host.l_heap_mut().drop_cause(cause)?;
+        host.l_heap_mut().k_drop_cause(cause)?;
         cause = conv?;
     }
     if let LayerBuildTarget::Provide(pid) = args.target
         && let Some(pp) = host.l_pending_provides_mut().remove(&pid)
     {
-        host.l_heap_mut().drop_value(pp.body_thunk)?;
+        host.l_heap_mut().k_drop(pp.body_thunk)?;
         restore_fiber_memo(host, pp.prev_memo)?;
         host.l_set_current_evidence(pp.saved_evidence);
         host.l_owners_mut()[pp.owner]
@@ -237,13 +231,13 @@ pub fn complete_layer_build_err<H: LayerHost>(
 /// Discards an in-flight `LayerBuildFinish` frame when interrupted/abandoned.
 pub fn discard_layer_build_finish<H: LayerHost>(
     host: &mut H,
-    args: LayerBuildFinishArgs<H::Binding>,
-    roots: Vec<Value>,
+    args: LayerBuildFinishArgs<H::Binding, H::Val, H::Id>,
+    roots: Vec<H::Val>,
 ) -> Result<(), Error> {
     host.l_set_current_owner(args.prev_owner);
     host.l_set_current_evidence(args.prev_ev);
     restore_fiber_memo(host, args.prev_memo)?;
-    host.l_heap_mut().drop_values(roots)?;
+    host.l_heap_mut().k_drop_values(roots)?;
     if let Some((mid, lid)) = args.memo_entry {
         let removed_entry = host
             .l_memo_maps_mut()
@@ -261,39 +255,35 @@ pub fn discard_layer_build_finish<H: LayerHost>(
                         let by = host.l_active_fiber() as u64;
                         let base = host.l_interrupt_cause(by)?;
                         for (wf, w_or_die, wt) in waiters {
-                            let mut dup = host.l_heap_mut().dup_cause(&base)?;
+                            let mut dup = host.l_heap_mut().k_dup_cause(&base)?;
                             if w_or_die {
                                 let conv = {
                                     let (heap, fuel) = host.l_heap_and_fuel_mut();
-                                    primitives::fails_to_dies_cause(
-                                        heap,
-                                        &dup,
-                                        &mut FuelCounter(fuel),
-                                    )
+                                    heap.k_fails_to_dies_cause(&dup, fuel)
                                 };
-                                host.l_heap_mut().drop_cause(dup)?;
+                                host.l_heap_mut().k_drop_cause(dup)?;
                                 dup = match conv {
                                     Ok(c) => c,
                                     Err(err) => {
-                                        host.l_heap_mut().drop_cause(base)?;
+                                        host.l_heap_mut().k_drop_cause(base)?;
                                         return Err(err);
                                     }
                                 };
                             }
                             host.l_wake_fiber_build_failure(wf, wt, dup)?;
                         }
-                        host.l_heap_mut().drop_cause(base)?;
+                        host.l_heap_mut().k_drop_cause(base)?;
                     }
                 }
-                MemoEntryState::Ready(v) => host.l_heap_mut().drop_value(v)?,
-                MemoEntryState::Failed(c) => host.l_heap_mut().drop_cause(c)?,
+                MemoEntryState::Ready(v) => host.l_heap_mut().k_drop(v)?,
+                MemoEntryState::Failed(c) => host.l_heap_mut().k_drop_cause(c)?,
             }
         }
     }
     if let LayerBuildTarget::Provide(pid) = args.target
         && let Some(pp) = host.l_pending_provides_mut().remove(&pid)
     {
-        host.l_heap_mut().drop_value(pp.body_thunk)?;
+        host.l_heap_mut().k_drop(pp.body_thunk)?;
         restore_fiber_memo(host, pp.prev_memo)?;
         host.l_set_current_evidence(pp.saved_evidence);
         if !host.l_owners_mut()[args.inner_owner].is_closed() {
@@ -330,11 +320,11 @@ pub fn discard_layer_build_finish<H: LayerHost>(
 
 /// Decrements a memo entry's observer count and frees the cached layer value
 /// (returning its scope owner to close) when observers reach zero.
-pub fn release_memo_observer<B>(
-    heap: &mut Heap,
-    memo_maps: &mut BTreeMap<usize, MemoMapState<B>>,
+pub fn release_memo_observer<H: KernelHeap, B>(
+    heap: &mut H,
+    memo_maps: &mut IdMap<MemoMapState<B, H::Val, H::Cause, H::Id>>,
     memo_id: usize,
-    layer_id: ObjectId,
+    layer_id: H::Id,
     entry_owner: usize,
 ) -> Option<usize> {
     let memo = memo_maps.get_mut(&memo_id)?;
@@ -349,10 +339,10 @@ pub fn release_memo_observer<B>(
             match removed.state {
                 MemoEntryState::Building { .. } => {}
                 MemoEntryState::Ready(v) => {
-                    let _ = heap.drop_value(v);
+                    let _ = heap.k_drop(v);
                 }
                 MemoEntryState::Failed(c) => {
-                    let _ = heap.drop_cause(c);
+                    let _ = heap.k_drop_cause(c);
                 }
             }
         }
@@ -363,16 +353,17 @@ pub fn release_memo_observer<B>(
 }
 
 /// Drains all cached ready/failed layer values from `memo_maps` on teardown.
-pub fn cleanup_memo_maps<B>(
-    memo_maps: &mut BTreeMap<usize, MemoMapState<B>>,
-    roots: &mut Vec<Value>,
+pub fn cleanup_memo_maps<H: KernelHeap, B>(
+    heap: &H,
+    memo_maps: &mut IdMap<MemoMapState<B, H::Val, H::Cause, H::Id>>,
+    roots: &mut Vec<H::Val>,
 ) {
     for m in mem::take(memo_maps).into_values() {
         for entry in m.entries.into_values() {
             match entry.state {
                 MemoEntryState::Building { .. } => {}
                 MemoEntryState::Ready(v) => roots.push(v),
-                MemoEntryState::Failed(c) => roots.push(c.into_value()),
+                MemoEntryState::Failed(c) => roots.push(heap.k_cause_to_val(c)),
             }
         }
     }

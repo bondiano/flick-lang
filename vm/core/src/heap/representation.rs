@@ -275,7 +275,7 @@ pub enum Data {
     Graph(Box<GraphData>),
     GraphWalker(GraphWalkerData),
     /// Immutable built service context (`Context r`).
-    Context(BTreeMap<String, Value>),
+    Context(crate::StringMap<Value>),
     /// Fiber-local reference definition (`Context.Reference a`).
     ContextRef {
         key: String,
@@ -326,7 +326,7 @@ pub enum Data {
     /// Captured services and fiber-local refs for running acquired resources later.
     CapturedEnv {
         services: Vec<Value>,
-        refs: BTreeMap<String, Value>,
+        refs: crate::StringMap<Value>,
     },
     /// Counted handle to a host object/function/Effect owned by the Node `HostBridge`.
     ForeignHandle {

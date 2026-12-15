@@ -1,22 +1,27 @@
 //! Engine adapters for `flick-vm-kernel` resource brackets, interruptible/mask
 //! wrappers, exit capture, defect catching, and scope/resource `End` delivery.
 
-use flick_vm_core::{CauseToken, DefectSpec, Error, Heap, Value};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal, TAG_LIST, TAG_NONE};
+use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::resources::{self as kernel_resources, ResourceHost};
+use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{
-    BracketOutcome, ColdEnd, End, Finalizer, GeneratorRun, Machine, RegVal, ScopeOutcome,
+    BracketOutcome, ColdEnd, End, Finalizer, GeneratorRun, Machine, ScopeOutcome,
 };
 
 impl ResourceHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
-    fn rs_heap(&self) -> &Heap {
+    fn rs_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn rs_heap_mut(&mut self) -> &mut Heap {
+    fn rs_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -32,7 +37,7 @@ impl ResourceHost for Machine<'_, '_> {
         self.owners[owner].finalizers.push(fin);
     }
 
-    fn rs_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error> {
+    fn rs_snapshot_active_services(&mut self) -> Result<Vec<FlatVal>, Error> {
         self.snapshot_active_services()
     }
 
@@ -44,27 +49,27 @@ impl ResourceHost for Machine<'_, '_> {
         self.mask_depth = depth;
     }
 
-    fn rs_take_pending(&mut self) -> RegVal {
+    fn rs_take_pending(&mut self) -> FlatVal {
         self.pending.take().expect("resource pending value")
     }
 
-    fn rs_materialize_val(&mut self, val: RegVal) -> Value {
-        self.materialize_reg(val)
+    fn rs_materialize_val(&mut self, val: FlatVal) -> FlatVal {
+        val
     }
 
-    fn rs_drop_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn rs_drop_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
-    fn rs_store_value(&mut self, dst: usize, val: Value) -> Result<(), Error> {
+    fn rs_store_value(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(dst, val)
     }
 
-    fn rs_failure_ref(&self) -> Option<&CauseToken> {
+    fn rs_failure_ref(&self) -> Option<&FlatCause> {
         self.attn.failure()
     }
 
-    fn rs_take_opt_failure(&mut self) -> Option<CauseToken> {
+    fn rs_take_opt_failure(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
@@ -82,10 +87,10 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_await_acquire_register(
         &mut self,
-        acquire: RegVal,
+        acquire: FlatVal,
         saved_mask: usize,
         owner: usize,
-        release: RegVal,
+        release: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
@@ -104,10 +109,10 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_await_bracket_use(
         &mut self,
-        acquire: RegVal,
+        acquire: FlatVal,
         saved_mask: usize,
-        use_fn: RegVal,
-        release_fn: RegVal,
+        use_fn: FlatVal,
+        release_fn: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
@@ -126,7 +131,7 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_await_uninterruptible(
         &mut self,
-        task: RegVal,
+        task: FlatVal,
         saved_mask: usize,
         dst: usize,
     ) -> Result<(), Error> {
@@ -142,15 +147,15 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_apply_bracket_release(
         &mut self,
-        use_fn: RegVal,
-        resource: Value,
-        saved_resource: Value,
-        release_fn: RegVal,
+        use_fn: FlatVal,
+        resource: FlatVal,
+        saved_resource: FlatVal,
+        release_fn: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
         self.apply_reg(
             use_fn,
-            RegVal::from_value(resource),
+            resource,
             End::cold(ColdEnd::BracketRelease {
                 resource: saved_resource,
                 release_fn,
@@ -162,15 +167,15 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_apply_bracket_finish(
         &mut self,
-        release_fn: RegVal,
-        resource: Value,
+        release_fn: FlatVal,
+        resource: FlatVal,
         outcome: BracketOutcome,
         saved_mask: usize,
         dst: usize,
     ) -> Result<(), Error> {
         self.apply_reg(
             release_fn,
-            RegVal::from_value(resource),
+            resource,
             End::cold(ColdEnd::BracketFinish {
                 outcome,
                 saved_mask,
@@ -182,11 +187,11 @@ impl ResourceHost for Machine<'_, '_> {
 
     fn rs_apply_catch_defect_handler(
         &mut self,
-        handler: RegVal,
-        msg: Value,
+        handler: FlatVal,
+        msg: FlatVal,
         dst: usize,
     ) -> Result<(), Error> {
-        self.apply_reg(handler, RegVal::from_value(msg), End::Store(dst), false)
+        self.apply_reg(handler, msg, End::Store(dst), false)
     }
 }
 
@@ -269,7 +274,7 @@ impl Machine<'_, '_> {
                 if let Some(slot) = self.generators.get_mut(&gen_id) {
                     slot.run = GeneratorRun::Done;
                 }
-                let none = self.heap.construct("Prelude.Option.None", vec![])?;
+                let none = self.heap.construct_tagged(TAG_NONE, 0, &[]);
                 self.store_value(dst, none)
             }
             End::CaptureExit { dst } => kernel_resources::deliver_capture_exit(self, dst),
@@ -310,14 +315,18 @@ impl Machine<'_, '_> {
                     None,
                 )
             }
-            ColdEnd::Modify { cell, dst } => self.complete_modify(&cell, dst),
+            ColdEnd::Modify {
+                cell_id,
+                cell_val,
+                dst,
+            } => self.complete_modify(cell_id, cell_val, dst),
             ColdEnd::GenerateStrict { items, dst, .. } => {
                 let ignored = self.pending.take().expect("strict generator return");
                 self.drop_reg(ignored)?;
-                let list = self.heap.construct("$list", items)?;
+                let list = self.heap.construct_tagged(TAG_LIST, items.len(), &items);
                 self.store_value(dst, list)
             }
-            ColdEnd::LazyComplete { lazy, dst } => self.complete_lazy_ok(&lazy, dst),
+            ColdEnd::LazyComplete { lazy_id, dst, .. } => self.complete_lazy_ok(lazy_id, dst),
             ColdEnd::CatchDefect { handler, dst } => {
                 self.pending_handler = Some(handler);
                 let h = self.pending_handler.take().expect("unused defect handler");
@@ -384,9 +393,11 @@ impl Machine<'_, '_> {
                 let cause = self.attn.take_failure().expect("scope failure cause");
                 self.begin_close_scope(owner, previous, ScopeOutcome::Failure(cause), None)
             }
-            ColdEnd::Modify { .. } => Ok(()),
+            ColdEnd::Modify { cell_val, .. } => self.heap.drop_val(cell_val),
             ColdEnd::GenerateStrict { items, .. } => self.heap.drop_values(items),
-            ColdEnd::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
+            ColdEnd::LazyComplete {
+                lazy_id, lazy_exec, ..
+            } => self.unwind_lazy(lazy_id, lazy_exec),
             ColdEnd::CatchDefect { handler, dst } => {
                 self.pending_handler = Some(handler);
                 let handler = self.pending_handler.take().expect("defect handler");
@@ -397,8 +408,8 @@ impl Machine<'_, '_> {
                 use_fn, release_fn, ..
             } => {
                 let mut roots = Vec::new();
-                Self::reg_into_roots(use_fn, &mut roots);
-                Self::reg_into_roots(release_fn, &mut roots);
+                KernelValue::push_roots(use_fn, &mut roots);
+                KernelValue::push_roots(release_fn, &mut roots);
                 self.heap.drop_values(roots)
             }
             ColdEnd::BracketRelease {

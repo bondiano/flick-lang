@@ -1,11 +1,7 @@
 //! Engine adapters for `flick-vm-kernel` scopes, finalizers, and close state machines.
 
-use std::collections::BTreeMap;
-
-use flick_vm_core::{CauseToken, DefectSpec, Error, Heap, ObjectId, Value};
-use flick_vm_kernel::evidence::{
-    owner_handle as kernel_owner_handle, owner_index as kernel_owner_index,
-};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
+use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::scope_close::{
     BoxedClosingScope, ScopeCloseHost, begin_close_scope_with_override, resume_owner_close,
     step_close_scope,
@@ -18,12 +14,15 @@ use flick_vm_kernel::scopes::{
 };
 
 use super::machine::{
-    ClosingScopeState, ColdEnd, Discard, End, Finalizer, Machine, OwnerEvidence, OwnerHandle,
-    OwnerState, ParkReason, RegVal, ScopeOutcome,
+    ClosingScopeState, ColdEnd, Discard, End, Finalizer, Machine, OwnerEvidence, OwnerState,
+    ParkReason, ScopeOutcome,
 };
 
 impl ScopeCloseHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Discard = Discard;
 
@@ -31,7 +30,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
         Self::bump_handler_epoch(self);
     }
 
-    fn scope_heap_mut(&mut self) -> &mut Heap {
+    fn scope_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -43,11 +42,11 @@ impl ScopeCloseHost for Machine<'_, '_> {
         &mut self.owners
     }
 
-    fn heap_and_owners_mut(&mut self) -> (&mut Heap, &mut [OwnerState]) {
+    fn heap_and_owners_mut(&mut self) -> (&mut FlatHeap, &mut [OwnerState]) {
         (self.heap, &mut self.owners)
     }
 
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, BoxedClosingScope<Self>> {
+    fn closing_scopes_mut(&mut self) -> &mut flick_vm_core::IdMap<BoxedClosingScope<Self>> {
         &mut self.closing_scopes
     }
 
@@ -71,15 +70,15 @@ impl ScopeCloseHost for Machine<'_, '_> {
         &mut self.fuel
     }
 
-    fn heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
-    fn peek_discard_exit_cause<'a>(&self, discard: &'a Discard) -> Option<&'a CauseToken> {
+    fn peek_discard_exit_cause<'a>(&self, discard: &'a Discard) -> Option<&'a FlatCause> {
         Self::peek_discard_exit_cause(&discard.next)
     }
 
-    fn drain_closing_scope_roots(&mut self, state: ClosingScopeState, roots: &mut Vec<Value>) {
+    fn drain_closing_scope_roots(&mut self, state: ClosingScopeState, roots: &mut Vec<FlatVal>) {
         self.drain_closing_scope_roots(state, roots);
     }
 
@@ -102,7 +101,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
     fn release_memo_observer(
         &mut self,
         memo_id: usize,
-        layer_id: ObjectId,
+        layer_id: FlatId,
         entry_owner: usize,
     ) -> Option<usize> {
         Self::release_memo_observer(self, memo_id, layer_id, entry_owner)
@@ -118,8 +117,8 @@ impl ScopeCloseHost for Machine<'_, '_> {
 
     fn start_finalizer_await(
         &mut self,
-        task: RegVal,
-        services: Vec<Value>,
+        task: FlatVal,
+        services: Vec<FlatVal>,
         next_state: Option<Box<ClosingScopeState>>,
         dst: Option<usize>,
         saved_mask: Option<usize>,
@@ -130,22 +129,22 @@ impl ScopeCloseHost for Machine<'_, '_> {
 
     fn start_finalizer_apply(
         &mut self,
-        func: RegVal,
-        arg: Value,
-        services: Vec<Value>,
+        func: FlatVal,
+        arg: FlatVal,
+        services: Vec<FlatVal>,
         next_state: Option<Box<ClosingScopeState>>,
         dst: Option<usize>,
         saved_mask: Option<usize>,
     ) -> Result<(), Error> {
         let next = Self::finalizer_end(services, next_state, dst, saved_mask);
-        self.apply_reg(func, RegVal::from_value(arg), next, false)
+        self.apply_reg(func, arg, next, false)
     }
 
-    fn take_failure_cause(&mut self) -> Option<CauseToken> {
+    fn take_failure_cause(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
-    fn set_failure_cause(&mut self, cause: CauseToken, elected: bool) {
+    fn set_failure_cause(&mut self, cause: FlatCause, elected: bool) {
         self.attn.set_failure(cause);
         self.failure_elected = elected;
     }
@@ -154,7 +153,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
         self.attn.interrupt_requested()
     }
 
-    fn make_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+    fn make_interrupt_cause(&mut self, by: u64) -> Result<FlatCause, Error> {
         self.interrupt_cause(by)
     }
 
@@ -162,14 +161,14 @@ impl ScopeCloseHost for Machine<'_, '_> {
         self.check_active_interrupt()
     }
 
-    fn drop_scope_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn drop_scope_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
     fn deliver_scope_normal_val(
         &mut self,
         binding: Option<usize>,
-        val: RegVal,
+        val: FlatVal,
     ) -> Result<(), Error> {
         if let Some(dst) = binding {
             self.store_reg(dst, val)
@@ -182,7 +181,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
     fn escalate_discard(
         &mut self,
         discard: Discard,
-        fin_cause: CauseToken,
+        fin_cause: FlatCause,
         elect_on_fail: bool,
     ) -> Result<(), Error> {
         self.escalate_paused_discard(discard, fin_cause, elect_on_fail)
@@ -195,7 +194,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
 
 impl Machine<'_, '_> {
     fn finalizer_end(
-        services: Vec<Value>,
+        services: Vec<FlatVal>,
         next_state: Option<Box<ClosingScopeState>>,
         dst: Option<usize>,
         saved_mask: Option<usize>,
@@ -219,16 +218,34 @@ impl Machine<'_, '_> {
         }
     }
 
-    #[allow(dead_code)]
-    pub(super) fn owner_handle(&self, index: usize) -> OwnerHandle {
-        kernel_owner_handle(self.heap, self.execution, index)
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "FlatHeap identities fit target pointer width"
+    )]
+    pub(super) fn owner_evidence(&self, index: usize) -> OwnerEvidence {
+        OwnerEvidence {
+            heap: self.heap.identity() as usize,
+            execution: self.execution,
+            index,
+        }
     }
 
-    pub(super) fn owner_index(&self, value: &Value) -> Result<usize, Error> {
-        kernel_owner_index(self.heap, self.execution, self.owners.len(), value)
+    #[cfg_attr(
+        target_pointer_width = "64",
+        expect(
+            clippy::trivially_copy_pass_by_ref,
+            reason = "shared with FiberHost::f_owner_index(&Self::Val) signature"
+        )
+    )]
+    pub(super) fn owner_index(&self, value: &FlatVal) -> Result<usize, Error> {
+        let (execution, index) = self.heap.verify_owner(*value)?;
+        if execution != self.execution || index >= self.owners.len() {
+            return Err(Error::ForeignOwner);
+        }
+        Ok(index)
     }
 
-    pub(super) fn finalizer_roots(finalizer: Finalizer, roots: &mut Vec<Value>) {
+    pub(super) fn finalizer_roots(finalizer: Finalizer, roots: &mut Vec<FlatVal>) {
         kernel_finalizer_roots(finalizer, roots);
     }
 
@@ -245,7 +262,7 @@ impl Machine<'_, '_> {
         owner: usize,
         previous: usize,
         outcome: ScopeOutcome,
-        exit_override: Option<CauseToken>,
+        exit_override: Option<FlatCause>,
     ) -> Result<(), Error> {
         self.begin_close_scope_with_override(owner, previous, outcome, exit_override, false)
     }
@@ -265,7 +282,7 @@ impl Machine<'_, '_> {
         owner: usize,
         previous: usize,
         outcome: ScopeOutcome,
-        exit_override: Option<CauseToken>,
+        exit_override: Option<FlatCause>,
         elect_on_fail: bool,
     ) -> Result<(), Error> {
         begin_close_scope_with_override(
@@ -293,7 +310,7 @@ impl Machine<'_, '_> {
     pub(super) fn complete_scope_outcome(
         &mut self,
         outcome: ScopeOutcome,
-        finalizer_failure: Option<CauseToken>,
+        finalizer_failure: Option<FlatCause>,
         elect_on_fail: bool,
     ) -> Result<(), Error> {
         complete_scope_outcome(self, outcome, finalizer_failure, elect_on_fail)
@@ -305,11 +322,12 @@ impl Machine<'_, '_> {
         let owner = self.owners.len();
         self.owners.push(OwnerState::default());
         self.current_owner = owner;
-        let handle = self.owner_handle(owner);
-        self.current_evidence = Some(OwnerEvidence::from_owner(&handle));
+        let ev = self.owner_evidence(owner);
+        self.current_evidence = Some(ev);
+        let handle = self.heap.pack_owner(self.execution, owner);
         self.apply_reg(
             body,
-            RegVal::from_value(Value::Owner(handle)),
+            handle,
             End::cold(ColdEnd::CloseScope {
                 owner,
                 previous,
@@ -322,8 +340,8 @@ impl Machine<'_, '_> {
     pub(super) fn exec_scope_current(&mut self, dst: usize, unit_slot: usize) -> Result<(), Error> {
         let unit = self.take_reg(unit_slot)?;
         self.drop_reg(unit)?;
-        let handle = Value::Owner(self.owner_handle(self.current_owner));
-        self.store_raw(dst, RegVal::from_value(handle));
+        let handle = self.heap.pack_owner(self.execution, self.current_owner);
+        self.store_raw(dst, handle);
         Ok(())
     }
 

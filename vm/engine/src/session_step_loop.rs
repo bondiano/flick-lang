@@ -1,11 +1,16 @@
 //! Bounded cooperative fuel-slice dispatch loop for [`super::session_step`].
 
+use flick_core::ir::memory::Name;
+use flick_vm_core::flat::{FlatCause, FlatVal, MarshalInState, import_value};
 use flick_vm_core::sandbox::LimitKind;
-use flick_vm_core::{Error, LanguageExit};
+use flick_vm_core::{Error, Heap, Value};
+use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
+use flick_vm_stdlib::session_types::SessionPersistentState;
 
+use super::flat_persist_sync::{PersistSync, drop_flat_outcome, drop_flat_persistent_roots};
 use super::machine::{
-    End, FiberOutcome, Frame, LayerBuildTarget, Machine, MainStage, PendingProvideResult, RegVal,
-    SliceBudget,
+    End, FiberOutcome, Frame, GlobalState, LayerBuildTarget, Machine, MainStage, MemoRestore,
+    PendingProvideResult, Provider, SliceBudget,
 };
 use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
 use super::machine_fast_loop::FastExit;
@@ -16,6 +21,7 @@ impl Machine<'_, '_> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn run_slice(&mut self, slice_fuel: u64) -> Result<SliceExit, Error> {
         let image = self.image;
+        self.heap.set_execution(self.execution);
         self.slice_budget = SliceBudget::Active {
             remaining: slice_fuel,
             yielded: false,
@@ -85,7 +91,9 @@ impl Machine<'_, '_> {
                             let final_cause = self
                                 .combine_root_defects(Some(cause))?
                                 .expect("abandoned interrupt cause");
-                            return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
+                            return Ok(SliceExit::Completed(KernelLanguageExit::Failure(
+                                final_cause,
+                            )));
                         }
                         self.heap.drop_cause(cause)?;
                         return Err(abort.into_error());
@@ -93,12 +101,13 @@ impl Machine<'_, '_> {
                     let final_cause = self
                         .combine_root_defects(Some(cause))?
                         .expect("root failure");
-                    return Ok(SliceExit::Completed(LanguageExit::Failure(final_cause)));
+                    return Ok(SliceExit::Completed(KernelLanguageExit::Failure(
+                        final_cause,
+                    )));
                 }
                 if self.arguments.is_empty() && self.attn.has_top() {
                     if self.active_fiber != 1 {
-                        let reg = self.attn.take_top().expect("child fiber return");
-                        let val = self.materialize_reg(reg);
+                        let val = self.attn.take_top().expect("child fiber return");
                         self.complete_child_fiber(FiberOutcome::Success(val))?;
                         continue;
                     }
@@ -107,14 +116,13 @@ impl Machine<'_, '_> {
                         self.handle_sandbox_step_result(res)?;
                         continue;
                     }
-                    let reg = self.attn.take_top().expect("completed top value");
-                    let value = self.materialize_reg(reg);
+                    let value = self.attn.take_top().expect("completed top value");
                     if !self.root_defects.is_empty() {
-                        self.heap.drop_value(value)?;
+                        self.heap.drop_val(value)?;
                         let cause = self.combine_root_defects(None)?.expect("root defects");
-                        return Ok(SliceExit::Completed(LanguageExit::Failure(cause)));
+                        return Ok(SliceExit::Completed(KernelLanguageExit::Failure(cause)));
                     }
-                    return Ok(SliceExit::Completed(LanguageExit::Success(value)));
+                    return Ok(SliceExit::Completed(KernelLanguageExit::Success(value)));
                 }
                 if !self.attn.has_top() {
                     return Err(Error::UnsupportedOperation(
@@ -167,7 +175,7 @@ impl Machine<'_, '_> {
                     .arguments
                     .pop_front()
                     .expect("top application has an argument");
-                let res = self.apply_reg(callee, RegVal::from_value(arg), End::Top, false);
+                let res = self.apply_reg(callee, arg, End::Top, false);
                 self.handle_sandbox_step_result(res)?;
             } else if !self.frames.is_empty() {
                 let (code, pc) = {
@@ -187,5 +195,81 @@ impl Machine<'_, '_> {
                 self.handle_sandbox_step_result(step_res)?;
             }
         }
+    }
+}
+
+pub(super) fn finish_session_machine(
+    machine: &mut Machine<'_, '_>,
+    cold: &mut Heap,
+    persist_sync: &mut PersistSync,
+    result: Result<KernelLanguageExit<FlatVal, FlatCause>, Error>,
+    persistent: &mut SessionPersistentState,
+) -> KernelOutcome<FlatVal, FlatCause> {
+    let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
+        Ok(outcome) => outcome,
+        Err(error) => KernelOutcome::Fault(error),
+    };
+    let sync_res = persist_sync.sync_out_machine(cold, machine, persistent);
+    let norm_res = machine.normalize_session_closures();
+    drop_flat_persistent_roots(machine);
+    let outcome = if let Err(error) = sync_res.and(norm_res).and_then(|()| machine.cleanup()) {
+        drop_flat_outcome(machine.heap, outcome);
+        KernelOutcome::Fault(error)
+    } else {
+        outcome
+    };
+    machine.restore_heap_limit();
+    outcome
+}
+
+pub(super) fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
+    machine
+        .globals
+        .iter()
+        .enumerate()
+        .filter(|(_, state)| matches!(state, GlobalState::Initializing))
+        .map(|(idx, _)| machine.image.global_names[idx].clone())
+        .collect()
+}
+
+pub(super) fn restore_initializing_globals(machine: &mut Machine<'_, '_>, names: Vec<Name>) {
+    for name in names {
+        if let Some(idx) = machine.image.global_names.iter().position(|n| n == &name)
+            && matches!(machine.globals[idx], GlobalState::Empty)
+        {
+            machine.globals[idx] = GlobalState::Initializing;
+        }
+    }
+}
+
+impl Machine<'_, '_> {
+    pub(super) fn install_session_context(
+        &mut self,
+        cold: &Heap,
+        root_layer: Option<&Value>,
+        provided_layers: &[Value],
+    ) -> Result<(), Error> {
+        let mut in_st = MarshalInState::default();
+        if let Some(root) = root_layer {
+            let dup = import_value(cold, self.heap, root, &mut in_st)?;
+            let id = self.handler_identity()?;
+            let owner = self.current_owner;
+            self.providers.insert(
+                id,
+                Provider {
+                    layer: dup,
+                    owner,
+                    previous: owner,
+                    restore_memo: MemoRestore::Unchanged,
+                },
+            );
+            self.root = Some(id);
+            self.bump_handler_epoch();
+        }
+        for layer in provided_layers.iter().rev() {
+            let dup = import_value(cold, self.heap, layer, &mut in_st)?;
+            self.inherited_services.push(dup);
+        }
+        Ok(())
     }
 }

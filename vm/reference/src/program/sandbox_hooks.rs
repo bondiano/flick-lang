@@ -113,6 +113,10 @@ pub fn execute_sandboxed_main_program_outcome(
 }
 
 impl SandboxHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Observer = NoopObserver;
 
     fn sandbox_ref(&self) -> &SandboxRuntime {

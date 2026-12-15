@@ -304,11 +304,19 @@ signature and golden certificates.
   `directCall_sim`, `scalarizeCall_sim`, and `optimizeAll_sim`) and composing
   end to end with `translate_correct` (`PassSim.compose_translate`,
   `directCall_translate_correct`, `scalarizeCall_translate_correct`, and
-  `optimizeAll_translate_correct`). `Formal/Axioms.lean` pins
+  `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
+  (`FlatHeap/{Layout,Sim}.lean`, `#1820`) models the Engine's 8-byte NaN-boxed
+  `FlatVal` representation and `FlatHeap` compact inline headers/slots with
+  interned `TagId`/`FieldId`/`ShapeId` tables, proving encoding tag injectivity
+  (`FlatVal.taggedWord_tag_inj`), zero string allocations on hot construct/match/
+  field operations (`flat{Construct,Match,Field,FieldSlot}_zero_string_allocs`),
+  and simulation/bytecode refinement against Reference `MemoryMachine.Heap`
+  (`flatBytecode_step_refines`, `flatBytecode_run_refines`). `Formal/Axioms.lean`
+  (and `Formal/Axioms/Memory.lean`) pins
   all main `MemoryPass`, `MemoryInsert`, `MemoryReuse`, `MemoryAggregate`,
-  `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`, and
-  `Bytecode` theorems using `#guard_msgs` (standard Lean axioms `propext`,
-  `Classical.choice`, `Quot.sound` only; zero `sorry`).
+  `MemoryArena`, `MemoryScopes`, `MemorySoundness`, `MemoryMachine`,
+  `FlatHeap`, and `Bytecode` theorems using `#guard_msgs` (standard Lean axioms
+  `propext`, `Classical.choice`, `Quot.sound` only; zero `sorry`).
   **Implementation-proof boundary:** these are abstract model theorems; they do
   NOT certify the Rust compiler (`flick-core`), the Rust VM (`flick-vm`, all
   three tiers), or the JS/Effect-TS/Go/future native runtimes, nor

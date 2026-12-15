@@ -216,7 +216,7 @@ impl DefectSpec {
         }
     }
 
-    fn legacy_error(&self) -> Error {
+    pub(crate) fn legacy_error(&self) -> Error {
         match &self.code {
             DefectCode::NoMatch => Error::NoMatch,
             DefectCode::MissingHandler { effect, op } => Error::MissingHandler {

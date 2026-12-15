@@ -1,104 +1,69 @@
 //! Shared strict/lazy sequence opening, iteration, generator yield, and
 //! teardown across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::CodeId;
-use flick_vm_core::{
-    Data, Error, Heap, IteratorHandle, IteratorState, ObjectToken, SeqData, Value,
-};
+use flick_vm_core::{Error, IdMap, Value};
 
 use crate::async_types::{GeneratorRun, GeneratorSlot};
+use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::value::{KernelSeqKind, KernelSeqNext};
 
-/// Classifies a `Data::Seq` or `$list` source into either a sliced list view or a
-/// generator code/limit descriptor.
-pub enum SeqSourceKind<Code> {
-    ListBacking(Value),
+/// Classifies a `Seq` or `$list` source into either a sliced list view or a
+/// resolved generator code/limit descriptor.
+pub enum SeqSourceKind<Code, V = Value> {
+    ListBacking(V),
     Generator { code: Code, limit: Option<usize> },
 }
 
 /// Decodes a sequence source value into `ListBacking` or `Generator` without
 /// executing calls yet.
-pub fn inspect_seq_source<Code, MapErr>(
-    heap: &mut Heap,
+pub fn inspect_seq_source<H: KernelRuntimeHeap, Code, MapErr>(
+    heap: &mut H,
     execution: usize,
-    source: &Value,
+    source: &H::Val,
     resolve_code: impl FnOnce(CodeId) -> Result<Code, MapErr>,
-) -> Result<SeqSourceKind<Code>, Result<MapErr, Error>> {
-    if let Ok((backing_id, _offset, _len)) = heap.list_view(source) {
-        let backing = heap
-            .dup(&Value::Object(ObjectToken::from_raw(backing_id)))
-            .map_err(Err)?;
-        return Ok(SeqSourceKind::ListBacking(backing));
-    }
-    let Value::Object(token) = source else {
-        return Err(Err(Error::ExpectedSeq));
-    };
-    let seq_info = match &heap.object(token.id()).map_err(Err)?.data {
-        Data::Seq(SeqData::FromList(list)) => Ok((true, list.representation(), None, None)),
-        Data::Seq(SeqData::Generator {
-            execution: seq_exec,
-            code,
-            limit,
-            ..
-        }) => {
-            if *seq_exec != execution {
-                return Err(Err(Error::ForeignSeq));
-            }
-            Ok((false, Value::Unit, Some(*code), *limit))
+) -> Result<SeqSourceKind<Code, H::Val>, Result<MapErr, Error>> {
+    match heap.k_inspect_seq(execution, source).map_err(Err)? {
+        KernelSeqKind::ListBacking(backing) => Ok(SeqSourceKind::ListBacking(backing)),
+        KernelSeqKind::Generator { code, limit } => {
+            let mapped = resolve_code(code).map_err(Ok)?;
+            Ok(SeqSourceKind::Generator {
+                code: mapped,
+                limit,
+            })
         }
-        _ => Err(Err(Error::ExpectedSeq)),
-    }?;
-    let (from_list, inner_list, code_opt, limit) = seq_info;
-    if from_list {
-        let owned = heap.dup(&inner_list).map_err(Err)?;
-        Ok(SeqSourceKind::ListBacking(owned))
-    } else {
-        let code_id = code_opt.expect("generator code");
-        let mapped = resolve_code(code_id).map_err(Ok)?;
-        Ok(SeqSourceKind::Generator {
-            code: mapped,
-            limit,
-        })
     }
 }
 
-/// Opens an `IteratorState` (list cursor or lazy generator slot) from `source`.
-pub fn open_iterator_state<CF, Code, B>(
-    heap: &mut Heap,
+/// Opens an iterator from `source`, returning `(iterator_handle, iterator_root)`.
+pub fn open_iterator<H: KernelRuntimeHeap, CF, Code, B>(
+    heap: &mut H,
     execution: usize,
-    source: Value,
+    source: H::Val,
     id: usize,
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B>>,
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, H::Val>>,
     resolve_code: impl FnOnce(CodeId) -> Result<Code, Error>,
-) -> Result<IteratorState, Error> {
-    if let Ok((backing_id, offset, len)) = heap.list_view(&source) {
-        let backing = heap.dup(&Value::Object(ObjectToken::from_raw(backing_id)))?;
-        heap.drop_value(source)?;
-        return Ok(IteratorState::List {
-            backing,
-            next: offset,
-            end: offset + len,
-        });
+) -> Result<(H::Val, H::Val), Error> {
+    if let Ok((backing_id, offset, len)) = heap.k_list_view(&source) {
+        let backing = heap.k_dup_id(backing_id)?;
+        heap.k_drop(source)?;
+        return Ok(heap.k_alloc_list_iter(execution, backing, offset, offset + len));
     }
     let kind = match inspect_seq_source(heap, execution, &source, resolve_code) {
         Ok(k) => k,
         Err(Err(err) | Ok(err)) => {
-            heap.drop_value(source)?;
+            heap.k_drop(source)?;
             return Err(err);
         }
     };
     match kind {
         SeqSourceKind::ListBacking(inner_list) => {
-            let (backing_id, offset, len) = heap.list_view(&inner_list)?;
-            let backing = heap.dup(&Value::Object(ObjectToken::from_raw(backing_id)))?;
-            heap.drop_values(vec![inner_list, source])?;
-            Ok(IteratorState::List {
-                backing,
-                next: offset,
-                end: offset + len,
-            })
+            let (backing_id, offset, len) = heap.k_list_view(&inner_list)?;
+            let backing = heap.k_dup_id(backing_id)?;
+            heap.k_drop_values(vec![inner_list, source])?;
+            Ok(heap.k_alloc_list_iter(execution, backing, offset, offset + len))
         }
         SeqSourceKind::Generator { code, limit } => {
             generators.insert(
@@ -108,60 +73,37 @@ pub fn open_iterator_state<CF, Code, B>(
                     remaining: limit,
                 },
             );
-            Ok(IteratorState::Generator { id })
+            Ok(heap.k_alloc_gen_iter(execution, id))
         }
     }
 }
 
-/// Next step computed by advancing a `Data::Iterator` handle.
-pub enum SeqNextStep {
-    Element(Value),
+/// Next step computed by advancing an `Iterator` handle.
+pub enum SeqNextStep<V = Value> {
+    Element(V),
     Exhausted,
     DriveGenerator(usize),
 }
 
 /// Advances `iter_val` one element, duplicating list items or returning a
 /// generator id to step.
-pub fn advance_iterator(
-    heap: &mut Heap,
+pub fn advance_iterator<H: KernelRuntimeHeap>(
+    heap: &mut H,
     execution: usize,
-    iter_val: &Value,
-) -> Result<SeqNextStep, Error> {
-    let Value::Iterator(handle) = iter_val else {
-        return Err(Error::ExpectedIterator);
-    };
-    let handle = IteratorHandle::from_raw(handle.id(), handle.execution());
-    match heap.iterator_state_mut(execution, &handle)? {
-        IteratorState::List { backing, next, end } => {
-            if *next < *end {
-                let index = *next;
-                *next += 1;
-                let Value::Object(backing_tok) = backing else {
-                    return Err(Error::ExpectedObject);
-                };
-                let backing_id = backing_tok.id();
-                let elem = {
-                    let Data::Tagged { fields, .. } = &heap.object(backing_id)?.data else {
-                        return Err(Error::ExpectedObject);
-                    };
-                    fields[index].representation()
-                };
-                let owned = heap.dup(&elem)?;
-                Ok(SeqNextStep::Element(owned))
-            } else {
-                Ok(SeqNextStep::Exhausted)
-            }
-        }
-        IteratorState::Generator { id } => Ok(SeqNextStep::DriveGenerator(*id)),
-        IteratorState::Exhausted => Ok(SeqNextStep::Exhausted),
-    }
+    iter_val: &H::Val,
+) -> Result<SeqNextStep<H::Val>, Error> {
+    Ok(match heap.k_advance_iter(execution, iter_val)? {
+        KernelSeqNext::Element(v) => SeqNextStep::Element(v),
+        KernelSeqNext::Exhausted => SeqNextStep::Exhausted,
+        KernelSeqNext::DriveGenerator(id) => SeqNextStep::DriveGenerator(id),
+    })
 }
 
 /// Updates suspended generator bookkeeping when a generator executes `Yield`.
-/// Returns `Ok(true)` when the generator hit its take/limit budget of 0 and
-/// must discard/abort remaining frames, or `Ok(false)` when suspended cleanly.
-pub fn suspend_yield_slot<CF: Default, Code, B>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B>>,
+/// Returns `true` when the generator hit its take/limit budget of 0 and
+/// must discard/abort remaining frames, or `false` when suspended cleanly.
+pub fn suspend_yield_slot<CF: Default, Code, B, V>(
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
     gen_id: usize,
     owner: usize,
     yield_binding: B,
@@ -184,8 +126,8 @@ pub fn suspend_yield_slot<CF: Default, Code, B>(
 }
 
 /// Marks a lazy generator done on unwind or EOF.
-pub fn mark_generator_done<CF, Code, B>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B>>,
+pub fn mark_generator_done<CF, Code, B, V>(
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
     gen_id: usize,
 ) {
     if let Some(slot) = generators.get_mut(&gen_id) {
@@ -194,10 +136,10 @@ pub fn mark_generator_done<CF, Code, B>(
 }
 
 /// Drains retained heap roots across all live generator slots on teardown.
-pub fn cleanup_generators<CF, Code, B>(
-    generators: &mut BTreeMap<usize, GeneratorSlot<CF, Code, B>>,
-    roots: &mut Vec<Value>,
-    mut drain_frames: impl FnMut(CF, &mut Vec<Value>),
+pub fn cleanup_generators<CF, Code, B, V>(
+    generators: &mut IdMap<GeneratorSlot<CF, Code, B, V>>,
+    roots: &mut Vec<V>,
+    mut drain_frames: impl FnMut(CF, &mut Vec<V>),
 ) {
     for slot in mem::take(generators).into_values() {
         match slot.run {

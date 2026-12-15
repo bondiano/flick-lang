@@ -79,7 +79,7 @@ impl HeapSnapper<'_> {
         &mut self,
         global: &Name,
         path: &mut String,
-        entries: &BTreeMap<String, Value>,
+        entries: &crate::StringMap<Value>,
     ) -> Result<SnapObject, HeapSnapError> {
         let mut out = BTreeMap::new();
         let saved_len = path.len();
@@ -96,7 +96,7 @@ impl HeapSnapper<'_> {
         global: &Name,
         path: &mut String,
         services: &[Value],
-        refs: &BTreeMap<String, Value>,
+        refs: &crate::StringMap<Value>,
     ) -> Result<SnapObject, HeapSnapError> {
         let mut s_out = Vec::with_capacity(services.len());
         let saved_len = path.len();

@@ -1,5 +1,4 @@
 //! Explicit owned handler activations, parked frames and metered transfers.
-use std::collections::BTreeMap;
 
 use flick_core::ir::memory::{HandlerEffect, MemorySpan};
 use flick_core::types::OpClass;
@@ -17,12 +16,15 @@ use flick_vm_kernel::unwind::{self as kernel_unwind, UnwindHost};
 use super::{
     Activation, BracketOutcome, CapturedContinuation, CapturedSlot, Destination, Discard, Error,
     Exit, Frame, GeneratorRun, Heap, InstalledOperation, Invocation, InvocationEnd,
-    LayerBuildFinishArgs, Local, LoopContinueState, Machine, Operation, OwnerEvidence, Provider,
-    ScopeOutcome, Segment, TransferNext, Value, iter, mem,
+    LayerBuildFinishArgs, Local, LoopContinueState, Machine, ObjectId, Operation, OwnerEvidence,
+    Provider, ScopeOutcome, Segment, TransferNext, Value, iter, mem,
 };
 
 impl HandlerHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Frames = Vec<Frame>;
     type OpKey = RefOpKey;
@@ -57,12 +59,6 @@ impl HandlerHost for Machine<'_, '_> {
         self.current_evidence
     }
 
-    fn h_handler_epoch(&self) -> u64 {
-        0
-    }
-
-    fn h_bump_handler_epoch(&mut self) {}
-
     fn h_handler_identity(&mut self) -> Result<usize, Error> {
         self.handler_identity()
     }
@@ -87,23 +83,23 @@ impl HandlerHost for Machine<'_, '_> {
         self.heap.dup(&val.representation())
     }
 
-    fn h_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+    fn h_activations_mut(&mut self) -> &mut flick_vm_core::IdMap<Activation> {
         &mut self.activations
     }
 
-    fn h_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+    fn h_segments_mut(&mut self) -> &mut flick_vm_core::IdMap<Segment> {
         &mut self.segments
     }
 
-    fn h_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+    fn h_continuations_mut(&mut self) -> &mut flick_vm_core::IdMap<CapturedSlot> {
         &mut self.continuations
     }
 
-    fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+    fn h_invocations_mut(&mut self) -> &mut flick_vm_core::IdMap<Invocation> {
         &mut self.invocations
     }
 
-    fn h_providers(&self) -> &BTreeMap<usize, Provider> {
+    fn h_providers(&self) -> &flick_vm_core::IdMap<Provider> {
         &self.providers
     }
 
@@ -139,7 +135,7 @@ impl HandlerHost for Machine<'_, '_> {
                 effect,
                 &mut self.fuel,
             )? {
-                return Ok(PerformLookup::Service(impl_rep));
+                return Ok(PerformLookup::Service(self.heap.dup(&impl_rep)?));
             }
             if let Destination::Handle { activation, .. } = self.frames[at].destination {
                 let handler = &self.activations[&activation];
@@ -223,7 +219,7 @@ impl HandlerHost for Machine<'_, '_> {
         self.invoke_service_impl(impl_rep, binding, op)
     }
 
-    fn h_fallback_ctx(&mut self) -> FallbackLookupCtx<'_, RefOpKey, Value, (), ()> {
+    fn h_fallback_ctx(&mut self) -> FallbackLookupCtx<'_, Heap, RefOpKey, (), ()> {
         FallbackLookupCtx {
             heap: self.heap,
             inherited_services: &self.inherited_services,
@@ -273,7 +269,10 @@ impl HandlerHost for Machine<'_, '_> {
 }
 
 impl ContinuationHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Frames = Vec<Frame>;
     type End = Destination;
@@ -375,19 +374,19 @@ impl ContinuationHost for Machine<'_, '_> {
         cause
     }
 
-    fn c_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+    fn c_activations_mut(&mut self) -> &mut flick_vm_core::IdMap<Activation> {
         &mut self.activations
     }
 
-    fn c_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+    fn c_segments_mut(&mut self) -> &mut flick_vm_core::IdMap<Segment> {
         &mut self.segments
     }
 
-    fn c_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+    fn c_continuations_mut(&mut self) -> &mut flick_vm_core::IdMap<CapturedSlot> {
         &mut self.continuations
     }
 
-    fn c_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+    fn c_invocations_mut(&mut self) -> &mut flick_vm_core::IdMap<Invocation> {
         &mut self.invocations
     }
 

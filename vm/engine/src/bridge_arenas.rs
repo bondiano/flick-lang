@@ -3,16 +3,23 @@
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
-use flick_vm_core::{CauseToken, CellHandle, Data, Error, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatId, FlatVal};
 use flick_vm_kernel::arenas::{
     apply_modify_pair, arena_alloc, arena_get, arena_make, ref_get, ref_make, ref_same, ref_set,
 };
+use flick_vm_kernel::kernel_heap::KernelHeap;
+use flick_vm_kernel::kernel_heap_rt::KernelRuntimeHeap;
 use flick_vm_kernel::manual_scope::unpack_captured_env;
-use flick_vm_stdlib::runtime::coop as std_coop;
+use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{ColdEnd, End, Machine, OwnerEvidence, OwnerState, RegVal, ScopeOutcome};
+use super::machine::{ColdEnd, End, Machine, OwnerEvidence, OwnerState, ScopeOutcome};
 
 impl Machine<'_, '_> {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "FlatHeap identities fit target pointer width"
+    )]
     pub(super) fn manual_scope_intrinsic(
         &mut self,
         op: LayerIntrinsic,
@@ -23,7 +30,7 @@ impl Machine<'_, '_> {
                 self.release_operands()?;
                 let id = self.owners.len();
                 self.owners.push(OwnerState::default());
-                let handle = Value::Owner(self.owner_handle(id));
+                let handle = self.heap.pack_owner(self.execution, id);
                 self.store_value(dst, handle)
             }
             LayerIntrinsic::OwnerRun => {
@@ -36,13 +43,17 @@ impl Machine<'_, '_> {
                         return Err(err);
                     }
                 };
-                self.heap.drop_value(owner_val)?;
+                self.heap.drop_val(owner_val)?;
                 let previous = self.current_owner;
                 let evidence = self.current_evidence;
                 self.current_owner = owner;
-                self.current_evidence = Some(OwnerEvidence::from_owner(&self.owner_handle(owner)));
+                self.current_evidence = Some(OwnerEvidence {
+                    heap: self.heap.identity() as usize,
+                    execution: self.execution,
+                    index: owner,
+                });
                 self.await_task_reg(
-                    RegVal::from_value(task),
+                    task,
                     End::cold(ColdEnd::RestoreOwnerEvidence {
                         previous,
                         evidence,
@@ -61,7 +72,7 @@ impl Machine<'_, '_> {
                         return Err(err);
                     }
                 };
-                let env_val = self.heap.allocate(Data::CapturedEnv { services, refs });
+                let env_val = self.heap.k_alloc_captured_env(services, refs);
                 self.store_value(dst, env_val)
             }
             LayerIntrinsic::EnvRun => self.exec_env_run(dst),
@@ -79,16 +90,22 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        self.heap.drop_value(owner_val)?;
-        let exit_override = match std_coop::extract_opt_value(self.heap, opt_cause)? {
-            Some(cval) => Some(CauseToken::from_cause_value(self.heap, cval)?),
+        self.heap.drop_val(owner_val)?;
+        let exit_override = match self.heap.k_extract_opt(opt_cause)? {
+            Some(cval) => match self.heap.k_val_to_cause(cval) {
+                Ok(c) => Some(c),
+                Err(err) => {
+                    self.heap.drop_val(cval)?;
+                    return Err(err);
+                }
+            },
             None => None,
         };
         if self.owners[owner].is_closing_or_closed() {
             if let Some(c) = exit_override {
                 self.heap.drop_cause(c)?;
             }
-            return self.store_reg(dst, RegVal::Unit);
+            return self.store_reg(dst, FlatVal::UNIT);
         }
         let previous = self.current_owner;
         self.begin_close_scope_with_override(
@@ -96,7 +113,7 @@ impl Machine<'_, '_> {
             previous,
             ScopeOutcome::Normal {
                 binding: Some(dst),
-                value: RegVal::Unit,
+                value: FlatVal::UNIT,
             },
             exit_override,
             false,
@@ -120,7 +137,7 @@ impl Machine<'_, '_> {
                 next: Box::new(inner),
             })
         };
-        self.await_task_reg(RegVal::from_value(task), end)
+        self.await_task_reg(task, end)
     }
 
     pub(super) fn exec_task(
@@ -130,14 +147,12 @@ impl Machine<'_, '_> {
         captures: &[usize],
     ) -> Result<(), Error> {
         self.stage_slots(captures)?;
-        self.heap.admit_values(&self.scratch)?;
+        self.heap.admit_ordinary_slice(&self.scratch)?;
         let captures_owned = mem::take(&mut self.scratch);
-        let val = self.heap.allocate(Data::Task {
-            execution: self.execution,
-            code: self.image.ir_codes[code],
-            captures: captures_owned,
-        });
-        self.store_raw(dst, RegVal::from_value(val));
+        let val = self
+            .heap
+            .alloc_task(self.execution, self.image.ir_codes[code], captures_owned);
+        self.store_raw(dst, val);
         Ok(())
     }
 
@@ -161,6 +176,10 @@ impl Machine<'_, '_> {
         self.push_call(code, vals, End::RestoreOwner { previous, dst })
     }
 
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "FlatHeap identities fit target pointer width"
+    )]
     pub(super) fn exec_with_owner_evidence(
         &mut self,
         dst: usize,
@@ -170,10 +189,15 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         let owner_val = self.take_value(owner_slot)?;
         self.scratch.push(owner_val);
-        let candidate = match &self.scratch[0] {
-            Value::Unit => None,
-            Value::Owner(owner) => Some(OwnerEvidence::from_owner(owner)),
-            _ => return Err(Error::ExpectedOwner),
+        let candidate = if owner_val.is_unit() {
+            None
+        } else {
+            let (execution, index) = self.heap.verify_owner(owner_val)?;
+            Some(OwnerEvidence {
+                heap: self.heap.identity() as usize,
+                execution,
+                index,
+            })
         };
         self.scratch.pop();
         let mut vals = Vec::with_capacity(args.len());
@@ -207,7 +231,7 @@ impl Machine<'_, '_> {
         let replacement = self.scratch.pop().expect("replacement contents");
         let old = ref_set(self.heap, self.execution, &self.scratch[0], replacement)?;
         self.scratch.push(old);
-        self.finish_primitive(dst, Value::Unit)
+        self.finish_primitive(dst, FlatVal::UNIT)
     }
 
     pub(super) fn exec_ref_same(
@@ -223,7 +247,7 @@ impl Machine<'_, '_> {
             &self.scratch[0],
             &self.scratch[1],
         )?;
-        self.finish_primitive(dst, Value::Bool(same))
+        self.finish_primitive(dst, FlatVal::from_bool(same))
     }
 
     pub(super) fn exec_ref_modify(
@@ -234,39 +258,54 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         let cell_val = self.take_value(cell_slot)?;
         let func = self.take_reg(func_slot)?;
-        let Value::Cell(cell) = cell_val else {
+        let Some(cell_id) = FlatId::from_ptr_val(cell_val) else {
             let mut roots = vec![cell_val];
-            Self::reg_into_roots(func, &mut roots);
+            KernelValue::push_roots(func, &mut roots);
             self.heap.drop_values(roots)?;
             return Err(Error::ExpectedCell);
         };
-        let current = match self.heap.cell_contents(self.execution, &cell) {
-            Ok(v) => v.representation(),
-            Err(err) => {
-                self.drop_reg(func)?;
-                return Err(err);
-            }
-        };
-        let old = match self.heap.dup(&current) {
+        let old = match self.heap.k_cell_read(self.execution, &cell_val) {
             Ok(v) => v,
             Err(err) => {
+                self.heap.drop_val(cell_val)?;
                 self.drop_reg(func)?;
                 return Err(err);
             }
         };
-        self.apply_reg(
+        if let Err(err) = self.apply_reg(
             func,
-            RegVal::from_value(old),
-            End::cold(ColdEnd::Modify { cell, dst }),
+            old,
+            End::cold(ColdEnd::Modify {
+                cell_id,
+                cell_val,
+                dst,
+            }),
             false,
-        )
+        ) {
+            let _ = self.heap.drop_val(cell_val);
+            return Err(err);
+        }
+        Ok(())
     }
 
-    pub(super) fn complete_modify(&mut self, cell: &CellHandle, dst: usize) -> Result<(), Error> {
-        let returned_reg = self.pending.take().expect("callback outcome");
-        let returned = self.materialize_reg(returned_reg);
-        let result = apply_modify_pair(self.heap, self.execution, cell, returned)?;
-        self.pending = Some(RegVal::from_value(result));
+    pub(super) fn complete_modify(
+        &mut self,
+        cell_id: FlatId,
+        cell_val: FlatVal,
+        dst: usize,
+    ) -> Result<(), Error> {
+        let returned = self.pending.take().expect("callback outcome");
+        let result = match apply_modify_pair(self.heap, self.execution, cell_id, returned) {
+            Ok(res) => {
+                self.heap.drop_val(cell_val)?;
+                res
+            }
+            Err(err) => {
+                let _ = self.heap.drop_val(cell_val);
+                return Err(err);
+            }
+        };
+        self.pending = Some(result);
         self.release_operands()?;
         let result = self.pending.take().expect("modify result");
         self.store_reg(dst, result)

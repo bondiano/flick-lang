@@ -209,7 +209,7 @@ impl VmSession {
                 if let Some(ext) = ext {
                     t1.commit_hot_swap(ext);
                 }
-                t1.relink_host_handlers(&mut self.heap, &relinks)
+                t1.relink_host_handlers(&self.heap, &relinks)
                     .map_err(vm_error)
             }
             (Some(ActiveMainTask::Reference(t0)), _) => {

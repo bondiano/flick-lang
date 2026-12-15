@@ -1,7 +1,10 @@
 // Full C0-C6 owner close state machine via flick_vm_kernel::scope_close + Reference traces.
 
 impl ScopeCloseHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Discard = Discard;
 
@@ -45,7 +48,7 @@ impl ScopeCloseHost for Machine<'_, '_> {
         (self.heap, &mut self.owners)
     }
 
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, Box<ClosingScopeState>> {
+    fn closing_scopes_mut(&mut self) -> &mut flick_vm_core::IdMap<Box<ClosingScopeState>> {
         &mut self.closing_scopes
     }
 

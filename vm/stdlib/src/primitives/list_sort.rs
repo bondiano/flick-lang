@@ -6,25 +6,31 @@
 //! order is always preserved.
 
 use std::cmp::Ordering;
-use std::{mem, slice};
+use std::mem;
+use std::slice;
 
-use super::list_ops::{dup_reps, slice_reps};
-use super::{Data, Error, Fuel, Heap, Value, charge};
+use flick_vm_core::flat::FlatHeap;
+
+use super::list_vm_heap::ListVmHeap;
+use super::{Error, Fuel, Heap, charge};
 
 const RUN: usize = 16;
 
 /// Next control action requested of the driving VM tier while sorting a list.
 #[derive(Debug)]
-pub enum ListSortStep {
+pub enum GenericListSortStep<H: ListVmHeap> {
     /// Sorting completed with an owned `$list` value.
-    Return(Value),
-    /// Invoke `callee(arg)` on the VM frame stack and resume via [`resume_sort_by`].
+    Return(H::Val),
+    /// Invoke `callee(arg)` on the VM frame stack and resume via [`resume_sort_by_on`].
     Call {
-        callee: Value,
-        arg: Value,
-        state: Box<ListSortState>,
+        callee: H::Val,
+        arg: H::Val,
+        state: Box<GenericListSortState<H>>,
     },
 }
+
+pub type ListSortStep = GenericListSortStep<Heap>;
+pub type FlatListSortStep = GenericListSortStep<FlatHeap>;
 
 #[derive(Debug)]
 enum Stage {
@@ -62,25 +68,28 @@ enum CallStage {
 
 /// Next control action for direct 2-argument comparators (`cmp(lhs, rhs)`).
 #[derive(Debug)]
-pub enum DirectSortStep {
+pub enum GenericDirectSortStep<H: ListVmHeap> {
     /// Sorting completed with an owned `$list` value.
-    Return(Value),
-    /// Invoke cached direct entry on `(lhs, rhs)` again (mutating `ListSortState` in place).
-    Compare { lhs: Value, rhs: Value },
+    Return(H::Val),
+    /// Invoke cached direct entry on `(lhs, rhs)` again (mutating sort state in place).
+    Compare { lhs: H::Val, rhs: H::Val },
 }
 
+pub type DirectSortStep = GenericDirectSortStep<Heap>;
+pub type FlatDirectSortStep = GenericDirectSortStep<FlatHeap>;
+
 #[derive(Debug)]
-enum SortAdvance {
-    Done(Value),
+enum SortAdvance<V> {
+    Done(V),
     Compare { lhs_idx: usize, rhs_idx: usize },
 }
 
 /// Resumable sort state owned by a VM frame continuation (`Destination::ListSort` / `End::ListSort`).
 #[derive(Debug)]
-pub struct ListSortState {
-    cmp: Value,
-    list: Value,
-    reps: Vec<Value>,
+pub struct GenericListSortState<H: ListVmHeap> {
+    cmp: H::Val,
+    list: H::Val,
+    reps: Vec<H::Rep>,
     buf_a: Vec<usize>,
     buf_b: Vec<usize>,
     stage: Stage,
@@ -88,7 +97,10 @@ pub struct ListSortState {
     binary_direct: Option<(usize, bool)>,
 }
 
-impl ListSortState {
+pub type ListSortState = GenericListSortState<Heap>;
+pub type FlatListSortState = GenericListSortState<FlatHeap>;
+
+impl<H: ListVmHeap> GenericListSortState<H> {
     /// Returns the cached `(direct_code, has_captures)` entry when binary fusion is enabled.
     #[must_use]
     pub const fn binary_direct(&self) -> Option<(usize, bool)> {
@@ -102,7 +114,7 @@ impl ListSortState {
 
     /// Borrows the original comparator closure kept alive by this sort state.
     #[must_use]
-    pub const fn cmp_value(&self) -> &Value {
+    pub const fn cmp_value(&self) -> &H::Val {
         &self.cmp
     }
 
@@ -114,121 +126,133 @@ impl ListSortState {
 
     /// Duplicates the right-hand comparison operand and transitions the sort state
     /// directly to awaiting the `Ordering` return value for `cmp(lhs, rhs)` fusion.
-    pub fn advance_to_second_arg(&mut self, heap: &mut Heap) -> Result<Value, Error> {
+    pub fn advance_to_second_arg(&mut self, heap: &mut H) -> Result<H::Val, Error> {
         let CallStage::First { rhs_idx } = self.call else {
             return Err(Error::UnsupportedPrimitive(
                 "list sort second-stage requested out of order".into(),
             ));
         };
-        let rhs = heap.dup(&self.reps[rhs_idx])?;
+        let rhs = heap.dup_rep(&self.reps[rhs_idx])?;
         self.call = CallStage::Second;
         Ok(rhs)
     }
 
     /// Transfers all owned VM heap roots kept alive by this sort into `roots` for
     /// error, exception, effect-discard, or interruption unwinding.
-    pub fn drain_roots(self, roots: &mut Vec<Value>) {
+    pub fn drain_roots(self, roots: &mut Vec<H::Val>) {
         roots.push(self.cmp);
         roots.push(self.list);
     }
 
-    fn take_owned_roots(&mut self) -> Vec<Value> {
-        let cmp = mem::replace(&mut self.cmp, Value::Unit);
-        let list = mem::replace(&mut self.list, Value::Unit);
+    fn take_owned_roots(&mut self) -> Vec<H::Val> {
+        let cmp = mem::replace(&mut self.cmp, H::unit_val());
+        let list = mem::replace(&mut self.list, H::unit_val());
         self.reps.clear();
         vec![cmp, list]
     }
 
-    fn drop_all_mut(&mut self, heap: &mut Heap) -> Result<(), Error> {
+    fn drop_all_mut(&mut self, heap: &mut H) -> Result<(), Error> {
         let roots = self.take_owned_roots();
-        heap.drop_values(roots)
+        heap.drop_vals(roots)
     }
 
-    fn drop_all(mut self, heap: &mut Heap) -> Result<(), Error> {
+    fn drop_all(mut self, heap: &mut H) -> Result<(), Error> {
         self.drop_all_mut(heap)
     }
 
     /// Resumes `self` in place after a cached binary comparator returned `Ordering`,
-    /// avoiding `Box<ListSortState>` reallocation and comparator duplication.
+    /// avoiding `Box<GenericListSortState<H>>` reallocation and comparator duplication.
     pub fn resume_direct_in_place(
         &mut self,
-        heap: &mut Heap,
-        returned: Value,
+        heap: &mut H,
+        returned: H::Val,
         fuel: Fuel<'_>,
-    ) -> Result<DirectSortStep, Error> {
+    ) -> Result<GenericDirectSortStep<H>, Error> {
         if let Err(err) = charge(fuel, 1) {
-            let _ = heap.drop_value(returned);
+            let _ = heap.drop_val(returned);
             let _ = self.drop_all_mut(heap);
             return Err(err);
         }
         match resume_second_stage(self, heap, returned)? {
-            SortAdvance::Done(value) => Ok(DirectSortStep::Return(value)),
+            SortAdvance::Done(value) => Ok(GenericDirectSortStep::Return(value)),
             SortAdvance::Compare { lhs_idx, rhs_idx } => {
-                let lhs = match heap.dup(&self.reps[lhs_idx]) {
+                let lhs = match heap.dup_rep(&self.reps[lhs_idx]) {
                     Ok(lhs) => lhs,
                     Err(err) => {
                         let _ = self.drop_all_mut(heap);
                         return Err(err);
                     }
                 };
-                let rhs = match heap.dup(&self.reps[rhs_idx]) {
+                let rhs = match heap.dup_rep(&self.reps[rhs_idx]) {
                     Ok(rhs) => rhs,
                     Err(err) => {
-                        let _ = heap.drop_value(lhs);
+                        let _ = heap.drop_val(lhs);
                         let _ = self.drop_all_mut(heap);
                         return Err(err);
                     }
                 };
-                Ok(DirectSortStep::Compare { lhs, rhs })
+                Ok(GenericDirectSortStep::Compare { lhs, rhs })
             }
         }
     }
 }
 
-/// Begins `List.sort_by cmp list`, consuming owned `cmp` and `list`.
+/// Begins `List.sort_by cmp list` on Reference `Heap`, consuming owned `cmp` and `list`.
 pub fn start_sort_by(
     heap: &mut Heap,
-    cmp: Value,
-    list: Value,
+    cmp: super::Value,
+    list: super::Value,
     fuel: Fuel<'_>,
 ) -> Result<ListSortStep, Error> {
+    start_sort_by_on(heap, cmp, list, fuel)
+}
+
+/// Begins `List.sort_by cmp list`, consuming owned `cmp` and `list`.
+pub fn start_sort_by_on<H: ListVmHeap>(
+    heap: &mut H,
+    cmp: H::Val,
+    list: H::Val,
+    fuel: Fuel<'_>,
+) -> Result<GenericListSortStep<H>, Error> {
     if let Err(err) = heap.admit_values(slice::from_ref(&cmp)) {
-        let _ = heap.drop_values(vec![cmp, list]);
+        let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
     if let Err(err) = heap.admit_values(slice::from_ref(&list)) {
-        let _ = heap.drop_values(vec![cmp, list]);
+        let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
-    let reps = match slice_reps(heap, &list) {
+    let reps = match heap.slice_reps(&list) {
         Ok(reps) => reps,
         Err(err) => {
-            let _ = heap.drop_values(vec![cmp, list]);
+            let _ = heap.drop_vals(vec![cmp, list]);
             return Err(err);
         }
     };
     let n = reps.len();
     if let Err(err) = charge(fuel, 1) {
-        let _ = heap.drop_values(vec![cmp, list]);
+        let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
     if n == 0 {
-        heap.drop_values(vec![cmp, list])?;
-        return Ok(ListSortStep::Return(heap.construct("$list", Vec::new())?));
+        heap.drop_vals(vec![cmp, list])?;
+        return Ok(GenericListSortStep::Return(
+            heap.construct_list(Vec::new())?,
+        ));
     }
     if n == 1 {
-        let elems = match dup_reps(heap, &reps) {
+        let elems = match heap.dup_reps(&reps) {
             Ok(elems) => elems,
             Err(err) => {
-                let _ = heap.drop_values(vec![cmp, list]);
+                let _ = heap.drop_vals(vec![cmp, list]);
                 return Err(err);
             }
         };
-        heap.drop_values(vec![cmp, list])?;
-        return Ok(ListSortStep::Return(heap.construct("$list", elems)?));
+        heap.drop_vals(vec![cmp, list])?;
+        return Ok(GenericListSortStep::Return(heap.construct_list(elems)?));
     }
     if let Err(err) = charge(fuel, n) {
-        let _ = heap.drop_values(vec![cmp, list]);
+        let _ = heap.drop_vals(vec![cmp, list]);
         return Err(err);
     }
 
@@ -236,7 +260,7 @@ pub fn start_sort_by(
     let buf_b = vec![0; n];
     let lhs = buf_a[1];
     let rhs = buf_a[0];
-    let state = Box::new(ListSortState {
+    let state = Box::new(GenericListSortState {
         cmp,
         list,
         reps,
@@ -261,30 +285,40 @@ pub fn start_sort_by(
     )
 }
 
-/// Resumes `state` after the comparator returned `returned`.
+/// Resumes `state` on Reference `Heap` after the comparator returned `returned`.
 pub fn resume_sort_by(
-    mut state: ListSortState,
+    state: ListSortState,
     heap: &mut Heap,
-    returned: Value,
+    returned: super::Value,
     fuel: Fuel<'_>,
 ) -> Result<ListSortStep, Error> {
+    resume_sort_by_on(state, heap, returned, fuel)
+}
+
+/// Resumes `state` after the comparator returned `returned`.
+pub fn resume_sort_by_on<H: ListVmHeap>(
+    mut state: GenericListSortState<H>,
+    heap: &mut H,
+    returned: H::Val,
+    fuel: Fuel<'_>,
+) -> Result<GenericListSortStep<H>, Error> {
     if let Err(err) = charge(fuel, 1) {
-        let _ = heap.drop_value(returned);
+        let _ = heap.drop_val(returned);
         let _ = state.drop_all(heap);
         return Err(err);
     }
     match state.call {
         CallStage::First { rhs_idx } => {
-            let arg = match heap.dup(&state.reps[rhs_idx]) {
+            let arg = match heap.dup_rep(&state.reps[rhs_idx]) {
                 Ok(arg) => arg,
                 Err(err) => {
-                    let _ = heap.drop_value(returned);
+                    let _ = heap.drop_val(returned);
                     let _ = state.drop_all(heap);
                     return Err(err);
                 }
             };
             state.call = CallStage::Second;
-            Ok(ListSortStep::Call {
+            Ok(GenericListSortStep::Call {
                 callee: returned,
                 arg,
                 state: Box::new(state),
@@ -301,38 +335,38 @@ pub fn resume_sort_by(
 pub fn resume_direct_sort_by(
     mut state: Box<ListSortState>,
     heap: &mut Heap,
-    returned: Value,
+    returned: super::Value,
     fuel: Fuel<'_>,
 ) -> Result<(DirectSortStep, Box<ListSortState>), Error> {
     let step = state.resume_direct_in_place(heap, returned, fuel)?;
     Ok((step, state))
 }
 
-fn resume_second_stage(
-    state: &mut ListSortState,
-    heap: &mut Heap,
-    returned: Value,
-) -> Result<SortAdvance, Error> {
-    let ord = match read_ordering(heap, &returned) {
+fn resume_second_stage<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
+    returned: H::Val,
+) -> Result<SortAdvance<H::Val>, Error> {
+    let ord = match heap.read_ordering(&returned) {
         Ok(ord) => ord,
         Err(err) => {
-            let _ = heap.drop_value(returned);
+            let _ = heap.drop_val(returned);
             let _ = state.drop_all_mut(heap);
             return Err(err);
         }
     };
-    if let Err(err) = heap.drop_value(returned) {
+    if let Err(err) = heap.drop_val(returned) {
         let _ = state.drop_all_mut(heap);
         return Err(err);
     }
     step_stage(state, heap, ord == Ordering::Less)
 }
 
-fn step_stage(
-    state: &mut ListSortState,
-    heap: &mut Heap,
+fn step_stage<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
     is_less: bool,
-) -> Result<SortAdvance, Error> {
+) -> Result<SortAdvance<H::Val>, Error> {
     let current_stage = mem::replace(&mut state.stage, Stage::Idle);
     match current_stage {
         Stage::Insertion {
@@ -418,15 +452,15 @@ fn step_stage(
     }
 }
 
-fn step_insertion(
-    state: &mut ListSortState,
-    heap: &mut Heap,
+fn step_insertion<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
     lo: usize,
     run_end: usize,
     i: usize,
     bounds: Option<(usize, usize)>,
     is_less: bool,
-) -> Result<SortAdvance, Error> {
+) -> Result<SortAdvance<H::Val>, Error> {
     match bounds {
         None => {
             if !is_less {
@@ -475,13 +509,13 @@ fn step_insertion(
     }
 }
 
-fn advance_insertion(
-    state: &mut ListSortState,
-    heap: &mut Heap,
+fn advance_insertion<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
     mut lo: usize,
     mut run_end: usize,
     mut i: usize,
-) -> Result<SortAdvance, Error> {
+) -> Result<SortAdvance<H::Val>, Error> {
     let n = state.reps.len();
     loop {
         if i < run_end {
@@ -506,13 +540,13 @@ fn advance_insertion(
     advance_merge_pass(state, heap, RUN, 0, true)
 }
 
-fn advance_merge_pass(
-    state: &mut ListSortState,
-    heap: &mut Heap,
+fn advance_merge_pass<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
     mut width: usize,
     mut lo: usize,
     mut from_a: bool,
-) -> Result<SortAdvance, Error> {
+) -> Result<SortAdvance<H::Val>, Error> {
     let n = state.reps.len();
     loop {
         if width >= n {
@@ -545,43 +579,47 @@ fn advance_merge_pass(
     }
 }
 
-fn finish_sort(
-    state: &mut ListSortState,
-    heap: &mut Heap,
+fn finish_sort<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    heap: &mut H,
     from_a: bool,
-) -> Result<SortAdvance, Error> {
+) -> Result<SortAdvance<H::Val>, Error> {
     let indices = if from_a { &state.buf_a } else { &state.buf_b };
     let mut elems = Vec::with_capacity(indices.len());
     for &idx in indices {
-        match heap.dup(&state.reps[idx]) {
+        match heap.dup_rep(&state.reps[idx]) {
             Ok(owned) => elems.push(owned),
             Err(err) => {
-                let _ = heap.drop_values(elems);
+                let _ = heap.drop_vals(elems);
                 let _ = state.drop_all_mut(heap);
                 return Err(err);
             }
         }
     }
     if let Err(err) = state.drop_all_mut(heap) {
-        let _ = heap.drop_values(elems);
+        let _ = heap.drop_vals(elems);
         return Err(err);
     }
-    let list_val = heap.construct("$list", elems)?;
+    let list_val = heap.construct_list(elems)?;
     Ok(SortAdvance::Done(list_val))
 }
 
-fn ask_compare(state: &mut ListSortState, lhs_idx: usize, rhs_idx: usize) -> SortAdvance {
+fn ask_compare<H: ListVmHeap>(
+    state: &mut GenericListSortState<H>,
+    lhs_idx: usize,
+    rhs_idx: usize,
+) -> SortAdvance<H::Val> {
     state.call = CallStage::First { rhs_idx };
     SortAdvance::Compare { lhs_idx, rhs_idx }
 }
 
-fn finish_curried_advance(
-    mut state: Box<ListSortState>,
-    advance: SortAdvance,
-    heap: &mut Heap,
-) -> Result<ListSortStep, Error> {
+fn finish_curried_advance<H: ListVmHeap>(
+    mut state: Box<GenericListSortState<H>>,
+    advance: SortAdvance<H::Val>,
+    heap: &mut H,
+) -> Result<GenericListSortStep<H>, Error> {
     match advance {
-        SortAdvance::Done(value) => Ok(ListSortStep::Return(value)),
+        SortAdvance::Done(value) => Ok(GenericListSortStep::Return(value)),
         SortAdvance::Compare {
             lhs_idx,
             rhs_idx: _,
@@ -593,15 +631,15 @@ fn finish_curried_advance(
                     return Err(err);
                 }
             };
-            let arg = match heap.dup(&state.reps[lhs_idx]) {
+            let arg = match heap.dup_rep(&state.reps[lhs_idx]) {
                 Ok(arg) => arg,
                 Err(err) => {
-                    let _ = heap.drop_value(callee);
+                    let _ = heap.drop_val(callee);
                     let _ = state.drop_all_mut(heap);
                     return Err(err);
                 }
             };
-            Ok(ListSortStep::Call { callee, arg, state })
+            Ok(GenericListSortStep::Call { callee, arg, state })
         }
     }
 }
@@ -615,30 +653,6 @@ fn buffers_pair<'a>(
         (buf_a, buf_b)
     } else {
         (buf_b, buf_a)
-    }
-}
-
-fn read_ordering(heap: &Heap, value: &Value) -> Result<Ordering, Error> {
-    let Value::Object(token) = value else {
-        return Err(Error::PatternKind("Prelude.Ordering"));
-    };
-    let Data::Tagged {
-        tag,
-        ordinary_fields,
-        fields,
-        ..
-    } = &heap.object(token.id())?.data
-    else {
-        return Err(Error::PatternKind("Prelude.Ordering"));
-    };
-    if *ordinary_fields != 0 || !fields.is_empty() {
-        return Err(Error::PatternKind("Prelude.Ordering"));
-    }
-    match tag.as_str() {
-        "Prelude.Ordering.LT" => Ok(Ordering::Less),
-        "Prelude.Ordering.EQ" => Ok(Ordering::Equal),
-        "Prelude.Ordering.GT" => Ok(Ordering::Greater),
-        _ => Err(Error::PatternKind("Prelude.Ordering")),
     }
 }
 

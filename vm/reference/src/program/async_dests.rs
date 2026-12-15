@@ -1,7 +1,10 @@
 // Stage 4A destination normal-return and unwind handlers.
 
 impl AsyncEndHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Frames = Vec<Frame>;
     type Loop = LoopContinueState;
@@ -31,11 +34,11 @@ impl AsyncEndHost for Machine<'_, '_> {
         &mut self.current_owner
     }
 
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value> {
+    fn a_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<Value> {
         &mut self.fiber_refs
     }
 
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState> {
+    fn a_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState> {
         &mut self.cached_cells
     }
 
@@ -49,10 +52,6 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_set_pending_value(&mut self, val: Value) {
         self.pending = Some(val);
-    }
-
-    fn a_materialize_val(&mut self, val: Value) -> Value {
-        val
     }
 
     fn a_drop_val(&mut self, val: Value) -> Result<(), Error> {
@@ -82,10 +81,6 @@ impl AsyncEndHost for Machine<'_, '_> {
     }
 
     fn a_store_val(&mut self, binding: Local, val: Value) -> Result<(), Error> {
-        self.store(binding, val)
-    }
-
-    fn a_store_value(&mut self, binding: Local, val: Value) -> Result<(), Error> {
         self.store(binding, val)
     }
 

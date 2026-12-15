@@ -5,37 +5,148 @@ use std::mem;
 
 use flick_core::ir::memory::{self, HostServiceIntrinsic, Intrinsic};
 
-use flick_vm_core::{CauseToken, Data, Error, ExitData, ObjectId, Reason, Value};
+use flick_vm_core::flat::cold::{ColdObject, FlatExitData};
+use flick_vm_core::flat::{
+    FlatReason, FlatVal, MarshalInState, MarshalOutState, OBJ_ARENA, OBJ_CELL, OBJ_COLD, OBJ_LAZY,
+    OBJ_SERVICE_TAG, export_value, import_value, word0_kind, word1_aux_id,
+};
+use flick_vm_core::{Data, Error, Heap, Value};
+use flick_vm_kernel::value::KernelValue;
 use flick_vm_stdlib::HostMode;
-use flick_vm_stdlib::{self as stdlib, HostContext};
+use flick_vm_stdlib::{self as stdlib, HostContext, VmHooks};
 
-use super::machine::{CachedEntry, ColdEnd, End, GlobalOrigin, Machine, RegVal};
+use super::machine::{CachedEntry, ColdEnd, End, GlobalOrigin, Machine};
 
 enum AwaitTaskKind {
     Code(memory::CodeId),
-    Masked { target_mask: usize, task_rep: Value },
+    Masked {
+        target_mask: usize,
+        task_rep: FlatVal,
+    },
     CachedRun(usize),
     CachedInvalidate(usize),
-    ExitOk(Value),
-    ExitErr(Value),
+    ExitOk(FlatVal),
+    ExitErr(FlatVal),
 }
 
 impl Machine<'_, '_> {
+    #[expect(
+        clippy::fn_params_excessive_bools,
+        reason = "cold boundary flags mirror host-service options"
+    )]
+    fn eval_cold_args_to_val(
+        &mut self,
+        f: impl FnOnce(&mut Heap, &[Value], &mut dyn VmHooks) -> Result<Value, Error>,
+        offer_http: bool,
+        with_deadline: bool,
+        with_rng: bool,
+        full_env: bool,
+    ) -> Result<FlatVal, Error> {
+        self.heap.set_execution(self.execution);
+        let mut tmp_heap = if full_env { None } else { Some(Heap::new()) };
+        let cold: &mut Heap = if full_env {
+            if self.host_cold_heap.is_none() {
+                self.host_cold_heap = Some(Box::new(Heap::new()));
+            }
+            self.host_cold_heap.as_deref_mut().expect("host cold heap")
+        } else {
+            tmp_heap.as_mut().expect("tmp cold heap")
+        };
+        let mut out_st = MarshalOutState::default();
+        let mut cold_args = Vec::with_capacity(self.scratch.len());
+        for &a in &self.scratch {
+            cold_args.push(export_value(self.heap, cold, a, &mut out_st)?);
+        }
+        if full_env {
+            for (oid, fv) in out_st.reverse_seen.drain() {
+                if let Ok(ptr) = self.heap.check_ptr(fv) {
+                    let kind = word0_kind(self.heap.word0(ptr));
+                    if matches!(kind, OBJ_CELL | OBJ_ARENA | OBJ_LAZY | OBJ_SERVICE_TAG) {
+                        self.host_cold_reverse.insert(oid, (kind, fv));
+                    }
+                }
+            }
+            self.host_cold_owned
+                .extend(out_st.owned_slots.drain().map(|(_, v)| v));
+        }
+        if offer_http
+            && !self.sandbox.bounds_work()
+            && self.global_origin != GlobalOrigin::Warm
+            && let (Some(handler), Some(respond), Some(hook)) = (
+                cold_args.get(1),
+                cold_args.get(2),
+                crate::default_http_worker_hook(),
+            )
+        {
+            hook.offer_http_callbacks(cold, self.image, handler, respond, &mut self.host_services);
+        }
+        let res = {
+            let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
+                .with_stderr(&mut self.stderr);
+            if full_env {
+                hooks = hooks
+                    .with_program_args(&self.program_args)
+                    .with_host_services(&mut self.host_services)
+                    .with_capabilities(self.sandbox.capabilities);
+            }
+            if with_deadline {
+                hooks = hooks.with_wall_deadline(self.sandbox.wall_deadline.as_ref());
+            }
+            if let Some(sink) = self.console_sink.as_deref_mut() {
+                hooks = hooks.with_console_sink(sink);
+            }
+            if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                hooks = hooks.with_host_callbacks(cb);
+            }
+            if (with_deadline || with_rng)
+                && (self.host_mode == HostMode::Deterministic || self.test_clock_mode)
+            {
+                hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
+            }
+            if with_rng
+                && let Some(rng_id) = self.seeded_random
+                && let Some(rng) = self.isaac_rngs.get_mut(&rng_id)
+            {
+                hooks = hooks.with_seeded_rng(rng);
+            }
+            f(cold, &cold_args, &mut hooks)
+        };
+        let _ = cold.drop_values(cold_args);
+        if !full_env {
+            let _ = out_st.drain_owned(cold);
+        }
+        let cold_out = match res {
+            Ok(v) => v,
+            Err(err) => {
+                if let Some(tmp) = tmp_heap {
+                    let _ = tmp.finish();
+                }
+                return Err(err);
+            }
+        };
+        let mut in_st = MarshalInState::default();
+        if full_env {
+            for (&oid, &(kind, fv)) in &self.host_cold_reverse {
+                if let Ok(ptr) = self.heap.check_ptr(fv)
+                    && word0_kind(self.heap.word0(ptr)) == kind
+                {
+                    in_st.seen.insert(oid, fv);
+                }
+            }
+        }
+        let flat_res = import_value(cold, self.heap, &cold_out, &mut in_st);
+        let _ = cold.drop_value(cold_out);
+        if let Some(tmp) = tmp_heap {
+            tmp.finish()?;
+        }
+        flat_res
+    }
+
     #[cold]
     #[inline(never)]
     pub(super) fn exec_echo(&mut self, dst: usize, args: &[usize]) -> Result<(), Error> {
-        // `echo` writes to the program's stderr, so it gets the console
-        // hooks a metered primitive does not.
         self.stage_slots(args)?;
-        let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
-            .with_stderr(&mut self.stderr);
-        if let Some(sink) = self.console_sink.as_deref_mut() {
-            hooks = hooks.with_console_sink(sink);
-        }
-        if let Some(cb) = self.host_callbacks.as_deref_mut() {
-            hooks = hooks.with_host_callbacks(cb);
-        }
-        let res = stdlib::eval_echo(self.heap, &self.scratch, &mut hooks)?;
+        let res = self.eval_cold_args_to_val(stdlib::eval_echo, false, false, false, false)?;
         self.finish_primitive(dst, res)
     }
 
@@ -48,26 +159,13 @@ impl Machine<'_, '_> {
         src: usize,
     ) -> Result<(), Error> {
         self.stage_slots(&[src])?;
-        let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
-            .with_stderr(&mut self.stderr)
-            .with_program_args(&self.program_args)
-            .with_host_services(&mut self.host_services)
-            .with_capabilities(self.sandbox.capabilities);
-        if let Some(sink) = self.console_sink.as_deref_mut() {
-            hooks = hooks.with_console_sink(sink);
-        }
-        if let Some(cb) = self.host_callbacks.as_deref_mut() {
-            hooks = hooks.with_host_callbacks(cb);
-        }
-        if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
-            hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
-        }
-        if let Some(rng_id) = self.seeded_random
-            && let Some(rng) = self.isaac_rngs.get_mut(&rng_id)
-        {
-            hooks = hooks.with_seeded_rng(rng);
-        }
-        let res = stdlib::eval_intrinsic(self.heap, kind, &self.scratch[0], &mut hooks)?;
+        let res = self.eval_cold_args_to_val(
+            |cold, cold_args, hooks| stdlib::eval_intrinsic(cold, kind, &cold_args[0], hooks),
+            false,
+            false,
+            true,
+            true,
+        )?;
         self.finish_primitive(dst, res)
     }
 
@@ -80,44 +178,13 @@ impl Machine<'_, '_> {
         args: &[usize],
     ) -> Result<(), Error> {
         self.stage_slots(args)?;
-        if op == HostServiceIntrinsic::HttpBind
-            && !self.sandbox.bounds_work()
-            && self.global_origin != GlobalOrigin::Warm
-            && let (Some(handler), Some(respond), Some(hook)) = (
-                self.scratch.get(1),
-                self.scratch.get(2),
-                crate::default_http_worker_hook(),
-            )
-        {
-            hook.offer_http_callbacks(
-                self.heap,
-                self.image,
-                handler,
-                respond,
-                &mut self.host_services,
-            );
-        }
-        let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
-            .with_stderr(&mut self.stderr)
-            .with_program_args(&self.program_args)
-            .with_host_services(&mut self.host_services)
-            .with_capabilities(self.sandbox.capabilities);
-        hooks = hooks.with_wall_deadline(self.sandbox.wall_deadline.as_ref());
-        if let Some(sink) = self.console_sink.as_deref_mut() {
-            hooks = hooks.with_console_sink(sink);
-        }
-        if let Some(cb) = self.host_callbacks.as_deref_mut() {
-            hooks = hooks.with_host_callbacks(cb);
-        }
-        if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
-            hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
-        }
-        if let Some(rng_id) = self.seeded_random
-            && let Some(rng) = self.isaac_rngs.get_mut(&rng_id)
-        {
-            hooks = hooks.with_seeded_rng(rng);
-        }
-        let res = stdlib::eval_host_service(self.heap, op, &self.scratch, &mut hooks)?;
+        let res = self.eval_cold_args_to_val(
+            |cold, cold_args, hooks| stdlib::eval_host_service(cold, op, cold_args, hooks),
+            op == HostServiceIntrinsic::HttpBind,
+            true,
+            true,
+            true,
+        )?;
         self.finish_primitive(dst, res)
     }
 
@@ -147,7 +214,7 @@ impl Machine<'_, '_> {
         let body_reg = self.take_reg(body)?;
         let sel_reg = self.take_reg(selector)?;
         self.pending_handler = Some(sel_reg);
-        self.apply_reg(body_reg, RegVal::Unit, End::Store(dst), false)?;
+        self.apply_reg(body_reg, FlatVal::UNIT, End::Store(dst), false)?;
         let sel = self.pending_handler.take().expect("staged selector");
         self.frame_mut().end = End::cold(ColdEnd::Try { selector: sel, dst });
         Ok(())
@@ -158,8 +225,8 @@ impl Machine<'_, '_> {
     pub(super) fn exec_die(&mut self, src: usize) -> Result<(), Error> {
         self.stage_slots(&[src])?;
         let msg = self.scratch.pop().expect("die message");
-        let cause = self.heap.cause(&[Reason::Die(&msg)], &mut self.fuel);
-        self.heap.drop_value(msg)?;
+        let cause = self.heap.cause(&[FlatReason::Die(msg)], &mut self.fuel);
+        self.heap.drop_val(msg)?;
         self.attn.set_failure(cause?);
         self.failure_elected = false;
         Ok(())
@@ -170,40 +237,55 @@ impl Machine<'_, '_> {
     pub(super) fn exec_failure_rethrow(&mut self, src: usize) -> Result<(), Error> {
         self.stage_slots(&[src])?;
         let val = self.scratch.pop().expect("rethrow cause");
-        let token = CauseToken::from_cause_value(self.heap, val)?;
-        self.attn.set_failure(token);
+        let cause = match self.heap.cause_from_val(val) {
+            Ok(c) => c,
+            Err(err) => {
+                self.heap.drop_val(val)?;
+                return Err(err);
+            }
+        };
+        self.attn.set_failure(cause);
         self.failure_elected = true;
         Ok(())
     }
 
-    fn classify_task(&self, obj_id: ObjectId) -> Result<AwaitTaskKind, Error> {
-        match &self.heap.object(obj_id)?.data {
-            Data::Task {
+    fn classify_task(&self, ptr: u32) -> Result<AwaitTaskKind, Error> {
+        let w0 = self.heap.word0(ptr);
+        let k = word0_kind(w0);
+        let aux = word1_aux_id(self.heap.word1(ptr));
+        if k != OBJ_COLD {
+            return Err(Error::ExpectedTask);
+        }
+        match self.heap.cold_get(aux) {
+            Some(ColdObject::Task {
                 execution, code, ..
-            } => {
+            }) => {
                 if *execution != self.execution {
                     return Err(Error::ForeignTask);
                 }
                 Ok(AwaitTaskKind::Code(*code))
             }
-            Data::MaskedTask { target_mask, task } => Ok(AwaitTaskKind::Masked {
+            Some(ColdObject::MaskedTask { target_mask, task }) => Ok(AwaitTaskKind::Masked {
                 target_mask: *target_mask,
-                task_rep: task.representation(),
+                task_rep: *task,
             }),
-            Data::CachedRunTask { execution, id } => {
-                if *execution != self.execution {
-                    return Err(Error::ForeignTask);
+            Some(ColdObject::ExitTask(FlatExitData::Success(v))) => Ok(AwaitTaskKind::ExitOk(*v)),
+            Some(ColdObject::ExitTask(FlatExitData::Failure(c))) => Ok(AwaitTaskKind::ExitErr(*c)),
+            Some(ColdObject::Leaf(leaf)) => match &**leaf {
+                Data::CachedRunTask { execution, id } => {
+                    if *execution != self.execution {
+                        return Err(Error::ForeignTask);
+                    }
+                    Ok(AwaitTaskKind::CachedRun(*id))
                 }
-                Ok(AwaitTaskKind::CachedRun(*id))
-            }
-            Data::CachedInvalidateTask { execution, id } => {
-                if *execution != self.execution {
-                    return Err(Error::ForeignTask);
+                Data::CachedInvalidateTask { execution, id } => {
+                    if *execution != self.execution {
+                        return Err(Error::ForeignTask);
+                    }
+                    Ok(AwaitTaskKind::CachedInvalidate(*id))
                 }
-                Ok(AwaitTaskKind::CachedInvalidate(*id))
-            }
-            Data::ExitTask(ExitData::Success(v)) => Ok(AwaitTaskKind::ExitOk(v.representation())),
-            Data::ExitTask(ExitData::Failure(c)) => Ok(AwaitTaskKind::ExitErr(c.representation())),
+                _ => Err(Error::ExpectedTask),
+            },
             _ => Err(Error::ExpectedTask),
         }
     }
@@ -213,20 +295,20 @@ impl Machine<'_, '_> {
             if let CachedEntry::Ready { value, expires_ns } = &cell.entry
                 && expires_ns.is_none_or(|exp| self.virtual_now_ns < exp)
             {
-                Some(value.representation())
+                Some(*value)
             } else {
                 None
             }
         });
         if let Some(rep) = cached_rep {
-            let val = self.heap.dup(&rep)?;
-            self.pending = Some(RegVal::from_value(val));
+            let val = self.heap.dup(rep)?;
+            self.pending = Some(val);
             return self.deliver_end(end);
         }
-        let task_rep = self.cached_cells[&cell_id].task.representation();
-        let task = self.heap.dup(&task_rep)?;
+        let task_rep = self.cached_cells[&cell_id].task;
+        let task = self.heap.dup(task_rep)?;
         self.await_task_reg(
-            RegVal::from_value(task),
+            task,
             End::CachedComplete {
                 cell_id,
                 next: Box::new(end),
@@ -234,20 +316,24 @@ impl Machine<'_, '_> {
         )
     }
 
-    pub(super) fn await_task_reg(&mut self, task: RegVal, end: End) -> Result<(), Error> {
+    pub(super) fn await_task_reg(&mut self, task: FlatVal, end: End) -> Result<(), Error> {
         if self.check_active_interrupt()? {
             self.drop_reg(task)?;
             return self.fail_end(end);
         }
-        let kind = match &task {
-            RegVal::Object(tok) => self.classify_task(tok.id()),
-            _ => Err(Error::ExpectedTask),
+        let kind = if task.is_ptr() {
+            self.heap
+                .check_ptr(task)
+                .map_err(|_| Error::ExpectedTask)
+                .and_then(|ptr| self.classify_task(ptr))
+        } else {
+            Err(Error::ExpectedTask)
         };
         let kind = match kind {
             Ok(k) => k,
             Err(err) => {
                 let mut roots = Vec::new();
-                Self::reg_into_roots(task, &mut roots);
+                KernelValue::push_roots(task, &mut roots);
                 self.drain_end_roots(end, &mut roots);
                 self.heap.drop_values(roots)?;
                 return Err(err);
@@ -260,18 +346,18 @@ impl Machine<'_, '_> {
                     .code_indices
                     .get(&ir_code)
                     .ok_or(Error::InvalidProgram(memory::Error::UnknownCode(ir_code)))?;
-                self.push_call(code, [task, RegVal::Unit], end)
+                self.push_call(code, [task, FlatVal::UNIT], end)
             }
             AwaitTaskKind::Masked {
                 target_mask,
                 task_rep,
             } => {
-                let inner_task = self.heap.dup(&task_rep)?;
+                let inner_task = self.heap.dup(task_rep)?;
                 self.drop_reg(task)?;
                 let saved_mask = self.mask_depth;
                 self.mask_depth = target_mask;
                 self.await_task_reg(
-                    RegVal::from_value(inner_task),
+                    inner_task,
                     End::cold(ColdEnd::RestoreMask {
                         saved_mask,
                         check_on_exit: true,
@@ -288,22 +374,28 @@ impl Machine<'_, '_> {
                 if let Some(cell) = self.cached_cells.get_mut(&cell_id) {
                     let old = mem::replace(&mut cell.entry, CachedEntry::Empty);
                     if let CachedEntry::Ready { value, .. } = old {
-                        self.heap.drop_value(value)?;
+                        self.heap.drop_val(value)?;
                     }
                 }
-                self.pending = Some(RegVal::Unit);
+                self.pending = Some(FlatVal::UNIT);
                 self.deliver_end(end)
             }
             AwaitTaskKind::ExitOk(rep) => {
-                let val = self.heap.dup(&rep)?;
+                let val = self.heap.dup(rep)?;
                 self.drop_reg(task)?;
-                self.pending = Some(RegVal::from_value(val));
+                self.pending = Some(val);
                 self.deliver_end(end)
             }
             AwaitTaskKind::ExitErr(rep) => {
-                let cval = self.heap.dup(&rep)?;
+                let cval = self.heap.dup(rep)?;
                 self.drop_reg(task)?;
-                let cause = CauseToken::from_cause_value(self.heap, cval)?;
+                let cause = match self.heap.cause_from_val(cval) {
+                    Ok(c) => c,
+                    Err(err) => {
+                        self.heap.drop_val(cval)?;
+                        return Err(err);
+                    }
+                };
                 self.attn.set_failure(cause);
                 self.failure_elected = true;
                 self.fail_end(end)

@@ -1,35 +1,37 @@
-//! Wasm linear-memory -> `reference::Heap` unmarshaling for native pure regions.
+//! Wasm linear-memory -> [`FlatHeap`] unmarshaling for native pure regions.
 
 #![cfg(feature = "wasm-region-emit")]
 
 use super::layout::{
     TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_STATIC_CLOSURE,
-    TAG_UNIT, is_tagged, nominal_inner_tag, nominal_tag_id, val_payload32, val_tag,
+    TAG_UNIT, UNKNOWN_TABLE_IDX, is_tagged, nominal_inner_tag, nominal_tag_id, val_payload32,
+    val_tag,
 };
 use super::runtime_unmarshal_ptr::{resolve_tag, visit_ptr};
 use crate::machine_state::RegVal;
 use crate::native::backend::ArenaHost;
 use crate::native::hooks::RegionBailoutKind;
 use crate::opcode::Prepared as EnginePrepared;
-use flick_vm_core::{CellHandle, Data, DictLabelId, DictionaryValue, Heap, Value};
+use flick_vm_core::DictLabelId;
+use flick_vm_core::flat::cold::FlatDictVal;
+use flick_vm_core::flat::{FieldId, FlatHeap, FlatVal, TagId};
 
 pub(crate) fn unmarshal_reg(
     host: &dyn ArenaHost,
-    heap: &mut Heap,
+    heap: &mut FlatHeap,
     bytecode: &EnginePrepared,
     execution: usize,
     v: u64,
     nodes_visited: &mut usize,
 ) -> Result<RegVal, RegionBailoutKind> {
     if is_tagged(v) && val_tag(v) == TAG_STATIC_CLOSURE {
-        let code_idx = val_payload32(v) as usize;
-        if code_idx < bytecode.functions.len() {
-            return Ok(RegVal::StaticClosure(code_idx));
+        let code_idx = val_payload32(v);
+        if (code_idx as usize) < bytecode.functions.len() {
+            return Ok(FlatVal::static_closure(code_idx, UNKNOWN_TABLE_IDX));
         }
         return Err(RegionBailoutKind::UnrepresentableValue);
     }
-    let val = unmarshal_val(host, heap, bytecode, execution, v, nodes_visited)?;
-    Ok(RegVal::from_value(val))
+    unmarshal_val(host, heap, bytecode, execution, v, nodes_visited)
 }
 
 pub(super) enum UnmarshalWork {
@@ -59,45 +61,49 @@ pub(super) enum UnmarshalWork {
 
 #[expect(
     clippy::too_many_lines,
-    reason = "iterative Val64-to-Value worklist unmarshaler"
+    reason = "iterative Val64-to-FlatVal worklist unmarshaler"
 )]
 fn unmarshal_val(
     host: &dyn ArenaHost,
-    heap: &mut Heap,
+    heap: &mut FlatHeap,
     bytecode: &EnginePrepared,
     execution: usize,
     root: u64,
     nodes_visited: &mut usize,
-) -> Result<Value, RegionBailoutKind> {
+) -> Result<FlatVal, RegionBailoutKind> {
     let mut work = vec![UnmarshalWork::Visit(root)];
-    let mut results: Vec<Value> = Vec::new();
+    let mut results: Vec<FlatVal> = Vec::new();
     let fail =
-        |heap: &mut Heap, results: Vec<Value>, err: RegionBailoutKind| -> RegionBailoutKind {
+        |heap: &mut FlatHeap, results: Vec<FlatVal>, err: RegionBailoutKind| -> RegionBailoutKind {
             let _ = heap.drop_values(results);
+            let _ = heap.take_byte_limit_exceeded();
             err
         };
 
     while let Some(task) = work.pop() {
+        if heap.byte_limit_hit() {
+            return Err(fail(heap, results, RegionBailoutKind::Guard));
+        }
         match task {
             UnmarshalWork::Visit(v) => {
                 *nodes_visited += 1;
                 if !is_tagged(v) {
-                    results.push(Value::Float(f64::from_bits(v)));
+                    results.push(heap.from_float(f64::from_bits(v)));
                     continue;
                 }
                 match val_tag(v) {
-                    TAG_UNIT => results.push(Value::Unit),
-                    TAG_BOOL => results.push(Value::Bool(val_payload32(v) != 0)),
-                    TAG_INT => results.push(Value::Int(val_payload32(v) as i32)),
+                    TAG_UNIT => results.push(FlatVal::UNIT),
+                    TAG_BOOL => results.push(FlatVal::from_bool(val_payload32(v) != 0)),
+                    TAG_INT => results.push(FlatVal::from_int(val_payload32(v) as i32)),
                     TAG_EXTERNAL_CELL => {
                         let idx = val_payload32(v) as usize;
-                        let Some(cell) = host.host_data().ext_cells.get(idx) else {
+                        let Some(&cell_val) = host.host_data().ext_cells.get(idx) else {
                             return Err(fail(heap, results, RegionBailoutKind::CellIdentity));
                         };
-                        results.push(Value::Cell(CellHandle::from_raw(
-                            cell.id(),
-                            cell.execution(),
-                        )));
+                        let Ok(dup) = heap.dup(cell_val) else {
+                            return Err(fail(heap, results, RegionBailoutKind::CellIdentity));
+                        };
+                        results.push(dup);
                     }
                     TAG_STATIC_CLOSURE => {
                         let code_idx = val_payload32(v) as usize;
@@ -108,14 +114,7 @@ fn unmarshal_val(
                                 RegionBailoutKind::UnrepresentableValue,
                             ));
                         };
-                        match heap.try_allocate(Data::Closure {
-                            execution,
-                            code: ir_code,
-                            captures: Vec::new(),
-                        }) {
-                            Ok(val) => results.push(val),
-                            Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                        }
+                        results.push(heap.alloc_closure(execution, ir_code, &[]));
                     }
                     TAG_NOMINAL => {
                         let tag_id = nominal_tag_id(v);
@@ -153,83 +152,63 @@ fn unmarshal_val(
                 is_aggregate,
             } => {
                 let start = results.len() - tot;
-                let mut vals: Vec<Value> = results.drain(start..).collect();
+                let vals: Vec<FlatVal> = results.drain(start..).collect();
+                let tag_id = TagId::intern(&tag);
                 if is_aggregate {
-                    results.push(Value::Aggregate {
-                        tag,
-                        ordinary_fields: ord,
-                        fields: vals,
-                    });
+                    results.push(heap.alloc_aggregate(tag_id, ord, &vals));
                 } else {
-                    let dicts = vals.split_off(ord);
-                    match heap.construct_with_dicts(&tag, vals, dicts) {
-                        Ok(val) => results.push(val),
-                        Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                    }
+                    results.push(heap.construct_tagged(tag_id, ord, &vals));
                 }
             }
             UnmarshalWork::BuildRecord { names } => {
                 let start = results.len() - names.len();
-                let vals: Vec<Value> = results.drain(start..).collect();
-                let pairs: Vec<(String, Value)> = names.into_iter().zip(vals).collect();
-                let data = heap.record_data(pairs);
-                match heap.try_allocate(data) {
-                    Ok(val) => results.push(val),
-                    Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                }
+                let vals: Vec<FlatVal> = results.drain(start..).collect();
+                let pairs: Vec<(FieldId, FlatVal)> = names
+                    .into_iter()
+                    .zip(vals)
+                    .map(|(n, v)| (FieldId::intern(&n), v))
+                    .collect();
+                results.push(heap.alloc_record_named(pairs));
             }
             UnmarshalWork::BuildClosure { code_idx, count } => {
                 let start = results.len() - count;
-                let caps: Vec<Value> = results.drain(start..).collect();
+                let caps: Vec<FlatVal> = results.drain(start..).collect();
                 let ir_code = bytecode.ir_codes[code_idx];
-                match heap.try_allocate(Data::Closure {
-                    execution,
-                    code: ir_code,
-                    captures: caps,
-                }) {
-                    Ok(val) => results.push(val),
-                    Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                }
+                results.push(heap.alloc_closure(execution, ir_code, &caps));
             }
             UnmarshalWork::BuildDict { entries } => {
                 let start = results.len() - entries.len();
-                let vals: Vec<Value> = results.drain(start..).collect();
-                let dict_entries: Vec<(DictLabelId, DictionaryValue)> = entries
+                let vals: Vec<FlatVal> = results.drain(start..).collect();
+                let dict_entries: Vec<(DictLabelId, FlatDictVal)> = entries
                     .into_iter()
                     .zip(vals)
                     .map(|((name, is_getter), val)| {
                         let dv = if is_getter {
-                            DictionaryValue::Getter(val)
+                            FlatDictVal::Getter(val)
                         } else {
-                            DictionaryValue::Value(val)
+                            FlatDictVal::Value(val)
                         };
                         (DictLabelId::intern(&name), dv)
                     })
                     .collect();
-                match heap.try_allocate(Data::Dictionary(dict_entries)) {
-                    Ok(val) => results.push(val),
-                    Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                }
+                results.push(heap.alloc_dict(dict_entries));
             }
             UnmarshalWork::BuildListSlice { offset, len } => {
                 let backing = results.pop().expect("backing list");
-                match heap.try_allocate(Data::ListSlice {
-                    backing,
-                    offset,
-                    len,
-                }) {
-                    Ok(val) => results.push(val),
-                    Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
+                if !backing.is_ptr() {
+                    let _ = heap.drop_val(backing);
+                    return Err(fail(heap, results, RegionBailoutKind::Guard));
                 }
+                results.push(heap.alloc_list_slice(backing, offset, len));
             }
             UnmarshalWork::BuildBoxedAgg => {
                 let inner = results.pop().expect("boxed inner");
-                match heap.box_aggregate(inner, None) {
-                    Ok(val) => results.push(val),
-                    Err(_) => return Err(fail(heap, results, RegionBailoutKind::Guard)),
-                }
+                results.push(heap.alloc_boxed_agg(inner, None));
             }
         }
+    }
+    if heap.byte_limit_hit() {
+        return Err(fail(heap, results, RegionBailoutKind::Guard));
     }
     Ok(results.pop().expect("unmarshaled root value"))
 }

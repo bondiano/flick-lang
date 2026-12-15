@@ -1,6 +1,6 @@
 //! Engine register bytecode virtual machine core state and constructor.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -8,9 +8,10 @@ use std::time::Instant;
 
 use flick_core::ir::memory::MemorySpan;
 
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
-use flick_vm_core::{CauseToken, Heap, ObjectId, Value, next_execution_id};
+use flick_vm_core::{Heap, ObjectId, Value, next_execution_id};
 use flick_vm_stdlib::ffi_abi::LinkedFfi;
 use flick_vm_stdlib::primitives::IsaacRng;
 use flick_vm_stdlib::runtime::interrupt;
@@ -18,6 +19,7 @@ use flick_vm_stdlib::{
     ConsoleSink, DEFAULT_VIRTUAL_NOW_NS, FIBER_QUANTUM, HostCallbacks, HostMode, HostServices,
 };
 
+use super::flat_tables::FlatPreparedTables;
 use super::machine_attention::AttentionState;
 use super::machine_native::NativeRuntime;
 use super::machine_record_fields::ReadCaches;
@@ -33,7 +35,6 @@ pub(super) use super::machine_state::{
 };
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
-pub(super) use flick_vm_core::OwnerHandle;
 use flick_vm_kernel::SandboxRuntime;
 
 #[cfg(feature = "vm-plugins")]
@@ -69,43 +70,47 @@ pub(super) enum GlobalOrigin {
 }
 
 pub(super) struct Machine<'p, 'h> {
-    pub(super) heap: &'h mut Heap,
+    pub(super) heap: &'h mut FlatHeap,
+    pub(super) host_cold_heap: Option<Box<Heap>>,
+    pub(super) host_cold_owned: Vec<Value>,
+    pub(super) host_cold_reverse: HashMap<ObjectId, (u8, FlatVal)>,
     pub(super) image: &'p Prepared,
+    pub(super) fallback_flat_tables: Option<FlatPreparedTables>,
     pub(super) execution: usize,
     pub(super) frames: Vec<Frame>,
-    pub(super) registers: Vec<RegVal>,
+    pub(super) registers: Vec<FlatVal>,
     pub(super) globals: Vec<GlobalState>,
-    pub(super) cells: Vec<Value>,
-    pub(super) lazies: Vec<Value>,
+    pub(super) cells: Vec<FlatVal>,
+    pub(super) lazies: Vec<FlatVal>,
     pub(super) owners: Vec<OwnerState>,
     pub(super) current_owner: usize,
     pub(super) current_evidence: Option<OwnerEvidence>,
     pub(super) mask_depth: usize,
-    pub(super) activations: BTreeMap<usize, Activation>,
-    pub(super) providers: BTreeMap<usize, Provider>,
-    pub(super) generators: BTreeMap<usize, GeneratorSlot>,
+    pub(super) activations: flick_vm_core::IdMap<Activation>,
+    pub(super) providers: flick_vm_core::IdMap<Provider>,
+    pub(super) generators: flick_vm_core::IdMap<GeneratorSlot>,
     pub(super) root: Option<usize>,
-    pub(super) segments: BTreeMap<usize, Segment>,
-    pub(super) continuations: BTreeMap<usize, CapturedSlot>,
-    pub(super) invocations: BTreeMap<usize, Invocation>,
+    pub(super) segments: flick_vm_core::IdMap<Segment>,
+    pub(super) continuations: flick_vm_core::IdMap<CapturedSlot>,
+    pub(super) invocations: flick_vm_core::IdMap<Invocation>,
     pub(super) attn: AttentionState,
     pub(super) next_handler: usize,
     pub(super) next_handler_epoch: u64,
     pub(super) handler_epoch: u64,
     pub(super) handler_cache_epoch: u64,
-    pub(super) handler_cache: BTreeMap<usize, Option<CachedHandlerHit>>,
+    pub(super) handler_cache: flick_vm_core::IdMap<Option<CachedHandlerHit>>,
     #[cfg(test)]
     pub(super) handler_cache_hits: u64,
     #[cfg(test)]
     pub(super) handler_cache_misses: u64,
     pub(super) last_defect_span: Option<MemorySpan>,
-    pub(super) scratch: Vec<Value>,
-    pub(super) pending: Option<RegVal>,
+    pub(super) scratch: Vec<FlatVal>,
+    pub(super) pending: Option<FlatVal>,
     pub(super) failure_elected: bool,
-    pub(super) recoveries: BTreeMap<usize, RecoveryState>,
+    pub(super) recoveries: flick_vm_core::IdMap<RecoveryState>,
     pub(super) next_recovery: usize,
-    pub(super) pending_handler: Option<RegVal>,
-    pub(super) arguments: VecDeque<Value>,
+    pub(super) pending_handler: Option<FlatVal>,
+    pub(super) arguments: VecDeque<FlatVal>,
     pub(super) main_stage: MainStage,
     pub(super) stdout: String,
     pub(super) stderr: String,
@@ -121,35 +126,35 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) active_fiber: usize,
     pub(super) next_fiber: usize,
     pub(super) quantum: u32,
-    pub(super) parked_fibers: BTreeMap<usize, FiberContext>,
-    pub(super) fiber_table: BTreeMap<usize, FiberRecord>,
+    pub(super) parked_fibers: flick_vm_core::IdMap<FiberContext>,
+    pub(super) fiber_table: flick_vm_core::IdMap<FiberRecord>,
     pub(super) run_queue: VecDeque<usize>,
     pub(super) virtual_now_ns: u64,
     pub(super) test_clock_mode: bool,
     pub(super) test_clock_waiter: Option<TestClockAdvance>,
-    pub(super) timers: BTreeMap<(u64, usize), TimerEntry>,
+    pub(super) timers: flick_vm_core::KeyedSlab<(u64, usize), TimerEntry>,
     pub(super) next_timer: usize,
-    pub(super) deferreds: BTreeMap<usize, DeferredState>,
+    pub(super) deferreds: flick_vm_core::IdMap<DeferredState>,
     pub(super) next_deferred: usize,
-    pub(super) coords: BTreeMap<usize, CoordState>,
+    pub(super) coords: flick_vm_core::IdMap<CoordState>,
     pub(super) next_coord: usize,
-    pub(super) fiber_groups: BTreeMap<usize, FiberGroupState>,
+    pub(super) fiber_groups: flick_vm_core::IdMap<FiberGroupState>,
     pub(super) next_group: usize,
-    pub(super) memo_maps: BTreeMap<usize, MemoMapState>,
+    pub(super) memo_maps: flick_vm_core::IdMap<MemoMapState>,
     pub(super) next_memo: usize,
-    pub(super) cached_cells: BTreeMap<usize, CachedCellState>,
+    pub(super) cached_cells: flick_vm_core::IdMap<CachedCellState>,
     pub(super) next_cached: usize,
-    pub(super) isaac_rngs: BTreeMap<usize, IsaacRng>,
+    pub(super) isaac_rngs: flick_vm_core::IdMap<IsaacRng>,
     pub(super) next_rng: usize,
-    pub(super) closing_scopes: BTreeMap<usize, Box<ClosingScopeState>>,
-    pub(super) pending_provides: BTreeMap<usize, PendingProvide>,
+    pub(super) closing_scopes: flick_vm_core::IdMap<Box<ClosingScopeState>>,
+    pub(super) pending_provides: flick_vm_core::IdMap<PendingProvide>,
     pub(super) next_provide: usize,
-    pub(super) inherited_services: Vec<Value>,
+    pub(super) inherited_services: Vec<FlatVal>,
     pub(super) inherited_tail_ops: Vec<InstalledOperation>,
-    pub(super) lazy_waiters: BTreeMap<ObjectId, Vec<(usize, usize)>>,
-    pub(super) fiber_refs: BTreeMap<String, Value>,
+    pub(super) lazy_waiters: flick_vm_core::KeyedSlab<FlatId, Vec<(usize, usize)>>,
+    pub(super) fiber_refs: flick_vm_core::StringMap<FlatVal>,
     pub(super) seeded_random: Option<usize>,
-    pub(super) root_defects: Vec<CauseToken>,
+    pub(super) root_defects: Vec<FlatCause>,
     #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
     pub(super) test_wall_deadline: Option<Instant>,
     pub(super) runtime_fibers_started: u64,
@@ -158,7 +163,7 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) yield_on_idle: bool,
     pub(super) instrumentation: Option<Box<Instrumentation>>,
     pub(super) record_reads: ReadCaches,
-    pub(super) pool_cache: Vec<RegVal>,
+    pub(super) pool_cache: Vec<FlatVal>,
     pub(super) guard_mode: GuardMode,
     pub(super) native: Option<NativeRuntime<'p>>,
     pub(super) sandbox: SandboxRuntime,
@@ -171,20 +176,25 @@ pub(super) struct Machine<'p, 'h> {
     pub(super) plugins: Option<LinkedPlugins>,
     pub(super) native_ffi: LinkedFfi,
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) native_cb_result: Option<(u64, Result<Value, CauseToken>)>,
+    pub(super) native_cb_result: Option<(u64, Result<FlatVal, FlatCause>)>,
 }
 
 impl<'p, 'h> Machine<'p, 'h> {
     #[allow(clippy::too_many_lines)]
     pub(super) fn new(
-        heap: &'h mut Heap,
+        heap: &'h mut FlatHeap,
         image: &'p Prepared,
-        arguments: Vec<Value>,
+        arguments: Vec<FlatVal>,
         fuel: u64,
         host_mode: HostMode,
         program_args: Vec<String>,
         main_protocol: bool,
     ) -> Self {
+        let execution = next_execution_id();
+        heap.set_ir_codes(&image.ir_codes);
+        heap.set_execution(execution);
+        let fallback_flat_tables =
+            (!image.flat_tables.matches(image)).then(|| FlatPreparedTables::build(image));
         let main_stage = if !main_protocol {
             MainStage::Done
         } else if image.root.is_some() {
@@ -192,17 +202,21 @@ impl<'p, 'h> Machine<'p, 'h> {
         } else {
             MainStage::Function
         };
-        let mut fiber_table = BTreeMap::new();
+        let mut fiber_table = flick_vm_core::IdMap::new();
         fiber_table.insert(1, FiberRecord::root());
         let mut attn = AttentionState::default();
-        if heap.byte_limit().is_some() || heap.is_byte_limit_exceeded() {
+        if heap.byte_limit().is_some() || heap.byte_limit_hit() {
             attn.set_sandbox_limits(true);
         }
         Self {
             record_reads: ReadCaches::new(heap.record_shape_config().read_cache()),
             heap,
+            host_cold_heap: None,
+            host_cold_owned: Vec::new(),
+            host_cold_reverse: HashMap::new(),
             image,
-            execution: next_execution_id(),
+            fallback_flat_tables,
+            execution,
             frames: Vec::new(),
             registers: Vec::new(),
             globals: (0..image.globals.len())
@@ -214,19 +228,19 @@ impl<'p, 'h> Machine<'p, 'h> {
             current_owner: 0,
             current_evidence: None,
             mask_depth: 0,
-            activations: BTreeMap::new(),
-            providers: BTreeMap::new(),
-            generators: BTreeMap::new(),
+            activations: flick_vm_core::IdMap::new(),
+            providers: flick_vm_core::IdMap::new(),
+            generators: flick_vm_core::IdMap::new(),
             root: None,
-            segments: BTreeMap::new(),
-            continuations: BTreeMap::new(),
-            invocations: BTreeMap::new(),
+            segments: flick_vm_core::IdMap::new(),
+            continuations: flick_vm_core::IdMap::new(),
+            invocations: flick_vm_core::IdMap::new(),
             attn,
             next_handler: 0,
             next_handler_epoch: 1,
             handler_epoch: 0,
             handler_cache_epoch: 0,
-            handler_cache: BTreeMap::new(),
+            handler_cache: flick_vm_core::IdMap::new(),
             #[cfg(test)]
             handler_cache_hits: 0,
             #[cfg(test)]
@@ -235,7 +249,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             scratch: Vec::new(),
             pending: None,
             failure_elected: false,
-            recoveries: BTreeMap::new(),
+            recoveries: flick_vm_core::IdMap::new(),
             next_recovery: 0,
             pending_handler: None,
             arguments: arguments.into(),
@@ -252,33 +266,33 @@ impl<'p, 'h> Machine<'p, 'h> {
             active_fiber: 1,
             next_fiber: 2,
             quantum: FIBER_QUANTUM,
-            parked_fibers: BTreeMap::new(),
+            parked_fibers: flick_vm_core::IdMap::new(),
             fiber_table,
             run_queue: VecDeque::new(),
             virtual_now_ns: DEFAULT_VIRTUAL_NOW_NS,
             test_clock_mode: false,
             test_clock_waiter: None,
-            timers: BTreeMap::new(),
+            timers: flick_vm_core::KeyedSlab::new(),
             next_timer: 1,
-            deferreds: BTreeMap::new(),
+            deferreds: flick_vm_core::IdMap::new(),
             next_deferred: 1,
-            coords: BTreeMap::new(),
+            coords: flick_vm_core::IdMap::new(),
             next_coord: 1,
-            fiber_groups: BTreeMap::new(),
+            fiber_groups: flick_vm_core::IdMap::new(),
             next_group: 1,
-            memo_maps: BTreeMap::new(),
+            memo_maps: flick_vm_core::IdMap::new(),
             next_memo: 1,
-            cached_cells: BTreeMap::new(),
+            cached_cells: flick_vm_core::IdMap::new(),
             next_cached: 1,
-            isaac_rngs: BTreeMap::new(),
+            isaac_rngs: flick_vm_core::IdMap::new(),
             next_rng: 1,
-            closing_scopes: BTreeMap::new(),
-            pending_provides: BTreeMap::new(),
+            closing_scopes: flick_vm_core::IdMap::new(),
+            pending_provides: flick_vm_core::IdMap::new(),
             next_provide: 1,
             inherited_services: Vec::new(),
             inherited_tail_ops: Vec::new(),
-            lazy_waiters: BTreeMap::new(),
-            fiber_refs: BTreeMap::new(),
+            lazy_waiters: flick_vm_core::KeyedSlab::new(),
+            fiber_refs: flick_vm_core::StringMap::new(),
             seeded_random: None,
             root_defects: Vec::new(),
             #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -299,12 +313,24 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
+    pub(super) fn set_execution(&mut self, execution: usize) {
+        self.execution = execution;
+        self.heap.set_execution(execution);
+    }
+
+    #[inline]
+    pub(super) fn flat_tables(&self) -> &FlatPreparedTables {
+        self.fallback_flat_tables
+            .as_ref()
+            .unwrap_or(&self.image.flat_tables)
+    }
+
     #[inline]
     pub(super) fn sandbox_limits_active(&self) -> bool {
         self.sandbox.wall_deadline.is_some()
             || self.sandbox.abort.is_some()
             || self.heap.byte_limit().is_some()
-            || self.heap.is_byte_limit_exceeded()
+            || self.heap.byte_limit_hit()
     }
 
     #[inline]

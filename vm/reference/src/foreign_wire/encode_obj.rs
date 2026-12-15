@@ -1,7 +1,5 @@
 //! Heap object encoding helpers for the flat-node wire encoder.
 
-use std::collections::BTreeMap;
-
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use flick_core::ir::Shape;
@@ -119,7 +117,7 @@ fn encode_list_slice<'a>(
 }
 
 fn encode_context(
-    map: &BTreeMap<String, Value>,
+    map: &flick_vm_core::StringMap<Value>,
     slot: Option<(usize, usize)>,
     stack: &mut Vec<EncFrame<'_>>,
 ) {

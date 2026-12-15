@@ -5,16 +5,19 @@ use std::mem;
 
 use flick_core::ir::memory;
 
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{FlatVal, OBJ_COLD, word0_kind, word1_aux_id};
 use flick_vm_core::{Data, Error};
+use flick_vm_kernel::value::KernelValue;
 
-use super::machine::{ColdEnd, End, Frame, GlobalState, Machine, RegVal};
+use super::machine::{ColdEnd, End, Frame, GlobalState, Machine};
 use super::opcode::MAX_TAIL_ARGS;
 
 impl Machine<'_, '_> {
     pub(super) fn push_call(
         &mut self,
         code: usize,
-        args: impl IntoIterator<Item = RegVal, IntoIter: ExactSizeIterator>,
+        args: impl IntoIterator<Item = FlatVal, IntoIter: ExactSizeIterator>,
         end: End,
     ) -> Result<(), Error> {
         let args = args.into_iter();
@@ -23,7 +26,7 @@ impl Machine<'_, '_> {
         if actual != function.params.len() {
             let mut roots = Vec::new();
             for arg in args {
-                Self::reg_into_roots(arg, &mut roots);
+                KernelValue::push_roots(arg, &mut roots);
             }
             self.drain_end_roots(end, &mut roots);
             self.heap.drop_values(roots)?;
@@ -35,7 +38,7 @@ impl Machine<'_, '_> {
         if let Err(err) = self.check_stack_depth(1) {
             let mut roots = Vec::new();
             for arg in args {
-                Self::reg_into_roots(arg, &mut roots);
+                KernelValue::push_roots(arg, &mut roots);
             }
             self.drain_end_roots(end, &mut roots);
             self.heap.drop_values(roots)?;
@@ -47,11 +50,11 @@ impl Machine<'_, '_> {
             && matches!(end, End::Top | End::Store(_) | End::Global { .. })
             && self.has_native_region(code)
         {
-            let args_vec: Vec<RegVal> = args.collect();
+            let args_vec: Vec<FlatVal> = args.collect();
             if let Some(res_reg) = self.try_run_native_region(code, &args_vec, 1) {
                 let mut roots = Vec::new();
                 for arg in args_vec {
-                    Self::reg_into_roots(arg, &mut roots);
+                    KernelValue::push_roots(arg, &mut roots);
                 }
                 self.heap.drop_values(roots)?;
                 self.pending = Some(res_reg);
@@ -59,7 +62,7 @@ impl Machine<'_, '_> {
             }
             let base = self.registers.len();
             self.registers
-                .resize_with(base + function.slots, || RegVal::Empty);
+                .resize_with(base + function.slots, || FlatVal::UNINIT);
             for (&slot, arg) in function.params.iter().zip(args_vec) {
                 self.registers[base + slot] = arg;
             }
@@ -73,7 +76,7 @@ impl Machine<'_, '_> {
         };
         let base = self.registers.len();
         self.registers
-            .resize_with(base + function.slots, || RegVal::Empty);
+            .resize_with(base + function.slots, || FlatVal::UNINIT);
         for (&slot, arg) in function.params.iter().zip(args) {
             self.registers[base + slot] = arg;
         }
@@ -98,7 +101,7 @@ impl Machine<'_, '_> {
         let frame = self.frame();
         !frame.has_tail_blockers()
             && Self::is_tail_safe_end(&frame.end)
-            && self.registers[frame.base..].iter().all(RegVal::is_empty)
+            && self.registers[frame.base..].iter().all(|v| v.is_uninit())
     }
 
     #[cfg_attr(
@@ -111,7 +114,7 @@ impl Machine<'_, '_> {
     pub(super) fn reuse_frame(
         &mut self,
         code: usize,
-        values: impl IntoIterator<Item = RegVal>,
+        values: impl IntoIterator<Item = FlatVal>,
     ) -> Result<(), Error> {
         #[cfg(feature = "wasm-region-emit")]
         {
@@ -120,19 +123,19 @@ impl Machine<'_, '_> {
                 && self.sandbox.abort.is_none()
                 && self.has_native_region(code)
             {
-                let mut vals: Vec<RegVal> = values.into_iter().collect();
-                if vals.len() >= param_len && vals[..param_len].iter().all(RegVal::is_occupied) {
+                let mut vals: Vec<FlatVal> = values.into_iter().collect();
+                if vals.len() >= param_len && vals[..param_len].iter().all(|v| v.is_occupied()) {
                     let mut args_vec = Vec::with_capacity(param_len);
                     for slot in vals.iter_mut().take(param_len) {
-                        args_vec.push(mem::replace(slot, RegVal::Empty));
+                        args_vec.push(mem::replace(slot, FlatVal::UNINIT));
                     }
                     if let Some(res_reg) = self.try_run_native_region(code, &args_vec, 0) {
                         let mut roots = Vec::new();
                         for arg in args_vec {
-                            Self::reg_into_roots(arg, &mut roots);
+                            KernelValue::push_roots(arg, &mut roots);
                         }
                         for arg in vals {
-                            Self::reg_into_roots(arg, &mut roots);
+                            KernelValue::push_roots(arg, &mut roots);
                         }
                         self.heap.drop_values(roots)?;
                         return self.return_reg(res_reg);
@@ -145,7 +148,7 @@ impl Machine<'_, '_> {
                 let evidence = self.current_evidence;
                 let function = &self.image.functions[code];
                 self.registers
-                    .resize_with(base + function.slots, || RegVal::Empty);
+                    .resize_with(base + function.slots, || FlatVal::UNINIT);
                 for (&slot, value) in function.params.iter().zip(vals) {
                     self.registers[base + slot] = value;
                 }
@@ -160,7 +163,7 @@ impl Machine<'_, '_> {
         let evidence = self.current_evidence;
         let function = &self.image.functions[code];
         self.registers
-            .resize_with(base + function.slots, || RegVal::Empty);
+            .resize_with(base + function.slots, || FlatVal::UNINIT);
         for (&slot, value) in function.params.iter().zip(values) {
             self.registers[base + slot] = value;
         }
@@ -179,7 +182,7 @@ impl Machine<'_, '_> {
         tail: bool,
     ) -> Result<(), Error> {
         if tail && args.len() <= MAX_TAIL_ARGS && self.can_tail_call_after_args(args) {
-            let mut values = [const { RegVal::Empty }; MAX_TAIL_ARGS];
+            let mut values = [const { FlatVal::UNINIT }; MAX_TAIL_ARGS];
             for (&src, slot) in args.iter().zip(&mut values) {
                 *slot = self.take_reg(src)?;
             }
@@ -210,48 +213,49 @@ impl Machine<'_, '_> {
 
     pub(super) fn apply_reg(
         &mut self,
-        callee: RegVal,
-        argument: RegVal,
+        callee: FlatVal,
+        argument: FlatVal,
         end: End,
         tail: bool,
     ) -> Result<(), Error> {
-        if let RegVal::Object(tok) = &callee
-            && let Ok(obj) = self.heap.object(tok.id())
+        if callee.is_ptr()
+            && let Ok(ptr) = self.heap.check_ptr(callee)
+            && word0_kind(self.heap.word0(ptr)) == OBJ_COLD
+            && let Some(ColdObject::Leaf(leaf)) =
+                self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
         {
-            match obj.data {
+            match &**leaf {
                 Data::Continuation { execution, id } => {
-                    return self.apply_continuation(callee, argument, execution, id, end, tail);
+                    return self.apply_continuation(callee, argument, *execution, *id, end, tail);
                 }
                 Data::MaskRestore {
                     execution,
                     outer_mask,
                 } => {
-                    if execution != self.execution {
+                    let exec = *execution;
+                    let mask = *outer_mask;
+                    if exec != self.execution {
                         let mut roots = Vec::new();
-                        Self::reg_into_roots(callee, &mut roots);
-                        Self::reg_into_roots(argument, &mut roots);
+                        KernelValue::push_roots(callee, &mut roots);
+                        KernelValue::push_roots(argument, &mut roots);
                         self.drain_end_roots(end, &mut roots);
                         self.heap.drop_values(roots)?;
                         return Err(Error::ForeignClosure);
                     }
-                    let task = self.materialize_reg(argument);
                     self.drop_reg(callee)?;
-                    let masked = self.heap.allocate(Data::MaskedTask {
-                        target_mask: outer_mask,
-                        task,
-                    });
-                    self.pending = Some(RegVal::from_value(masked));
+                    let masked = self.heap.alloc_masked_task(mask, argument);
+                    self.pending = Some(masked);
                     return self.deliver_end(end);
                 }
                 _ => {}
             }
         }
-        let code = match self.checked_closure(&callee) {
+        let code = match self.checked_closure(callee) {
             Ok(code) => code,
             Err(err) => {
                 let mut roots = Vec::new();
-                Self::reg_into_roots(callee, &mut roots);
-                Self::reg_into_roots(argument, &mut roots);
+                KernelValue::push_roots(callee, &mut roots);
+                KernelValue::push_roots(argument, &mut roots);
                 self.drain_end_roots(end, &mut roots);
                 self.heap.drop_values(roots)?;
                 return Err(err);
@@ -264,25 +268,21 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn checked_closure(&self, callee: &RegVal) -> Result<usize, Error> {
-        let code = match callee {
-            RegVal::StaticClosure(code) => *code,
-            RegVal::Object(tok) => match &self.heap.object(tok.id())?.data {
-                Data::Closure {
-                    execution, code, ..
-                } => {
-                    if *execution != self.execution {
-                        return Err(Error::ForeignClosure);
-                    }
-                    *self
-                        .image
-                        .code_indices
-                        .get(code)
-                        .ok_or(Error::InvalidProgram(memory::Error::UnknownCode(*code)))?
-                }
-                _ => return Err(Error::ExpectedClosure),
-            },
-            _ => return Err(Error::ExpectedClosure),
+    pub(super) fn checked_closure(&self, callee: FlatVal) -> Result<usize, Error> {
+        let code = if let Some((code_idx, _)) = callee.as_static_closure() {
+            code_idx as usize
+        } else if callee.is_ptr() {
+            let (execution, code) = self.heap.closure_meta(callee)?;
+            if execution != self.execution {
+                return Err(Error::ForeignClosure);
+            }
+            *self
+                .image
+                .code_indices
+                .get(&code)
+                .ok_or(Error::InvalidProgram(memory::Error::UnknownCode(code)))?
+        } else {
+            return Err(Error::ExpectedClosure);
         };
         let expected = self.image.functions[code].params.len();
         if expected != 2 {
@@ -300,23 +300,17 @@ impl Machine<'_, '_> {
         dst: usize,
         id: usize,
     ) -> Option<Result<(), Error>> {
-        let GlobalState::Ready(reg) = &self.globals[id] else {
+        let GlobalState::Ready(val) = self.globals[id] else {
             return None;
         };
-        if !reg.needs_heap_drop() && !reg.needs_admit() {
-            return Some(self.store_reg_at(base, dst, reg.clone_rep()));
+        if !val.is_ptr() && !val.is_reuse_null() {
+            return Some(self.store_reg_at(base, dst, val));
         }
-        let rep = match reg.value_rep() {
-            Ok(rep) => rep,
-            Err(err) => return Some(Err(err)),
-        };
-        if reg.needs_admit()
-            && let Err(err) = self.heap.admit_ordinary(&rep)
-        {
+        if let Err(err) = self.heap.admit_ordinary(val) {
             return Some(Err(err));
         }
-        match self.heap.dup(&rep) {
-            Ok(val) => Some(self.store_reg_at(base, dst, RegVal::from_value(val))),
+        match self.heap.dup(val) {
+            Ok(dup) => Some(self.store_reg_at(base, dst, dup)),
             Err(err) => Some(Err(err)),
         }
     }
@@ -324,13 +318,9 @@ impl Machine<'_, '_> {
     pub(super) fn load_global(&mut self, id: usize, dst: usize) -> Result<(), Error> {
         match &self.globals[id] {
             GlobalState::Ready(reg) => {
-                let dup = if reg.needs_admit() {
-                    let rep = reg.value_rep()?;
-                    self.heap.admit_ordinary(&rep)?;
-                    RegVal::from_value(self.heap.dup(&rep)?)
-                } else {
-                    reg.clone_rep()
-                };
+                let val = *reg;
+                self.heap.admit_ordinary(val)?;
+                let dup = self.heap.dup(val)?;
                 self.store_reg(dst, dup)
             }
             GlobalState::Initializing => {
@@ -343,29 +333,24 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn return_reg(&mut self, reg: RegVal) -> Result<(), Error> {
+    pub(super) fn return_reg(&mut self, reg: FlatVal) -> Result<(), Error> {
         let is_recovery = matches!(
             self.frame().end,
             End::RecoverySelection { .. } | End::RecoveryHelper { .. }
         );
         self.pending = Some(reg);
-        if let Some(pending) = self.pending.as_ref()
-            && pending.needs_admit()
-        {
-            let rep = pending.value_rep()?;
-            if is_recovery {
-                self.heap.admit_not_reuse_token(&rep)?;
-            } else {
-                self.heap.admit_ordinary(&rep)?;
-            }
+        if is_recovery {
+            self.heap.admit_not_reuse_token(reg)?;
+        } else {
+            self.heap.admit_ordinary(reg)?;
         }
         let mut frame = self.frames.pop().expect("returning frame");
         let base = frame.base;
-        let has_heap = self.registers[base..].iter().any(RegVal::needs_heap_drop);
+        let has_heap = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
         if has_heap {
             let mut leftover = Vec::new();
             for r in self.registers.drain(base..) {
-                Self::reg_into_roots(r, &mut leftover);
+                KernelValue::push_roots(r, &mut leftover);
             }
             self.heap.drop_values(leftover)?;
         } else {
@@ -389,14 +374,14 @@ impl Machine<'_, '_> {
             }
             End::StoreMulti { .. } => {
                 if let Some(reg) = self.pending.take() {
-                    Self::reg_into_roots(reg, &mut self.scratch);
+                    KernelValue::push_roots(reg, &mut self.scratch);
                 }
                 return Err(Error::UnsupportedOperation("multi-return arity mismatch"));
             }
             End::Global { id, dst } => {
                 let reg = self.pending.take().expect("global value");
                 if !matches!(self.globals[id], GlobalState::Ready(_)) {
-                    let cached = self.dup_reg(&reg)?;
+                    let cached = self.dup_reg(reg)?;
                     self.globals[id] = GlobalState::Ready(cached);
                 }
                 if dst == usize::MAX {
@@ -437,7 +422,11 @@ impl Machine<'_, '_> {
     #[inline(never)]
     fn deliver_cold_end(&mut self, cold: ColdEnd) -> Result<(), Error> {
         match cold {
-            ColdEnd::Modify { cell, dst } => self.complete_modify(&cell, dst)?,
+            ColdEnd::Modify {
+                cell_id,
+                cell_val,
+                dst,
+            } => self.complete_modify(cell_id, cell_val, dst)?,
             ColdEnd::Loop(state) => {
                 let ignored = self.pending.take().expect("loop iteration value");
                 self.drop_reg(ignored)?;
@@ -446,9 +435,9 @@ impl Machine<'_, '_> {
             ColdEnd::GenerateStrict { items, dst, .. } => {
                 let ignored = self.pending.take().expect("generator return");
                 self.drop_reg(ignored)?;
-                self.finish_generate_strict(dst, items)?;
+                self.finish_generate_strict(dst, &items)?;
             }
-            ColdEnd::LazyComplete { lazy, dst } => self.complete_lazy_ok(&lazy, dst)?,
+            ColdEnd::LazyComplete { lazy_id, dst, .. } => self.complete_lazy_ok(lazy_id, dst)?,
             ColdEnd::Try { selector, dst } => {
                 self.pending_handler = Some(selector);
                 let sel = self.pending_handler.take().expect("unused selector");
@@ -475,7 +464,7 @@ impl Machine<'_, '_> {
                 if let Some(next_arg) = remaining_args.pop_front() {
                     self.apply_reg(
                         reg,
-                        RegVal::from_value(next_arg),
+                        next_arg,
                         End::cold(ColdEnd::NativeCallback {
                             req_id,
                             remaining_args,
@@ -483,8 +472,7 @@ impl Machine<'_, '_> {
                         false,
                     )?;
                 } else {
-                    let val = self.materialize_reg(reg);
-                    self.native_cb_result = Some((req_id, Ok(val)));
+                    self.native_cb_result = Some((req_id, Ok(reg)));
                 }
             }
             other => self.deliver_scope_end(End::cold(other))?,

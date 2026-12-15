@@ -1,16 +1,19 @@
 //! One executing selector owns the whole cause; result markers never become values.
-use std::collections::BTreeMap;
 
 use flick_vm_kernel::recovery::{
     self as kernel_recovery, RecoveryHost, RecoverySelectorInputs, cleanup_recoveries,
 };
 
 use super::{
-    CauseToken, Data, Destination, Error, Heap, Local, Machine, OwnerEvidence, RecoveryState, Value,
+    CauseToken, Data, Destination, Error, Heap, Local, Machine, ObjectId, OwnerEvidence,
+    RecoveryState, Value,
 };
 
 impl RecoveryHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn r_execution(&self) -> usize {
@@ -41,15 +44,17 @@ impl RecoveryHost for Machine<'_, '_> {
         &mut self.current_evidence
     }
 
-    fn r_recoveries(&self) -> &BTreeMap<usize, RecoveryState> {
+    fn r_recoveries(&self) -> &flick_vm_core::IdMap<RecoveryState> {
         &self.recoveries
     }
 
-    fn r_recoveries_mut(&mut self) -> &mut BTreeMap<usize, RecoveryState> {
+    fn r_recoveries_mut(&mut self) -> &mut flick_vm_core::IdMap<RecoveryState> {
         &mut self.recoveries
     }
 
-    fn r_recovery_selector_inputs(&mut self) -> RecoverySelectorInputs<'_, Value, Local> {
+    fn r_recovery_selector_inputs(
+        &mut self,
+    ) -> RecoverySelectorInputs<'_, Heap, Value, CauseToken, Local> {
         RecoverySelectorInputs {
             heap: self.heap,
             fuel: &mut self.fuel,
@@ -219,6 +224,6 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn cleanup_recoveries(&mut self, roots: &mut Vec<Value>) {
-        cleanup_recoveries(&mut self.recoveries, roots);
+        cleanup_recoveries(self.heap, &mut self.recoveries, roots);
     }
 }

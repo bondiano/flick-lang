@@ -55,6 +55,8 @@ mod runtime_list_ops;
 #[cfg(feature = "wasm-region-emit")]
 mod runtime_marshal;
 #[cfg(feature = "wasm-region-emit")]
+mod runtime_marshal_ptr;
+#[cfg(feature = "wasm-region-emit")]
 pub(crate) mod runtime_match;
 #[cfg(feature = "wasm-region-emit")]
 pub(crate) mod runtime_ops;

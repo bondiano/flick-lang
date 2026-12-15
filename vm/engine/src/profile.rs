@@ -9,13 +9,21 @@ use std::sync::atomic::AtomicBool;
 use flick_core::ir::memory::{CodeId, MemorySpan, Name};
 
 use crate::verify_bytecode::verify_bytecode;
-use flick_vm_core::{Data, Error, ExecutionReport, Heap, LanguageExit, ProgramOutcome, Value};
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{
+    FlatHeap, FlatVal, MarshalInState, OBJ_COLD, import_value, word0_kind, word1_aux_id,
+};
+use flick_vm_core::{Data, Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
 
-use super::machine::{End, Frame, GlobalState, Machine, MemoRestore, Provider, RegVal};
+use super::flat_cold_boundary::{
+    export_outcome_with_seen, export_persistent_filtered, import_persistent_consuming,
+    new_flat_heap_like,
+};
+use super::machine::{End, Frame, Machine, MemoRestore, Provider};
 use super::opcode::{Instr, Prepared};
-use super::session::load_persistent_into_machine;
 
 /// Default instruction-dispatch sampling interval for `:profile`.
 pub const DEFAULT_SAMPLE_INTERVAL: u64 = 64;
@@ -319,94 +327,142 @@ pub fn execute_session_prepared_measured(
     let keep_cells = persistent.cells.len();
     let keep_lazies = persistent.lazies.len();
 
-    let mut machine = Machine::new(heap, image, Vec::new(), fuel, host_mode, Vec::new(), false);
-    machine.execution = execution;
-    machine.attn.set_external_interrupt(external_interrupt);
-    machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
-    load_persistent_into_machine(&mut machine, persistent);
+    let mut flat = new_flat_heap_like(heap);
+    let (flat_globals, flat_cells, flat_lazies) =
+        match import_persistent_consuming(heap, &mut flat, image, persistent) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                let _ = flat.finish();
+                return (
+                    ExecutionReport {
+                        outcome: ProgramOutcome::Fault(err),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                    EngineMetrics::default(),
+                    None,
+                );
+            }
+        };
 
-    let setup_res = install_engine_session_context(&mut machine, root_layer, provided_layers);
-    let result = setup_res.and_then(|()| {
-        let before_depth = machine.frames.len();
-        machine.start_global_top(entry_id)?;
-        if let Some(inst) = machine.instrumentation.as_deref_mut()
-            && machine.frames.len() > before_depth
-        {
-            inst.metrics.frames += (machine.frames.len() - before_depth) as u64;
-        }
-        let exit = machine.run_instrumented()?;
-        if !await_task {
-            return Ok(exit);
-        }
-        match exit {
-            LanguageExit::Success(val) => {
-                if is_engine_awaitable_task(machine.heap, &val)? {
-                    let before = machine.frames.len();
-                    machine.await_task_reg(RegVal::from_value(val), End::Top)?;
-                    if let Some(inst) = machine.instrumentation.as_deref_mut()
-                        && machine.frames.len() > before
-                    {
-                        inst.metrics.frames += (machine.frames.len() - before) as u64;
+    let (k_outcome, metrics, profile, out_st, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            Vec::new(),
+            fuel,
+            host_mode,
+            Vec::new(),
+            false,
+        );
+        machine.set_execution(execution);
+        machine.attn.set_external_interrupt(external_interrupt);
+        machine.instrumentation = Some(Box::new(Instrumentation::new(sample_interval)));
+        machine.globals = flat_globals;
+        machine.cells = flat_cells;
+        machine.lazies = flat_lazies;
+        machine.native_ffi = persistent.native_ffi.clone();
+
+        let setup_res =
+            install_engine_session_context(heap, &mut machine, root_layer, provided_layers);
+        let result = setup_res.and_then(|()| {
+            let before_depth = machine.frames.len();
+            machine.start_global_top(entry_id)?;
+            if let Some(inst) = machine.instrumentation.as_deref_mut()
+                && machine.frames.len() > before_depth
+            {
+                inst.metrics.frames += (machine.frames.len() - before_depth) as u64;
+            }
+            let exit = machine.run_instrumented()?;
+            if !await_task {
+                return Ok(exit);
+            }
+            match exit {
+                KernelLanguageExit::Success(val) => {
+                    if is_engine_awaitable_task(machine.heap, val) {
+                        let before = machine.frames.len();
+                        machine.await_task_reg(val, End::Top)?;
+                        if let Some(inst) = machine.instrumentation.as_deref_mut()
+                            && machine.frames.len() > before
+                        {
+                            inst.metrics.frames += (machine.frames.len() - before) as u64;
+                        }
+                        machine.run_instrumented()
+                    } else {
+                        Ok(KernelLanguageExit::Success(val))
                     }
-                    machine.run_instrumented()
-                } else {
-                    Ok(LanguageExit::Success(val))
                 }
+                KernelLanguageExit::Failure(cause) => Ok(KernelLanguageExit::Failure(cause)),
             }
-            LanguageExit::Failure(cause) => Ok(LanguageExit::Failure(cause)),
-        }
-    });
+        });
 
-    let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
-        Ok(outcome) => outcome,
-        Err(error) => ProgramOutcome::Fault(error),
-    };
+        let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
+            Ok(outcome) => outcome,
+            Err(error) => KernelOutcome::Fault(error),
+        };
 
-    // Restore only pre-existing persistent globals/cells/lazies so ephemeral
-    // measurement artifacts are cleaned up with zero session leaks.
-    let all_globals = mem::take(&mut machine.globals);
-    machine.globals = Vec::with_capacity(all_globals.len());
-    for (idx, state) in all_globals.into_iter().enumerate() {
-        let name = &machine.image.global_names[idx];
-        if let GlobalState::Ready(reg) = state {
-            if keep_globals.contains(name) {
-                let val = machine.materialize_reg(reg);
-                persistent.globals.insert(name.clone(), val);
-                machine.globals.push(GlobalState::Empty);
-            } else {
-                machine.globals.push(GlobalState::Ready(reg));
+        // Restore only pre-existing persistent globals/cells/lazies so ephemeral
+        // measurement artifacts are cleaned up with zero session leaks.
+        let g = mem::take(&mut machine.globals);
+        let c = mem::take(&mut machine.cells);
+        let l = mem::take(&mut machine.lazies);
+        let (rg, rc, rl, out_st) = export_persistent_filtered(
+            machine.heap,
+            heap,
+            machine.image,
+            g,
+            c,
+            l,
+            Some(&keep_globals),
+            Some(keep_cells),
+            Some(keep_lazies),
+            persistent,
+        );
+        machine.globals = rg;
+        machine.cells = rc;
+        machine.lazies = rl;
+
+        let norm_res = machine.normalize_session_closures();
+        let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
+            match outcome {
+                KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {
+                    let _ = machine.heap.drop_val(v);
+                }
+                KernelOutcome::Failed(c) => {
+                    let _ = machine.heap.drop_cause(c);
+                }
+                KernelOutcome::Fault(_) => {}
             }
+            KernelOutcome::Fault(error)
         } else {
-            machine.globals.push(state);
-        }
-    }
-    let extra_cells = machine.cells.split_off(keep_cells.min(machine.cells.len()));
-    persistent.cells = mem::replace(&mut machine.cells, extra_cells);
-    let extra_lazies = machine
-        .lazies
-        .split_off(keep_lazies.min(machine.lazies.len()));
-    persistent.lazies = mem::replace(&mut machine.lazies, extra_lazies);
+            outcome
+        };
 
-    let norm_res = machine.normalize_session_closures();
-    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-        let _ = outcome.release(machine.heap);
-        ProgramOutcome::Fault(error)
-    } else {
-        outcome
+        let mut inst = machine
+            .instrumentation
+            .take()
+            .expect("instrumented machine carries instrumentation");
+        machine.record_reads.snapshot(&mut inst.metrics);
+        let metrics = inst.metrics;
+        let profile = sample_interval.map(|_| inst.into_profile(image));
+        (
+            outcome,
+            metrics,
+            profile,
+            out_st,
+            machine.stdout,
+            machine.stderr,
+        )
     };
-
-    let mut inst = machine
-        .instrumentation
-        .take()
-        .expect("instrumented machine carries instrumentation");
-    machine.record_reads.snapshot(&mut inst.metrics);
-    let metrics = inst.metrics;
-    let profile = sample_interval.map(|_| inst.into_profile(image));
+    let outcome = export_outcome_with_seen(&mut flat, heap, k_outcome, out_st);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     (
         ExecutionReport {
             outcome,
-            stdout: machine.stdout,
-            stderr: machine.stderr,
+            stdout,
+            stderr,
         },
         metrics,
         profile,
@@ -414,12 +470,14 @@ pub fn execute_session_prepared_measured(
 }
 
 fn install_engine_session_context(
+    cold: &Heap,
     machine: &mut Machine<'_, '_>,
     root_layer: Option<&Value>,
     provided_layers: &[Value],
 ) -> Result<(), Error> {
+    let mut in_st = MarshalInState::default();
     if let Some(root) = root_layer {
-        let dup = machine.heap.dup(root)?;
+        let dup = import_value(cold, machine.heap, root, &mut in_st)?;
         let id = machine.handler_identity()?;
         let owner = machine.current_owner;
         machine.providers.insert(
@@ -434,22 +492,30 @@ fn install_engine_session_context(
         machine.root = Some(id);
     }
     for layer in provided_layers.iter().rev() {
-        let dup = machine.heap.dup(layer)?;
+        let dup = import_value(cold, machine.heap, layer, &mut in_st)?;
         machine.inherited_services.push(dup);
     }
     Ok(())
 }
 
-fn is_engine_awaitable_task(heap: &Heap, val: &Value) -> Result<bool, Error> {
-    let Value::Object(token) = val else {
-        return Ok(false);
+pub(super) fn is_engine_awaitable_task(heap: &FlatHeap, val: FlatVal) -> bool {
+    if !val.is_ptr() {
+        return false;
+    }
+    let Ok(ptr) = heap.check_ptr(val) else {
+        return false;
     };
-    Ok(matches!(
-        heap.object(token.id())?.data,
-        Data::Task { .. }
-            | Data::MaskedTask { .. }
-            | Data::CachedRunTask { .. }
-            | Data::CachedInvalidateTask { .. }
-            | Data::ExitTask(_)
-    ))
+    if word0_kind(heap.word0(ptr)) != OBJ_COLD {
+        return false;
+    }
+    match heap.cold_get(word1_aux_id(heap.word1(ptr))) {
+        Some(ColdObject::Task { .. } | ColdObject::MaskedTask { .. } | ColdObject::ExitTask(_)) => {
+            true
+        }
+        Some(ColdObject::Leaf(b)) => matches!(
+            **b,
+            Data::CachedRunTask { .. } | Data::CachedInvalidateTask { .. }
+        ),
+        _ => false,
+    }
 }

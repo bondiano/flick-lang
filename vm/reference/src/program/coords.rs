@@ -1,7 +1,15 @@
 // Structured concurrency coordinators via flick_vm_kernel::{coords, coords_done}.
 
 impl CoordHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
+
+    fn c_execution(&self) -> usize {
+        self.execution
+    }
 
     fn c_heap(&self) -> &Heap {
         self.heap
@@ -33,7 +41,7 @@ impl CoordHost for Machine<'_, '_> {
             .push(Finalizer::CloseChildOwner(child_owner));
     }
 
-    fn c_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn c_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -41,11 +49,11 @@ impl CoordHost for Machine<'_, '_> {
         &mut self.next_coord
     }
 
-    fn c_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn c_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -65,7 +73,7 @@ impl CoordHost for Machine<'_, '_> {
         self.snapshot_active_services()
     }
 
-    fn c_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Value>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -73,7 +81,7 @@ impl CoordHost for Machine<'_, '_> {
         self.fiber_services_for_spawn(fid)
     }
 
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Value>, Error> {
+    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<flick_vm_core::StringMap<Value>, Error> {
         self.fiber_refs_for_spawn(fid)
     }
 
@@ -87,7 +95,7 @@ impl CoordHost for Machine<'_, '_> {
         evidence: Option<OwnerEvidence>,
         task: Value,
         services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        fiber_refs: flick_vm_core::StringMap<Value>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)

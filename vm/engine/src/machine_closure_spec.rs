@@ -3,9 +3,11 @@
 
 use std::mem;
 
-use flick_vm_core::{Data, DictionaryValue, Error, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::cold::{ColdObject, FlatDictVal};
+use flick_vm_core::flat::{FlatVal, OBJ_DICT, UNKNOWN_TABLE_IDX, word0_kind, word1_aux_id};
 
-use super::machine::{GlobalState, GuardMode, Machine, RegVal};
+use super::machine::{GlobalState, GuardMode, Machine};
 use super::opcode::{PoolVal, SpecCaptureSource};
 use flick_vm_kernel::SavedHeapLimit;
 
@@ -23,17 +25,16 @@ impl Machine<'_, '_> {
         captures: &[usize],
     ) -> Result<(), Error> {
         if captures.is_empty() {
-            self.store_raw(dst, RegVal::StaticClosure(code));
+            let code_idx = u32::try_from(code).expect("closure code fits u32");
+            self.store_raw(dst, FlatVal::static_closure(code_idx, UNKNOWN_TABLE_IDX));
         } else {
             self.stage_slots(captures)?;
-            self.heap.admit_values(&self.scratch)?;
+            self.heap.admit_ordinary_slice(&self.scratch)?;
             let captures_owned = mem::take(&mut self.scratch);
-            let val = self.heap.allocate(Data::Closure {
-                execution: self.execution,
-                code: self.image.ir_codes[code],
-                captures: captures_owned,
-            });
-            self.store_raw(dst, RegVal::from_value(val));
+            let val =
+                self.heap
+                    .alloc_closure(self.execution, self.image.ir_codes[code], &captures_owned);
+            self.store_raw(dst, val);
         }
         Ok(())
     }
@@ -60,50 +61,39 @@ impl Machine<'_, '_> {
 
         if guards_ok {
             for &slot in captures {
-                match self.peek_reg(slot) {
-                    Ok(reg) if reg.needs_admit() => {
-                        if reg
-                            .value_rep()
-                            .and_then(|v| self.heap.admit_not_reuse_token(&v))
-                            .is_err()
-                        {
-                            guards_ok = false;
-                            break;
-                        }
-                    }
-                    Ok(_) => {}
-                    Err(_) => {
+                if let Ok(reg) = self.peek_reg(slot) {
+                    if self.heap.admit_not_reuse_token(reg).is_err() {
                         guards_ok = false;
                         break;
                     }
+                } else {
+                    guards_ok = false;
+                    break;
                 }
             }
         }
 
-        let mut hoisted_reps: Vec<Value> = Vec::new();
+        let mut hoisted_reps: Vec<FlatVal> = Vec::new();
         if guards_ok && !hoisted.is_empty() {
             hoisted_reps.reserve(hoisted.len());
             for &(src_idx, field_id) in hoisted {
                 let target = self.image.dictionary_label_ids[field_id];
-                let dict_id = if src_idx < captures.len() {
-                    self.peek_reg(captures[src_idx])
-                        .ok()
-                        .and_then(RegVal::object_id)
+                let dict_val = if src_idx < captures.len() {
+                    self.peek_reg(captures[src_idx]).ok()
                 } else {
-                    match hoisted_reps.get(src_idx - captures.len()) {
-                        Some(Value::Object(tok)) => Some(tok.id()),
-                        _ => None,
-                    }
+                    hoisted_reps.get(src_idx - captures.len()).copied()
                 };
-                let Some(id) = dict_id else {
+                let Some(ptr) = dict_val.and_then(|v| self.heap.check_ptr(v).ok()) else {
                     guards_ok = false;
                     break;
                 };
-                let Ok(obj) = self.heap.object(id) else {
+                if word0_kind(self.heap.word0(ptr)) != OBJ_DICT {
                     guards_ok = false;
                     break;
-                };
-                let Data::Dictionary(entries) = &obj.data else {
+                }
+                let Some(ColdObject::Dictionary { entries }) =
+                    self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
+                else {
                     guards_ok = false;
                     break;
                 };
@@ -122,8 +112,8 @@ impl Machine<'_, '_> {
                         break;
                     }
                     if *name == target {
-                        if let DictionaryValue::Value(v) = entry {
-                            found_val = Some(v.representation());
+                        if let FlatDictVal::Value(v) = entry {
+                            found_val = Some(*v);
                         }
                         break;
                     }
@@ -148,7 +138,7 @@ impl Machine<'_, '_> {
         }
 
         let mut hoisted_owned = Vec::with_capacity(hoisted_reps.len());
-        for rep in &hoisted_reps {
+        for &rep in &hoisted_reps {
             match self.heap.dup(rep) {
                 Ok(v) => hoisted_owned.push(v),
                 Err(e) => {
@@ -158,7 +148,7 @@ impl Machine<'_, '_> {
             }
         }
 
-        let mut taken: Vec<RegVal> = Vec::with_capacity(captures.len());
+        let mut taken: Vec<FlatVal> = Vec::with_capacity(captures.len());
         for &slot in captures {
             match self.take_reg(slot) {
                 Ok(r) => taken.push(r),
@@ -174,8 +164,7 @@ impl Machine<'_, '_> {
 
         let mut spec_vals = Vec::with_capacity(kept_captures.len() + hoisted_owned.len());
         for &k_idx in kept_captures {
-            let reg = mem::replace(&mut taken[k_idx], RegVal::Empty);
-            spec_vals.push(self.materialize_reg(reg));
+            spec_vals.push(mem::replace(&mut taken[k_idx], FlatVal::UNINIT));
         }
         for reg in taken {
             if let Err(e) = self.drop_reg(reg) {
@@ -187,14 +176,13 @@ impl Machine<'_, '_> {
         spec_vals.extend(hoisted_owned);
 
         if spec_vals.is_empty() {
-            self.store_raw(dst, RegVal::StaticClosure(spec_code));
+            let code_idx = u32::try_from(spec_code).expect("spec closure code fits u32");
+            self.store_raw(dst, FlatVal::static_closure(code_idx, UNKNOWN_TABLE_IDX));
         } else {
-            let val = self.heap.allocate(Data::Closure {
-                execution: self.execution,
-                code: self.image.ir_codes[spec_code],
-                captures: spec_vals,
-            });
-            self.store_raw(dst, RegVal::from_value(val));
+            let val =
+                self.heap
+                    .alloc_closure(self.execution, self.image.ir_codes[spec_code], &spec_vals);
+            self.store_raw(dst, val);
         }
         if hit_pc != 0 {
             self.frame_mut().pc = hit_pc;
@@ -202,9 +190,6 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    /// Rewrites any surviving heap `Data::Closure` created by this image's
-    /// specialized functions back to its canonical `(base_ir_code, base_captures)`
-    /// representation before returning to a persistent `VmSession`.
     pub(super) fn normalize_session_closures(&mut self) -> Result<(), Error> {
         if self.image.spec_recipes.is_empty() {
             return Ok(());
@@ -221,31 +206,21 @@ impl Machine<'_, '_> {
             }
             for (obj_id, syn_code) in matches {
                 let recipe = self.image.spec_recipes[&syn_code].clone();
-                let (exec, cur_reps): (usize, Vec<Value>) = {
-                    let Data::Closure {
-                        execution,
-                        captures,
-                        ..
-                    } = &self.heap.object(obj_id)?.data
-                    else {
-                        continue;
-                    };
-                    (
-                        *execution,
-                        captures.iter().map(Value::representation).collect(),
-                    )
+                let Ok((exec, _, cur_reps)) = self.heap.closure_parts_by_id(obj_id) else {
+                    continue;
                 };
                 let mut base_caps = Vec::with_capacity(recipe.base_captures.len());
                 for src in &recipe.base_captures {
                     let val = match src {
-                        SpecCaptureSource::Kept(idx) => self.heap.dup(&cur_reps[*idx])?,
+                        SpecCaptureSource::Kept(idx) => self.heap.dup(cur_reps[*idx])?,
                         SpecCaptureSource::Pool(pv) => {
                             if let PoolVal::Node(pid) = pv {
                                 if self.pool_cache.len() <= *pid {
-                                    self.pool_cache
-                                        .resize_with(self.image.dict_pool.len(), || RegVal::Empty);
+                                    self.pool_cache.resize_with(self.image.dict_pool.len(), || {
+                                        FlatVal::UNINIT
+                                    });
                                 }
-                                if self.pool_cache[*pid].is_empty() {
+                                if self.pool_cache[*pid].is_uninit() {
                                     self.ensure_pool_materialized(*pid)?;
                                 }
                             }
@@ -254,17 +229,8 @@ impl Machine<'_, '_> {
                     };
                     base_caps.push(val);
                 }
-                let old = self.heap.replace_object_data(
-                    obj_id,
-                    Data::Closure {
-                        execution: exec,
-                        code: recipe.base_ir_code,
-                        captures: base_caps,
-                    },
-                )?;
-                if let Data::Closure { captures, .. } = old {
-                    self.heap.drop_values(captures)?;
-                }
+                self.heap
+                    .replace_closure(obj_id, exec, recipe.base_ir_code, base_caps)?;
             }
             for reg in mem::take(&mut self.pool_cache) {
                 self.drop_reg(reg)?;
@@ -281,20 +247,22 @@ impl Machine<'_, '_> {
         expected_code: usize,
     ) -> bool {
         match self.peek_reg_at(base, fn_slot) {
-            Ok(RegVal::StaticClosure(c)) => *c == expected_code,
-            Ok(RegVal::Object(tok)) => match self.heap.object(tok.id()) {
-                Ok(obj) => match &obj.data {
-                    Data::Closure {
-                        execution, code, ..
-                    } => {
-                        *execution == self.execution
-                            && self.image.code_indices.get(code) == Some(&expected_code)
-                    }
-                    _ => false,
-                },
-                Err(_) => false,
-            },
-            _ => false,
+            Ok(v) => {
+                if let Some((code_idx, _)) = v.as_static_closure() {
+                    return code_idx as usize == expected_code;
+                }
+                if v.is_ptr() {
+                    return match self.heap.closure_meta(v) {
+                        Ok((execution, code)) => {
+                            execution == self.execution
+                                && self.image.code_indices.get(&code) == Some(&expected_code)
+                        }
+                        Err(_) => false,
+                    };
+                }
+                false
+            }
+            Err(_) => false,
         }
     }
 
@@ -322,7 +290,7 @@ impl Machine<'_, '_> {
             && !self.attn.has_debug()
             && self
                 .peek_value_rep(object)
-                .is_ok_and(|val| self.heap.can_unpack_owned(&val, reuse_dst.is_some(), dsts));
+                .is_ok_and(|val| self.heap.can_unpack_owned(val, reuse_dst.is_some(), dsts));
         if !can_fast {
             self.record_guard_fallback();
             return Ok(());
@@ -332,10 +300,10 @@ impl Machine<'_, '_> {
             self.heap
                 .unpack_owned_tagged(candidate, reuse_dst.is_some(), dsts)?;
         if let (Some(r_slot), Some(tok_val)) = (reuse_dst, reuse_tok) {
-            self.store_raw(r_slot, RegVal::from_value(tok_val));
+            self.store_raw(r_slot, tok_val);
         }
         for (val, &(_, d_slot)) in extracted.into_iter().zip(dsts) {
-            self.store_raw(d_slot, RegVal::from_value(val));
+            self.store_raw(d_slot, val);
         }
         self.frame_mut().pc = hit_pc;
         Ok(())

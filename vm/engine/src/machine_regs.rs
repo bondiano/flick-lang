@@ -6,10 +6,12 @@ use std::mem;
 use flick_core::ir::BinOp;
 use flick_core::numeric::{Num, int_arith};
 
-use flick_vm_core::{Error, Value, VarHandle};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatVal, OBJ_VAR_CELL, word0_kind};
 use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
-use super::machine::{Frame, Machine, RegVal};
+use super::flat_cold_boundary::flat_eval_cold_to_val;
+use super::machine::Machine;
 use super::opcode::ValueSource;
 
 impl Machine<'_, '_> {
@@ -21,9 +23,9 @@ impl Machine<'_, '_> {
             reason = "hot register accessor inlined into the batched Engine loop"
         )
     )]
-    pub(super) fn take_reg_at(&mut self, base: usize, slot: usize) -> Result<RegVal, Error> {
-        let reg = mem::replace(&mut self.registers[base + slot], RegVal::Empty);
-        if reg.is_empty() {
+    pub(super) fn take_reg_at(&mut self, base: usize, slot: usize) -> Result<FlatVal, Error> {
+        let reg = mem::replace(&mut self.registers[base + slot], FlatVal::UNINIT);
+        if reg.is_uninit() {
             Err(Error::NoToken(u32::try_from(slot).unwrap_or(u32::MAX)))
         } else {
             Ok(reg)
@@ -31,7 +33,7 @@ impl Machine<'_, '_> {
     }
 
     #[inline]
-    pub(super) fn take_reg(&mut self, slot: usize) -> Result<RegVal, Error> {
+    pub(super) fn take_reg(&mut self, slot: usize) -> Result<FlatVal, Error> {
         let base = self.frame().base;
         self.take_reg_at(base, slot)
     }
@@ -44,13 +46,12 @@ impl Machine<'_, '_> {
             reason = "hot register accessor inlined into the batched Engine loop"
         )
     )]
-    pub(super) fn take_value_at(&mut self, base: usize, slot: usize) -> Result<Value, Error> {
-        let reg = self.take_reg_at(base, slot)?;
-        Ok(self.materialize_reg(reg))
+    pub(super) fn take_value_at(&mut self, base: usize, slot: usize) -> Result<FlatVal, Error> {
+        self.take_reg_at(base, slot)
     }
 
     #[inline]
-    pub(super) fn take_value(&mut self, slot: usize) -> Result<Value, Error> {
+    pub(super) fn take_value(&mut self, slot: usize) -> Result<FlatVal, Error> {
         let base = self.frame().base;
         self.take_value_at(base, slot)
     }
@@ -63,9 +64,9 @@ impl Machine<'_, '_> {
             reason = "hot register accessor inlined into the batched Engine loop"
         )
     )]
-    pub(super) fn peek_reg_at(&self, base: usize, slot: usize) -> Result<&RegVal, Error> {
-        let reg = &self.registers[base + slot];
-        if reg.is_empty() {
+    pub(super) fn peek_reg_at(&self, base: usize, slot: usize) -> Result<FlatVal, Error> {
+        let reg = self.registers[base + slot];
+        if reg.is_uninit() {
             Err(Error::NoToken(u32::try_from(slot).unwrap_or(u32::MAX)))
         } else {
             Ok(reg)
@@ -73,7 +74,7 @@ impl Machine<'_, '_> {
     }
 
     #[inline]
-    pub(super) fn peek_reg(&self, slot: usize) -> Result<&RegVal, Error> {
+    pub(super) fn peek_reg(&self, slot: usize) -> Result<FlatVal, Error> {
         self.peek_reg_at(self.frame().base, slot)
     }
 
@@ -85,18 +86,23 @@ impl Machine<'_, '_> {
             reason = "hot register accessor inlined into the batched Engine loop"
         )
     )]
-    pub(super) fn peek_value_rep_at(&self, base: usize, slot: usize) -> Result<Value, Error> {
-        self.peek_reg_at(base, slot)?.value_rep()
+    pub(super) fn peek_value_rep_at(&self, base: usize, slot: usize) -> Result<FlatVal, Error> {
+        self.peek_reg_at(base, slot)
     }
 
     #[inline]
-    pub(super) fn peek_value_rep(&self, slot: usize) -> Result<Value, Error> {
+    pub(super) fn peek_value_rep(&self, slot: usize) -> Result<FlatVal, Error> {
         self.peek_value_rep_at(self.frame().base, slot)
     }
 
     #[inline]
-    pub(super) fn peek_var_at(&self, base: usize, slot: usize) -> Result<VarHandle, Error> {
-        self.peek_reg_at(base, slot)?.as_var()
+    pub(super) fn peek_var_at(&self, base: usize, slot: usize) -> Result<FlatVal, Error> {
+        let reg = self.peek_reg_at(base, slot)?;
+        let ptr = self.heap.check_ptr(reg).map_err(|_| Error::ExpectedVar)?;
+        if word0_kind(self.heap.word0(ptr)) != OBJ_VAR_CELL {
+            return Err(Error::ExpectedVar);
+        }
+        Ok(reg)
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -111,47 +117,27 @@ impl Machine<'_, '_> {
         &mut self,
         base: usize,
         slot: usize,
-        reg: RegVal,
+        reg: FlatVal,
     ) -> Result<(), Error> {
-        match reg {
-            RegVal::Object(tok) => {
-                if let Err(err) = self.heap.admit_ordinary_object(tok.id()) {
-                    self.scratch.push(Value::Object(tok));
-                    return Err(err);
-                }
-                self.store_raw_at(base, slot, RegVal::Object(tok));
-                Ok(())
-            }
-            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => {
-                self.store_reg_heap_at(base, slot, reg)
-            }
-            other => {
-                self.store_raw_at(base, slot, other);
-                Ok(())
-            }
+        if reg.is_ptr()
+            && let Err(err) = self.heap.admit_ordinary(reg)
+        {
+            self.scratch.push(reg);
+            return Err(err);
         }
-    }
-
-    #[inline(never)]
-    fn store_reg_heap_at(&mut self, base: usize, slot: usize, reg: RegVal) -> Result<(), Error> {
-        let val = reg.into_non_closure_value();
-        self.scratch.push(val);
-        self.heap
-            .admit_ordinary(self.scratch.last().expect("ordinary result"))?;
-        let val = self.scratch.pop().expect("admitted result");
-        self.store_raw_at(base, slot, RegVal::from_value(val));
+        self.store_raw_at(base, slot, reg);
         Ok(())
     }
 
     #[inline]
-    pub(super) fn store_reg(&mut self, slot: usize, reg: RegVal) -> Result<(), Error> {
+    pub(super) fn store_reg(&mut self, slot: usize, reg: FlatVal) -> Result<(), Error> {
         let base = self.frame().base;
         self.store_reg_at(base, slot, reg)
     }
 
     #[inline]
-    pub(super) fn store_value(&mut self, slot: usize, val: Value) -> Result<(), Error> {
-        self.store_reg(slot, RegVal::from_value(val))
+    pub(super) fn store_value(&mut self, slot: usize, val: FlatVal) -> Result<(), Error> {
+        self.store_reg(slot, val)
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
@@ -162,17 +148,17 @@ impl Machine<'_, '_> {
             reason = "hot register accessor inlined into the batched Engine loop"
         )
     )]
-    pub(super) fn store_raw_at(&mut self, base: usize, slot: usize, reg: RegVal) {
+    pub(super) fn store_raw_at(&mut self, base: usize, slot: usize, reg: FlatVal) {
         let index = base + slot;
         debug_assert!(
-            self.registers[index].is_empty(),
+            self.registers[index].is_uninit(),
             "store to occupied register {slot}"
         );
         self.registers[index] = reg;
     }
 
     #[inline]
-    pub(super) fn store_raw(&mut self, slot: usize, reg: RegVal) {
+    pub(super) fn store_raw(&mut self, slot: usize, reg: FlatVal) {
         let base = self.frame().base;
         self.store_raw_at(base, slot, reg);
     }
@@ -192,7 +178,8 @@ impl Machine<'_, '_> {
         if self.scratch.is_empty() {
             return Ok(());
         }
-        self.heap.drop_values_in_place(&mut self.scratch)
+        let values = mem::take(&mut self.scratch);
+        self.heap.drop_values(values)
     }
 
     pub(super) fn stage_slots(&mut self, slots: &[usize]) -> Result<(), Error> {
@@ -204,76 +191,86 @@ impl Machine<'_, '_> {
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[expect(
+        clippy::float_cmp,
+        reason = "Flick structural/IEEE Same/Eq float comparisons"
+    )]
     pub(super) fn eval_compute_reg_at(
         &mut self,
         base: usize,
         op: BinOp,
         left: ValueSource,
         right: ValueSource,
-    ) -> Result<RegVal, Error> {
+    ) -> Result<FlatVal, Error> {
         let left_reg = self.read_source_reg_at(base, left)?;
         let right_reg = match self.read_source_reg_at(base, right) {
             Ok(v) => v,
             Err(err) => {
-                if left_reg.needs_heap_drop() {
-                    self.scratch.push(left_reg.into_non_closure_value());
+                if left_reg.is_ptr() {
+                    self.scratch.push(left_reg);
                 }
                 return Err(err);
             }
         };
-        match (&left_reg, &right_reg) {
-            (RegVal::Int(a), RegVal::Int(b)) => match op {
-                BinOp::Arith(arith, Num::Int) => return Ok(RegVal::Int(int_arith(arith, *a, *b))),
-                BinOp::Eq | BinOp::Same => return Ok(RegVal::Bool(a == b)),
-                BinOp::NotEq | BinOp::NotSame => return Ok(RegVal::Bool(a != b)),
-                BinOp::Lt => return Ok(RegVal::Bool(a < b)),
-                BinOp::Le => return Ok(RegVal::Bool(a <= b)),
-                BinOp::Gt => return Ok(RegVal::Bool(a > b)),
-                BinOp::Ge => return Ok(RegVal::Bool(a >= b)),
+        if let (Some(a), Some(b)) = (left_reg.as_int(), right_reg.as_int()) {
+            match op {
+                BinOp::Arith(arith, Num::Int) => {
+                    return Ok(FlatVal::from_int(int_arith(arith, a, b)));
+                }
+                BinOp::Eq | BinOp::Same => return Ok(FlatVal::from_bool(a == b)),
+                BinOp::NotEq | BinOp::NotSame => return Ok(FlatVal::from_bool(a != b)),
+                BinOp::Lt => return Ok(FlatVal::from_bool(a < b)),
+                BinOp::Le => return Ok(FlatVal::from_bool(a <= b)),
+                BinOp::Gt => return Ok(FlatVal::from_bool(a > b)),
+                BinOp::Ge => return Ok(FlatVal::from_bool(a >= b)),
                 _ => {}
-            },
-            (RegVal::Bool(a), RegVal::Bool(b)) => match op {
-                BinOp::And => return Ok(RegVal::Bool(*a && *b)),
-                BinOp::Or => return Ok(RegVal::Bool(*a || *b)),
-                BinOp::Eq | BinOp::Same => return Ok(RegVal::Bool(a == b)),
-                BinOp::NotEq | BinOp::NotSame => return Ok(RegVal::Bool(a != b)),
+            }
+        } else if let (Some(a), Some(b)) = (left_reg.as_bool(), right_reg.as_bool()) {
+            match op {
+                BinOp::And => return Ok(FlatVal::from_bool(a && b)),
+                BinOp::Or => return Ok(FlatVal::from_bool(a || b)),
+                BinOp::Eq | BinOp::Same => return Ok(FlatVal::from_bool(a == b)),
+                BinOp::NotEq | BinOp::NotSame => return Ok(FlatVal::from_bool(a != b)),
                 _ => {}
-            },
-            _ => {}
+            }
+        } else if let (Some(a), Some(b)) =
+            (left_reg.as_unboxed_float(), right_reg.as_unboxed_float())
+        {
+            match op {
+                BinOp::Eq => return Ok(FlatVal::from_bool(a == b || (a.is_nan() && b.is_nan()))),
+                BinOp::NotEq => {
+                    return Ok(FlatVal::from_bool(!(a == b || (a.is_nan() && b.is_nan()))));
+                }
+                BinOp::Same => return Ok(FlatVal::from_bool(a == b)),
+                BinOp::NotSame => return Ok(FlatVal::from_bool(a != b)),
+                BinOp::Lt => return Ok(FlatVal::from_bool(a < b)),
+                BinOp::Le => return Ok(FlatVal::from_bool(a <= b)),
+                BinOp::Gt => return Ok(FlatVal::from_bool(a > b)),
+                BinOp::Ge => return Ok(FlatVal::from_bool(a >= b)),
+                _ => {}
+            }
         }
-        let left_val = self.materialize_reg(left_reg);
-        let right_val = self.materialize_reg(right_reg);
-        self.eval_compute_slow(op, left_val, right_val)
-            .map(RegVal::from_value)
+        if op == BinOp::ListConcat {
+            return self.heap.list_concat_owned(left_reg, right_reg);
+        }
+        self.eval_compute_slow(op, left_reg, right_reg)
     }
 
     #[inline(never)]
     fn eval_compute_slow(
         &mut self,
         op: BinOp,
-        left_val: Value,
-        right_val: Value,
-    ) -> Result<Value, Error> {
-        if op == BinOp::ListConcat {
-            return stdlib::eval_list_concat_owned(
-                self.heap,
-                left_val,
-                right_val,
-                &mut FuelCounter(&mut self.fuel),
-            );
-        }
-        self.scratch.push(left_val);
-        self.scratch.push(right_val);
-        let res = stdlib::eval_binary_slice(
-            self.heap,
-            op,
-            &self.scratch,
-            &mut FuelCounter(&mut self.fuel),
-        )?;
-        self.pending = Some(RegVal::from_value(res));
-        self.release_operands()?;
-        let reg = self.pending.take().expect("staged compute result");
-        Ok(reg.into_non_closure_value())
+        left_val: FlatVal,
+        right_val: FlatVal,
+    ) -> Result<FlatVal, Error> {
+        let fuel = &mut self.fuel;
+        let args = [left_val, right_val];
+        let res = flat_eval_cold_to_val(self.heap, &args, |cold, cold_args| {
+            stdlib::eval_binary_slice(cold, op, cold_args, &mut FuelCounter(fuel))
+        });
+        let _ = self.heap.drop_val(left_val);
+        let _ = self.heap.drop_val(right_val);
+        res
     }
 
     #[inline(always)]
@@ -285,54 +282,40 @@ impl Machine<'_, '_> {
         &mut self,
         base: usize,
         source: ValueSource,
-    ) -> Result<RegVal, Error> {
+    ) -> Result<FlatVal, Error> {
         match source {
             ValueSource::Slot(slot) => self.take_reg_at(base, slot),
-            ValueSource::Immediate(imm) => Ok(RegVal::from_immediate(imm)),
-            ValueSource::Cell(slot) => self.read_cell_source_at(base, slot).map(RegVal::from_value),
+            ValueSource::Immediate(imm) => Ok(imm.to_flat_val(self.heap)),
+            ValueSource::Cell(slot) => self.read_cell_source_at(base, slot),
         }
     }
 
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(
-        not(target_arch = "wasm32"),
-        expect(
-            clippy::inline_always,
-            reason = "hot operand reader inlined into the batched Engine loop"
-        )
+    #[inline(always)]
+    #[expect(
+        clippy::inline_always,
+        reason = "hot operand reader inlined into the batched Engine loop"
     )]
     pub(super) fn read_source_at(
         &mut self,
         base: usize,
         source: ValueSource,
-    ) -> Result<Value, Error> {
-        let reg = self.read_source_reg_at(base, source)?;
-        Ok(self.materialize_reg(reg))
+    ) -> Result<FlatVal, Error> {
+        self.read_source_reg_at(base, source)
     }
 
     #[inline]
-    fn read_cell_source_at(&mut self, base: usize, slot: usize) -> Result<Value, Error> {
+    fn read_cell_source_at(&mut self, base: usize, slot: usize) -> Result<FlatVal, Error> {
         let handle = self.peek_var_at(base, slot)?;
-        let current = self
-            .heap
-            .var_contents(self.execution, &handle)?
-            .representation();
-        self.heap.dup(&current)
+        self.heap.var_get(handle, self.execution)
     }
 
     #[inline]
-    pub(super) fn expect_var(value: &Value) -> Result<VarHandle, Error> {
-        let Value::Var(handle) = value else {
-            return Err(Error::ExpectedVar);
-        };
-        Ok(VarHandle::from_raw(handle.id(), handle.execution()))
-    }
-
-    #[inline]
-    pub(super) fn finish_primitive(&mut self, dst: usize, result: Value) -> Result<(), Error> {
-        self.pending = Some(RegVal::from_value(result));
+    pub(super) fn finish_primitive(&mut self, dst: usize, result: FlatVal) -> Result<(), Error> {
+        self.pending = Some(result);
         self.release_operands()?;
         let reg = self.pending.take().expect("staged primitive result");
         self.store_reg(dst, reg)
     }
 }
+
+use super::machine_state::Frame;

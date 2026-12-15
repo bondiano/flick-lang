@@ -12,46 +12,36 @@ use super::select::RegionPlan;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
 /// Top 14 bits `0xFFFC` (sign=1, exp=all 1s, qNaN=1, tag-space=1) distinguish
-/// all tagged `Val64`s from hardware IEEE 754 `f64` NaNs (`0x7FF8` / `0xFFF8`).
-pub(crate) const TAG_MASK: u64 = 0xFFFC_0000_0000_0000;
-pub(crate) const TAG_SHIFT: u32 = 46;
-pub(crate) const PAYLOAD32_MASK: u64 = 0x0000_0000_FFFF_FFFF;
+/// all tagged `Val64`s from hardware IEEE 754 `f64` NaNs (`0x7FF8` / `0xFFF8`),
+/// shared identically with `flick_vm_core::flat::layout`.
+pub(crate) use flick_vm_core::flat::layout::{
+    self as flat_layout, PAYLOAD32_MASK, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INITIALIZING, TAG_INT,
+    TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_REUSE_NULL, TAG_SHIFT, TAG_SMALL_NUM, TAG_STATIC_CLOSURE,
+    TAG_UNINIT, TAG_UNIT, UNKNOWN_TABLE_IDX,
+};
 
-pub(crate) const TAG_UNIT: u64 = 0;
-pub(crate) const TAG_BOOL: u64 = 1;
-pub(crate) const TAG_INT: u64 = 2;
-pub(crate) const TAG_PTR: u64 = 3;
-pub(crate) const TAG_STATIC_CLOSURE: u64 = 4;
-pub(crate) const TAG_EXTERNAL_CELL: u64 = 5;
-pub(crate) const TAG_REUSE_NULL: u64 = 6;
-pub(crate) const TAG_SMALL_NUM: u64 = 7;
-pub(crate) const TAG_NOMINAL: u64 = 8;
-pub(crate) const TAG_INITIALIZING: u64 = 14;
-pub(crate) const TAG_UNINIT: u64 = 15;
+pub(crate) const SMALL_INT8: u32 = flat_layout::SMALL_INT8 as u32;
+pub(crate) const SMALL_INT16: u32 = flat_layout::SMALL_INT16 as u32;
+pub(crate) const SMALL_UINT8: u32 = flat_layout::SMALL_UINT8 as u32;
+pub(crate) const SMALL_UINT16: u32 = flat_layout::SMALL_UINT16 as u32;
+pub(crate) const SMALL_UINT32: u32 = flat_layout::SMALL_UINT32 as u32;
+pub(crate) const SMALL_FLOAT32: u32 = flat_layout::SMALL_FLOAT32 as u32;
 
-pub(crate) const SMALL_INT8: u32 = 0;
-pub(crate) const SMALL_INT16: u32 = 1;
-pub(crate) const SMALL_UINT8: u32 = 2;
-pub(crate) const SMALL_UINT16: u32 = 3;
-pub(crate) const SMALL_UINT32: u32 = 4;
-pub(crate) const SMALL_FLOAT32: u32 = 5;
-
-pub(crate) const UNKNOWN_TABLE_IDX: u32 = 0x3FFF;
 pub(crate) const MAX_NOMINAL_TAG_ID: u32 = 1023;
 
-pub(crate) const OBJ_STRING: u32 = 1;
-pub(crate) const OBJ_UTF16: u32 = 2;
-pub(crate) const OBJ_TAGGED: u32 = 3;
-pub(crate) const OBJ_RECORD: u32 = 4;
-pub(crate) const OBJ_CLOSURE: u32 = 5;
-pub(crate) const OBJ_DICT: u32 = 6;
-pub(crate) const OBJ_VAR_CELL: u32 = 7;
-pub(crate) const OBJ_BOXED_AGG: u32 = 8;
-pub(crate) const OBJ_LIST_SLICE: u32 = 9;
-pub(crate) const OBJ_I64: u32 = 10;
-pub(crate) const OBJ_U64: u32 = 11;
-pub(crate) const OBJ_BOXED_F64: u32 = 12;
-pub(crate) const OBJ_LIST_ITER: u32 = 13;
+pub(crate) const OBJ_STRING: u32 = flat_layout::OBJ_STRING as u32;
+pub(crate) const OBJ_UTF16: u32 = flat_layout::OBJ_UTF16 as u32;
+pub(crate) const OBJ_TAGGED: u32 = flat_layout::OBJ_TAGGED as u32;
+pub(crate) const OBJ_RECORD: u32 = flat_layout::OBJ_RECORD as u32;
+pub(crate) const OBJ_CLOSURE: u32 = flat_layout::OBJ_CLOSURE as u32;
+pub(crate) const OBJ_DICT: u32 = flat_layout::OBJ_DICT as u32;
+pub(crate) const OBJ_VAR_CELL: u32 = flat_layout::OBJ_VAR_CELL as u32;
+pub(crate) const OBJ_BOXED_AGG: u32 = flat_layout::OBJ_BOXED_AGG as u32;
+pub(crate) const OBJ_LIST_SLICE: u32 = flat_layout::OBJ_LIST_SLICE as u32;
+pub(crate) const OBJ_I64: u32 = flat_layout::OBJ_I64 as u32;
+pub(crate) const OBJ_U64: u32 = flat_layout::OBJ_U64 as u32;
+pub(crate) const OBJ_BOXED_F64: u32 = flat_layout::OBJ_BOXED_F64 as u32;
+pub(crate) const OBJ_LIST_ITER: u32 = flat_layout::OBJ_LIST_ITER as u32;
 
 pub(crate) const OBJ_KIND_MASK: u32 = 0xFF;
 pub(crate) const OBJ_FLAG_AGGREGATE: u32 = 1 << 8;

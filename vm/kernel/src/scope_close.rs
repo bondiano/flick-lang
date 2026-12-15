@@ -1,31 +1,38 @@
 //! Shared C0–C6 scope closing state machine, hook driving, and child-owner
 //! retirement across Reference and Engine VMs.
 
-use std::collections::BTreeMap;
+use std::fmt;
 use std::mem;
 
-use flick_vm_core::{CauseToken, DefectSpec, Error, Heap, ObjectId, Value};
+use flick_vm_core::{DefectSpec, Error, IdMap};
 
 use crate::async_types::ParkReason;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scope_finalizers::{complete_scope_outcome, run_single_finalizer};
 use crate::scopes::{
     ClosePhase, ClosingScopeState, Finalizer, OwnerHook, OwnerPhase, OwnerState, ScopeOutcome,
     close_owner_sync, owner_needs_async_close,
 };
-use crate::value::KernelValue;
+use crate::value::{KernelCause, KernelValue};
 
 pub type BoxedClosingScope<H> = Box<
     ClosingScopeState<
         <H as ScopeCloseHost>::Val,
         <H as ScopeCloseHost>::Binding,
         <H as ScopeCloseHost>::Discard,
+        <H as ScopeCloseHost>::Cause,
+        <H as ScopeCloseHost>::Id,
     >,
 >;
 
 /// Host interface connecting Reference and Engine `Machine`s to the shared
 /// C0–C6 scope closing state machine.
 pub trait ScopeCloseHost: Sized {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
     type Discard;
 
@@ -41,23 +48,28 @@ pub trait ScopeCloseHost: Sized {
     fn trace_retire_owner(&mut self, _owner: usize, _previous: usize, _resuming_unwind: bool) {}
     fn bump_handler_epoch(&mut self) {}
 
-    fn scope_heap_mut(&mut self) -> &mut Heap;
-    fn owners_slice(&self) -> &[OwnerState<Self::Val>];
-    fn owners_slice_mut(&mut self) -> &mut [OwnerState<Self::Val>];
-    fn heap_and_owners_mut(&mut self) -> (&mut Heap, &mut [OwnerState<Self::Val>]);
-    fn closing_scopes_mut(&mut self) -> &mut BTreeMap<usize, BoxedClosingScope<Self>>;
+    fn scope_heap_mut(&mut self) -> &mut Self::Heap;
+    fn owners_slice(&self) -> &[OwnerState<Self::Val, Self::Cause, Self::Id>];
+    fn owners_slice_mut(&mut self) -> &mut [OwnerState<Self::Val, Self::Cause, Self::Id>];
+    fn heap_and_owners_mut(
+        &mut self,
+    ) -> (
+        &mut Self::Heap,
+        &mut [OwnerState<Self::Val, Self::Cause, Self::Id>],
+    );
+    fn closing_scopes_mut(&mut self) -> &mut IdMap<BoxedClosingScope<Self>>;
     fn active_fiber_id(&self) -> usize;
     fn current_owner_mut(&mut self) -> &mut usize;
     fn mask_depth(&self) -> usize;
     fn mask_depth_mut(&mut self) -> &mut usize;
     fn fuel_mut(&mut self) -> &mut u64;
-    fn heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64);
+    fn heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
 
-    fn peek_discard_exit_cause<'a>(&self, discard: &'a Self::Discard) -> Option<&'a CauseToken>;
+    fn peek_discard_exit_cause<'a>(&self, discard: &'a Self::Discard) -> Option<&'a Self::Cause>;
     fn drain_closing_scope_roots(
         &mut self,
-        state: ClosingScopeState<Self::Val, Self::Binding, Self::Discard>,
-        roots: &mut Vec<Value>,
+        state: ClosingScopeState<Self::Val, Self::Binding, Self::Discard, Self::Cause, Self::Id>,
+        roots: &mut Vec<Self::Val>,
     );
 
     fn stop_fiber_group_for_close(
@@ -66,21 +78,21 @@ pub trait ScopeCloseHost: Sized {
         owner: usize,
     ) -> Result<Option<usize>, Error>;
     fn request_fiber_interrupt(&mut self, fiber: usize, by: u64) -> Result<(), Error>;
-    fn park_for_scope(&mut self, reason: ParkReason<Self::Binding>) -> Result<(), Error>;
+    fn park_for_scope(&mut self, reason: ParkReason<Self::Binding, Self::Id>) -> Result<(), Error>;
     fn release_memo_observer(
         &mut self,
         memo_id: usize,
-        layer_id: ObjectId,
+        layer_id: Self::Id,
         entry_owner: usize,
     ) -> Option<usize>;
 
-    fn push_finalizer_roots_to_scratch(&mut self, fin: Finalizer<Self::Val>);
+    fn push_finalizer_roots_to_scratch(&mut self, fin: Finalizer<Self::Val, Self::Id>);
     fn raise_owner_closed_defect(&mut self, defect: DefectSpec) -> Result<(), Error>;
 
     fn start_finalizer_await(
         &mut self,
         task: Self::Val,
-        services: Vec<Value>,
+        services: Vec<Self::Val>,
         next_state: Option<BoxedClosingScope<Self>>,
         dst: Option<Self::Binding>,
         saved_mask: Option<usize>,
@@ -89,17 +101,17 @@ pub trait ScopeCloseHost: Sized {
     fn start_finalizer_apply(
         &mut self,
         func: Self::Val,
-        arg: Value,
-        services: Vec<Value>,
+        arg: Self::Val,
+        services: Vec<Self::Val>,
         next_state: Option<BoxedClosingScope<Self>>,
         dst: Option<Self::Binding>,
         saved_mask: Option<usize>,
     ) -> Result<(), Error>;
 
-    fn take_failure_cause(&mut self) -> Option<CauseToken>;
-    fn set_failure_cause(&mut self, cause: CauseToken, elected: bool);
+    fn take_failure_cause(&mut self) -> Option<Self::Cause>;
+    fn set_failure_cause(&mut self, cause: Self::Cause, elected: bool);
     fn pending_interrupt_by(&self) -> Option<u64>;
-    fn make_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error>;
+    fn make_interrupt_cause(&mut self, by: u64) -> Result<Self::Cause, Error>;
     fn check_active_interrupt_for_scope(&mut self) -> Result<bool, Error>;
     fn drop_scope_val(&mut self, val: Self::Val) -> Result<(), Error>;
     fn deliver_scope_normal_val(
@@ -110,7 +122,7 @@ pub trait ScopeCloseHost: Sized {
     fn escalate_discard(
         &mut self,
         discard: Self::Discard,
-        fin_cause: CauseToken,
+        fin_cause: Self::Cause,
         elect_on_fail: bool,
     ) -> Result<(), Error>;
     fn set_active_discard(&mut self, discard: Self::Discard);
@@ -118,8 +130,8 @@ pub trait ScopeCloseHost: Sized {
 
 pub(crate) fn state_exit_cause_id<H: ScopeCloseHost>(
     host: &H,
-    state: &ClosingScopeState<H::Val, H::Binding, H::Discard>,
-) -> Option<ObjectId> {
+    state: &ClosingScopeState<H::Val, H::Binding, H::Discard, H::Cause, H::Id>,
+) -> Option<H::Id> {
     state
         .exit_override
         .as_ref()
@@ -129,7 +141,7 @@ pub(crate) fn state_exit_cause_id<H: ScopeCloseHost>(
             ScopeOutcome::Discard(discard) => host.peek_discard_exit_cause(discard),
             ScopeOutcome::Normal { .. } => None,
         })
-        .map(CauseToken::object_id)
+        .map(KernelCause::object_id)
 }
 
 /// Begins closing `owner`, performing synchronous teardown immediately if no
@@ -138,8 +150,8 @@ pub fn begin_close_scope_with_override<H: ScopeCloseHost>(
     host: &mut H,
     owner: usize,
     previous: usize,
-    outcome: ScopeOutcome<H::Val, H::Binding, H::Discard>,
-    exit_override: Option<CauseToken>,
+    outcome: ScopeOutcome<H::Val, H::Binding, H::Discard, H::Cause, H::Id>,
+    exit_override: Option<H::Cause>,
     elect_on_fail: bool,
 ) -> Result<(), Error> {
     let extra = host.has_extra_owner_work(owner);
@@ -148,7 +160,7 @@ pub fn begin_close_scope_with_override<H: ScopeCloseHost>(
             host.owners_slice_mut()[owner].phase = OwnerPhase::Closing;
         }
         if let Some(c) = exit_override {
-            host.scope_heap_mut().drop_cause(c)?;
+            host.scope_heap_mut().k_drop_cause(c)?;
         }
         host.close_extra_owner(owner)?;
         let (heap, owners) = host.heap_and_owners_mut();
@@ -273,7 +285,7 @@ fn step_close_hooks<H: ScopeCloseHost>(
         }
         let exit_id = state_exit_cause_id(host, &state);
         let exit_dup = match exit_id {
-            Some(id) => match host.scope_heap_mut().dup_cause_id(id) {
+            Some(id) => match host.scope_heap_mut().k_dup_cause_id(id) {
                 Ok(d) => Some(d),
                 Err(err) => {
                     host.closing_scopes_mut().insert(owner, state);
@@ -311,7 +323,7 @@ fn step_close_finalizer<H: ScopeCloseHost>(
         let finalizer_failure = state.finalizer_failure;
         let elect_on_fail = state.elect_on_fail;
         if let Some(c) = state.exit_override {
-            host.scope_heap_mut().drop_cause(c)?;
+            host.scope_heap_mut().k_drop_cause(c)?;
         }
         if state.masked {
             *host.mask_depth_mut() = state.saved_mask;
@@ -350,13 +362,13 @@ fn step_close_finalizer<H: ScopeCloseHost>(
         user_fin => {
             let exit_id = state_exit_cause_id(host, &state);
             let exit_cause = match exit_id {
-                Some(id) => Some(host.scope_heap_mut().dup_cause_id(id)?),
+                Some(id) => Some(host.scope_heap_mut().k_dup_cause_id(id)?),
                 None => None,
             };
             let res =
                 run_single_finalizer(host, user_fin, exit_cause.as_ref(), Some(state), None, None);
             if let Some(c) = exit_cause {
-                host.scope_heap_mut().drop_cause(c)?;
+                host.scope_heap_mut().k_drop_cause(c)?;
             }
             res.map(|()| None)
         }
@@ -370,7 +382,7 @@ fn close_child_owner_for_finalizer<H: ScopeCloseHost>(
 ) -> Result<(), Error> {
     let inherited_id = state_exit_cause_id(host, &state);
     let inherited_exit = match inherited_id {
-        Some(id) => Some(host.scope_heap_mut().dup_cause_id(id)?),
+        Some(id) => Some(host.scope_heap_mut().k_dup_cause_id(id)?),
         None => None,
     };
     let parent_owner = state.owner;

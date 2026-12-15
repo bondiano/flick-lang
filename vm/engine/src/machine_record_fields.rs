@@ -1,7 +1,12 @@
 //! Guarded record slots and execution-local caches for open record reads.
 
-use flick_vm_core::record_shapes::{RecordReadCache, RecordShapeConfig};
-use flick_vm_core::{Data, Error, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{
+    FieldId, FlatVal, OBJ_FLAG_COLD_PAYLOAD, OBJ_FLAG_REORDERED_RECORD, OBJ_RECORD, ShapeId,
+    word0_flags, word0_kind, word1_aux_id,
+};
+use flick_vm_core::record_shapes::RecordReadCache;
 
 use super::machine::Machine;
 use super::profile::EngineMetrics;
@@ -107,94 +112,129 @@ impl Machine<'_, '_> {
     pub(super) fn read_record_slot(
         &mut self,
         object: usize,
+        fid: FieldId,
         field: &str,
         slot: usize,
-    ) -> Result<Value, Error> {
+    ) -> Result<FlatVal, Error> {
         let receiver = self.peek_value_rep(object)?;
-        if let Value::Object(token) = &receiver
-            && let Data::Record(fields) = &self.heap.object(token.id())?.data
-            && let Some((label, value)) = fields.get(slot)
+        if receiver.is_ptr()
+            && let Ok(ptr) = self.heap.check_ptr(receiver)
         {
-            if let Some(inst) = self.instrumentation.as_deref_mut() {
-                inst.metrics.record_label_comparisons += 1;
-            }
-            if label == field {
-                let value = value.representation();
-                self.heap.admit_ordinary(&value)?;
-                return self.heap.dup(&value);
+            let w0 = self.heap.word0(ptr);
+            if word0_kind(w0) == OBJ_RECORD && (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
+                let shape = ShapeId::from_raw(word1_aux_id(self.heap.word1(ptr)));
+                if let Some(&label_id) = shape.fields().get(slot) {
+                    if let Some(inst) = self.instrumentation.as_deref_mut() {
+                        inst.metrics.record_label_comparisons += 1;
+                    }
+                    if (word0_flags(w0) & OBJ_FLAG_REORDERED_RECORD) == 0 && label_id == fid {
+                        let value = self.heap.slot(ptr, slot);
+                        self.heap.admit_ordinary(value)?;
+                        return self.heap.dup(value);
+                    }
+                }
             }
         }
         // Records from a host or an image may use a different physical order.
         if let Some(inst) = self.instrumentation.as_deref_mut() {
             inst.metrics.record_slot_fallbacks += 1;
         }
-        self.read_record_field(&receiver, field, None)
+        self.read_record_field(receiver, fid, field, None)
     }
 
     pub(super) fn read_record_field(
         &mut self,
-        receiver: &Value,
+        receiver: FlatVal,
+        fid: FieldId,
         field: &str,
         site: Option<usize>,
-    ) -> Result<Value, Error> {
-        if self.heap.record_shape_config() == RecordShapeConfig::Named
-            && self.instrumentation.is_none()
-        {
-            return self.heap.project_named(receiver, field);
+    ) -> Result<FlatVal, Error> {
+        if self.instrumentation.is_none() && matches!(self.record_reads, ReadCaches::Off) {
+            let val = self.heap.record_field_by_id(receiver, fid, None)?;
+            self.heap.admit_ordinary(val)?;
+            return Ok(val);
         }
-        let fields = match receiver {
-            Value::Object(token) => match &self.heap.object(token.id())?.data {
-                Data::Record(fields) => Some(fields),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(fields) = fields else {
+        if field == "_tag"
+            && let Some(tid) = self.heap.nominal_tag_id_of(receiver)
+        {
             if let Some(inst) = self.instrumentation.as_deref_mut() {
                 inst.metrics.record_name_reads += 1;
             }
-            return self.heap.project_named(receiver, field);
+            return Ok(self.heap.alloc_string(tid.as_str().to_owned()));
+        }
+        let Ok(ptr) = self.heap.check_ptr(receiver) else {
+            if let Some(inst) = self.instrumentation.as_deref_mut() {
+                inst.metrics.record_name_reads += 1;
+            }
+            return Err(Error::ExpectedRecord);
+        };
+        let w0 = self.heap.word0(ptr);
+        if word0_kind(w0) != OBJ_RECORD {
+            if let Some(inst) = self.instrumentation.as_deref_mut() {
+                inst.metrics.record_name_reads += 1;
+            }
+            return Err(Error::ExpectedRecord);
+        }
+        let w1 = self.heap.word1(ptr);
+        let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
+        let shape = if !cold_payload {
+            ShapeId::from_raw(word1_aux_id(w1))
+        } else if let Some(ColdObject::LargeRecord { shape, .. }) =
+            self.heap.cold_get(word1_aux_id(w1))
+        {
+            *shape
+        } else {
+            if let Some(inst) = self.instrumentation.as_deref_mut() {
+                inst.metrics.record_name_reads += 1;
+            }
+            return Err(Error::ExpectedRecord);
         };
         let key = if matches!(self.record_reads, ReadCaches::Off) {
             None
         } else {
-            site.zip(fields.shape().map(|shape| shape.id()))
+            site.map(|s| (s, u64::from(shape.raw())))
         };
         let mut metrics = self
             .instrumentation
             .as_deref_mut()
             .map(|inst| &mut inst.metrics);
-        let cached = key.and_then(|(site, shape)| self.record_reads.lookup(site, shape));
+        let cached = key.and_then(|(site, s_id)| self.record_reads.lookup(site, s_id));
         let slot = if let Some(slot) = cached {
             if let Some(metrics) = metrics {
                 metrics.record_cache_hits += 1;
             }
             slot
         } else {
-            let slot = if let Some(metrics) = metrics.as_deref_mut() {
+            let fields = shape.fields();
+            let found = if let Some(metrics) = metrics.as_deref_mut() {
                 metrics.record_cache_misses += u64::from(key.is_some());
                 metrics.record_name_reads += 1;
-                fields.lookup_slot_by(|label| {
+                fields.iter().position(|&label_id| {
                     metrics.record_label_comparisons += 1;
-                    label == field
+                    label_id == fid
                 })
             } else {
-                fields.lookup_slot(field)
-            }
-            .ok_or_else(|| Error::MissingNamedField(field.into()))?;
-            if let Some((site, shape)) = key {
-                let growths = self.record_reads.insert(site, Entry { shape, slot });
+                fields.iter().position(|&label_id| label_id == fid)
+            };
+            let slot = found.ok_or_else(|| Error::MissingNamedField(field.into()))?;
+            if let Some((site, s_id)) = key {
+                let growths = self.record_reads.insert(site, Entry { shape: s_id, slot });
                 if let Some(metrics) = metrics {
                     metrics.record_cache_allocations += growths;
                 }
             }
             slot
         };
-        let value = fields
-            .canonical_value(slot)
-            .expect("slot belongs to this immutable record layout")
-            .representation();
-        self.heap.admit_ordinary(&value)?;
-        self.heap.dup(&value)
+        let value = if !cold_payload {
+            self.heap.slot(ptr, slot)
+        } else if let Some(ColdObject::LargeRecord { fields, .. }) =
+            self.heap.cold_get(word1_aux_id(w1))
+        {
+            fields[slot]
+        } else {
+            return Err(Error::ExpectedRecord);
+        };
+        self.heap.admit_ordinary(value)?;
+        self.heap.dup(value)
     }
 }

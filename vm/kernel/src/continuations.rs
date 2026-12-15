@@ -1,18 +1,20 @@
 //! Shared effect invocation stepping, one-shot continuation application,
 //! handler completion/failure, and handler-root cleanup.
 
-use std::collections::BTreeMap;
+use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::MemorySpan;
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::{Error, IdMap};
 
 use crate::evidence::OwnerEvidence;
 use crate::handlers::{
     ActivationMap, CapturedContinuation, CapturedSlot, Invocation, InvocationEnd, Segment,
     activation_roots,
 };
-use crate::value::KernelValue;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::value::{KernelCause, KernelValue};
 
 /// Arguments bundled cleanly for [`apply_continuation`].
 pub struct ApplyContinuationSpec<V, End> {
@@ -27,7 +29,10 @@ pub struct ApplyContinuationSpec<V, End> {
 /// Host abstraction implemented by Reference and Engine `Machine` types to drive
 /// handler invocations and one-shot continuation transitions.
 pub trait ContinuationHost {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
     type Frames;
     type End;
@@ -36,7 +41,7 @@ pub trait ContinuationHost {
     type Memo;
 
     fn c_execution(&self) -> usize;
-    fn c_heap_mut(&mut self) -> &mut Heap;
+    fn c_heap_mut(&mut self) -> &mut Self::Heap;
     fn c_current_owner(&self) -> usize;
     fn c_set_current_owner(&mut self, owner: usize);
     fn c_set_current_evidence(&mut self, ev: Option<OwnerEvidence>);
@@ -44,8 +49,8 @@ pub trait ContinuationHost {
     fn c_frames_len(&self) -> usize;
     fn c_frames_count(frames: &Self::Frames) -> usize;
     fn c_restore_frames(&mut self, frames: Self::Frames);
-    fn c_drain_captured_roots(&mut self, frames: Self::Frames, roots: &mut Vec<Value>);
-    fn c_drain_end_roots(&mut self, end: Self::End, roots: &mut Vec<Value>);
+    fn c_drain_captured_roots(&mut self, frames: Self::Frames, roots: &mut Vec<Self::Val>);
+    fn c_drain_end_roots(&mut self, end: Self::End, roots: &mut Vec<Self::Val>);
     fn c_set_last_defect_span(&mut self, span: Option<MemorySpan>);
 
     fn c_handler_epoch(&self) -> u64;
@@ -61,16 +66,14 @@ pub trait ContinuationHost {
     fn c_set_pending(&mut self, val: Option<Self::Val>);
     fn c_take_pending_handler(&mut self) -> Option<Self::Val>;
     fn c_set_pending_handler(&mut self, val: Option<Self::Val>);
-    fn c_take_failure_clear_elected(&mut self) -> Option<CauseToken>;
+    fn c_take_failure_clear_elected(&mut self) -> Option<Self::Cause>;
 
     fn c_activations_mut(
         &mut self,
     ) -> &mut ActivationMap<Self::OpKey, Self::Val, Self::Scalar, Self::Memo>;
-    fn c_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment<Self::Frames, Self::Binding>>;
-    fn c_continuations_mut(
-        &mut self,
-    ) -> &mut BTreeMap<usize, CapturedSlot<Self::Frames, Self::Binding>>;
-    fn c_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation<Self::Val, Self::Binding>>;
+    fn c_segments_mut(&mut self) -> &mut IdMap<Segment<Self::Frames, Self::Binding>>;
+    fn c_continuations_mut(&mut self) -> &mut IdMap<CapturedSlot<Self::Frames, Self::Binding>>;
+    fn c_invocations_mut(&mut self) -> &mut IdMap<Invocation<Self::Val, Self::Binding>>;
 
     fn c_apply_invocation_step(
         &mut self,
@@ -113,8 +116,8 @@ pub trait ContinuationHost {
         binding: Self::Binding,
         value: Self::Val,
     );
-    fn c_set_resume_failure_discard(&mut self, frames: Self::Frames, cause: Option<CauseToken>);
-    fn c_take_discard_roots(&mut self, roots: &mut Vec<Value>);
+    fn c_set_resume_failure_discard(&mut self, frames: Self::Frames, cause: Option<Self::Cause>);
+    fn c_take_discard_roots(&mut self, roots: &mut Vec<Self::Val>);
 }
 
 /// Steps one curried argument application or completion transition for `Invocation` `id`.
@@ -217,7 +220,7 @@ pub fn apply_continuation<H: ContinuationHost>(
         spec.callee.push_roots(&mut roots);
         spec.argument.push_roots(&mut roots);
         host.c_drain_end_roots(spec.end, &mut roots);
-        host.c_heap_mut().drop_values(roots)?;
+        host.c_heap_mut().k_drop_values(roots)?;
         return Err(Error::ForeignContinuation);
     }
     let Some(binding) = H::c_end_is_store(&spec.end) else {
@@ -225,7 +228,7 @@ pub fn apply_continuation<H: ContinuationHost>(
         spec.callee.push_roots(&mut roots);
         spec.argument.push_roots(&mut roots);
         host.c_drain_end_roots(spec.end, &mut roots);
-        host.c_heap_mut().drop_values(roots)?;
+        host.c_heap_mut().k_drop_values(roots)?;
         return Err(Error::UnsupportedOperation(
             "non-call continuation application",
         ));
@@ -287,7 +290,7 @@ pub fn handler_returned<H: ContinuationHost>(
     host.c_set_pending_handler(activation.ret.take());
     let mut roots = Vec::new();
     activation_roots(activation, &mut roots);
-    host.c_heap_mut().drop_values(roots)?;
+    host.c_heap_mut().k_drop_values(roots)?;
     let value = host.c_take_pending().expect("handler body value");
     if let Some(ret) = host.c_take_pending_handler() {
         host.c_apply_handler_return(ret, value, binding)
@@ -312,7 +315,7 @@ pub fn handler_failed<H: ContinuationHost>(
     host.c_set_pending_handler(activation.errors.take());
     let mut roots = Vec::new();
     activation_roots(activation, &mut roots);
-    host.c_heap_mut().drop_values(roots)?;
+    host.c_heap_mut().k_drop_values(roots)?;
     if has_errors {
         if host.c_should_skip_interrupted_handler()? {
             if let Some(sel) = host.c_take_pending_handler() {
@@ -369,7 +372,7 @@ pub fn invocation_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result
     if let Some(callee) = inv.callee {
         callee.push_roots(&mut roots);
     }
-    host.c_heap_mut().drop_values(roots)?;
+    host.c_heap_mut().k_drop_values(roots)?;
     match inv.end {
         InvocationEnd::Tail(seg_id) => {
             let segment = host
@@ -387,7 +390,7 @@ pub fn invocation_failed<H: ContinuationHost>(host: &mut H, id: usize) -> Result
 
 /// Drains every handler activation, segment, continuation, discard transfer,
 /// and pending invocation into `roots` on teardown.
-pub fn cleanup_handlers<H: ContinuationHost>(host: &mut H, roots: &mut Vec<Value>) {
+pub fn cleanup_handlers<H: ContinuationHost>(host: &mut H, roots: &mut Vec<H::Val>) {
     for activation in mem::take(host.c_activations_mut()).into_values() {
         activation_roots(activation, roots);
     }
@@ -411,12 +414,12 @@ pub fn cleanup_handlers<H: ContinuationHost>(host: &mut H, roots: &mut Vec<Value
 }
 
 /// Reclaims map tombstones for already-consumed or already-discontinued continuations.
-pub fn drain_dropped_continuations<Frames, B>(
-    heap: &mut Heap,
+pub fn drain_dropped_continuations<H: KernelRuntimeHeap, Frames, B>(
+    heap: &mut H,
     execution: usize,
-    continuations: &mut BTreeMap<usize, CapturedSlot<Frames, B>>,
+    continuations: &mut IdMap<CapturedSlot<Frames, B>>,
 ) {
-    let dropped = heap.take_dropped_continuations(execution);
+    let dropped = heap.k_take_dropped_continuations(execution);
     for id in dropped {
         if continuations
             .get(&id)

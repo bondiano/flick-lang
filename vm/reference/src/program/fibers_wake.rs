@@ -1,7 +1,10 @@
 // Fiber parking, yielding, interruption, and wakeup helpers via flick_vm_kernel::fibers_wake.
 
 impl FiberWakeHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
 
     fn w_heap_mut(&mut self) -> &mut Heap {
@@ -46,11 +49,11 @@ impl FiberWakeHost for Machine<'_, '_> {
         &mut self.run_queue
     }
 
-    fn w_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn w_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn w_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 

@@ -1,7 +1,5 @@
 //! Tier-neutral Stage 4 cooperative runtime constants and counted value helpers.
 
-use std::collections::BTreeMap;
-
 use flick_vm_core::{Data, Error, ExitData, Heap, Value};
 
 /// Default deterministic virtual clock start time (2025-06-15T17:46:40Z in ns).
@@ -126,7 +124,7 @@ pub fn record_bool_field(heap: &Heap, rec: &Value, name: &str) -> bool {
 /// Wraps a host context handle in a single-entry `Data::Context` map.
 pub fn wrap_host_context_handle(heap: &mut Heap, handle: Value) -> Result<Value, Error> {
     let list = heap.construct("$list", vec![handle])?;
-    let mut map = BTreeMap::new();
+    let mut map = flick_vm_core::StringMap::new();
     map.insert(HOST_CTX_KEY.to_owned(), list);
     Ok(heap.allocate(Data::Context(map)))
 }

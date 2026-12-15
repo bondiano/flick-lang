@@ -1,5 +1,8 @@
 impl CleanupHost for Machine<'_, '_> {
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
     type Binding = Local;
     type Frames = Vec<Frame>;
     type Loop = LoopContinueState;
@@ -74,7 +77,7 @@ impl CleanupHost for Machine<'_, '_> {
         self.discard = Some(discard);
     }
 
-    fn k_generators_mut(&mut self) -> &mut CleanupGeneratorMap<Vec<Frame>, CodeId, Local> {
+    fn k_generators_mut(&mut self) -> &mut CleanupGeneratorMap<Vec<Frame>, CodeId, Local, Value> {
         &mut self.generators
     }
 

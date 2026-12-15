@@ -172,7 +172,7 @@ enum Destination {
         binding: Local,
     },
     RestoreEnvRefs {
-        previous: BTreeMap<String, Value>,
+        previous: flick_vm_core::StringMap<Value>,
         binding: Local,
     },
     RestoreRandom {

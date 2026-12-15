@@ -12,6 +12,7 @@ use flick_core::numeric::Num;
 use serde::{Deserialize, Serialize};
 
 use flick_vm_core::Value;
+use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 pub use super::opcode_types::{
     CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
@@ -55,6 +56,24 @@ impl Immediate {
             Self::UInt64(v) => Value::UInt64(v),
             Self::Float(v) => Value::Float(v),
             Self::Float32(v) => Value::Float32(v),
+        }
+    }
+
+    #[inline]
+    pub fn to_flat_val(self, heap: &mut FlatHeap) -> FlatVal {
+        match self {
+            Self::Unit => FlatVal::UNIT,
+            Self::Bool(v) => FlatVal::from_bool(v),
+            Self::Int(v) => FlatVal::from_int(v),
+            Self::Int8(v) => FlatVal::from_int8(v),
+            Self::Int16(v) => FlatVal::from_int16(v),
+            Self::Int64(v) => heap.from_int64(v),
+            Self::UInt8(v) => FlatVal::from_uint8(v),
+            Self::UInt16(v) => FlatVal::from_uint16(v),
+            Self::UInt32(v) => FlatVal::from_uint32(v),
+            Self::UInt64(v) => heap.from_uint64(v),
+            Self::Float(v) => heap.from_float(v),
+            Self::Float32(v) => FlatVal::from_float32(v),
         }
     }
 }

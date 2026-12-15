@@ -1,31 +1,33 @@
 //! Engine adapters for `flick-vm-kernel` fiber groups, join/await, and structured stop.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::AsyncIntrinsic;
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::fiber_groups::{FiberGroupHost, exec_fiber_group_intrinsic};
 use flick_vm_kernel::fiber_groups_stop::{on_group_child_done, stop_fiber_group_for_close};
 
 use super::machine::{
     CoordState, FiberGroupState, FiberRecord, Machine, OwnerEvidence, OwnerState, ParkReason,
-    RegVal,
 };
 
 impl FiberGroupHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
-    fn g_heap(&self) -> &Heap {
+    fn g_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn g_heap_mut(&mut self) -> &mut Heap {
+    fn g_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn g_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn g_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
@@ -49,11 +51,11 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self.owners
     }
 
-    fn g_groups(&self) -> &BTreeMap<usize, FiberGroupState> {
+    fn g_groups(&self) -> &flick_vm_core::IdMap<FiberGroupState> {
         &self.fiber_groups
     }
 
-    fn g_groups_mut(&mut self) -> &mut BTreeMap<usize, FiberGroupState> {
+    fn g_groups_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberGroupState> {
         &mut self.fiber_groups
     }
 
@@ -61,15 +63,15 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self.next_group
     }
 
-    fn g_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn g_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn g_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn g_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
-    fn g_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn g_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -81,11 +83,11 @@ impl FiberGroupHost for Machine<'_, '_> {
         self.alloc_coord_id()
     }
 
-    fn g_fiber_id_of(&self, val: &Value) -> Result<usize, Error> {
-        self.fiber_id_of(val)
+    fn g_fiber_id_of(&self, val: &FlatVal) -> Result<usize, Error> {
+        self.fiber_id_of(*val)
     }
 
-    fn g_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+    fn g_interrupt_cause(&mut self, by: u64) -> Result<FlatCause, Error> {
         self.interrupt_cause(by)
     }
 
@@ -93,11 +95,11 @@ impl FiberGroupHost for Machine<'_, '_> {
         self.request_interrupt(fiber, by)
     }
 
-    fn g_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error> {
+    fn g_snapshot_active_services(&mut self) -> Result<Vec<FlatVal>, Error> {
         self.snapshot_active_services()
     }
 
-    fn g_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn g_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -105,9 +107,9 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self,
         owner: usize,
         evidence: Option<OwnerEvidence>,
-        task: Value,
-        services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        task: FlatVal,
+        services: Vec<FlatVal>,
+        fiber_refs: flick_vm_core::StringMap<FlatVal>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)
@@ -121,23 +123,23 @@ impl FiberGroupHost for Machine<'_, '_> {
         self.yield_current(preferred)
     }
 
-    fn g_store_val(&mut self, binding: usize, val: Value) -> Result<(), Error> {
+    fn g_store_val(&mut self, binding: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(binding, val)
     }
 
     fn g_store_bool(&mut self, binding: usize, b: bool) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Bool(b))
+        self.store_reg(binding, FlatVal::from_bool(b))
     }
 
     fn g_store_int(&mut self, binding: usize, n: i32) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Int(n))
+        self.store_reg(binding, FlatVal::from_int(n))
     }
 
     fn g_store_unit(&mut self, binding: usize) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Unit)
+        self.store_reg(binding, FlatVal::UNIT)
     }
 
-    fn g_set_failure_elected(&mut self, cause: CauseToken) {
+    fn g_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -146,12 +148,12 @@ impl FiberGroupHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         binding: usize,
-        val: Value,
+        val: FlatVal,
     ) -> Result<(), Error> {
         self.wake_fiber_with_value(fiber, binding, val)
     }
 
-    fn g_wake_fiber_with_failure(&mut self, fiber: usize, cause: CauseToken) -> Result<(), Error> {
+    fn g_wake_fiber_with_failure(&mut self, fiber: usize, cause: FlatCause) -> Result<(), Error> {
         self.wake_fiber_with_failure(fiber, cause)
     }
 }

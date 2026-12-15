@@ -1,39 +1,43 @@
 //! Engine adapters for `flick-vm-kernel` typed-error recovery, failure
 //! election, interrupted-handler skipping, control-flow loops, and unwinding.
 
-use std::collections::BTreeMap;
 use std::mem;
 
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::recovery::{self as kernel_recovery, RecoveryHost, RecoverySelectorInputs};
 use flick_vm_kernel::unwind::classify_option_value;
+use flick_vm_kernel::value::KernelValue;
 
 use super::machine::{
-    ColdEnd, Discard, End, GlobalState, LoopState, Machine, OwnerEvidence, RecoveryState, RegVal,
+    ColdEnd, Discard, End, GlobalState, LoopState, Machine, OwnerEvidence, RecoveryState,
     ScopeOutcome, TransferNext,
 };
 
 impl RecoveryHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
     fn r_execution(&self) -> usize {
         self.execution
     }
 
-    fn r_heap(&self) -> &Heap {
+    fn r_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn r_heap_mut(&mut self) -> &mut Heap {
+    fn r_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn r_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn r_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
-    fn r_scratch_mut(&mut self) -> &mut Vec<Value> {
+    fn r_scratch_mut(&mut self) -> &mut Vec<FlatVal> {
         &mut self.scratch
     }
 
@@ -45,15 +49,17 @@ impl RecoveryHost for Machine<'_, '_> {
         &mut self.current_evidence
     }
 
-    fn r_recoveries(&self) -> &BTreeMap<usize, RecoveryState> {
+    fn r_recoveries(&self) -> &flick_vm_core::IdMap<RecoveryState> {
         &self.recoveries
     }
 
-    fn r_recoveries_mut(&mut self) -> &mut BTreeMap<usize, RecoveryState> {
+    fn r_recoveries_mut(&mut self) -> &mut flick_vm_core::IdMap<RecoveryState> {
         &mut self.recoveries
     }
 
-    fn r_recovery_selector_inputs(&mut self) -> RecoverySelectorInputs<'_, RegVal, usize> {
+    fn r_recovery_selector_inputs(
+        &mut self,
+    ) -> RecoverySelectorInputs<'_, FlatHeap, FlatVal, FlatCause, usize> {
         let (failure, failure_elected) =
             self.attn.failure_and_elected_mut(&mut self.failure_elected);
         RecoverySelectorInputs {
@@ -73,42 +79,36 @@ impl RecoveryHost for Machine<'_, '_> {
         self.frame().recovery_id()
     }
 
-    fn r_checked_closure_rep(&self, rep: &Value) -> Result<(), Error> {
-        self.checked_closure(&RegVal::from_value(rep.representation()))
-            .map(|_| ())
+    fn r_checked_closure_rep(&self, rep: &FlatVal) -> Result<(), Error> {
+        self.checked_closure(*rep).map(|_| ())
     }
 
-    fn r_drop_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn r_drop_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
-    fn r_store_validated_val(&mut self, dst: usize, val: RegVal) -> Result<(), Error> {
+    fn r_store_validated_val(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_raw(dst, val);
         Ok(())
     }
 
-    fn r_take_pending(&mut self) -> Option<RegVal> {
+    fn r_take_pending(&mut self) -> Option<FlatVal> {
         self.pending.take()
     }
 
-    fn r_pending_marker_rep(&self) -> Result<Value, Error> {
-        let Some(pending) = self.pending.as_ref() else {
-            return Err(Error::ExpectedRecoveryResult);
-        };
-        pending
-            .value_rep()
-            .map_err(|_| Error::ExpectedRecoveryResult)
+    fn r_pending_marker_rep(&self) -> Result<FlatVal, Error> {
+        self.pending.ok_or(Error::ExpectedRecoveryResult)
     }
 
-    fn r_take_opt_failure(&mut self) -> Option<CauseToken> {
+    fn r_take_opt_failure(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
-    fn r_replace_failure(&mut self, cause: CauseToken) -> Option<CauseToken> {
+    fn r_replace_failure(&mut self, cause: FlatCause) -> Option<FlatCause> {
         self.attn.replace_failure(cause)
     }
 
-    fn r_set_failure_elected(&mut self, cause: CauseToken) {
+    fn r_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -117,7 +117,7 @@ impl RecoveryHost for Machine<'_, '_> {
         self.failure_elected
     }
 
-    fn r_failure_ref(&self) -> Option<&CauseToken> {
+    fn r_failure_ref(&self) -> Option<&FlatCause> {
         self.attn.failure()
     }
 
@@ -135,28 +135,23 @@ impl RecoveryHost for Machine<'_, '_> {
 
     fn r_apply_recovery_selection(
         &mut self,
-        selector: RegVal,
-        argument: Value,
+        selector: FlatVal,
+        argument: FlatVal,
         id: usize,
     ) -> Result<(), Error> {
-        self.apply_reg(
-            selector,
-            RegVal::from_value(argument),
-            End::RecoverySelection { id },
-            false,
-        )
+        self.apply_reg(selector, argument, End::RecoverySelection { id }, false)
     }
 
     fn r_apply_recovery_body(
         &mut self,
-        body: Value,
+        body: FlatVal,
         dst: usize,
         owner: usize,
         evidence: Option<OwnerEvidence>,
     ) -> Result<(), Error> {
         self.apply_reg(
-            RegVal::from_value(body),
-            RegVal::Unit,
+            body,
+            FlatVal::UNIT,
             End::cold(ColdEnd::RecoveryBody {
                 dst,
                 owner,
@@ -184,12 +179,12 @@ impl Machine<'_, '_> {
         }
         let mut saved = Vec::with_capacity(call_args.len());
         for arg in &call_args {
-            match self.dup_reg(arg) {
+            match self.dup_reg(*arg) {
                 Ok(dup) => saved.push(dup),
                 Err(err) => {
                     let mut roots = Vec::new();
                     for r in call_args.into_iter().chain(saved) {
-                        Self::reg_into_roots(r, &mut roots);
+                        KernelValue::push_roots(r, &mut roots);
                     }
                     self.heap.drop_values(roots)?;
                     return Err(err);
@@ -211,12 +206,12 @@ impl Machine<'_, '_> {
     pub(super) fn restart_loop(&mut self, state: LoopState) -> Result<(), Error> {
         let mut next_args = Vec::with_capacity(state.args.len());
         for arg in &state.args {
-            match self.dup_reg(arg) {
+            match self.dup_reg(*arg) {
                 Ok(dup) => next_args.push(dup),
                 Err(err) => {
                     let mut roots = Vec::new();
                     for r in state.args.into_iter().chain(next_args) {
-                        Self::reg_into_roots(r, &mut roots);
+                        KernelValue::push_roots(r, &mut roots);
                     }
                     self.heap.drop_values(roots)?;
                     return Err(err);
@@ -314,7 +309,7 @@ impl Machine<'_, '_> {
         let mut frame = self.frames.pop().expect("unwound frame");
         let mut roots = Vec::new();
         for reg in self.registers.drain(frame.base..) {
-            Self::reg_into_roots(reg, &mut roots);
+            KernelValue::push_roots(reg, &mut roots);
         }
         self.heap.drop_values(roots)?;
         let gen_frames = self.release_frame_resources(&mut frame)?;
@@ -344,9 +339,8 @@ impl Machine<'_, '_> {
                 Ok(())
             }
             End::CliStep { state, .. } => {
-                let mut roots = Vec::new();
-                state.drain_roots(&mut roots);
-                self.heap.drop_values(roots)
+                self.drain_cli_state_roots(*state);
+                Ok(())
             }
             End::ListSort { state, .. } => {
                 let mut roots = Vec::new();
@@ -393,16 +387,18 @@ impl Machine<'_, '_> {
                 self.current_evidence = evidence;
                 Ok(())
             }
-            ColdEnd::Modify { .. } => Ok(()),
+            ColdEnd::Modify { cell_val, .. } => self.heap.drop_val(cell_val),
             ColdEnd::Loop(state) => {
                 let mut arg_roots = Vec::new();
                 for arg in state.args {
-                    Self::reg_into_roots(arg, &mut arg_roots);
+                    KernelValue::push_roots(arg, &mut arg_roots);
                 }
                 self.heap.drop_values(arg_roots)
             }
             ColdEnd::GenerateStrict { items, .. } => self.heap.drop_values(items),
-            ColdEnd::LazyComplete { lazy, .. } => self.unwind_lazy(&lazy),
+            ColdEnd::LazyComplete {
+                lazy_id, lazy_exec, ..
+            } => self.unwind_lazy(lazy_id, lazy_exec),
             #[cfg(not(target_arch = "wasm32"))]
             ColdEnd::NativeCallback {
                 req_id,
@@ -441,7 +437,7 @@ impl Machine<'_, '_> {
     pub(super) fn store_transport(
         &mut self,
         dst: usize,
-        reg: RegVal,
+        reg: FlatVal,
         id: usize,
     ) -> Result<(), Error> {
         kernel_recovery::store_transport(self, dst, reg, id)

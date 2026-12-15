@@ -6,8 +6,8 @@ use std::mem;
 use flick_core::ir::memory::ListCallbackIntrinsic;
 
 use super::{DirectCbStep, ListCbStep, resume_list_cb, start_list_cb};
-use super::{Error, Heap, Value};
-use flick_vm_core::{Data, FuelCounter};
+use super::{Error, Heap};
+use flick_vm_core::{Data, FuelCounter, Value};
 
 fn int_list(heap: &mut Heap, values: &[i32]) -> Value {
     heap.construct("$list", values.iter().copied().map(Value::Int).collect())

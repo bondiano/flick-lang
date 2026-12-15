@@ -90,6 +90,8 @@ mod list_cb_step;
 mod list_ops;
 mod list_ops_extra;
 mod list_sort;
+mod list_vm_flat_heap;
+mod list_vm_heap;
 mod numeric;
 mod outcome_ops;
 mod path_ops;
@@ -123,10 +125,18 @@ pub use isaac_ops::{
     IsaacRng, describe_cause_report, duration_sleep_nanos, fails_to_dies_cause,
     without_interrupts_cause,
 };
-pub use list_cb::{DirectCbStep, ListCbState, ListCbStep, resume_list_cb, start_list_cb};
+pub use list_cb::{
+    DirectCbStep, FlatDirectCbStep, FlatListCbState, FlatListCbStep, ListCbState, ListCbStep,
+    resume_list_cb, resume_list_cb_on, start_list_cb, start_list_cb_on,
+};
 pub use list_sort::{
-    DirectSortStep, ListSortState, ListSortStep, resume_direct_sort_by, resume_sort_by,
-    start_sort_by,
+    DirectSortStep, FlatDirectSortStep, FlatListSortState, FlatListSortStep, ListSortState,
+    ListSortStep, resume_direct_sort_by, resume_sort_by, resume_sort_by_on, start_sort_by,
+    start_sort_by_on,
+};
+pub use numeric::{
+    hash_combine, hash_mix, hash_number, hash_optimize, hash_signed, hash_unsigned,
+    hash_utf16_units, native_tag,
 };
 pub use outcome_ops::describe_defect;
 

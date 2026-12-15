@@ -58,6 +58,11 @@ use flick_vm_kernel::debug::{
 };
 
 impl DebugHost for Machine<'_, '_> {
+    type Id = ObjectId;
+    type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
+
     fn take_debug_run(&mut self) -> Option<Box<DebugRun>> {
         self.debug.take()
     }
@@ -184,7 +189,7 @@ const MAX_OUTPUT_CHARS: usize = 8192;
 fn debug_frame(
     heap: &Heap,
     program: &Program,
-    activations: &BTreeMap<usize, Activation>,
+    activations: &flick_vm_core::IdMap<Activation>,
     frame: &Frame,
     past: bool,
 ) -> DebugFrame {

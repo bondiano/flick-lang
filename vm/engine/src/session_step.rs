@@ -12,22 +12,27 @@ use std::sync::atomic::AtomicBool;
 use flick_core::ir::memory::{CodeId, Name};
 
 use crate::native::{BailoutHook, ExecutionCounters, RegionBailoutHook};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatVal};
 use flick_vm_core::sandbox::SandboxConfig;
-use flick_vm_core::{Data, Error, ExecutionReport, Heap, LanguageExit, ProgramOutcome, Value};
+use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
+use flick_vm_kernel::value::{KernelLanguageExit, KernelOutcome};
+use flick_vm_kernel::{SandboxAbort, SandboxRuntime};
 use flick_vm_stdlib::HostCallbacks;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::{SessionPersistentState, SessionStepStatus};
 
-use super::machine::{
-    End, GlobalState, Machine, MainStage, MemoRestore, Provider, RegVal, SliceBudget,
-};
+use super::flat_cold_boundary::{export_outcome_with_seen, new_flat_heap_like};
+use super::flat_persist_sync::PersistSync;
+use super::machine::{End, Machine, MainStage, SliceBudget};
 use super::machine_native::NativeRuntime;
 use super::opcode::Prepared;
-use super::session::{load_persistent_into_machine, save_persistent_from_machine};
+use super::profile::is_engine_awaitable_task;
+use super::session_step_loop::{
+    finish_session_machine, restore_initializing_globals, take_initializing_globals,
+};
 use super::stepper::NativeCode;
 use super::stepper_pins::collect_pinned_codes;
 use super::stepper_state::EngineState;
-use flick_vm_kernel::{SandboxAbort, SandboxRuntime};
 
 /// Configuration for starting a cooperative Engine/native session evaluation.
 pub struct EngineSessionStartSpec<'a> {
@@ -54,7 +59,7 @@ pub struct EngineSliceOutcome {
 
 pub(super) enum SliceExit {
     Yielded,
-    Completed(LanguageExit),
+    Completed(KernelLanguageExit<FlatVal, FlatCause>),
 }
 
 /// Suspended cooperative Engine / native evaluation owned by `VmSession`.
@@ -64,12 +69,14 @@ pub struct SuspendedSessionEngine {
     region_hook: RegionBailoutHook,
     execution: usize,
     initializing_globals: Vec<Name>,
+    flat_heap: Box<FlatHeap>,
+    persist_sync: PersistSync,
     state: EngineState,
     sandbox: SandboxRuntime,
     await_task: bool,
     awaiting_task: bool,
     pub rollback_module: Option<String>,
-    prev_alloc_module: Option<u32>,
+    prev_alloc_module: Option<String>,
     native_counters: ExecutionCounters,
 }
 
@@ -90,10 +97,13 @@ impl SuspendedSessionEngine {
                 stderr: String::new(),
             }));
         };
-        let prev_alloc_module = heap.set_allocation_module(Some(&spec.entry.module));
-        let (state, sandbox, initializing_globals) = {
+        let mut flat_heap = Box::new(new_flat_heap_like(heap));
+        let prev_alloc_module = Some(spec.entry.module.clone());
+        let _ = flat_heap.set_allocation_module(Some(&spec.entry.module));
+        let mut persist_sync = PersistSync::default();
+        let setup = {
             let mut machine = Machine::new(
-                heap,
+                &mut flat_heap,
                 &image,
                 Vec::new(),
                 spec.fuel,
@@ -101,7 +111,7 @@ impl SuspendedSessionEngine {
                 spec.program_args.to_vec(),
                 false,
             );
-            machine.execution = execution;
+            machine.set_execution(execution);
             machine.main_stage = if spec.main_protocol {
                 MainStage::Function
             } else {
@@ -110,28 +120,48 @@ impl SuspendedSessionEngine {
             machine.host_callbacks = host_callbacks;
             machine.attn.set_external_interrupt(spec.external_interrupt);
             machine.configure_sandbox(spec.sandbox);
-            load_persistent_into_machine(&mut machine, persistent);
+            machine.native_ffi = persistent.native_ffi.clone();
 
-            let setup_res = machine
-                .link_native_ffi()
+            let setup_res = persist_sync
+                .sync_in_machine(heap, &mut machine, persistent)
+                .and_then(|()| machine.link_native_ffi())
                 .and_then(|()| {
-                    machine.install_session_context(spec.root_layer, spec.provided_layers)
+                    machine.install_session_context(heap, spec.root_layer, spec.provided_layers)
                 })
                 .and_then(|()| machine.start_global_top(entry_id));
             if let Err(err) = setup_res {
-                let outcome = finish_session_machine(&mut machine, Err(err), persistent);
-                machine.heap.restore_allocation_module(prev_alloc_module);
+                let k_outcome = finish_session_machine(
+                    &mut machine,
+                    heap,
+                    &mut persist_sync,
+                    Err(err),
+                    persistent,
+                );
+                machine.heap.restore_allocation_module(None);
+                Err((k_outcome, machine.stdout, machine.stderr))
+            } else {
+                let init_globals = take_initializing_globals(&machine);
+                let _ = persist_sync.sync_out_machine(heap, &mut machine, persistent);
+                let captured_state = EngineState::from_machine(&mut machine);
+                let captured_sandbox = mem::take(&mut machine.sandbox);
+                Ok((captured_state, captured_sandbox, init_globals))
+            }
+        };
+        let (state, sandbox, initializing_globals) = match setup {
+            Ok(ok) => ok,
+            Err((k_outcome, stdout, stderr)) => {
+                let out_st = persist_sync.build_out_state(heap);
+                let outcome = export_outcome_with_seen(&mut flat_heap, heap, k_outcome, out_st);
+                let peak = flat_heap.peak_live_bytes();
+                if let Ok(stats) = flat_heap.finish() {
+                    heap.merge_external_stats(&stats, peak);
+                }
                 return Err(Box::new(ExecutionReport {
                     outcome,
-                    stdout: machine.stdout,
-                    stderr: machine.stderr,
+                    stdout,
+                    stderr,
                 }));
             }
-            let init_globals = take_initializing_globals(&machine);
-            save_persistent_from_machine(&mut machine, persistent);
-            let captured_state = EngineState::from_machine(&mut machine);
-            let captured_sandbox = mem::take(&mut machine.sandbox);
-            (captured_state, captured_sandbox, init_globals)
         };
 
         Ok(Box::new(Self {
@@ -140,6 +170,8 @@ impl SuspendedSessionEngine {
             region_hook: spec.region_hook,
             execution,
             initializing_globals,
+            flat_heap,
+            persist_sync,
             state,
             sandbox,
             await_task: !spec.main_protocol && spec.await_task,
@@ -179,160 +211,175 @@ impl SuspendedSessionEngine {
         slice_fuel: u64,
         host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
     ) -> (Option<Box<Self>>, EngineSliceOutcome) {
-        let image = Arc::clone(&self.image);
-        let mut machine = Machine::new(
-            heap,
-            &image,
-            Vec::new(),
-            self.state.fuel,
-            self.state.host_mode,
-            Vec::new(),
-            false,
+        type SliceFinished = (
+            KernelOutcome<FlatVal, FlatCause>,
+            Option<ExecutionCounters>,
+            String,
+            String,
         );
-        machine.execution = self.execution;
-        self.state.restore(&mut machine);
-        machine.sandbox = mem::take(&mut self.sandbox);
-        machine.update_sandbox_attention();
-        machine.host_callbacks = host_callbacks;
-        machine.native = self.native.as_ref().map(|native| {
-            NativeRuntime::new(
-                &native.loops,
-                &native.regions,
-                BailoutHook::None,
-                self.region_hook,
-            )
-        });
-        load_persistent_into_machine(&mut machine, persistent);
-        restore_initializing_globals(&mut machine, mem::take(&mut self.initializing_globals));
+        enum SliceControl {
+            Yielded { fuel_used: u64 },
+            Finished(Box<SliceFinished>),
+        }
+        let image = Arc::clone(&self.image);
+        let control = {
+            let mut machine = Machine::new(
+                &mut self.flat_heap,
+                &image,
+                Vec::new(),
+                self.state.fuel,
+                self.state.host_mode,
+                Vec::new(),
+                false,
+            );
+            machine.set_execution(self.execution);
+            self.state.restore(&mut machine);
+            machine.sandbox = mem::take(&mut self.sandbox);
+            machine.update_sandbox_attention();
+            machine.host_callbacks = host_callbacks;
+            machine.native = self.native.as_ref().map(|native| {
+                NativeRuntime::new(
+                    &native.loops,
+                    &native.regions,
+                    BailoutHook::None,
+                    self.region_hook,
+                )
+            });
+            let sync_res = self
+                .persist_sync
+                .sync_in_machine(heap, &mut machine, persistent);
+            restore_initializing_globals(&mut machine, mem::take(&mut self.initializing_globals));
 
-        let slice_res = machine.run_slice(slice_fuel);
-        let remaining_after = match mem::take(&mut machine.slice_budget) {
-            SliceBudget::Active { remaining, .. } => remaining,
-            SliceBudget::Unbounded => 0,
-        };
-        let fuel_used = slice_fuel.saturating_sub(remaining_after);
+            let (slice_res, fuel_used) = if let Err(err) = sync_res {
+                (Err(err), 0)
+            } else {
+                let res = machine.run_slice(slice_fuel);
+                let remaining_after = match mem::take(&mut machine.slice_budget) {
+                    SliceBudget::Active { remaining, .. } => remaining,
+                    SliceBudget::Unbounded => 0,
+                };
+                (res, slice_fuel.saturating_sub(remaining_after))
+            };
 
-        let finished_result: Option<Result<LanguageExit, Error>> = match slice_res {
-            Ok(SliceExit::Yielded) => {
-                if let Some(runtime) = machine.native.take() {
-                    self.native_counters.merge(&runtime.counters);
-                }
-                self.initializing_globals = take_initializing_globals(&machine);
-                save_persistent_from_machine(&mut machine, persistent);
-                self.sandbox = mem::take(&mut machine.sandbox);
-                self.state.capture(&mut machine);
-                return (
-                    Some(self),
-                    EngineSliceOutcome {
-                        status: SessionStepStatus::Yielded { fuel_used },
-                        counters: None,
-                    },
-                );
-            }
-            Ok(SliceExit::Completed(exit)) => {
-                if self.await_task && !self.awaiting_task {
-                    match exit {
-                        LanguageExit::Success(val) => match is_awaitable_task(machine.heap, &val) {
-                            Ok(true) => {
-                                self.awaiting_task = true;
-                                match machine.await_task_reg(RegVal::from_value(val), End::Top) {
-                                    Ok(()) => {
-                                        let rem = slice_fuel.saturating_sub(fuel_used);
-                                        if rem == 0 {
-                                            if let Some(runtime) = machine.native.take() {
-                                                self.native_counters.merge(&runtime.counters);
-                                            }
-                                            self.initializing_globals =
-                                                take_initializing_globals(&machine);
-                                            save_persistent_from_machine(&mut machine, persistent);
-                                            self.sandbox = mem::take(&mut machine.sandbox);
-                                            self.state.capture(&mut machine);
-                                            return (
-                                                Some(self),
-                                                EngineSliceOutcome {
-                                                    status: SessionStepStatus::Yielded {
-                                                        fuel_used,
-                                                    },
-                                                    counters: None,
-                                                },
-                                            );
-                                        }
-                                        let res2 = machine.run_slice(rem);
-                                        let left_after2 = match mem::take(&mut machine.slice_budget)
-                                        {
-                                            SliceBudget::Active { remaining, .. } => remaining,
-                                            SliceBudget::Unbounded => 0,
-                                        };
-                                        let used2 = rem.saturating_sub(left_after2);
-                                        match res2 {
-                                            Ok(SliceExit::Yielded) => {
-                                                if let Some(runtime) = machine.native.take() {
-                                                    self.native_counters.merge(&runtime.counters);
+            let mut total_used = fuel_used;
+            let finished_result: Option<Result<KernelLanguageExit<FlatVal, FlatCause>, Error>> =
+                match slice_res {
+                    Ok(SliceExit::Yielded) => None,
+                    Ok(SliceExit::Completed(exit)) => {
+                        if self.await_task && !self.awaiting_task {
+                            match exit {
+                                KernelLanguageExit::Success(val) => {
+                                    if is_engine_awaitable_task(machine.heap, val) {
+                                        self.awaiting_task = true;
+                                        match machine.await_task_reg(val, End::Top) {
+                                            Ok(()) => {
+                                                let rem = slice_fuel.saturating_sub(fuel_used);
+                                                if rem == 0 {
+                                                    None
+                                                } else {
+                                                    let res2 = machine.run_slice(rem);
+                                                    let left_after2 = match mem::take(
+                                                        &mut machine.slice_budget,
+                                                    ) {
+                                                        SliceBudget::Active {
+                                                            remaining, ..
+                                                        } => remaining,
+                                                        SliceBudget::Unbounded => 0,
+                                                    };
+                                                    total_used = fuel_used.saturating_add(
+                                                        rem.saturating_sub(left_after2),
+                                                    );
+                                                    match res2 {
+                                                        Ok(SliceExit::Yielded) => None,
+                                                        Ok(SliceExit::Completed(exit2)) => {
+                                                            Some(Ok(exit2))
+                                                        }
+                                                        Err(err) => Some(Err(err)),
+                                                    }
                                                 }
-                                                self.initializing_globals =
-                                                    take_initializing_globals(&machine);
-                                                save_persistent_from_machine(
-                                                    &mut machine,
-                                                    persistent,
-                                                );
-                                                self.sandbox = mem::take(&mut machine.sandbox);
-                                                self.state.capture(&mut machine);
-                                                return (
-                                                    Some(self),
-                                                    EngineSliceOutcome {
-                                                        status: SessionStepStatus::Yielded {
-                                                            fuel_used: fuel_used
-                                                                .saturating_add(used2),
-                                                        },
-                                                        counters: None,
-                                                    },
-                                                );
                                             }
-                                            Ok(SliceExit::Completed(exit2)) => Some(Ok(exit2)),
                                             Err(err) => Some(Err(err)),
                                         }
+                                    } else {
+                                        Some(Ok(KernelLanguageExit::Success(val)))
                                     }
-                                    Err(err) => Some(Err(err)),
+                                }
+                                KernelLanguageExit::Failure(cause) => {
+                                    Some(Ok(KernelLanguageExit::Failure(cause)))
                                 }
                             }
-                            Ok(false) => Some(Ok(LanguageExit::Success(val))),
-                            Err(err) => {
-                                let _ = machine.heap.drop_value(val);
-                                Some(Err(err))
-                            }
-                        },
-                        LanguageExit::Failure(cause) => Some(Ok(LanguageExit::Failure(cause))),
+                        } else {
+                            Some(Ok(exit))
+                        }
                     }
-                } else {
-                    Some(Ok(exit))
+                    Err(err) => Some(Err(err)),
+                };
+
+            if let Some(runtime) = machine.native.take() {
+                self.native_counters.merge(&runtime.counters);
+            }
+            if let Some(final_res) = finished_result {
+                let counters = self.native.is_some().then(|| self.native_counters.clone());
+                let outcome = finish_session_machine(
+                    &mut machine,
+                    heap,
+                    &mut self.persist_sync,
+                    final_res,
+                    persistent,
+                );
+                machine
+                    .heap
+                    .restore_allocation_module(self.prev_alloc_module.take());
+                SliceControl::Finished(Box::new((
+                    outcome,
+                    counters,
+                    mem::take(&mut machine.stdout),
+                    mem::take(&mut machine.stderr),
+                )))
+            } else {
+                self.initializing_globals = take_initializing_globals(&machine);
+                let _ = self
+                    .persist_sync
+                    .sync_out_machine(heap, &mut machine, persistent);
+                self.sandbox = mem::take(&mut machine.sandbox);
+                self.state.capture(&mut machine);
+                SliceControl::Yielded {
+                    fuel_used: total_used,
                 }
             }
-            Err(err) => Some(Err(err)),
         };
 
-        if let Some(runtime) = machine.native.take() {
-            self.native_counters.merge(&runtime.counters);
+        match control {
+            SliceControl::Yielded { fuel_used } => (
+                Some(self),
+                EngineSliceOutcome {
+                    status: SessionStepStatus::Yielded { fuel_used },
+                    counters: None,
+                },
+            ),
+            SliceControl::Finished(finished) => {
+                let (k_outcome, counters, stdout, stderr) = *finished;
+                let mut finished_flat =
+                    mem::replace(&mut self.flat_heap, Box::new(FlatHeap::new()));
+                let out_st = self.persist_sync.build_out_state(heap);
+                let outcome = export_outcome_with_seen(&mut finished_flat, heap, k_outcome, out_st);
+                let peak = finished_flat.peak_live_bytes();
+                if let Ok(stats) = finished_flat.finish() {
+                    heap.merge_external_stats(&stats, peak);
+                }
+                (
+                    None,
+                    EngineSliceOutcome {
+                        status: SessionStepStatus::Finished(ExecutionReport {
+                            outcome,
+                            stdout,
+                            stderr,
+                        }),
+                        counters,
+                    },
+                )
+            }
         }
-        let counters = self.native.is_some().then_some(self.native_counters);
-        let outcome = finish_session_machine(
-            &mut machine,
-            finished_result.expect("finished result"),
-            persistent,
-        );
-        machine
-            .heap
-            .restore_allocation_module(self.prev_alloc_module.take());
-        (
-            None,
-            EngineSliceOutcome {
-                status: SessionStepStatus::Finished(ExecutionReport {
-                    outcome,
-                    stdout: mem::take(&mut machine.stdout),
-                    stderr: mem::take(&mut machine.stderr),
-                }),
-                counters,
-            },
-        )
     }
 
     /// Abandons this evaluation, unwinding open scopes in LIFO order under
@@ -344,119 +391,55 @@ impl SuspendedSessionEngine {
         host_callbacks: Option<&'h mut (dyn HostCallbacks + 'static)>,
     ) -> ExecutionReport {
         let image = Arc::clone(&self.image);
-        let mut machine = Machine::new(
-            heap,
-            &image,
-            Vec::new(),
-            self.state.fuel,
-            self.state.host_mode,
-            Vec::new(),
-            false,
-        );
-        machine.execution = self.execution;
-        self.state.restore(&mut machine);
-        machine.sandbox = mem::take(&mut self.sandbox);
-        machine.update_sandbox_attention();
-        machine.host_callbacks = host_callbacks;
-        load_persistent_into_machine(&mut machine, persistent);
-        restore_initializing_globals(&mut machine, mem::take(&mut self.initializing_globals));
+        let (k_outcome, stdout, stderr) = {
+            let mut machine = Machine::new(
+                &mut self.flat_heap,
+                &image,
+                Vec::new(),
+                self.state.fuel,
+                self.state.host_mode,
+                Vec::new(),
+                false,
+            );
+            machine.set_execution(self.execution);
+            self.state.restore(&mut machine);
+            machine.sandbox = mem::take(&mut self.sandbox);
+            machine.update_sandbox_attention();
+            machine.host_callbacks = host_callbacks;
+            let sync_res = self
+                .persist_sync
+                .sync_in_machine(heap, &mut machine, persistent);
+            restore_initializing_globals(&mut machine, mem::take(&mut self.initializing_globals));
 
-        let unwind_res = machine
-            .begin_sandbox_unwind(SandboxAbort::Abandoned)
-            .and_then(|()| machine.run());
-        let outcome = finish_session_machine(&mut machine, unwind_res, persistent);
-        machine
-            .heap
-            .restore_allocation_module(self.prev_alloc_module.take());
+            let unwind_res = sync_res
+                .and_then(|()| machine.begin_sandbox_unwind(SandboxAbort::Abandoned))
+                .and_then(|()| machine.run());
+            let outcome = finish_session_machine(
+                &mut machine,
+                heap,
+                &mut self.persist_sync,
+                unwind_res,
+                persistent,
+            );
+            machine
+                .heap
+                .restore_allocation_module(self.prev_alloc_module.take());
+            (
+                outcome,
+                mem::take(&mut machine.stdout),
+                mem::take(&mut machine.stderr),
+            )
+        };
+        let out_st = self.persist_sync.build_out_state(heap);
+        let outcome = export_outcome_with_seen(&mut self.flat_heap, heap, k_outcome, out_st);
+        let peak = self.flat_heap.peak_live_bytes();
+        if let Ok(stats) = self.flat_heap.finish() {
+            heap.merge_external_stats(&stats, peak);
+        }
         ExecutionReport {
             outcome,
-            stdout: mem::take(&mut machine.stdout),
-            stderr: mem::take(&mut machine.stderr),
+            stdout,
+            stderr,
         }
-    }
-}
-
-fn finish_session_machine(
-    machine: &mut Machine<'_, '_>,
-    result: Result<LanguageExit, Error>,
-    persistent: &mut SessionPersistentState,
-) -> ProgramOutcome {
-    let outcome = match result.and_then(|exit| machine.report_exit(exit)) {
-        Ok(outcome) => outcome,
-        Err(error) => ProgramOutcome::Fault(error),
-    };
-    save_persistent_from_machine(machine, persistent);
-    let norm_res = machine.normalize_session_closures();
-    let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
-        let _ = outcome.release(machine.heap);
-        ProgramOutcome::Fault(error)
-    } else {
-        outcome
-    };
-    machine.restore_heap_limit();
-    outcome
-}
-
-fn take_initializing_globals(machine: &Machine<'_, '_>) -> Vec<Name> {
-    machine
-        .globals
-        .iter()
-        .enumerate()
-        .filter(|(_, state)| matches!(state, GlobalState::Initializing))
-        .map(|(idx, _)| machine.image.global_names[idx].clone())
-        .collect()
-}
-
-fn restore_initializing_globals(machine: &mut Machine<'_, '_>, names: Vec<Name>) {
-    for name in names {
-        if let Some(idx) = machine.image.global_names.iter().position(|n| n == &name)
-            && matches!(machine.globals[idx], GlobalState::Empty)
-        {
-            machine.globals[idx] = GlobalState::Initializing;
-        }
-    }
-}
-
-fn is_awaitable_task(heap: &Heap, val: &Value) -> Result<bool, Error> {
-    let Value::Object(token) = val else {
-        return Ok(false);
-    };
-    Ok(matches!(
-        heap.object(token.id())?.data,
-        Data::Task { .. }
-            | Data::MaskedTask { .. }
-            | Data::CachedRunTask { .. }
-            | Data::CachedInvalidateTask { .. }
-            | Data::ExitTask(_)
-    ))
-}
-
-impl Machine<'_, '_> {
-    fn install_session_context(
-        &mut self,
-        root_layer: Option<&Value>,
-        provided_layers: &[Value],
-    ) -> Result<(), Error> {
-        if let Some(root) = root_layer {
-            let dup = self.heap.dup(root)?;
-            let id = self.handler_identity()?;
-            let owner = self.current_owner;
-            self.providers.insert(
-                id,
-                Provider {
-                    layer: dup,
-                    owner,
-                    previous: owner,
-                    restore_memo: MemoRestore::Unchanged,
-                },
-            );
-            self.root = Some(id);
-            self.bump_handler_epoch();
-        }
-        for layer in provided_layers.iter().rev() {
-            let dup = self.heap.dup(layer)?;
-            self.inherited_services.push(dup);
-        }
-        Ok(())
     }
 }

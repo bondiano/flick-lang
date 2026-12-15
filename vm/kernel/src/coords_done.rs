@@ -1,19 +1,20 @@
 //! Shared structured concurrency coordinator completion (`All`, `WaitAll`,
 //! `OwnerHookWait`) and teardown cleanup across Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::mem;
 
-use flick_vm_core::{CauseToken, Error, ExitData, ObjectId, Reason, Value};
-use flick_vm_stdlib::runtime::context as std_context;
-use flick_vm_stdlib::{FuelCounter, primitives};
+use flick_vm_core::{Error, IdMap};
 
 use crate::async_types::{
     AllMode, CachedCellState, CachedEntry, CoordKind, CoordState, DeferredOutcome, DeferredState,
     FiberGroupState, FiberOutcome, LayerBuildTarget, TimeoutKind,
 };
 use crate::coords::CoordHost;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::race::{finish_coord_timeout, on_coord_race_done};
+use crate::value::{KernelCause, KernelExitData, KernelValue};
 
 /// Dispatches completion when child fiber `child_id` finishes under `coord_id`.
 pub fn on_coord_child_done<H: CoordHost>(
@@ -81,7 +82,7 @@ pub fn on_coord_child_done<H: CoordHost>(
 fn on_coord_all_done<H: CoordHost>(
     host: &mut H,
     coord_id: usize,
-    mut coord: CoordState<H::Binding>,
+    mut coord: CoordState<H::Binding, H::Val, H::Cause>,
     index: usize,
     child_id: usize,
 ) -> Result<(), Error> {
@@ -123,53 +124,45 @@ fn step_all_results_child<H: CoordHost>(
     host: &mut H,
     parent: usize,
     child_id: usize,
-    slot: &mut Option<Value>,
-    first_failure: &mut Option<CauseToken>,
+    slot: &mut Option<H::Val>,
+    first_failure: &mut Option<H::Cause>,
     stopping: &mut bool,
-    queued: &mut VecDeque<(usize, Value)>,
+    queued: &mut VecDeque<(usize, H::Val)>,
     children: &[usize],
 ) -> Result<(), Error> {
-    enum ResOut {
-        Ok(Value),
-        Fail(ObjectId),
+    enum ResOut<V, Id> {
+        Ok(V),
+        Fail(Id),
         Running,
     }
     let out = match &host.c_fiber_table()[&child_id].outcome {
-        FiberOutcome::Success(v) => ResOut::Ok(v.representation()),
+        FiberOutcome::Success(v) => ResOut::Ok(v.clone_rep()),
         FiberOutcome::Failure(c) => ResOut::Fail(c.object_id()),
         FiberOutcome::Running => ResOut::Running,
     };
     match out {
         ResOut::Ok(rep) => {
-            let dup = host.c_heap_mut().dup(&rep)?;
+            let dup = host.c_heap_mut().k_dup(&rep)?;
             *slot = Some(
                 host.c_heap_mut()
-                    .construct("Prelude.Result.Ok", vec![dup])?,
+                    .k_construct("Prelude.Result.Ok", vec![dup])?,
             );
         }
         ResOut::Fail(cid) => {
-            let tmp = host.c_heap_mut().dup_cause_id(cid)?;
-            let first_err_rep = {
-                let has_die = host
-                    .c_heap()
-                    .cause_reasons(&tmp)?
-                    .any(|r| matches!(r, Reason::Die(_)));
-                if has_die {
+            let tmp = host.c_heap_mut().k_dup_cause_id(cid)?;
+            let dup_err = {
+                let (heap, fuel) = host.c_heap_and_fuel_mut();
+                if heap.k_cause_has_die(&tmp)? {
                     None
                 } else {
-                    let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    heap.first_fail(&tmp, fuel)?
+                    heap.k_cause_first_fail(&tmp, fuel)?
                 }
             };
-            let dup_err = match first_err_rep {
-                Some(rep) => Some(host.c_heap_mut().dup(&rep)?),
-                None => None,
-            };
-            host.c_heap_mut().drop_cause(tmp)?;
+            host.c_heap_mut().k_drop_cause(tmp)?;
             if let Some(dup) = dup_err {
                 *slot = Some(
                     host.c_heap_mut()
-                        .construct("Prelude.Result.Err", vec![dup])?,
+                        .k_construct("Prelude.Result.Err", vec![dup])?,
                 );
             } else {
                 record_coord_failure(
@@ -191,7 +184,7 @@ fn step_all_results_child<H: CoordHost>(
 fn step_coord_all_mut<H: CoordHost>(
     host: &mut H,
     coord_id: usize,
-    coord: &mut CoordState<H::Binding>,
+    coord: &mut CoordState<H::Binding, H::Val, H::Cause>,
     index: usize,
     child_id: usize,
 ) -> Result<bool, Error> {
@@ -229,14 +222,14 @@ fn step_coord_all_mut<H: CoordHost>(
         }
         _ => {
             let ok_rep = match &host.c_fiber_table()[&child_id].outcome {
-                FiberOutcome::Success(v) => Some(Some(v.representation())),
+                FiberOutcome::Success(v) => Some(Some(v.clone_rep())),
                 FiberOutcome::Failure(_) => Some(None),
                 FiberOutcome::Running => None,
             };
             match ok_rep {
                 Some(Some(rep)) => {
                     if !*stopping {
-                        results[index] = Some(host.c_heap_mut().dup(&rep)?);
+                        results[index] = Some(host.c_heap_mut().k_dup(&rep)?);
                     }
                 }
                 Some(None) => {
@@ -272,43 +265,43 @@ fn record_coord_failure<H: CoordHost>(
     host: &mut H,
     parent: usize,
     child_id: usize,
-    first_failure: &mut Option<CauseToken>,
+    first_failure: &mut Option<H::Cause>,
     stopping: &mut bool,
-    queued: &mut VecDeque<(usize, Value)>,
+    queued: &mut VecDeque<(usize, H::Val)>,
     children: &[usize],
 ) -> Result<(), Error> {
     let FiberOutcome::Failure(c) = &host.c_fiber_table()[&child_id].outcome else {
         return Ok(());
     };
     let cid = c.object_id();
-    let dup = host.c_heap_mut().dup_cause_id(cid)?;
+    let dup = host.c_heap_mut().k_dup_cause_id(cid)?;
     if *stopping {
         let without = {
             let (heap, fuel) = host.c_heap_and_fuel_mut();
-            primitives::without_interrupts_cause(heap, &dup, &mut FuelCounter(fuel))
+            heap.k_without_interrupts_cause(&dup, fuel)
         };
-        host.c_heap_mut().drop_cause(dup)?;
+        host.c_heap_mut().k_drop_cause(dup)?;
         if let Some(rest) = without? {
             if let Some(prev) = first_failure.take() {
                 let joined = {
                     let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    primitives::join_causes(heap, &prev, &rest, &mut FuelCounter(fuel))
+                    heap.k_join_causes(&prev, &rest, fuel)
                 };
-                host.c_heap_mut().drop_cause(prev)?;
-                host.c_heap_mut().drop_cause(rest)?;
+                host.c_heap_mut().k_drop_cause(prev)?;
+                host.c_heap_mut().k_drop_cause(rest)?;
                 let joined = joined?;
                 let elected = {
                     let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    heap.elect_failure(&joined, fuel)
+                    heap.k_elect_failure(&joined, fuel)
                 };
                 let elected = match elected {
                     Ok(Some(e)) => {
-                        host.c_heap_mut().drop_cause(joined)?;
+                        host.c_heap_mut().k_drop_cause(joined)?;
                         e
                     }
                     Ok(None) => joined,
                     Err(err) => {
-                        host.c_heap_mut().drop_cause(joined)?;
+                        host.c_heap_mut().k_drop_cause(joined)?;
                         return Err(err);
                     }
                 };
@@ -320,8 +313,8 @@ fn record_coord_failure<H: CoordHost>(
     } else {
         *stopping = true;
         *first_failure = Some(dup);
-        let dropped: Vec<Value> = queued.drain(..).map(|(_, t)| t).collect();
-        host.c_heap_mut().drop_values(dropped)?;
+        let dropped: Vec<H::Val> = queued.drain(..).map(|(_, t)| t).collect();
+        host.c_heap_mut().k_drop_values(dropped)?;
         for &other in children {
             if other != child_id {
                 host.c_request_interrupt(other, parent as u64)?;
@@ -336,12 +329,12 @@ fn finish_coord_all<H: CoordHost>(
     parent: usize,
     target: LayerBuildTarget<H::Binding>,
     mode: AllMode,
-    results: Vec<Option<Value>>,
-    first_failure: Option<CauseToken>,
+    results: Vec<Option<H::Val>>,
+    first_failure: Option<H::Cause>,
 ) -> Result<(), Error> {
     if let Some(mut cause) = first_failure {
-        let vals: Vec<Value> = results.into_iter().flatten().collect();
-        host.c_heap_mut().drop_values(vals)?;
+        let vals: Vec<H::Val> = results.into_iter().flatten().collect();
+        host.c_heap_mut().k_drop_values(vals)?;
         if let AllMode::MergeLayers {
             scopes,
             parent_owner,
@@ -354,25 +347,25 @@ fn finish_coord_all<H: CoordHost>(
             if or_die {
                 let converted = {
                     let (heap, fuel) = host.c_heap_and_fuel_mut();
-                    primitives::fails_to_dies_cause(heap, &cause, &mut FuelCounter(fuel))
+                    heap.k_fails_to_dies_cause(&cause, fuel)
                 };
-                host.c_heap_mut().drop_cause(cause)?;
+                host.c_heap_mut().k_drop_cause(cause)?;
                 cause = converted?;
             }
         }
         return host.c_wake_fiber_build_failure(parent, target, cause);
     }
-    let items: Vec<Value> = results
+    let items: Vec<H::Val> = results
         .into_iter()
-        .map(|o| o.unwrap_or(Value::Unit))
+        .map(|o| o.unwrap_or_else(H::Val::unit))
         .collect();
     let value = match mode {
-        AllMode::Pair => host.c_heap_mut().construct("$tuple", items)?,
+        AllMode::Pair => host.c_heap_mut().k_construct_tuple(items)?,
         AllMode::List
         | AllMode::Results
         | AllMode::Exits
         | AllMode::JoinAll
-        | AllMode::AwaitAll => host.c_heap_mut().construct("$list", items)?,
+        | AllMode::AwaitAll => host.c_heap_mut().k_alloc_list(items)?,
         AllMode::MergeLayers {
             scopes,
             parent_owner,
@@ -381,7 +374,7 @@ fn finish_coord_all<H: CoordHost>(
             for sub_owner in scopes {
                 host.c_owners_add_finalizer_close_child(parent_owner, sub_owner);
             }
-            std_context::merge_context_values(host.c_heap_mut(), items)?
+            host.c_heap_mut().k_merge_context_values(items)?
         }
     };
     host.c_wake_fiber_build_value(parent, target, value)
@@ -389,17 +382,18 @@ fn finish_coord_all<H: CoordHost>(
 
 /// Drains every retained heap root across deferreds, cached cells, coordinators,
 /// and fiber groups on machine teardown.
-pub fn cleanup_coords_and_groups<B>(
-    deferreds: &mut BTreeMap<usize, DeferredState<B>>,
-    cached_cells: &mut BTreeMap<usize, CachedCellState>,
-    coords: &mut BTreeMap<usize, CoordState<B>>,
-    fiber_groups: &mut BTreeMap<usize, FiberGroupState<B>>,
-    roots: &mut Vec<Value>,
+pub fn cleanup_coords_and_groups<H: KernelHeap, B>(
+    heap: &H,
+    deferreds: &mut IdMap<DeferredState<B, H::Val>>,
+    cached_cells: &mut IdMap<CachedCellState<H::Val>>,
+    coords: &mut IdMap<CoordState<B, H::Val, H::Cause>>,
+    fiber_groups: &mut IdMap<FiberGroupState<B, H::Val, H::Cause>>,
+    roots: &mut Vec<H::Val>,
 ) {
     for def in mem::take(deferreds).into_values() {
         if let Some(outcome) = def.outcome {
             match outcome {
-                DeferredOutcome::Exit(ExitData::Success(v) | ExitData::Failure(v))
+                DeferredOutcome::Exit(KernelExitData::Success(v) | KernelExitData::Failure(v))
                 | DeferredOutcome::Task(v) => roots.push(v),
             }
         }
@@ -421,7 +415,7 @@ pub fn cleanup_coords_and_groups<B>(
                 roots.extend(queued.into_iter().map(|(_, t)| t));
                 roots.extend(results.into_iter().flatten());
                 if let Some(c) = first_failure {
-                    roots.push(c.into_value());
+                    roots.push(heap.k_cause_to_val(c));
                 }
             }
             CoordKind::Race {
@@ -430,12 +424,12 @@ pub fn cleanup_coords_and_groups<B>(
                 if let Some(w) = winner {
                     match w {
                         FiberOutcome::Success(v) => roots.push(v),
-                        FiberOutcome::Failure(c) => roots.push(c.into_value()),
+                        FiberOutcome::Failure(c) => roots.push(heap.k_cause_to_val(c)),
                         FiberOutcome::Running => {}
                     }
                 }
                 if let Some(f) = failures {
-                    roots.push(f.into_value());
+                    roots.push(heap.k_cause_to_val(f));
                 }
             }
             CoordKind::Timeout { kind, .. } => {
@@ -450,7 +444,7 @@ pub fn cleanup_coords_and_groups<B>(
     for grp in mem::take(fiber_groups).into_values() {
         roots.extend(grp.entries.into_values().filter_map(|e| e.key));
         if let Some(f) = grp.first_failure {
-            roots.push(f.into_value());
+            roots.push(heap.k_cause_to_val(f));
         }
     }
 }

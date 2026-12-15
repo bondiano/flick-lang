@@ -1,32 +1,39 @@
 //! Engine adapters for `flick-vm-kernel` handler installation, epoch-cached
 //! lookup, service/console fallback, and tail/abort/control dispatch.
 
-use std::collections::BTreeMap;
 use std::iter;
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-use flick_vm_core::{Error, Heap, Value};
+use flick_vm_core::flat::{
+    FlatCause, FlatHeap, FlatId, FlatVal, MarshalInState, MarshalOutState, export_value,
+    import_value,
+};
+use flick_vm_core::{Error, Heap};
 use flick_vm_kernel::handlers::{
     self as kernel_handlers, CachedHandlerHit, FallbackLookupCtx, HandlerHost,
     InstalledOperation as KInstalledOperation, PerformLookup as KPerformLookup, PerformSpec,
     PreparedArm,
 };
+use flick_vm_kernel::value::KernelValue;
 use flick_vm_stdlib::{self as stdlib, HostContext, HostMode};
 
 use super::machine::{
     Activation, CapturedFrames, CapturedSlot, Discard, End, Invocation, Machine, OwnerEvidence,
-    Provider, RegVal, Segment, TransferNext,
+    Provider, Segment, TransferNext,
 };
 use super::machine_try_fuse::UnitArmMemo;
 use super::opcode::CompiledHandlerOp;
 use super::opt_scalar_handlers::FoldedScalarArm;
 
 pub(super) type InstalledOperation =
-    KInstalledOperation<usize, RegVal, FoldedScalarArm, UnitArmMemo>;
+    KInstalledOperation<usize, FlatVal, FoldedScalarArm, UnitArmMemo>;
 
 impl HandlerHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Frames = CapturedFrames;
     type OpKey = usize;
@@ -37,7 +44,7 @@ impl HandlerHost for Machine<'_, '_> {
         self.execution
     }
 
-    fn h_heap_mut(&mut self) -> &mut Heap {
+    fn h_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -45,7 +52,7 @@ impl HandlerHost for Machine<'_, '_> {
         &mut self.fuel
     }
 
-    fn h_scratch_mut(&mut self) -> &mut Vec<Value> {
+    fn h_scratch_mut(&mut self) -> &mut Vec<FlatVal> {
         &mut self.scratch
     }
 
@@ -85,36 +92,31 @@ impl HandlerHost for Machine<'_, '_> {
         self.transfer_fuel(frames)
     }
 
-    fn h_drop_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn h_drop_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
-    fn h_dup_val(&mut self, val: &RegVal) -> Result<RegVal, Error> {
-        if val.needs_admit() {
-            let rep = val.value_rep()?;
-            Ok(RegVal::from_value(self.heap.dup(&rep)?))
-        } else {
-            Ok(val.clone_rep())
-        }
+    fn h_dup_val(&mut self, val: &FlatVal) -> Result<FlatVal, Error> {
+        self.dup_reg(*val)
     }
 
-    fn h_activations_mut(&mut self) -> &mut BTreeMap<usize, Activation> {
+    fn h_activations_mut(&mut self) -> &mut flick_vm_core::IdMap<Activation> {
         &mut self.activations
     }
 
-    fn h_segments_mut(&mut self) -> &mut BTreeMap<usize, Segment> {
+    fn h_segments_mut(&mut self) -> &mut flick_vm_core::IdMap<Segment> {
         &mut self.segments
     }
 
-    fn h_continuations_mut(&mut self) -> &mut BTreeMap<usize, CapturedSlot> {
+    fn h_continuations_mut(&mut self) -> &mut flick_vm_core::IdMap<CapturedSlot> {
         &mut self.continuations
     }
 
-    fn h_invocations_mut(&mut self) -> &mut BTreeMap<usize, Invocation> {
+    fn h_invocations_mut(&mut self) -> &mut flick_vm_core::IdMap<Invocation> {
         &mut self.invocations
     }
 
-    fn h_providers(&self) -> &BTreeMap<usize, Provider> {
+    fn h_providers(&self) -> &flick_vm_core::IdMap<Provider> {
         &self.providers
     }
 
@@ -122,8 +124,13 @@ impl HandlerHost for Machine<'_, '_> {
         self.attn.set_ready(id);
     }
 
-    fn h_apply_handle(&mut self, body: RegVal, activation: usize, dst: usize) -> Result<(), Error> {
-        self.apply_reg(body, RegVal::Unit, End::Handle { activation, dst }, false)
+    fn h_apply_handle(
+        &mut self,
+        body: FlatVal,
+        activation: usize,
+        dst: usize,
+    ) -> Result<(), Error> {
+        self.apply_reg(body, FlatVal::UNIT, End::Handle { activation, dst }, false)
     }
 
     fn h_lookup_perform(
@@ -131,7 +138,7 @@ impl HandlerHost for Machine<'_, '_> {
         _effect: &str,
         _op: &str,
         op_id: Option<usize>,
-    ) -> Result<KPerformLookup, Error> {
+    ) -> Result<KPerformLookup<FlatVal>, Error> {
         self.lookup_perform(op_id.expect("engine perform op_id"))
     }
 
@@ -154,23 +161,18 @@ impl HandlerHost for Machine<'_, '_> {
         class: OpClass,
         dict_count: usize,
         arg_count: usize,
-    ) -> Result<PreparedArm<RegVal>, Error> {
+    ) -> Result<PreparedArm<FlatVal>, Error> {
         let (fn_rep, memo_slot) = {
             let op = &self.activations[&hit.activation_id].operations[hit.op_index];
             let m_slot = (class == OpClass::Tail
                 && dict_count == 0
                 && arg_count == 1
-                && matches!(self.scratch.first(), Some(Value::Unit))
+                && self.scratch.first().copied().is_some_and(FlatVal::is_unit)
                 && op.unit_memo.as_ref().is_some_and(|m| m.cached.is_none()))
             .then_some((hit.activation_id, hit.op_index));
-            (op.function.clone_rep(), m_slot)
+            (op.function, m_slot)
         };
-        let func = if fn_rep.needs_admit() {
-            let rep = fn_rep.value_rep()?;
-            RegVal::from_value(self.heap.dup(&rep)?)
-        } else {
-            fn_rep
-        };
+        let func = self.dup_reg(fn_rep)?;
         Ok(PreparedArm { func, memo_slot })
     }
 
@@ -202,7 +204,7 @@ impl HandlerHost for Machine<'_, '_> {
 
     fn h_invoke_service_impl(
         &mut self,
-        impl_rep: &Value,
+        impl_rep: &FlatVal,
         dst: usize,
         op: &str,
     ) -> Result<(), Error> {
@@ -211,7 +213,7 @@ impl HandlerHost for Machine<'_, '_> {
 
     fn h_fallback_ctx(
         &mut self,
-    ) -> FallbackLookupCtx<'_, usize, RegVal, FoldedScalarArm, UnitArmMemo> {
+    ) -> FallbackLookupCtx<'_, FlatHeap, usize, FoldedScalarArm, UnitArmMemo> {
         FallbackLookupCtx {
             heap: self.heap,
             inherited_services: &self.inherited_services,
@@ -224,7 +226,7 @@ impl HandlerHost for Machine<'_, '_> {
         Some(*key) == op_id
     }
 
-    fn h_invoke_inherited_tail_op(&mut self, func: RegVal, dst: usize) -> Result<(), Error> {
+    fn h_invoke_inherited_tail_op(&mut self, func: FlatVal, dst: usize) -> Result<(), Error> {
         self.queue_service_invocation(func, dst)
     }
 
@@ -260,22 +262,39 @@ impl HandlerHost for Machine<'_, '_> {
             && dict_count == 0
             && arg_count == 1
         {
-            let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
-                .with_stderr(&mut self.stderr)
-                .with_program_args(&self.program_args)
-                .with_host_services(&mut self.host_services)
-                .with_capabilities(self.sandbox.capabilities);
-            if let Some(sink) = self.console_sink.as_deref_mut() {
-                hooks = hooks.with_console_sink(sink);
-            }
-            if let Some(cb) = self.host_callbacks.as_deref_mut() {
-                hooks = hooks.with_host_callbacks(cb);
-            }
-            if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
-                hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
-            }
-            let res = stdlib::eval_intrinsic(self.heap, kind, &self.scratch[0], &mut hooks)?;
-            self.finish_primitive(dst, res)?;
+            let mut cold = Heap::new();
+            let mut out_st = MarshalOutState::default();
+            let cold_arg = export_value(self.heap, &mut cold, self.scratch[0], &mut out_st)?;
+            let res = {
+                let mut hooks = HostContext::new(&mut self.fuel, self.host_mode, &mut self.stdout)
+                    .with_stderr(&mut self.stderr)
+                    .with_program_args(&self.program_args)
+                    .with_host_services(&mut self.host_services)
+                    .with_capabilities(self.sandbox.capabilities);
+                if let Some(sink) = self.console_sink.as_deref_mut() {
+                    hooks = hooks.with_console_sink(sink);
+                }
+                if let Some(cb) = self.host_callbacks.as_deref_mut() {
+                    hooks = hooks.with_host_callbacks(cb);
+                }
+                if self.host_mode == HostMode::Deterministic || self.test_clock_mode {
+                    hooks = hooks.with_virtual_now_ns(self.virtual_now_ns);
+                }
+                stdlib::eval_intrinsic(&mut cold, kind, &cold_arg, &mut hooks)
+            };
+            let _ = cold.drop_value(cold_arg);
+            let cold_out = match res {
+                Ok(v) => v,
+                Err(err) => {
+                    let _ = cold.finish();
+                    return Err(err);
+                }
+            };
+            let mut in_st = MarshalInState::default();
+            let flat_res = import_value(&cold, self.heap, &cold_out, &mut in_st);
+            let _ = cold.drop_value(cold_out);
+            cold.finish()?;
+            self.finish_primitive(dst, flat_res?)?;
             return Ok(true);
         }
         Ok(false)
@@ -300,17 +319,12 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn activation_roots(activation: Activation, roots: &mut Vec<Value>) {
+    pub(super) fn activation_roots(activation: Activation, roots: &mut Vec<FlatVal>) {
         kernel_handlers::activation_roots(activation, roots);
     }
 
-    fn admit_reg_ordinary(&self, reg: &RegVal) -> Result<(), Error> {
-        if reg.needs_admit() {
-            let rep = reg.value_rep()?;
-            self.heap.admit_ordinary(&rep)
-        } else {
-            Ok(())
-        }
+    fn admit_reg_ordinary(&self, reg: FlatVal) -> Result<(), Error> {
+        self.heap.admit_ordinary(reg)
     }
 
     pub(super) fn exec_handle(
@@ -321,7 +335,7 @@ impl Machine<'_, '_> {
         ret_slot: Option<usize>,
         errors_slot: Option<usize>,
     ) -> Result<(), Error> {
-        let mut taken: Vec<RegVal> = Vec::with_capacity(
+        let mut taken: Vec<FlatVal> = Vec::with_capacity(
             1 + compiled_ops.len()
                 + usize::from(ret_slot.is_some())
                 + usize::from(errors_slot.is_some()),
@@ -336,18 +350,18 @@ impl Machine<'_, '_> {
                 Err(err) => {
                     let mut roots = Vec::new();
                     for r in taken {
-                        Self::reg_into_roots(r, &mut roots);
+                        KernelValue::push_roots(r, &mut roots);
                     }
                     self.heap.drop_values(roots)?;
                     return Err(err);
                 }
             };
-            let admit = self.admit_reg_ordinary(&reg);
+            let admit = self.admit_reg_ordinary(reg);
             taken.push(reg);
             if let Err(err) = admit {
                 let mut roots = Vec::new();
                 for r in taken {
-                    Self::reg_into_roots(r, &mut roots);
+                    KernelValue::push_roots(r, &mut roots);
                 }
                 self.heap.drop_values(roots)?;
                 return Err(err);
@@ -360,9 +374,9 @@ impl Machine<'_, '_> {
             .map(|op| {
                 let function = it.next().expect("handler operation");
                 let scalar_arm =
-                    self.fold_installed_scalar_arm(op.class, op.dicts, op.arity, &function);
+                    self.fold_installed_scalar_arm(op.class, op.dicts, op.arity, function);
                 let unit_memo =
-                    self.init_installed_unit_memo(op.class, op.dicts, op.arity, &function);
+                    self.init_installed_unit_memo(op.class, op.dicts, op.arity, function);
                 InstalledOperation {
                     key: op.op_id,
                     class: op.class,
@@ -379,7 +393,10 @@ impl Machine<'_, '_> {
         kernel_handlers::exec_handle(self, body, operations, ret, errors, dst)
     }
 
-    pub(super) fn lookup_perform(&mut self, op_id: usize) -> Result<KPerformLookup, Error> {
+    pub(super) fn lookup_perform(
+        &mut self,
+        op_id: usize,
+    ) -> Result<KPerformLookup<FlatVal>, Error> {
         if self.handler_cache_epoch != self.handler_epoch {
             self.handler_cache.clear();
             self.handler_cache_epoch = self.handler_epoch;

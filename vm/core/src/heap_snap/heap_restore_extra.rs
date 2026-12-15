@@ -139,8 +139,8 @@ impl Restorer<'_, '_> {
     pub(super) fn materialize_map(
         &mut self,
         entries: &BTreeMap<String, SnapValue>,
-    ) -> Result<BTreeMap<String, Value>, HeapSnapError> {
-        let mut out = BTreeMap::new();
+    ) -> Result<crate::StringMap<Value>, HeapSnapError> {
+        let mut out = crate::StringMap::new();
         for (k, sv) in entries {
             match self.materialize_value(sv) {
                 Ok(v) => {

@@ -1,10 +1,10 @@
 //! Engine adapters for `flick-vm-kernel` async, mask, `bracket`/`ensuring`/`on_exit`,
 //! cached cell, and cutoff completion/unwinding `End` variants.
 
-use std::collections::BTreeMap;
 use std::mem;
 
-use flick_vm_core::{CauseToken, Error, Heap, Value};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 use flick_vm_kernel::async_ends::{
     AsyncEndHost, complete_cached_cell, deliver_discard_cleanup_done, deliver_ensuring_finish,
     deliver_on_exit_decide, deliver_on_exit_discard_run_fin, deliver_on_exit_run_fin,
@@ -17,21 +17,24 @@ use flick_vm_kernel::layers::LayerBuildFinishArgs;
 
 use super::machine::{
     BracketOutcome, CachedCellState, CapturedFrames, ColdEnd, Discard, End, LoopState, Machine,
-    RegVal, ScopeOutcome,
+    ScopeOutcome,
 };
 
 impl AsyncEndHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type Frames = CapturedFrames;
     type Loop = LoopState;
     type End = End;
 
-    fn a_heap_mut(&mut self) -> &mut Heap {
+    fn a_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn a_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn a_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
@@ -51,43 +54,39 @@ impl AsyncEndHost for Machine<'_, '_> {
         &mut self.current_owner
     }
 
-    fn a_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value> {
+    fn a_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<FlatVal> {
         &mut self.fiber_refs
     }
 
-    fn a_cached_cells_mut(&mut self) -> &mut BTreeMap<usize, CachedCellState> {
+    fn a_cached_cells_mut(&mut self) -> &mut flick_vm_core::IdMap<CachedCellState> {
         &mut self.cached_cells
     }
 
-    fn a_take_pending(&mut self) -> RegVal {
+    fn a_take_pending(&mut self) -> FlatVal {
         self.pending.take().expect("pending async end value")
     }
 
-    fn a_take_opt_pending(&mut self) -> Option<RegVal> {
+    fn a_take_opt_pending(&mut self) -> Option<FlatVal> {
         self.pending.take()
     }
 
-    fn a_set_pending_value(&mut self, val: Value) {
-        self.pending = Some(RegVal::from_value(val));
+    fn a_set_pending_value(&mut self, val: FlatVal) {
+        self.pending = Some(val);
     }
 
-    fn a_materialize_val(&mut self, val: RegVal) -> Value {
-        self.materialize_reg(val)
-    }
-
-    fn a_drop_val(&mut self, val: RegVal) -> Result<(), Error> {
+    fn a_drop_val(&mut self, val: FlatVal) -> Result<(), Error> {
         self.drop_reg(val)
     }
 
-    fn a_take_failure(&mut self) -> CauseToken {
+    fn a_take_failure(&mut self) -> FlatCause {
         self.attn.take_failure().expect("async unwind failure")
     }
 
-    fn a_take_opt_failure(&mut self) -> Option<CauseToken> {
+    fn a_take_opt_failure(&mut self) -> Option<FlatCause> {
         self.attn.take_failure()
     }
 
-    fn a_set_failure_elected(&mut self, cause: CauseToken) {
+    fn a_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -96,17 +95,13 @@ impl AsyncEndHost for Machine<'_, '_> {
         self.failure_elected = false;
     }
 
-    fn a_set_failure_unelected(&mut self, cause: CauseToken) {
+    fn a_set_failure_unelected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = false;
     }
 
-    fn a_store_val(&mut self, dst: usize, val: RegVal) -> Result<(), Error> {
+    fn a_store_val(&mut self, dst: usize, val: FlatVal) -> Result<(), Error> {
         self.store_reg(dst, val)
-    }
-
-    fn a_store_value(&mut self, dst: usize, val: Value) -> Result<(), Error> {
-        self.store_value(dst, val)
     }
 
     fn a_check_active_interrupt(&mut self) -> Result<bool, Error> {
@@ -154,7 +149,7 @@ impl AsyncEndHost for Machine<'_, '_> {
         owner: usize,
         previous: usize,
         paused: Discard,
-        exit_override: Option<CauseToken>,
+        exit_override: Option<FlatCause>,
     ) -> Result<(), Error> {
         self.begin_close_scope(
             owner,
@@ -166,7 +161,7 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_await_discard_cleanup_done(
         &mut self,
-        task: RegVal,
+        task: FlatVal,
         saved_mask: usize,
         masked: bool,
         paused: Discard,
@@ -183,15 +178,15 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_apply_on_exit_discard_run_fin(
         &mut self,
-        decide: RegVal,
-        exit_val: Value,
+        decide: FlatVal,
+        exit_val: FlatVal,
         saved_mask: usize,
         masked: bool,
         paused: Discard,
     ) -> Result<(), Error> {
         self.apply_reg(
             decide,
-            RegVal::from_value(exit_val),
+            exit_val,
             End::cold(ColdEnd::OnExitDiscardRunFin {
                 saved_mask,
                 masked,
@@ -203,7 +198,7 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_await_ensuring_done(
         &mut self,
-        finalizer: RegVal,
+        finalizer: FlatVal,
         outcome: BracketOutcome,
         saved_mask: usize,
         dst: usize,
@@ -220,15 +215,15 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_apply_on_exit_run_fin(
         &mut self,
-        decide: RegVal,
-        exit_val: Value,
+        decide: FlatVal,
+        exit_val: FlatVal,
         outcome: BracketOutcome,
         saved_mask: usize,
         dst: usize,
     ) -> Result<(), Error> {
         self.apply_reg(
             decide,
-            RegVal::from_value(exit_val),
+            exit_val,
             End::cold(ColdEnd::OnExitRunFin {
                 outcome,
                 saved_mask,
@@ -240,13 +235,13 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_await_on_exit_finish(
         &mut self,
-        task: Value,
+        task: FlatVal,
         outcome: BracketOutcome,
         saved_mask: usize,
         dst: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
-            RegVal::from_value(task),
+            task,
             End::cold(ColdEnd::OnExitFinish {
                 outcome,
                 saved_mask,
@@ -257,16 +252,11 @@ impl AsyncEndHost for Machine<'_, '_> {
 
     fn a_apply_catch_cause(
         &mut self,
-        handler: RegVal,
-        cause: CauseToken,
+        handler: FlatVal,
+        cause: FlatCause,
         dst: usize,
     ) -> Result<(), Error> {
-        self.apply_reg(
-            handler,
-            RegVal::from_value(cause.into_value()),
-            End::Store(dst),
-            false,
-        )
+        self.apply_reg(handler, cause.into_val(), End::Store(dst), false)
     }
 }
 
@@ -335,7 +325,7 @@ impl Machine<'_, '_> {
             }
             ColdEnd::ProvideContext { context, dst } => {
                 self.bump_handler_epoch();
-                self.heap.drop_value(context)?;
+                self.heap.drop_val(context)?;
                 let val = self.pending.take().expect("provide context ok");
                 self.store_reg(dst, val)
             }
@@ -474,7 +464,7 @@ impl Machine<'_, '_> {
             ColdEnd::CatchCause { handler, dst } => unwind_catch_cause(self, handler, dst),
             ColdEnd::ProvideContext { context, .. } => {
                 self.bump_handler_epoch();
-                self.heap.drop_value(context)
+                self.heap.drop_val(context)
             }
             ColdEnd::WithServices { services, next } => {
                 self.bump_handler_epoch();

@@ -8,6 +8,10 @@
     clippy::many_single_char_names,
     reason = "VM semantic kernel algorithms use concise names matching the formal specs"
 )]
+#![allow(
+    clippy::type_complexity,
+    reason = "trait-parameterized kernel host signatures carry generic state containers directly"
+)]
 
 pub mod arenas;
 pub mod async_ends;
@@ -26,6 +30,13 @@ pub mod fibers;
 pub mod fibers_wake;
 pub mod generators;
 pub mod handlers;
+pub mod impl_flat_heap;
+pub mod impl_flat_heap_rt;
+pub mod impl_ref_heap;
+pub mod impl_ref_heap_cells;
+pub mod impl_ref_heap_layers;
+pub mod kernel_heap;
+pub mod kernel_heap_rt;
 pub mod layer_build;
 pub mod layer_context;
 pub mod layer_merge;
@@ -55,6 +66,9 @@ pub use async_types::{
     SupervisorHook, TestClockAdvance, TimeoutKind, TimerAction, TimerEntry,
 };
 pub use evidence::OwnerEvidence;
+pub use flick_vm_core::keyed_slab::{IdMap, KeyedSlab, StringMap};
+pub use kernel_heap::{KernelHeap, KernelReason};
+pub use kernel_heap_rt::KernelRuntimeHeap;
 pub use observer::{KernelObserver, NoopObserver};
 pub use recovery::RecoveryState;
 pub use sandbox::{
@@ -66,4 +80,7 @@ pub use scopes::{
     BracketOutcome, ClosePhase, ClosingScopeState, Finalizer, OwnerHook, OwnerPhase, OwnerState,
     ScopeOutcome,
 };
-pub use value::{KernelFrames, KernelHeap, KernelRegs, KernelValue};
+pub use value::{
+    KernelCause, KernelContextOutcome, KernelExitData, KernelFrames, KernelLanguageExit,
+    KernelLazyStep, KernelOutcome, KernelRegs, KernelSeqKind, KernelSeqNext, KernelValue,
+};

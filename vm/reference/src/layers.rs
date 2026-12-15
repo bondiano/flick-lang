@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::{Intrinsic, LayerIntrinsic};
@@ -21,8 +20,11 @@ use super::{
 };
 
 impl LayerHost for Machine<'_, '_> {
-    type Binding = Local;
+    type Id = ObjectId;
     type Val = Value;
+    type Cause = CauseToken;
+    type Heap = Heap;
+    type Binding = Local;
     type Discard = Discard;
 
     fn l_execution(&self) -> usize {
@@ -45,7 +47,7 @@ impl LayerHost for Machine<'_, '_> {
         &mut self.scratch
     }
 
-    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_> {
+    fn l_service_lookup_ctx(&mut self) -> ServiceLookupCtx<'_, Heap> {
         ServiceLookupCtx {
             heap: self.heap,
             inherited: &self.inherited_services,
@@ -99,7 +101,7 @@ impl LayerHost for Machine<'_, '_> {
         self.alloc_fiber_id()
     }
 
-    fn l_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn l_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -116,15 +118,15 @@ impl LayerHost for Machine<'_, '_> {
         self.parked_fibers.insert(spec.fiber, ctx);
     }
 
-    fn l_fiber_refs(&self) -> &BTreeMap<String, Value> {
+    fn l_fiber_refs(&self) -> &flick_vm_core::StringMap<Value> {
         &self.fiber_refs
     }
 
-    fn l_fiber_refs_mut(&mut self) -> &mut BTreeMap<String, Value> {
+    fn l_fiber_refs_mut(&mut self) -> &mut flick_vm_core::StringMap<Value> {
         &mut self.fiber_refs
     }
 
-    fn l_providers_mut(&mut self) -> &mut BTreeMap<usize, Provider> {
+    fn l_providers_mut(&mut self) -> &mut flick_vm_core::IdMap<Provider> {
         &mut self.providers
     }
 
@@ -140,11 +142,11 @@ impl LayerHost for Machine<'_, '_> {
         self.root = root;
     }
 
-    fn l_memo_maps(&self) -> &BTreeMap<usize, MemoMapState> {
+    fn l_memo_maps(&self) -> &flick_vm_core::IdMap<MemoMapState> {
         &self.memo_maps
     }
 
-    fn l_memo_maps_mut(&mut self) -> &mut BTreeMap<usize, MemoMapState> {
+    fn l_memo_maps_mut(&mut self) -> &mut flick_vm_core::IdMap<MemoMapState> {
         &mut self.memo_maps
     }
 
@@ -152,7 +154,7 @@ impl LayerHost for Machine<'_, '_> {
         &mut self.next_memo
     }
 
-    fn l_pending_provides_mut(&mut self) -> &mut BTreeMap<usize, PendingProvide> {
+    fn l_pending_provides_mut(&mut self) -> &mut flick_vm_core::IdMap<PendingProvide> {
         &mut self.pending_provides
     }
 
@@ -160,7 +162,7 @@ impl LayerHost for Machine<'_, '_> {
         &mut self.next_provide
     }
 
-    fn l_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn l_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -220,7 +222,7 @@ impl LayerHost for Machine<'_, '_> {
                 effect,
                 &mut self.fuel,
             )? {
-                return Ok(Some(rep));
+                return Ok(Some(self.heap.dup(&rep)?));
             }
         }
         Ok(None)
@@ -230,7 +232,7 @@ impl LayerHost for Machine<'_, '_> {
         self.snapshot_active_services()
     }
 
-    fn l_snapshot_refs_for_merge(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn l_snapshot_refs_for_merge(&mut self) -> Result<flick_vm_core::StringMap<Value>, Error> {
         self.snapshot_fiber_refs()
     }
 
@@ -536,7 +538,7 @@ impl Machine<'_, '_> {
     }
 
     pub(super) fn cleanup_memo_maps(&mut self, roots: &mut Vec<Value>) {
-        kernel_layer_merge::cleanup_memo_maps(&mut self.memo_maps, roots);
+        kernel_layer_merge::cleanup_memo_maps(self.heap, &mut self.memo_maps, roots);
     }
 
     pub(super) fn invoke_provider(
@@ -594,7 +596,7 @@ impl Machine<'_, '_> {
     pub(super) fn find_dest_service(
         heap: &Heap,
         dest: &Destination,
-        providers: &BTreeMap<usize, Provider>,
+        providers: &flick_vm_core::IdMap<Provider>,
         effect: &str,
         fuel: &mut u64,
     ) -> Result<Option<Value>, Error> {

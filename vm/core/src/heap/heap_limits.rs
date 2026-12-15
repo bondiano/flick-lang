@@ -419,4 +419,22 @@ impl Heap {
             self.drop_values_in_place(&mut pending)
         }
     }
+
+    /// Merges counters from an isolated [`crate::flat::FlatHeap`] execution into
+    /// this heap's cumulative statistics (with `ext.live_objects == 0`).
+    pub fn merge_external_stats(&mut self, ext: &Stats, ext_peak_bytes: usize) {
+        self.stats.allocations += ext.allocations;
+        self.stats.frees += ext.frees;
+        self.stats.dups += ext.dups;
+        self.stats.drops += ext.drops;
+        self.stats.reuses += ext.reuses;
+        self.stats.reuse_fallbacks += ext.reuse_fallbacks;
+        self.stats.peak_live_objects = self.stats.peak_live_objects.max(ext.peak_live_objects);
+        self.stats.cells_allocated += ext.cells_allocated;
+        self.stats.cells_freed += ext.cells_freed;
+        self.stats.cells_detached_on_teardown += ext.cells_detached_on_teardown;
+        self.stats.arenas_allocated += ext.arenas_allocated;
+        self.stats.arenas_freed += ext.arenas_freed;
+        self.peak_live_bytes = self.peak_live_bytes.max(ext_peak_bytes);
+    }
 }

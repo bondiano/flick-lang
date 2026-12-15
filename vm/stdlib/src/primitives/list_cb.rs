@@ -9,33 +9,41 @@
 use std::{mem, slice};
 
 use flick_core::ir::memory::ListCallbackIntrinsic;
+use flick_vm_core::flat::FlatHeap;
 
 use super::list_cb_step::{advance_element, empty_result, next_direct_step, next_step};
-use super::{Data, Error, Fuel, Heap, ObjectId, Value, charge, tagged_boundary};
+use super::list_vm_heap::ListVmHeap;
+use super::{Error, Fuel, Heap, charge};
 
 /// Next control action requested of the driving VM tier.
 #[derive(Debug)]
-pub enum ListCbStep {
+pub enum GenericListCbStep<H: ListVmHeap> {
     /// Callback iteration completed with an owned result value.
-    Return(Value),
-    /// Invoke `callee(arg)` on the VM frame stack and resume via [`resume_list_cb`].
+    Return(H::Val),
+    /// Invoke `callee(arg)` on the VM frame stack and resume via [`resume_list_cb_on`].
     Call {
-        callee: Value,
-        arg: Value,
-        state: Box<ListCbState>,
+        callee: H::Val,
+        arg: H::Val,
+        state: Box<GenericListCbState<H>>,
     },
 }
 
+pub type ListCbStep = GenericListCbStep<Heap>;
+pub type FlatListCbStep = GenericListCbStep<FlatHeap>;
+
 /// Next control action when invoking a unary or fused 2-arg callback in place.
 #[derive(Debug)]
-pub enum DirectCbStep {
+pub enum GenericDirectCbStep<H: ListVmHeap> {
     /// Iteration completed with an owned result value.
-    Return(Value),
-    /// Invoke the cached unary closure with `arg` (mutating `ListCbState` in place).
-    Call1 { arg: Value },
+    Return(H::Val),
+    /// Invoke the cached unary closure with `arg` (mutating callback state in place).
+    Call1 { arg: H::Val },
     /// Invoke the cached direct binary entry with `(arg0, arg1)` in place.
-    Call2 { arg0: Value, arg1: Value },
+    Call2 { arg0: H::Val, arg1: H::Val },
 }
+
+pub type DirectCbStep = GenericDirectCbStep<Heap>;
+pub type FlatDirectCbStep = GenericDirectCbStep<FlatHeap>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CallStage {
@@ -45,22 +53,25 @@ pub(super) enum CallStage {
 
 /// Resumable state owned by a VM frame continuation for `Intrinsic::ListCallback`.
 #[derive(Debug)]
-pub struct ListCbState {
+pub struct GenericListCbState<H: ListVmHeap> {
     pub(super) op: ListCallbackIntrinsic,
-    pub(super) cb: Value,
-    pub(super) list: Value,
-    pub(super) backing: ObjectId,
+    pub(super) cb: H::Val,
+    pub(super) list: H::Val,
+    pub(super) backing: H::Id,
     pub(super) offset: usize,
     pub(super) len: usize,
     pub(super) idx: usize,
-    pub(super) acc: Option<Value>,
-    pub(super) out: Vec<Value>,
-    pub(super) out_second: Vec<Value>,
+    pub(super) acc: Option<H::Val>,
+    pub(super) out: Vec<H::Val>,
+    pub(super) out_second: Vec<H::Val>,
     pub(super) call: CallStage,
     pub(super) direct_entry: Option<(usize, bool)>,
 }
 
-impl ListCbState {
+pub type ListCbState = GenericListCbState<Heap>;
+pub type FlatListCbState = GenericListCbState<FlatHeap>;
+
+impl<H: ListVmHeap> GenericListCbState<H> {
     /// Returns the cached `(code_id, has_captures)` entry when direct frame reuse is enabled.
     #[must_use]
     pub const fn direct_entry(&self) -> Option<(usize, bool)> {
@@ -74,7 +85,7 @@ impl ListCbState {
 
     /// Borrows the original callback closure kept alive by this state.
     #[must_use]
-    pub const fn cb_value(&self) -> &Value {
+    pub const fn cb_value(&self) -> &H::Val {
         &self.cb
     }
 
@@ -92,7 +103,7 @@ impl ListCbState {
 
     /// Transitions a binary operation from curried stage 1 directly into calling
     /// `f(arg0, arg1)`, returning the second argument.
-    pub fn advance_to_second_arg(&mut self, heap: &mut Heap) -> Result<Value, Error> {
+    pub fn advance_to_second_arg(&mut self, heap: &mut H) -> Result<H::Val, Error> {
         if self.call != CallStage::First || !self.is_binary_callback() {
             return Err(Error::UnsupportedPrimitive(
                 "list callback second-stage requested out of order".into(),
@@ -110,7 +121,7 @@ impl ListCbState {
 
     /// Transfers all owned heap roots kept alive by this state into `roots` for
     /// error, exception, effect-discard, or interruption unwinding.
-    pub fn drain_roots(self, roots: &mut Vec<Value>) {
+    pub fn drain_roots(self, roots: &mut Vec<H::Val>) {
         roots.push(self.cb);
         roots.push(self.list);
         if let Some(acc) = self.acc {
@@ -120,10 +131,10 @@ impl ListCbState {
         roots.extend(self.out_second);
     }
 
-    pub(super) fn take_owned_roots(&mut self) -> Vec<Value> {
+    pub(super) fn take_owned_roots(&mut self) -> Vec<H::Val> {
         let mut roots = Vec::with_capacity(3 + self.out.len() + self.out_second.len());
-        roots.push(mem::replace(&mut self.cb, Value::Unit));
-        roots.push(mem::replace(&mut self.list, Value::Unit));
+        roots.push(mem::replace(&mut self.cb, H::unit_val()));
+        roots.push(mem::replace(&mut self.list, H::unit_val()));
         if let Some(acc) = self.acc.take() {
             roots.push(acc);
         }
@@ -132,61 +143,67 @@ impl ListCbState {
         roots
     }
 
-    pub(super) fn drop_all_mut(&mut self, heap: &mut Heap) -> Result<(), Error> {
+    pub(super) fn drop_all_mut(&mut self, heap: &mut H) -> Result<(), Error> {
         let roots = self.take_owned_roots();
-        heap.drop_values(roots)
+        heap.drop_vals(roots)
     }
 
-    pub(super) fn drop_all(mut self, heap: &mut Heap) -> Result<(), Error> {
+    pub(super) fn drop_all(mut self, heap: &mut H) -> Result<(), Error> {
         self.drop_all_mut(heap)
     }
 
-    pub(super) fn elem_dup(&self, heap: &mut Heap, index: usize) -> Result<Value, Error> {
-        let rep = {
-            let Data::Tagged { fields, .. } = &heap.object(self.backing)?.data else {
-                return Err(Error::PatternKind("list"));
-            };
-            fields[self.offset + index].representation()
-        };
-        heap.dup(&rep)
+    pub(super) fn elem_dup(&self, heap: &mut H, index: usize) -> Result<H::Val, Error> {
+        heap.elem_dup(self.backing, self.offset + index)
     }
 
     /// Resumes `self` in place after a cached unary or binary direct callback returns.
     pub fn resume_direct_in_place(
         &mut self,
-        heap: &mut Heap,
-        returned: Value,
+        heap: &mut H,
+        returned: H::Val,
         fuel: Fuel<'_>,
-    ) -> Result<DirectCbStep, Error> {
+    ) -> Result<GenericDirectCbStep<H>, Error> {
         if let Err(err) = charge(fuel, 1) {
-            let _ = heap.drop_value(returned);
+            let _ = heap.drop_val(returned);
             let _ = self.drop_all_mut(heap);
             return Err(err);
         }
         if let Some(result) = advance_element(self, heap, returned, fuel)? {
-            return Ok(DirectCbStep::Return(result));
+            return Ok(GenericDirectCbStep::Return(result));
         }
         next_direct_step(self, heap)
     }
 }
 
-/// Begins `ListCallbackIntrinsic`, consuming owned operands (`[cb, list]` or `[cb, init, list]`).
+/// Begins `ListCallbackIntrinsic` on Reference `Heap`, consuming owned operands.
 pub fn start_list_cb(
     heap: &mut Heap,
     op: ListCallbackIntrinsic,
-    cb: Value,
-    acc: Option<Value>,
-    list: Value,
+    cb: super::Value,
+    acc: Option<super::Value>,
+    list: super::Value,
     fuel: Fuel<'_>,
 ) -> Result<ListCbStep, Error> {
-    let drop_inputs = |heap: &mut Heap, cb: Value, acc: Option<Value>, list: Value| {
+    start_list_cb_on(heap, op, cb, acc, list, fuel)
+}
+
+/// Begins `ListCallbackIntrinsic`, consuming owned operands (`[cb, list]` or `[cb, init, list]`).
+pub fn start_list_cb_on<H: ListVmHeap>(
+    heap: &mut H,
+    op: ListCallbackIntrinsic,
+    cb: H::Val,
+    acc: Option<H::Val>,
+    list: H::Val,
+    fuel: Fuel<'_>,
+) -> Result<GenericListCbStep<H>, Error> {
+    let drop_inputs = |heap: &mut H, cb: H::Val, acc: Option<H::Val>, list: H::Val| {
         let mut roots = Vec::with_capacity(3);
         roots.push(cb);
         roots.push(list);
         if let Some(a) = acc {
             roots.push(a);
         }
-        let _ = heap.drop_values(roots);
+        let _ = heap.drop_vals(roots);
     };
     if let Err(err) = heap.admit_values(slice::from_ref(&cb)) {
         drop_inputs(heap, cb, acc, list);
@@ -207,23 +224,19 @@ pub fn start_list_cb(
         op,
         ListCallbackIntrinsic::Any | ListCallbackIntrinsic::FlatMap
     );
-    let list = if allow_tuple && matches!(list, Value::Aggregate { .. }) {
-        match normalize_aggregate_tuple(heap, list) {
-            Ok(v) => v,
-            Err(err) => {
-                if let Some(a) = acc {
-                    let _ = heap.drop_values(vec![cb, a]);
-                } else {
-                    let _ = heap.drop_value(cb);
-                }
-                return Err(err);
+    let list = match heap.normalize_cb_input(list, allow_tuple) {
+        Ok(v) => v,
+        Err(err) => {
+            if let Some(a) = acc {
+                let _ = heap.drop_vals(vec![cb, a]);
+            } else {
+                let _ = heap.drop_val(cb);
             }
+            return Err(err);
         }
-    } else {
-        list
     };
 
-    let (backing, offset, len) = match list_or_tuple_view(heap, &list, allow_tuple) {
+    let (backing, offset, len) = match heap.list_or_tuple_view(&list, allow_tuple) {
         Ok(view) => view,
         Err(err) => {
             drop_inputs(heap, cb, acc, list);
@@ -235,13 +248,13 @@ pub fn start_list_cb(
         return Err(err);
     }
     if len == 0 {
-        if let Err(err) = heap.drop_values(vec![cb, list]) {
+        if let Err(err) = heap.drop_vals(vec![cb, list]) {
             if let Some(a) = acc {
-                let _ = heap.drop_value(a);
+                let _ = heap.drop_val(a);
             }
             return Err(err);
         }
-        return empty_result(heap, op, acc).map(ListCbStep::Return);
+        return empty_result(heap, op, acc).map(GenericListCbStep::Return);
     }
 
     let out = if op == ListCallbackIntrinsic::MapIndexed {
@@ -254,7 +267,7 @@ pub fn start_list_cb(
     } else {
         0
     };
-    let mut state = Box::new(ListCbState {
+    let mut state = Box::new(GenericListCbState {
         op,
         cb,
         list,
@@ -269,20 +282,30 @@ pub fn start_list_cb(
         direct_entry: None,
     });
     next_step(state.as_mut(), heap).map(|step| match step {
-        StepOrDone::Done(val) => ListCbStep::Return(val),
-        StepOrDone::Call { callee, arg } => ListCbStep::Call { callee, arg, state },
+        StepOrDone::Done(val) => GenericListCbStep::Return(val),
+        StepOrDone::Call { callee, arg } => GenericListCbStep::Call { callee, arg, state },
     })
 }
 
-/// Resumes `state` after a curried or unary VM callback call returns `returned`.
+/// Resumes `state` on Reference `Heap` after a curried or unary VM callback call returns `returned`.
 pub fn resume_list_cb(
-    mut state: ListCbState,
+    state: ListCbState,
     heap: &mut Heap,
-    returned: Value,
+    returned: super::Value,
     fuel: Fuel<'_>,
 ) -> Result<ListCbStep, Error> {
+    resume_list_cb_on(state, heap, returned, fuel)
+}
+
+/// Resumes `state` after a curried or unary VM callback call returns `returned`.
+pub fn resume_list_cb_on<H: ListVmHeap>(
+    mut state: GenericListCbState<H>,
+    heap: &mut H,
+    returned: H::Val,
+    fuel: Fuel<'_>,
+) -> Result<GenericListCbStep<H>, Error> {
     if let Err(err) = charge(fuel, 1) {
-        let _ = heap.drop_value(returned);
+        let _ = heap.drop_val(returned);
         let _ = state.drop_all(heap);
         return Err(err);
     }
@@ -292,7 +315,7 @@ pub fn resume_list_cb(
                 match state.elem_dup(heap, state.idx) {
                     Ok(arg) => arg,
                     Err(err) => {
-                        let _ = heap.drop_value(returned);
+                        let _ = heap.drop_val(returned);
                         let _ = state.drop_all(heap);
                         return Err(err);
                     }
@@ -302,7 +325,7 @@ pub fn resume_list_cb(
             _ => unreachable!("verified binary callback"),
         };
         state.call = CallStage::Second;
-        return Ok(ListCbStep::Call {
+        return Ok(GenericListCbStep::Call {
             callee: returned,
             arg: second_arg,
             state: Box::new(state),
@@ -310,11 +333,11 @@ pub fn resume_list_cb(
     }
 
     if let Some(result) = advance_element(&mut state, heap, returned, fuel)? {
-        return Ok(ListCbStep::Return(result));
+        return Ok(GenericListCbStep::Return(result));
     }
     match next_step(&mut state, heap)? {
-        StepOrDone::Done(val) => Ok(ListCbStep::Return(val)),
-        StepOrDone::Call { callee, arg } => Ok(ListCbStep::Call {
+        StepOrDone::Done(val) => Ok(GenericListCbStep::Return(val)),
+        StepOrDone::Call { callee, arg } => Ok(GenericListCbStep::Call {
             callee,
             arg,
             state: Box::new(state),
@@ -322,56 +345,9 @@ pub fn resume_list_cb(
     }
 }
 
-pub(super) enum StepOrDone {
-    Done(Value),
-    Call { callee: Value, arg: Value },
-}
-
-pub(super) fn list_or_tuple_view(
-    heap: &Heap,
-    value: &Value,
-    allow_tuple: bool,
-) -> Result<(ObjectId, usize, usize), Error> {
-    match heap.list_view(value) {
-        Ok(view) => Ok(view),
-        Err(Error::PatternKind("list")) if allow_tuple => {
-            let Value::Object(token) = value else {
-                return Err(Error::PatternKind("list"));
-            };
-            let Data::Tagged {
-                tag,
-                ordinary_fields,
-                fields,
-                ..
-            } = &heap.object(token.id())?.data
-            else {
-                return Err(Error::PatternKind("list"));
-            };
-            if tag != "$tuple" {
-                return Err(Error::PatternKind("list"));
-            }
-            tagged_boundary(tag, *ordinary_fields, fields.len())?;
-            Ok((token.id(), 0, fields.len()))
-        }
-        Err(err) => Err(err),
-    }
-}
-
-fn normalize_aggregate_tuple(heap: &mut Heap, val: Value) -> Result<Value, Error> {
-    let Value::Aggregate {
-        tag,
-        ordinary_fields,
-        fields,
-    } = val
-    else {
-        return Ok(val);
-    };
-    if tag != "$tuple" {
-        let _ = heap.drop_values(fields);
-        return Err(Error::PatternKind("list"));
-    }
-    tagged_boundary(&tag, ordinary_fields, fields.len())?;
-    heap.construct("$list", fields)
+pub(super) enum StepOrDone<V> {
+    Done(V),
+    Call { callee: V, arg: V },
 }
 
 #[cfg(test)]

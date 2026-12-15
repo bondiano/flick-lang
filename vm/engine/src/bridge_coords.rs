@@ -1,10 +1,10 @@
 //! Engine adapters for `flick-vm-kernel` coordinators, races, deferreds, test clocks, and RNG.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::AsyncIntrinsic;
-use flick_vm_core::{CauseToken, DefectSpec, Error, Heap, Value};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
+use flick_vm_core::{DefectSpec, Error};
 use flick_vm_kernel::coords::{
     CoordHost, alloc_coord_id, exec_fiber_all, exec_fiber_interrupt_all,
     exec_parallel_race_intrinsic,
@@ -21,21 +21,29 @@ use flick_vm_stdlib::primitives;
 
 use super::machine::{
     AllMode, ColdEnd, CoordState, DeferredState, End, FiberRecord, Finalizer, LayerBuildTarget,
-    Machine, OwnerEvidence, ParkReason, Provider, RegVal, TestClockAdvance, TimerAction,
+    Machine, OwnerEvidence, ParkReason, Provider, TestClockAdvance, TimerAction,
 };
 
 impl CoordHost for Machine<'_, '_> {
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
-    fn c_heap(&self) -> &Heap {
+    fn c_execution(&self) -> usize {
+        self.execution
+    }
+
+    fn c_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn c_heap_mut(&mut self) -> &mut Heap {
+    fn c_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn c_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn c_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
@@ -57,7 +65,7 @@ impl CoordHost for Machine<'_, '_> {
             .push(Finalizer::CloseChildOwner(child_owner));
     }
 
-    fn c_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState> {
+    fn c_coords_mut(&mut self) -> &mut flick_vm_core::IdMap<CoordState> {
         &mut self.coords
     }
 
@@ -65,19 +73,19 @@ impl CoordHost for Machine<'_, '_> {
         &mut self.next_coord
     }
 
-    fn c_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn c_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn c_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
-    fn c_fiber_id_of(&self, val: &Value) -> Result<usize, Error> {
-        self.fiber_id_of(val)
+    fn c_fiber_id_of(&self, val: &FlatVal) -> Result<usize, Error> {
+        self.fiber_id_of(*val)
     }
 
-    fn c_fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Value, Error> {
+    fn c_fiber_outcome_to_exit(&mut self, fid: usize) -> Result<FlatVal, Error> {
         self.fiber_outcome_to_exit(fid)
     }
 
@@ -85,19 +93,22 @@ impl CoordHost for Machine<'_, '_> {
         self.check_active_interrupt()
     }
 
-    fn c_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error> {
+    fn c_snapshot_active_services(&mut self) -> Result<Vec<FlatVal>, Error> {
         self.snapshot_active_services()
     }
 
-    fn c_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error> {
+    fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.snapshot_fiber_refs()
     }
 
-    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Value>, Error> {
+    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<FlatVal>, Error> {
         self.fiber_services_for_spawn(fid)
     }
 
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Value>, Error> {
+    fn c_fiber_refs_for_spawn(
+        &mut self,
+        fid: usize,
+    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         self.fiber_refs_for_spawn(fid)
     }
 
@@ -109,9 +120,9 @@ impl CoordHost for Machine<'_, '_> {
         &mut self,
         owner: usize,
         evidence: Option<OwnerEvidence>,
-        task: Value,
-        services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        task: FlatVal,
+        services: Vec<FlatVal>,
+        fiber_refs: flick_vm_core::StringMap<FlatVal>,
         mask_depth: usize,
     ) -> Result<usize, Error> {
         self.spawn_raw_fiber(owner, evidence, task, services, fiber_refs, mask_depth)
@@ -121,7 +132,7 @@ impl CoordHost for Machine<'_, '_> {
         self.request_interrupt(fiber, by)
     }
 
-    fn c_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+    fn c_interrupt_cause(&mut self, by: u64) -> Result<FlatCause, Error> {
         self.interrupt_cause(by)
     }
 
@@ -137,15 +148,15 @@ impl CoordHost for Machine<'_, '_> {
         self.park_current(reason)
     }
 
-    fn c_store_val(&mut self, binding: usize, val: Value) -> Result<(), Error> {
+    fn c_store_val(&mut self, binding: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(binding, val)
     }
 
     fn c_store_unit(&mut self, binding: usize) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Unit)
+        self.store_reg(binding, FlatVal::UNIT)
     }
 
-    fn c_set_failure_elected(&mut self, cause: CauseToken) {
+    fn c_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -158,12 +169,12 @@ impl CoordHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         binding: usize,
-        val: Value,
+        val: FlatVal,
     ) -> Result<(), Error> {
         self.wake_fiber_with_value(fiber, binding, val)
     }
 
-    fn c_wake_fiber_with_failure(&mut self, fiber: usize, cause: CauseToken) -> Result<(), Error> {
+    fn c_wake_fiber_with_failure(&mut self, fiber: usize, cause: FlatCause) -> Result<(), Error> {
         self.wake_fiber_with_failure(fiber, cause)
     }
 
@@ -171,7 +182,7 @@ impl CoordHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         target: LayerBuildTarget,
-        val: Value,
+        val: FlatVal,
     ) -> Result<(), Error> {
         self.wake_fiber_build_value(fiber, target, val)
     }
@@ -180,7 +191,7 @@ impl CoordHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         target: LayerBuildTarget,
-        cause: CauseToken,
+        cause: FlatCause,
     ) -> Result<(), Error> {
         self.wake_fiber_build_failure(fiber, target, cause)
     }
@@ -189,7 +200,7 @@ impl CoordHost for Machine<'_, '_> {
         &mut self,
         target: usize,
         binding: usize,
-        task: Value,
+        task: FlatVal,
     ) -> Result<(), Error> {
         wake_fiber_run_task(self, target, binding, task)
     }
@@ -200,9 +211,13 @@ impl CoordHost for Machine<'_, '_> {
 }
 
 impl DeferredHost for Machine<'_, '_> {
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
 
-    fn d_heap_mut(&mut self) -> &mut Heap {
+    fn d_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -214,7 +229,7 @@ impl DeferredHost for Machine<'_, '_> {
         self.active_fiber
     }
 
-    fn d_deferreds_mut(&mut self) -> &mut BTreeMap<usize, DeferredState> {
+    fn d_deferreds_mut(&mut self) -> &mut flick_vm_core::IdMap<DeferredState> {
         &mut self.deferreds
     }
 
@@ -238,7 +253,7 @@ impl DeferredHost for Machine<'_, '_> {
         &mut self.next_rng
     }
 
-    fn d_isaac_rngs_mut(&mut self) -> &mut BTreeMap<usize, primitives::IsaacRng> {
+    fn d_isaac_rngs_mut(&mut self) -> &mut flick_vm_core::IdMap<primitives::IsaacRng> {
         &mut self.isaac_rngs
     }
 
@@ -250,23 +265,23 @@ impl DeferredHost for Machine<'_, '_> {
         self.check_active_interrupt()
     }
 
-    fn d_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error> {
+    fn d_interrupt_cause(&mut self, by: u64) -> Result<FlatCause, Error> {
         self.interrupt_cause(by)
     }
 
-    fn d_store_val(&mut self, binding: usize, val: Value) -> Result<(), Error> {
+    fn d_store_val(&mut self, binding: usize, val: FlatVal) -> Result<(), Error> {
         self.store_value(binding, val)
     }
 
     fn d_store_bool(&mut self, binding: usize, b: bool) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Bool(b))
+        self.store_reg(binding, FlatVal::from_bool(b))
     }
 
     fn d_store_unit(&mut self, binding: usize) -> Result<(), Error> {
-        self.store_reg(binding, RegVal::Unit)
+        self.store_reg(binding, FlatVal::UNIT)
     }
 
-    fn d_set_failure_elected(&mut self, cause: CauseToken) {
+    fn d_set_failure_elected(&mut self, cause: FlatCause) {
         self.attn.set_failure(cause);
         self.failure_elected = true;
     }
@@ -279,12 +294,12 @@ impl DeferredHost for Machine<'_, '_> {
         &mut self,
         fiber: usize,
         binding: usize,
-        val: Value,
+        val: FlatVal,
     ) -> Result<(), Error> {
         self.wake_fiber_with_value(fiber, binding, val)
     }
 
-    fn d_wake_fiber_with_failure(&mut self, fiber: usize, cause: CauseToken) -> Result<(), Error> {
+    fn d_wake_fiber_with_failure(&mut self, fiber: usize, cause: FlatCause) -> Result<(), Error> {
         self.wake_fiber_with_failure(fiber, cause)
     }
 
@@ -292,24 +307,24 @@ impl DeferredHost for Machine<'_, '_> {
         &mut self,
         target: usize,
         binding: usize,
-        task: Value,
+        task: FlatVal,
     ) -> Result<(), Error> {
         wake_fiber_run_task(self, target, binding, task)
     }
 
-    fn d_await_self(&mut self, binding: usize, task: Value) -> Result<(), Error> {
-        self.await_task_reg(RegVal::from_value(task), End::Store(binding))
+    fn d_await_self(&mut self, binding: usize, task: FlatVal) -> Result<(), Error> {
+        self.await_task_reg(task, End::Store(binding))
     }
 
     fn d_await_restore_random(
         &mut self,
-        task: Value,
+        task: FlatVal,
         previous: Option<usize>,
         rng_id: usize,
         binding: usize,
     ) -> Result<(), Error> {
         self.await_task_reg(
-            RegVal::from_value(task),
+            task,
             End::cold(ColdEnd::RestoreRandom {
                 previous,
                 rng_id,
@@ -410,7 +425,7 @@ impl Machine<'_, '_> {
         exec_random_with_seed(self, seed_val, task, dst)
     }
 
-    pub(super) fn fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Value>, Error> {
+    pub(super) fn fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<FlatVal>, Error> {
         if fid == self.active_fiber {
             return self.snapshot_active_services();
         }
@@ -421,21 +436,19 @@ impl Machine<'_, '_> {
         for frame in ctx.frames.iter().rev() {
             Self::collect_end_services_rep(&frame.end, &self.providers, &mut reps);
         }
-        for s in &ctx.inherited_services {
-            reps.push(s.representation());
-        }
+        reps.extend(ctx.inherited_services.iter().copied());
         duplicate_service_reps(self.heap, reps)
     }
 
     fn collect_end_services_rep(
         end: &End,
-        providers: &BTreeMap<usize, Provider>,
-        reps: &mut Vec<Value>,
+        providers: &flick_vm_core::IdMap<Provider>,
+        reps: &mut Vec<FlatVal>,
     ) {
         match end {
             End::LayerRun { provider, .. } => {
                 if let Some(p) = providers.get(provider) {
-                    reps.push(p.layer.representation());
+                    reps.push(p.layer);
                 }
             }
             End::CachedComplete { next, .. } => {
@@ -443,12 +456,10 @@ impl Machine<'_, '_> {
             }
             End::Cold(cold) => match cold.as_ref() {
                 ColdEnd::ProvideContext { context, .. } => {
-                    reps.push(context.representation());
+                    reps.push(*context);
                 }
                 ColdEnd::WithServices { services, next } => {
-                    for s in services {
-                        reps.push(s.representation());
-                    }
+                    reps.extend(services.iter().copied());
                     Self::collect_end_services_rep(next, providers, reps);
                 }
                 ColdEnd::RestoreMask { next, .. } => {
@@ -463,12 +474,12 @@ impl Machine<'_, '_> {
     pub(super) fn fiber_refs_for_spawn(
         &mut self,
         fid: usize,
-    ) -> Result<BTreeMap<String, Value>, Error> {
+    ) -> Result<flick_vm_core::StringMap<FlatVal>, Error> {
         if fid == self.active_fiber {
             return self.snapshot_fiber_refs();
         }
         let Some(ctx) = self.parked_fibers.get(&fid) else {
-            return Ok(BTreeMap::new());
+            return Ok(flick_vm_core::StringMap::new());
         };
         snapshot_fiber_refs(self.heap, &ctx.fiber_refs)
     }
@@ -482,8 +493,9 @@ impl Machine<'_, '_> {
             .and_then(|c| c.current_evidence)
     }
 
-    pub(super) fn cleanup_coords_and_groups(&mut self, roots: &mut Vec<Value>) {
+    pub(super) fn cleanup_coords_and_groups(&mut self, roots: &mut Vec<FlatVal>) {
         cleanup_coords_and_groups(
+            self.heap,
             &mut self.deferreds,
             &mut self.cached_cells,
             &mut self.coords,

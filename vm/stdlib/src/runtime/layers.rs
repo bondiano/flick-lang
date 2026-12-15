@@ -1,6 +1,5 @@
 //! Tier-neutral `Layer` constructors, static layer evaluation, and service lookup.
 
-use std::collections::BTreeMap;
 use std::mem;
 
 use flick_core::ir::memory::LayerIntrinsic;
@@ -154,7 +153,7 @@ pub fn eval_layer_ctor(
 }
 
 pub fn eval_static_layer_to_context(heap: &mut Heap, layer: Value) -> Result<Value, Error> {
-    let mut map: BTreeMap<String, Value> = BTreeMap::new();
+    let mut map: flick_vm_core::StringMap<Value> = flick_vm_core::StringMap::new();
     let mut stack = vec![layer];
     while let Some(v) = stack.pop() {
         let Value::Object(tok) = &v else {

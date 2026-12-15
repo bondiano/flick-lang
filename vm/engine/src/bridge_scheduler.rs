@@ -1,7 +1,7 @@
 //! Engine adapters for `flick-vm-kernel` cooperative scheduler, timers,
 //! `TestClock` stepping, child completion, and root defect combining.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::{
@@ -9,9 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::sandbox::{LimitKind, WallDeadline};
-use flick_vm_core::{CauseToken, Error, Heap, OwnerHandle, Value};
 use flick_vm_kernel::OwnerEvidence;
 use flick_vm_kernel::scheduler::{self as kernel_scheduler, SchedulerHost};
 use flick_vm_kernel::scheduler_fibers;
@@ -21,8 +22,8 @@ use flick_vm_stdlib::DEFAULT_VIRTUAL_NOW_NS;
 use flick_vm_stdlib::HostMode;
 
 use super::machine::{
-    ColdEnd, End, FiberContext, FiberOutcome, FiberRecord, Machine, OwnerState, RegVal,
-    TestClockAdvance, TimerAction, TimerEntry,
+    ColdEnd, End, FiberContext, FiberOutcome, FiberRecord, Machine, OwnerState, TestClockAdvance,
+    TimerAction, TimerEntry,
 };
 
 /// Max OS sleep slice while waiting on a live host timer.
@@ -30,7 +31,10 @@ use super::machine::{
 const LIVE_TIMER_POLL_SLICE_NS: u64 = 1_000_000;
 
 impl SchedulerHost for Machine<'_, '_> {
-    type Val = RegVal;
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Binding = usize;
     type FiberCtx = FiberContext;
 
@@ -62,7 +66,7 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.next_timer
     }
 
-    fn s_timers_mut(&mut self) -> &mut BTreeMap<(u64, usize), TimerEntry> {
+    fn s_timers_mut(&mut self) -> &mut flick_vm_core::KeyedSlab<(u64, usize), TimerEntry> {
         &mut self.timers
     }
 
@@ -70,15 +74,15 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.run_queue
     }
 
-    fn s_parked_fibers_mut(&mut self) -> &mut BTreeMap<usize, FiberContext> {
+    fn s_parked_fibers_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberContext> {
         &mut self.parked_fibers
     }
 
-    fn s_fiber_table(&self) -> &BTreeMap<usize, FiberRecord> {
+    fn s_fiber_table(&self) -> &flick_vm_core::IdMap<FiberRecord> {
         &self.fiber_table
     }
 
-    fn s_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord> {
+    fn s_fiber_table_mut(&mut self) -> &mut flick_vm_core::IdMap<FiberRecord> {
         &mut self.fiber_table
     }
 
@@ -86,7 +90,7 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.owners
     }
 
-    fn s_root_defects_mut(&mut self) -> &mut Vec<CauseToken> {
+    fn s_root_defects_mut(&mut self) -> &mut Vec<FlatCause> {
         &mut self.root_defects
     }
 
@@ -94,20 +98,20 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self.test_clock_waiter
     }
 
-    fn s_fiber_refs(&self) -> &BTreeMap<String, Value> {
+    fn s_fiber_refs(&self) -> &flick_vm_core::StringMap<FlatVal> {
         &self.fiber_refs
     }
 
-    fn s_heap_mut(&mut self) -> &mut Heap {
+    fn s_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
-    fn s_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64) {
+    fn s_heap_and_fuel_mut(&mut self) -> (&mut FlatHeap, &mut u64) {
         (self.heap, &mut self.fuel)
     }
 
-    fn s_owner_handle(&self, owner: usize) -> OwnerHandle {
-        self.owner_handle(owner)
+    fn s_owner_evidence(&self, owner: usize) -> OwnerEvidence {
+        self.owner_evidence(owner)
     }
 
     fn s_is_sync_task_active(&self) -> bool {
@@ -213,11 +217,16 @@ impl SchedulerHost for Machine<'_, '_> {
         self.switch_to_fiber(next_id);
     }
 
-    fn s_wake_fiber_with_value(&mut self, fib: usize, dst: usize, val: Value) -> Result<(), Error> {
+    fn s_wake_fiber_with_value(
+        &mut self,
+        fib: usize,
+        dst: usize,
+        val: FlatVal,
+    ) -> Result<(), Error> {
         self.wake_fiber_with_value(fib, dst, val)
     }
 
-    fn s_wake_fiber_with_failure(&mut self, fib: usize, cause: CauseToken) -> Result<(), Error> {
+    fn s_wake_fiber_with_failure(&mut self, fib: usize, cause: FlatCause) -> Result<(), Error> {
         self.wake_fiber_with_failure(fib, cause)
     }
 
@@ -255,9 +264,9 @@ impl SchedulerHost for Machine<'_, '_> {
         &mut self,
         owner: usize,
         evidence: OwnerEvidence,
-        callback: Value,
-        cause_val: Value,
-        services: Vec<Value>,
+        callback: FlatVal,
+        cause_val: FlatVal,
+        services: Vec<FlatVal>,
     ) -> Result<usize, Error> {
         self.spawn_applied_fiber(owner, Some(evidence), callback, cause_val, services, 1)
     }
@@ -359,8 +368,8 @@ impl Machine<'_, '_> {
 
     pub(super) fn combine_root_defects(
         &mut self,
-        base: Option<CauseToken>,
-    ) -> Result<Option<CauseToken>, Error> {
+        base: Option<FlatCause>,
+    ) -> Result<Option<FlatCause>, Error> {
         scheduler_fibers::combine_root_defects(self, base)
     }
 
@@ -368,7 +377,7 @@ impl Machine<'_, '_> {
         scheduler_fibers::complete_child_fiber(self, outcome)
     }
 
-    pub(super) fn fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Value, Error> {
+    pub(super) fn fiber_outcome_to_exit(&mut self, fid: usize) -> Result<FlatVal, Error> {
         scheduler_fibers::fiber_outcome_to_exit(self, fid)
     }
 }

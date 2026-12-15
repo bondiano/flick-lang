@@ -17,8 +17,10 @@ pub mod causes;
 pub mod cli_data;
 pub mod debug;
 pub mod dict_labels;
+pub mod flat;
 pub mod heap;
 pub mod heap_snap;
+pub mod keyed_slab;
 pub mod native_handle;
 pub mod outcome;
 pub mod plugins_abi;
@@ -44,6 +46,7 @@ pub use heap::{
     Value, VarHandle, charge_fuel_u64, patterns, tag_eq_con_parts, tagged_boundary,
     value_inline_bytes,
 };
+pub use keyed_slab::{IdMap, KeyedSlab, StringMap};
 #[cfg(not(target_arch = "wasm32"))]
 pub use native_handle::NativeFinalizer;
 pub use native_handle::NativeHandle;

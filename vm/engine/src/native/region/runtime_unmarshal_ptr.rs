@@ -1,4 +1,4 @@
-//! Pointer object decoding for iterative Wasm -> `reference::Heap` unmarshaling.
+//! Pointer object decoding for iterative Wasm -> [`FlatHeap`] unmarshaling.
 
 #![cfg(feature = "wasm-region-emit")]
 
@@ -13,7 +13,8 @@ use super::runtime_unmarshal::UnmarshalWork;
 use crate::native::backend::ArenaHost;
 use crate::native::hooks::RegionBailoutKind;
 use crate::opcode::Prepared as EnginePrepared;
-use flick_vm_core::{AsciiState, Data, Heap, Value};
+use flick_vm_core::AsciiState;
+use flick_vm_core::flat::{FlatHeap, FlatVal};
 
 #[expect(
     clippy::too_many_lines,
@@ -21,11 +22,11 @@ use flick_vm_core::{AsciiState, Data, Heap, Value};
 )]
 pub(super) fn visit_ptr(
     host: &dyn ArenaHost,
-    heap: &mut Heap,
+    heap: &mut FlatHeap,
     bytecode: &EnginePrepared,
     ptr: u32,
     work: &mut Vec<UnmarshalWork>,
-    results: &mut Vec<Value>,
+    results: &mut Vec<FlatVal>,
 ) -> Result<(), RegionBailoutKind> {
     let hdr0 = host.read_u32(ptr).ok_or(RegionBailoutKind::Trap)?;
     let kind = hdr0 & OBJ_KIND_MASK;
@@ -43,10 +44,7 @@ pub(super) fn visit_ptr(
             } else {
                 AsciiState::Unknown
             };
-            let val = heap
-                .try_alloc_string(s, ascii_state)
-                .map_err(|_| RegionBailoutKind::Guard)?;
-            results.push(val);
+            results.push(heap.alloc_string_with_ascii(s, ascii_state));
         }
         OBJ_UTF16 => {
             let len = aux as usize;
@@ -57,22 +55,19 @@ pub(super) fn visit_ptr(
             for i in 0..len {
                 units.push(u16::from_le_bytes([raw[i * 2], raw[i * 2 + 1]]));
             }
-            let val = heap
-                .try_allocate(Data::Utf16(units))
-                .map_err(|_| RegionBailoutKind::Guard)?;
-            results.push(val);
+            results.push(heap.alloc_utf16(units));
         }
         OBJ_BOXED_F64 => {
             let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
-            results.push(Value::Float(f64::from_bits(bits)));
+            results.push(heap.from_float(f64::from_bits(bits)));
         }
         OBJ_I64 => {
             let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
-            results.push(Value::Int64(bits as i64));
+            results.push(heap.from_int64(bits as i64));
         }
         OBJ_U64 => {
             let bits = host.read_u64(ptr + 8).ok_or(RegionBailoutKind::Trap)?;
-            results.push(Value::UInt64(bits));
+            results.push(heap.from_uint64(bits));
         }
         OBJ_TAGGED => {
             let tag = resolve_tag(host, aux)?;

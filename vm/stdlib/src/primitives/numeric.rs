@@ -135,20 +135,27 @@ fn hash_string(text: &str, fuel: Fuel<'_>) -> Result<u32, Error> {
     hash_utf16(&units, fuel)
 }
 
-fn hash_utf16(units: &[u16], fuel: Fuel<'_>) -> Result<u32, Error> {
+pub fn hash_utf16_units<F>(units: &[u16], mut charge_one: F) -> Result<u32, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
     let mut hash = 5381_u32;
     for &unit in units.iter().rev() {
-        charge(fuel, 1)?;
+        charge_one()?;
         hash = hash.wrapping_mul(33) ^ u32::from(unit);
     }
-    Ok(optimize(hash))
+    Ok(hash_optimize(hash))
 }
 
-fn hash_number(value: f64) -> i32 {
+fn hash_utf16(units: &[u16], fuel: Fuel<'_>) -> Result<u32, Error> {
+    hash_utf16_units(units, || charge(fuel, 1))
+}
+
+pub fn hash_number(value: f64) -> i32 {
     // Decimal integer parsing recognizes exactly the signed-32-bit fast path,
     // including either zero, without a saturating float-to-integer conversion.
     if let Ok(integer) = value.to_string().parse::<i32>() {
-        return signed(optimize(unsigned(integer)));
+        return hash_signed(hash_optimize(hash_unsigned(integer)));
     }
     let bits = if value.is_nan() {
         0x7ff8_0000_0000_0000
@@ -158,10 +165,10 @@ fn hash_number(value: f64) -> i32 {
     let bytes = bits.to_be_bytes();
     let high = u32::from_be_bytes(bytes[..4].try_into().expect("high word"));
     let low = u32::from_be_bytes(bytes[4..].try_into().expect("low word"));
-    signed(optimize(combine(high, low)))
+    hash_signed(hash_optimize(hash_combine(high, low)))
 }
 
-fn native_tag(id: &str) -> String {
+pub fn native_tag(id: &str) -> String {
     let hash = id.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
     });
@@ -172,26 +179,48 @@ fn native_tag(id: &str) -> String {
     )
 }
 
-fn unsigned(value: i32) -> u32 {
+#[must_use]
+pub const fn hash_unsigned(value: i32) -> u32 {
     u32::from_ne_bytes(value.to_ne_bytes())
 }
-fn signed(value: u32) -> i32 {
+#[must_use]
+pub const fn hash_signed(value: u32) -> i32 {
     i32::from_ne_bytes(value.to_ne_bytes())
 }
-fn optimize(value: u32) -> u32 {
+#[must_use]
+pub const fn hash_optimize(value: u32) -> u32 {
     (value & 0xbfff_ffff) | ((value >> 1) & 0x4000_0000)
 }
-fn mix(value: u32) -> u32 {
+#[must_use]
+pub const fn hash_mix(value: u32) -> u32 {
     let mut value = value ^ (value >> 16);
     value = value.wrapping_mul(0x85eb_ca6b);
     value ^= value >> 13;
     value = value.wrapping_mul(0xc2b2_ae35);
     value ^ (value >> 16)
 }
+#[must_use]
+pub const fn hash_combine(left: u32, right: u32) -> u32 {
+    hash_mix(
+        left.wrapping_mul(0x9e37_79b1)
+            .wrapping_add(right.wrapping_mul(0x85eb_ca6b)),
+    )
+}
+
+fn unsigned(value: i32) -> u32 {
+    hash_unsigned(value)
+}
+fn signed(value: u32) -> i32 {
+    hash_signed(value)
+}
+fn optimize(value: u32) -> u32 {
+    hash_optimize(value)
+}
+fn mix(value: u32) -> u32 {
+    hash_mix(value)
+}
 fn combine(left: u32, right: u32) -> u32 {
-    mix(left
-        .wrapping_mul(0x9e37_79b1)
-        .wrapping_add(right.wrapping_mul(0x85eb_ca6b)))
+    hash_combine(left, right)
 }
 
 fn hamt_walk_key(h: i32) -> u64 {

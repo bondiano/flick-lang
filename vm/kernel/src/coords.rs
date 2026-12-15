@@ -2,86 +2,103 @@
 //! `Fiber.*_all`, `race*`, `timeout*`) and parent-interrupt propagation across
 //! Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+use std::fmt;
 
 use flick_core::ir::memory::AsyncIntrinsic;
-use flick_vm_core::{CauseToken, Data, DefectSpec, Error, Heap, Value};
-use flick_vm_stdlib::runtime::coop as std_coop;
+use flick_vm_core::{DefectSpec, Error};
 
 use crate::async_types::{
     AllMode, CoordKind, CoordState, FiberOutcome, FiberRecord, FiberWaitKind, FiberWaiter,
     LayerBuildTarget, ParkReason, TimeoutKind, TimerAction,
 };
 use crate::evidence::OwnerEvidence;
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::race::{exec_timeout, start_race_tasks};
+use crate::value::{KernelCause, KernelValue};
 
 /// Host interface connecting Reference and Engine `Machine`s to structured
 /// concurrency coordinator launching, completion, and interruption.
 pub trait CoordHost {
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
 
-    fn c_heap(&self) -> &Heap;
-    fn c_heap_mut(&mut self) -> &mut Heap;
-    fn c_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64);
+    fn c_execution(&self) -> usize;
+    fn c_heap(&self) -> &Self::Heap;
+    fn c_heap_mut(&mut self) -> &mut Self::Heap;
+    fn c_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
     fn c_active_fiber(&self) -> usize;
     fn c_current_owner(&self) -> usize;
     fn c_current_evidence(&self) -> Option<OwnerEvidence>;
     fn c_owners_add_finalizer_close_child(&mut self, parent_owner: usize, child_owner: usize);
-    fn c_coords_mut(&mut self) -> &mut BTreeMap<usize, CoordState<Self::Binding>>;
+    fn c_coords_mut(
+        &mut self,
+    ) -> &mut flick_vm_core::IdMap<CoordState<Self::Binding, Self::Val, Self::Cause>>;
     fn c_next_coord_mut(&mut self) -> &mut usize;
-    fn c_fiber_table(&self) -> &BTreeMap<usize, FiberRecord<Self::Binding>>;
-    fn c_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord<Self::Binding>>;
+    fn c_fiber_table(
+        &self,
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    fn c_fiber_table_mut(
+        &mut self,
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
 
-    fn c_fiber_id_of(&self, val: &Value) -> Result<usize, Error>;
-    fn c_fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Value, Error>;
+    fn c_fiber_id_of(&self, val: &Self::Val) -> Result<usize, Error>;
+    fn c_fiber_outcome_to_exit(&mut self, fid: usize) -> Result<Self::Val, Error>;
     fn c_check_active_interrupt(&mut self) -> Result<bool, Error>;
-    fn c_snapshot_active_services(&mut self) -> Result<Vec<Value>, Error>;
-    fn c_snapshot_fiber_refs(&mut self) -> Result<BTreeMap<String, Value>, Error>;
-    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Value>, Error>;
-    fn c_fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Value>, Error>;
+    fn c_snapshot_active_services(&mut self) -> Result<Vec<Self::Val>, Error>;
+    fn c_snapshot_fiber_refs(&mut self) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
+    fn c_fiber_services_for_spawn(&mut self, fid: usize) -> Result<Vec<Self::Val>, Error>;
+    fn c_fiber_refs_for_spawn(
+        &mut self,
+        fid: usize,
+    ) -> Result<flick_vm_core::StringMap<Self::Val>, Error>;
     fn c_fiber_evidence(&self, fid: usize) -> Option<OwnerEvidence>;
     fn c_spawn_raw_fiber(
         &mut self,
         owner: usize,
         evidence: Option<OwnerEvidence>,
-        task: Value,
-        services: Vec<Value>,
-        refs: BTreeMap<String, Value>,
+        task: Self::Val,
+        services: Vec<Self::Val>,
+        refs: flick_vm_core::StringMap<Self::Val>,
         parent_mask: usize,
     ) -> Result<usize, Error>;
     fn c_request_interrupt(&mut self, fiber: usize, by: u64) -> Result<(), Error>;
-    fn c_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error>;
+    fn c_interrupt_cause(&mut self, by: u64) -> Result<Self::Cause, Error>;
     fn c_register_timer(&mut self, delay_ns: u64, action: TimerAction<Self::Binding>) -> usize;
     fn c_cancel_timer(&mut self, timer_id: usize);
-    fn c_park_current(&mut self, reason: ParkReason<Self::Binding>) -> Result<(), Error>;
-    fn c_store_val(&mut self, binding: Self::Binding, val: Value) -> Result<(), Error>;
+    fn c_park_current(&mut self, reason: ParkReason<Self::Binding, Self::Id>) -> Result<(), Error>;
+    fn c_store_val(&mut self, binding: Self::Binding, val: Self::Val) -> Result<(), Error>;
     fn c_store_unit(&mut self, binding: Self::Binding) -> Result<(), Error>;
-    fn c_set_failure_elected(&mut self, cause: CauseToken);
+    fn c_set_failure_elected(&mut self, cause: Self::Cause);
     fn c_raise_defect(&mut self, defect: DefectSpec) -> Result<(), Error>;
     fn c_wake_fiber_with_value(
         &mut self,
         fiber: usize,
         binding: Self::Binding,
-        val: Value,
+        val: Self::Val,
     ) -> Result<(), Error>;
-    fn c_wake_fiber_with_failure(&mut self, fiber: usize, cause: CauseToken) -> Result<(), Error>;
+    fn c_wake_fiber_with_failure(&mut self, fiber: usize, cause: Self::Cause) -> Result<(), Error>;
     fn c_wake_fiber_build_value(
         &mut self,
         fiber: usize,
         target: LayerBuildTarget<Self::Binding>,
-        val: Value,
+        val: Self::Val,
     ) -> Result<(), Error>;
     fn c_wake_fiber_build_failure(
         &mut self,
         fiber: usize,
         target: LayerBuildTarget<Self::Binding>,
-        cause: CauseToken,
+        cause: Self::Cause,
     ) -> Result<(), Error>;
     fn c_wake_fiber_run_task(
         &mut self,
         fiber: usize,
         binding: Self::Binding,
-        task: Value,
+        task: Self::Val,
     ) -> Result<(), Error>;
     fn c_wake_owner_closer(&mut self, owner: usize);
 }
@@ -94,45 +111,18 @@ pub fn alloc_coord_id<H: CoordHost>(host: &mut H) -> usize {
 }
 
 /// Decodes a `Concurrency` ADT (`Sequential`, `Unbounded`, `Bounded(n)`).
-pub fn decode_concurrency(heap: &Heap, val: &Value) -> Result<usize, Error> {
-    let Value::Object(tok) = val else {
-        return Ok(1);
-    };
-    let Data::Tagged { tag, fields, .. } = &heap.object(tok.id())?.data else {
-        return Ok(1);
-    };
-    if tag.ends_with(".Sequential") {
-        Ok(1)
-    } else if tag.ends_with(".Unbounded") {
-        Ok(0)
-    } else if tag.ends_with(".Bounded") {
-        match fields.first() {
-            Some(Value::Int(n)) if *n > 0 =>
-            {
-                #[expect(clippy::cast_sign_loss, reason = "checked > 0")]
-                Ok(*n as usize)
-            }
-            _ => Ok(1),
-        }
-    } else {
-        Ok(1)
-    }
+pub fn decode_concurrency<H: KernelRuntimeHeap>(heap: &H, val: &H::Val) -> Result<usize, Error> {
+    heap.k_decode_concurrency(val)
 }
 
 /// Extracts fiber IDs from a Flick list of fiber handles.
 pub fn extract_fiber_list<H: CoordHost>(
     host: &mut H,
-    list_val: Value,
+    list_val: H::Val,
 ) -> Result<Vec<usize>, Error> {
-    let (backing_id, offset, len) = host.c_heap().list_view(&list_val)?;
-    let mut ids = Vec::with_capacity(len);
-    for i in offset..offset + len {
-        let Data::Tagged { fields, .. } = &host.c_heap().object(backing_id)?.data else {
-            unreachable!("list_view verified tagged list")
-        };
-        ids.push(host.c_fiber_id_of(&fields[i])?);
-    }
-    host.c_heap_mut().drop_value(list_val)?;
+    let exec = host.c_execution();
+    let ids = host.c_heap().k_extract_fiber_list(exec, &list_val)?;
+    host.c_heap_mut().k_drop(list_val)?;
     Ok(ids)
 }
 
@@ -140,7 +130,7 @@ pub fn extract_fiber_list<H: CoordHost>(
 pub fn exec_parallel_race_intrinsic<H: CoordHost>(
     host: &mut H,
     op: AsyncIntrinsic,
-    operands: &mut Vec<Value>,
+    operands: &mut Vec<H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
     match op {
@@ -152,40 +142,40 @@ pub fn exec_parallel_race_intrinsic<H: CoordHost>(
         AsyncIntrinsic::ParallelAll => {
             let list_val = operands.pop().expect("parallel_all tasks");
             let limit_val = operands.pop().expect("parallel_all limit");
-            let Value::Int(limit) = limit_val else {
-                host.c_heap_mut().drop_value(list_val)?;
+            let Some(limit) = limit_val.as_int() else {
+                host.c_heap_mut().k_drop_values(vec![limit_val, list_val])?;
                 return Err(Error::ExpectedInt);
             };
             if limit <= 0 {
-                host.c_heap_mut().drop_value(list_val)?;
+                host.c_heap_mut().k_drop(list_val)?;
                 return host.c_raise_defect(DefectSpec::custom(format!(
                     "RangeError: parallel_all needs a positive finite integer limit, not {limit}"
                 )));
             }
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             #[expect(clippy::cast_sign_loss, reason = "checked limit > 0")]
             start_parallel_tasks(host, tasks, AllMode::List, limit as usize, binding)
         }
         AsyncIntrinsic::ParallelResults => {
             let list_val = operands.pop().expect("parallel tasks");
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             start_parallel_tasks(host, tasks, AllMode::Results, 0, binding)
         }
         AsyncIntrinsic::ParallelExits => {
             let list_val = operands.pop().expect("parallel tasks");
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             start_parallel_tasks(host, tasks, AllMode::Exits, 0, binding)
         }
         AsyncIntrinsic::EffectAll => {
             let list_val = operands.pop().expect("effect all tasks");
             let conc_val = operands.pop().expect("concurrency");
             let limit = decode_concurrency(host.c_heap(), &conc_val)?;
-            host.c_heap_mut().drop_value(conc_val)?;
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            host.c_heap_mut().k_drop(conc_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             start_parallel_tasks(host, tasks, AllMode::List, limit, binding)
         }
         AsyncIntrinsic::RaceSuccess => {
@@ -200,14 +190,14 @@ pub fn exec_parallel_race_intrinsic<H: CoordHost>(
         }
         AsyncIntrinsic::RaceAll => {
             let list_val = operands.pop().expect("race tasks");
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             start_race_tasks(host, tasks, true, binding)
         }
         AsyncIntrinsic::RaceAllFirst => {
             let list_val = operands.pop().expect("race tasks");
-            let tasks = std_coop::clone_list_values(host.c_heap_mut(), &list_val)?;
-            host.c_heap_mut().drop_value(list_val)?;
+            let tasks = host.c_heap_mut().k_clone_list(&list_val)?;
+            host.c_heap_mut().k_drop(list_val)?;
             start_race_tasks(host, tasks, false, binding)
         }
         AsyncIntrinsic::Timeout => {
@@ -240,19 +230,19 @@ pub fn exec_parallel_race_intrinsic<H: CoordHost>(
 pub fn exec_fiber_all<H: CoordHost>(
     host: &mut H,
     mode: AllMode,
-    list_val: Value,
+    list_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let ids = extract_fiber_list(host, list_val)?;
     if ids.is_empty() {
-        let empty = host.c_heap_mut().construct("$list", vec![])?;
+        let empty = host.c_heap_mut().k_alloc_list(vec![])?;
         return host.c_store_val(binding, empty);
     }
     let coord_id = alloc_coord_id(host);
     let parent = host.c_active_fiber();
     let mut pending = 0;
-    let mut results: Vec<Option<Value>> = (0..ids.len()).map(|_| None).collect();
-    let mut first_failure: Option<CauseToken> = None;
+    let mut results: Vec<Option<H::Val>> = (0..ids.len()).map(|_| None).collect();
+    let mut first_failure: Option<H::Cause> = None;
     for (idx, fid) in ids.iter().copied().enumerate() {
         let running = host
             .c_fiber_table()
@@ -272,13 +262,13 @@ pub fn exec_fiber_all<H: CoordHost>(
         } else if matches!(mode, AllMode::AwaitAll) {
             results[idx] = Some(host.c_fiber_outcome_to_exit(fid)?);
         } else {
-            enum OutcomeCopy {
-                Ok(Value),
-                Fail(flick_vm_core::ObjectId),
+            enum OutcomeCopy<V, Id> {
+                Ok(V),
+                Fail(Id),
                 None,
             }
             let copy = match &host.c_fiber_table()[&fid].outcome {
-                FiberOutcome::Success(v) => OutcomeCopy::Ok(v.representation()),
+                FiberOutcome::Success(v) => OutcomeCopy::Ok(v.clone_rep()),
                 FiberOutcome::Failure(c) if first_failure.is_none() => {
                     OutcomeCopy::Fail(c.object_id())
                 }
@@ -286,10 +276,10 @@ pub fn exec_fiber_all<H: CoordHost>(
             };
             match copy {
                 OutcomeCopy::Ok(rep) => {
-                    results[idx] = Some(host.c_heap_mut().dup(&rep)?);
+                    results[idx] = Some(host.c_heap_mut().k_dup(&rep)?);
                 }
                 OutcomeCopy::Fail(cid) => {
-                    first_failure = Some(host.c_heap_mut().dup_cause_id(cid)?);
+                    first_failure = Some(host.c_heap_mut().k_dup_cause_id(cid)?);
                 }
                 OutcomeCopy::None => {}
             }
@@ -298,15 +288,15 @@ pub fn exec_fiber_all<H: CoordHost>(
     if pending == 0 {
         if let Some(cause) = first_failure {
             host.c_heap_mut()
-                .drop_values(results.into_iter().flatten().collect())?;
+                .k_drop_values(results.into_iter().flatten().collect())?;
             host.c_set_failure_elected(cause);
             return Ok(());
         }
-        let items: Vec<Value> = results
+        let items: Vec<H::Val> = results
             .into_iter()
-            .map(|o| o.unwrap_or(Value::Unit))
+            .map(|o| o.unwrap_or_else(H::Val::unit))
             .collect();
-        let list = host.c_heap_mut().construct("$list", items)?;
+        let list = host.c_heap_mut().k_alloc_list(items)?;
         return host.c_store_val(binding, list);
     }
     let stopping = first_failure.is_some();
@@ -333,7 +323,7 @@ pub fn exec_fiber_all<H: CoordHost>(
 
 pub fn exec_fiber_interrupt_all<H: CoordHost>(
     host: &mut H,
-    list_val: Value,
+    list_val: H::Val,
     by: Option<u64>,
     binding: H::Binding,
 ) -> Result<(), Error> {
@@ -373,7 +363,7 @@ pub fn exec_fiber_interrupt_all<H: CoordHost>(
             target: LayerBuildTarget::Local(binding),
             kind: CoordKind::WaitAll {
                 pending,
-                done_value: Value::Unit,
+                done_value: H::Val::unit(),
             },
         },
     );
@@ -382,23 +372,23 @@ pub fn exec_fiber_interrupt_all<H: CoordHost>(
 
 pub fn start_parallel_tasks<H: CoordHost>(
     host: &mut H,
-    tasks: Vec<Value>,
+    tasks: Vec<H::Val>,
     mode: AllMode,
     limit: usize,
     binding: H::Binding,
 ) -> Result<(), Error> {
     if tasks.is_empty() {
-        let empty = host.c_heap_mut().construct("$list", vec![])?;
+        let empty = host.c_heap_mut().k_alloc_list(vec![])?;
         return host.c_store_val(binding, empty);
     }
     match host.c_check_active_interrupt() {
         Ok(true) => {
-            host.c_heap_mut().drop_values(tasks)?;
+            host.c_heap_mut().k_drop_values(tasks)?;
             return Ok(());
         }
         Ok(false) => {}
         Err(err) => {
-            host.c_heap_mut().drop_values(tasks)?;
+            host.c_heap_mut().k_drop_values(tasks)?;
             return Err(err);
         }
     }
@@ -420,7 +410,7 @@ pub fn start_parallel_tasks<H: CoordHost>(
         }
         children.push(cid);
     }
-    let queued: VecDeque<(usize, Value)> = iter.collect();
+    let queued: VecDeque<(usize, H::Val)> = iter.collect();
     host.c_coords_mut().insert(
         coord_id,
         CoordState {

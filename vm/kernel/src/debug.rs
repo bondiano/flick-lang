@@ -1,17 +1,27 @@
 //! Shared debugger step hooks (`saw_failure`, `stops_on_failure`,
 //! `blocks_native`) across Reference and Engine VMs.
 
-use flick_vm_core::debug::{DebugRun, raised_defect};
-use flick_vm_core::{CauseToken, Error, Heap};
+use std::fmt;
+
+use flick_vm_core::Error;
+use flick_vm_core::debug::DebugRun;
+
+use crate::kernel_heap::KernelHeap;
+use crate::value::{KernelCause, KernelValue};
 
 /// Host interface exposing attached debugger run state and failure inspection.
 pub trait DebugHost {
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
+
     fn take_debug_run(&mut self) -> Option<Box<DebugRun>>;
     fn set_debug_run(&mut self, run: Option<Box<DebugRun>>);
     fn debug_run(&self) -> Option<&DebugRun>;
     fn debug_run_mut(&mut self) -> Option<&mut DebugRun>;
-    fn failure_cause(&self) -> Option<&CauseToken>;
-    fn debug_heap(&self) -> &Heap;
+    fn failure_cause(&self) -> Option<&Self::Cause>;
+    fn debug_heap(&self) -> &Self::Heap;
 }
 
 /// Evaluates `DebugRun::before` cleanly by temporarily extracting and restoring
@@ -31,7 +41,7 @@ pub fn debug_stops_before_with<H: DebugHost>(
 
 /// Tells the attached debugger the cause a failure was elected to.
 pub fn debug_saw_failure<H: DebugHost>(host: &mut H) {
-    let id = host.failure_cause().map(CauseToken::object_id);
+    let id = host.failure_cause().map(KernelCause::debug_object_id);
     if let (Some(run), Some(id)) = (host.debug_run_mut(), id) {
         run.saw_failure(id);
     }
@@ -45,8 +55,9 @@ pub fn debug_stops_on_failure<H: DebugHost>(host: &mut H) -> Result<bool, Error>
         return Ok(false);
     };
     let cause = host.failure_cause().expect("raised failure");
-    let stop = match raised_defect(host.debug_heap(), cause)? {
-        Some(defect) => run.on_failure(cause.object_id(), defect),
+    let dbg_id = cause.debug_object_id();
+    let stop = match host.debug_heap().k_raised_defect(cause)? {
+        Some(defect) => run.on_failure(dbg_id, defect),
         None => false,
     };
     host.set_debug_run(Some(run));

@@ -1,20 +1,25 @@
 //! Shared cooperative scheduler, timer queue, and `TestClock` stepping across
 //! Reference and Engine VMs.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+use std::fmt;
 
-use flick_vm_core::{CauseToken, Error, Heap, OwnerHandle, Value};
+use flick_vm_core::Error;
 use flick_vm_stdlib::{FIBER_QUANTUM, QUANTUM_VIRTUAL_NS};
 
 use crate::async_types::{FiberRecord, ParkReason, TestClockAdvance, TimerAction, TimerEntry};
 use crate::evidence::OwnerEvidence;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
 use crate::scopes::OwnerState;
-use crate::value::KernelValue;
+use crate::value::{KernelCause, KernelValue};
 
 /// Host abstraction implemented by Reference and Engine `Machine` types to drive
 /// shared scheduling, quantum preemption, timers, and child-fiber completion.
 pub trait SchedulerHost {
-    type Val: KernelValue;
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
     type FiberCtx;
 
@@ -25,19 +30,25 @@ pub trait SchedulerHost {
     fn s_virtual_now_ns(&self) -> u64;
     fn s_virtual_now_ns_mut(&mut self) -> &mut u64;
     fn s_next_timer_mut(&mut self) -> &mut usize;
-    fn s_timers_mut(&mut self) -> &mut BTreeMap<(u64, usize), TimerEntry<Self::Binding>>;
+    fn s_timers_mut(
+        &mut self,
+    ) -> &mut flick_vm_core::KeyedSlab<(u64, usize), TimerEntry<Self::Binding>>;
     fn s_run_queue_mut(&mut self) -> &mut VecDeque<usize>;
-    fn s_parked_fibers_mut(&mut self) -> &mut BTreeMap<usize, Self::FiberCtx>;
-    fn s_fiber_table(&self) -> &BTreeMap<usize, FiberRecord<Self::Binding>>;
-    fn s_fiber_table_mut(&mut self) -> &mut BTreeMap<usize, FiberRecord<Self::Binding>>;
-    fn s_owners_mut(&mut self) -> &mut [OwnerState<Self::Val>];
-    fn s_root_defects_mut(&mut self) -> &mut Vec<CauseToken>;
+    fn s_parked_fibers_mut(&mut self) -> &mut flick_vm_core::IdMap<Self::FiberCtx>;
+    fn s_fiber_table(
+        &self,
+    ) -> &flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    fn s_fiber_table_mut(
+        &mut self,
+    ) -> &mut flick_vm_core::IdMap<FiberRecord<Self::Binding, Self::Val, Self::Cause, Self::Id>>;
+    fn s_owners_mut(&mut self) -> &mut [OwnerState<Self::Val, Self::Cause, Self::Id>];
+    fn s_root_defects_mut(&mut self) -> &mut Vec<Self::Cause>;
     fn s_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance<Self::Binding>>;
-    fn s_fiber_refs(&self) -> &BTreeMap<String, Value>;
-    fn s_heap_mut(&mut self) -> &mut Heap;
-    fn s_heap_and_fuel_mut(&mut self) -> (&mut Heap, &mut u64);
+    fn s_fiber_refs(&self) -> &flick_vm_core::StringMap<Self::Val>;
+    fn s_heap_mut(&mut self) -> &mut Self::Heap;
+    fn s_heap_and_fuel_mut(&mut self) -> (&mut Self::Heap, &mut u64);
 
-    fn s_owner_handle(&self, owner: usize) -> OwnerHandle;
+    fn s_owner_evidence(&self, owner: usize) -> OwnerEvidence;
     fn s_is_sync_task_active(&self) -> bool;
     fn s_interrupt_requested(&self) -> Option<u64>;
     fn s_has_modify_or_global_frame(&self) -> bool;
@@ -62,9 +73,9 @@ pub trait SchedulerHost {
         &mut self,
         fib: usize,
         binding: Self::Binding,
-        val: Value,
+        val: Self::Val,
     ) -> Result<(), Error>;
-    fn s_wake_fiber_with_failure(&mut self, fib: usize, cause: CauseToken) -> Result<(), Error>;
+    fn s_wake_fiber_with_failure(&mut self, fib: usize, cause: Self::Cause) -> Result<(), Error>;
     fn s_wake_owner_closer(&mut self, owner: usize);
     fn s_on_timeout_timer(&mut self, coord_id: usize) -> Result<(), Error>;
     fn s_on_group_child_done(
@@ -84,9 +95,9 @@ pub trait SchedulerHost {
         &mut self,
         owner: usize,
         evidence: OwnerEvidence,
-        callback: Value,
-        cause_val: Value,
-        services: Vec<Value>,
+        callback: Self::Val,
+        cause_val: Self::Val,
+        services: Vec<Self::Val>,
     ) -> Result<usize, Error>;
 }
 
@@ -188,15 +199,19 @@ fn is_stalled<H: SchedulerHost>(host: &H, active_finished: bool) -> bool {
 }
 
 fn prevent_scheduler_yield_active<H: SchedulerHost>(host: &H) -> bool {
-    matches!(
-        host.s_fiber_refs().get("flick/Scheduler/PreventYield"),
-        Some(Value::Bool(true))
-    )
+    host.s_fiber_refs()
+        .get("flick/Scheduler/PreventYield")
+        .and_then(KernelValue::as_bool)
+        == Some(true)
 }
 
 fn active_max_ops_before_yield<H: SchedulerHost>(host: &H) -> u32 {
-    match host.s_fiber_refs().get("flick/Scheduler/MaxOpsBeforeYield") {
-        Some(Value::Int(n)) if *n > 0 => u32::try_from(*n).unwrap_or(FIBER_QUANTUM),
+    match host
+        .s_fiber_refs()
+        .get("flick/Scheduler/MaxOpsBeforeYield")
+        .and_then(KernelValue::as_int)
+    {
+        Some(n) if n > 0 => u32::try_from(n).unwrap_or(FIBER_QUANTUM),
         _ => FIBER_QUANTUM,
     }
 }
@@ -327,7 +342,7 @@ fn dispatch_timer<H: SchedulerHost>(
                 matches!(r.parked, Some(ParkReason::Sleep { timer_id }) if timer_id == entry.id)
             });
             if matches {
-                host.s_wake_fiber_with_value(fiber, binding, Value::Unit)?;
+                host.s_wake_fiber_with_value(fiber, binding, H::Val::unit())?;
             }
         }
         TimerAction::FireTimeout { coord_id } => {
@@ -360,6 +375,6 @@ fn advance_test_clock_step<H: SchedulerHost>(host: &mut H) -> Result<bool, Error
     if target_ns > *now {
         *now = target_ns;
     }
-    host.s_wake_fiber_with_value(adv.caller_fiber, adv.binding, Value::Unit)?;
+    host.s_wake_fiber_with_value(adv.caller_fiber, adv.binding, H::Val::unit())?;
     Ok(!host.s_run_queue_mut().is_empty())
 }

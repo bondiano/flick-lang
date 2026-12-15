@@ -2,10 +2,11 @@
 
 use flick_core::ir::memory::MemorySpan;
 use flick_core::types::OpClass;
-use flick_vm_core::{Data, Error};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatId, FlatVal};
 use flick_vm_kernel::scalar_handlers::FoldedScalarArm;
 
-use super::machine::{GlobalState, GuardMode, Machine, RegVal};
+use super::machine::{GlobalState, GuardMode, Machine};
 use super::machine_state::PerformLookup;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,6 +16,10 @@ mod native_ffi {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use flick_vm_core::causes::StepFailure;
+    use flick_vm_core::flat::{
+        FlatCause, FlatVal, MarshalInState, MarshalOutState, export_cause, export_value,
+        import_cause, import_value,
+    };
     use flick_vm_core::sandbox::{
         Capability, CapabilitySet, LimitKind, required_capability_for_foreign_call,
     };
@@ -25,15 +30,15 @@ mod native_ffi {
     };
     use flick_vm_stdlib::ffi_abi::{CallbackInvoker, CallbackOutcome, FfiCallOutcome, LinkedFfi};
 
-    use super::super::machine::{ColdEnd, End, Machine, RegVal};
+    use super::super::machine::{ColdEnd, End, Machine};
     use super::super::machine_state::{LayerBuildTarget, PendingProvideResult};
 
     static NEXT_ENGINE_CB_ID: AtomicU64 = AtomicU64::new(1 << 61);
 
     pub(super) struct SavedCallbackState {
-        scratch: Vec<Value>,
-        pending: Option<RegVal>,
-        native_cb_result: Option<(u64, Result<Value, CauseToken>)>,
+        scratch: Vec<FlatVal>,
+        pending: Option<FlatVal>,
+        native_cb_result: Option<(u64, Result<FlatVal, FlatCause>)>,
     }
 
     impl Machine<'_, '_> {
@@ -67,9 +72,37 @@ mod native_ffi {
             args: &[usize],
         ) -> Result<(), Error> {
             self.stage_slots(args)?;
-            let staged_args = mem::take(&mut self.scratch);
+            let staged_flat = mem::take(&mut self.scratch);
+            self.heap.set_execution(self.execution);
+            let owns_cold = self.host_cold_heap.is_none();
+            if owns_cold {
+                self.host_cold_heap = Some(Box::new(Heap::new()));
+            }
+            let mut cold_args = Vec::with_capacity(staged_flat.len());
+            {
+                let cold = self.host_cold_heap.as_deref_mut().expect("ffi cold heap");
+                let mut out_st = MarshalOutState::default();
+                for &fv in &staged_flat {
+                    match export_value(self.heap, cold, fv, &mut out_st) {
+                        Ok(cv) => cold_args.push(cv),
+                        Err(err) => {
+                            let _ = cold.drop_values(cold_args);
+                            let _ = self.heap.drop_values(staged_flat);
+                            if owns_cold {
+                                let _ = self.host_cold_heap.take().map(|h| h.finish());
+                            }
+                            return Err(err);
+                        }
+                    }
+                }
+            }
+            self.heap.drop_values(staged_flat)?;
             let spec = &self.image.native_calls[call];
-            exec_ffi_call_staged(&mut FfiDstHost { machine: self, dst }, spec, staged_args)
+            let res = exec_ffi_call_staged(&mut FfiDstHost { machine: self, dst }, spec, cold_args);
+            if owns_cold && let Some(cold) = self.host_cold_heap.take() {
+                let _ = cold.finish();
+            }
+            res
         }
     }
 
@@ -80,11 +113,15 @@ mod native_ffi {
 
     impl CallbackInvoker for FfiDstHost<'_, '_, '_> {
         fn heap_mut(&mut self) -> &mut Heap {
-            self.machine.heap
+            self.machine
+                .host_cold_heap
+                .as_deref_mut()
+                .expect("ffi cold heap")
         }
 
         fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome {
-            self.machine.invoke_callback(closure, args)
+            let req_id = NEXT_ENGINE_CB_ID.fetch_add(1, Ordering::Relaxed);
+            invoke_callback_shared(self, closure, args, req_id)
         }
     }
 
@@ -100,15 +137,48 @@ mod native_ffi {
         }
 
         fn finish_ffi_outcome(&mut self, outcome: FfiCallOutcome) -> Result<(), Error> {
+            let mut in_st = MarshalInState::default();
             match outcome {
-                FfiCallOutcome::Value(val) => self.machine.store_value(self.dst, val),
+                FfiCallOutcome::Value(val) => {
+                    let fv = {
+                        let cold = self
+                            .machine
+                            .host_cold_heap
+                            .as_deref_mut()
+                            .expect("ffi cold heap");
+                        let res = import_value(cold, self.machine.heap, &val, &mut in_st);
+                        let _ = cold.drop_value(val);
+                        res?
+                    };
+                    self.machine.store_value(self.dst, fv)
+                }
                 FfiCallOutcome::Defect(spec) => self.machine.raise_defect(spec),
                 FfiCallOutcome::Raised(val) => {
-                    self.machine.scratch.push(val);
+                    let fv = {
+                        let cold = self
+                            .machine
+                            .host_cold_heap
+                            .as_deref_mut()
+                            .expect("ffi cold heap");
+                        let res = import_value(cold, self.machine.heap, &val, &mut in_st);
+                        let _ = cold.drop_value(val);
+                        res?
+                    };
+                    self.machine.scratch.push(fv);
                     self.machine.raise_ordinary()
                 }
                 FfiCallOutcome::Failed(cause) => {
-                    self.machine.attn.set_failure(cause);
+                    let fc = {
+                        let cold = self
+                            .machine
+                            .host_cold_heap
+                            .as_deref_mut()
+                            .expect("ffi cold heap");
+                        let res = import_cause(cold, self.machine.heap, &cause, &mut in_st);
+                        let _ = cold.drop_cause(cause);
+                        res?
+                    };
+                    self.machine.attn.set_failure(fc);
                     self.machine.failure_elected = self.machine.sandbox.abort.is_some();
                     Ok(())
                 }
@@ -177,12 +247,29 @@ mod native_ffi {
             remaining_args: VecDeque<Value>,
             req_id: u64,
         ) -> Result<(), Error> {
+            let mut in_st = MarshalInState::default();
+            let (f_callee, f_first, f_rem) = {
+                let cold = self.host_cold_heap.as_deref_mut().expect("ffi cold heap");
+                let fc = import_value(cold, self.heap, &callee, &mut in_st);
+                let _ = cold.drop_value(callee);
+                let fc = fc?;
+                let ff = import_value(cold, self.heap, &first_arg, &mut in_st);
+                let _ = cold.drop_value(first_arg);
+                let ff = ff?;
+                let mut fr = VecDeque::with_capacity(remaining_args.len());
+                for arg in remaining_args {
+                    let imp = import_value(cold, self.heap, &arg, &mut in_st);
+                    let _ = cold.drop_value(arg);
+                    fr.push_back(imp?);
+                }
+                (fc, ff, fr)
+            };
             self.apply_reg(
-                RegVal::from_value(callee),
-                RegVal::from_value(first_arg),
+                f_callee,
+                f_first,
                 End::cold(ColdEnd::NativeCallback {
                     req_id,
-                    remaining_args,
+                    remaining_args: f_rem,
                 }),
                 false,
             )
@@ -200,7 +287,20 @@ mod native_ffi {
                     && *done_id == req_id
                 {
                     let (_, res) = self.native_cb_result.take().expect("native cb result");
-                    return Ok(res);
+                    let cold = self.host_cold_heap.as_deref_mut().expect("ffi cold heap");
+                    let mut out_st = MarshalOutState::default();
+                    return match res {
+                        Ok(fv) => {
+                            let cv = export_value(self.heap, cold, fv, &mut out_st);
+                            let _ = self.heap.drop_val(fv);
+                            Ok(Ok(cv?))
+                        }
+                        Err(cause) => {
+                            let cc = export_cause(self.heap, cold, &cause, &mut out_st);
+                            let _ = self.heap.drop_cause(cause);
+                            Ok(Err(cc?))
+                        }
+                    };
                 }
                 if let Some(owner) = self.attn.take_pending_resume_close() {
                     self.resume_owner_close(owner)?;
@@ -281,30 +381,19 @@ mod native_ffi {
                     self.handle_sandbox_step_result(step_res)?;
                 } else if let Some(abort) = self.take_sandbox_abort() {
                     return Err(abort.into_error());
-                } else if let Some(cause) = self.attn.take_failure() {
+                } else if let Some(fc) = self.attn.take_failure() {
                     self.failure_elected = false;
-                    return Ok(Err(cause));
+                    let cold = self.host_cold_heap.as_deref_mut().expect("ffi cold heap");
+                    let mut out_st = MarshalOutState::default();
+                    let cc = export_cause(self.heap, cold, &fc, &mut out_st);
+                    let _ = self.heap.drop_cause(fc);
+                    return Ok(Err(cc?));
                 } else {
                     return Err(Error::NativeFfi(
                         "native C callback returned without reaching callback boundary".into(),
                     ));
                 }
             }
-        }
-    }
-
-    impl CallbackInvoker for Machine<'_, '_> {
-        fn heap_mut(&mut self) -> &mut Heap {
-            self.heap
-        }
-
-        fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome {
-            let req_id = NEXT_ENGINE_CB_ID.fetch_add(1, Ordering::Relaxed);
-            let mut host = FfiDstHost {
-                machine: self,
-                dst: 0,
-            };
-            invoke_callback_shared(&mut host, closure, args, req_id)
         }
     }
 }
@@ -327,31 +416,28 @@ impl Machine<'_, '_> {
         class: OpClass,
         dicts: usize,
         arity: usize,
-        func: &RegVal,
+        func: FlatVal,
     ) -> Option<FoldedScalarArm> {
         if class != OpClass::Tail || dicts != 0 || arity != 1 || self.image.scalar_arms.is_empty() {
             return None;
         }
-        match func {
-            RegVal::StaticClosure(code) => self.image.scalar_arms.get(code)?.fold_captures(&[]),
-            RegVal::Object(tok) => {
-                let obj = self.heap.object(tok.id()).ok()?;
-                let Data::Closure {
-                    execution,
-                    code,
-                    captures,
-                } = &obj.data
-                else {
-                    return None;
-                };
-                if *execution != self.execution {
-                    return None;
-                }
-                let fn_idx = *self.image.code_indices.get(code)?;
-                self.image.scalar_arms.get(&fn_idx)?.fold_captures(captures)
-            }
-            _ => None,
+        if let Some((code_idx, _)) = func.as_static_closure() {
+            return self
+                .image
+                .scalar_arms
+                .get(&(code_idx as usize))?
+                .fold_captures::<FlatVal>(&[]);
         }
+        let id = FlatId::from_ptr_val(func)?;
+        let (execution, code, captures) = self.heap.closure_parts_by_id(id).ok()?;
+        if execution != self.execution {
+            return None;
+        }
+        let fn_idx = *self.image.code_indices.get(&code)?;
+        self.image
+            .scalar_arms
+            .get(&fn_idx)?
+            .fold_captures::<FlatVal>(&captures)
     }
 
     pub(super) fn exec_perform_scalar(
@@ -365,11 +451,10 @@ impl Machine<'_, '_> {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         }
-        let Ok(RegVal::Int(arg_int)) = self.peek_reg(arg) else {
+        let Some(arg_int) = self.peek_reg(arg).ok().and_then(FlatVal::as_int) else {
             self.record_guard_fallback();
             return self.exec_perform(dst, op_id, &[], &[arg], perform_span);
         };
-        let arg_int = *arg_int;
 
         let PerformLookup::Handler(hit) = self.lookup_perform(op_id)? else {
             self.record_guard_fallback();
@@ -403,6 +488,6 @@ impl Machine<'_, '_> {
         self.charge_fuel(arm_steps)?;
 
         let _ = self.take_reg(arg)?;
-        self.store_reg(dst, RegVal::Int(res_int))
+        self.store_reg(dst, FlatVal::from_int(res_int))
     }
 }

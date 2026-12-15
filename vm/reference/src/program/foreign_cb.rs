@@ -1,6 +1,6 @@
 // Host-to-Flick callback invocation (sync dict getters, sync-or-async child fibers, async fibers).
 
-type CbFiberInputs = (Value, Vec<Value>, BTreeMap<String, Value>);
+type CbFiberInputs = (Value, Vec<Value>, flick_vm_core::StringMap<Value>);
 
 impl Machine<'_, '_> {
     fn handle_cb_invoke(&mut self, msg: &Json) -> Result<(), Error> {
@@ -120,7 +120,7 @@ impl Machine<'_, '_> {
         is_task: bool,
         callee: Value,
         services: Vec<Value>,
-        refs: BTreeMap<String, Value>,
+        refs: flick_vm_core::StringMap<Value>,
     ) -> Result<usize, Error> {
         let (owner, evidence) = self.cb_owner_context(msg);
         if is_task {
@@ -445,7 +445,7 @@ impl Machine<'_, '_> {
         first_arg: Value,
         remaining_args: VecDeque<Value>,
         services: Vec<Value>,
-        fiber_refs: BTreeMap<String, Value>,
+        fiber_refs: flick_vm_core::StringMap<Value>,
     ) -> Result<usize, Error> {
         let tail_ops = match self.snapshot_active_tail_ops() {
             Ok(ops) => ops,

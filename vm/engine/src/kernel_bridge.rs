@@ -1,10 +1,11 @@
 //! Engine `Machine` adapters for `flick-vm-kernel` sandbox, debug, and plugin hooks.
 
+use flick_vm_core::Error;
 use flick_vm_core::debug::{DebugRun, Site};
+use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
 use flick_vm_core::sandbox::SandboxConfig;
-use flick_vm_core::{CauseToken, Error, Heap};
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_kernel::debug::debug_blocks_native;
 use flick_vm_kernel::debug::{
@@ -18,11 +19,17 @@ use flick_vm_kernel::sandbox::{
 };
 use flick_vm_kernel::{NoopObserver, SandboxAbort, SandboxRuntime};
 
+#[cfg(feature = "vm-plugins")]
+use super::flat_cold_boundary::flat_eval_cold_to_val;
 use super::machine::Machine;
 use super::opcode::Instr;
 use super::stepper_debug::value_preview;
 
 impl SandboxHost for Machine<'_, '_> {
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
     type Observer = NoopObserver;
 
     fn sandbox_ref(&self) -> &SandboxRuntime {
@@ -37,11 +44,11 @@ impl SandboxHost for Machine<'_, '_> {
         self.frames.len()
     }
 
-    fn sandbox_heap(&self) -> &Heap {
+    fn sandbox_heap(&self) -> &FlatHeap {
         self.heap
     }
 
-    fn sandbox_heap_mut(&mut self) -> &mut Heap {
+    fn sandbox_heap_mut(&mut self) -> &mut FlatHeap {
         self.heap
     }
 
@@ -66,7 +73,7 @@ impl SandboxHost for Machine<'_, '_> {
         Ok(())
     }
 
-    fn replace_failure_for_sandbox_abort(&mut self, cause: CauseToken) -> Option<CauseToken> {
+    fn replace_failure_for_sandbox_abort(&mut self, cause: FlatCause) -> Option<FlatCause> {
         self.attn.replace_failure(cause)
     }
 
@@ -80,6 +87,11 @@ impl SandboxHost for Machine<'_, '_> {
 }
 
 impl DebugHost for Machine<'_, '_> {
+    type Id = FlatId;
+    type Val = FlatVal;
+    type Cause = FlatCause;
+    type Heap = FlatHeap;
+
     fn take_debug_run(&mut self) -> Option<Box<DebugRun>> {
         self.attn.take_debug()
     }
@@ -96,11 +108,11 @@ impl DebugHost for Machine<'_, '_> {
         self.attn.debug_mut()
     }
 
-    fn failure_cause(&self) -> Option<&CauseToken> {
+    fn failure_cause(&self) -> Option<&FlatCause> {
         self.attn.failure()
     }
 
-    fn debug_heap(&self) -> &Heap {
+    fn debug_heap(&self) -> &FlatHeap {
         self.heap
     }
 }
@@ -158,15 +170,17 @@ impl Machine<'_, '_> {
         let capabilities = self.sandbox.capabilities;
         self.stage_slots(args)?;
         let plugins: Option<&dyn PluginInvoker> = self.plugins.as_deref();
-        let value = invoke_plugin_call(
-            capabilities,
-            plugins,
-            self.heap,
-            plugin,
-            name,
-            intrinsic,
-            &self.scratch,
-        )?;
+        let value = flat_eval_cold_to_val(self.heap, &self.scratch, |cold, cold_args| {
+            invoke_plugin_call(
+                capabilities,
+                plugins,
+                cold,
+                plugin,
+                name,
+                intrinsic,
+                cold_args,
+            )
+        })?;
         self.finish_primitive(dst, value)
     }
 
@@ -206,7 +220,7 @@ impl Machine<'_, '_> {
                             .registers
                             .get(frame.base + value)
                             .filter(|r| r.is_occupied());
-                        run.set_returned(reg.map(|reg| value_preview(this.heap, reg)));
+                        run.set_returned(reg.map(|reg| value_preview(this.heap, *reg)));
                     }
                     Some(Instr::ReturnUnit) => run.set_returned(Some("()".to_owned())),
                     _ => {}

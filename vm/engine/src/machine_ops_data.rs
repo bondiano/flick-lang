@@ -1,16 +1,18 @@
 //! Data, cell, and primitive instruction execution helpers for the Engine.
 
-use std::collections::BTreeSet;
 use std::mem;
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{CellLayout, Intrinsic, ValueRep};
 use flick_core::numeric::{Num, int_arith};
 
-use flick_vm_core::{Error, Value, VarHandle};
+use flick_vm_core::Error;
+use flick_vm_core::flat::{FlatVal, OBJ_VAR_CELL, intern_tag, word0_kind, word1_aux_id};
+use flick_vm_core::record_shapes::RecordShapeConfig;
 use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
-use super::machine::{Machine, RegVal};
+use super::flat_cold_boundary::flat_eval_cold_to_val;
+use super::machine::Machine;
 use super::opcode::ValueSource;
 
 impl Machine<'_, '_> {
@@ -27,8 +29,14 @@ impl Machine<'_, '_> {
         self.stage_slots(dicts)?;
         let mut fields_owned = mem::take(&mut self.scratch);
         let dicts_owned = fields_owned.split_off(fields.len());
+        let tag_id = self
+            .flat_tables()
+            .tag_ids
+            .get(tag)
+            .copied()
+            .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
         let val = self.heap.construct_with_rep_and_layout(
-            &self.image.tags[tag],
+            tag_id,
             fields_owned,
             dicts_owned,
             rep,
@@ -52,9 +60,15 @@ impl Machine<'_, '_> {
         let candidate = self.scratch.remove(0);
         let mut fields_owned = mem::take(&mut self.scratch);
         let dicts_owned = fields_owned.split_off(fields.len());
+        let tag_id = self
+            .flat_tables()
+            .tag_ids
+            .get(tag)
+            .copied()
+            .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
         let val = self.heap.reuse_with_dicts_and_layout(
             candidate,
-            &self.image.tags[tag],
+            tag_id,
             fields_owned,
             dicts_owned,
             layout.cloned(),
@@ -66,23 +80,47 @@ impl Machine<'_, '_> {
         &mut self,
         dst: usize,
         fields: &[(String, usize)],
+        code: usize,
+        pc: usize,
     ) -> Result<(), Error> {
-        let mut labels = BTreeSet::new();
-        for (name, _) in fields {
-            if !labels.insert(name) {
-                return Err(Error::DuplicateField(name.clone()));
-            }
+        let aux = self.flat_tables().fn_aux[code][pc] as usize;
+        if let Some(dup_name) = &self.flat_tables().records[aux].duplicate {
+            return Err(Error::DuplicateField(dup_name.clone()));
         }
         for (_, slot) in fields {
             let val = self.take_value(*slot)?;
             self.scratch.push(val);
         }
-        let fields_owned = fields
-            .iter()
-            .map(|(name, _)| name.clone())
-            .zip(mem::take(&mut self.scratch))
-            .collect();
-        let val = self.heap.record(fields_owned)?;
+        let spec = &self.flat_tables().records[aux];
+        let raw_shape = spec.raw_shape;
+        let shape = spec.shape;
+        let len = fields.len();
+        let val = if self.heap.record_shape_config() == RecordShapeConfig::Named {
+            if len <= 16 {
+                let mut raw_buf = [FlatVal::UNINIT; 16];
+                raw_buf[..len].copy_from_slice(&self.scratch[..len]);
+                self.scratch.clear();
+                self.heap.alloc_record_shaped(raw_shape, &raw_buf[..len])
+            } else {
+                let vals = mem::take(&mut self.scratch);
+                self.heap.alloc_record_shaped(raw_shape, &vals)
+            }
+        } else if len <= 16 {
+            let mut buf = [FlatVal::UNINIT; 16];
+            for (dst_slot, &src_idx) in spec.canon_perm.iter().enumerate() {
+                buf[dst_slot] = self.scratch[src_idx];
+            }
+            self.scratch.clear();
+            self.heap.alloc_record_shaped(shape, &buf[..len])
+        } else {
+            let sorted: Vec<FlatVal> = spec
+                .canon_perm
+                .iter()
+                .map(|&idx| self.scratch[idx])
+                .collect();
+            self.scratch.clear();
+            self.heap.alloc_record_shaped(shape, &sorted)
+        };
         self.store_value(dst, val)
     }
 
@@ -94,17 +132,8 @@ impl Machine<'_, '_> {
         var: usize,
     ) -> Result<(), Error> {
         let handle = self.peek_var_at(base, var)?;
-        let current = self.heap.var_contents(self.execution, &handle)?;
-        let val = if matches!(
-            current,
-            Value::Object(_) | Value::Aggregate { .. } | Value::ReuseNull
-        ) {
-            let rep = current.representation();
-            self.heap.dup(&rep)?
-        } else {
-            current.representation()
-        };
-        self.store_reg_at(base, dst, RegVal::from_value(val))
+        let val = self.heap.var_get(handle, self.execution)?;
+        self.store_reg_at(base, dst, val)
     }
 
     #[inline]
@@ -118,28 +147,15 @@ impl Machine<'_, '_> {
         let replacement = match self.take_value_at(base, value) {
             Ok(val) => val,
             Err(err) => {
-                if matches!(var_val, Value::Object(_) | Value::Aggregate { .. }) {
-                    self.scratch.push(var_val);
-                }
-                return Err(err);
-            }
-        };
-        let handle = match Self::expect_var(&var_val) {
-            Ok(h) => h,
-            Err(err) => {
                 self.scratch.push(var_val);
-                self.scratch.push(replacement);
                 return Err(err);
             }
         };
-        let old = match self.heap.var_contents_mut(self.execution, &handle) {
-            Ok(slot) => mem::replace(slot, replacement),
-            Err(err) => {
-                self.scratch.push(replacement);
-                return Err(err);
-            }
-        };
-        self.heap.drop_value(old)
+        if let Err(err) = self.heap.var_set(var_val, self.execution, replacement) {
+            self.scratch.push(var_val);
+            return Err(err);
+        }
+        self.heap.drop_val(var_val)
     }
 
     #[inline]
@@ -152,45 +168,61 @@ impl Machine<'_, '_> {
     ) -> Result<(), Error> {
         let handle = self.peek_var_at(base, var)?;
         if let BinOp::Arith(arith, Num::Int) = op
-            && let Value::Int(a) = *self.heap.var_contents(self.execution, &handle)?
+            && let Ok(ptr) = self.heap.check_ptr(handle)
+            && word0_kind(self.heap.word0(ptr)) == OBJ_VAR_CELL
+            && word1_aux_id(self.heap.word1(ptr)) as usize == self.execution
+            && let Some(a) = self.heap.slot(ptr, 0).as_int()
         {
             let right_val = self.read_source_at(base, right)?;
-            if let Value::Int(b) = right_val {
-                let _ = self.take_reg_at(base, var)?;
-                *self.heap.var_contents_mut(self.execution, &handle)? =
-                    Value::Int(int_arith(arith, a, b));
-                return Ok(());
+            if let Some(b) = right_val.as_int() {
+                let var_owned = self.take_reg_at(base, var)?;
+                self.heap.var_set(
+                    var_owned,
+                    self.execution,
+                    FlatVal::from_int(int_arith(arith, a, b)),
+                )?;
+                return self.heap.drop_val(var_owned);
             }
-            return self.exec_update_cell_slow(base, var, &handle, op, Value::Int(a), right_val);
+            return self.exec_update_cell_slow(
+                base,
+                var,
+                handle,
+                op,
+                FlatVal::from_int(a),
+                right_val,
+            );
         }
         if op == BinOp::ListConcat {
             let right_val = self.read_source_at(base, right)?;
-            if let Err(err) = self.take_reg_at(base, var) {
-                self.scratch.push(right_val);
-                return Err(err);
-            }
-            let slot = match self.heap.var_contents_mut(self.execution, &handle) {
-                Ok(slot) => slot,
+            let var_owned = match self.take_reg_at(base, var) {
+                Ok(v) => v,
                 Err(err) => {
                     self.scratch.push(right_val);
                     return Err(err);
                 }
             };
-            let left_val = mem::replace(slot, Value::Unit);
-            let result = stdlib::eval_list_concat_owned(
-                self.heap,
-                left_val,
-                right_val,
-                &mut FuelCounter(&mut self.fuel),
-            )?;
-            *self.heap.var_contents_mut(self.execution, &handle)? = result;
-            return Ok(());
+            let left_val = match self.heap.var_take_for_update(var_owned, self.execution) {
+                Ok(v) => v,
+                Err(err) => {
+                    self.scratch.push(right_val);
+                    self.scratch.push(var_owned);
+                    return Err(err);
+                }
+            };
+            let result = match self.heap.list_concat_owned(left_val, right_val) {
+                Ok(r) => r,
+                Err(err) => {
+                    self.scratch.push(var_owned);
+                    return Err(err);
+                }
+            };
+            if let Err(err) = self.heap.var_set(var_owned, self.execution, result) {
+                self.scratch.push(var_owned);
+                return Err(err);
+            }
+            return self.heap.drop_val(var_owned);
         }
-        let left_rep = self
-            .heap
-            .var_contents(self.execution, &handle)?
-            .representation();
-        let left_val = self.heap.dup(&left_rep)?;
+        let left_val = self.heap.var_get(handle, self.execution)?;
         let right_val = match self.read_source_at(base, right) {
             Ok(val) => val,
             Err(err) => {
@@ -198,7 +230,7 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        self.exec_update_cell_slow(base, var, &handle, op, left_val, right_val)
+        self.exec_update_cell_slow(base, var, handle, op, left_val, right_val)
     }
 
     #[inline(never)]
@@ -206,35 +238,39 @@ impl Machine<'_, '_> {
         &mut self,
         base: usize,
         var: usize,
-        handle: &VarHandle,
+        handle: FlatVal,
         op: BinOp,
-        left_val: Value,
-        right_val: Value,
+        left_val: FlatVal,
+        right_val: FlatVal,
     ) -> Result<(), Error> {
         self.scratch.push(left_val);
         self.scratch.push(right_val);
-        let _ = self.take_reg_at(base, var)?;
-        let result = stdlib::eval_binary(
-            self.heap,
-            op,
-            &self.scratch[0],
-            &self.scratch[1],
-            &mut FuelCounter(&mut self.fuel),
-        )?;
-        let old = mem::replace(self.heap.var_contents_mut(self.execution, handle)?, result);
-        self.scratch.push(old);
+        let var_owned = self.take_reg_at(base, var)?;
+        self.scratch.push(var_owned);
+        let fuel = &mut self.fuel;
+        let result = if op == BinOp::ListConcat {
+            self.heap.list_concat_owned(left_val, right_val)?
+        } else {
+            flat_eval_cold_to_val(self.heap, &self.scratch[..2], |cold, args| {
+                stdlib::eval_binary(cold, op, &args[0], &args[1], &mut FuelCounter(fuel))
+            })?
+        };
+        self.heap.var_set(handle, self.execution, result)?;
         self.release_operands()
     }
 
     #[inline(never)]
-    pub(super) fn exec_neg_slow(&mut self, dst: usize, num: Num, val: Value) -> Result<(), Error> {
+    pub(super) fn exec_neg_slow(
+        &mut self,
+        dst: usize,
+        num: Num,
+        val: FlatVal,
+    ) -> Result<(), Error> {
         self.scratch.push(val);
-        let res = stdlib::eval_neg(
-            self.heap,
-            num,
-            &self.scratch[0],
-            &mut FuelCounter(&mut self.fuel),
-        )?;
+        let fuel = &mut self.fuel;
+        let res = flat_eval_cold_to_val(self.heap, &self.scratch[..1], |cold, args| {
+            stdlib::eval_neg(cold, num, &args[0], &mut FuelCounter(fuel))
+        })?;
         self.finish_primitive(dst, res)
     }
 
@@ -246,12 +282,34 @@ impl Machine<'_, '_> {
         args: &[usize],
     ) -> Result<(), Error> {
         self.stage_slots(args)?;
-        let res = stdlib::eval_primitive(
-            self.heap,
-            kind,
-            &self.scratch,
-            &mut FuelCounter(&mut self.fuel),
-        )?;
+        let fuel = &mut self.fuel;
+        let res = match kind {
+            Intrinsic::Hamt(hamt_op) => {
+                super::flat_hamt::eval_hamt_flat(self.heap, hamt_op, &self.scratch, fuel)?
+            }
+            Intrinsic::Queue(queue_op) => {
+                super::flat_queue::eval_queue_flat(self.heap, queue_op, &self.scratch, fuel)?
+            }
+            _ => {
+                if let Some(res) =
+                    super::flat_list::try_eval_list_flat(self.heap, kind, &self.scratch, fuel)
+                        .or_else(|| {
+                            super::flat_string::try_eval_string_flat(
+                                self.heap,
+                                kind,
+                                &self.scratch,
+                                fuel,
+                            )
+                        })
+                {
+                    res?
+                } else {
+                    flat_eval_cold_to_val(self.heap, &self.scratch, |cold, cold_args| {
+                        stdlib::eval_primitive(cold, kind, cold_args, &mut FuelCounter(fuel))
+                    })?
+                }
+            }
+        };
         self.finish_primitive(dst, res)
     }
 }

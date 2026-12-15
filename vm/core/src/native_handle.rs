@@ -137,7 +137,9 @@ impl NativeHandle {
     pub fn finalize_on_drop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.0.finalize_once();
+            if Arc::strong_count(&self.0) == 1 {
+                self.0.finalize_once();
+            }
         }
         #[cfg(target_arch = "wasm32")]
         {

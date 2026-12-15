@@ -25,7 +25,7 @@ impl Machine<'_, '_> {
         res
     }
 
-    fn fiber_refs_for_spawn(&mut self, fid: usize) -> Result<BTreeMap<String, Value>, Error> {
+    fn fiber_refs_for_spawn(&mut self, fid: usize) -> Result<flick_vm_core::StringMap<Value>, Error> {
         if fid == self.active_fiber {
             return self.snapshot_fiber_refs();
         }
@@ -48,6 +48,7 @@ impl Machine<'_, '_> {
 
     fn cleanup_coords_and_groups(&mut self, roots: &mut Vec<Value>) {
         coords_done::cleanup_coords_and_groups(
+            self.heap,
             &mut self.deferreds,
             &mut self.cached_cells,
             &mut self.coords,

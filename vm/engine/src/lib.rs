@@ -29,6 +29,16 @@ mod disasm_instr;
 mod disasm_instr_opt;
 mod disasm_view;
 mod entry_sandbox;
+mod flat_cold_boundary;
+mod flat_hamt;
+mod flat_hamt_hash;
+mod flat_hamt_tree;
+mod flat_list;
+mod flat_persist_sync;
+mod flat_queue;
+mod flat_queue_take;
+mod flat_string;
+pub mod flat_tables;
 mod kernel_bridge;
 mod lean_cert;
 mod lean_cert_instr;
@@ -109,6 +119,7 @@ mod prepare_ops_handlers;
 pub mod profile;
 mod run_stats;
 pub mod session;
+mod session_exec;
 pub mod session_step;
 mod session_step_loop;
 pub mod stepper;
@@ -577,38 +588,57 @@ fn execute_prepared_inner(
             stderr: String::new(),
         };
     }
-    let mut machine = machine::Machine::new(
-        heap,
-        image,
-        arguments,
-        fuel,
-        host_mode,
-        program_args,
-        main_protocol,
-    );
-    machine.console_sink = console_sink;
-    if force_guard_fail {
-        machine.guard_mode = machine::GuardMode::ForceFail;
-    }
-    let result = machine.start_entry().and_then(|()| {
-        if let Some(metrics) = metrics {
-            let mut inst = profile::Instrumentation::new(None);
-            inst.metrics.frames = machine.frames.len() as u64;
-            machine.instrumentation = Some(Box::new(inst));
-            let result = machine.run_instrumented();
-            let inst = machine.instrumentation.take().expect("instrumented run");
-            *metrics = inst.metrics;
-            machine.record_reads.snapshot(metrics);
-            result
-        } else {
-            machine.run()
+    let mut flat = flat_cold_boundary::new_flat_heap_like(heap);
+    let flat_args = match flat_cold_boundary::import_values_consuming(heap, &mut flat, arguments) {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = flat.finish();
+            return ExecutionReport {
+                outcome: ProgramOutcome::Fault(err),
+                stdout: String::new(),
+                stderr: String::new(),
+            };
         }
-    });
-    let outcome = machine.finish(result);
+    };
+    let (k_outcome, stdout, stderr) = {
+        let mut machine = machine::Machine::new(
+            &mut flat,
+            image,
+            flat_args,
+            fuel,
+            host_mode,
+            program_args,
+            main_protocol,
+        );
+        machine.console_sink = console_sink;
+        if force_guard_fail {
+            machine.guard_mode = machine::GuardMode::ForceFail;
+        }
+        let result = machine.start_entry().and_then(|()| {
+            if let Some(metrics) = metrics {
+                let mut inst = profile::Instrumentation::new(None);
+                inst.metrics.frames = machine.frames.len() as u64;
+                machine.instrumentation = Some(Box::new(inst));
+                let result = machine.run_instrumented();
+                let inst = machine.instrumentation.take().expect("instrumented run");
+                *metrics = inst.metrics;
+                machine.record_reads.snapshot(metrics);
+                result
+            } else {
+                machine.run()
+            }
+        });
+        let outcome = machine.finish(result);
+        (outcome, machine.stdout, machine.stderr)
+    };
+    let outcome = flat_cold_boundary::export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     ExecutionReport {
         outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
+        stdout,
+        stderr,
     }
 }
 

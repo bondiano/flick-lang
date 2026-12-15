@@ -16,6 +16,7 @@ use flick_vm_core::DictLabelId;
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginError;
 
+use super::flat_tables::FlatPreparedTables;
 use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 use super::opt_scalar_handlers::ScalarTailTemplate;
@@ -223,6 +224,8 @@ pub struct Prepared {
     /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub binary_closures: BTreeMap<(usize, usize), usize>,
+    #[cfg_attr(feature = "vm-plugins", serde(skip))]
+    pub flat_tables: FlatPreparedTables,
 }
 
 impl Prepared {

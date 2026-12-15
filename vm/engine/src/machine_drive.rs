@@ -4,9 +4,12 @@
 use std::mem;
 use std::sync::atomic::Ordering;
 
+use flick_vm_core::Error;
 use flick_vm_core::causes::StepFailure;
+use flick_vm_core::flat::{FlatCause, FlatVal};
 use flick_vm_core::sandbox::LimitKind;
-use flick_vm_core::{Error, LanguageExit, Value};
+use flick_vm_kernel::SandboxAbort;
+use flick_vm_kernel::value::{KernelLanguageExit, KernelValue};
 
 use super::machine::{
     End, FiberContext, FiberOutcome, Frame, LayerBuildTarget, Machine, MainStage,
@@ -14,14 +17,16 @@ use super::machine::{
 };
 use super::machine_attention::{ATTN_MASK_RUN_LOOP, ATTN_SANDBOX_LIMITS};
 use super::machine_fast_loop::{BudgetSync, FastExit};
-use flick_vm_kernel::SandboxAbort;
+use super::opcode::MAX_TAIL_ARGS;
 
 impl Machine<'_, '_> {
-    pub(super) fn run(&mut self) -> Result<LanguageExit, Error> {
+    pub(super) fn run(&mut self) -> Result<KernelLanguageExit<FlatVal, FlatCause>, Error> {
         self.run_loop::<false>()
     }
 
-    pub(super) fn run_instrumented(&mut self) -> Result<LanguageExit, Error> {
+    pub(super) fn run_instrumented(
+        &mut self,
+    ) -> Result<KernelLanguageExit<FlatVal, FlatCause>, Error> {
         self.run_loop::<true>()
     }
 
@@ -44,35 +49,6 @@ impl Machine<'_, '_> {
             }
             StepFailure::Evaluator(err) => Err(err),
         }
-    }
-
-    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
-    #[cfg_attr(
-        not(target_arch = "wasm32"),
-        expect(
-            clippy::inline_always,
-            reason = "hot call argument copy inlined into the batched Engine loop"
-        )
-    )]
-    pub(super) fn take_fast_args(
-        &mut self,
-        base: usize,
-        args: &[usize],
-    ) -> Option<[RegVal; super::opcode::MAX_TAIL_ARGS]> {
-        let mut vals = [const { RegVal::Empty }; super::opcode::MAX_TAIL_ARGS];
-        for (idx, &src) in args.iter().enumerate() {
-            let v = mem::replace(&mut self.registers[base + src], RegVal::Empty);
-            if v.is_occupied() {
-                vals[idx] = v;
-            } else {
-                for prev in (0..idx).rev() {
-                    self.registers[base + args[prev]] =
-                        mem::replace(&mut vals[prev], RegVal::Empty);
-                }
-                return None;
-            }
-        }
-        Some(vals)
     }
 
     #[inline]
@@ -98,14 +74,73 @@ impl Machine<'_, '_> {
     }
 
     #[inline]
-    pub(super) fn admit_fast_return(&self, reg: &RegVal) -> Result<(), Error> {
-        match reg {
-            RegVal::Object(tok) => self.heap.admit_ordinary_object(tok.id()),
-            RegVal::ReuseNull | RegVal::Other(_) if reg.needs_admit() => reg
-                .value_rep()
-                .and_then(|rep| self.heap.admit_ordinary(&rep)),
-            _ => Ok(()),
+    pub(super) fn admit_fast_return(&self, reg: FlatVal) -> Result<(), Error> {
+        if reg.is_ptr() || reg.is_reuse_null() {
+            self.heap.admit_ordinary(reg)
+        } else {
+            Ok(())
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    pub(super) fn abort_fast_step(
+        &mut self,
+        sync: &mut BudgetSync,
+        code: usize,
+        pc: usize,
+        error: Error,
+    ) -> (u64, FastExit) {
+        self.flush_budget(sync);
+        self.frames.last_mut().expect("running frame").pc = pc + 1;
+        (sync.total_steps, FastExit::StepError { code, pc, error })
+    }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline(always))]
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        expect(
+            clippy::inline_always,
+            reason = "hot call argument copy inlined into the batched Engine loop"
+        )
+    )]
+    pub(super) fn take_fast_args(
+        &mut self,
+        base: usize,
+        args: &[usize],
+    ) -> Option<[RegVal; MAX_TAIL_ARGS]> {
+        let mut vals = [const { FlatVal::UNINIT }; MAX_TAIL_ARGS];
+        for (idx, &src) in args.iter().enumerate() {
+            let v = mem::replace(&mut self.registers[base + src], FlatVal::UNINIT);
+            if v.is_occupied() {
+                vals[idx] = v;
+            } else {
+                for prev in (0..idx).rev() {
+                    self.registers[base + args[prev]] =
+                        mem::replace(&mut vals[prev], FlatVal::UNINIT);
+                }
+                return None;
+            }
+        }
+        Some(vals)
+    }
+
+    #[inline]
+    pub(super) fn can_fast_store_return(&self) -> bool {
+        let frame = self.frames.last().expect("running frame");
+        !frame.has_resources() && matches!(frame.end, End::Store(_))
+    }
+
+    #[inline]
+    pub(super) fn can_fast_list_sort_return(&self) -> bool {
+        let frame = self.frames.last().expect("running frame");
+        !frame.has_resources() && matches!(frame.end, End::ListSort { .. })
+    }
+
+    #[inline]
+    pub(super) fn can_fast_list_cb_return(&self) -> bool {
+        let frame = self.frames.last().expect("running frame");
+        !frame.has_resources() && matches!(frame.end, End::ListCb { .. })
     }
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
@@ -117,13 +152,19 @@ impl Machine<'_, '_> {
         base: usize,
         sync: &mut BudgetSync,
     ) -> Option<FastExit> {
-        if let Err(error) = self.admit_fast_return(&reg) {
+        let admit_err = if reg.is_ptr() {
+            self.heap.admit_ordinary(reg)
+        } else {
+            Ok(())
+        };
+        if let Err(error) = admit_err {
             self.pending = Some(reg);
             self.flush_budget(sync);
             self.frames.last_mut().expect("running frame").pc = pc + 1;
             return Some(FastExit::StepError { code, pc, error });
         }
-        if self.registers[base..].iter().any(RegVal::needs_heap_drop) {
+        let has_heap_leftover = self.registers[base..].iter().any(FlatVal::needs_heap_drop);
+        if has_heap_leftover {
             return self.finish_fast_store_return_leftover(reg, code, pc, base, sync);
         }
         self.registers.truncate(base);
@@ -152,7 +193,7 @@ impl Machine<'_, '_> {
         let popped = self.frames.pop().expect("returning frame");
         let mut leftover = Vec::new();
         for r in self.registers.drain(base..) {
-            Self::reg_into_roots(r, &mut leftover);
+            KernelValue::push_roots(r, &mut leftover);
         }
         if let Err(error) = self.heap.drop_values(leftover) {
             self.flush_budget(sync);
@@ -170,8 +211,11 @@ impl Machine<'_, '_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn run_loop<const INSTRUMENTED: bool>(&mut self) -> Result<LanguageExit, Error> {
+    fn run_loop<const INSTRUMENTED: bool>(
+        &mut self,
+    ) -> Result<KernelLanguageExit<FlatVal, FlatCause>, Error> {
         let image = self.image;
+        self.heap.set_execution(self.execution);
         loop {
             if !INSTRUMENTED
                 && (self.attn.mask() & ATTN_MASK_RUN_LOOP) == 0
@@ -239,7 +283,7 @@ impl Machine<'_, '_> {
                             let final_cause = self
                                 .combine_root_defects(Some(cause))?
                                 .expect("abandoned interrupt cause");
-                            return Ok(LanguageExit::Failure(final_cause));
+                            return Ok(KernelLanguageExit::Failure(final_cause));
                         }
                         self.heap.drop_cause(cause)?;
                         return Err(abort.into_error());
@@ -247,12 +291,11 @@ impl Machine<'_, '_> {
                     let final_cause = self
                         .combine_root_defects(Some(cause))?
                         .expect("root failure");
-                    return Ok(LanguageExit::Failure(final_cause));
+                    return Ok(KernelLanguageExit::Failure(final_cause));
                 }
                 if self.arguments.is_empty() && self.attn.has_top() {
                     if self.active_fiber != 1 {
-                        let reg = self.attn.take_top().expect("child fiber return");
-                        let val = self.materialize_reg(reg);
+                        let val = self.attn.take_top().expect("child fiber return");
                         self.complete_child_fiber(FiberOutcome::Success(val))?;
                         continue;
                     }
@@ -265,14 +308,13 @@ impl Machine<'_, '_> {
                         }
                         continue;
                     }
-                    let reg = self.attn.take_top().expect("completed top value");
-                    let value = self.materialize_reg(reg);
+                    let value = self.attn.take_top().expect("completed top value");
                     if !self.root_defects.is_empty() {
-                        self.heap.drop_value(value)?;
+                        self.heap.drop_val(value)?;
                         let cause = self.combine_root_defects(None)?.expect("root defects");
-                        return Ok(LanguageExit::Failure(cause));
+                        return Ok(KernelLanguageExit::Failure(cause));
                     }
-                    return Ok(LanguageExit::Success(value));
+                    return Ok(KernelLanguageExit::Success(value));
                 }
                 if !self.attn.has_top() {
                     return Err(Error::UnsupportedOperation(
@@ -315,7 +357,7 @@ impl Machine<'_, '_> {
                     .arguments
                     .pop_front()
                     .expect("top application has an argument");
-                let res = self.apply_reg(callee, RegVal::from_value(arg), End::Top, false);
+                let res = self.apply_reg(callee, arg, End::Top, false);
                 self.handle_sandbox_step_result(res)?;
             } else if !self.frames.is_empty() {
                 let prev_depth = if INSTRUMENTED { self.frames.len() } else { 0 };
@@ -348,37 +390,41 @@ impl Machine<'_, '_> {
         self.current_evidence = self.frames.last().and_then(|frame| frame.evidence);
     }
 
-    pub(super) fn drain_fiber_ctx_roots(&mut self, mut ctx: FiberContext, roots: &mut Vec<Value>) {
+    pub(super) fn drain_fiber_ctx_roots(
+        &mut self,
+        mut ctx: FiberContext,
+        roots: &mut Vec<FlatVal>,
+    ) {
         roots.extend(ctx.scratch);
         if let Some(reg) = ctx.pending.take() {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         if let Some(c) = ctx.failure.take() {
-            roots.push(c.into_value());
+            roots.push(c.into_val());
         }
         if let Some(reg) = ctx.pending_handler.take() {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         if let Some(reg) = ctx.top.take() {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         roots.extend(ctx.arguments);
         roots.extend(ctx.inherited_services);
         for op in ctx.inherited_tail_ops {
-            Self::reg_into_roots(op.function, roots);
+            KernelValue::push_roots(op.function, roots);
         }
         roots.extend(ctx.fiber_refs.into_values());
         if let Some(res) = ctx.pending_provide_result.take() {
             match res {
                 PendingProvideResult::Ready(_, v) => roots.push(v),
-                PendingProvideResult::Failed(_, c) => roots.push(c.into_value()),
+                PendingProvideResult::Failed(_, c) => roots.push(c.into_val()),
             }
         }
         if let Some((l, _, _)) = ctx.pending_layer_build.take() {
             roots.push(l);
         }
         for reg in ctx.registers {
-            Self::reg_into_roots(reg, roots);
+            KernelValue::push_roots(reg, roots);
         }
         for frame in ctx.frames {
             if let Some(extras) = frame.extras {
@@ -392,20 +438,20 @@ impl Machine<'_, '_> {
         }
     }
 
-    pub(super) fn cleanup_async_roots(&mut self, roots: &mut Vec<Value>) {
+    pub(super) fn cleanup_async_roots(&mut self, roots: &mut Vec<FlatVal>) {
         roots.extend(mem::take(&mut self.inherited_services));
         for op in mem::take(&mut self.inherited_tail_ops) {
-            Self::reg_into_roots(op.function, roots);
+            KernelValue::push_roots(op.function, roots);
         }
         self.lazy_waiters.clear();
         roots.extend(mem::take(&mut self.fiber_refs).into_values());
         for c in mem::take(&mut self.root_defects) {
-            roots.push(c.into_value());
+            roots.push(c.into_val());
         }
         if let Some(res) = self.attn.take_pending_provide_result() {
             match res {
                 PendingProvideResult::Ready(_, v) => roots.push(v),
-                PendingProvideResult::Failed(_, c) => roots.push(c.into_value()),
+                PendingProvideResult::Failed(_, c) => roots.push(c.into_val()),
             }
         }
         if let Some((l, _, _)) = self.attn.take_pending_layer_build() {
@@ -425,7 +471,7 @@ impl Machine<'_, '_> {
             match rec.outcome {
                 FiberOutcome::Running => {}
                 FiberOutcome::Success(v) => roots.push(v),
-                FiberOutcome::Failure(c) => roots.push(c.into_value()),
+                FiberOutcome::Failure(c) => roots.push(c.into_val()),
             }
             if let Some(sup) = rec.supervisor {
                 roots.push(sup.callback);

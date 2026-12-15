@@ -7,6 +7,7 @@ use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Name, Program};
+use flick_vm_core::flat::{FlatCause, FlatVal};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_core::plugins_abi::PluginInvoker;
 use flick_vm_core::sandbox::{SandboxConfig, check_program_capabilities};
@@ -14,6 +15,7 @@ use flick_vm_core::{Error, ExecutionReport, Heap, ProgramOutcome, Value};
 #[cfg(feature = "vm-plugins")]
 use flick_vm_kernel::plugins::denied_report;
 use flick_vm_kernel::sandbox_error_to_vm_error;
+use flick_vm_kernel::value::KernelOutcome;
 use flick_vm_stdlib::ConsoleSink;
 use flick_vm_stdlib::HostMode;
 use flick_vm_stdlib::session_types::SessionPersistentState;
@@ -23,6 +25,10 @@ use crate::native::region::CompiledRegionModule;
 use crate::native::{BailoutHook, ExecutionCounters, RegionBailoutHook};
 use crate::verify_bytecode;
 
+use super::flat_cold_boundary::{
+    export_outcome_preserving_error, import_persistent_consuming, import_values_consuming,
+    new_flat_heap_like,
+};
 use super::machine::{GlobalOrigin, LinkedPlugins, Machine};
 use super::machine_native::NativeRuntime;
 #[cfg(feature = "vm-plugins")]
@@ -33,7 +39,6 @@ use super::prepare::prepare_inner;
 use super::prepare::{prepare, prepare_rooted};
 use super::profile::Instrumentation;
 use super::run_stats::RunStats;
-use super::session::load_persistent_into_machine;
 
 /// Prepares `entry` (under the root layer `root`, if any) with plugin calls
 /// permitted, before the facade runs plugin preparation passes.
@@ -238,65 +243,33 @@ pub fn execute_prepared_sandboxed_native(
     )
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "shared prepared machine setup for sandboxed runs"
-)]
-fn validate_and_init_sandbox_machine<'a>(
-    heap: &'a mut Heap,
-    image: &'a Prepared,
-    native: Option<NativeRuntime<'a>>,
-    arguments: Vec<Value>,
-    host_mode: HostMode,
-    program_args: Vec<String>,
-    main_protocol: bool,
-    console_sink: Option<&'a mut (dyn ConsoleSink + 'static)>,
-    sandbox: &SandboxConfig,
-    plugins: Option<&LinkedPlugins>,
-) -> Result<Machine<'a, 'a>, Box<ExecutionReport>> {
+fn validate_sandbox_inputs(
+    heap: &mut Heap,
+    image: &Prepared,
+    arguments: &[Value],
+) -> Result<(), Box<ExecutionReport>> {
     if let Err(err) = verify_bytecode(image) {
-        let _ = heap.drop_values(arguments);
         return Err(Box::new(ExecutionReport {
             outcome: ProgramOutcome::Fault(Error::VerificationFailed(err.to_string())),
             stdout: String::new(),
             stderr: String::new(),
         }));
     }
-    if let Err(error) = heap.ensure_owned(&arguments) {
+    if let Err(error) = heap.ensure_owned(arguments) {
         return Err(Box::new(ExecutionReport {
             outcome: ProgramOutcome::Fault(error),
             stdout: String::new(),
             stderr: String::new(),
         }));
     }
-    if let Err(error) = heap.admit_values(&arguments) {
-        let _ = heap.drop_values(arguments);
+    if let Err(error) = heap.admit_values(arguments) {
         return Err(Box::new(ExecutionReport {
             outcome: ProgramOutcome::Fault(error),
             stdout: String::new(),
             stderr: String::new(),
         }));
     }
-    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
-    let mut machine = Machine::new(
-        heap,
-        image,
-        arguments,
-        fuel,
-        host_mode,
-        program_args,
-        main_protocol,
-    );
-    machine.console_sink = console_sink;
-    machine.native = native;
-    #[cfg(feature = "vm-plugins")]
-    {
-        machine.plugins = plugins.cloned();
-    }
-    #[cfg(not(feature = "vm-plugins"))]
-    let _ = plugins;
-    machine.configure_sandbox(sandbox);
-    Ok(machine)
+    Ok(())
 }
 
 #[expect(
@@ -315,30 +288,57 @@ pub(super) fn execute_prepared_sandboxed<'p>(
     sandbox: &SandboxConfig,
     plugins: Option<&LinkedPlugins>,
 ) -> ExecutionReport {
-    let mut machine = match validate_and_init_sandbox_machine(
-        heap,
-        image,
-        native,
-        arguments,
-        host_mode,
-        program_args,
-        main_protocol,
-        console_sink,
-        sandbox,
-        plugins,
-    ) {
-        Ok(m) => m,
-        Err(report) => return *report,
+    if let Err(report) = validate_sandbox_inputs(heap, image, &arguments) {
+        let _ = heap.drop_values(arguments);
+        return *report;
+    }
+    let mut flat = new_flat_heap_like(heap);
+    let flat_args = match import_values_consuming(heap, &mut flat, arguments) {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = flat.finish();
+            return ExecutionReport {
+                outcome: ProgramOutcome::Fault(err),
+                stdout: String::new(),
+                stderr: String::new(),
+            };
+        }
     };
-    let start_res = machine.start_entry();
-    let result = machine
-        .handle_sandbox_step_result(start_res)
-        .and_then(|()| machine.run());
-    let outcome = machine.finish(result);
+    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+    let (k_outcome, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            flat_args,
+            fuel,
+            host_mode,
+            program_args,
+            main_protocol,
+        );
+        machine.console_sink = console_sink;
+        machine.native = native;
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins = plugins.cloned();
+        }
+        #[cfg(not(feature = "vm-plugins"))]
+        let _ = plugins;
+        machine.configure_sandbox(sandbox);
+        let start_res = machine.start_entry();
+        let result = machine
+            .handle_sandbox_step_result(start_res)
+            .and_then(|()| machine.run());
+        let outcome = machine.finish(result);
+        (outcome, machine.stdout, machine.stderr)
+    };
+    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
     ExecutionReport {
         outcome,
-        stdout: machine.stdout,
-        stderr: machine.stderr,
+        stdout,
+        stderr,
     }
 }
 
@@ -425,7 +425,15 @@ pub fn execute_prepared_sandboxed_native_measured(
     )
 }
 
-fn finish_measured(mut machine: Machine<'_, '_>, with_native: bool) -> (ExecutionReport, RunStats) {
+fn finish_measured(
+    machine: &mut Machine<'_, '_>,
+) -> (
+    KernelOutcome<FlatVal, FlatCause>,
+    super::profile::EngineMetrics,
+    ExecutionCounters,
+    String,
+    String,
+) {
     machine.instrumentation = Some(Box::new(Instrumentation::new(None)));
     let start_res = machine.start_entry();
     let result = machine
@@ -436,21 +444,19 @@ fn finish_measured(mut machine: Machine<'_, '_>, with_native: bool) -> (Executio
             }
             machine.run_instrumented()
         });
-    let outcome = machine.finish(result);
+    let k_outcome = machine.finish(result);
     let mut vm_metrics = machine
         .instrumentation
         .take()
         .map_or_default(|inst| inst.metrics);
     machine.record_reads.snapshot(&mut vm_metrics);
     let t2_counters: ExecutionCounters = machine.native.take().map_or_default(|t2| t2.counters);
-    let stats = RunStats::from_parts(with_native, machine.heap.stats(), vm_metrics, &t2_counters);
     (
-        ExecutionReport {
-            outcome,
-            stdout: machine.stdout,
-            stderr: machine.stderr,
-        },
-        stats,
+        k_outcome,
+        vm_metrics,
+        t2_counters,
+        mem::take(&mut machine.stdout),
+        mem::take(&mut machine.stderr),
     )
 }
 
@@ -471,25 +477,62 @@ fn execute_prepared_sandboxed_measured<'p>(
     plugins: Option<&LinkedPlugins>,
 ) -> (ExecutionReport, RunStats) {
     let with_native = native.is_some();
-    let machine = match validate_and_init_sandbox_machine(
-        heap,
-        image,
-        native,
-        arguments,
-        host_mode,
-        program_args,
-        main_protocol,
-        console_sink,
-        sandbox,
-        plugins,
-    ) {
-        Ok(m) => m,
-        Err(report) => {
+    if let Err(report) = validate_sandbox_inputs(heap, image, &arguments) {
+        let _ = heap.drop_values(arguments);
+        let stats = RunStats::from_heap_only("engine", with_native, heap.stats());
+        return (*report, stats);
+    }
+    let mut flat = new_flat_heap_like(heap);
+    let flat_args = match import_values_consuming(heap, &mut flat, arguments) {
+        Ok(args) => args,
+        Err(err) => {
+            let _ = flat.finish();
             let stats = RunStats::from_heap_only("engine", with_native, heap.stats());
-            return (*report, stats);
+            return (
+                ExecutionReport {
+                    outcome: ProgramOutcome::Fault(err),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+                stats,
+            );
         }
     };
-    finish_measured(machine, with_native)
+    let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
+    let (k_outcome, vm_metrics, t2_counters, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            flat_args,
+            fuel,
+            host_mode,
+            program_args,
+            main_protocol,
+        );
+        machine.console_sink = console_sink;
+        machine.native = native;
+        #[cfg(feature = "vm-plugins")]
+        {
+            machine.plugins = plugins.cloned();
+        }
+        #[cfg(not(feature = "vm-plugins"))]
+        let _ = plugins;
+        machine.configure_sandbox(sandbox);
+        finish_measured(&mut machine)
+    };
+    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
+    }
+    let stats = RunStats::from_parts(with_native, heap.stats(), vm_metrics, &t2_counters);
+    (
+        ExecutionReport {
+            outcome,
+            stdout,
+            stderr,
+        },
+        stats,
+    )
 }
 
 /// Instrumented variant of [`super::session::execute_prepared_main_with_persistent`]
@@ -513,43 +556,67 @@ pub fn execute_prepared_main_with_persistent_measured(
 ) -> (ExecutionReport, RunStats) {
     let with_native = native.is_some();
     let effective_fuel = sandbox.and_then(|cfg| cfg.limits.fuel).unwrap_or(fuel);
-    let mut machine = Machine::new(
-        heap,
-        image,
-        Vec::new(),
-        effective_fuel,
-        host_mode,
-        program_args,
-        true,
-    );
-    machine.execution = execution;
-    machine.console_sink = console_sink;
-    machine.global_origin = if is_warm {
-        GlobalOrigin::Warm
-    } else {
-        GlobalOrigin::Cold
-    };
-    machine.native = native.map(|(loops, regions)| {
-        NativeRuntime::new(loops, regions, BailoutHook::None, RegionBailoutHook::None)
-    });
-    if let Some(cfg) = sandbox {
-        machine.configure_sandbox(cfg);
-    }
-    load_persistent_into_machine(&mut machine, persistent);
-    if !persistent.globals.is_empty() {
-        let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
-        if let Err(err) = machine.heap.drop_values(unused) {
-            let outcome = machine.finish(Err(err));
-            let stats = RunStats::from_heap_only("engine", with_native, machine.heap.stats());
-            return (
-                ExecutionReport {
-                    outcome,
-                    stdout: machine.stdout,
-                    stderr: machine.stderr,
-                },
-                stats,
-            );
+    let mut flat = new_flat_heap_like(heap);
+    let (flat_globals, flat_cells, flat_lazies) =
+        match import_persistent_consuming(heap, &mut flat, image, persistent) {
+            Ok(loaded) => loaded,
+            Err(err) => {
+                let _ = flat.finish();
+                let stats = RunStats::from_heap_only("engine", with_native, heap.stats());
+                return (
+                    ExecutionReport {
+                        outcome: ProgramOutcome::Fault(err),
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    },
+                    stats,
+                );
+            }
+        };
+    let (k_outcome, vm_metrics, t2_counters, stdout, stderr) = {
+        let mut machine = Machine::new(
+            &mut flat,
+            image,
+            Vec::new(),
+            effective_fuel,
+            host_mode,
+            program_args,
+            true,
+        );
+        machine.set_execution(execution);
+        machine.console_sink = console_sink;
+        machine.global_origin = if is_warm {
+            GlobalOrigin::Warm
+        } else {
+            GlobalOrigin::Cold
+        };
+        machine.native = native.map(|(loops, regions)| {
+            NativeRuntime::new(loops, regions, BailoutHook::None, RegionBailoutHook::None)
+        });
+        if let Some(cfg) = sandbox {
+            machine.configure_sandbox(cfg);
         }
+        machine.globals = flat_globals;
+        machine.cells = flat_cells;
+        machine.lazies = flat_lazies;
+        machine.native_ffi = persistent.native_ffi.clone();
+        if !persistent.globals.is_empty() {
+            let unused: Vec<Value> = mem::take(&mut persistent.globals).into_values().collect();
+            let _ = heap.drop_values(unused);
+        }
+        finish_measured(&mut machine)
+    };
+    let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
+    if let Ok(stats) = flat.finish() {
+        heap.merge_external_stats(&stats, flat.peak_live_bytes());
     }
-    finish_measured(machine, with_native)
+    let stats = RunStats::from_parts(with_native, heap.stats(), vm_metrics, &t2_counters);
+    (
+        ExecutionReport {
+            outcome,
+            stdout,
+            stderr,
+        },
+        stats,
+    )
 }

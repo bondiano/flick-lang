@@ -1,71 +1,72 @@
 //! Shared `Deferred`, `TestClock` advance, and `Random.with_seed` semantics across
 //! Reference and Engine VMs.
 
-use std::collections::BTreeMap;
+use std::fmt;
 use std::mem;
 
 use flick_core::ir::memory::AsyncIntrinsic;
-use flick_vm_core::{CauseToken, Data, Error, ExitData, Heap, Value};
+use flick_vm_core::{Error, IdMap};
 use flick_vm_stdlib::primitives;
-use flick_vm_stdlib::runtime::coop as std_coop;
 
 use crate::async_types::{DeferredOutcome, DeferredState, ParkReason, TestClockAdvance};
+use crate::kernel_heap::KernelHeap;
+use crate::kernel_heap_rt::KernelRuntimeHeap;
+use crate::value::{KernelCause, KernelExitData, KernelValue};
 
 /// Extracts and validates the deferred id from `val`.
-pub fn deferred_id_of(heap: &Heap, execution: usize, val: &Value) -> Result<usize, Error> {
-    let Value::Object(tok) = val else {
-        return Err(Error::ExpectedDeferred);
-    };
-    let Data::Deferred { execution: ex, id } = &heap.object(tok.id())?.data else {
-        return Err(Error::ExpectedDeferred);
-    };
-    if *ex != execution {
-        return Err(Error::ExpectedDeferred);
-    }
-    Ok(*id)
+pub fn deferred_id_of<H: KernelRuntimeHeap>(
+    heap: &H,
+    execution: usize,
+    val: &H::Val,
+) -> Result<usize, Error> {
+    heap.k_deferred_id_of(execution, val)
 }
 
 /// Host interface connecting Reference and Engine `Machine`s to shared
 /// `Deferred`, `TestClock`, and `Random` primitives.
 pub trait DeferredHost {
+    type Id: Copy + Eq + Ord + fmt::Debug;
+    type Val: KernelValue<Id = Self::Id>;
+    type Cause: KernelCause<Id = Self::Id>;
+    type Heap: KernelRuntimeHeap<Id = Self::Id, Val = Self::Val, Cause = Self::Cause>;
     type Binding: Copy;
 
-    fn d_heap_mut(&mut self) -> &mut Heap;
+    fn d_heap_mut(&mut self) -> &mut Self::Heap;
     fn d_execution(&self) -> usize;
     fn d_active_fiber(&self) -> usize;
-    fn d_deferreds_mut(&mut self) -> &mut BTreeMap<usize, DeferredState<Self::Binding>>;
+    fn d_deferreds_mut(&mut self) -> &mut IdMap<DeferredState<Self::Binding, Self::Val>>;
     fn d_next_deferred_mut(&mut self) -> &mut usize;
     fn d_virtual_now_mut(&mut self) -> &mut u64;
     fn d_test_clock_mode(&self) -> bool;
     fn d_test_clock_waiter_mut(&mut self) -> &mut Option<TestClockAdvance<Self::Binding>>;
     fn d_next_rng_mut(&mut self) -> &mut usize;
-    fn d_isaac_rngs_mut(&mut self) -> &mut BTreeMap<usize, primitives::IsaacRng>;
+    fn d_isaac_rngs_mut(&mut self) -> &mut IdMap<primitives::IsaacRng>;
     fn d_seeded_random_mut(&mut self) -> &mut Option<usize>;
 
     fn d_check_active_interrupt(&mut self) -> Result<bool, Error>;
-    fn d_interrupt_cause(&mut self, by: u64) -> Result<CauseToken, Error>;
-    fn d_store_val(&mut self, binding: Self::Binding, val: Value) -> Result<(), Error>;
+    fn d_interrupt_cause(&mut self, by: u64) -> Result<Self::Cause, Error>;
+    fn d_store_val(&mut self, binding: Self::Binding, val: Self::Val) -> Result<(), Error>;
     fn d_store_bool(&mut self, binding: Self::Binding, b: bool) -> Result<(), Error>;
     fn d_store_unit(&mut self, binding: Self::Binding) -> Result<(), Error>;
-    fn d_set_failure_elected(&mut self, cause: CauseToken);
-    fn d_park_current(&mut self, reason: ParkReason<Self::Binding>) -> Result<(), Error>;
+    fn d_set_failure_elected(&mut self, cause: Self::Cause);
+    fn d_park_current(&mut self, reason: ParkReason<Self::Binding, Self::Id>) -> Result<(), Error>;
     fn d_wake_fiber_with_value(
         &mut self,
         fiber: usize,
         binding: Self::Binding,
-        val: Value,
+        val: Self::Val,
     ) -> Result<(), Error>;
-    fn d_wake_fiber_with_failure(&mut self, fiber: usize, cause: CauseToken) -> Result<(), Error>;
+    fn d_wake_fiber_with_failure(&mut self, fiber: usize, cause: Self::Cause) -> Result<(), Error>;
     fn d_wake_fiber_run_task(
         &mut self,
         fiber: usize,
         binding: Self::Binding,
-        task: Value,
+        task: Self::Val,
     ) -> Result<(), Error>;
-    fn d_await_self(&mut self, binding: Self::Binding, task: Value) -> Result<(), Error>;
+    fn d_await_self(&mut self, binding: Self::Binding, task: Self::Val) -> Result<(), Error>;
     fn d_await_restore_random(
         &mut self,
-        task: Value,
+        task: Self::Val,
         previous: Option<usize>,
         rng_id: usize,
         binding: Self::Binding,
@@ -84,7 +85,7 @@ pub fn exec_deferred_make<H: DeferredHost>(host: &mut H, binding: H::Binding) ->
         },
     );
     let execution = host.d_execution();
-    let val = host.d_heap_mut().allocate(Data::Deferred { execution, id });
+    let val = host.d_heap_mut().k_alloc_deferred(execution, id);
     host.d_store_val(binding, val)
 }
 
@@ -92,19 +93,19 @@ pub fn exec_deferred_make<H: DeferredHost>(host: &mut H, binding: H::Binding) ->
 pub fn exec_deferred_intrinsic<H: DeferredHost>(
     host: &mut H,
     op: AsyncIntrinsic,
-    operands: &mut Vec<Value>,
+    operands: &mut Vec<H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
     match op {
         AsyncIntrinsic::DeferredMake => {
-            host.d_heap_mut().drop_values(mem::take(operands))?;
+            host.d_heap_mut().k_drop_values(mem::take(operands))?;
             exec_deferred_make(host, binding)
         }
         AsyncIntrinsic::DeferredIsDone => {
             let d_val = operands.pop().expect("deferred");
             let execution = host.d_execution();
             let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-            host.d_heap_mut().drop_value(d_val)?;
+            host.d_heap_mut().k_drop(d_val)?;
             let done = host
                 .d_deferreds_mut()
                 .get(&id)
@@ -124,8 +125,8 @@ pub fn exec_deferred_intrinsic<H: DeferredHost>(
             let ex_val = operands.pop().expect("exit");
             let execution = host.d_execution();
             let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-            host.d_heap_mut().drop_value(d_val)?;
-            let exit_data = std_coop::extract_exit_data(host.d_heap_mut(), ex_val)?;
+            host.d_heap_mut().k_drop(d_val)?;
+            let exit_data = host.d_heap_mut().k_extract_exit(ex_val)?;
             complete_deferred(host, id, DeferredOutcome::Exit(exit_data), binding)
         }
         AsyncIntrinsic::DeferredCompleteWith => {
@@ -133,7 +134,7 @@ pub fn exec_deferred_intrinsic<H: DeferredHost>(
             let task = operands.pop().expect("task");
             let execution = host.d_execution();
             let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-            host.d_heap_mut().drop_value(d_val)?;
+            host.d_heap_mut().k_drop(d_val)?;
             complete_deferred(host, id, DeferredOutcome::Task(task), binding)
         }
         AsyncIntrinsic::DeferredInterruptWith => {
@@ -141,13 +142,14 @@ pub fn exec_deferred_intrinsic<H: DeferredHost>(
             let fid_val = operands.pop().expect("fiber id");
             let execution = host.d_execution();
             let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-            let fid = std_coop::decode_fiber_float(&fid_val)?;
-            host.d_heap_mut().drop_values(vec![d_val, fid_val])?;
+            let fid = host.d_heap_mut().k_decode_fiber_float(&fid_val)?;
+            host.d_heap_mut().k_drop_values(vec![d_val, fid_val])?;
             let cause = host.d_interrupt_cause(fid)?;
+            let cause_val = host.d_heap_mut().k_cause_to_val(cause);
             complete_deferred(
                 host,
                 id,
-                DeferredOutcome::Exit(ExitData::Failure(cause.into_value())),
+                DeferredOutcome::Exit(KernelExitData::Failure(cause_val)),
                 binding,
             )
         }
@@ -157,44 +159,37 @@ pub fn exec_deferred_intrinsic<H: DeferredHost>(
 
 pub fn exec_deferred_poll<H: DeferredHost>(
     host: &mut H,
-    d_val: Value,
+    d_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
     let execution = host.d_execution();
     let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-    host.d_heap_mut().drop_value(d_val)?;
+    host.d_heap_mut().k_drop(d_val)?;
     let kind = match host
         .d_deferreds_mut()
         .get(&id)
         .and_then(|d| d.outcome.as_ref())
     {
         None => None,
-        Some(DeferredOutcome::Task(t)) => Some(Ok(t.representation())),
-        Some(DeferredOutcome::Exit(ExitData::Success(v))) => Some(Err(Ok(v.representation()))),
-        Some(DeferredOutcome::Exit(ExitData::Failure(v))) => Some(Err(Err(v.representation()))),
+        Some(DeferredOutcome::Task(t)) => Some(Ok(t.clone_rep())),
+        Some(DeferredOutcome::Exit(KernelExitData::Success(v))) => Some(Err(Ok(v.clone_rep()))),
+        Some(DeferredOutcome::Exit(KernelExitData::Failure(v))) => Some(Err(Err(v.clone_rep()))),
     };
     let out = match kind {
-        None => host.d_heap_mut().construct("Prelude.Option.None", vec![])?,
+        None => host.d_heap_mut().k_construct_option(None)?,
         Some(Ok(rep)) => {
-            let dup = host.d_heap_mut().dup(&rep)?;
-            host.d_heap_mut()
-                .construct("Prelude.Option.Some", vec![dup])?
+            let dup = host.d_heap_mut().k_dup(&rep)?;
+            host.d_heap_mut().k_construct_option(Some(dup))?
         }
         Some(Err(Ok(v))) => {
-            let dup = host.d_heap_mut().dup(&v)?;
-            let task = host
-                .d_heap_mut()
-                .allocate(Data::ExitTask(ExitData::Success(dup)));
-            host.d_heap_mut()
-                .construct("Prelude.Option.Some", vec![task])?
+            let dup = host.d_heap_mut().k_dup(&v)?;
+            let task = host.d_heap_mut().k_alloc_exit_task(true, dup);
+            host.d_heap_mut().k_construct_option(Some(task))?
         }
         Some(Err(Err(v))) => {
-            let dup = host.d_heap_mut().dup(&v)?;
-            let task = host
-                .d_heap_mut()
-                .allocate(Data::ExitTask(ExitData::Failure(dup)));
-            host.d_heap_mut()
-                .construct("Prelude.Option.Some", vec![task])?
+            let dup = host.d_heap_mut().k_dup(&v)?;
+            let task = host.d_heap_mut().k_alloc_exit_task(false, dup);
+            host.d_heap_mut().k_construct_option(Some(task))?
         }
     };
     host.d_store_val(binding, out)
@@ -202,17 +197,17 @@ pub fn exec_deferred_poll<H: DeferredHost>(
 
 pub fn exec_deferred_await<H: DeferredHost>(
     host: &mut H,
-    d_val: Value,
+    d_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    enum AwaitReady {
-        Success(Value),
-        Failure(Value),
-        Task(Value),
+    enum AwaitReady<V> {
+        Success(V),
+        Failure(V),
+        Task(V),
     }
     let execution = host.d_execution();
     let id = deferred_id_of(host.d_heap_mut(), execution, &d_val)?;
-    host.d_heap_mut().drop_value(d_val)?;
+    host.d_heap_mut().k_drop(d_val)?;
     if host.d_check_active_interrupt()? {
         return Ok(());
     }
@@ -221,28 +216,28 @@ pub fn exec_deferred_await<H: DeferredHost>(
         .get(&id)
         .and_then(|d| d.outcome.as_ref())
     {
-        Some(DeferredOutcome::Exit(ExitData::Success(v))) => {
-            Some(AwaitReady::Success(v.representation()))
+        Some(DeferredOutcome::Exit(KernelExitData::Success(v))) => {
+            Some(AwaitReady::Success(v.clone_rep()))
         }
-        Some(DeferredOutcome::Exit(ExitData::Failure(v))) => {
-            Some(AwaitReady::Failure(v.representation()))
+        Some(DeferredOutcome::Exit(KernelExitData::Failure(v))) => {
+            Some(AwaitReady::Failure(v.clone_rep()))
         }
-        Some(DeferredOutcome::Task(t)) => Some(AwaitReady::Task(t.representation())),
+        Some(DeferredOutcome::Task(t)) => Some(AwaitReady::Task(t.clone_rep())),
         None => None,
     };
     match ready {
         Some(AwaitReady::Success(rep)) => {
-            let dup = host.d_heap_mut().dup(&rep)?;
+            let dup = host.d_heap_mut().k_dup(&rep)?;
             host.d_store_val(binding, dup)
         }
         Some(AwaitReady::Failure(rep)) => {
-            let dup = host.d_heap_mut().dup(&rep)?;
-            let cause = CauseToken::from_cause_value(host.d_heap_mut(), dup)?;
+            let dup = host.d_heap_mut().k_dup(&rep)?;
+            let cause = host.d_heap_mut().k_val_to_cause(dup)?;
             host.d_set_failure_elected(cause);
             Ok(())
         }
         Some(AwaitReady::Task(rep)) => {
-            let dup = host.d_heap_mut().dup(&rep)?;
+            let dup = host.d_heap_mut().k_dup(&rep)?;
             host.d_await_self(binding, dup)
         }
         None => {
@@ -260,13 +255,13 @@ pub fn exec_deferred_await<H: DeferredHost>(
 pub fn complete_deferred<H: DeferredHost>(
     host: &mut H,
     id: usize,
-    outcome: DeferredOutcome,
+    outcome: DeferredOutcome<H::Val>,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    enum OutcomeRep {
-        Success(Value),
-        Failure(Value),
-        Task(Value),
+    enum OutcomeRep<V> {
+        Success(V),
+        Failure(V),
+        Task(V),
     }
     let already_done = host
         .d_deferreds_mut()
@@ -275,10 +270,10 @@ pub fn complete_deferred<H: DeferredHost>(
     if already_done {
         let mut to_drop = Vec::new();
         match outcome {
-            DeferredOutcome::Exit(ExitData::Success(v) | ExitData::Failure(v))
+            DeferredOutcome::Exit(KernelExitData::Success(v) | KernelExitData::Failure(v))
             | DeferredOutcome::Task(v) => to_drop.push(v),
         }
-        host.d_heap_mut().drop_values(to_drop)?;
+        host.d_heap_mut().k_drop_values(to_drop)?;
         return host.d_store_bool(binding, false);
     }
     let waiters = {
@@ -291,23 +286,23 @@ pub fn complete_deferred<H: DeferredHost>(
         .as_ref()
         .expect("outcome")
     {
-        DeferredOutcome::Exit(ExitData::Success(v)) => OutcomeRep::Success(v.representation()),
-        DeferredOutcome::Exit(ExitData::Failure(v)) => OutcomeRep::Failure(v.representation()),
-        DeferredOutcome::Task(t) => OutcomeRep::Task(t.representation()),
+        DeferredOutcome::Exit(KernelExitData::Success(v)) => OutcomeRep::Success(v.clone_rep()),
+        DeferredOutcome::Exit(KernelExitData::Failure(v)) => OutcomeRep::Failure(v.clone_rep()),
+        DeferredOutcome::Task(t) => OutcomeRep::Task(t.clone_rep()),
     };
     for (waiter_fiber, waiter_binding) in waiters {
         match &rep {
             OutcomeRep::Success(r) => {
-                let dup = host.d_heap_mut().dup(r)?;
+                let dup = host.d_heap_mut().k_dup(r)?;
                 host.d_wake_fiber_with_value(waiter_fiber, waiter_binding, dup)?;
             }
             OutcomeRep::Failure(r) => {
-                let dup = host.d_heap_mut().dup(r)?;
-                let cause = CauseToken::from_cause_value(host.d_heap_mut(), dup)?;
+                let dup = host.d_heap_mut().k_dup(r)?;
+                let cause = host.d_heap_mut().k_val_to_cause(dup)?;
                 host.d_wake_fiber_with_failure(waiter_fiber, cause)?;
             }
             OutcomeRep::Task(t) => {
-                let dup = host.d_heap_mut().dup(t)?;
+                let dup = host.d_heap_mut().k_dup(t)?;
                 host.d_wake_fiber_run_task(waiter_fiber, waiter_binding, dup)?;
             }
         }
@@ -317,26 +312,28 @@ pub fn complete_deferred<H: DeferredHost>(
 
 pub fn exec_test_clock_adjust<H: DeferredHost>(
     host: &mut H,
-    dur: Value,
+    dur: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    let ns = primitives::duration_sleep_nanos(host.d_heap_mut(), &dur)?.unwrap_or(0);
-    host.d_heap_mut().drop_value(dur)?;
+    let ns = host.d_heap_mut().k_duration_sleep_nanos(&dur)?.unwrap_or(0);
+    host.d_heap_mut().k_drop(dur)?;
     let target_ns = host.d_virtual_now_mut().saturating_add(ns);
     start_test_clock_advance(host, target_ns, binding)
 }
 
 pub fn exec_test_clock_set_time<H: DeferredHost>(
     host: &mut H,
-    ms_val: Value,
+    ms_val: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    let ms = match ms_val {
-        Value::Float(f) => f,
-        Value::Int(i) => f64::from(i),
-        _ => {
-            host.d_heap_mut().drop_value(ms_val)?;
-            return Err(Error::ExpectedFloat);
+    let ms = match host.d_heap_mut().k_as_float(&ms_val) {
+        Ok(f) => {
+            host.d_heap_mut().k_drop(ms_val)?;
+            f
+        }
+        Err(err) => {
+            host.d_heap_mut().k_drop(ms_val)?;
+            return Err(err);
         }
     };
     #[expect(
@@ -376,16 +373,18 @@ fn start_test_clock_advance<H: DeferredHost>(
 
 pub fn exec_random_with_seed<H: DeferredHost>(
     host: &mut H,
-    seed_val: Value,
-    task: Value,
+    seed_val: H::Val,
+    task: H::Val,
     binding: H::Binding,
 ) -> Result<(), Error> {
-    let seed = match seed_val {
-        Value::Float(f) => f,
-        Value::Int(i) => f64::from(i),
-        _ => {
-            host.d_heap_mut().drop_values(vec![seed_val, task])?;
-            return Err(Error::ExpectedFloat);
+    let seed = match host.d_heap_mut().k_as_float(&seed_val) {
+        Ok(f) => {
+            host.d_heap_mut().k_drop(seed_val)?;
+            f
+        }
+        Err(err) => {
+            host.d_heap_mut().k_drop_values(vec![seed_val, task])?;
+            return Err(err);
         }
     };
     let id = *host.d_next_rng_mut();

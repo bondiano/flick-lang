@@ -1,8 +1,10 @@
 //! Entry-point initialization and `main` apply/await protocol for Engine [`Machine`].
 
+use flick_vm_core::flat::cold::ColdObject;
+use flick_vm_core::flat::{FlatVal, OBJ_CLOSURE, OBJ_COLD, word0_kind, word1_aux_id};
 use flick_vm_core::{Data, Error};
 
-use super::machine::{End, GlobalState, Machine, MainStage, RegVal};
+use super::machine::{End, GlobalState, Machine, MainStage};
 
 impl Machine<'_, '_> {
     pub(super) fn start_entry(&mut self) -> Result<(), Error> {
@@ -22,13 +24,9 @@ impl Machine<'_, '_> {
         self.link_native_ffi()?;
         match &self.globals[id] {
             GlobalState::Ready(reg) => {
-                let dup = if reg.needs_admit() {
-                    let rep = reg.value_rep()?;
-                    self.heap.admit_ordinary(&rep)?;
-                    RegVal::from_value(self.heap.dup(&rep)?)
-                } else {
-                    reg.clone_rep()
-                };
+                let val = *reg;
+                self.heap.admit_ordinary(val)?;
+                let dup = self.heap.dup(val)?;
                 self.attn.set_top(dup);
                 Ok(())
             }
@@ -67,18 +65,34 @@ impl Machine<'_, '_> {
             MainStage::Done
         };
         let callable = match (self.attn.top(), stage) {
-            (Some(RegVal::StaticClosure(_)), MainStage::Function) => true,
-            (Some(RegVal::Object(tok)), MainStage::Function) => {
-                matches!(self.heap.object(tok.id())?.data, Data::Closure { .. })
+            (Some(&v), MainStage::Function)
+                if v.as_static_closure().is_some()
+                    || (v.is_ptr()
+                        && self
+                            .heap
+                            .check_ptr(v)
+                            .is_ok_and(|p| word0_kind(self.heap.word0(p)) == OBJ_CLOSURE)) =>
+            {
+                true
             }
-            (Some(RegVal::Object(tok)), MainStage::Task) => matches!(
-                self.heap.object(tok.id())?.data,
-                Data::Task { .. }
-                    | Data::MaskedTask { .. }
-                    | Data::CachedRunTask { .. }
-                    | Data::CachedInvalidateTask { .. }
-                    | Data::ExitTask(_)
-            ),
+            (Some(&v), MainStage::Task) if v.is_ptr() => self.heap.check_ptr(v).is_ok_and(|ptr| {
+                let w0 = self.heap.word0(ptr);
+                if word0_kind(w0) != OBJ_COLD {
+                    return false;
+                }
+                match self.heap.cold_get(word1_aux_id(self.heap.word1(ptr))) {
+                    Some(
+                        ColdObject::Task { .. }
+                        | ColdObject::MaskedTask { .. }
+                        | ColdObject::ExitTask(_),
+                    ) => true,
+                    Some(ColdObject::Leaf(b)) => matches!(
+                        **b,
+                        Data::CachedRunTask { .. } | Data::CachedInvalidateTask { .. }
+                    ),
+                    _ => false,
+                }
+            }),
             _ => false,
         };
         if callable {
@@ -88,7 +102,7 @@ impl Machine<'_, '_> {
             self.fuel -= 1;
             let callee = self.attn.take_top().expect("main callable");
             if stage == MainStage::Function {
-                self.apply_reg(callee, RegVal::Unit, End::Top, false)?;
+                self.apply_reg(callee, FlatVal::UNIT, End::Top, false)?;
             } else {
                 self.await_task_reg(callee, End::Top)?;
             }
