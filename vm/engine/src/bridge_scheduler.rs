@@ -123,10 +123,7 @@ impl SchedulerHost for Machine<'_, '_> {
     }
 
     fn s_has_modify_or_global_frame(&self) -> bool {
-        self.frames.iter().any(|frame| {
-            matches!(frame.end, End::Global { .. })
-                || matches!(&frame.end, End::Cold(c) if matches!(c.as_ref(), ColdEnd::Modify { .. }))
-        })
+        self.has_modify_or_global_frame()
     }
 
     fn s_check_active_interrupt(&mut self) -> Result<bool, Error> {
@@ -299,6 +296,31 @@ impl Machine<'_, '_> {
         kernel_scheduler::maybe_quantum_preempt(self)
     }
 
+    fn has_modify_or_global_frame(&self) -> bool {
+        self.frames.iter().any(|frame| {
+            matches!(frame.end, End::Global { .. })
+                || matches!(&frame.end, End::Cold(c) if matches!(c.as_ref(), ColdEnd::Modify { .. }))
+        })
+    }
+
+    /// Delivers a pending host interruption right after a host service returns
+    /// (outside `Modify`/`Global` frames), so short post-call code cannot run
+    /// to completion before the next fiber quantum check.
+    pub(super) fn deliver_host_interrupt_after_host_call(&mut self) -> Result<(), Error> {
+        if !self
+            .host_interrupt
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+            || self.has_modify_or_global_frame()
+        {
+            return Ok(());
+        }
+        if self.deliver_host_interrupt()? && self.active_fiber != 1 && !self.run_queue.is_empty() {
+            self.quantum = 0;
+        }
+        Ok(())
+    }
+
     /// Interrupts the main fiber when the embedder raised the host interruption flag.
     fn deliver_host_interrupt(&mut self) -> Result<bool, Error> {
         if !self
@@ -379,5 +401,151 @@ impl Machine<'_, '_> {
 
     pub(super) fn fiber_outcome_to_exit(&mut self, fid: usize) -> Result<FlatVal, Error> {
         scheduler_fibers::fiber_outcome_to_exit(self, fid)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use flick_core::ir::Lit;
+    use flick_core::ir::memory::{
+        Block, Exit, Function, Global, HostServiceIntrinsic, Instruction, Intrinsic, Name,
+        Operation, Program,
+    };
+    use flick_core::opt::perceus;
+    use flick_vm_core::{Heap, ProgramOutcome, StoredReason, Value};
+    use flick_vm_stdlib::with_host_interrupt;
+
+    use crate::{execute_main_program_outcome, execute_program_outcome};
+
+    fn let_op(binding: u32, value: Operation) -> Instruction {
+        Instruction::Let { binding, value }
+    }
+
+    #[test]
+    fn host_interrupt_delivered_after_host_service_within_quantum() {
+        let entry = Name::new("HostInterrupt", "main");
+        let main_body = perceus::insert(&Function {
+            params: vec![0, 1],
+            body: Block {
+                instructions: vec![
+                    let_op(2, Operation::Literal(Lit::Unit)),
+                    let_op(
+                        3,
+                        Operation::Intrinsic {
+                            kind: Intrinsic::HostService(HostServiceIntrinsic::SqliteOpen),
+                            args: vec![2],
+                        },
+                    ),
+                    let_op(4, Operation::Literal(Lit::String("after".into()))),
+                    let_op(
+                        5,
+                        Operation::Intrinsic {
+                            kind: Intrinsic::PrintLine,
+                            args: vec![4],
+                        },
+                    ),
+                    let_op(6, Operation::Literal(Lit::Int(42))),
+                ],
+                exit: Exit::Return(6),
+            },
+        })
+        .expect("valid main body");
+        let main_global = perceus::insert(&Function {
+            params: vec![],
+            body: Block {
+                instructions: vec![let_op(
+                    0,
+                    Operation::Closure {
+                        code: 0,
+                        captures: vec![],
+                    },
+                )],
+                exit: Exit::Return(0),
+            },
+        })
+        .expect("valid main global");
+        let program = Program {
+            functions: BTreeMap::from([(0, main_body), (1, main_global)]),
+            globals: vec![Global {
+                name: entry.clone(),
+                initializer: 1,
+            }],
+            ..Program::default()
+        };
+
+        let flag = Arc::new(AtomicBool::new(true));
+        let mut heap = Heap::new();
+        let report = with_host_interrupt(Arc::clone(&flag), || {
+            execute_main_program_outcome(&mut heap, &program, &entry, u64::MAX)
+        })
+        .expect("prepare");
+        assert_eq!(report.stdout, "", "instructions after HostService ran");
+        match report.outcome {
+            ProgramOutcome::Failed(cause) => {
+                let reasons = heap.cause_data(&cause).expect("cause data");
+                assert!(
+                    matches!(reasons, [StoredReason::Interrupt { fiber_id: Some(0) }]),
+                    "expected host interrupt reason, got {reasons:?}"
+                );
+                heap.drop_cause(cause).expect("drop interrupt cause");
+            }
+            other => panic!("expected host interruption failure, got {other:?}"),
+        }
+        assert!(
+            !flag.load(Ordering::Acquire),
+            "host interrupt flag should be consumed once delivered"
+        );
+        heap.finish().expect("no leak after host interrupt unwind");
+    }
+
+    #[test]
+    fn host_interrupt_deferred_while_initializing_global() {
+        let entry = Name::new("HostInterruptGlobal", "val");
+        let init_fn = perceus::insert(&Function {
+            params: vec![],
+            body: Block {
+                instructions: vec![
+                    let_op(0, Operation::Literal(Lit::Unit)),
+                    let_op(
+                        1,
+                        Operation::Intrinsic {
+                            kind: Intrinsic::HostService(HostServiceIntrinsic::SqliteOpen),
+                            args: vec![0],
+                        },
+                    ),
+                    let_op(2, Operation::Literal(Lit::Int(7))),
+                ],
+                exit: Exit::Return(2),
+            },
+        })
+        .expect("valid global initializer");
+        let program = Program {
+            functions: BTreeMap::from([(0, init_fn)]),
+            globals: vec![Global {
+                name: entry.clone(),
+                initializer: 0,
+            }],
+            ..Program::default()
+        };
+
+        let flag = Arc::new(AtomicBool::new(true));
+        let mut heap = Heap::new();
+        let report = with_host_interrupt(Arc::clone(&flag), || {
+            execute_program_outcome(&mut heap, &program, &entry, vec![], u64::MAX)
+        })
+        .expect("prepare");
+        match report.outcome {
+            ProgramOutcome::Returned(Value::Int(7)) => {}
+            other => panic!("expected global initializer to complete, got {other:?}"),
+        }
+        assert!(
+            flag.load(Ordering::Acquire),
+            "host interrupt flag should remain pending while inside a Global frame"
+        );
+        heap.finish().expect("no leak");
     }
 }
