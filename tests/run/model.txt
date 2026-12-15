@@ -86,6 +86,7 @@ codegen/numbers
 codegen/do_notation
 codegen/applicative_do
 codegen/classes
+codegen/quantified_canonicalization
 codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_compose_t

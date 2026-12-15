@@ -1,0 +1,145 @@
+// Independent runtime execution oracle for quantified canonicalization:
+// verifies that premise-permuted diamonds (`BothPQ` / `BothQP`), cross-ABI
+// quantified superclass discharge (`RightQP` -> `NeedsPQ`, `LeftPQ` -> `NeedsQP`),
+// and nested reused-binder quantified superclasses pass distinct `P` and `Q`
+// dictionaries in exact callee ABI order without swapping arguments at runtime.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+class P a =
+  p_val : a -> Int
+
+class Q a =
+  q_tag : a -> String
+
+class R (f : Type -> Type) =
+  r_render : forall a. f a -> String
+
+instance P Int =
+  let p_val n = n * 10 + 1
+
+instance P String =
+  let p_val s = if s == "hi" then 102 else if s == "ok" then 102 else 103
+
+instance Q Int =
+  let q_tag n = "Q(" ++ show n ++ ")"
+
+instance Q String =
+  let q_tag s = "Q[" ++ s ++ "]"
+
+class (forall a. (P a, Q a) => R (t a)) => LeftPQ (t : Type -> Type -> Type) =
+  left_tag : String
+
+class (forall b. (Q b, P b) => R (t b)) => RightQP (t : Type -> Type -> Type) =
+  right_tag : String
+
+class (LeftPQ t, RightQP t) => BothPQ (t : Type -> Type -> Type) =
+  both_pq_tag : String
+
+class (RightQP t, LeftPQ t) => BothQP (t : Type -> Type -> Type) =
+  both_qp_tag : String
+
+class (forall a. (P a, Q a) => R (t a)) => NeedsPQ (t : Type -> Type -> Type) =
+  needs_pq_tag : String
+
+class (forall b. (Q b, P b) => R (t b)) => NeedsQP (t : Type -> Type -> Type) =
+  needs_qp_tag : String
+
+type Tagged a b = Tagged a b
+
+instance (P a, Q a) => R (Tagged a) =
+  let r_render (Tagged x _) = "P=" ++ show (p_val x) ++ ";Q=" ++ q_tag x
+
+instance LeftPQ Tagged =
+  let left_tag = "L"
+
+instance RightQP Tagged =
+  let right_tag = "R"
+
+instance BothPQ Tagged =
+  let both_pq_tag = "BPQ"
+
+instance BothQP Tagged =
+  let both_qp_tag = "BQP"
+
+type WrapR (t : Type -> Type -> Type) a b = WrapR (t a b)
+
+instance R (t a) => R (WrapR t a) =
+  let r_render (WrapR x) = "WrapR:" ++ r_render x
+
+instance RightQP t => NeedsPQ (WrapR t) =
+  let needs_pq_tag = "cross-pq"
+
+type WrapL (t : Type -> Type -> Type) a b = WrapL (t a b)
+
+instance R (t a) => R (WrapL t a) =
+  let r_render (WrapL x) = "WrapL:" ++ r_render x
+
+instance LeftPQ t => NeedsQP (WrapL t) =
+  let needs_qp_tag = "cross-qp"
+
+// Nested transitive quantified superclasses reusing binder names `a`/`b`
+// with free parameter `a1` and opposite premise orders at outer and inner levels.
+class (forall a. (Q a, P a) => LeftPQ (g a)) => OuterLeft (g : Type -> Type -> Type -> Type) a1 =
+  outer_left_tag : a1 -> String
+
+class (forall b. (P b, Q b) => RightQP (g b)) => OuterRight (g : Type -> Type -> Type -> Type) a1 =
+  outer_right_tag : a1 -> String
+
+class (OuterLeft g a1, OuterRight g a1) => OuterBoth (g : Type -> Type -> Type -> Type) a1 =
+  outer_both_tag : forall x y. a1 -> g x y y -> String
+
+type Pair2 a b c = Pair2 a b c
+
+instance (P a, Q a, P b, Q b) => R (Pair2 a b) =
+  let r_render (Pair2 x y _) =
+    "outer("
+      ++ show (p_val x)
+      ++ ","
+      ++ q_tag x
+      ++ ")/inner("
+      ++ show (p_val y)
+      ++ ","
+      ++ q_tag y
+      ++ ")"
+
+instance (P a, Q a) => LeftPQ (Pair2 a) =
+  let left_tag = "PL"
+
+instance (Q a, P a) => RightQP (Pair2 a) =
+  let right_tag = "PR"
+
+instance OuterLeft Pair2 Int =
+  let outer_left_tag n = "OL:" ++ show n
+
+instance OuterRight Pair2 Int =
+  let outer_right_tag n = "OR:" ++ show n
+
+instance OuterBoth Pair2 Int =
+  let outer_both_tag n _ = "OB:" ++ show n
+
+use_both_pq : (BothPQ t, P a, Q a) => t a a -> String
+let use_both_pq = r_render
+
+use_both_qp : (BothQP t, P a, Q a) => t a a -> String
+let use_both_qp = r_render
+
+use_needs_pq : (NeedsPQ t, P a, Q a) => t a a -> String
+let use_needs_pq = r_render
+
+use_needs_qp : (NeedsQP t, P a, Q a) => t a a -> String
+let use_needs_qp = r_render
+
+use_nested : (OuterBoth g a1, P x, Q x, P y, Q y) => a1 -> g x y y -> String
+let use_nested = (outer_both_tag _1 _2 ++ ":" ++ r_render _2)
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (use_both_pq (Tagged 4 0))
+  Platform.stdout_line (use_both_qp (Tagged 4 0))
+  Platform.stdout_line (use_both_qp (Tagged "hi" "x"))
+  Platform.stdout_line (use_needs_pq (WrapR (Tagged 7 0)))
+  Platform.stdout_line (use_needs_qp (WrapL (Tagged "ok" "y")))
+  Platform.stdout_line (use_nested 9 (Pair2 3 "abc" "z"))

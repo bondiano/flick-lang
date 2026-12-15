@@ -123,6 +123,7 @@ codegen/numeric_classes
 codegen/orelse
 codegen/patterns
 codegen/pure_main
+codegen/quantified_canonicalization
 codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_compose_t

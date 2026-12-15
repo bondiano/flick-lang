@@ -31,6 +31,8 @@
     {"left": "evidence.dynamic_given_0", "right": "evidence.dynamic_field_0", "reason": "dynamic Given(0) vs GADT Field(0)"},
     {"left": "evidence.dynamic_given_0", "right": "evidence.dynamic_opened_1_eq", "reason": "dynamic Given(0) vs Opened(1, eq)"},
     {"left": "evidence.nested_list_eq_prelude", "right": "evidence.nested_list_eq_custom", "reason": "nested dictionary evidence mutation"},
+    {"left": "evidence.quant_lambda_identity", "right": "evidence.quant_lambda_swapped", "reason": "quantified evidence lambda premise ABI order swap"},
+    {"left": "evidence.quant_diamond_left", "right": "evidence.quant_diamond_right", "reason": "distinct superclass diamond evidence paths ($LeftTrans vs $RightTrans)"},
     {"left": "instance.explicit_tag_7", "right": "instance.explicit_tag_8", "reason": "concrete explicit dictionary body mutation"},
     {"left": "rec.mutual_odd_body_v1", "right": "rec.mutual_odd_body_v2", "reason": "mutated recursive member local BodyHash"},
     {"left": "rec.mutual_group_v1", "right": "rec.mutual_group_v2", "reason": "mutated recursive member updates group CodeHash"},

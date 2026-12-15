@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use super::{ClosedGivens, Outcome, QuantGiven, QuantStep};
+use super::{ClosedGivens, EvidenceTrust, Outcome, QuantGiven, QuantStep};
 use crate::diagnostics::codes;
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst};
@@ -113,22 +113,11 @@ impl Checker<'_> {
         // constraint subsumes any derived projection whose instantiated
         // premises entail the direct constraint's premises.
         self.collapse_subsumed_quant_matches(&mut quant_matched);
-        // Strict coherence: reject (a) >=2 distinct non-alpha-equivalent
-        // quantified givens matching the same head AND (b) a quantified given
-        // overlapping a matching global instance (`FLICK-C003`).
+        // Strict coherence: reject (a) >=2 distinct non-equivalent or
+        // explicit-dictionary quantified givens matching the same head AND
+        // (b) a quantified given overlapping a matching global instance (`FLICK-C003`).
         if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
-            let mut paths: Vec<String> = quant_matched
-                .iter()
-                .map(|(q, _)| format!("quantified constraint `{}`", self.show_quant(q)))
-                .collect();
-            paths.extend(
-                inst_matched
-                    .iter()
-                    .map(|(i, _)| format!("instance `{}`", i.name)),
-            );
-            paths.sort();
-            paths.dedup();
-            return Outcome::Conflict(c.clone(), paths);
+            return self.quant_conflict_outcome(c, &quant_matched, &inst_matched);
         }
         // Equality-based functional-dependency coherence across all quantified
         // givens and global instances together before committing any match or
@@ -180,6 +169,41 @@ impl Checker<'_> {
         }
     }
 
+    fn quant_conflict_outcome(
+        &self,
+        c: &Type,
+        quant_matched: &[(&QuantGiven, Subst)],
+        inst_matched: &[(&Instance, Subst)],
+    ) -> Outcome {
+        let show_origin = quant_matched
+            .iter()
+            .any(|(q, _)| q.trust != EvidenceTrust::Coherent)
+            || {
+                let mut seen = HashSet::new();
+                quant_matched
+                    .iter()
+                    .any(|(q, _)| !seen.insert(self.show_quant(q)))
+            };
+        let mut paths: Vec<String> = quant_matched
+            .iter()
+            .map(|(q, _)| {
+                if show_origin {
+                    self.show_quant_conflict_path(q)
+                } else {
+                    format!("quantified constraint `{}`", self.show_quant(q))
+                }
+            })
+            .collect();
+        paths.extend(
+            inst_matched
+                .iter()
+                .map(|(i, _)| format!("instance `{}`", i.name)),
+        );
+        paths.sort();
+        paths.dedup();
+        Outcome::Conflict(c.clone(), paths)
+    }
+
     fn fd_conflict_outcome(
         &self,
         c: &Type,
@@ -212,6 +236,13 @@ impl Checker<'_> {
 
     fn collapse_subsumed_quant_matches(&mut self, quant_matched: &mut Vec<(&QuantGiven, Subst)>) {
         if quant_matched.len() <= 1 {
+            return;
+        }
+        // Only coherent quantified evidence may collapse by subsumption (#1976 QCoherent).
+        if quant_matched
+            .iter()
+            .any(|(q, _)| q.trust != EvidenceTrust::Coherent)
+        {
             return;
         }
         let direct_indices: Vec<usize> = quant_matched

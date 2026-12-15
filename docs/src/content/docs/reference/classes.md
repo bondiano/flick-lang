@@ -465,14 +465,47 @@ quantified assumption (from an enclosing signature, instance context, or
 superclass — including transitive superclasses of its head, such as
 `Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
 structural instance of a record or tuple, or global instance whose head serves it
-in the class's variance direction. Identical or alpha-equivalent quantified
-diamonds collapse into one assumption, and a direct quantified assumption (such
-as `forall a. Eq a => Eq (f a)`) subsumes derived superclass projections of
-another quantified assumption (such as `Eq (f a)` projected from
-`forall a. Ord a => Ord (f a)`) whenever the derived assumption's instantiated
-premises entail the direct assumption's premises. Two distinct matching direct
-quantified assumptions — or a quantified assumption that overlaps a matching
-global or structural instance — are rejected with `FLICK-C003`. A wanted
+in the class's variance direction. Coherent quantified diamonds with the same
+canonical logical obligation collapse into one assumption, and a coherent direct
+quantified assumption (such as `forall a. Eq a => Eq (f a)`) subsumes coherent
+derived superclass projections of another quantified assumption (such as
+`Eq (f a)` projected from `forall a. Ord a => Ord (f a)`) whenever the derived
+assumption's instantiated premises entail the direct assumption's premises.
+
+Canonicalization of quantified assumptions is capture-avoiding and separates
+logical obligation identity from executable evidence identity:
+
+- **Canonical form**: outer bound variables are alpha-normalized head-first
+  without ever capturing free variables (including variables in row or capture
+  qualifiers and nested `forall` types). Binder kinds, ownership and capture
+  qualifiers, distinct free variables, unused binders, and duplicate premise
+  multiplicity are all preserved.
+- **Premise order and runtime ABI**: premises are sorted canonically as a
+  multiset (so `forall a. (P a, Q a) => R (t a)` and
+  `forall b. (Q b, P b) => R (t b)` share one canonical obligation, whereas
+  duplicate-arity mismatches such as `(P a, P a)` vs `(P a)` remain distinct
+  and reject with `FLICK-C003`). Each quantified assumption keeps an explicit
+  permutation mapping between canonical premise positions and the callee's
+  declared dictionary slot order, so runtime applications and synthesized
+  cross-ABI lambdas always pass premise dictionaries in the callee's ABI order.
+- **Coherence precondition for merging**: distinct executable evidence paths
+  for the same logical obligation collapse only when every participating path is
+  governed by K1'/K7 coherence (compiler-checked givens, instances, and
+  superclasses). Explicit first-class dictionaries (`C.dictionary` values
+  exposed through `Module` contracts or static module arguments) are outside
+  global coherence: two distinct explicit dictionary paths — or an explicit
+  dictionary alongside a coherent given — are never merged and fail with
+  `FLICK-C003` regardless of traversal, declaration, or `unpack` order (including
+  for transitive superclasses).
+- **Semantic identity**: `flick:type:v1` erases `forall` binder spellings while
+  preserving declared constraint/ABI order, binder kinds, ownership, captures,
+  and unused binders; `flick:evidence:v1` erases `Dict::Lambda` parameter names
+  via De Bruijn indices while remaining sensitive to argument ABI order,
+  superclass path selection, and explicit vs. coherent dictionary provenance.
+
+Two distinct matching quantified assumptions (or distinct explicit-dictionary
+paths) — or a quantified assumption that overlaps a matching global or
+structural instance — are rejected with `FLICK-C003`. A wanted
 quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
 assuming `P̄`, and solving `H`. When unknown types leave another instance or
 quantified assumption possibly matching — including when a structural record or

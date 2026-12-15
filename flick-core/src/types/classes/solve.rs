@@ -2,6 +2,7 @@
 //! and coherence-checked instances under a per-definition step budget.
 
 mod cache;
+mod canon;
 mod closure;
 mod instances;
 mod overlay;
@@ -20,6 +21,7 @@ pub(super) use cache::SolverCache;
 use cache::{ContextSummary, EntailCacheBegin};
 #[cfg(test)]
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
+pub use canon::{EvidenceTrust, QuantObligation};
 
 use super::matching::{Match, Subst};
 use super::{Dict, RECORD_CLASSES, Wanted, WantedSite, has_metas, split, which};
@@ -66,12 +68,19 @@ pub enum QuantStep {
 #[derive(Debug, Clone)]
 pub struct QuantGiven {
     pub vars: Vec<Binder>,
+    /// Premises in canonical obligation order; [`QuantStep::Apply`] indices
+    /// address this slice and preserve the original callee slot ABI order.
     pub premises: Vec<Type>,
     pub head: Type,
     pub base: Dict,
     pub steps: Vec<QuantStep>,
-    /// Alpha-canonical `Type::Forall` used to deduplicate superclass diamonds.
-    pub canonical: Type,
+    /// Maps canonical premise slot `i` to the original written premise index.
+    pub premise_perm: Vec<usize>,
+    /// Capture-avoiding alpha-normalized logical obligation (separate from
+    /// executable evidence identity).
+    pub obligation: QuantObligation,
+    /// Coherence trust classification of `base`.
+    pub trust: EvidenceTrust,
 }
 
 /// Superclass-closed assumptions in scope: atomic givens and quantified givens.
