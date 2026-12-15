@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::dict_norm::{NormLimits, normalize_dict};
 use flick_ir::{Constructor, Dict, Expr, ExprKind, Span, Stage, TypeRef};
 
 use super::super::SpecializeError;
@@ -17,6 +18,11 @@ use super::super::types::{
 use super::{LowerCtx, LowerMode, coerce};
 
 impl LowerCtx<'_, '_> {
+    pub(crate) fn resolve_dict(&self, raw: &Dict) -> Dict {
+        let substituted = subst_dict(raw, &self.dict_env);
+        normalize_dict(&substituted, &self.spec.index, NormLimits::default()).dict
+    }
+
     pub(super) fn lower_dicts_expr(
         &mut self,
         inner: &Expr,
@@ -24,10 +30,7 @@ impl LowerCtx<'_, '_> {
         span: Span,
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
-        let resolved: Vec<Dict> = dicts
-            .iter()
-            .map(|d| subst_dict(d, &self.dict_env))
-            .collect();
+        let resolved: Vec<Dict> = dicts.iter().map(|d| self.resolve_dict(d)).collect();
         match &inner.kind {
             ExprKind::Global {
                 module,
@@ -148,7 +151,7 @@ impl LowerCtx<'_, '_> {
         let mut runtime_dicts = Vec::new();
         for d in resolved_dicts {
             if self.spec.config.devirtualize_known_dicts
-                && let Some(canon) = CanonicalDict::from_static(d)
+                && let Some(canon) = CanonicalDict::from_static_with(d, &self.spec.index)
             {
                 dict_specs.push(DictSpec::Known(canon));
             } else {
@@ -198,14 +201,14 @@ impl LowerCtx<'_, '_> {
         span: Span,
         ty: Option<TypeRef>,
     ) -> Result<SpecExpr, SpecializeError> {
-        let resolved = subst_dict(raw_dict, &self.dict_env);
+        let resolved = self.resolve_dict(raw_dict);
         let type_args: Vec<TypeRef> = raw_type_args.iter().map(|a| self.subst_ty(a)).collect();
 
         // Replace dictionary calls with direct calls ONLY when exact dictionary
         // evidence is statically known!
         if self.spec.config.devirtualize_known_dicts
             && type_args.iter().all(|a| self.spec.is_concrete(a))
-            && let Some(canon) = CanonicalDict::from_static(&resolved)
+            && let Some(canon) = CanonicalDict::from_static_with(&resolved, &self.spec.index)
             && let Some((inst_key, ctx_dicts)) = self.spec.index.resolve_static_instance(&canon)
             && let Some(type_subst) = match_method_subst(
                 &self.spec.index,
@@ -218,7 +221,7 @@ impl LowerCtx<'_, '_> {
             let mut method_dict_specs = Vec::with_capacity(extra_dicts.len());
             let mut runtime_extra = Vec::new();
             for d in extra_dicts {
-                if let Some(c) = CanonicalDict::from_static(d) {
+                if let Some(c) = CanonicalDict::from_static_with(d, &self.spec.index) {
                     method_dict_specs.push(DictSpec::Known(c));
                 } else {
                     method_dict_specs.push(DictSpec::Runtime);
