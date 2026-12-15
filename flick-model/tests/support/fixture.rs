@@ -6,6 +6,7 @@ use flick_core::diagnostics::Severity;
 use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::project::{self, Compiled, Host};
 use flick_core::source::SourceMap;
+use flick_model::run;
 
 #[path = "../../../tests/fixture.rs"]
 mod corpus;
@@ -32,26 +33,17 @@ pub fn compile(path: &Path) -> Result<Vec<Compiled>, String> {
 
 pub fn compile_files(files: &[PathBuf], rt: Option<bool>) -> Result<Vec<Compiled>, String> {
     let mut sources = SourceMap::default();
-    let roots = files
-        .iter()
-        .map(|path| {
-            fs::canonicalize(path)
-                .map(|p| project::normalize(&p))
-                .map_err(|e| format!("{}: {e}", path.display()))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    let project = roots
+    // Keep roots in the same form as CARGO_MANIFEST_DIR. Canonicalizing
+    // only the files adds a verbatim path prefix on Windows.
+    let Some(project) = files
         .first()
-        .and_then(|path| corpus::project(path, &mut sources));
-    let (diagnostics, compilation, _) = project::compile_with(
-        &Files,
-        &mut sources,
-        project.as_ref(),
-        &roots,
-        None,
-        rt,
-        None,
-    );
+        .and_then(|path| corpus::project(path, &mut sources))
+    else {
+        return run::compile_files(files);
+    };
+    let roots: Vec<_> = files.iter().map(|path| project::normalize(path)).collect();
+    let (diagnostics, compilation, _) =
+        project::compile_with(&Files, &mut sources, Some(&project), &roots, None, rt, None);
     if diagnostics.iter().any(|d| d.severity == Severity::Error) {
         return Err(format!("{diagnostics:?}"));
     }
