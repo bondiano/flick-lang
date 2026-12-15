@@ -9,17 +9,18 @@ use flick_backend::{
     Artifact, ArtifactKind, BuildResult, InputRef, StepOutput, Toolchain, ToolchainStep,
 };
 
-use super::{Failure, Reads, run};
+use super::{Failure, Reads, read_output, run};
 use crate::backends::tools::Tool;
 use crate::backends::tools::tests::script;
 use crate::{artifact, component};
 
-/// A fake `node`: `copy IN OUT`, `fail OUT`, `link OUT`, `wait PIDFILE`,
-/// `orphan PIDFILE`, which fails and leaves a child holding its output.
+/// A fake `node`: `copy IN OUT`, `size BYTES OUT`, `fail OUT`, `link OUT`,
+/// `wait PIDFILE`, `orphan PIDFILE` (fails with a child holding its output).
 const NODE: &str = r#"#!/bin/sh
 case "$1" in
 --version) echo v1.0.0 ;;
 copy) cat "$2" > "$3" ;;
+size) dd if=/dev/zero of="$3" bs=1 count=1 seek=$(($2 - 1)) ;;
 fail) echo partial > "$2"; echo boom >&2; exit 3 ;;
 link) ln -s /etc/hostname "$2" ;;
 wait) sleep 30 & echo $! > "$2"; wait ;;
@@ -115,20 +116,29 @@ fn token() -> Cancellation {
 fn a_step_sees_its_declared_inputs_and_gives_its_declared_outputs() {
     let case = case("copy");
     let pin = case.tool.pin.clone();
+    let first = step(
+        &pin,
+        &["copy", "src/a.txt", "a.out"],
+        vec![InputRef::Artifact("source".into())],
+        "a.out",
+    );
+    let mut second = step(
+        &pin,
+        &["copy", "a.out", "b.out"],
+        vec![InputRef::Artifact("made".into())],
+        "b.out",
+    );
+    second.id = "reuse".into();
+    second.dependencies.push(first.id.clone());
+    second.outputs[0].id = "copy".into();
     let made = case
-        .run(
-            vec![step(
-                &pin,
-                &["copy", "src/a.txt", "a.out"],
-                vec![InputRef::Artifact("source".into())],
-                "a.out",
-            )],
-            &token(),
-        )
-        .unwrap_or_else(|_| panic!("the step runs"));
-    assert_eq!(made.len(), 1);
+        .run(vec![first, second], &token())
+        .unwrap_or_else(|_| panic!("both steps run"));
+    assert_eq!(made.len(), 2);
     assert_eq!(made[0].path, "a.out");
     assert_eq!(made[0].contents, b"from an artifact");
+    assert_eq!(made[1].path, "b.out");
+    assert_eq!(made[1].contents, b"from an artifact");
     let side = case
         .run(
             vec![step(
@@ -152,6 +162,62 @@ fn a_step_sees_its_declared_inputs_and_gives_its_declared_outputs() {
     );
     assert!(case.clean());
     assert!(!case.out.exists(), "nothing is published");
+    fs::remove_dir_all(&case.root).expect("cleanup");
+}
+
+#[test]
+fn a_tool_output_uses_the_size_limit_of_its_declared_kind() {
+    let case = case("sizes");
+    let make = |kind, bytes: usize| {
+        let mut build = step(
+            &case.tool.pin,
+            &["size", &bytes.to_string(), "flick-main"],
+            vec![],
+            "flick-main",
+        );
+        build.outputs[0].kind = kind;
+        case.run(vec![build], &token())
+    };
+    let ordinary = 32 << 20;
+    for (kind, bytes) in [
+        (ArtifactKind::Executable, ordinary + 1),
+        (ArtifactKind::Resource, ordinary),
+    ] {
+        let Ok(files) = make(kind, bytes) else {
+            panic!("{kind:?} of {bytes} bytes should fit");
+        };
+        assert_eq!(files[0].contents.len(), bytes);
+        artifact::validate(&files).expect("publication accepts the same size");
+    }
+    for (kind, limit) in [
+        (ArtifactKind::Resource, ordinary),
+        (ArtifactKind::Executable, 256 << 20),
+    ] {
+        let Err(Failure::Step(why)) = make(kind, limit + 1) else {
+            panic!("{kind:?} over its limit should fail");
+        };
+        assert!(why.contains("flick-main"), "{why}");
+        assert!(why.contains(&(limit + 1).to_string()), "{why}");
+        assert!(why.contains(&limit.to_string()), "{why}");
+    }
+    assert!(case.clean());
+    fs::remove_dir_all(&case.root).expect("cleanup");
+}
+
+#[test]
+fn tool_outputs_share_the_build_payload_budget() {
+    let case = case("total-size");
+    let output = StepOutput {
+        id: "exe".into(),
+        path: "app".into(),
+        kind: ArtifactKind::Executable,
+    };
+    fs::write(case.root.join("app"), b"abcd").expect("output");
+    let mut remaining = 7;
+    read_output(&case.root, &output, &mut remaining).expect("the first file fits");
+    assert_eq!(remaining, 3);
+    let error = read_output(&case.root, &output, &mut remaining).expect_err("over the total");
+    assert!(error.contains("total") && error.contains("app"), "{error}");
     fs::remove_dir_all(&case.root).expect("cleanup");
 }
 
