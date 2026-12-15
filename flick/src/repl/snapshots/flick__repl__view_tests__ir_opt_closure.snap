@@ -4,4 +4,4 @@ expression: closure_opt
 ---
 … 1 line of session code
 module Repl.View
-let it = ((List.map (fun $section -> ($section + 1))) [1, 2])
+let it = [2, 3]

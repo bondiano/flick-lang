@@ -9,6 +9,7 @@ mod block;
 mod call;
 mod frame;
 mod generate;
+mod list;
 mod ops;
 mod ret;
 mod structural;

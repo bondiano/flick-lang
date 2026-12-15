@@ -290,6 +290,7 @@ impl<'a> Machine<'a, '_> {
             } => self.show_list_next(show, items, next, text, Some(value)),
             FrameKind::ShowPartMethod { shown, next } => self.show_part(shown, next, value),
             FrameKind::ShowPart { shown, next } => self.show_part_done(shown, next, value),
+            FrameKind::List(step) => self.step_list_return(*step, value),
             FrameKind::MatchScrutinee { arms } => self.step_match_arm(value, arms, env),
             FrameKind::MatchGuard {
                 scrutinee,

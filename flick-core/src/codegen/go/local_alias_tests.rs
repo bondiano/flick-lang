@@ -140,6 +140,7 @@ import App.Mid
 import Host
 import List
 import Platform
+import Ref
 
 peek2 : App.Inner.Cursor -> Int
 let peek2 = App.Mid.peek
@@ -163,7 +164,8 @@ let use_aliases delta =
 
 run_app : Unit ->{Host.Console; AppError} Unit
 let run_app () =
-  Platform.stdout_line (show (use_aliases 3))
+  let delta = Ref.get (Ref.make 3)
+  Platform.stdout_line (show (use_aliases delta))
 
 main : Unit ->{Host.Console; AppError} Unit
 let main = run_app

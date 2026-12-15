@@ -118,6 +118,10 @@ impl<'a> Machine<'a, '_> {
                                 args: Rc::new(next),
                             },
                         ))))
+                    } else if dicts.is_empty()
+                        && let Some(comb) = self.primitives.list_combinator(module, name, self.lang)
+                    {
+                        self.enter_list_combinator(comb, next)
                     } else {
                         match self.primitives.eval(
                             module,
