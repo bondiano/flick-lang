@@ -12,10 +12,14 @@ pub mod materialize;
 mod pass;
 mod pattern;
 pub mod primitives;
+pub mod telemetry;
 pub mod value;
 
 #[cfg(test)]
 mod tests;
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, DefaultHasher};
 
 use flick_ir::{Constructor, Expr};
 
@@ -25,6 +29,12 @@ use machine::Machine;
 pub(crate) use pass::run_module_pass_with_opt;
 pub use pass::{RetryTracker, run_module_pass};
 pub use primitives::{ListCombinator, NativePrimitive, ReviewedPrimitives, js_target_allows};
+pub use telemetry::{
+    BodyKey, BodyStats, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry,
+    InlineDecision, InlineDecisionOutcome, InlinePolicy, InlineTelemetry, IrShapeCounts,
+    OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
+    stop_reason_str,
+};
 pub use value::{DictEnv, DictValue, Env, Value};
 
 /// Deterministic resource budgets controlling bounded concrete evaluation.
@@ -72,7 +82,7 @@ impl Default for EvalConfig {
 /// Reason a bounded concrete evaluation trial stopped or declined replacement.
 ///
 /// Crucially distinct from valid Flick values like `Known(None)` or `Known(Err e)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum StopReason {
     /// Unbound/dynamic local variable or mutable `Var` read.
     DynamicRead,
@@ -291,4 +301,23 @@ pub fn evaluate<'a>(
     budget: &mut EvalBudget,
 ) -> EvalOutcome<'a> {
     Machine::new(defs, lang, primitives, budget).run(expr, env, &dict_env)
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "internal evaluator telemetry hook"
+)]
+pub(crate) fn evaluate_with_telemetry<'a>(
+    expr: &'a Expr,
+    defs: &'a DefTable,
+    env: Env<'a>,
+    dict_env: &DictEnv<'a>,
+    lang: &'a Known<'a>,
+    primitives: &dyn PrimitiveEval,
+    budget: &mut EvalBudget,
+    body_labels: Option<&HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>>,
+    telemetry: Option<&mut EvalTelemetry>,
+) -> (EvalOutcome<'a>, u32) {
+    Machine::new_with_telemetry(defs, lang, primitives, budget, body_labels, telemetry)
+        .run_with_peak(expr, env, dict_env)
 }
