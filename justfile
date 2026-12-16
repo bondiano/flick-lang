@@ -113,6 +113,12 @@ model-certs: lean
 lean:
     cd formal && lake build --wfail
 
+# Verify flick-scalar with Anneal against its Lean specifications and write the
+# receipt to target/anneal/; needs x86-64 Linux and `cargo anneal setup` (see flick-scalar/AGENTS.md)
+anneal:
+    mkdir -p target/anneal
+    cd flick-scalar/proof && cargo anneal verify --request request.json --shard-min-bodies 100 --receipt-out ../../target/anneal/receipt.json
+
 # Check each capability independently, without workspace feature unification
 feature-check:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings

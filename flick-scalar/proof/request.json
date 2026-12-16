@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "compilation": {
+    "source_root": "..",
+    "crate_root": "src/lib.rs",
+    "crate_name": "flick_scalar",
+    "edition": "2024",
+    "source_files": ["src/lib.rs", "src/numeric.rs", "src/value.rs"]
+  },
+  "scope": {
+    "kind": "selected_unit",
+    "roots": [
+      "numeric::int_add",
+      "numeric::int_sub",
+      "numeric::int_mul",
+      "value::is_tagged_bits",
+      "value::is_f64_bits",
+      "value::tag_of_bits",
+      "value::payload_of_bits",
+      "value::payload32_of_bits",
+      "value::subtag_of_bits",
+      "value::make_tagged_bits",
+      "value::val_unit",
+      "value::val_initializing",
+      "value::val_uninit",
+      "value::val_reuse_null",
+      "value::val_bool",
+      "value::val_int",
+      "value::val_ptr",
+      "value::val_external_cell",
+      "value::val_static_closure",
+      "value::val_small_num",
+      "value::val_nominal",
+      "value::is_tagged",
+      "value::val_tag",
+      "value::val_payload32",
+      "value::nominal_inner_tag",
+      "value::nominal_tag_id"
+    ]
+  },
+  "proof": {
+    "source_root": "../..",
+    "sources": [
+      { "module": "Formal.NumericPolicy", "path": "formal/Formal/NumericPolicy.lean", "role": "specification" },
+      { "module": "Spec", "path": "flick-scalar/proof/Spec.lean", "role": "specification" },
+      { "module": "Proof.Bits", "path": "flick-scalar/proof/Proof/Bits.lean", "role": "proof" },
+      { "module": "Proof.Eval", "path": "flick-scalar/proof/Proof/Eval.lean", "role": "proof" },
+      { "module": "Proof.Common", "path": "flick-scalar/proof/Proof/Common.lean", "role": "proof" },
+      { "module": "Proof.Sig", "path": "flick-scalar/proof/Proof/Sig.lean", "role": "proof" },
+      { "module": "Proof.Arith", "path": "flick-scalar/proof/Proof/Arith.lean", "role": "proof" },
+      { "module": "Proof.Numeric", "path": "flick-scalar/proof/Proof/Numeric.lean", "role": "proof" },
+      { "module": "Proof.ValueRead", "path": "flick-scalar/proof/Proof/ValueRead.lean", "role": "proof" },
+      { "module": "Proof.ValueMake", "path": "flick-scalar/proof/Proof/ValueMake.lean", "role": "proof" },
+      { "module": "Proof.ValuePack", "path": "flick-scalar/proof/Proof/ValuePack.lean", "role": "proof" },
+      { "module": "Proof", "path": "flick-scalar/proof/Proof.lean", "role": "proof" }
+    ]
+  }
+}
