@@ -1,6 +1,6 @@
 // The functions of the VM plugin `vm_fixture`, which the VM links before
-// the program runs.
-module VmFixture exposing (hot_mix, host_greet)
+// the program runs: this package ships them with its component.
+module VmFixture exposing (hot_mix, host_greet, host_count)
 
 /// `a * 3 + b * 7 + 1`: an intrinsic, which a native region may compute
 /// without crossing into the plugin.
@@ -11,4 +11,10 @@ foreign pure hot_mix from "plugin:vm_fixture" "hot_mix"
 /// `"hello, " ++ name`: a host function of the plugin.
 host_greet : String ->{} String
 foreign host_greet from "plugin:vm_fixture" "host_greet"
+  arity 1
+
+/// How many times it was called in this run, this call included: the
+/// state of the one instance of the plugin a run links.
+host_count : Unit ->{} Int
+foreign host_count from "plugin:vm_fixture" "host_count"
   arity 1

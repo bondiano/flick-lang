@@ -86,6 +86,7 @@ impl<'a> Machine<'a, '_> {
                         return self.make_closure(call_env, &[], rest, body, *export_safe);
                     }
                     self.enter_call_boundary(*export_safe)?;
+                    self.record_body_enter(body);
                     Ok(Control::Eval {
                         expr: body,
                         env: call_env,

@@ -716,7 +716,7 @@ A plugin of the VM extends [`--target vm`](../vm/#vm-plugins) rather than the co
 intrinsics, host functions and preparation passes. It is a component of the
 world `flick:vm-plugin/vm-plugin@0.1.0`
 ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
-which imports nothing and exports `describe`, `invoke-intrinsic`,
+which imports nothing but its own types and exports `describe`, `invoke-intrinsic`,
 `invoke-host-function`, `run-pass` and `hot-intrinsic-wasm`. A Rust crate
 builds one with the feature `vm-guest` of `flick-plugin`, as the fixture
 [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
@@ -783,9 +783,56 @@ transpiled (`run_image_with_plugins` of `flick-vm-wasm`, built with the
 feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture through it).
 It runs Reference and the interpreted Engine, so it runs no hot intrinsic.
 
-`flick run`, `flick test` and the REPL load no plugin of the VM yet; an
-embedder loads and links them with `flick_vm::plugins`, and the Engine
-without them refuses a plugin's call with `FLICK-P012`.
+### A package that ships one
+
+A library ships a plugin of the VM beside the Flick modules that bind its
+functions: `vm-plugin` in its `[package]` names a directory inside it that
+holds `component.wasm` and its pin `vm-plugin.json`. It is apart from
+`plugin`, a plugin of the compiler, and a package may have both.
+
+```toml
+[package]
+name = "vm-fixture"
+version = "0.1.0"
+vm-plugin = "package"
+
+[project]
+kind = "lib"
+source-dir = "flick"
+```
+
+`flick run --target vm` takes the plugin of each dependency that ships one,
+in the order of the dependencies. Before `main` starts it checks each against
+its pin (sha256, identity and range of `flick:vm-plugin`), checks that the
+component exports `flick:vm-plugin/runtime@0.1.0` with its types and imports
+nothing but the world's types, and links its functions to the program's
+bindings. A failed check is `FLICK-P035`, naming the package and the check,
+and nothing of the program runs. A git or url dependency is pinned with the
+rest of its files by its `[[package]]` checksum in `flick.lock`; a path
+dependency by its own `vm-plugin.json`, so a rebuilt component with its new
+pin changes the next run. A run links one instance of each plugin, which
+every call of the run reaches; the next run starts with a fresh one. The run
+grants every capability unless `--capabilities`, `--allow-capability` or
+`--deny-capability` narrow it (see [the VM target](../vm/#manifest-options-targetvm));
+without `plugins` it loads no plugin.
+
+The fixture is such a project, ready to run:
+[`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
+holds the app, and its `plugin/` directory the package `vm-fixture`: the
+`flick.toml` above, the bindings in `flick/VmFixture.fl`, the pinned component
+in `package/` and the Rust crate that builds it.
+
+```sh
+cd vm/tests/plugin-fixture
+flick run --target vm --deny-capability ffi
+# prepared: hello, vm, 159, calls 1 2
+flick run --target vm --tier reference
+# unprepared: hello, vm, 159, calls 1 2
+```
+
+`flick test`, `.fvm` images, `--attach` and the REPL load no plugin of the
+VM yet; an embedder loads and links them with `flick_vm::plugins`, and the
+Engine without them refuses a plugin's call with `FLICK-P012`.
 
 ## Commands
 

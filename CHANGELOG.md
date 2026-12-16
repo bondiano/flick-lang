@@ -6,6 +6,18 @@ break programs.
 
 ## Unreleased
 
+- `flick run --target vm` links the VM plugins that packages ship.
+  `[package] vm-plugin = "<dir>"` names a directory with `component.wasm`
+  and its pin `vm-plugin.json`. Before `main` starts, each plugin is checked
+  against its pin, its exported world, its imports and the program's
+  bindings; a failed check is `FLICK-P035` naming the package. `run` also
+  applies `capabilities`, `allow-capability` and `deny-capability`, as flags
+  or in `[target.vm]`, which only `--exe` builds applied before.
+- **Breaking**. A VM plugin component that imports anything but the types
+  of `flick:vm-plugin` is refused when it loads, rather than trapping when
+  it calls the import. `execute_main_with_plugins` of `flick_vm::reference`,
+  `flick_vm::engine` and `flick_vm::engine::native` takes the program's
+  arguments and an optional console sink.
 - `FLICK-T039` warns above four parameters by default, including on foreign
   bindings, anonymous functions, class methods and service operations.
   Set `[lint] max-params` or name an individual function under

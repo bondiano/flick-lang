@@ -135,6 +135,8 @@ fn run(
             config.host_mode,
             &config.sandbox,
             &linked,
+            Vec::new(),
+            None,
         ),
         _ => engine::execute_main_with_plugins(
             &mut heap,
@@ -144,6 +146,8 @@ fn run(
             config.host_mode,
             &config.sandbox,
             &linked,
+            Vec::new(),
+            None,
         )
         .map_err(|e| e.to_string())?,
     };

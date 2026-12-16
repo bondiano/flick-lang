@@ -140,9 +140,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `WebAssembly` native regions (`src/regions.rs`), and JS host callback bridges.
 - `tests/http/` — loopback HTTP server project that VM, JS, and Go must answer
   alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
-- `tests/plugin-fixture/` — Flick app and pinned `flick-test-vm-fixture`
-  component (`plugin/package/{component.wasm,vm-plugin.json}`) exercised by
-  `flick-vm/tests/vm_plugins.rs` and `tools/wasm/plugins_check.mjs`.
+- `tests/plugin-fixture/` — Flick app and its path package `vm-fixture`
+  (`plugin/`: `[package] vm-plugin`, bindings in `plugin/flick/`, pinned
+  `flick-test-vm-fixture` component `plugin/package/{component.wasm,vm-plugin.json}`)
+  exercised by `flick-vm/tests/vm_plugins.rs`, `tools/wasm/plugins_check.mjs`
+  and `flick run --target vm` in `flick/tests/cli/vm_extensions.rs`.
 - `tools/cases/` — `tests/run/model.txt` corpus runner (`just vm-cases`).
 - `tools/wasm/` — Node verification harnesses for `flick-vm-wasm`
   (`just vm-wasm`, `just vm-wasm-plugins`).

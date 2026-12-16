@@ -7,14 +7,16 @@ use crate::ir::{Expr, ExprKind, Pat, Stage, Stmt};
 use flick_ir::{Dict, TypeRef};
 
 use super::candidates::{Callee, CalleeOrigin};
-use super::helpers::{infer_type_args, subst_local};
+use super::helpers::{
+    can_subst_callable_arg, count_given_uses, dict_is_pure, infer_type_args, subst_local,
+};
 use super::pass::{PassEnv, WalkMode, WalkState, walk_expr};
 use super::shape_signal::{
-    SubstKind, evaluate_shape_benefit, record_fields_read_at_most_once, substitute_once,
-    substitute_record_fields,
+    SubstKind, evaluate_shape_benefit, substitute_once, substitute_record_fields,
 };
 use super::{CostScope, InlineWorkState, ModuleInlineStats};
-use crate::opt::inline::{self, reads_mutable_var, used_in_deferred};
+use crate::opt::eval::{InlineDecision, InlineDecisionOutcome, InlinePolicy};
+use crate::opt::inline;
 use crate::opt::specialize::instantiate;
 use crate::opt::walk::{respan, size};
 use crate::opt::{devirt, known, shape, simplify_with};
@@ -240,14 +242,37 @@ fn build_fast_replacement(
         .preserve_types
         .then(|| e.ty.clone().or_else(|| body.ty.clone()))
         .flatten();
+    let out = Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty);
     if st.trial_depth == 0 && !matches!(st.mode, WalkMode::ForeignOnly) {
-        match reason {
-            FastReason::Projection => st.stats.calls_inlined_projection += 1,
-            FastReason::Small => st.stats.calls_inlined_small += 1,
-            FastReason::SingleUsePrivate => st.stats.calls_inlined_once += 1,
+        let policy = match reason {
+            FastReason::Projection => {
+                st.stats.calls_inlined_projection += 1;
+                InlinePolicy::Projection
+            }
+            FastReason::Small => {
+                st.stats.calls_inlined_small += 1;
+                InlinePolicy::Small
+            }
+            FastReason::SingleUsePrivate => {
+                st.stats.calls_inlined_once += 1;
+                InlinePolicy::SingleUsePrivate
+            }
+        };
+        if st.telemetry.is_some() {
+            let before_nodes = u32::try_from(size(e)).unwrap_or(u32::MAX);
+            let after_nodes = Some(u32::try_from(size(&out)).unwrap_or(u32::MAX));
+            st.record_decision(make_inline_decision(
+                e.span,
+                raw,
+                policy,
+                InlineDecisionOutcome::Accepted,
+                before_nodes,
+                after_nodes,
+                0,
+            ));
         }
     }
-    Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty)
+    out
 }
 
 fn unwind_fast(st: &mut WalkState<'_, '_>, e: &mut Expr, mode: WalkMode, unwind_depth: u8) {
@@ -314,10 +339,24 @@ fn build_shaped_replacement(
         .preserve_types
         .then(|| e.ty.clone().or_else(|| body.ty.clone()))
         .flatten();
+    let out = Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty);
     if st.trial_depth == 0 && !matches!(st.mode, WalkMode::ForeignOnly) {
         st.stats.calls_inlined_shaped += 1;
+        if st.telemetry.is_some() {
+            let before_nodes = u32::try_from(size(e)).unwrap_or(u32::MAX);
+            let after_nodes = Some(u32::try_from(size(&out)).unwrap_or(u32::MAX));
+            st.record_decision(make_inline_decision(
+                e.span,
+                raw,
+                InlinePolicy::Shaped,
+                InlineDecisionOutcome::Accepted,
+                before_nodes,
+                after_nodes,
+                0,
+            ));
+        }
     }
-    Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty)
+    out
 }
 
 fn try_cost_trial(
@@ -347,6 +386,15 @@ fn try_cost_trial(
             || st.work.work_used.saturating_add(callee_nodes) > work_budget.max_trial_work
         {
             st.stats.calls_declined_work_budget += 1;
+            st.record_decision(make_inline_decision(
+                e.span,
+                raw,
+                InlinePolicy::CostTrial,
+                InlineDecisionOutcome::DeclinedWorkBudget,
+                before_nodes,
+                None,
+                0,
+            ));
             return None;
         }
         st.work.trials_used = st.work.trials_used.saturating_add(1);
@@ -375,32 +423,98 @@ fn try_cost_trial(
     }
 
     let savings = st.env.inline_cost.boundary_savings(e, &trial, scope);
-    if savings == 0 {
-        if st.trial_depth == 0 {
-            st.stats.calls_declined_cost += 1;
-            st.work.retries.record_failure(e, before_nodes);
-        }
-        return None;
-    }
     let growth = after_nodes.saturating_sub(before_nodes);
-    let budget = st.env.budget;
-    if growth > budget.max_call_growth
-        || (st.trial_depth == 0
-            && st.stats.inline_node_growth.saturating_add(growth) > budget.max_module_growth)
-    {
-        if st.trial_depth == 0 {
-            st.stats.calls_declined_budget += 1;
-            st.work.retries.record_failure(e, before_nodes);
-        }
+    let outcome = classify_cost_trial(st, growth, savings);
+    if st.trial_depth == 0 {
+        record_cost_trial(
+            st,
+            e,
+            raw,
+            outcome,
+            before_nodes,
+            after_nodes,
+            growth,
+            savings,
+        );
+    }
+    if outcome != InlineDecisionOutcome::Accepted {
         return None;
     }
     *st.fresh = trial_fresh;
-    if st.trial_depth == 0 {
-        st.stats.inline_node_growth += growth;
-        st.stats.calls_inlined += 1;
-        st.stats.boundary_cost_saved += savings;
-    }
     Some(trial)
+}
+
+fn classify_cost_trial(st: &WalkState<'_, '_>, growth: u32, savings: u32) -> InlineDecisionOutcome {
+    if savings == 0 {
+        InlineDecisionOutcome::DeclinedCost
+    } else if growth > st.env.budget.max_call_growth
+        || (st.trial_depth == 0
+            && st.stats.inline_node_growth.saturating_add(growth) > st.env.budget.max_module_growth)
+    {
+        InlineDecisionOutcome::DeclinedSizeBudget
+    } else {
+        InlineDecisionOutcome::Accepted
+    }
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "internal telemetry recording helper"
+)]
+fn record_cost_trial(
+    st: &mut WalkState<'_, '_>,
+    e: &Expr,
+    raw: &RawCall<'_>,
+    outcome: InlineDecisionOutcome,
+    before_nodes: u32,
+    after_nodes: u32,
+    growth: u32,
+    savings: u32,
+) {
+    match outcome {
+        InlineDecisionOutcome::Accepted => {
+            st.stats.inline_node_growth += growth;
+            st.stats.calls_inlined += 1;
+            st.stats.boundary_cost_saved += savings;
+        }
+        InlineDecisionOutcome::DeclinedCost => {
+            st.stats.calls_declined_cost += 1;
+            st.work.retries.record_failure(e, before_nodes);
+        }
+        InlineDecisionOutcome::DeclinedSizeBudget | InlineDecisionOutcome::DeclinedWorkBudget => {
+            st.stats.calls_declined_budget += 1;
+            st.work.retries.record_failure(e, before_nodes);
+        }
+    }
+    st.record_decision(make_inline_decision(
+        e.span,
+        raw,
+        InlinePolicy::CostTrial,
+        outcome,
+        before_nodes,
+        Some(after_nodes),
+        savings,
+    ));
+}
+
+fn make_inline_decision(
+    span: flick_ir::Span,
+    raw: &RawCall<'_>,
+    policy: InlinePolicy,
+    outcome: InlineDecisionOutcome,
+    before_nodes: u32,
+    after_nodes: Option<u32>,
+    boundary_cost_saved: u32,
+) -> InlineDecision {
+    InlineDecision {
+        span,
+        callee: format!("{}.{}", raw.module, raw.name),
+        policy,
+        outcome,
+        before_nodes,
+        after_nodes,
+        boundary_cost_saved,
+    }
 }
 
 fn build_trial_expr(
@@ -462,24 +576,6 @@ fn build_trial_expr(
     Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty)
 }
 
-fn can_subst_callable_arg(body: &Expr, param: &str, arg: &Expr) -> bool {
-    if reads_mutable_var(arg) {
-        return false;
-    }
-    match &arg.kind {
-        ExprKind::Lambda { .. } => body.uses(param) <= 1 && !used_in_deferred(body, param),
-        ExprKind::Record(fields)
-            if !fields.is_empty()
-                && fields
-                    .iter()
-                    .all(|(_, v)| matches!(v.kind, ExprKind::Lambda { .. })) =>
-        {
-            !used_in_deferred(body, param) && record_fields_read_at_most_once(body, param).is_some()
-        }
-        _ => false,
-    }
-}
-
 fn simplify_trial(
     trial: &mut Expr,
     env: &PassEnv<'_>,
@@ -503,6 +599,7 @@ fn simplify_trial(
             fresh,
             stats: &mut nested_stats,
             work: &mut nested_work,
+            telemetry: None,
             trial_depth: trial_depth + 1,
             active,
         };
@@ -524,56 +621,4 @@ fn simplify_trial(
         }
         simplify_with(trial, env.arities, env.lang, env.preserve_types);
     }
-}
-
-fn dict_is_pure(dict: &Dict, given_uses: usize) -> bool {
-    match dict {
-        Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
-            (args.is_empty() || given_uses <= 1) && args.iter().all(|a| dict_is_pure(a, given_uses))
-        }
-        Dict::Super { dict, .. } => dict_is_pure(dict, given_uses),
-        Dict::Lambda { .. } => given_uses <= 1,
-        Dict::Apply { func, args } => {
-            given_uses <= 1
-                && dict_is_pure(func, given_uses)
-                && args.iter().all(|a| dict_is_pure(a, given_uses))
-        }
-        Dict::Given(_)
-        | Dict::Value { .. }
-        | Dict::Field(_)
-        | Dict::Opened { .. }
-        | Dict::Primitive { .. }
-        | Dict::Site { .. } => true,
-        Dict::Error => false,
-    }
-}
-
-fn count_given_uses(e: &Expr, param: &str) -> usize {
-    fn in_dict(d: &Dict, param: &str) -> usize {
-        match d {
-            Dict::Given(g) => usize::from(g == param),
-            Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
-                args.iter().map(|a| in_dict(a, param)).sum()
-            }
-            Dict::Super { dict, .. } => in_dict(dict, param),
-            Dict::Lambda { params, body } => {
-                if params.iter().any(|p| p == param) {
-                    0
-                } else {
-                    in_dict(body, param)
-                }
-            }
-            Dict::Apply { func, args } => {
-                in_dict(func, param) + args.iter().map(|a| in_dict(a, param)).sum::<usize>()
-            }
-            _ => 0,
-        }
-    }
-    let mut n = match &e.kind {
-        ExprKind::Method { dict, .. } => in_dict(dict, param),
-        ExprKind::Dicts(_, dicts) => dicts.iter().map(|d| in_dict(d, param)).sum(),
-        _ => 0,
-    };
-    e.each_child(&mut |c| n += count_given_uses(c, param));
-    n
 }

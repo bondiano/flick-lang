@@ -26,6 +26,8 @@ pub(super) struct RawPackage {
     plugin_source: Option<String>,
     #[serde(rename = "plugin-sha256")]
     plugin_sha256: Option<String>,
+    #[serde(rename = "vm-plugin")]
+    vm_plugin: Option<String>,
     #[serde(default)]
     load: Vec<String>,
     #[serde(default)]
@@ -51,9 +53,17 @@ fn validate_plugin(
     plugin: Option<&str>,
     plugin_source: Option<&str>,
     plugin_sha256: Option<&str>,
+    vm_plugin: Option<&str>,
     at: Span,
 ) -> Result<(), Diagnostic> {
     let error = |message: String| Diagnostic::error(codes::P032, message, at);
+    if let Some(dir) = vm_plugin
+        && !inside(dir)
+    {
+        return Err(error(format!(
+            "`vm-plugin = \"{dir}\"` must be a directory inside the package, without `..`"
+        )));
+    }
     // a fetched library names a file of its own, not one beside it
     if let Some(plugin) = plugin
         && !inside(plugin)
@@ -100,6 +110,7 @@ pub(super) fn package(
         plugin,
         plugin_source,
         plugin_sha256,
+        vm_plugin,
         load,
         hooks,
         watch,
@@ -122,6 +133,7 @@ pub(super) fn package(
         plugin.as_deref(),
         plugin_source.as_deref(),
         plugin_sha256.as_deref(),
+        vm_plugin.as_deref(),
         at,
     )?;
     if !load.is_empty() && plugin.is_none() {
@@ -161,22 +173,9 @@ pub(super) fn package(
             "`load = [\"{bad}\"]`: an extension is lowercase letters and digits, without the dot, and not `fl`"
         )));
     }
-    let when_cond = match raw_when {
-        Some(raw_when) => {
-            let literal = span(raw_when.span());
-            let cond = raw_when.into_inner();
-            if let Err(err) = when::parse(&cond) {
-                let place = when::subspan(text, literal, err.range);
-                return Err(Diagnostic::error(
-                    codes::P032,
-                    format!("invalid `[package] when` condition: {err}"),
-                    place,
-                ));
-            }
-            Some((cond, literal))
-        }
-        None => None,
-    };
+    let when_cond = raw_when
+        .map(|raw_when| parse_package_when(raw_when, text, span))
+        .transpose()?;
     let abi = parse_package_abi(raw_abi, span)?;
     Ok(Package {
         name,
@@ -186,6 +185,7 @@ pub(super) fn package(
         plugin,
         plugin_source,
         plugin_sha256,
+        vm_plugin,
         load,
         hooks,
         watch,
@@ -193,6 +193,25 @@ pub(super) fn package(
         abi,
         span: at,
     })
+}
+
+/// `[package] when = "<cond>"`, with the span of its literal.
+fn parse_package_when(
+    raw_when: Spanned<String>,
+    text: &str,
+    span: &dyn Fn(ops::Range<usize>) -> Span,
+) -> Result<(String, Span), Diagnostic> {
+    let literal = span(raw_when.span());
+    let cond = raw_when.into_inner();
+    if let Err(err) = when::parse(&cond) {
+        let place = when::subspan(text, literal, err.range);
+        return Err(Diagnostic::error(
+            codes::P032,
+            format!("invalid `[package] when` condition: {err}"),
+            place,
+        ));
+    }
+    Ok((cond, literal))
 }
 
 fn parse_package_abi(
