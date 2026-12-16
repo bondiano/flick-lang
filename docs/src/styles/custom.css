@@ -924,7 +924,7 @@ li[data-last] .learning-item-state::after { content: attr(data-label-last); colo
 
 /* Architecture and transit diagrams inside documentation pages. */
 .arch-figure { margin: 1.75rem 0 2rem; border: 1px solid var(--sl-color-hairline); background: var(--flick-panel); }
-.arch-scroll { overflow-x: auto; padding: 1.1rem 1.15rem 0.85rem; }
+.arch-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; padding: 1.1rem 1.15rem 0.85rem; }
 .arch-figure svg { display: block; width: 100%; min-width: 42rem; height: auto; }
 .arch-figure figcaption { margin: 0; padding: 0.65rem 1.15rem 0.7rem; border-top: 1px solid var(--sl-color-hairline); background: var(--sl-color-gray-7); font-size: 0.86rem; line-height: 1.48; color: var(--sl-color-gray-2); }
 .arch-figure figcaption b { color: var(--sl-color-white); font-weight: 700; }
@@ -953,6 +953,18 @@ li[data-last] .learning-item-state::after { content: attr(data-label-last); colo
 .arch-muted { font-family: var(--sl-font-mono); font-size: 10.25px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
 .arch-sign { fill: var(--flick-sign); }
 .arch-badge { font-family: var(--sl-font-mono); font-size: 10px; font-weight: 700; fill: var(--flick-sign-ink); font-variant-ligatures: none; }
+.arch-box-diff { fill: var(--sl-color-bg); stroke: var(--flick-line-amber-rail); stroke-width: 1.75; stroke-dasharray: 5 4; }
+.arch-chart-grid { stroke: var(--sl-color-hairline); stroke-width: 1; }
+.arch-chart-axis { stroke: var(--sl-color-hairline-shade); stroke-width: 1.5; }
+.arch-chart-target { stroke: var(--flick-line-green); stroke-width: 1.75; stroke-dasharray: 5 4; }
+.arch-chart-target-label { font-family: var(--sl-font-mono); font-size: 10.5px; font-weight: 700; fill: var(--flick-line-green); font-variant-ligatures: none; }
+.arch-chart-track { fill: var(--sl-color-gray-7); }
+.arch-chart-bar-muted { fill: var(--sl-color-gray-4); }
+.arch-chart-bar-ref { fill: var(--sl-color-gray-3); }
+.arch-chart-tick { font-family: var(--sl-font-mono); font-size: 10.25px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
+.arch-chart-label { font-family: var(--sl-font); font-size: 11.75px; font-weight: 600; fill: var(--sl-color-white); }
+.arch-chart-sublabel { font-family: var(--sl-font-mono); font-size: 10px; font-weight: 500; fill: var(--sl-color-gray-3); font-variant-ligatures: none; }
+.arch-chart-val { font-family: var(--sl-font-mono); font-size: 11px; font-weight: 700; fill: var(--sl-color-white); font-variant-ligatures: none; }
 
 /* The words a search found, in a result's title and excerpt. */
 .search-hit { background: var(--sl-color-accent-low); color: var(--sl-color-white); border-radius: 2px; padding: 0 0.1em; }
