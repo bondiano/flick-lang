@@ -169,9 +169,8 @@ impl Session {
         let mut cache = ModuleCache::default();
         let (layout, diagnostics, compilation) =
             self.check_and_sign_with(&path, initial_layout, None, Some(&mut cache));
-        self.files.remove(&path);
-
         let mut placed = self.place(diagnostics, &path, &layout, file);
+        self.files.remove(&path);
         self.attach_definition_labels(&mut placed, input, file, true);
         if placed.iter().any(|d| d.severity == Severity::Error) {
             return Err(placed);

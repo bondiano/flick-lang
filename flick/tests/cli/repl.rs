@@ -183,6 +183,52 @@ fn repl_cold_declaration_compilation_does_not_count_against_timeout() {
 }
 
 #[test]
+fn repl_paused_frame_eval_maps_errors_to_user_input_without_wrapper_or_r013_leak() {
+    let out = run_repl_piped_args(
+        &[
+            "--keep-going",
+            "--eval",
+            "let f x = x + 10",
+            "--eval",
+            ":break f",
+            "--eval",
+            "f 5",
+            "--eval",
+            "let z_in_frame = 99",
+            "--eval",
+            r#"1 + "a""#,
+            "--eval",
+            "x + 1",
+            "--eval",
+            ":continue",
+        ],
+        "",
+    );
+    let err = stderr(&out);
+    let out_text = stdout(&out);
+    assert!(
+        err.contains("cannot evaluate declarations while paused at a breakpoint"),
+        "expected declaration refusal while paused, got stderr:\n{err}"
+    );
+    assert!(
+        err.contains("FLICK-T003"),
+        "expected FLICK-T003 type error for `1 + \"a\"` while paused, got stderr:\n{err}"
+    );
+    assert!(
+        !err.contains("fun (") && !err.contains("Repl/View.fl"),
+        "synthetic frame wrapper must not leak into CLI diagnostics:\n{err}"
+    );
+    assert!(
+        !err.contains("FLICK-R013") && !err.contains("FLICK-R012"),
+        "synthetic unused binder/import warnings must be dropped:\n{err}"
+    );
+    assert!(
+        out_text.contains("6 : Int") && out_text.contains("15 : Int"),
+        "expected paused frame eval `6 : Int` and `:continue` result `15 : Int`, got:\n{out_text}"
+    );
+}
+
+#[test]
 fn repl_auto_awaits_tasks_and_continues_after_typed_error() {
     let script = "\
 type error Boom = Boom String
