@@ -66,8 +66,9 @@ impl From<ContentId> for SemanticRef {
 /// The ceilings of a verifying read. The default depth of 64 is shallower
 /// than real bodies (the std's reach 86); the decoder keeps its stack on the
 /// heap, and only dropping the decoded tree recurses, a frame per level.
-// shortcut: an object deeper than 1024 levels or larger than 16 MiB reads as
-// corrupt and is recomputed; verify without building the tree once one is.
+// shortcut: an object deeper than 1024 levels, of more than 1,000,000 items or
+// larger than 16 MiB reads as corrupt and is recomputed; verify without
+// building the tree once one is.
 pub(super) const VERIFY: DecodeLimits = DecodeLimits {
     max_depth: 1024,
     ..DecodeLimits::DEFAULT
