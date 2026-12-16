@@ -363,10 +363,12 @@ pub fn parse_stash(text: &str) -> Option<Vec<String>> {
                  in_triple: &mut bool,
                  out: &mut Vec<String>| {
         let trimmed = buf.trim();
-        if !trimmed.is_empty()
-            && matches!(sec, StashSection::Phrase | StashSection::Command)
-            && !is_non_replayable_command(trimmed)
-        {
+        let keep = match sec {
+            StashSection::Phrase => !trimmed.starts_with(':') || is_replayable_command(trimmed),
+            StashSection::Command => is_replayable_command(trimmed),
+            StashSection::Failed | StashSection::None => false,
+        };
+        if !trimmed.is_empty() && keep {
             out.push(trimmed.to_owned());
         }
         buf.clear();
@@ -448,12 +450,22 @@ pub fn parse_stash(text: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
-fn is_non_replayable_command(input: &str) -> bool {
-    let cmd = input.split_whitespace().next().unwrap_or("");
-    matches!(
-        cmd,
-        ":stash" | ":save" | ":load" | ":edit" | ":quit" | ":q" | ":help" | ":h" | ":image"
-    )
+/// Returns `true` when a `:` REPL command mutates session state and should be
+/// replayed when `:load`ing a stashed transcript.
+#[must_use]
+pub(crate) fn is_replayable_command(input: &str) -> bool {
+    let mut parts = input.split_whitespace();
+    let Some(cmd) = parts.next() else {
+        return false;
+    };
+    let has_arg = parts.next().is_some();
+    match cmd {
+        ":handle" | ":provide" | ":redef" | ":migrate" | ":reload" | ":reload!" | ":restart" => {
+            true
+        }
+        ":set" | ":backend" | ":module" => has_arg,
+        _ => false,
+    }
 }
 
 /// Opens `initial` in a temp `.fl` file using `$VISUAL` then `$EDITOR`
