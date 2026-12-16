@@ -2,6 +2,8 @@
 
 pub use flick_ir::{Arith, Num};
 
+use flick_scalar::numeric::{int_add, int_div, int_mul, int_rem, int_sub};
+
 /// The value of canonical IR `BigInt` digits, when it fits in 128 bits.
 pub use fln_literals::bigint_digits_value;
 
@@ -22,7 +24,7 @@ fn pow_u64(mut base: u64, mut exp: u64) -> u64 {
 }
 
 macro_rules! signed_arith {
-    ($fn_name:ident, $ty:ty, $uty:ty) => {
+    ($vis:vis $fn_name:ident, $ty:ty, $uty:ty) => {
         /// `a op b` on a fixed-width signed integer: wraps around, division/remainder
         /// by zero is zero, `min / -1 = min`, `min % -1 = 0`, and negative exponents
         /// truncate toward zero (`1 -> 1`, `-1 -> ±1`, else `0`).
@@ -33,7 +35,7 @@ macro_rules! signed_arith {
             clippy::cast_lossless,
             reason = "fixed-width modular arithmetic truncates intentionally"
         )]
-        pub fn $fn_name(op: Arith, a: $ty, b: $ty) -> $ty {
+        $vis fn $fn_name(op: Arith, a: $ty, b: $ty) -> $ty {
             match op {
                 Arith::Add => a.wrapping_add(b),
                 Arith::Sub => a.wrapping_sub(b),
@@ -86,10 +88,23 @@ macro_rules! unsigned_arith {
     };
 }
 
-signed_arith!(int8_arith, i8, u8);
-signed_arith!(int16_arith, i16, u16);
-signed_arith!(int_arith, i32, u32);
-signed_arith!(int64_arith, i64, u64);
+signed_arith!(pub int8_arith, i8, u8);
+signed_arith!(pub int16_arith, i16, u16);
+signed_arith!(int32_pow, i32, u32);
+signed_arith!(pub int64_arith, i64, u64);
+
+/// `a op b` on `Int`: the functions of `flick-scalar`, which Anneal verifies
+/// against the numeric policy (`docs/formal/anneal.md`), and `**`.
+pub fn int_arith(op: Arith, a: i32, b: i32) -> i32 {
+    match op {
+        Arith::Add => int_add(a, b),
+        Arith::Sub => int_sub(a, b),
+        Arith::Mul => int_mul(a, b),
+        Arith::Div => int_div(a, b),
+        Arith::Rem => int_rem(a, b),
+        Arith::Pow => int32_pow(Arith::Pow, a, b),
+    }
+}
 
 unsigned_arith!(uint8_arith, u8);
 unsigned_arith!(uint16_arith, u16);
