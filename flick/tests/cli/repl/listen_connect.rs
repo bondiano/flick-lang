@@ -581,3 +581,184 @@ fn repl_connect_start_status_succeeds_and_leaves_server_running() {
     let mut sink = [0u8; 16];
     let _ = admin_r.read(&mut sink);
 }
+
+#[cfg(unix)]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn repl_connect_eval_and_stream_support_colon_commands() {
+    use std::fs;
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::listen::unique_tmp;
+
+    struct CleanupGuard {
+        sock_path: PathBuf,
+        tmp_dir: PathBuf,
+    }
+
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            if let Ok(mut stream) = UnixStream::connect(&self.sock_path) {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let body = json!({"jsonrpc": "2.0", "id": 9999, "method": "shutdown"}).to_string();
+                let _ = write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len());
+                let _ = stream.flush();
+                let mut sink = [0u8; 64];
+                while matches!(stream.read(&mut sink), Ok(n) if n > 0) {}
+            }
+            let _ = fs::remove_dir_all(&self.tmp_dir);
+        }
+    }
+
+    let tmp_dir = unique_tmp("connect-colon");
+    fs::create_dir_all(&tmp_dir).expect("mkdir tmp");
+    let sock_path = tmp_dir.join("colon.sock");
+    let sock_arg = sock_path.to_str().expect("utf8 sock").to_owned();
+    let _guard = CleanupGuard {
+        sock_path,
+        tmp_dir: tmp_dir.clone(),
+    };
+
+    let run_eval = |args: &[&str]| {
+        let mut full = vec!["repl", "--connect", &sock_arg];
+        full.extend_from_slice(args);
+        Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args(&full)
+            .env("PATH", "")
+            .output()
+            .expect("run flick repl --connect")
+    };
+
+    // Auto-start server and define a binding.
+    let init = run_eval(&["--start", "--eval", "let answer = 41"]);
+    assert!(
+        init.status.success(),
+        "init failed: {}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+
+    // :ls and :env list visible scope.
+    for cmd in [":ls", ":env"] {
+        let out = run_eval(&["--eval", cmd]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{cmd} failed: {stderr}");
+        assert!(stdout.contains("answer"), "{cmd} missing answer:\n{stdout}");
+    }
+
+    // :help / :h / :? print REPL help.
+    for cmd in [":help", ":h", ":?"] {
+        let out = run_eval(&["--eval", cmd]);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{cmd} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            stdout.contains(":ls") && stdout.contains(":backend"),
+            "{cmd} missing help text:\n{stdout}"
+        );
+    }
+
+    // Bare :backend prints backend list; :backend vm switches cleanly.
+    let backends = run_eval(&["--eval", ":backend"]);
+    assert!(
+        backends.status.success(),
+        "bare :backend failed: {}",
+        String::from_utf8_lossy(&backends.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&backends.stdout).contains("vm"),
+        "expected vm in :backend output:\n{}",
+        String::from_utf8_lossy(&backends.stdout)
+    );
+
+    let switch_vm = run_eval(&["--eval", ":backend vm"]);
+    assert!(
+        switch_vm.status.success(),
+        ":backend vm failed: {}",
+        String::from_utf8_lossy(&switch_vm.stderr)
+    );
+
+    // :redef updates live binding cleanly.
+    let redef = run_eval(&["--eval", ":redef let answer = 99", "--eval", "answer + 1"]);
+    assert!(
+        redef.status.success(),
+        ":redef failed: {}",
+        String::from_utf8_lossy(&redef.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&redef.stdout).contains("100 : Int"),
+        "expected 100 : Int after :redef:\n{}",
+        String::from_utf8_lossy(&redef.stdout)
+    );
+
+    // :jobs and :reload do not hit the Flick parser.
+    let jobs = run_eval(&["--eval", ":jobs"]);
+    assert!(
+        jobs.status.success(),
+        ":jobs failed: {}",
+        String::from_utf8_lossy(&jobs.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&jobs.stdout).contains("no background jobs"),
+        "unexpected :jobs output:\n{}",
+        String::from_utf8_lossy(&jobs.stdout)
+    );
+
+    let reload = run_eval(&["--eval", ":reload"]);
+    let reload_stderr = String::from_utf8_lossy(&reload.stderr);
+    assert!(
+        !reload_stderr.contains("expected an expression, found ':'"),
+        ":reload sent ':' to Flick parser:\n{reload_stderr}"
+    );
+
+    // Local-only commands report a clear error instead of hitting the Flick parser.
+    let tui = run_eval(&["--eval", ":tui"]);
+    assert!(!tui.status.success(), ":tui should fail over --connect");
+    let tui_stderr = String::from_utf8_lossy(&tui.stderr);
+    assert!(
+        tui_stderr.contains("local interactive terminal"),
+        "unexpected :tui error:\n{tui_stderr}"
+    );
+    assert!(
+        !tui_stderr.contains("expected an expression, found ':'"),
+        ":tui hit Flick parser:\n{tui_stderr}"
+    );
+
+    // Interactive stream also supports :ls, :help, bare :backend, :jobs.
+    let mut stream = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--connect", &sock_arg])
+        .env("PATH", "")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn stream");
+    {
+        let mut stdin = stream.stdin.take().expect("stdin");
+        writeln!(stdin, ":ls\n:help\n:backend\n:jobs\n:quit").expect("write stream commands");
+    }
+    let stream_out = stream.wait_with_output().expect("wait stream");
+    let stream_stdout = String::from_utf8_lossy(&stream_out.stdout);
+    let stream_stderr = String::from_utf8_lossy(&stream_out.stderr);
+    assert!(
+        stream_out.status.success(),
+        "interactive stream failed:\nstdout:\n{stream_stdout}\nstderr:\n{stream_stderr}"
+    );
+    assert!(
+        stream_stdout.contains("answer")
+            && stream_stdout.contains(":backend")
+            && stream_stdout.contains("vm")
+            && stream_stdout.contains("no background jobs"),
+        "stream missing expected command outputs:\n{stream_stdout}"
+    );
+}

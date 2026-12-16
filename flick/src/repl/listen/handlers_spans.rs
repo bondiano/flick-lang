@@ -184,7 +184,11 @@ pub(super) fn collect_diagnostics<E: ReplEngine>(
     origin: Option<&OriginSpan>,
     fallback_msg: &str,
 ) -> Vec<Value> {
-    let structured = engine.last_diagnostics();
+    let structured = if phrase.trim().starts_with(':') {
+        Vec::new()
+    } else {
+        engine.last_diagnostics()
+    };
     if structured.is_empty() {
         let range = origin.map_or_else(
             || protocol::range(phrase, 0, u32::try_from(phrase.len()).unwrap_or(u32::MAX)),

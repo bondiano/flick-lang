@@ -436,14 +436,99 @@ fn read_discovery_token(path: &Path) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+pub(super) enum ConnectCommandRoute {
+    LocalError(String),
+    Rpc {
+        method: &'static str,
+        params: Value,
+        broadcasts_output: bool,
+    },
+}
+
+pub(super) fn local_only_command_error(cmd: &str) -> Option<String> {
+    match cmd {
+        ":tui" | ":debug" => Some(format!("`{cmd}` requires a local interactive terminal")),
+        ":paste" | ":edit" | ":stash" | ":save" | ":output" | ":set" | ":fix" | ":fix!"
+        | ":image" => Some(format!(
+            "`{cmd}` is only available in a local interactive REPL session"
+        )),
+        _ => None,
+    }
+}
+
+pub(super) fn route_connect_line(line: &str, allow_stream_meta: bool) -> ConnectCommandRoute {
+    let trimmed = line.trim();
+    let (cmd, rest) = match trimmed.find(char::is_whitespace) {
+        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim()),
+        None => (trimmed, ""),
+    };
+
+    if let Some(err) = local_only_command_error(cmd) {
+        return ConnectCommandRoute::LocalError(err);
+    }
+
+    if cmd == ":restart" && rest.is_empty() {
+        return ConnectCommandRoute::Rpc {
+            method: "restart",
+            params: json!({}),
+            broadcasts_output: true,
+        };
+    }
+    if allow_stream_meta && cmd == ":interrupt" && rest.is_empty() {
+        return ConnectCommandRoute::Rpc {
+            method: "interrupt",
+            params: json!({}),
+            broadcasts_output: true,
+        };
+    }
+    if allow_stream_meta && cmd == ":status" && rest.is_empty() {
+        return ConnectCommandRoute::Rpc {
+            method: "describe",
+            params: json!({}),
+            broadcasts_output: false,
+        };
+    }
+    if cmd == ":backend" {
+        if rest.is_empty() {
+            return ConnectCommandRoute::Rpc {
+                method: "inspect",
+                params: json!({ "kind": ":backend", "target": "" }),
+                broadcasts_output: false,
+            };
+        }
+        return ConnectCommandRoute::Rpc {
+            method: "setBackend",
+            params: json!({ "backend": rest }),
+            broadcasts_output: true,
+        };
+    }
+    if let Some((kind, arg)) = parse_inspect_shortcut(trimmed) {
+        return ConnectCommandRoute::Rpc {
+            method: "inspect",
+            params: json!({ "kind": kind, "target": arg }),
+            broadcasts_output: false,
+        };
+    }
+
+    ConnectCommandRoute::Rpc {
+        method: "eval",
+        params: json!({ "text": trimmed }),
+        broadcasts_output: true,
+    }
+}
+
 pub(super) fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
-    let (cmd, rest) = match line.find(char::is_whitespace) {
-        Some(idx) => (&line[..idx], line[idx..].trim()),
-        None => (line, ""),
+    let trimmed = line.trim();
+    let (cmd, rest) = match trimmed.find(char::is_whitespace) {
+        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim()),
+        None => (trimmed, ""),
     };
     match cmd {
-        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc"
-        | ":search" => Some((cmd, rest)),
+        ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
+        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => Some((cmd, rest)),
+        ":env" => Some((":ls", rest)),
+        ":help" | ":h" | ":?" => Some((":help", "")),
+        ":backend" if rest.is_empty() => Some((":backend", "")),
         _ => None,
     }
 }

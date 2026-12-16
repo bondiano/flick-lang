@@ -7,6 +7,7 @@ use std::{env, fs, process};
 
 use serde_json::{Value, json};
 
+use super::connect::{ConnectCommandRoute, parse_inspect_shortcut, route_connect_line};
 use super::connect_stream::{format_diagnostic_line, format_state_line};
 use super::handlers_spans::{extract_eval_source, map_structured_diag, resolve_cursor_offset};
 use super::hub::{SessionHub, normalize_method};
@@ -630,6 +631,231 @@ fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() 
     let resp = recv_for(8);
     assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
     assert_eq!(resp["result"]["display"].as_str(), Some("124 : Int"));
+
+    hub.shutdown_sync();
+    hub.unregister_client(cid);
+}
+
+#[test]
+fn connect_routing_handles_inspect_and_colon_commands() {
+    assert_eq!(parse_inspect_shortcut(":ls"), Some((":ls", "")));
+    assert_eq!(parse_inspect_shortcut("  :ls foo  "), Some((":ls", "foo")));
+    assert_eq!(parse_inspect_shortcut(":env"), Some((":ls", "")));
+    assert_eq!(parse_inspect_shortcut(":env bar"), Some((":ls", "bar")));
+    assert_eq!(parse_inspect_shortcut(":help"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":h"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":?"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":backend"), Some((":backend", "")));
+    assert_eq!(parse_inspect_shortcut(":backend vm"), None);
+    assert_eq!(parse_inspect_shortcut(":js 1 + 1"), Some((":js", "1 + 1")));
+
+    assert!(matches!(
+        route_connect_line(":backend", false),
+        ConnectCommandRoute::Rpc { method: "inspect", .. }
+    ));
+    assert!(matches!(
+        route_connect_line(":backend vm", false),
+        ConnectCommandRoute::Rpc { method: "setBackend", .. }
+    ));
+    assert!(matches!(
+        route_connect_line(":ls", false),
+        ConnectCommandRoute::Rpc { method: "inspect", .. }
+    ));
+    assert!(matches!(
+        route_connect_line(":redef let x = 2", false),
+        ConnectCommandRoute::Rpc { method: "eval", .. }
+    ));
+    assert!(matches!(
+        route_connect_line(":tui", false),
+        ConnectCommandRoute::LocalError(msg) if msg.contains("local interactive terminal")
+    ));
+    assert!(matches!(
+        route_connect_line(":paste", false),
+        ConnectCommandRoute::LocalError(msg) if msg.contains("local interactive REPL")
+    ));
+}
+
+#[cfg(feature = "vm")]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let cid = hub.register_client(tx.clone());
+
+    let recv_for = |id: u64| -> Value {
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return msg;
+            }
+        }
+    };
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let alpha = 41"}}),
+        &tx,
+    );
+    assert_eq!(recv_for(1)["result"]["ok"].as_bool(), Some(true));
+
+    // inspect ls / :ls / env / :env
+    for (id, kind) in [(2, "ls"), (3, ":ls"), (4, "env"), (5, ":env")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind, "target": ""}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        assert!(
+            resp["result"]["output"]
+                .as_str()
+                .unwrap_or("")
+                .contains("alpha"),
+            "expected alpha in inspect kind={kind}: {resp}"
+        );
+    }
+
+    // inspect help / :help / :h / :?
+    for (id, kind) in [(6, "help"), (7, ":help"), (8, ":h"), (9, ":?")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        let out = resp["result"]["output"].as_str().unwrap_or("");
+        assert!(
+            out.contains(":ls") && out.contains(":backend"),
+            "kind={kind}: {resp}"
+        );
+    }
+
+    // inspect backends / :backend
+    for (id, kind) in [(10, "backends"), (11, ":backend")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        assert!(
+            resp["result"]["output"].as_str().unwrap_or("").contains("vm"),
+            "kind={kind}: {resp}"
+        );
+    }
+
+    // Colon commands dispatched via eval: :redef, :jobs, :module, :reload, :time
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 12, "method": "eval", "params": {"text": ":redef let alpha = 99"}}),
+        &tx,
+    );
+    let resp = recv_for(12);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 13, "method": "eval", "params": {"text": "alpha + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(13);
+    assert_eq!(
+        resp["result"]["display"].as_str(),
+        Some("100 : Int"),
+        "{resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 14, "method": "eval", "params": {"text": ":jobs"}}),
+        &tx,
+    );
+    let resp = recv_for(14);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert!(
+        resp["result"]["display"]
+            .as_str()
+            .unwrap_or("")
+            .contains("no background jobs"),
+        "{resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 15, "method": "eval", "params": {"text": ":module"}}),
+        &tx,
+    );
+    let resp = recv_for(15);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 16, "method": "eval", "params": {"text": ":reload"}}),
+        &tx,
+    );
+    let resp = recv_for(16);
+    assert!(
+        !resp
+            .to_string()
+            .contains("expected an expression, found ':'"),
+        ":reload hit Flick parser: {resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 17, "method": "eval", "params": {"text": ":time 1 + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(17);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    // Ensure a failed colon command after a failed Flick eval does NOT leak stale diagnostics.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 18, "method": "eval", "params": {"text": "1 + \"oops\""}}),
+        &tx,
+    );
+    assert_eq!(recv_for(18)["result"]["ok"].as_bool(), Some(false));
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 19, "method": "eval", "params": {"text": ":tui"}}),
+        &tx,
+    );
+    let resp = recv_for(19);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(false), "{resp}");
+    let tui_diag = resp["result"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        tui_diag.contains("local interactive terminal"),
+        "expected :tui error without stale eval diagnostic: {resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 20, "method": "eval", "params": {"text": ":bogus"}}),
+        &tx,
+    );
+    let resp = recv_for(20);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(false), "{resp}");
+    let bogus_diag = resp["result"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        bogus_diag.contains("unknown command `:bogus`"),
+        "expected unknown command error: {resp}"
+    );
 
     hub.shutdown_sync();
     hub.unregister_client(cid);
