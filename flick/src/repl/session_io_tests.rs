@@ -824,3 +824,94 @@ fn live_save_stash_load_and_image_work_with_quoted_paths_containing_spaces() {
         );
     }
 }
+
+#[cfg(feature = "vm")]
+#[test]
+fn relative_load_resolves_against_explicit_project_and_invalid_manifest_fails_eval() {
+    let outside = TempSessionDir::create("rel_load_outside").expect("outside dir");
+    let proj_dir = TempSessionDir::create("rel_load_proj").expect("proj dir");
+    let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let manifest = format!(
+        "schema-version = 1\n\n[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = {{ path = {:?} }}\n",
+        std_dir.display().to_string()
+    );
+    fs::create_dir_all(proj_dir.path().join("src/Demo")).expect("src/Demo");
+    fs::write(proj_dir.path().join("flick.toml"), manifest).expect("write flick.toml");
+    fs::write(
+        proj_dir.path().join("Extra.fl"),
+        "module Extra exposing (triple)\n\ntriple : Int -> Int\nlet triple x = x * 3\n",
+    )
+    .expect("write Extra.fl");
+    fs::write(
+        proj_dir.path().join("saved.stash.fl"),
+        "-- flick-repl-stash v1\n\n-- phrase 1\nlet from_stash = 99\n",
+    )
+    .expect("write saved.stash.fl");
+
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let mut engine = SwitchingReplEngine::new_vm_with_project(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+        ProjectContext {
+            start_dir: outside.path().to_path_buf(),
+            explicit_project: Some(proj_dir.path().to_path_buf()),
+        },
+    );
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut engine,
+        &[
+            ":load Extra.fl".to_owned(),
+            "triple 14".to_owned(),
+            ":load saved.stash.fl".to_owned(),
+            "from_stash".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("run relative :load in --project");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "relative :load failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("42 : Int") && stdout.contains("99 : Int"),
+        "expected `42 : Int` and `99 : Int`, got:\n{stdout}"
+    );
+
+    // Invalid flick.toml with explicit `--project` must surface diagnostic and fail eval.
+    let bad_proj = TempSessionDir::create("bad_manifest_proj").expect("bad proj dir");
+    fs::write(bad_proj.path().join("flick.toml"), "[broken toml").expect("write bad flick.toml");
+    let mut bad_engine = super::vm_engine::VmReplEngine::with_project(
+        PrintOptions::plain(),
+        ProjectContext {
+            start_dir: outside.path().to_path_buf(),
+            explicit_project: Some(bad_proj.path().to_path_buf()),
+        },
+    );
+    let mut bad_out = Vec::new();
+    let mut bad_err = Vec::new();
+    let bad_summary = run_eval_phrases(
+        &mut bad_engine,
+        &["1 + 1".to_owned()],
+        &mut bad_out,
+        &mut bad_err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("run eval with bad manifest");
+    let bad_stderr = String::from_utf8(bad_err).expect("utf8 bad stderr");
+    assert!(
+        bad_summary.had_error,
+        "expected fatal error for invalid explicit --project manifest"
+    );
+    assert!(
+        bad_stderr.contains("FLICK-P00") || bad_stderr.contains("flick.toml"),
+        "expected manifest diagnostic on stderr, got:\n{bad_stderr}"
+    );
+}

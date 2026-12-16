@@ -152,6 +152,13 @@ pub(super) enum WorkerRequest {
     TakeStartupNotice {
         reply: Sender<Result<Option<String>, String>>,
     },
+    TakeStartupError {
+        reply: Sender<Result<Option<(String, bool)>, String>>,
+    },
+    ResolveLoadPath {
+        path: PathBuf,
+        reply: Sender<Result<PathBuf, String>>,
+    },
     SupportsRedef {
         reply: Sender<Result<bool, String>>,
     },
@@ -331,6 +338,16 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::TakeStartupNotice { reply } => {
                 if send_guarded(&reply, || engine.take_startup_notice()) {
+                    return;
+                }
+            }
+            WorkerRequest::TakeStartupError { reply } => {
+                if send_guarded(&reply, || engine.take_startup_error()) {
+                    return;
+                }
+            }
+            WorkerRequest::ResolveLoadPath { path, reply } => {
+                if send_guarded(&reply, || engine.resolve_load_path(&path)) {
                     return;
                 }
             }
@@ -572,6 +589,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }
         | WorkerRequest::TakeStartupNotice { .. }
+        | WorkerRequest::TakeStartupError { .. }
+        | WorkerRequest::ResolveLoadPath { .. }
         | WorkerRequest::TakeLastCommitted { .. }
         | WorkerRequest::ReplayDeclaration { .. }
         | WorkerRequest::RestoreLostLetBang { .. }

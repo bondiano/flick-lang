@@ -1,6 +1,7 @@
 //! [`ReplEngine`] trait implementation and recovery helpers for [`BackendReplEngine`].
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -424,6 +425,19 @@ impl ReplEngine for BackendReplEngine {
             Some(id) => session.phrase_by_id(id).map(|p| p.source.clone()),
             None => session.phrase_log().last().map(|p| p.source.clone()),
         }
+    }
+
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() {
+            return path.to_path_buf();
+        }
+        if let Some(root) = self.project_root.as_deref() {
+            let candidate = root.join(path);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        path.to_path_buf()
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {

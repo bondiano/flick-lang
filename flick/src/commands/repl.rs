@@ -9,6 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::project;
 use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
 use signal_hook::consts::SIGINT;
@@ -23,6 +24,7 @@ use crate::repl::config::ProjectContext;
 use crate::repl::output::current_terminal_width;
 use crate::repl::{self};
 use crate::report;
+use crate::sources::FsHost;
 use crate::vm;
 
 const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -261,6 +263,20 @@ fn open_repl_engine(
         start_dir,
         explicit_project: global.project.as_deref().map(PathBuf::from),
     };
+    if let Some(explicit) = project_context.explicit_project.as_deref() {
+        let host = FsHost::without_backends_in(project_context.start_dir.clone());
+        let mut sources = SourceMap::default();
+        if let Err(diagnostic) = project::discover(
+            &host,
+            &mut sources,
+            &project_context.start_dir,
+            Some(explicit),
+        ) {
+            let diagnostics = [diagnostic];
+            report::render(global, &sources, &diagnostics);
+            return Err(report::exit_code(&diagnostics));
+        }
+    }
     let resolver_ctx = project_context.clone();
     let resolver: BackendResolver = Box::new(move |name, opts| {
         resolve_cli_backend_with_project(name, opts, Some(&resolver_ctx))

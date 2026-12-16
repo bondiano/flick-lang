@@ -398,8 +398,21 @@ where
         response
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.call_query(|reply| WorkerRequest::ResolveLoadPath {
+            path: path.to_path_buf(),
+            reply,
+        })
+        .unwrap_or_else(|| path.to_path_buf())
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.call_query(|reply| WorkerRequest::TakeStartupNotice { reply })
+            .flatten()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        self.call_query(|reply| WorkerRequest::TakeStartupError { reply })
             .flatten()
     }
 

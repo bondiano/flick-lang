@@ -617,3 +617,63 @@ fn pty_watch_handles_unchanged_save_incompatible_compile_error_repair_and_retry(
         out.status
     );
 }
+
+#[test]
+fn repl_cli_relative_load_uses_explicit_project_and_invalid_manifest_fails_eval() {
+    let proj = TempProject::new("rel-load-cli");
+    proj.write(
+        "Extra.fl",
+        "module Extra exposing (quad)\n\nquad : Int -> Int\nlet quad x = x * 4\n",
+    );
+    let project_arg = proj.dir.to_string_lossy().into_owned();
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "--project",
+            &project_arg,
+            "repl",
+            "--eval",
+            ":load Extra.fl",
+            "--eval",
+            "quad 3",
+        ])
+        .current_dir(env::temp_dir())
+        .env("PATH", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run flick --project repl relative :load");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        out.status.success(),
+        "relative :load failed: status={:?}\nstdout={stdout}\nstderr={stderr}",
+        out.status
+    );
+    assert!(stderr.is_empty(), "unexpected stderr:\n{stderr}");
+    assert!(stdout.contains("12 : Int"), "stdout:\n{stdout}");
+
+    // Invalid flick.toml with explicit `--project` must report diagnostic and exit non-zero.
+    let bad = TempProject::new("bad-manifest-cli");
+    fs::write(bad.dir.join("flick.toml"), "[broken toml").expect("write invalid flick.toml");
+    let bad_arg = bad.dir.to_string_lossy().into_owned();
+    let bad_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["--project", &bad_arg, "repl", "--eval", "1 + 1"])
+        .current_dir(env::temp_dir())
+        .env("PATH", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run flick --project bad repl --eval");
+    let bad_stderr = String::from_utf8_lossy(&bad_out.stderr);
+    assert!(
+        !bad_out.status.success(),
+        "expected non-zero exit for invalid --project flick.toml, stdout={}",
+        String::from_utf8_lossy(&bad_out.stdout)
+    );
+    assert!(
+        bad_stderr.contains("FLICK-P00") && bad_stderr.contains("flick.toml"),
+        "expected manifest diagnostic on stderr, got:\n{bad_stderr}"
+    );
+}

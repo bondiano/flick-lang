@@ -443,8 +443,19 @@ impl ReplEngine for VmReplEngine {
         self.migrate_impl(cell, expr)
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.resolve_load_path_buf(path)
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.project_state.startup_notice.take()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        let msg = self.project_state.startup_error.take()?;
+        let fatal = self.project_state.startup_fatal;
+        self.project_state.startup_fatal = false;
+        Some((msg, fatal))
     }
 
     fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {

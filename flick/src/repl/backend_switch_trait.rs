@@ -286,8 +286,23 @@ impl ReplEngine for SwitchingReplEngine {
         self.run_tracked(|engine| engine.migrate(cell, expr))
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        let active = self.active_ref().resolve_load_path(path);
+        if active.exists() {
+            return active;
+        }
+        if let Some(ctx) = self.project_context.as_ref() {
+            return ctx.resolve_relative_path(path, None);
+        }
+        active
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.active_mut().take_startup_notice()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        self.active_mut().take_startup_error()
     }
 
     fn rerun(&mut self, phrase_id: usize, interrupt: Arc<AtomicBool>) -> EngineResponse {

@@ -313,8 +313,20 @@ pub trait ReplEngine {
         }
     }
 
+    /// Resolves a user-supplied `:load <path>` against the active project root
+    /// and launch working directory.
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+
     /// Optional one-line startup banner or warning produced when auto-loading a project.
     fn take_startup_notice(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Optional startup error diagnostic `(rendered, fatal)` produced when
+    /// project manifest discovery or initial project compilation failed.
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
         None
     }
 

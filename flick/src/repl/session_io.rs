@@ -655,13 +655,14 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path = match parse_path_arg(rest, "usage: :load <path>") {
+    let raw_path = match parse_path_arg(rest, "usage: :load <path>") {
         Ok(path) => path,
         Err(msg) => {
             writeln!(stderr, "{msg}")?;
             return Ok(record_err(state));
         }
     };
+    let path = engine.resolve_load_path(&raw_path);
     let path_str = path.to_string_lossy().into_owned();
     let content = match fs::read_to_string(&path) {
         Ok(text) => text,

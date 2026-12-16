@@ -34,6 +34,7 @@ pub(super) struct VmProjectState {
     pub(super) replay_notices: Vec<String>,
     pub(super) startup_notice: Option<String>,
     pub(super) startup_error: Option<String>,
+    pub(super) startup_fatal: bool,
     pub(super) startup_diagnostics: Vec<Diagnostic>,
     pub(super) loaded_files: Vec<PathBuf>,
     pub(super) let_bang_sources: BTreeMap<String, String>,
@@ -62,6 +63,7 @@ impl VmReplEngine {
             &context.start_dir,
             context.explicit_project.as_deref(),
         );
+        let explicit_requested = context.explicit_project.is_some();
         engine.project_state.context = Some(context);
         match discovered {
             Ok(Some(project)) => {
@@ -109,6 +111,7 @@ impl VmReplEngine {
             Err(diagnostic) => {
                 let rendered = render_diagnostics(&sources, &[diagnostic], print_options.color);
                 engine.project_state.startup_error = Some(rendered.clone());
+                engine.project_state.startup_fatal = explicit_requested;
                 engine.project_state.startup_notice = Some(rendered);
                 engine.session = Session::with_host(Arc::new(host), "vm");
             }
@@ -209,17 +212,30 @@ impl VmReplEngine {
         }
     }
 
-    fn resolve_load_path(&self, raw: &str) -> PathBuf {
-        let p = Path::new(raw);
+    pub(super) fn resolve_load_path_buf(&self, p: &Path) -> PathBuf {
         if p.is_absolute() {
             return normalize(p);
         }
-        let base = self
-            .project_state
-            .context
-            .as_ref()
-            .map_or_else(|| Path::new("."), |c| c.start_dir.as_path());
-        normalize(&base.join(p))
+        let discovered = self
+            .session
+            .has_external_project()
+            .then(|| self.session.project().root.as_path());
+        if let Some(ctx) = self.project_state.context.as_ref() {
+            ctx.resolve_relative_path(p, discovered)
+        } else if let Some(root) = discovered {
+            let candidate = normalize(&root.join(p));
+            if candidate.exists() {
+                candidate
+            } else {
+                normalize(p)
+            }
+        } else {
+            normalize(p)
+        }
+    }
+
+    fn resolve_load_path(&self, raw: &str) -> PathBuf {
+        self.resolve_load_path_buf(Path::new(raw))
     }
 }
 
