@@ -10,10 +10,11 @@ use flick_core::numeric::{Arith, Num, int_arith};
 use flick_core::opt::{js_log, js_number, json_string};
 
 use super::layout::{
-    BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_KIND_MASK, OBJ_RECORD, OBJ_STRING, OBJ_TAGGED, OBJ_UTF16,
-    RegionIntrinsic, SCRATCH_ARGS_ADDR, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8,
-    SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_NOMINAL, TAG_PTR, TAG_UNIT, is_tagged,
-    nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num, val_tag,
+    BAILOUT_GUARD, OBJ_BOXED_AGG, OBJ_FLAG_STRING_ASCII, OBJ_KIND_MASK, OBJ_RECORD, OBJ_STRING,
+    OBJ_TAGGED, OBJ_UTF16, RegionIntrinsic, SCRATCH_ARGS_ADDR, SMALL_FLOAT32, SMALL_INT8,
+    SMALL_INT16, SMALL_UINT8, SMALL_UINT16, SMALL_UINT32, TAG_BOOL, TAG_INT, TAG_NOMINAL, TAG_PTR,
+    TAG_UNIT, is_tagged, nominal_tag_id, val_bool, val_int, val_payload32, val_ptr, val_small_num,
+    val_tag,
 };
 use super::runtime_cmp::values_order;
 use super::runtime_list_ops::exec_list_intrinsic;
@@ -110,6 +111,49 @@ fn exec_intrinsic(ctx: &mut ArenaCtx<'_>, op: &RegionIntrinsic, args: &[u64]) ->
                 }
             }
             None
+        }
+        RegionIntrinsic::StringCharCodeAtRaw => {
+            if !is_tagged(args[0])
+                || val_tag(args[0]) != TAG_INT
+                || !is_tagged(args[1])
+                || val_tag(args[1]) != TAG_PTR
+            {
+                return None;
+            }
+            let idx = val_payload32(args[0]) as i32;
+            let ptr = val_payload32(args[1]);
+            let hdr = ctx.read_u32(ptr)?;
+            let len = ctx.read_u32(ptr + 4)? as usize;
+            let unit = match hdr & OBJ_KIND_MASK {
+                OBJ_STRING => {
+                    let bytes = ctx.read_bytes(ptr + 8, len)?;
+                    if bytes.is_ascii() {
+                        ctx.write_u32(ptr, hdr | OBJ_FLAG_STRING_ASCII);
+                        usize::try_from(idx)
+                            .ok()
+                            .and_then(|i| bytes.get(i))
+                            .map(|&b| i32::from(b))
+                    } else {
+                        let s = str::from_utf8(&bytes).ok()?;
+                        usize::try_from(idx)
+                            .ok()
+                            .and_then(|i| s.encode_utf16().nth(i))
+                            .map(i32::from)
+                    }
+                }
+                OBJ_UTF16 => {
+                    let i = usize::try_from(idx).ok();
+                    match i {
+                        Some(i) if i < len => {
+                            let raw = ctx.read_bytes(ptr + 8 + (i as u32) * 2, 2)?;
+                            Some(i32::from(u16::from_le_bytes([raw[0], raw[1]])))
+                        }
+                        _ => None,
+                    }
+                }
+                _ => return None,
+            };
+            Some(val_int(unit.unwrap_or(-1)))
         }
         RegionIntrinsic::Intrinsic(Intrinsic::Show) => {
             let text = show_val(ctx, args[0])?;

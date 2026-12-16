@@ -454,7 +454,7 @@ impl Lower<'_> {
     ) -> Result<Option<Local>, LowerError> {
         use flick_ir::ForeignMode;
         use lazy_scope::has_standard_shape;
-        use memory::ListIntrinsic;
+        use memory::{ListIntrinsic, StringIntrinsic};
 
         let ExprKind::App {
             func: inner,
@@ -487,10 +487,16 @@ impl Lower<'_> {
             || value.dicts != 0
             || value.stages.len() != 2
             || !has_standard_shape(value)
-            || value.binding.module_export() != Some(("flick:rt", "listGet"))
         {
             return Ok(None);
         }
+        let kind = match value.binding.module_export() {
+            Some(("flick:rt", "listGet")) => Intrinsic::List(ListIntrinsic::Get),
+            Some(("flick:String", "charCodeAt" | "flickCharCodeAt")) => {
+                Intrinsic::String(StringIntrinsic::CharCodeAt)
+            }
+            _ => return Ok(None),
+        };
         let (l0, l1) = if *arg1_first {
             let l1 = self.expr(arg1, env, block)?;
             (self.expr(arg0, env, block)?, l1)
@@ -501,7 +507,7 @@ impl Lower<'_> {
         block
             .emit(
                 Operation::Intrinsic {
-                    kind: Intrinsic::List(ListIntrinsic::Get),
+                    kind,
                     args: vec![l0, l1],
                 },
                 span,

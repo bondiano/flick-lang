@@ -206,6 +206,11 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases takeLocals fr [index, list] with
       | none => cases s; rfl
       | some p => cases dst <;> cases s <;> rfl
+  | stringCharCodeAtBranch dst index string somePc nonePc =>
+      dsimp only [stepFused, stepOpt]
+      cases takeLocals fr [index, string] with
+      | none => cases s; rfl
+      | some p => cases dst <;> cases s <;> rfl
   | compareOrdBranch left right ltPc eqPc gtPc =>
       dsimp only [stepFused, stepOpt]
       cases takeLocals fr [left, right] with

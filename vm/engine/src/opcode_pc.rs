@@ -33,6 +33,11 @@ impl Instr {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..
+            }
+            | Self::StringCharCodeAtBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 f(*then_pc);
                 f(*else_pc);
@@ -194,6 +199,11 @@ impl Instr {
                 then_pc, else_pc, ..
             }
             | Self::ListGetBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
+            }
+            | Self::StringCharCodeAtBranch {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..

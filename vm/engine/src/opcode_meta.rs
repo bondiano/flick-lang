@@ -272,6 +272,7 @@ define_opcode_table! {
     TailCallDirect => ("tail_call_direct", Some("tailCallDirect"), Pure, WalkTargets, Always, Dynamic, GuardJump),
     ReturnMulti => ("return_multi", Some("returnMulti"), Impure, Local, Never, Fixed(1), Terminator),
     ListGetBranch => ("list_get_branch", Some("listGetBranch"), Pure, Local, Always, Fixed(1), Branch),
+    StringCharCodeAtBranch => ("str_char_code_at_branch", Some("stringCharCodeAtBranch"), Pure, Local, Always, Fixed(1), Branch),
     CompareOrdBranch => ("cmp_ord_branch", Some("compareOrdBranch"), Pure, Local, Always, Dynamic, Branch),
 }
 
