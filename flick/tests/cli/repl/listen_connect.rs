@@ -451,3 +451,133 @@ loop ()
     let _ = admin_r.read(&mut sink);
     drop(guard);
 }
+
+#[cfg(unix)]
+#[test]
+fn repl_connect_start_fails_fast_with_child_stderr_when_server_exits() {
+    use std::fs;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    use super::listen::unique_tmp;
+
+    let tmp_dir = unique_tmp("autostart-fail");
+    fs::create_dir_all(&tmp_dir).expect("mkdir tmp");
+    let sock_path = tmp_dir.join("missing.sock");
+
+    let start = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args([
+            "repl",
+            "--connect",
+            sock_path.to_str().expect("utf8 sock"),
+            "--start",
+            "--target",
+            "bogus_target",
+            "--status",
+        ])
+        .env("PATH", "")
+        .output()
+        .expect("run flick repl --connect --start --target bogus_target");
+    let elapsed = start.elapsed();
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success(),
+        "expected failure for bogus target, got success"
+    );
+    assert!(
+        elapsed < Duration::from_secs(15),
+        "auto-start failure should return immediately instead of polling 60s (took {elapsed:?}):\n{stderr}"
+    );
+    assert!(
+        stderr.contains("bogus_target"),
+        "expected child stderr mentioning bogus_target, got:\n{stderr}"
+    );
+    let _ = fs::remove_dir_all(&tmp_dir);
+}
+
+#[cfg(unix)]
+#[test]
+fn repl_connect_start_status_succeeds_and_leaves_server_running() {
+    use std::fs;
+    use std::io::{BufReader, Read as _, Write as _};
+    use std::os::unix::net::UnixStream;
+    use std::path::PathBuf;
+    use std::process::Command;
+    use std::time::Duration;
+
+    use serde_json::json;
+
+    use super::listen::{recv_response_for, unique_tmp, write_rpc};
+
+    struct CleanupGuard {
+        sock_path: PathBuf,
+        tmp_dir: PathBuf,
+    }
+
+    impl Drop for CleanupGuard {
+        fn drop(&mut self) {
+            if let Ok(mut stream) = UnixStream::connect(&self.sock_path) {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+                let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+                let body = json!({"jsonrpc": "2.0", "id": 9999, "method": "shutdown"}).to_string();
+                let _ = write!(stream, "Content-Length: {}\r\n\r\n{body}", body.len());
+                let _ = stream.flush();
+                let mut sink = [0u8; 64];
+                while matches!(stream.read(&mut sink), Ok(n) if n > 0) {}
+            }
+            let _ = fs::remove_dir_all(&self.tmp_dir);
+        }
+    }
+
+    let tmp_dir = unique_tmp("autostart-ok");
+    fs::create_dir_all(&tmp_dir).expect("mkdir tmp");
+    let sock_path = tmp_dir.join("ok.sock");
+    let sock_arg = sock_path.to_str().expect("utf8 sock").to_owned();
+    let _guard = CleanupGuard {
+        sock_path: sock_path.clone(),
+        tmp_dir: tmp_dir.clone(),
+    };
+
+    let status_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--connect", &sock_arg, "--start", "--status"])
+        .env("PATH", "")
+        .output()
+        .expect("run flick repl --connect --start --status");
+    assert!(
+        status_out.status.success(),
+        "--connect --start --status failed: {}",
+        String::from_utf8_lossy(&status_out.stderr)
+    );
+    let status_stdout = String::from_utf8_lossy(&status_out.stdout);
+    assert!(
+        status_stdout.contains("backend: vm"),
+        "expected backend: vm in status output:\n{status_stdout}"
+    );
+
+    // Follow-up eval WITHOUT `--start` proves the auto-started server stayed running detached.
+    let eval_out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--connect", &sock_arg, "--eval", "1 + 2"])
+        .env("PATH", "")
+        .output()
+        .expect("run follow-up eval");
+    assert!(
+        eval_out.status.success(),
+        "follow-up --eval failed: {}",
+        String::from_utf8_lossy(&eval_out.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&eval_out.stdout).trim(), "3 : Int");
+
+    // Clean shutdown.
+    let mut admin_w = UnixStream::connect(&sock_path).expect("connect admin");
+    let mut admin_r = BufReader::new(admin_w.try_clone().expect("clone admin"));
+    write_rpc(
+        &mut admin_w,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "shutdown"}),
+    );
+    let (shut_resp, _) = recv_response_for(&mut admin_r, 1);
+    assert_eq!(shut_resp["result"]["shutdown"].as_bool(), Some(true));
+    let mut sink = [0u8; 16];
+    let _ = admin_r.read(&mut sink);
+}
