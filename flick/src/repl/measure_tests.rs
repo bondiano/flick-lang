@@ -331,14 +331,21 @@ fn measure_arg_parsers_support_quoted_folded_paths_end_of_options_and_comments()
 #[test]
 fn profile_creates_missing_parent_dirs_for_quoted_path_and_uses_one_based_lines() {
     let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
-    let def = "let rec fib n = if n <= 1 then n else fib (n - 1) + fib (n - 2)";
-    assert!(matches!(
-        eval_plain(&mut engine, def),
-        EngineResponse::Output { .. }
-    ));
+    let def = "fib : Int -> Int\nlet rec fib n = if n <= 1 then n else fib (n - 1) + fib (n - 2)";
+    let def_resp = eval_plain(&mut engine, def);
+    assert!(
+        matches!(def_resp, EngineResponse::Output { .. }),
+        "expected fib definition to succeed, got {def_resp:?}"
+    );
 
-    // `:time` with a Flick `-- comment\n1 + 2` evaluates cleanly.
-    match engine.measure_time("-- comment\n1 + 2", Arc::new(AtomicBool::new(false))) {
+    // `:time` with `--` end-of-options and multi-line comments evaluates cleanly.
+    match engine.measure_time("-- 1 + 2", Arc::new(AtomicBool::new(false))) {
+        EngineResponse::Output {
+            result: Some(text), ..
+        } => assert!(text.contains("3 : Int"), "{text}"),
+        other => panic!("expected :time -- 1 + 2 to succeed, got {other:?}"),
+    }
+    match engine.measure_time("// comment\n1 + 2", Arc::new(AtomicBool::new(false))) {
         EngineResponse::Output {
             result: Some(text), ..
         } => assert!(text.contains("3 : Int"), "{text}"),
@@ -369,13 +376,13 @@ fn profile_creates_missing_parent_dirs_for_quoted_path_and_uses_one_based_lines(
         "profile output must use 1-based line numbers, never `:0`:\n{text}"
     );
     assert!(
-        text.contains("Repl.P1.fib (<repl:1>:1)"),
-        "expected single-line `fib` to report `<repl:1>:1`:\n{text}"
+        text.contains("Repl.P1.fib (<repl:1>:2)"),
+        "expected `fib` on line 2 to report `<repl:1>:2`:\n{text}"
     );
 
     let folded = fs::read_to_string(&folded_path).expect("folded file created in nested dir");
     assert!(!folded.contains(":0)"), "folded file had `:0`:\n{folded}");
-    assert!(folded.contains("Repl.P1.fib (<repl:1>:1)"), "{folded}");
+    assert!(folded.contains("Repl.P1.fib (<repl:1>:2)"), "{folded}");
 
     engine.shutdown().expect("shutdown");
 }
