@@ -33,19 +33,74 @@ pub enum ImageCommand {
     Load(PathBuf),
 }
 
+/// Splits command arguments supporting `'...'` and `"..."` quoting while
+/// preserving backslashes verbatim (for Windows paths).
+fn split_quoted_args(spec: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    for ch in spec.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_token {
+                    parts.push(mem::take(&mut cur));
+                    in_token = false;
+                }
+            }
+            (_, c) => {
+                cur.push(c);
+                in_token = true;
+            }
+        }
+    }
+    if let Some(q) = quote {
+        return Err(format!("unterminated `{q}` quote in arguments"));
+    }
+    if in_token {
+        parts.push(cur);
+    }
+    Ok(parts)
+}
+
+/// Parses a single path argument for `:stash <path>` / `:load <path>`,
+/// unquoting `"..."` or `'...'` paths while preserving unquoted paths with
+/// spaces and Windows backslashes.
+pub(crate) fn parse_path_arg(rest: &str, usage: &str) -> Result<PathBuf, String> {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        return Err(usage.to_owned());
+    }
+    if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+        let parts = split_quoted_args(trimmed)?;
+        if parts.len() != 1 || parts[0].is_empty() {
+            return Err(usage.to_owned());
+        }
+        Ok(PathBuf::from(&parts[0]))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
 /// Parses `:save <path.fl> [Module.Name]`.
 pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
-    let mut parts = rest.split_whitespace();
-    let Some(path_str) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(path_str) = iter.next().filter(|s| !s.is_empty()) else {
         return Err("usage: :save <path.fl> [Module.Name]".to_owned());
     };
     let path = PathBuf::from(path_str);
-    let module_name = match parts.next() {
+    let module_name = match iter.next() {
         Some(explicit) => {
-            if parts.next().is_some() {
+            if iter.next().is_some() {
                 return Err("usage: :save <path.fl> [Module.Name]".to_owned());
             }
-            explicit.to_owned()
+            explicit
         }
         None => derive_module_name(&path),
     };
@@ -54,17 +109,18 @@ pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
 
 /// Parses `:image save <path.fvm>` or `:image load <path.fvm>`.
 pub fn parse_image_args(rest: &str) -> Result<ImageCommand, String> {
-    let mut parts = rest.split_whitespace();
-    let Some(sub) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(sub) = iter.next() else {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     };
-    let Some(path) = parts.next() else {
+    let Some(path) = iter.next().filter(|s| !s.is_empty()) else {
         return Err(format!("usage: :image {sub} <path.fvm>"));
     };
-    if parts.next().is_some() {
+    if iter.next().is_some() {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     }
-    match sub {
+    match sub.as_str() {
         "save" => Ok(ImageCommand::Save(PathBuf::from(path))),
         "load" => Ok(ImageCommand::Load(PathBuf::from(path))),
         other => Err(format!(
@@ -555,12 +611,13 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :stash <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let path = match parse_path_arg(rest, "usage: :stash <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && let Err(err) = fs::create_dir_all(parent)
@@ -598,12 +655,14 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :load <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let path = match parse_path_arg(rest, "usage: :load <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
+    let path_str = path.to_string_lossy().into_owned();
     let content = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) => {
@@ -629,7 +688,7 @@ where
         return Ok(DispatchOutcome::Continue);
     }
 
-    let response = engine.load_file(path_str);
+    let response = engine.load_file(&path_str);
     let unsupported = matches!(
         &response,
         EngineResponse::Error { message, .. } if message.contains("is not supported by this REPL engine")

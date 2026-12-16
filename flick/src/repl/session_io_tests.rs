@@ -19,7 +19,7 @@ use super::config::ProjectContext;
 use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::session_io::{
     ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
-    parse_save_args, parse_stash,
+    parse_path_arg, parse_save_args, parse_stash,
 };
 #[cfg(feature = "vm")]
 use super::{LoopOptions, run_eval_phrases};
@@ -697,4 +697,130 @@ fn load_fl_file_imports_clean_module_name_without_polluting_fix_or_diagnostics()
         fix_stderr.contains("no failed phrase to fix"),
         "expected `:fix` after `:load` to report `no failed phrase to fix`, got:\n{fix_stderr}"
     );
+}
+
+#[test]
+fn quoted_paths_with_spaces_and_backslashes_parse_across_session_io_commands() {
+    let (path, mod_name) =
+        parse_save_args("\"/tmp/dir with spaces/my_mod.fl\"").expect("double-quoted :save");
+    assert_eq!(path, PathBuf::from("/tmp/dir with spaces/my_mod.fl"));
+    assert_eq!(mod_name, "MyMod");
+
+    let (path, mod_name) =
+        parse_save_args("'/tmp/dir with spaces/a.fl' Custom.Mod").expect("single-quoted :save");
+    assert_eq!(path, PathBuf::from("/tmp/dir with spaces/a.fl"));
+    assert_eq!(mod_name, "Custom.Mod");
+
+    let (win_path, _) =
+        parse_save_args("\"C:\\Users\\My Name\\saved.fl\"").expect("windows path :save");
+    assert_eq!(win_path, PathBuf::from(r"C:\Users\My Name\saved.fl"));
+
+    assert_eq!(
+        parse_image_args("save \"/tmp/dir with spaces/snap.fvm\"").expect(":image save"),
+        ImageCommand::Save(PathBuf::from("/tmp/dir with spaces/snap.fvm"))
+    );
+    assert_eq!(
+        parse_image_args("load '/tmp/dir with spaces/snap.fvm'").expect(":image load"),
+        ImageCommand::Load(PathBuf::from("/tmp/dir with spaces/snap.fvm"))
+    );
+    assert_eq!(
+        parse_path_arg("\"/tmp/dir with spaces/s.fl\"", "usage").expect("double-quoted path"),
+        PathBuf::from("/tmp/dir with spaces/s.fl")
+    );
+    assert_eq!(
+        parse_path_arg("'/tmp/dir with spaces/s.fl'", "usage").expect("single-quoted path"),
+        PathBuf::from("/tmp/dir with spaces/s.fl")
+    );
+    assert!(parse_save_args("\"/tmp/unterminated.fl").is_err());
+    assert!(parse_image_args("save \"/tmp/unterminated.fvm").is_err());
+    assert!(parse_path_arg("\"/tmp/unterminated.fl", "usage").is_err());
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn live_save_stash_load_and_image_work_with_quoted_paths_containing_spaces() {
+    let base = TempSessionDir::create("quoted_spaces").expect("temp dir");
+    let spaced = base.path().join("dir with spaces");
+    fs::create_dir_all(&spaced).expect("create spaced dir");
+    let save_path = spaced.join("saved mod.fl");
+    let stash_path = spaced.join("stashed session.fl");
+    let img_path = spaced.join("snap shot.fvm");
+    let interrupt = Arc::new(AtomicBool::new(false));
+
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let summary = run_eval_phrases(
+            &mut engine,
+            &[
+                "let magic = 42".to_owned(),
+                format!(":save \"{}\"", save_path.display()),
+                format!(":stash \"{}\"", stash_path.display()),
+                format!(":image save \"{}\"", img_path.display()),
+            ],
+            &mut out,
+            &mut err,
+            &LoopOptions::default(),
+            &interrupt,
+        )
+        .expect("save/stash/image save");
+        assert!(
+            !summary.had_error,
+            "commands failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
+        );
+        assert!(save_path.exists() && stash_path.exists() && img_path.exists());
+    }
+
+    // Load stash with single quotes and verify `magic`.
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let summary = run_eval_phrases(
+            &mut engine,
+            &[
+                format!(":load '{}'", stash_path.display()),
+                "magic".to_owned(),
+            ],
+            &mut out,
+            &mut err,
+            &LoopOptions::default(),
+            &interrupt,
+        )
+        .expect("load quoted stash");
+        let stdout = String::from_utf8(out).expect("utf8 stdout");
+        assert!(
+            !summary.had_error && stdout.contains("42 : Int"),
+            "stash load failed:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&err)
+        );
+    }
+
+    // Load image with double quotes and verify `magic`.
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let summary = run_eval_phrases(
+            &mut engine,
+            &[
+                format!(":image load \"{}\"", img_path.display()),
+                "magic".to_owned(),
+            ],
+            &mut out,
+            &mut err,
+            &LoopOptions::default(),
+            &interrupt,
+        )
+        .expect("load quoted image");
+        let stdout = String::from_utf8(out).expect("utf8 stdout");
+        assert!(
+            !summary.had_error && stdout.contains("42 : Int"),
+            "image load failed:\nstdout:\n{stdout}\nstderr:\n{}",
+            String::from_utf8_lossy(&err)
+        );
+    }
 }
