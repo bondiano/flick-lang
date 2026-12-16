@@ -5,6 +5,8 @@
 //!   wrapping arithmetic, also as a core wasm function a native region may
 //!   call in place of the component;
 //! - the host function `host_greet : String -> String`, `"hello, " ++ name`;
+//! - the host function `host_count : Unit -> Int`, how many times it was
+//!   called in this instance, which a run links once;
 //! - the pass `mark_prepared`, which replaces every string literal
 //!   `"unprepared"` of the bytecode with `"prepared"`.
 
@@ -13,11 +15,13 @@ use ciborium::Value;
 pub const ID: &str = "vm_fixture";
 pub const HOT_MIX: &str = "hot_mix";
 pub const HOST_GREET: &str = "host_greet";
+pub const HOST_COUNT: &str = "host_count";
 pub const MARK_PREPARED: &str = "mark_prepared";
 
 /// The signatures the program's bindings must have.
 pub const HOT_MIX_SIGNATURE: &str = "Int -> Int -> Int";
 pub const HOST_GREET_SIGNATURE: &str = "String -> String";
+pub const HOST_COUNT_SIGNATURE: &str = "Unit -> Int";
 
 #[must_use]
 pub const fn hot_mix(a: i32, b: i32) -> i32 {
@@ -77,8 +81,12 @@ mod guest {
         Descriptor, Guest, Value,
     };
     use flick_plugin::vm_guest::bindings::flick::vm_plugin::types::Function;
+    use std::sync::atomic::{AtomicI32, Ordering};
 
     struct Fixture;
+
+    /// The calls of `host_count` this instance answered.
+    static COUNT: AtomicI32 = AtomicI32::new(0);
 
     fn function(name: &str, signature: &str) -> Function {
         Function {
@@ -93,7 +101,10 @@ mod guest {
                 id: super::ID.to_owned(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 intrinsics: vec![function(super::HOT_MIX, super::HOT_MIX_SIGNATURE)],
-                host_functions: vec![function(super::HOST_GREET, super::HOST_GREET_SIGNATURE)],
+                host_functions: vec![
+                    function(super::HOST_GREET, super::HOST_GREET_SIGNATURE),
+                    function(super::HOST_COUNT, super::HOST_COUNT_SIGNATURE),
+                ],
                 passes: vec![super::MARK_PREPARED.to_owned()],
             }
         }
@@ -111,6 +122,9 @@ mod guest {
             match (name.as_str(), args.as_slice()) {
                 (super::HOST_GREET, [Value::String(who)]) => {
                     Ok(Value::String(super::host_greet(who)))
+                }
+                (super::HOST_COUNT, [Value::Unit]) => {
+                    Ok(Value::Int(COUNT.fetch_add(1, Ordering::Relaxed) + 1))
                 }
                 _ => Err(format!("no host function `{name}` of these arguments")),
             }

@@ -382,6 +382,7 @@ pub fn prepare_with_plugins(
 }
 
 #[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
 pub fn execute_main_with_plugins(
     heap: &mut Heap,
     program: &Program,
@@ -390,6 +391,8 @@ pub fn execute_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Linked,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> Result<ExecutionReport, PrepareError> {
     crate::ensure_host_installed();
     if let Some(report) = flick_vm_engine::denied(program, entry, sandbox) {
@@ -398,7 +401,13 @@ pub fn execute_main_with_plugins(
     let image = prepare_with_plugins(program, entry, root, plugins)?;
     let invoker = plugins.as_invoker();
     Ok(engine_native::execute_prepared_main_with_plugins(
-        heap, &image, host_mode, sandbox, &invoker,
+        heap,
+        &image,
+        host_mode,
+        sandbox,
+        &invoker,
+        program_args,
+        console_sink,
     ))
 }
 

@@ -41,6 +41,8 @@ struct Package {
     library: Option<Library>,
     /// The component of the plugin a library provides.
     plugin: Option<PathBuf>,
+    /// The directory of the VM plugin a library ships.
+    vm_plugin: Option<PathBuf>,
     /// The extensions of the files that plugin turns into modules.
     load: Vec<String>,
     /// The stages of a build that plugin takes part in.
@@ -129,6 +131,7 @@ impl Packages {
                 source_dir,
                 library: None,
                 plugin: None,
+                vm_plugin: None,
                 load: Vec::new(),
                 hooks: Vec::new(),
                 watch: Vec::new(),
@@ -488,6 +491,8 @@ impl Libraries<'_> {
                 target_dependencies: library.target_dependencies,
             }),
             plugin,
+            vm_plugin: (library.package.as_ref())
+                .and_then(|p| Some(super::normalize(&at.join(p.vm_plugin.as_ref()?)))),
             load: (library.package.as_ref()).map_or_else(Vec::new, |p| p.load.clone()),
             hooks: (library.package.as_ref()).map_or_else(Vec::new, |p| p.hooks.clone()),
             watch: (library.package.as_ref()).map_or_else(Vec::new, |p| p.watch.clone()),

@@ -98,6 +98,8 @@ pub mod vm;
 pub mod vm_c_ffi;
 pub mod vm_echo;
 pub mod vm_exe;
+#[cfg(feature = "vm")]
+pub mod vm_extensions;
 pub mod vm_host;
 pub mod vm_http;
 #[cfg(feature = "vm")]

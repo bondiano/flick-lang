@@ -30,6 +30,17 @@ pub enum PluginError {
         plugin: String,
         reason: String,
     },
+    /// A component that does not export the world `flick:vm-plugin` this
+    /// VM speaks, or exports it with other types.
+    World {
+        plugin: String,
+        reason: String,
+    },
+    /// A component that imports what the VM does not grant: any import.
+    Import {
+        plugin: String,
+        import: String,
+    },
     /// A program binds a plugin that is not loaded or a function it does
     /// not declare.
     Unbound {
@@ -76,6 +87,16 @@ impl fmt::Display for PluginError {
             Self::Pin { plugin, reason } => {
                 write!(f, "VM plugin `{plugin}` does not match its pin: {reason}")
             }
+            Self::World { plugin, reason } => {
+                write!(
+                    f,
+                    "VM plugin `{plugin}` is not a `flick:vm-plugin` component: {reason}"
+                )
+            }
+            Self::Import { plugin, import } => write!(
+                f,
+                "VM plugin `{plugin}` imports `{import}`, which the VM does not grant"
+            ),
             Self::Unbound {
                 plugin,
                 binding,

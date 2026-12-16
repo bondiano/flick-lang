@@ -378,6 +378,7 @@ use crate::plugins::Linked;
 use flick_vm_core::PluginInvoker;
 
 #[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
 pub fn execute_main_with_plugins(
     heap: &mut Heap,
     program: &Program,
@@ -386,11 +387,21 @@ pub fn execute_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Linked,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     crate::ensure_host_installed();
     let invoker: Arc<dyn PluginInvoker> = plugins.as_invoker();
     flick_vm_reference::execute_main_with_plugins(
-        heap, program, entry, root, host_mode, sandbox, &invoker,
+        heap,
+        program,
+        entry,
+        root,
+        host_mode,
+        sandbox,
+        &invoker,
+        program_args,
+        console_sink,
     )
 }
 
