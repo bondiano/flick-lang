@@ -1176,6 +1176,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "flick-scalar"
+version = "0.1.0"
+
+[[package]]
 name = "flick-syntax"
 version = "0.1.0"
 dependencies = [
@@ -1277,6 +1281,7 @@ name = "flick-vm-core"
 version = "0.3.0"
 dependencies = [
  "flick-core",
+ "flick-scalar",
  "num-bigint",
  "regex-automata",
  "serde",

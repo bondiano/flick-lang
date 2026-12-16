@@ -23,6 +23,8 @@ facade (`flick-vm`).
 ## Workspace crate graph
 
 ```text
+flick-scalar (../flick-scalar: no_std, no dependencies, verified with Anneal)
+  ▲
 flick-vm-core (forbid(unsafe_code), wasm32-clean)
   ▲
 flick-vm-stdlib (forbid(unsafe_code), wasm32-clean)
@@ -49,6 +51,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   accounting (`accounting.rs`), CLI spec data (`cli_data.rs`), safe
   `NativeHandle`/`NativeFinalizer`, `plugins_abi`, `RegionInvalidator`, and
   `outcome`. Strictly `#![forbid(unsafe_code)]` and `wasm32`-clean.
+  The NaN-boxed word (`flat::layout` tags, `make_tagged_bits`, the native
+  `val_*` helpers) lives in `flick-scalar` and is re-exported there; change it
+  in that crate and keep its Anneal proof passing (`flick-scalar/AGENTS.md`).
 - `stdlib/` (`flick-vm-stdlib`) — tier-neutral shared primitive library,
   caller-supplied fuel/allocation/host hooks (`hooks.rs`: `Accounting`,
   `HostEnv`, `VmHooks`, `FuelCounter`, `CountingHooks`, `HostContext`,

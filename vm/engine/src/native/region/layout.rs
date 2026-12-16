@@ -15,9 +15,11 @@ use crate::opcode::{Instr, Prepared as EnginePrepared};
 /// all tagged `Val64`s from hardware IEEE 754 `f64` NaNs (`0x7FF8` / `0xFFF8`),
 /// shared identically with `flick_vm_core::flat::layout`.
 pub(crate) use flick_vm_core::flat::layout::{
-    self as flat_layout, PAYLOAD32_MASK, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INITIALIZING, TAG_INT,
-    TAG_MASK, TAG_NOMINAL, TAG_PTR, TAG_REUSE_NULL, TAG_SHIFT, TAG_SMALL_NUM, TAG_STATIC_CLOSURE,
-    TAG_UNINIT, TAG_UNIT, UNKNOWN_TABLE_IDX,
+    self as flat_layout, TAG_BOOL, TAG_EXTERNAL_CELL, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_PTR,
+    TAG_SHIFT, TAG_SMALL_NUM, TAG_STATIC_CLOSURE, TAG_UNIT, UNKNOWN_TABLE_IDX, is_tagged,
+    nominal_inner_tag, nominal_tag_id, val_bool, val_external_cell, val_initializing, val_int,
+    val_nominal, val_payload32, val_ptr, val_reuse_null, val_small_num, val_static_closure,
+    val_tag, val_uninit, val_unit,
 };
 
 pub(crate) const SMALL_INT8: u32 = flat_layout::SMALL_INT8 as u32;
@@ -66,91 +68,6 @@ pub(crate) const BAILOUT_CELL_IDENTITY: i32 = 5;
 pub(crate) const HOOK_FORCE_TRAP: i32 = 1 << 0;
 pub(crate) const HOOK_FORCE_ARENA_LIMIT: i32 = 1 << 1;
 pub(crate) const HOOK_FORCE_GUARD: i32 = 1 << 2;
-
-#[must_use]
-pub(crate) const fn val_unit() -> u64 {
-    TAG_MASK | (TAG_UNIT << TAG_SHIFT)
-}
-
-#[must_use]
-pub(crate) const fn val_initializing() -> u64 {
-    TAG_MASK | (TAG_INITIALIZING << TAG_SHIFT)
-}
-
-#[must_use]
-pub(crate) const fn val_uninit() -> u64 {
-    TAG_MASK | (TAG_UNINIT << TAG_SHIFT)
-}
-
-#[must_use]
-pub(crate) const fn val_reuse_null() -> u64 {
-    TAG_MASK | (TAG_REUSE_NULL << TAG_SHIFT)
-}
-
-#[must_use]
-pub(crate) const fn val_bool(b: bool) -> u64 {
-    TAG_MASK | (TAG_BOOL << TAG_SHIFT) | (b as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_int(v: i32) -> u64 {
-    TAG_MASK | (TAG_INT << TAG_SHIFT) | ((v as u32) as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_ptr(offset: u32) -> u64 {
-    TAG_MASK | (TAG_PTR << TAG_SHIFT) | (offset as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_external_cell(idx: u32) -> u64 {
-    TAG_MASK | (TAG_EXTERNAL_CELL << TAG_SHIFT) | (idx as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_static_closure(code: u32, table_idx: u32) -> u64 {
-    let tid = (table_idx as u64) & 0x3FFF;
-    TAG_MASK | (TAG_STATIC_CLOSURE << TAG_SHIFT) | (tid << 32) | (code as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_small_num(subtag: u32, bits32: u32) -> u64 {
-    TAG_MASK | (TAG_SMALL_NUM << TAG_SHIFT) | ((subtag as u64) << 32) | (bits32 as u64)
-}
-
-#[must_use]
-pub(crate) const fn val_nominal(inner_tag: u64, tag_id: u32, payload32: u32) -> u64 {
-    TAG_MASK
-        | (TAG_NOMINAL << TAG_SHIFT)
-        | ((inner_tag & 0xF) << 42)
-        | (((tag_id as u64) & 0x3FF) << 32)
-        | (payload32 as u64)
-}
-
-#[must_use]
-pub(crate) const fn is_tagged(v: u64) -> bool {
-    (v & TAG_MASK) == TAG_MASK
-}
-
-#[must_use]
-pub(crate) const fn val_tag(v: u64) -> u64 {
-    (v >> TAG_SHIFT) & 0xF
-}
-
-#[must_use]
-pub(crate) const fn val_payload32(v: u64) -> u32 {
-    (v & PAYLOAD32_MASK) as u32
-}
-
-#[must_use]
-pub(crate) const fn nominal_inner_tag(v: u64) -> u64 {
-    (v >> 42) & 0xF
-}
-
-#[must_use]
-pub(crate) const fn nominal_tag_id(v: u64) -> u32 {
-    ((v >> 32) & 0x3FF) as u32
-}
 
 #[must_use]
 pub(crate) const fn try_pack_nominal(tag_id: u32, inner: u64) -> Option<u64> {
