@@ -555,7 +555,10 @@ fn repl_listen_tcp_blocks_unauthenticated_eavesdropping_on_broadcasts() {
     );
     let (good_resp, pre_notes) = recv_response_for(&mut passive_read, 11);
     assert_eq!(good_resp["result"]["authenticated"].as_bool(), Some(true));
-    assert!(pre_notes.is_empty(), "unexpected pre-auth notes: {pre_notes:?}");
+    assert!(
+        pre_notes.is_empty(),
+        "unexpected pre-auth notes: {pre_notes:?}"
+    );
 
     write_rpc(
         &mut auth_write,

@@ -27,6 +27,7 @@ use crate::repl::engine::{
     extract_structured_diags,
 };
 use crate::repl::output::DEFAULT_MAX_VALUE_BYTES;
+use crate::repl::tui::{DebugAction, DebugReply};
 use crate::repl::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use crate::repl::vm_engine_compare::VmPhrasePlan;
 use crate::repl::vm_errors;
@@ -468,18 +469,11 @@ impl ReplEngine for AttachReplEngine {
         self.last_diagnostics.clone()
     }
 
-    fn debug_action(
-        &mut self,
-        _action: crate::repl::tui::DebugAction,
-    ) -> crate::repl::tui::DebugReply {
+    fn debug_action(&mut self, _action: DebugAction) -> DebugReply {
         Err("stepping is unavailable on an attached REPL".to_owned())
     }
 
-    fn debugger(
-        &mut self,
-        _command: DebugCommand,
-        _interrupt: Arc<AtomicBool>,
-    ) -> EngineResponse {
+    fn debugger(&mut self, _command: DebugCommand, _interrupt: Arc<AtomicBool>) -> EngineResponse {
         EngineResponse::Error {
             stdout: String::new(),
             message:
@@ -570,7 +564,7 @@ mod tests {
             }
             let _ = session.shutdown();
         });
-        let _guard = StopOnDrop(Arc::clone(&stop));
+        let guard = StopOnDrop(Arc::clone(&stop));
 
         // Connect using `tcp:host:port` (without `//`) and verify `:break` / `:breaks` error message.
         let mut engine = AttachReplEngine::connect(
@@ -581,7 +575,10 @@ mod tests {
         .expect("attach via tcp:host:port");
 
         let interrupt = Arc::new(AtomicBool::new(false));
-        for cmd in [DebugCommand::Break(BreakTarget::Error), DebugCommand::Breaks] {
+        for cmd in [
+            DebugCommand::Break(BreakTarget::Error),
+            DebugCommand::Breaks,
+        ] {
             match engine.debugger(cmd, Arc::clone(&interrupt)) {
                 EngineResponse::Error { message, .. } => {
                     assert!(
@@ -613,7 +610,7 @@ mod tests {
         }
         let _engine2 = connected_v2.expect("attach via tcp://host:port");
 
-        drop(_guard);
+        drop(guard);
         srv_thread.join().expect("server thread");
     }
 }

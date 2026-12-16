@@ -9,9 +9,7 @@ use super::command_catalog::{
     skip_leading_flags,
 };
 use super::complete::{ReplCompletion, decl_completion_kind, doc_first_line, word_prefix};
-use super::{
-    EXPR_COMMANDS, MODULE_COMMANDS, SYMBOL_COMMANDS, TYPE_COMMANDS, clamp_char_boundary,
-};
+use super::{EXPR_COMMANDS, MODULE_COMMANDS, SYMBOL_COMMANDS, TYPE_COMMANDS, clamp_char_boundary};
 use crate::doc;
 use crate::iface::{Export, Namespace};
 use crate::repl::Session;

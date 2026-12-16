@@ -235,7 +235,9 @@ fn eval_colon_command<E: ReplEngine>(
             }
             engine.restart()
         }
-        ":tui" | ":debug" => command_error(format!("`{cmd}` requires a local interactive terminal")),
+        ":tui" | ":debug" => {
+            command_error(format!("`{cmd}` requires a local interactive terminal"))
+        }
         ":paste" | ":edit" | ":stash" | ":save" | ":output" | ":set" | ":fix" | ":fix!"
         | ":image" | ":quit" | ":q" => command_error(format!(
             "`{cmd}` is only available in a local interactive REPL session"
@@ -572,10 +574,7 @@ pub(super) fn handle_inspect<E: ReplEngine>(
     let target = params.get("target").and_then(Value::as_str).unwrap_or("");
     let all_param = params.get("all").and_then(Value::as_bool).unwrap_or(false);
     let Some(resp) = try_inspect_command(engine, kind, target, all_param) else {
-        return Err((
-            ERR_INVALID_PARAMS,
-            format!("unknown inspect kind `{kind}`"),
-        ));
+        return Err((ERR_INVALID_PARAMS, format!("unknown inspect kind `{kind}`")));
     };
     Ok(match resp {
         EngineResponse::Output { stdout, result } => json!({

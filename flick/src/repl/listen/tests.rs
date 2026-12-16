@@ -389,12 +389,8 @@ fn tcp_unauthenticated_client_receives_no_broadcasts_until_authenticated() {
     let accept_thread = thread::spawn(move || {
         for _ in 0..2 {
             let (stream, _) = listener.accept().expect("accept client");
-            spawn_tcp_client_for_test(
-                Arc::clone(&accept_hub),
-                stream,
-                Some(Arc::clone(&accept_token)),
-            )
-            .expect("spawn tcp client");
+            spawn_tcp_client_for_test(&accept_hub, stream, Some(Arc::clone(&accept_token)))
+                .expect("spawn tcp client");
         }
     });
 
@@ -663,15 +659,24 @@ fn connect_routing_handles_inspect_and_colon_commands() {
 
     assert!(matches!(
         route_connect_line(":backend", false),
-        ConnectCommandRoute::Rpc { method: "inspect", .. }
+        ConnectCommandRoute::Rpc {
+            method: "inspect",
+            ..
+        }
     ));
     assert!(matches!(
         route_connect_line(":backend vm", false),
-        ConnectCommandRoute::Rpc { method: "setBackend", .. }
+        ConnectCommandRoute::Rpc {
+            method: "setBackend",
+            ..
+        }
     ));
     assert!(matches!(
         route_connect_line(":ls", false),
-        ConnectCommandRoute::Rpc { method: "inspect", .. }
+        ConnectCommandRoute::Rpc {
+            method: "inspect",
+            ..
+        }
     ));
     assert!(matches!(
         route_connect_line(":redef let x = 2", false),
@@ -770,7 +775,10 @@ fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
             "kind={kind}: {resp}"
         );
         assert!(
-            resp["result"]["output"].as_str().unwrap_or("").contains("vm"),
+            resp["result"]["output"]
+                .as_str()
+                .unwrap_or("")
+                .contains("vm"),
             "kind={kind}: {resp}"
         );
     }

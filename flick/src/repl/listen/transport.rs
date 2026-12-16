@@ -119,7 +119,7 @@ where
     while !hub.is_shutdown() && !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Err(err) = spawn_stream_client(Arc::clone(&hub), stream, None) {
+                if let Err(err) = spawn_stream_client(&hub, stream, None) {
                     eprintln!("repl client error: {err}");
                 }
             }
@@ -189,9 +189,7 @@ where
     while !hub.is_shutdown() && !stop.load(Ordering::Acquire) {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Err(err) =
-                    spawn_stream_client(Arc::clone(&hub), stream, Some(Arc::clone(&expected)))
-                {
+                if let Err(err) = spawn_stream_client(&hub, stream, Some(Arc::clone(&expected))) {
                     eprintln!("repl tcp client error: {err}");
                 }
             }
@@ -238,7 +236,7 @@ impl BidirStream for TcpStream {
 
 #[cfg(test)]
 pub(super) fn spawn_tcp_client_for_test(
-    hub: Arc<SessionHub>,
+    hub: &Arc<SessionHub>,
     stream: TcpStream,
     required_token: Option<Arc<String>>,
 ) -> io::Result<()> {
@@ -246,7 +244,7 @@ pub(super) fn spawn_tcp_client_for_test(
 }
 
 fn spawn_stream_client<S: BidirStream>(
-    hub: Arc<SessionHub>,
+    hub: &Arc<SessionHub>,
     stream: S,
     required_token: Option<Arc<String>>,
 ) -> io::Result<()> {
@@ -276,7 +274,7 @@ fn spawn_stream_client<S: BidirStream>(
         return Err(err);
     }
 
-    let reader_hub = Arc::clone(&hub);
+    let reader_hub = Arc::clone(hub);
     if let Err(err) = thread::Builder::new()
         .name(format!("flick-repl-in-{conn_id}"))
         .spawn(move || {

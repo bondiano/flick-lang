@@ -201,7 +201,9 @@ fn create_auto_start_stderr_file() -> io::Result<(fs::File, fs::File, PathBuf)> 
 
 fn format_auto_start_exit_error(status: ExitStatus, stderr: &str) -> io::Error {
     if stderr.is_empty() {
-        io::Error::other(format!("auto-started `flick repl --listen` exited with {status}"))
+        io::Error::other(format!(
+            "auto-started `flick repl --listen` exited with {status}"
+        ))
     } else {
         io::Error::other(format!(
             "auto-started `flick repl --listen` exited with {status}:\n{stderr}"
