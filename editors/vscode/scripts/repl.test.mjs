@@ -123,7 +123,7 @@ test("phrase extractor handles docs, attributes, signatures, multiline bodies, c
 test("ReplConnection discovers TCP bearer token endpoint and authenticates", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flick-vscode-tcp-"));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(tmpDir, "flick.toml"), '[project]\nname = "demo"\n');
+  fs.writeFileSync(path.join(tmpDir, "flick.toml"), 'schema-version = 1\n\n[project]\nkind = "lib"\nsource-dir = "src"\n');
 
   const expectedToken = "deadbeef".repeat(8);
   let authed = false;
@@ -175,7 +175,7 @@ test(
   async (t) => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flick-vscode-unix-"));
     t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
-    fs.writeFileSync(path.join(tmpDir, "flick.toml"), '[project]\nname = "demo"\n');
+    fs.writeFileSync(path.join(tmpDir, "flick.toml"), 'schema-version = 1\n\n[project]\nkind = "lib"\nsource-dir = "src"\n');
 
     const cacheDir = path.join(tmpDir, "cache");
     const rootDir = findProjectRoot(tmpDir);
@@ -211,7 +211,7 @@ test(
 test("repl-client updates status bar, inline decorations, diagnostics, and clears stale state on edit/success/restart", async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "flick-vscode-unit-"));
   t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(tmpDir, "flick.toml"), '[project]\nname = "demo"\n');
+  fs.writeFileSync(path.join(tmpDir, "flick.toml"), 'schema-version = 1\n\n[project]\nkind = "lib"\nsource-dir = "src"\n');
   const mainFl = path.join(tmpDir, "Main.fl");
   const content = "module App.Main exposing (..)\n\nlet x = 20\nx + 22\n1 + \"bad\"\n";
   fs.writeFileSync(mainFl, content);
