@@ -71,21 +71,44 @@ Checker:
 - an extra constraint in a method signature is `FLICK-C010`, a missing method is `FLICK-C011`;
 - `deriving`: `classes/derive.rs` `derive`. The head `C (T ᾱ)` is not canonicalized, the context is `C α` for every parameter of kind `Type`, the field dictionaries come from `derived_fields`.
 
-### 1.2 Opt-in conversions before elaboration
+### 1.2 Conversions before elaboration
 
-An `@implicit` instance has no context or type variables, two different ground
-head types, and a class with two parameters and exactly one pure method
-`a -> b`. At a mismatch between ground nominal types, the checker inserts
-that method applied to the value only when exactly one visible implicit
-instance matches the ordered pair. It neither infers types nor chains
-conversions; ambiguity remains a mismatch.
+The optional conversion roles in `std` identify the classes by declaration
+identity. A class with the same spelling in another package has no special
+rules. `TryInto a b e | a b -> e` uses the ordinary functional dependency
+rules. A failed conversion is a value of `Result e b`.
 
-This is a deterministic rewrite before the elaboration modeled here: its
-result is an ordinary explicit method application with a known instance
-dictionary. T6, including coherence, therefore applies unchanged to that
-result. The model and Lean contract are unchanged: no new entailment rule,
-target term, evaluation rule or Prelude scheme is introduced. This does not
-constitute a proof of the Rust checker's rewrite.
+Normalize a declaration `P ⇒ From B A` by adding `P ⇒ Into A B` with a
+method projecting `from_value` from the original dictionary applied to the
+same premises. The generated head is explicit-only and exported. K1′ checks
+it alongside direct instances, including across imports. Reversing the
+arguments preserves size and variable counts, so the same premises satisfy
+K5. No rule takes an equal-sized `From` premise during search, and there is
+no converse rule.
+
+For `Into A B` with definitionally equal endpoints, select the standard
+identity dictionary value before ordinary instance search. This step tests
+equality without unification. A free destination stays free. Reject a direct
+or generated identity head (`FLICK-C003`). More general declarations such as
+`Into a b ⇒ Into (Box a) (Box b)` continue to serve distinct endpoints.
+Identity adds no overlapping universal head to 𝓘ₚ. A polymorphic method
+taking a dictionary receives the evidence selected at its call site.
+
+An `@implicit` class has two parameters and exactly one pure method `a -> b`.
+A marked instance either has two distinct ground head arguments and no
+context, or has shape `C a b ⇒ C (F a) (F b)` for distinct variables and
+one unary nominal constructor. For a mismatch of settled ground nominal
+types, match both endpoints. The only possible premise is determined by
+those endpoints and removes one constructor from each. Solve it by ordinary
+entailment, which can use unmarked instances. Insert the method with its
+dictionary iff exactly one candidate succeeds. An ordinary successful
+check takes precedence. There is no search for intermediate types.
+
+The model receives explicit method applications and dictionary values.
+T6 applies to ordinary entailment under its premises after normalization.
+It does not prove these choices in the Rust front end. No new target term
+or Prelude scheme is needed. The interpreter implements the existing
+`intParse` foreign operation to execute the checked decimal example.
 
 ### 1.3 Sugar
 
@@ -491,18 +514,33 @@ Checker: `comprehension.rs` `for_expr`, `for_clause`, `for_loop`. IR: `ir/lower/
 
 ### 3.3 `?`
 
-The checker picks the form from the operand type at the site of `?` (`question.rs` `question`, `typing.questions`):
+The operand type, stage and nearest function result determine the rule
+(`question.rs`, `typing.questions`). A continuation `k` below includes
+the remaining computation of that function in evaluation order.
 
 ```text
-e : Result (Errors ε) τ,  runtime stage:    e?  ⇝  from_result e
-e : Option τ:                               e?  ⇝  early return of None from the nearest function
+runtime error row:   e?                      ⇝  from_result e
+Option:              let y = e? in k         ⇝  match e with None → None | Some y → k
+returning Result:    let y = e? in k         ⇝  match e with Err x → Err (f x) | Ok y → k
 ```
 
-- `from_result` is elaborated in `core.md` §1.4: `match r with Err v → raise v | Ok v → v`.
-- Early return: the body of the nearest function (a λ, a `do` continuation, a top-level function) is put into A-normal form in evaluation order. Then `let y = e? in b` ⇝ `match e with None → None | Some y → b`. A-normal form preserves the order of the runtime steps to the left of `?`.
-- The function's return type is `Option τ'` (`stage.returns`, `infer.rs`); otherwise `FLICK-T003`.
+The first rule retains priority for runtime error labels, rows and
+unresolved row operands, including inside `result { … }`. It raises the
+error as in `core.md` §1.4. The second requires an `Option` return and
+lowers to `Unwrap`. In the third rule `e : Result A τ` and the function
+returns `Result B υ`. For equal errors, return `Err x` directly, even
+without `std`. Otherwise `f : A →P B` is the `from_value` projection of
+the dictionary for `From B A`. Resolve it at `?`. Only the failure arm
+applies it, once. The success arm binds `y : τ` without a conversion.
+Both early returns check the outstanding ownership and capture obligations.
 
-IR: `ir/lower/question.rs`, `App(Prelude.from_result, e, Runtime)` or `ExprKind::Unwrap`. Code generation of `Unwrap`: `if (v._tag === "None") return v` (`js/expr.rs`).
+The implementation (`ir/lower/question.rs`) evaluates the operand once,
+matches it and uses a lexical `LoopExit` to leave the nearest function's
+one-shot `ControlLoop`. A lambda or `do` continuation has its own boundary.
+The model executes these existing forms. `Formal/Elab/Conversions.lean`
+proves typing and the two arm selections for the core match above. It does
+not verify the compiler's construction of the control-flow boundary or the
+backend implementations.
 
 ### 3.4 Direct calls
 
@@ -765,13 +803,16 @@ A program is the entry module and every module it depends on. 𝓘ₚ is the set
 | K1′ | **No overlap (variance-directed).** Two instances of one class in 𝓘ₚ cannot serve any common query `Q` (`Cn.Serves`) under any substitutions; when all parameters are `inv`, this coincides with non-unification (K1). The context does not select | `coherence.rs` `conflicts` (own against visible) and `imported_conflicts` (two visible ones from modules that do not see each other, [overlap across modules](#overlapping-instances-in-modules-that-do-not-see-each-other)), via `variance_match.rs` `heads_overlap_k1_prime`; `FLICK-C003` |
 | K2 | **Consistent FDs.** If two heads unify on the determining positions of a dependency, the determined positions are already equal under that substitution | same place, `FLICK-C004` |
 | K3 | **Covered FDs.** The variables of the determined positions lie in the least fixed point reached from the determining positions of the head by the dependencies of the context and its superclasses | `declare.rs` `admit`, `coverage_rules`; `FLICK-C005` |
-| K4 | **No orphans.** An instance is declared by the package of the class or the package of the nominal constructor of the head's first parameter | `declare.rs` `ownership`; `FLICK-C006` |
+| K4 | **No orphans.** An instance is declared by the package of the class or the package of the nominal constructor of the head's first parameter. For the standard `Into`, `From` and `TryInto`, either of the first two outer nominal constructors qualifies after alias expansion. The error alone never qualifies | `declare.rs` `ownership`; `FLICK-C006` |
 | K5 | **Termination.** The context's variables occur in the head; every context constraint is structurally smaller than the head and repeats no variable more often. Superclasses are acyclic. Exhausting the budget is a failure | `declare.rs` `terminates`, `declare_classes`; `FLICK-C007`, `FLICK-C008`, `FLICK-C009` |
 | K6 | **Closed classes.** Instances of the row primitives, `CallSite`, `Numeric`, `Iterable` and the structural `Eq`/`Ord`/`Hash`/`Show` of records belong to the compiler | `declare.rs` `admit`, `call_site.rs` `written_call_site`; `FLICK-C012` ([closed `Iterable`](#for-did-not-call-iter-while-iterable-was-open)) |
 | K7 | **Instance slots.** The slot `$slotᵢ` of an instance `I` holds the dictionary entailed for `Sᵢ ῡᵢ[ᾱ := τ̄]` from the context of `I` | `check_instances`; slots are distinct ([slots by position](#superclass-slots-named-by-the-bare-class-name)) |
 | K8 | **Names.** Givens in scope print differently ([given names](#givens-looked-up-by-string-confused-same-named-variables)); the instances of a module are named differently ([instance names](#instance-names-were-heads-without-modules)) | `unify.rs` `unshadowed`, `declare.rs` `instance_head` |
 
-K4 and K1 together give modularity: an instance that would overlap someone else's cannot be declared in a third package. A package that owns both the class and the type checks the overlap itself. K1 for modules of one package that do not see each other is checked by a module that sees both (`imported_conflicts`). The entry module sees every instance of the program: instances of dependencies are visible transitively, however they are imported (`env.rs` `learn`). Therefore K1 is checked for the whole of 𝓘ₚ.
+K4 limits who may declare an instance. Distinct endpoint owners can
+independently declare overlapping conversions. K1′ therefore also checks
+instances from modules that cannot see each other when both first become
+visible to an importer (`imported_conflicts`). The entry module sees every instance of the program: instances of dependencies are visible transitively, however they are imported (`env.rs` `learn`). Therefore K1 is checked for the whole of 𝓘ₚ.
 
 `FLICK-C006` does not prevent the instance from being registered (`admit` continues after `ownership`). This is harmless: the error stops the build before IR.
 
