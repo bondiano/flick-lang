@@ -20,7 +20,7 @@ use super::{
     ModuleInlineStats, ResultContext,
 };
 use crate::opt::devirt::built;
-use crate::opt::eval::PrimitiveEval;
+use crate::opt::eval::{InlineDecision, InlineTelemetry, PrimitiveEval};
 use crate::opt::walk::Arity;
 
 pub(super) struct PassEnv<'a> {
@@ -64,11 +64,25 @@ pub(super) struct WalkState<'p, 's> {
     pub fresh: &'s mut usize,
     pub stats: &'s mut ModuleInlineStats,
     pub work: &'s mut InlineWorkState,
+    pub telemetry: Option<&'s mut InlineTelemetry>,
     pub trial_depth: u8,
     pub active: &'s mut Vec<(String, String)>,
 }
 
+impl WalkState<'_, '_> {
+    #[inline(never)]
+    pub(super) fn record_decision(&mut self, decision: InlineDecision) {
+        if self.trial_depth != 0 || matches!(self.mode, WalkMode::ForeignOnly) {
+            return;
+        }
+        if let Some(t) = self.telemetry.as_deref_mut() {
+            t.record(decision);
+        }
+    }
+}
+
 /// Runs the unified call-site walker on one top-level item body `body`.
+#[expect(clippy::too_many_arguments, reason = "internal pass boundary")]
 pub(super) fn run_walk(
     body: &mut Expr,
     mode: ItemMode,
@@ -77,6 +91,7 @@ pub(super) fn run_walk(
     fresh: &mut usize,
     stats: &mut ModuleInlineStats,
     work: &mut InlineWorkState,
+    telemetry: Option<&mut InlineTelemetry>,
 ) -> bool {
     let (res_ctx, at_value_root) = match mode {
         ItemMode::Value => (ResultContext::Natural, true),
@@ -90,6 +105,7 @@ pub(super) fn run_walk(
         fresh,
         stats,
         work,
+        telemetry,
         trial_depth: 0,
         active: &mut active,
     };

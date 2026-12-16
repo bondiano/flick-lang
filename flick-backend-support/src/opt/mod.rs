@@ -60,12 +60,20 @@ pub use cost::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
     NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
 };
+pub use eval::{
+    BodyKey, BodyStats, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry,
+    InlineDecision, InlineDecisionOutcome, InlinePolicy, InlineTelemetry, IrShapeCounts,
+    OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
+    stop_reason_str,
+};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
 pub use walk::{Arity, arity, rename};
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
@@ -144,7 +152,7 @@ pub fn optimize_legacy_bare(
         primitives,
         inline_cost: &NoInlineCost,
     };
-    optimize_inner(module, &ctx, false).eval
+    optimize_inner(module, &ctx, false, None).eval
 }
 
 /// [`optimize`], with explicit evaluator budgets and a target [`eval::PrimitiveEval`]
@@ -174,20 +182,54 @@ pub fn optimize_with_eval(
         primitives,
         inline_cost: &NoInlineCost,
     };
-    optimize_inner(module, &ctx, true).eval
+    optimize_inner(module, &ctx, true, None).eval
 }
 
 /// Optimizes `module` in place with both [`eval::PrimitiveEval`] and a target
 /// [`InlineCost`] model, returning evaluator and per-module inlining statistics;
 /// the evaluator runs the `definitions` of other modules, not only `generics`.
 pub fn optimize_with_cost(module: &mut Module, ctx: &OptimizeContext<'_>) -> OptimizeReport {
-    optimize_inner(module, ctx, true)
+    optimize_inner(module, ctx, true, None)
+}
+
+/// [`optimize_with_cost`] with opt-in deterministic evaluator and inlining
+/// telemetry plus wall-clock timings (#809, #869).
+pub fn optimize_with_telemetry(
+    module: &mut Module,
+    ctx: &OptimizeContext<'_>,
+) -> OptimizeTelemetryReport {
+    let shape_before = count_module_ir_shape(module);
+    let mut telemetry = OptimizeTelemetry {
+        shape_before,
+        ..OptimizeTelemetry::default()
+    };
+    let mut eval_wall_nanos = 0u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    let total_start = Instant::now();
+    let report = optimize_inner(
+        module,
+        ctx,
+        true,
+        Some((&mut telemetry, &mut eval_wall_nanos)),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let total_wall_nanos = u64::try_from(total_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let total_wall_nanos = 0u64;
+    telemetry.shape_after = count_module_ir_shape(module);
+    OptimizeTelemetryReport {
+        report,
+        telemetry,
+        eval_wall_nanos,
+        total_wall_nanos,
+    }
 }
 
 fn optimize_inner(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
     preserve_types: bool,
+    telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
 ) -> OptimizeReport {
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
@@ -238,6 +280,7 @@ fn optimize_inner(
             ..ModuleInlineStats::default()
         },
         inline_work: cost::InlineWorkState::default(),
+        telemetry,
         preserve_types,
     };
     for _ in 0..ROUNDS {
@@ -282,13 +325,14 @@ fn optimize_inner(
     }
 }
 
-struct RoundState {
+struct RoundState<'t> {
     fresh: usize,
     module_steps: u32,
     retries: eval::RetryTracker,
     counters: eval::EvalCounters,
     inline_stats: ModuleInlineStats,
     inline_work: cost::InlineWorkState,
+    telemetry: Option<(&'t mut OptimizeTelemetry, &'t mut u64)>,
     preserve_types: bool,
 }
 
@@ -296,7 +340,7 @@ fn run_round(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
     elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState,
+    st: &mut RoundState<'_>,
 ) {
     eta::module(module, elsewhere);
     constants(module, ctx.lang, st.preserve_types);
@@ -329,6 +373,7 @@ fn run_round(
                 &mut st.fresh,
                 &mut st.inline_stats,
                 &mut st.inline_work,
+                st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
             );
             project::projections(
                 body,
@@ -349,6 +394,7 @@ fn run_round(
                     &mut st.fresh,
                     &mut st.inline_stats,
                     &mut st.inline_work,
+                    st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
                 );
                 if !(inlined
                     | known::branches(body, &mut st.fresh)
@@ -380,10 +426,12 @@ fn run_eval_pass(
     ctx: &OptimizeContext<'_>,
     inliner: &cost::CostRound<'_>,
     arities: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState,
+    st: &mut RoundState<'_>,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let eval_start = st.telemetry.as_ref().map(|_| Instant::now());
     let eval_lookup = devirt::Lookup::new(module, ctx.definitions, ctx.lang);
-    if eval::run_module_pass_with_opt(
+    let changed = eval::run_module_pass_with_opt(
         module,
         ctx.exported,
         &eval_lookup,
@@ -397,9 +445,16 @@ fn run_eval_pass(
         &mut st.module_steps,
         &mut st.retries,
         &mut st.counters,
+        st.telemetry.as_mut().map(|(t, _)| &mut t.eval),
         &mut st.fresh,
         st.preserve_types,
-    ) {
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(start), Some((_, nanos))) = (eval_start, st.telemetry.as_mut()) {
+        let elapsed = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        **nanos = nanos.saturating_add(elapsed);
+    }
+    if changed {
         for item in &mut module.items {
             for body in bodies(item) {
                 simplify_with(body, arities, ctx.lang, st.preserve_types);
