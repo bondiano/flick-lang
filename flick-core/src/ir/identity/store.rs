@@ -2,6 +2,7 @@
 //!
 //! A host keeps bytes by address through [`StoreHost`]: in memory, in a
 //! directory, in a browser database or at a peer. Its answers are untrusted.
+//! [`MemoryHost`] is the reference host, which the browser and tests use.
 //! [`ContentStore`] verifies every object it reads against the digest, domain
 //! and schema of the requested address, so a [`VerifiedObject`] holds only the
 //! bytes its address names. Queries, specialization requests and actions name
@@ -14,6 +15,8 @@
 //!     ContentId::from(action)
 //! }
 //! ```
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::io;
@@ -60,6 +63,17 @@ impl From<ContentId> for SemanticRef {
     }
 }
 
+/// The ceilings of a verifying read. The default depth of 64 is shallower
+/// than real bodies (the std's reach 86); the decoder keeps its stack on the
+/// heap, and only dropping the decoded tree recurses, a frame per level.
+// shortcut: an object deeper than 1024 levels, of more than 1,000,000 items or
+// larger than 16 MiB reads as corrupt and is recomputed; verify without
+// building the tree once one is.
+pub(super) const VERIFY: DecodeLimits = DecodeLimits {
+    max_depth: 1024,
+    ..DecodeLimits::DEFAULT
+};
+
 /// The canonical bytes of the object an address names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VerifiedObject {
@@ -78,10 +92,7 @@ impl VerifiedObject {
         let domain = domain_name(address.domain()).expect("an address has a known domain");
         // The domain string names its schema version; `decode_frame` also
         // bounds the schema field by it.
-        // shortcut: the default limits cap an object at 16 MiB; give the store
-        // its own limits once it keeps artifacts.
-        decode_frame(&bytes, domain, address.schema(), DecodeLimits::DEFAULT)
-            .map_err(Mismatch::Frame)?;
+        decode_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
         Ok(Self { id, bytes })
     }
 
@@ -169,6 +180,32 @@ pub trait StoreHost {
     /// Keeps the verified `bytes` of `id` in place of any other bytes kept for
     /// it. Equal objects have equal bytes, so writing them again is harmless.
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()>;
+}
+
+/// The reference host: the bytes of each object, owned and immutable, in
+/// memory for as long as the host lives. Two hosts share no objects.
+#[derive(Debug, Default)]
+pub struct MemoryHost {
+    objects: RefCell<BTreeMap<ContentId, Box<[u8]>>>,
+}
+
+impl StoreHost for MemoryHost {
+    fn contains(&self, id: ContentId) -> io::Result<bool> {
+        Ok(self.objects.borrow().contains_key(&id))
+    }
+
+    fn read(&self, id: ContentId) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.objects.borrow().get(&id).map(|bytes| bytes.to_vec()))
+    }
+
+    fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
+        let mut objects = self.objects.borrow_mut();
+        // equal bytes are the object already kept: keep its copy
+        if objects.get(&id).is_none_or(|kept| **kept != *bytes) {
+            objects.insert(id, bytes.into());
+        }
+        Ok(())
+    }
 }
 
 /// Verified access to the objects a host keeps.

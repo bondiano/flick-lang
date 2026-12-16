@@ -96,7 +96,9 @@ pub use sidecar::{
     SIDECAR_SCHEMA, SemanticSidecar, SidecarError, SidecarModuleInput, SupportTypeContract,
     TypeDeclRef, build_sidecar, validate_sidecar,
 };
-pub use store::{ContentId, ContentStore, Mismatch, StoreError, StoreHost, VerifiedObject};
+pub use store::{
+    ContentId, ContentStore, MemoryHost, Mismatch, StoreError, StoreHost, VerifiedObject,
+};
 #[cfg(feature = "native-project")]
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -208,6 +210,9 @@ mod sidecar_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod types_tests;
+
+#[cfg(test)]
+pub(crate) mod store_conformance;
 
 #[cfg(test)]
 mod store_tests;
