@@ -36,7 +36,7 @@ impl Control<'_> {
         format!("{}${label}${}", self.id, self.next)
     }
     fn exits(&mut self, e: &mut Expr, flag: &str, result: &str) {
-        if let ExprKind::LoopExit { id, value } = &e.kind {
+        if let ExprKind::LoopExit { id, value } = &mut e.kind {
             if id == flag {
                 let span = e.span;
                 let mut stmts = Vec::new();
@@ -78,6 +78,10 @@ impl Control<'_> {
                 }
                 stmts.push(Stmt::Assign(format!("{flag}$step"), boolean(false, span)));
                 *e = Expr::new(ExprKind::Block(stmts, Box::new(unit(span))), span);
+            } else if let Some(value) = value {
+                // A break of an inner loop still evaluates its operand here.
+                // That operand can return from this loop before the break.
+                self.exits(value, flag, result);
             }
             return;
         }
