@@ -9,7 +9,6 @@
 //! by [`lower`]; printed for tests by [`print`].
 
 mod exports;
-#[cfg(feature = "native-project")]
 pub mod identity;
 mod lower;
 mod print;
