@@ -171,7 +171,8 @@ pub trait StoreHost {
     fn contains(&self, id: ContentId) -> io::Result<bool>;
     /// The bytes kept for `id`, or `None`.
     fn read(&self, id: ContentId) -> io::Result<Option<Vec<u8>>>;
-    /// Keeps the verified `bytes` of `id`; keeping them again changes nothing.
+    /// Keeps the verified `bytes` of `id` in place of any other bytes kept for
+    /// it. Equal objects have equal bytes, so writing them again is harmless.
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()>;
 }
 

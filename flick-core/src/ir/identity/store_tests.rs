@@ -22,7 +22,7 @@ impl StoreHost for Memory {
     }
 
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
-        (self.0.borrow_mut().entry(id)).or_insert_with(|| bytes.to_vec());
+        self.0.borrow_mut().insert(id, bytes.to_vec());
         Ok(())
     }
 }
@@ -155,6 +155,12 @@ fn a_host_returning_other_bytes_is_corrupt_not_verified() {
         store.get(id),
         Err(StoreError::Corrupt(Mismatch::Digest))
     ));
+    assert_eq!(
+        store.put(&object).ok(),
+        Some(id),
+        "a put replaces bad bytes"
+    );
+    assert_eq!(store.get(id).ok().flatten(), Some(object.clone()));
     let kind = interface_id(object.bytes());
     store
         .host()
