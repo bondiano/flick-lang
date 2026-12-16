@@ -1205,3 +1205,43 @@ cargo test --locked -p flick-core --test ir_round_trip
 cargo test --locked -p flick-ir --all-features
 python3 tools/semantic-identity/verify_vectors.py
 ```
+
+## Verified content store (D13, v1)
+
+A compiler host keeps immutable objects by address. A `ContentId` accepts any
+typed address except `SpecializationKey`, `QueryKey` and `ActionKey`. These
+keys name computations, so their results belong in a separate action index.
+The host implements `StoreHost` with `contains`, `read` and `write` over a
+`ContentId` and the framed object bytes. Memory, a directory, a browser
+database or a peer can supply those operations. The trait names no file,
+socket or database, and the store and its addresses compile without
+`native-project`. [Store API](../../flick-core/src/ir/identity/store.rs)
+
+`ContentStore` trusts nothing a host returns. `get` hashes the bytes with
+BLAKE3 and compares the digest with the requested address. It then decodes them
+under `DecodeLimits::DEFAULT` as the canonical frame of the address's domain
+and schema. Only bytes that pass both checks become a `VerifiedObject`. Its
+fields are private, and `VerifiedObject::new` performs the same checks. A
+producer builds an object from the typed hash it computed, for example
+`VerifiedObject::new(body.hash().into(), body.bytes().to_vec())`, or from the
+group bytes that `visit_code_groups` passes. Therefore `put` returns the
+object's own address, and repeated puts of equal content return the same ID.
+
+| Outcome | `get` | Caller |
+| --- | --- | --- |
+| Verified | `Ok(Some(object))` | Use the bytes. |
+| Missing | `Ok(None)` | Recompute. Eviction after `contains` returns `true` is a normal miss, since `contains` is only a hint. |
+| Unsupported | `Err(StoreError::Unsupported)` | The host does not keep this kind (`io::ErrorKind::Unsupported`). Recompute without storing. |
+| I/O failure | `Err(StoreError::Io(error))` | Recompute and report. |
+| Corrupt | `Err(StoreError::Corrupt(mismatch))` | `Mismatch::Digest` for changed or truncated bytes; `Mismatch::Frame` for correctly hashed bytes of another domain or schema, or non-canonical bytes. Recompute and report. |
+
+The shared conformance cases in `store_tests.rs` cover round trips,
+idempotent puts, coexistence, misses, eviction, cross-kind digests, corrupt
+bytes and host-error classes. Future adapters must pass the same cases.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::store
+cargo test --locked -p flick-core --no-default-features --features embedded-std --lib ir::identity::store
+cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
+```

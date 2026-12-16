@@ -89,7 +89,9 @@ capabilities with `--no-default-features --features <names>`.
 
 Shared in-memory project/configuration types, `Host`-backed source loading,
 type checking, diagnostics with their fixes in both renderings, TypeScript
-output and both debug/release profiles are available without defaults.
+output, both debug/release profiles, typed content addresses with their
+canonical CBOR and the host-provided verified `ContentStore` are available
+without defaults.
 Without `native-project`, build-time lexing removes documentation comments
 from the built-in sources, not user-program documentation or string contents.
 
