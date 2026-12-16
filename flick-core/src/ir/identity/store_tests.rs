@@ -209,7 +209,7 @@ fn host_failures_keep_their_class() {
 
 /// The interface reaches storage only through its host.
 #[test]
-fn the_interface_opens_no_file_socket_or_process() {
+fn the_store_source_names_no_file_socket_or_process() {
     let source = include_str!("store.rs");
     for io in ["std::fs", "std::net", "std::process"] {
         assert!(!source.contains(io), "store.rs names {io}");

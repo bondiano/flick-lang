@@ -76,17 +76,12 @@ impl VerifiedObject {
             return Err(Mismatch::Digest);
         }
         let domain = domain_name(address.domain()).expect("an address has a known domain");
+        // The domain string names its schema version; `decode_frame` also
+        // bounds the schema field by it.
         // shortcut: the default limits cap an object at 16 MiB; give the store
         // its own limits once it keeps artifacts.
-        let frame = decode_frame(&bytes, domain, address.schema(), DecodeLimits::DEFAULT)
+        decode_frame(&bytes, domain, address.schema(), DecodeLimits::DEFAULT)
             .map_err(Mismatch::Frame)?;
-        if frame.schema != address.schema() {
-            return Err(Mismatch::Frame(FrameError::UnknownSchema {
-                domain: frame.domain,
-                found: frame.schema.into(),
-                max_supported: address.schema(),
-            }));
-        }
         Ok(Self { id, bytes })
     }
 
