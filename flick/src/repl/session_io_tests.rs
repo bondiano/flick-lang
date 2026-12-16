@@ -21,6 +21,8 @@ use super::session_io::{
     ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
     parse_save_args, parse_stash,
 };
+#[cfg(feature = "vm")]
+use super::{LoopOptions, run_eval_phrases};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -543,4 +545,83 @@ fn vm_image_load_preserves_project_context_and_project_modules() {
 
     let _ = fresh.shutdown();
     let _ = fs::remove_file(&tmp_img);
+}
+
+#[test]
+fn stash_round_trip_resists_delimiter_injection_in_multiline_strings() {
+    let tricky = "let s = \"\"\"\nline1\n-- phrase 99\n-- command:\n-- failed:\n-- flick-repl-stash v1\nline2\n\"\"\"";
+    let entries = vec![TranscriptEntry {
+        input: tricky.to_owned(),
+        succeeded: true,
+        is_command: false,
+    }];
+    let stashed = format_stash(&entries);
+    let parsed = parse_stash(&stashed).expect("recognized stash header");
+    assert_eq!(parsed, vec![tricky]);
+
+    // Legacy v1 stash without `(lines: N)` also does not split inside `""" ... """`.
+    let legacy_v1 = format!("-- flick-repl-stash v1\n\n-- phrase 1\n{tricky}\n");
+    let parsed_legacy = parse_stash(&legacy_v1).expect("legacy v1 stash");
+    assert_eq!(parsed_legacy, vec![tricky]);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn live_stash_and_load_preserves_multiline_string_with_stash_markers() {
+    let stash_path = unique_tmp("multiline-markers.fl");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let tricky = "let s = \"\"\"\nline1\n-- phrase 99\n-- command:\n-- failed:\nline2\n\"\"\"";
+
+    {
+        let mut engine = super::vm_engine::VmReplEngine::new();
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let summary = run_eval_phrases(
+            &mut engine,
+            &[
+                tricky.to_owned(),
+                format!(":stash {}", stash_path.display()),
+            ],
+            &mut out,
+            &mut err,
+            &LoopOptions::default(),
+            &interrupt,
+        )
+        .expect("stash run");
+        assert!(
+            !summary.had_error,
+            "stash failed: {}",
+            String::from_utf8_lossy(&err)
+        );
+    }
+
+    let mut fresh = super::vm_engine::VmReplEngine::new();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut fresh,
+        &[
+            format!(":load {}", stash_path.display()),
+            "s".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("load run");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "load failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("loaded 1 phrase(s)")
+            && stdout.contains("-- phrase 99")
+            && stdout.contains("-- failed:"),
+        "expected intact multiline string after :load, got:\n{stdout}"
+    );
+
+    let _ = fs::remove_file(&stash_path);
 }
