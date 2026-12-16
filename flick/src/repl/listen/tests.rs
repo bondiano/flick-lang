@@ -30,6 +30,18 @@ fn parse_listen_target_supports_stdio_auto_unix_and_tcp() {
         ListenTarget::Tcp("127.0.0.1:9999".to_owned())
     );
     assert_eq!(
+        parse_listen_target("tcp://127.0.0.1:9000"),
+        ListenTarget::Tcp("127.0.0.1:9000".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp:"),
+        ListenTarget::Tcp("127.0.0.1:0".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp://"),
+        ListenTarget::Tcp("127.0.0.1:0".to_owned())
+    );
+    assert_eq!(
         parse_listen_target("/tmp/demo.sock"),
         ListenTarget::Unix(PathBuf::from("/tmp/demo.sock"))
     );
