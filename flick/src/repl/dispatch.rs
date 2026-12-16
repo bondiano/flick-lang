@@ -161,6 +161,16 @@ where
     };
     match cmd {
         ":quit" | ":q" => Ok(DispatchOutcome::Quit),
+        ":paste" => {
+            let msg = if rest.is_empty() {
+                "`:paste` is only available in interactive terminal or piped sessions"
+            } else {
+                "usage: :paste"
+            };
+            write_error_message(state, stderr, msg)?;
+            stderr.flush()?;
+            Ok(record_error(state))
+        }
         ":help" | ":h" | ":?" => {
             let help = super::help::HELP;
             if !screen || !display_page("REPL guide", help, stdout, stderr, state.color, interrupt)?

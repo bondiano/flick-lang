@@ -10,11 +10,13 @@ use reedline::{
 
 use super::{
     FlickPrompt, apply_dispatch_outcome, build_edit_mode, configure_submit_bindings,
-    read_paste_lines,
+    dispatch_tty_paste_block, read_paste_lines,
 };
-use crate::repl::DispatchOutcome;
 use crate::repl::config::EditModeKind;
 use crate::repl::history::ReplHistory;
+#[cfg(feature = "vm")]
+use crate::repl::vm_engine::VmReplEngine;
+use crate::repl::{DispatchOutcome, DispatchState, dispatch_input};
 
 #[test]
 fn prompt_renders_emacs_vi_and_focused_module_markers() {
@@ -111,4 +113,72 @@ fn explorer_source_prefills_an_editable_buffer_without_saving_it() {
     editor.run_edit_commands(&[EditCommand::InsertString(" + 1".to_owned())]);
     assert_eq!(editor.current_buffer_contents(), format!("{source} + 1"));
     assert_eq!(editor.history().count_all().expect("count history"), 1);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn paste_command_reports_clear_error_in_eval_dispatch_and_tty_paste_runs_phrases() {
+    let mut engine = VmReplEngine::new();
+    let (mut state, _) = DispatchState::load(false, false, false, None);
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+
+    let _ = dispatch_input(
+        &mut engine,
+        ":paste",
+        None,
+        &mut state,
+        &mut stdout,
+        &mut stderr,
+        &interrupt,
+    )
+    .expect("dispatch :paste");
+    let err = String::from_utf8(stderr.clone()).expect("utf8");
+    assert!(
+        err.contains("only available in interactive terminal or piped sessions"),
+        "expected clear :paste message, got: {err}"
+    );
+    assert!(
+        !err.contains("unknown command"),
+        ":paste must not report unknown command: {err}"
+    );
+
+    stderr.clear();
+    let _ = dispatch_input(
+        &mut engine,
+        ":paste extra",
+        None,
+        &mut state,
+        &mut stdout,
+        &mut stderr,
+        &interrupt,
+    )
+    .expect("dispatch :paste extra");
+    let err = String::from_utf8(stderr.clone()).expect("utf8");
+    assert!(err.contains("usage: :paste"), "got: {err}");
+
+    stdout.clear();
+    stderr.clear();
+    let outcome = dispatch_tty_paste_block(
+        &mut engine,
+        "let x = 21\n",
+        &mut state,
+        &mut stdout,
+        &mut stderr,
+        &interrupt,
+    )
+    .expect("tty paste block");
+    assert_eq!(outcome, DispatchOutcome::Continue);
+    assert!(stderr.is_empty());
+    let _ = dispatch_tty_paste_block(
+        &mut engine,
+        "x * 2",
+        &mut state,
+        &mut stdout,
+        &mut stderr,
+        &interrupt,
+    )
+    .expect("tty paste expr");
+    assert_eq!(String::from_utf8(stdout).expect("utf8").trim(), "42 : Int");
 }
