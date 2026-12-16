@@ -17,7 +17,7 @@ use flick_vm_stdlib::{self as stdlib, FuelCounter};
 
 use super::flat_cold_boundary::flat_eval_cold_to_val;
 use super::machine::Machine;
-use super::opcode::ValueSource;
+use super::opcode::{Instr, ValueSource};
 
 impl Machine<'_, '_> {
     pub(super) fn exec_construct(
@@ -399,6 +399,34 @@ impl Machine<'_, '_> {
             }
             (Some(_), None) => Ok(some_pc),
             (None, _) => Ok(none_pc),
+        }
+    }
+
+    pub(super) fn exec_fused_branch(&mut self, base: usize, instr: &Instr) -> Result<usize, Error> {
+        match instr {
+            Instr::ListGetBranch {
+                dst,
+                index,
+                list,
+                some_pc,
+                none_pc,
+            } => self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc),
+            Instr::StringCharCodeAtBranch {
+                dst,
+                index,
+                string,
+                some_pc,
+                none_pc,
+            } => self
+                .exec_string_char_code_at_branch(base, *dst, *index, *string, *some_pc, *none_pc),
+            Instr::SeqNextBranch {
+                dst,
+                iterator,
+                some_pc,
+                none_pc,
+                fallback_pc,
+            } => self.exec_seq_next_branch(base, *dst, *iterator, *some_pc, *none_pc, *fallback_pc),
+            _ => unreachable!("non-fused branch instruction"),
         }
     }
 

@@ -17,6 +17,7 @@ import Formal.Bytecode.Opt.JoinCalls
 import Formal.Bytecode.Opt.ListGet
 import Formal.Bytecode.Opt.CompareOrdBranch
 import Formal.Bytecode.Opt.CharCodeAt
+import Formal.Bytecode.Opt.SeqNext
 import Formal.Bytecode.Opt.Pipeline
 
 /-!
