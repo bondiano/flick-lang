@@ -1,0 +1,59 @@
+module App.ImplicitGeneric exposing (..)
+
+type Box a = Box a
+type A = A
+type B = B
+type C = C
+
+@implicit
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+instance Into A B =
+  let into _ = B
+
+instance Into B C =
+  let into _ = C
+
+missing : Box (Box C)
+let missing = Box (Box A)
+
+class Convert a b =
+  convert : a -> b
+
+@implicit
+instance Convert a b => Convert (Box a) (Box b) =
+  let convert (Box x) = Box (convert x)
+
+instance Convert A B =
+  let convert _ = B
+
+ambiguous : Box B
+let ambiguous = Box A
+
+@implicit
+instance Into a c => Into (Box a) (Box b) =
+  let into _ = todo
+
+@implicit
+instance Into (Box a) (Box b) => Into (Box a) (Box b) =
+  let into _ = todo
+
+@implicit
+instance Into (Box (Box a)) (Box b) => Into (Box a) (Box b) =
+  let into _ = todo
+
+//~ FLICK-T003 @19:15-19:26 expected `Box (Box C)`, found `Box (Box A)`
+//~ FLICK-T003 @32:17-32:22 expected `Box B`, found `Box A`
+//~ FLICK-C014 @35:1-36:20 C a b => C (F a) (F b)
+//~ FLICK-C014 @39:1-40:20 C a b => C (F a) (F b)
+//~ FLICK-C014 @43:1-44:20 C a b => C (F a) (F b)
+
+type Callback = Callback (Unit -> Int)
+
+instance Into Callback B =
+  let into _ = B
+
+captured : Callback^c -> Box B
+let captured x = Box x
+//~ FLICK-T003 @58:18-58:23 expected `Box B`

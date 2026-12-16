@@ -106,6 +106,7 @@ natives! {
     RT, "hash", 1 => show::hash;
     RT, "numberStrictEqual", 2 => number_strict_equal;
     RT, "numberSameValue", 2 => number_same_value;
+    RT, "intParse", 1 => numbers::int_parse;
     RT, "listEquals", 3 => list_equals;
     RT, "listCompare", 3 => show::list_compare;
     RT, "listMap", 2 => list_map;

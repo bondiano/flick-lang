@@ -2,11 +2,12 @@
 
 use super::declare::fundep_text;
 use super::matching::{Subst, rename, resolve, unify_heads};
-use super::{ClassInfo, split};
+use super::{ClassInfo, split, which};
 use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::env::Instance;
+use crate::types::lang::Lang;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
@@ -20,7 +21,10 @@ impl Checker<'_> {
                 continue;
             };
             let args: Vec<Type> = args.into_iter().cloned().collect();
-            if let Some(info) = self.class_info(cm, cn) {
+            let conversion = which(&[Lang::Into, Lang::From], cm, cn);
+            if !self.reserved_identity(conversion, instance, &args, span)
+                && let Some(info) = self.class_info(cm, cn)
+            {
                 self.conflicts_with(instance, &info, &args, &imported[..i], span);
             }
         }

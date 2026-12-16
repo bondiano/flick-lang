@@ -89,6 +89,7 @@ codegen/operation_hoist_providers
 codegen/prototype_operation
 codegen/higher_rank
 codegen/implicit
+codegen/conversions
 codegen/instance_names
 codegen/interpolation
 codegen/ints

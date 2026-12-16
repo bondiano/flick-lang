@@ -357,3 +357,41 @@ fn unfolded_body_edit_invalidates_only_proofs_that_read_it() {
         }
     }
 }
+
+#[test]
+fn imported_implicit_conversion_tracks_its_inner_dictionary() {
+    const BASE: &str = "module A.Base exposing (Box(..), A(..), B(..), Convert(..))\n\
+        type Box a = Box a\ntype A = A\ntype B = B\n\
+        class Convert a b =\n  convert : a -> b\n\
+        @implicit\ninstance Convert a b => Convert (Box a) (Box b) =\n  let convert (Box x) = Box (convert x)\n";
+    const LEAF: &str = "instance Convert A B =\n  let convert _ = B\n";
+    const READER: &str = "module A.Use exposing (result)\nimport A.Base exposing (..)\n\
+        result : Box B\nlet result = Box A\n";
+    let mut cache = ModuleCache::default();
+    for leaf in ["", LEAF, LEAF, ""] {
+        let host = with_use(&format!("{BASE}{leaf}"), READER);
+        let (warm, diagnostics) = analyzed(&host, Some(&mut cache));
+        let (cold, expected) = analyzed(&host, None);
+        assert_eq!(diagnostics, expected);
+        for reader in [&warm["A.Use"], &cold["A.Use"]] {
+            if leaf.is_empty() {
+                assert!(reader.coercions.is_empty());
+                assert!(
+                    matches!(diagnostics.as_slice(), [d] if d.starts_with("FLICK-T003 ")),
+                    "{diagnostics:?}"
+                );
+            } else {
+                assert!(diagnostics.is_empty(), "{diagnostics:?}");
+                let mut conversions = reader.coercions.values();
+                let conversion = conversions.next().expect("implicit call");
+                assert!(conversions.next().is_none());
+                assert_eq!(conversion.method, "convert");
+                assert!(
+                    matches!(&conversion.dict, types::Dict::Instance { module, args, .. }
+                    if module == "A.Base" && matches!(args.as_slice(), [types::Dict::Instance { module, name, args }]
+                        if module == "A.Base" && name == "Convert A B" && args.is_empty()))
+                );
+            }
+        }
+    }
+}

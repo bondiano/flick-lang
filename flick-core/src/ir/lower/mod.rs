@@ -12,6 +12,7 @@ pub mod contracts;
 #[cfg(not(feature = "contracts"))]
 #[path = "contracts_absent.rs"]
 pub mod contracts;
+mod conversions;
 mod debug;
 mod defer;
 mod derived;
@@ -124,6 +125,9 @@ fn lower_inner<'a>(
             },
             span,
         });
+        if let Some(name) = typing.from_companions.get(&info.name) {
+            items.push(conversions::into_companion(info, name, span));
+        }
     }
     if lower.diagnostics.is_empty() {
         let records = mem::take(&mut lower.records);

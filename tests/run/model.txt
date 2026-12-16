@@ -113,6 +113,7 @@ codegen/category_classes
 codegen/effect_sets
 codegen/given_shadow
 codegen/implicit
+codegen/conversions
 codegen/instance_names
 codegen/known_contexts
 codegen/known_defaults

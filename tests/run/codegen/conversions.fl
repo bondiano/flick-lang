@@ -1,0 +1,84 @@
+module Main exposing (main)
+
+import UInt8
+import Host
+import Platform
+
+unboxed type Minutes = Minutes Int
+unboxed type Seconds = Seconds Int
+
+instance From Seconds Minutes =
+  let from_value (Minutes n) = Seconds (60 * n)
+
+seconds : Seconds -> Int
+let seconds (Seconds n) = n
+
+timeout : Into a Seconds => a -> Int
+let timeout x = seconds (into x)
+
+same : a -> a
+let same = into
+
+type Box a = Box a
+
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+unbox : Box Seconds -> Int
+let unbox (Box x) = seconds x
+
+// A method that would visibly change the value if chosen for equal types.
+type Tagged a = Tagged Int a
+
+instance Into a b => Into (Tagged a) (Tagged b) =
+  let into (Tagged n x) = Tagged (n + 1) (into x)
+
+tag : Tagged Seconds -> Int
+let tag (Tagged n _) = n
+
+via : Into a b => a -> b
+let via = into
+
+type Holder a = Holder a
+
+instance Into a b => From (List b) (Holder a) =
+  let from_value (Holder x) = [into x]
+
+type Port = Port Int
+  deriving Show
+
+type PortError = InvalidPort Int
+  deriving Show
+
+instance TryInto Int Port PortError =
+  let try_into n = if n > 0 then Ok (Port n) else Err (InvalidPort n)
+
+checked : TryInto a b e => a -> Result e b
+let checked = try_into
+
+port : Int -> Result PortError Port
+let port = checked
+
+byte : Int -> Result UInt8.NarrowError UInt8
+let byte = checked
+
+decimal : String -> Result Int.ParseError Int
+let decimal = try_into
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (seconds (from_value (Minutes 2))))
+  Platform.stdout_line (show (seconds (into (Minutes 2))))
+  Platform.stdout_line (show (timeout (Minutes 2)))
+  Platform.stdout_line (show (timeout (Seconds 3)))
+  Platform.stdout_line (show (seconds (same (Seconds 4))))
+  Platform.stdout_line (show (unbox (into (Box (Seconds 5)))))
+  Platform.stdout_line (show (unbox (into (Box (Minutes 2)))))
+  Platform.stdout_line (show (tag (into (Tagged 7 (Seconds 1)))))
+  Platform.stdout_line (show (tag (via (Tagged 7 (Seconds 1)))))
+  Platform.stdout_line (show (tag (via (Tagged 7 (Minutes 1)))))
+  let lifted : List Seconds = into (Holder (Minutes 2))
+  Platform.stdout_line (show (List.map seconds lifted))
+  Platform.stdout_line (show (List.map byte [-1, 0, 255, 256]))
+  Platform.stdout_line (show (List.map decimal ["12", "12x", " +12 ", "-2147483648", "2147483648"]))
+  Platform.stdout_line (show (List.map port [0, 80]))

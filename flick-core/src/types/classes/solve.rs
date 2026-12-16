@@ -284,6 +284,9 @@ impl Checker<'_> {
         let Some(((cm, cn), args)) = split(c) else {
             return true;
         };
+        if lang::is(Lang::Into, cm, cn) && matches!(&args[..], [a, b] if a == b) {
+            return true;
+        }
         let class = (cm.to_owned(), cn.to_owned());
         let args: Vec<Type> = args.into_iter().cloned().collect();
         let instances: Vec<Instance> = self
@@ -419,6 +422,11 @@ impl Checker<'_> {
             if is_all_fields {
                 self.classes.ground_trace_tainted = true;
             }
+        }
+        if lang::is(Lang::Into, &module, &name)
+            && let Some(result) = super::conversions::identity(&args)
+        {
+            return result;
         }
         if let Some((_, dict)) = givens
             .atomic

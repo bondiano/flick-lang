@@ -54,7 +54,7 @@ let no_mixed_arith = 1i8 + 1i16
 no_narrow_into : Int16 -> Int8
 let no_narrow_into x = into x
 
-no_silent_f32_default : Float
+no_silent_f32_default : Float32
 let no_silent_f32_default = into 0.1
 
 no_silent_i8_default : Int16
@@ -78,5 +78,5 @@ let no_silent_i8_default = into 200
 //~ FLICK-T003 @49:25-49:31 expected `Float`, found `Float32`
 //~ FLICK-T003 @52:28-52:32 expected `Int8`, found `Int16`
 //~ FLICK-C001 @55:24-55:28 no instance for `Into Int16 Int8`
-//~ FLICK-C001 @58:29-58:33 no instance for `Into Float Float`
+//~ FLICK-C001 @58:29-58:33 no instance for `Into Float Float32`
 //~ FLICK-C001 @61:28-61:32 no instance for `Into Int Int16`

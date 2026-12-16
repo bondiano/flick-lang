@@ -82,6 +82,7 @@ codegen/known_failure
 codegen/known_instances
 codegen/unpack_dictionary
 codegen/implicit
+codegen/conversions
 codegen/ints
 codegen/let_assert
 codegen/let_else

@@ -6,6 +6,7 @@
 
 mod call_site;
 mod coherence;
+mod conversions;
 mod declare;
 mod declare_quantified;
 mod derive;

@@ -5,6 +5,17 @@
 module Int exposing (..)
 
 import String
+import Std.Base exposing (TryInto(..))
+
+/// The original input when a signed decimal does not fit or parse as `Int`.
+type ParseError = InvalidInt String
+  deriving Eq, Show
+
+instance TryInto String Int ParseError =
+  let try_into text =
+    match parse text with
+    | Some n -> Ok n
+    | None -> Err (InvalidInt text)
 
 /// The error of a checked integer operation.
 type error ArithmeticError = ArithmeticError String
