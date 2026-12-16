@@ -1,5 +1,12 @@
 package flickrt
 
+type hashSessMode uint8
+
+const (
+	hashSessTyped hashSessMode = iota
+	hashSessDyn
+)
+
 // typedSession runs a sequence of updates over a typed CHAMP HAMT using a
 // single editToken and chunked slab buffers. Nodes created in this session
 // mutate in place; shared nodes are copied at most once. Calling finish or

@@ -8,13 +8,6 @@ package flickrt
 // token in O(1); Abort is idempotent and safe in defer so mid-chain failures
 // leave every pre-existing persistent map/set untouched.
 
-type hashSessMode uint8
-
-const (
-	hashSessTyped hashSessMode = iota
-	hashSessDyn
-)
-
 // HashMapIntSession drives a transient session over an int32-keyed HashMap.
 type HashMapIntSession[V any] struct {
 	mode    hashSessMode
