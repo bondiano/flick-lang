@@ -22,6 +22,7 @@ use super::backend_engine::BackendReplEngine;
 #[cfg(feature = "vm")]
 use super::backend_prepare::attach_graph;
 use super::backend_switch::BackendResolver;
+use super::config::ProjectContext;
 use super::engine::{EngineResponse, ReplEngine};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
@@ -79,6 +80,8 @@ pub struct CompareConfig {
     pub print_options: PrintOptions,
     pub max_value_bytes: usize,
     pub timeout: Option<Duration>,
+    #[cfg_attr(not(feature = "vm"), allow(dead_code))]
+    pub project_context: Option<ProjectContext>,
 }
 
 enum TargetBackend {
@@ -235,12 +238,18 @@ fn open_one_target(
 
 #[cfg(feature = "vm")]
 fn open_vm_target(config: &CompareConfig) -> TargetBackend {
-    let mut vm = VmReplEngine::with_print_options(config.print_options);
-    // phrases see what the project declares, or outside one `std` with its
-    // prelude, as the other backends' sessions do
-    if let Ok(dir) = env::current_dir() {
-        attach_graph(&mut vm.session, &dir);
-    }
+    let mut vm = match config.project_context.clone() {
+        Some(ctx) => VmReplEngine::with_project(config.print_options, ctx),
+        None => {
+            let mut vm = VmReplEngine::with_print_options(config.print_options);
+            // phrases see what the project declares, or outside one `std` with its
+            // prelude, as the other backends' sessions do
+            if let Ok(dir) = env::current_dir() {
+                attach_graph(&mut vm.session, &dir);
+            }
+            vm
+        }
+    };
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);
     TargetBackend::Vm(Box::new(vm))

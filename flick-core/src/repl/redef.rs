@@ -381,8 +381,7 @@ impl Session {
         }
         let target_module = targets
             .first()
-            .map(|t| t.target_module.clone())
-            .unwrap_or_default();
+            .map_or_default(|t| t.target_module.clone());
         self.push_phrase_log(
             target_module,
             super::phrase_log::SessionPhraseKind::Redef,

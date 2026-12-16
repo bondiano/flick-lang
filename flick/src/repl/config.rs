@@ -12,6 +12,28 @@ use serde::{Deserialize, Serialize};
 use super::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
 use crate::saved;
 
+/// Project discovery parameters captured when launching a REPL session.
+#[derive(Debug, Clone)]
+#[cfg_attr(
+    not(any(feature = "vm", feature = "wasm-backends")),
+    allow(dead_code)
+)]
+pub struct ProjectContext {
+    /// Working directory for discovering `flick.toml` and resolving relative `:load` paths.
+    pub start_dir: PathBuf,
+    /// Optional explicit `--project <path>` override.
+    pub explicit_project: Option<PathBuf>,
+}
+
+impl Default for ProjectContext {
+    fn default() -> Self {
+        Self {
+            start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            explicit_project: None,
+        }
+    }
+}
+
 /// Active line-editing keymap mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]

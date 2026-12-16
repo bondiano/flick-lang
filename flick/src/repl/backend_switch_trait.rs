@@ -140,7 +140,12 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn list_backends(&self) -> String {
         let (mode, version) = self.active_mode_and_version();
-        let entries = discover_backends(&self.active_name, mode, version);
+        let entries = discover_backends(
+            &self.active_name,
+            mode,
+            version,
+            self.project_context.as_ref(),
+        );
         format_backend_table(&entries)
     }
 
@@ -159,6 +164,7 @@ impl ReplEngine for SwitchingReplEngine {
             print_options: self.print_options,
             max_value_bytes: self.max_value_bytes,
             timeout: self.timeout,
+            project_context: self.project_context.clone(),
         };
         let active: &mut dyn ReplEngine = match &mut self.active {
             #[cfg(feature = "vm")]

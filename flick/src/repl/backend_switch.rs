@@ -6,16 +6,16 @@ use std::time::Duration;
 
 use flick_core::repl::PrintOptions;
 
+#[cfg(test)]
 pub use super::backend_catalog::resolve_cli_backend;
+pub use super::backend_catalog::resolve_cli_backend_with_project;
 use super::backend_engine::{BackendReplEngine, capability_label};
-use super::config::{RedefMode, ReplayEffectsPolicy};
+use super::config::{ProjectContext, RedefMode, ReplayEffectsPolicy};
 use super::engine::{CompletionHandle, EngineResponse, ReplEngine, WatchReloadHandle};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::{SessionLog, restore_session};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
-#[cfg(feature = "vm")]
-use super::vm_project::ProjectContext;
 #[cfg(feature = "vm")]
 use super::worker::SessionWorker;
 #[cfg(feature = "vm")]
@@ -48,8 +48,7 @@ pub struct SwitchingReplEngine {
     pub(super) resolver: BackendResolver,
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
-    #[cfg(feature = "vm")]
-    project_context: Option<ProjectContext>,
+    pub(super) project_context: Option<ProjectContext>,
     pub(super) log: SessionLog,
     pub(super) combined_notices: Vec<String>,
     pub(super) last_interrupt_note: Option<String>,
@@ -103,10 +102,29 @@ impl SwitchingReplEngine {
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_backend(
+        engine: Box<BackendReplEngine>,
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+    ) -> Self {
+        Self::new_backend_inner(engine, print_options, resolver, None)
+    }
+
+    pub fn new_backend_with_project(
+        engine: Box<BackendReplEngine>,
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+        project_context: ProjectContext,
+    ) -> Self {
+        Self::new_backend_inner(engine, print_options, resolver, Some(project_context))
+    }
+
+    fn new_backend_inner(
         mut engine: Box<BackendReplEngine>,
         print_options: PrintOptions,
         resolver: BackendResolver,
+        project_context: Option<ProjectContext>,
     ) -> Self {
         let max_value_bytes = DEFAULT_MAX_VALUE_BYTES;
         let active_name = engine.backend_name().to_owned();
@@ -124,8 +142,7 @@ impl SwitchingReplEngine {
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(None)),
-            #[cfg(feature = "vm")]
-            project_context: None,
+            project_context,
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,

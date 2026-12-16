@@ -1,17 +1,22 @@
 //! Unit tests for `:compare` flag parsing, literalization, numeric-policy
 //! agreement, table formatting, and non-data / `--pure` enforcement.
 
+use std::fs;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::repl::{PrintOptions, PrintableValue, TypePrintContext};
+use flick_core::repl::{PrintOptions, PrintableValue, Session, TypePrintContext};
 use flick_core::types::Type;
 
 use super::format::{printable_values_agree, render_compare_table, rows_agree};
 use super::literal::{let_declaration_for_binder, printable_to_flick_literal};
 use super::parse::{CompareArgs, expr_after_flags, parse_compare_args};
 use super::{CompareOutcome, ComparePlan, CompareRow};
+use crate::repl::backend_prepare::attach_graph;
+use crate::repl::backend_session::TempSessionDir;
 use crate::repl::backend_switch::SwitchingReplEngine;
+use crate::repl::config::ProjectContext;
 use crate::repl::engine::{EngineResponse, ReplEngine};
 use crate::repl::vm_engine::VmReplEngine;
 use crate::repl::{LoopOptions, run_eval_phrases};
@@ -382,5 +387,75 @@ fn let_bang_multi_field_record_survives_compare_and_restart() {
     assert!(
         stdout.contains("3 : Int"),
         "expected `3 : Int` from :compare and post-restart eval, got:\n{stdout}"
+    );
+}
+
+#[test]
+fn explicit_project_context_flows_into_compare_and_non_vm_sessions() {
+    let outside = TempSessionDir::create("proj_outside").expect("outside dir");
+    let proj_dir = TempSessionDir::create("proj_demo").expect("proj dir");
+    let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let manifest = format!(
+        "schema-version = 1\n\n[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = {{ path = {:?} }}\n",
+        std_dir.display().to_string()
+    );
+    fs::create_dir_all(proj_dir.path().join("src/Demo")).expect("src/Demo");
+    fs::write(proj_dir.path().join("flick.toml"), manifest).expect("write flick.toml");
+    fs::write(
+        proj_dir.path().join("src/Demo/Math.fl"),
+        "module Demo.Math exposing (add)\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n",
+    )
+    .expect("write Math.fl");
+
+    // 1) Non-VM sessions (`js` / `go`) attached to the project root load `Demo.Math`.
+    for target in ["js", "go"] {
+        let mut session = Session::with_target(target);
+        attach_graph(&mut session, proj_dir.path());
+        assert!(
+            session.loaded_module_names().contains(&"Demo.Math".to_owned()),
+            "expected {target} session to preload Demo.Math, got: {:?}",
+            session.loaded_module_names()
+        );
+        session
+            .enter("import Demo.Math exposing (add)")
+            .expect("import Demo.Math");
+        session.enter("add 10 20").expect("eval add 10 20");
+    }
+
+    // 2) `SwitchingReplEngine` with `--project` launched from an unrelated directory
+    //    forwards `ProjectContext` into `:compare` (so even `:compare --backends vm` finds Demo.Math).
+    let ctx = ProjectContext {
+        start_dir: outside.path().to_path_buf(),
+        explicit_project: Some(proj_dir.path().to_path_buf()),
+    };
+    let mut engine = SwitchingReplEngine::new_vm_with_project(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+        ctx,
+    );
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut engine,
+        &[
+            "import Demo.Math exposing (add)".to_owned(),
+            ":compare --backends vm add 10 20".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("eval compare in --project");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "unexpected error.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("30 : Int"),
+        "expected `30 : Int` from :compare in --project, got:\n{stdout}"
     );
 }

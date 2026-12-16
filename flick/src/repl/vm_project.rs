@@ -1,7 +1,6 @@
 //! Project auto-loading, `:load <file>`, and `:module <M>` on [`VmReplEngine`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,38 +8,22 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::{Interface, Namespace};
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::project::{self, Compilation, Compiled, Project, normalize};
+use flick_core::project::{self, Compilation, Compiled, normalize};
 use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
 use flick_core::types::Type;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
 use flick_vm::session::{AddedBinding, EvalOutcome, SwapDefinitionsRequest};
 
+pub use super::backend_prepare::discover_project_roots;
+pub use super::config::ProjectContext;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
-use crate::sources::{self, FsHost};
+use crate::sources::FsHost;
 use crate::vm::lower;
-
-/// Project discovery parameters captured when launching a VM REPL session.
-#[derive(Debug, Clone)]
-pub struct ProjectContext {
-    /// Working directory for discovering `flick.toml` and resolving relative `:load` paths.
-    pub start_dir: PathBuf,
-    /// Optional explicit `--project <path>` override.
-    pub explicit_project: Option<PathBuf>,
-}
-
-impl Default for ProjectContext {
-    fn default() -> Self {
-        Self {
-            start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            explicit_project: None,
-        }
-    }
-}
 
 /// Project, reload, and `let!` replay state owned by [`VmReplEngine`].
 #[derive(Default)]
@@ -238,29 +221,6 @@ impl VmReplEngine {
             .map_or_else(|| Path::new("."), |c| c.start_dir.as_path());
         normalize(&base.join(p))
     }
-}
-
-/// Discovers all non-companion `.fl` source files under `project.source_root()`.
-pub fn discover_project_roots(project: &Project) -> Vec<PathBuf> {
-    let source_root = project.source_root();
-    if !source_root.is_dir() {
-        return Vec::new();
-    }
-    let skip = sources::skip_dirs(Some(project));
-    let mut found = Vec::new();
-    sources::source_files_skipping(&source_root.to_string_lossy(), &skip, &mut found);
-    let mut paths: Vec<PathBuf> = found
-        .into_iter()
-        .map(PathBuf::from)
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("fl"))
-        })
-        .map(|p| normalize(&p))
-        .collect();
-    paths.sort();
-    paths.dedup();
-    paths
 }
 
 pub(super) fn collect_compilation_value_entries(

@@ -16,10 +16,11 @@ use signal_hook::flag;
 
 use crate::args::{Color, GlobalArguments, ReplArguments};
 use crate::repl::LoopOptions;
-use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+use crate::repl::backend_switch::{
+    BackendResolver, SwitchingReplEngine, resolve_cli_backend_with_project,
+};
+use crate::repl::config::ProjectContext;
 use crate::repl::output::current_terminal_width;
-#[cfg(feature = "vm")]
-use crate::repl::vm_project::ProjectContext;
 use crate::repl::{self};
 use crate::report;
 use crate::vm;
@@ -255,14 +256,25 @@ fn open_repl_engine(
     global: &GlobalArguments,
     print_options: PrintOptions,
 ) -> Result<SwitchingReplEngine, ExitCode> {
+    let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let project_context = ProjectContext {
+        start_dir,
+        explicit_project: global.project.as_deref().map(PathBuf::from),
+    };
+    let resolver_ctx = project_context.clone();
+    let resolver: BackendResolver = Box::new(move |name, opts| {
+        resolve_cli_backend_with_project(name, opts, Some(&resolver_ctx))
+    });
+
     if target == "vm" {
-        start_vm_engine(options, global, print_options)
+        start_vm_engine(options, global, print_options, project_context, resolver)
     } else {
-        match resolve_cli_backend(target, print_options) {
-            Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend(
+        match resolve_cli_backend_with_project(target, print_options, Some(&project_context)) {
+            Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend_with_project(
                 backend_engine,
                 print_options,
-                Box::new(resolve_cli_backend),
+                resolver,
+                project_context,
             )),
             Err(message) => {
                 let diag = Diagnostic::new(codes::P012, Severity::Error, message);
@@ -277,10 +289,12 @@ fn start_vm_engine(
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
+    project_context: ProjectContext,
+    resolver: BackendResolver,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     #[cfg(not(feature = "vm"))]
     {
-        let _ = (options, print_options);
+        let _ = (options, print_options, project_context, resolver);
         let diag = vm::disabled_diagnostic();
         report::render(global, &SourceMap::default(), &[diag]);
         Err(ExitCode::from(2))
@@ -304,14 +318,9 @@ fn start_vm_engine(
                 return Err(report::exit_code(&diagnostics));
             }
         }
-        let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let project_context = ProjectContext {
-            start_dir,
-            explicit_project: global.project.as_deref().map(PathBuf::from),
-        };
         Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
-            Box::new(resolve_cli_backend),
+            resolver,
             project_context,
         ))
     }

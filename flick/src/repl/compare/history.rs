@@ -53,6 +53,7 @@ pub enum HistoryEntry {
         module: String,
         source: String,
     },
+    #[cfg_attr(not(feature = "vm"), allow(dead_code))]
     Redef {
         module: String,
         source: String,
@@ -100,6 +101,7 @@ impl CompareHistory {
         self.entries.push(HistoryEntry::Provide { module, source });
     }
 
+    #[cfg_attr(not(feature = "vm"), allow(dead_code))]
     pub fn record_redef(&mut self, module: String, source: String) {
         self.entries.push(HistoryEntry::Redef { module, source });
     }
