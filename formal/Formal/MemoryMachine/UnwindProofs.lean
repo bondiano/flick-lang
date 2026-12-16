@@ -163,7 +163,9 @@ theorem drain_hooks_step (s : State) (oid : OwnerId) (exit : ExitPath)
       let sNext : State := s.setOwner oNext
       have hgetNext : sNext.getOwner id = some oNext := by
         simp [sNext, oNext, State.getOwner, State.setOwner]
-      simpa [sNext, oNext, State.setOwner] using ih sNext hgetNext
+      have h := ih sNext hgetNext
+      simp only [sNext, oNext, State.setOwner] at h
+      exact h
 
 /-- Draining children in `.closingChildren` preserves `finalizerLog` and snapshots `fins.reverse`. -/
 theorem drain_children_step (s : State) (oid : OwnerId) (exit : ExitPath)
@@ -191,7 +193,9 @@ theorem drain_children_step (s : State) (oid : OwnerId) (exit : ExitPath)
       let sNext : State := s.setOwner oNext
       have hgetNext : sNext.getOwner id = some oNext := by
         simp [sNext, oNext, State.getOwner, State.setOwner]
-      simpa [sNext, oNext, State.setOwner] using ih sNext hgetNext
+      have h := ih sNext hgetNext
+      simp only [sNext, oNext, State.setOwner] at h
+      exact h
 
 theorem runFullClose_finalizing_eq (s : State) (oid : OwnerId) (exit : ExitPath)
     (o : OwnerRecord) (pendingFins : List FinalizerEntry) (resume : CloseResume)

@@ -230,7 +230,7 @@ theorem poolClosedDicts_sim (bp : BProgram) : PassSim bp (poolClosedDicts bp) :=
                                 exact codeAvoidsPc_getElem havoid hins t ht ht1
                               exact oneStep hins_eq hnx htg_all
   · unfold poolClosedDicts
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `poolClosedDicts` (`#981` Commit 1). -/

@@ -28,7 +28,7 @@ theorem Scheme.Closed.substT {n : Nat} {s : Scheme} (h : s.Closed (s.k + n)) {σ
   have := h (liftT s.k σ) (liftT s.k σ') fun i hi => by
     by_cases hk : i < s.k
     · simp [liftT, hk]
-    · simp only [liftT, hk, if_false]; rw [he _ (by omega)]
+    · simp only [liftT, hk, ite_false]; rw [he _ (by omega)]
   simp [Scheme.substT, this.1, this.2]
 
 theorem Sig.glob_substT (S : Sig) {g s} (h : S.glob g = some s) (σ : Atom → Ty) :

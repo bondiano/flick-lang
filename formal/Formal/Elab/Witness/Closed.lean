@@ -87,8 +87,8 @@ theorem trD_closed {k k' : Nat} {c : Nat} {args : List Ty} (h : ∀ t ∈ args, 
 theorem rot_v {p kk n : Nat} (h : n < p + kk) : ∃ m, rot p kk (.v n) = .tvar m ∧ m < p + kk := by
   simp only [rot]
   by_cases h1 : n < p
-  · rw [if_pos h1]; exact ⟨_, rfl, by omega⟩
-  · rw [if_neg h1, if_pos h]; exact ⟨_, rfl, by omega⟩
+  · rw [ite_eq_left h1]; exact ⟨_, rfl, by omega⟩
+  · rw [ite_eq_right h1, ite_eq_left h]; exact ⟨_, rfl, by omega⟩
 
 /-- The facts of value bounds under substitutions that agree on the variables of the bounds. -/
 theorem trBd_substT_congr {ρ ρ' : Atom → Flick.Ty} :
@@ -133,13 +133,13 @@ theorem field_inst (t : Ty) (c kk : Nat) :
     · have : j = 0 := by omega
       subst this
       simp [Flick.Ty.substT, liftT, instT, trT_con_up]
-    · rw [if_neg h0, dif_neg h0]
+    · rw [ite_eq_right h0, dite_eq_right h0]
       by_cases h1 : j < 1 + kk
-      · rw [if_pos h1]; simp only [Flick.Ty.substT, liftT, trT]; rw [if_pos (by omega)]
-      · rw [if_neg h1]
-        simp only [Flick.Ty.substT, liftT, if_neg (show ¬ j < kk by omega), instT,
+      · rw [ite_eq_left h1]; simp only [Flick.Ty.substT, liftT, trT]; rw [ite_eq_left (by omega)]
+      · rw [ite_eq_right h1]
+        simp only [Flick.Ty.substT, liftT, ite_eq_right (show ¬ j < kk by omega), instT,
           List.length_singleton, trT]
-        rw [dif_neg (by omega)]
+        rw [dite_eq_right (by omega)]
         simp only [Flick.Ty.up_def, Flick.Ty.substT, shiftV]; congr 1; omega
 
 end Flick.Elab

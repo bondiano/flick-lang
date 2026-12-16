@@ -15,8 +15,8 @@ theorem liftR_comp (n : Nat) (ξ ζ : Nat → Nat) (i : Nat) :
   unfold liftR
   by_cases h : i < n
   · simp [h]
-  · simp only [h, if_false, Function.comp]
-    rw [if_neg (by omega)]; congr 2; omega
+  · simp only [h, ite_false, Function.comp]
+    rw [ite_eq_right (by omega)]; congr 2; omega
 
 theorem Tm.rename_rename :
     ∀ (e : Tm) (ξ ζ : Nat → Nat), (e.rename ξ).rename ζ = e.rename (ζ ∘ ξ) := by
@@ -51,8 +51,8 @@ theorem liftS_rename (n : Nat) (ξ : Nat → Nat) (σ : Nat → Tm) (i : Nat) :
   unfold liftS liftR
   by_cases h : i < n
   · simp [h]
-  · simp only [h, if_false, Function.comp]
-    rw [if_neg (by omega)]; congr 2; omega
+  · simp only [h, ite_false, Function.comp]
+    rw [ite_eq_right (by omega)]; congr 2; omega
 
 theorem Tm.subst_rename :
     ∀ (e : Tm) (ξ : Nat → Nat) (σ : Nat → Tm), (e.rename ξ).subst σ = e.subst (σ ∘ ξ) := by
@@ -89,8 +89,8 @@ theorem liftS_rename' (n : Nat) (ξ : Nat → Nat) (σ : Nat → Tm) (i : Nat) :
   unfold liftS
   by_cases h : i < n
   · simp [h, Tm.rename, liftR]
-  · simp only [h, if_false, Tm.rename_rename]
-    congr 1; funext j; simp only [Function.comp, liftR, if_neg (by omega : ¬ j + n < n), Nat.add_sub_cancel]
+  · simp only [h, ite_false, Tm.rename_rename]
+    congr 1; funext j; simp only [Function.comp, liftR, ite_eq_right (by omega : ¬ j + n < n), Nat.add_sub_cancel]
 
 theorem Tm.rename_subst :
     ∀ (e : Tm) (σ : Nat → Tm) (ξ : Nat → Nat),
@@ -128,9 +128,9 @@ theorem liftS_comp (n : Nat) (σ τ : Nat → Tm) (i : Nat) :
   unfold liftS
   by_cases h : i < n
   · simp [h, Tm.subst]
-  · simp only [h, if_false, Tm.subst_rename, Tm.rename_subst]
+  · simp only [h, ite_false, Tm.subst_rename, Tm.rename_subst]
     congr 1; funext j
-    simp only [Function.comp, if_neg (by omega : ¬ j + n < n), Nat.add_sub_cancel]
+    simp only [Function.comp, ite_eq_right (by omega : ¬ j + n < n), Nat.add_sub_cancel]
 
 theorem Tm.subst_subst :
     ∀ (e : Tm) (σ τ : Nat → Tm), (e.subst σ).subst τ = e.subst fun i => (σ i).subst τ := by

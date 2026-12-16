@@ -210,7 +210,7 @@ theorem EtaHolds.glob_init {root : Roots} {g : Nat} {b v : Tm} (hg : root.glob g
   have s₂ : C₂.Src := hc.src trivial
   rw [Ends.init p₁ s₁ hg hps hv, Ends.init p₂ s₂ hg hps hv]
   have hc' := hc.inl (g := g) hsv
-  simp only [Tm.inl, if_pos] at hc'
+  simp only [Tm.inl, ite_eq_left] at hc'
   exact eta (f := v) (.inr hv) hsv root _ _ (by rw [hcv.rename]; exact hc')
     (p₁.init s₁ hg hps hv) (p₂.init s₂ hg hps hv) o
 

@@ -158,7 +158,7 @@ theorem field_of_shp {R : Ty} {v : Tm} {l : Label} (hs : Shp S true R v)
     refine ⟨?_, by simp [matchP]⟩
     by_cases h : l' = l
     · exact ⟨e, by simp [Tm.field, h]⟩
-    · simp only [Ty.field, h, if_false] at hR
+    · simp only [Ty.field, h, ite_false] at hR
       obtain ⟨⟨x, hx⟩, -⟩ := ihr hR rfl
       exact ⟨x, by simp [Tm.field, h, hx]⟩
   | head => cases hfl

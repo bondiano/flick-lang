@@ -25,7 +25,7 @@ theorem eta_glob {S : Sig} {g : Nat}
   have s₂ : C₂.Src := hc.src trivial
   rw [Ends.inl p₁ s₁ hgv hv, Ends.inl p₂ s₂ hgv hv]
   have hc' := hc.inl (g := g) hsv
-  simp only [Tm.inl, if_pos] at hc'
+  simp only [Tm.inl, ite_eq_left] at hc'
   exact eta (f := v) (.inr hv) hsv root _ _ (by rw [hcv.rename]; exact hc') (p₁.inl s₁ hgv hv)
     (p₂.inl s₂ hgv hv) o
 
@@ -47,7 +47,7 @@ theorem eta_glob_app {S : Sig} {g : Nat} {a : Tm} (ha : Value a) (hs : a.Src)
   have s₂ : C₂.Src := hc.src ⟨trivial, hs⟩
   rw [Ends.inl p₁ s₁ hgb .lam, Ends.inl p₂ s₂ hgb .lam]
   have hc' := hc.inl (g := g) hsV
-  simp only [Tm.inl, if_pos, Tm.inl_rename hcV] at hc'
+  simp only [Tm.inl, ite_eq_left, Tm.inl_rename hcV] at hc'
   have ha' : Value (a.inl g (.lam (.lam b))) := homo_inl.value ha
   have hsa' := Tm.Src.inl (g := g) hsV hs
   have hsb : b.Src := hsV

@@ -74,7 +74,7 @@ def natSub (a b : Nat) : Option Nat := if b ≤ a then some (a - b) else none
 
 theorem natSub_below {a b : Nat} (h : a < b) : natSub a b = none := by
   unfold natSub
-  rw [if_neg (by omega)]
+  rw [ite_eq_right (by omega)]
 
 theorem natSub_add {a b c : Nat} (h : natSub a b = some c) : c + b = a := by
   unfold natSub at h

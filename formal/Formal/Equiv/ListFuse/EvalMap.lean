@@ -169,7 +169,7 @@ theorem filterLoop_eval {p : Tm} (pp : PurePred p) :
           (consTm consK hd (.app (filterLoop nilK consK p) (listTm nilK consK tl))) :=
         ifTm_true hp_true
       have htail := PSteps.appR (.ctorApp (K := consK) .ctor rfl hhd) ih
-      simpa [List.filter, hcond, listTm] using hstep1.trans (hif.trans htail)
+      simpa [List.filter, hcond, listTm, consTm] using hstep1.trans (hif.trans htail)
     | false =>
       have hp_false : PSteps emptyRoots (.app p hd) (.lit (.bool false)) := by
         simpa [hcond] using pp.steps hd hhd (hcs hd (by simp))
@@ -179,7 +179,7 @@ theorem filterLoop_eval {p : Tm} (pp : PurePred p) :
             (.app (filterLoop nilK consK p) (listTm nilK consK tl)))
           (.app (filterLoop nilK consK p) (listTm nilK consK tl)) :=
         ifTm_false hp_false
-      simpa [List.filter, hcond] using hstep1.trans (hif.trans ih)
+      simpa [List.filter, hcond, listTm] using hstep1.trans (hif.trans ih)
 
 theorem listFilter_psteps {p : Tm} (pp : PurePred p) (xs : List Tm)
     (hvs : ∀ x ∈ xs, Value x) (hcs : ∀ x ∈ xs, x.Closed) :

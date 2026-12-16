@@ -71,7 +71,7 @@ theorem unwindInto_rel (htr : translate p = .ok bp) {s b : State} (ho : Outside 
                         simp only [List.length_range, hn]
                         by_cases h2 : fn.params.length = 2
                         · have hlen : fn.params.length = [Val.obj cid, payload].length := by simp [h2]
-                          simp only [h2, beq_self_eq_true, if_true]
+                          simp only [h2, beq_self_eq_true, ite_true]
                           refine ⟨by core_tac ho, ?_, ho.2.1, ho.2.2⟩
                           refine ⟨?_, some (x, y), ⟨rfl, rfl⟩, hs⟩
                           rw [hb]

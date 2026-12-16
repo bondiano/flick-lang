@@ -50,7 +50,7 @@ theorem R7.step [DecidableEq V] (h : Hyp L) (hr : R7 C) (hs : Step K L C C') : R
       · subst e; simp [cellStep]
       · simp [cellStep, upd, e, Ne.symm e, hc]
     · have : l ≠ C.n := by simp only at hl; omega
-      simp only [upd, this, if_false]; exact hf l (by simp only at hl; omega)
+      simp only [upd, this, ite_false]; exact hf l (by simp only at hl; omega)
   case modify f φ e e' l g v hf' hc' hst hμ =>
     refine ⟨hist_cons.2 ⟨?_, hJ⟩, fun l' => ?_, fun l' hl => ?_⟩
     · show cell l C.J = some v; rw [hc]; exact hμ

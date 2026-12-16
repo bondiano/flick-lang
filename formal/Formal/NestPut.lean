@@ -59,13 +59,13 @@ theorem Cfg.at_put {c : Cfg} {i : Option (Nat × Nat)} {e₀ e : Tm} (h : c.at i
     rw [Cfg.at_some]
     by_cases hr : r' = r
     · subst hr
-      simp only [Cfg.put, setKid_get' hg, if_true, Option.some.injEq]
+      simp only [Cfg.put, setKid_get' hg, ite_true, Option.some.injEq]
       by_cases hj : j' = j
       · subst hj
         simp [hl, List.getElem?_set_self (getElem?_lt hk)]
       · simp [hl, List.getElem?_set_ne (Ne.symm hj), hj, Cfg.at_some, hg]
     · have hne : some (r', j') ≠ some (r, j) := by simp [hr]
-      simp only [hne, if_false, Cfg.at_some]
+      simp only [hne, ite_false, Cfg.at_some]
       constructor
       · rintro ⟨g', hg', h₁, h₂⟩
         obtain ⟨g₀, h₀, -, h₃⟩ := setKid_get hg'

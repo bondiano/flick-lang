@@ -120,7 +120,7 @@ theorem perform_fn {Ψ E o c a₀ b₀} {us : List Ty} (hop : S.op E o = some (c
       (Ty.Equiv.rnm he).asRow.symm]
     exact hle
   · have := ht
-    simp only [hc, if_false] at this
+    simp only [hc, ite_false] at this
     exact (LeLive.equiv (Ty.Equiv.at_tcon b₀ hl he).symm).trans this
 
 theorem perform_up {c : OpClass} {b₀ : Ty} :
@@ -135,7 +135,7 @@ theorem kont_fn {Ψ : List Ty} {p ℓ b₀ r ε t' C'}
   obtain ⟨_, _, _, _, hl', _, hT⟩ := h.kont_arrow
   obtain ⟨hdom, hψ, ht⟩ := LeLive.arrow_inv hT
   rw [List.getElem?_map, hl] at hl'
-  simp only [Option.map_some, Option.some.injEq, Ty.up_def, Ty.substT, Ty.isStage, if_true,
+  simp only [Option.map_some, Option.some.injEq, Ty.up_def, Ty.substT, Ty.isStage, ite_true,
     Ty.arrow.injEq] at hl'
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hl'
   refine ⟨fun h => ?_, fun hK => ?_⟩
@@ -159,7 +159,7 @@ theorem kont_fn_rg {Ψ : List Ty} {p ℓ b₀ r ε t' C'}
   obtain ⟨_, _, _, _, hl', _, hT⟩ := h.kont_arrow
   obtain ⟨-, hψ, -⟩ := LeLive.arrow_inv hT
   rw [List.getElem?_map, hl] at hl'
-  simp only [Option.map_some, Option.some.injEq, Ty.up_def, Ty.substT, Ty.isStage, if_true,
+  simp only [Option.map_some, Option.some.injEq, Ty.up_def, Ty.substT, Ty.isStage, ite_true,
     Ty.arrow.injEq] at hl'
   obtain ⟨rfl, rfl, rfl, rfl⟩ := hl'
   have h0 : shiftV 0 = Ty.ident := by funext a; cases a <;> rfl

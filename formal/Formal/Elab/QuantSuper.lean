@@ -72,7 +72,7 @@ theorem appsC_typ {Ψ Θ Γc φ} {T : TTy} {f : Flick.Tm} {args : List Flick.Tm}
   | nil => exact hf
   | @cons a p rest ps ha _ ih =>
     have hstep : Typ S Ψ Θ Γc (.app f a) (.ex (trTT N (dicts .cnil ps T)) φ) :=
-      .app hf ha (by simpa [Stage.use, Caps.none] using Stage.pure_le φ) .refl
+      .app hf ha (by simpa [Stage.use, Caps.none, trStageT, trT, Ty.asStage] using Stage.pure_le φ) .refl
     exact ih hstep
 
 /-- **Quantified superclass slot elimination** (`Dict::Apply` over `Dict::Super`):

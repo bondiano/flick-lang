@@ -222,8 +222,8 @@ theorem QSpec.AlphaEquiv.subst {qs₁ qs₂ : QSpec} (θ : Nat → Ty) (h : qs�
     funext n
     simp only [liftTy]
     by_cases hn : n < qs₁.k
-    · rw [if_pos hn, if_pos (h1 n hn)]; rfl
-    · rw [if_neg hn, h3 n (Nat.le_of_not_lt hn), if_neg hn, Ty.ren_ren]
+    · rw [ite_eq_left hn, ite_eq_left (h1 n hn)]; rfl
+    · rw [ite_eq_right hn, h3 n (Nat.le_of_not_lt hn), ite_eq_right hn, Ty.ren_ren]
       congr 1
       funext m
       exact h3 (m + qs₁.k) (by omega)
@@ -248,15 +248,15 @@ theorem QSpec.AlphaEquiv.inst_eq {qs₁ qs₂ : QSpec} (h : qs₁.AlphaEquiv qs�
     funext n
     simp only [instQ, ← hk]
     by_cases hn : n < qs₁.k
-    · rw [if_pos hn, if_pos (h1 n hn)]
-    · rw [if_neg hn, h3 n (Nat.le_of_not_lt hn), if_neg hn]
+    · rw [ite_eq_left hn, ite_eq_left (h1 n hn)]
+    · rw [ite_eq_right hn, h3 n (Nat.le_of_not_lt hn), ite_eq_right hn]
   · simp only [QSpec.instHead, ← hhd, Cn.subst_ren]
     congr 1
     funext n
     simp only [instQ, ← hk]
     by_cases hn : n < qs₁.k
-    · rw [if_pos hn, if_pos (h1 n hn)]
-    · rw [if_neg hn, h3 n (Nat.le_of_not_lt hn), if_neg hn]
+    · rw [ite_eq_left hn, ite_eq_left (h1 n hn)]
+    · rw [ite_eq_right hn, h3 n (Nat.le_of_not_lt hn), ite_eq_right hn]
 
 /-- Bidirectional instantiation equivalence: α-equivalent `QSpec`s generate the exact same set
 of `(premises, head)` instances. -/

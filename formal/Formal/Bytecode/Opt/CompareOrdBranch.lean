@@ -191,7 +191,7 @@ theorem compareOrd_sim (bp : BProgram) : PassSim bp (optimizeCompareOrd bp) := b
                               · exact codeAvoidsPc_getElem ha6 hrest_get 6 ht rfl
                             exact oneStep hins_eq hnx htg_all
   · unfold optimizeCompareOrd
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `optimizeCompareOrd` (`#1849`). -/

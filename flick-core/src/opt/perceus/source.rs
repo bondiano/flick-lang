@@ -619,6 +619,7 @@ use code_builder::{Code, SpannedBlock, SpannedFunction};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");
+include!("source/saturated_intrinsics.rs");
 include!("source/lambda_lowering.rs");
 include!("source/record_overlay.rs");
 include!("source/owner_lowering.rs");

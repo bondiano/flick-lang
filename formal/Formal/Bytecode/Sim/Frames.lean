@@ -130,7 +130,7 @@ theorem pushCallFrame_rel {p : Program} {bp : BProgram} (htr : translate p = .ok
     obtain ⟨_, hn, -⟩ := transFunction_ok hok
     simp only [Option.map_some, List.length_range, hn]
     by_cases hlen : fn.params.length = args.length
-    · simp only [hlen, bne_self_eq_false, Bool.false_eq_true, if_false]
+    · simp only [hlen, bne_self_eq_false, Bool.false_eq_true, ite_false]
       refine ⟨?_, ?_, by simpa using ho.2.1, by simpa using ho.2.2⟩
       · rw [hb]; simp [State.core]
       · simp only [ModeRel, StackRel]

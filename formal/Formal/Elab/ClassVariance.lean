@@ -86,7 +86,7 @@ def P_overlap_neg : Prog :=
 theorem not_k1'_comparable_neg : ¬ ∃ lt, Coherent P_overlap_neg lt := by
   rintro ⟨lt, hC⟩
   have h0 : Cn.Serves P_overlap_neg ⟨cShow, [fnP]⟩ ⟨cShow, [fnR.subst Ty.var]⟩ := by
-    simpa [fnR, Ty.subst, Stage.subst] using serves_show_fnP
+    simp only [fnR, Ty.subst, Stage.subst]; exact serves_show_fnP
   have h1 : Cn.Serves P_overlap_neg ⟨cShow, [fnP]⟩ ⟨cShow, [fnP.subst Ty.var]⟩ := by
     simpa [fnP, Ty.subst, Stage.subst] using Cn.Serves.refl (P := P_overlap_neg) ⟨cShow, [fnP]⟩
   have heq := hC.k1' (I := 0) (J := 1) (σ := Ty.var) (σ' := Ty.var) rfl rfl h0 h1

@@ -234,21 +234,21 @@ private theorem count_preserve {c c' : Cfg} {t t' : Tm}
           have hm : m = 0 := by omega
           subst hm
           exact (hnr (hrun h0)).elim
-      simp only [if_true] at hcl'
+      simp only [ite_true] at hcl'
       exact ⟨by omega, fun _ => hr'⟩
-    · simp only [hl, if_false, Nat.add_zero] at hcl'
+    · simp only [hl, ite_false, Nat.add_zero] at hcl'
       have hc' : c'.settleCount l = c.settleCount l := by omega
       rw [hc']
       exact ⟨hcl, fun h1 => hoth l (Ne.symm hl) (hrun h1)⟩
   · have hcl' := hcnt l
     by_cases hl : l₀ = l
     · subst hl
-      simp only [if_true] at hcl'
+      simp only [ite_true] at hcl'
       have h1 : c.settleCount l₀ = 1 := by have := hle l₀; omega
       have hz : c'.settleCount l₀ = 0 := by omega
       rw [hz]
       exact ⟨by omega, fun h => by omega⟩
-    · simp only [hl, if_false, Nat.add_zero] at hcl'
+    · simp only [hl, ite_false, Nat.add_zero] at hcl'
       have hc' : c'.settleCount l = c.settleCount l := by omega
       rw [hc']
       exact ⟨hcl, fun h1 => hoth l (Ne.symm hl) (hrun h1)⟩

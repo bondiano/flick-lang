@@ -28,7 +28,7 @@ theorem liftD_liftN (n : Nat) (ξ : Nat → Nat) (ρ : Nat → QDict) (k : Nat) 
   simp only [liftN, liftD]
   split
   · simp [*]
-  · rw [if_neg (by omega)]; congr 2; omega
+  · rw [ite_eq_right (by omega)]; congr 2; omega
 
 theorem QDict.subst_ren (d : QDict) (ξ : Nat → Nat) (ρ : Nat → QDict) :
     (d.ren ξ).subst ρ = d.subst (fun k => ρ (ξ k)) := by

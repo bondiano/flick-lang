@@ -85,7 +85,7 @@ theorem Cg.refl (x : Bool) (a : Flick.Tm) : Cg B x a a := by
   induction a generalizing x <;> constructor <;> apply_assumption
 
 theorem Cg.lower {x : Bool} {a b : Flick.Tm} (h : Cg B x a b) : Cg B false a b := by
-  induction h <;> first | exact .base ‹_› | (constructor <;> assumption)
+  induction h <;> first | exact .base ‹_› | (constructor! <;> assumption)
 
 /-- Base pairs are closed. -/
 def BClosed (B : Flick.Tm → Flick.Tm → Prop) : Prop := ∀ a b, B a b → a.Closed ∧ b.Closed

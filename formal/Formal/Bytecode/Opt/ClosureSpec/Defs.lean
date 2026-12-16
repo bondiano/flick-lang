@@ -191,7 +191,7 @@ theorem getFunction_specializeClosures {bp : BProgram}
     (specializeClosures bp).getFunction code =
       (bp.getFunction code).map (specializeClosureFn bp) := by
   unfold specializeClosures
-  rw [if_pos hcan]
+  rw [ite_eq_left hcan]
   unfold BProgram.getFunction
   exact find?_map_snd_eq (fun a => a == code) (specializeClosureFn bp) bp.functions
 

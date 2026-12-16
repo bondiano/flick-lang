@@ -111,6 +111,6 @@ theorem Typ.scope_of_scopeRun {Ψ Θ Γ b T φ} (h : Typ S Ψ Θ Γ (.app (.cons
   exact .scope (F := Facts.none) hn (fun _ _ h => h.elim)
     ((hb.sub (J' := .ex _ _) ⟨lt', Stage.le_refl _⟩).cut (Entails.union_left _ _))
     (Stage.le_trans lψ' ⟨fun x hx => hx.elim id fun h' => .inr (.inl (hs x h')), fun _ h' => h'⟩)
-    (by simpa only [Stage.use_none] using Stage.le_trans lψ hψ) (lt.trans hT)
+    (by simpa only [Stage.use_none, Ty.asStage] using Stage.le_trans lψ hψ) (lt.trans hT)
 
 end Flick

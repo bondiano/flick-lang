@@ -45,7 +45,7 @@ theorem PHead.settle {r r' : Tm} (hh : PHead r r') (h : r.SettleLin) :
     have hsub := h.2.subst_inst (δ := [v]) (by simpa using h₁)
     exact ⟨Tm.SettleLin.of_noSettle hsub, fun l => by simp [Tm.settleCount, h₁ l, h.2 l, hsub l]⟩
   | @letrec f b =>
-    have hsub := h.2.subst_inst (δ := [.fix f]) (by simpa using h.1)
+    have hsub := h.2.subst_inst (δ := [.fix f]) (by simpa [Tm.NoSettle, Tm.settleCount] using h.1)
     exact ⟨Tm.SettleLin.of_noSettle hsub, fun l => by simp [Tm.settleCount, h.1 l, h.2 l, hsub l]⟩
   | proj hv hf =>
     have h₁ := hv.noSettle h

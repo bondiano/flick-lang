@@ -101,7 +101,7 @@ theorem inferCnVar_sound {dvar cvar : Nat → Nat → Variance} {i : Nat} {q : B
             rw [show k + (m + 1) = k + 1 + m by omega] at hc
             exact iinv m u (by simpa using hm) hc
   obtain ⟨hb, hp⟩ := hgo 0 c.args hle
-  exact ⟨hb, fun hpn => by simpa only [Nat.zero_add] using hp hpn⟩
+  exact ⟨hb, fun hpn => by simpa only [Nat.zero_add, Cn.Pol] using hp hpn⟩
 
 private theorem foldl_join_le {α : Type} {f : α → Variance} {v : Variance} :
     ∀ {xs : List α} {acc : Variance},
@@ -144,6 +144,10 @@ theorem inferClassVar_sound {dvar cvar : Nat → Nat → Variance} {i : Nat}
 theorem inferTyVar_of_false {dvar : Nat → Nat → Variance} {i : Nat} {q : Bool} {t : Ty}
     (h : t.occursB i = false) : inferTyVar dvar i q t = .bi := by
   unfold inferTyVar; simp [h]
+
+theorem inferTyVar_con {dvar : Nat → Nat → Variance} {i : Nat} {q : Bool} {T : Nat} :
+    inferTyVar dvar i q (.con T) = .bi :=
+  inferTyVar_of_false (by simp [Ty.occursB])
 
 theorem inferTyVar_var {dvar : Nat → Nat → Variance} {i : Nat} {q : Bool} {m : Nat} :
     inferTyVar dvar i q (.var m) = if m == i then (if q then .pos else .neg) else .bi := by

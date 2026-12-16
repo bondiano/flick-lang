@@ -57,19 +57,19 @@ theorem rot_inst (T : Flick.Ty) {p kk : Nat} (θ : Nat → Ty) :
   | v j =>
     simp only [rot]
     by_cases h1 : j < p
-    · rw [if_pos h1]
-      simp only [Flick.Ty.substT, liftT, if_neg (by omega : ¬ j + kk < kk), Nat.add_sub_cancel]
+    · rw [ite_eq_left h1]
+      simp only [Flick.Ty.substT, liftT, ite_eq_right (by omega : ¬ j + kk < kk), Nat.add_sub_cancel]
       rw [Flick.Ty.up_substT _ _ _ (by simp)]
       simp [instT, vars, trσ, Ty.subst, h1, show j < p + kk by omega]
-    · rw [if_neg h1]
+    · rw [ite_eq_right h1]
       by_cases h2 : j < p + kk
-      · rw [if_pos h2]
+      · rw [ite_eq_left h2]
         simp [Flick.Ty.substT, liftT, instT, trσ, h2, show j - p < kk by omega,
           Nat.sub_add_cancel (by omega : p ≤ j)]
-      · rw [if_neg h2]
-        simp only [Flick.Ty.substT, liftT, if_neg (by omega : ¬ j < kk), instT, List.length_map,
-          vars, List.length_range, dif_neg (by omega : ¬ j - kk < p), Flick.Ty.up_def, shiftV,
-          dif_neg (by omega : ¬ j - kk - p + kk < kk), trσ, if_neg h2, trT]
+      · rw [ite_eq_right h2]
+        simp only [Flick.Ty.substT, liftT, ite_eq_right (by omega : ¬ j < kk), instT, List.length_map,
+          vars, List.length_range, dite_eq_right (by omega : ¬ j - kk < p), Flick.Ty.up_def, shiftV,
+          dite_eq_right (by omega : ¬ j - kk - p + kk < kk), trσ, ite_eq_right h2, trT]
         congr 1; omega
 
 /-- `rot_inst` at one atom. -/
@@ -96,7 +96,7 @@ theorem has_meth (hR : Real P S N) {Γ Δ e m C s c₀ rest θ φ} (hm : P.metho
     have := te; simp only [trTT, trD, Cn.subst, hlen] at this; exact this
   -- the value bounds of the field hold at the instance: it is `θ` on the scheme's variables
   have hθ : ∀ j, j < s.k → (if j < p + (s.k - p) then θ j else .var (j - (p + (s.k - p)))) = θ j :=
-    fun j hj => by rw [if_pos (by omega)]
+    fun j hj => by rw [ite_eq_left (by omega)]
   have holds : (Flick.Scheme.substT (instT (((vars p).map (·.subst θ)).map (trT N)))
       ⟨s.k - p, (trBd N s.bd).substT (rot p (s.k - p)),
         (trTT N (methTy rest s.ty)).substT (rot p (s.k - p))⟩).Holds Θ
@@ -161,7 +161,7 @@ theorem has_strct (hR : Real P S N) {Γ Δ C τ ts θ φ} (hC : P.structC C = tr
       (dicts .cnil (ts.map fun t => ⟨C, [t.subst θ]⟩) (.dict ⟨C, [τ.subst θ]⟩)) φ := by
   obtain ⟨k, hg, hcl⟩ := hR.strct hC hf
   have := has_glob (Γ := Γ) (Δ := Δ) (φ := φ) hg hcl θ fun _ _ => .dict .strct
-  simpa [strctTy, TTy.subst_dicts, TTy.subst, Cn.subst, Ty.subst] using this
+  simpa [strctTy, TTy.subst_dicts, TTy.subst, Cn.subst, Ty.subst, Function.comp_def] using this
 
 theorem has_prim (hR : Real P S N) {Γ Δ q p θ φ} (hq : P.primC q.cls = true)
     (hp : P.prims q = some p) : Has S N Γ Δ (.dict (.prim p q)) (.dict (q.subst θ)) φ :=

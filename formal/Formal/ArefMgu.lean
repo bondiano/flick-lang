@@ -45,7 +45,7 @@ theorem Typ.aref_mgu {Ψ Θ Γ K k ts T₀ qs b r t t' φ Δ θ}
         Δ.map (Ty.substT (Classical.choose (hθ.2.2 θ' h.1 h.2)))
       else []) hK hU hn hfr hlc (fun θ' hF hu => ?_) (fun θ' hF hu => ?_) hr
   all_goals
-    simp only [dif_pos (And.intro hF hu)]
+    simp only [dite_eq_left (And.intro hF hu)]
     have hκ := Classical.choose_spec (hθ.2.2 θ' hF hu)
     generalize Classical.choose (hθ.2.2 θ' hF hu) = κ at hκ ⊢
   · have hp' := hp.substT κ

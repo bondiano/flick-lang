@@ -19,8 +19,8 @@ theorem liftT_equiv {σ σ' : Atom → Ty} (h : ∀ a, Ty.Equiv (σ a) (σ' a)) 
   cases a with
   | v i =>
     by_cases hi : i < k
-    · simp only [liftT, hi, if_true]; exact .refl
-    · simp only [liftT, hi, if_false]; exact (h _).up k
+    · simp only [liftT, hi, ite_true]; exact .refl
+    · simp only [liftT, hi, ite_false]; exact (h _).up k
   | r p => exact (h _).up k
 
 theorem Ty.substT_equiv (t : Ty) {σ σ' : Atom → Ty} (h : ∀ a, Ty.Equiv (σ a) (σ' a)) :

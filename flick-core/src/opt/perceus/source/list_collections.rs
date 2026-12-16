@@ -20,7 +20,7 @@ mod flat_map;
 #[path = "list_map2.rs"]
 mod map2;
 #[path = "list_predicates.rs"]
-mod predicates;
+pub(super) mod predicates;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Collection {
