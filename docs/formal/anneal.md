@@ -14,7 +14,7 @@ and its default Profile v1 admits scalar code only.
 
 | Code | Specification | Callers |
 | - | - | - |
-| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | None yet (see below) |
+| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | `flick_backend_support::numeric::int_arith`: the compiler's constant folding, the optimizer in the backend components, and the VM (Reference, Engine and native region helpers) |
 | `value::make_tagged_bits`, `val_*`, `is_tagged*`, `tag_of_bits`, `payload*`, `subtag_of_bits`, `nominal_*` | The 64-bit word as arithmetic (`Spec.tagged`, `Spec.nominal`) and the facts that make the encoding reversible (`Spec.Reversible`) | The Engine's flat heap (`flick-vm-core::flat`) and native regions (`flick-vm-engine::native::region`) through `flat::layout` |
 
 Every verified function returns the specified value for every argument its
@@ -35,10 +35,6 @@ verified functions contain no operation whose result depends on that flag.
 - The crate's `const` items: their values enter the verified bodies as
   literals, but whole-crate (`CrateTheorem`) verification also checks each
   `const` body and needs every function proved first.
-- Callers of the numeric policy: the compiler and the VM still call
-  `flick_backend_support::numeric::int_arith`. Switching it to `flick-scalar`
-  changes the official backend components (their optimizer folds constants
-  with it), so it waits for a pinned-component rebuild.
 - Other widths (`Int8` … `UInt64`) follow the same proof pattern; they are not
   in the crate yet.
 - The flat heap's header words (`flick-vm-core::flat::layout::pack_word0`,
