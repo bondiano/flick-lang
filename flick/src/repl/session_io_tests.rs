@@ -16,7 +16,7 @@ use super::backend_session::TempSessionDir;
 use super::backend_switch::SwitchingReplEngine;
 #[cfg(feature = "vm")]
 use super::config::ProjectContext;
-use super::engine::{EngineResponse, ReplEngine};
+use super::engine::{EngineResponse, FixPreview, ReplEngine};
 use super::session_io::{
     ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
     parse_save_args, parse_stash,
@@ -624,4 +624,77 @@ fn live_stash_and_load_preserves_multiline_string_with_stash_markers() {
     );
 
     let _ = fs::remove_file(&stash_path);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn load_fl_file_imports_clean_module_name_without_polluting_fix_or_diagnostics() {
+    let dir = TempSessionDir::create("load_clean_mod").expect("temp dir");
+    let foo_path = dir.path().join("Foo.fl");
+    fs::write(
+        &foo_path,
+        "module Foo exposing (answer)\n\nanswer : Int\nlet answer = 42\n",
+    )
+    .expect("write Foo.fl");
+
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let mut engine = super::vm_engine::VmReplEngine::with_project(
+        PrintOptions::plain(),
+        ProjectContext {
+            start_dir: dir.path().to_path_buf(),
+            explicit_project: None,
+        },
+    );
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut engine,
+        &[format!(":load {}", foo_path.display()), "answer".to_owned()],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("run :load Foo.fl");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "unexpected error:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("loaded Foo (rev 1)") && stdout.contains("42 : Int"),
+        "expected Foo loaded and `answer` -> `42 : Int`, got:\n{stdout}"
+    );
+    assert!(
+        engine.last_diagnostics().is_empty(),
+        "expected empty last_diagnostics, got: {:?}",
+        engine.last_diagnostics()
+    );
+    assert!(matches!(engine.prepare_fix(), FixPreview::NothingToFix));
+
+    // Also verify `:fix` reports "no failed phrase to fix" right after `:load`.
+    let mut fix_engine = super::vm_engine::VmReplEngine::with_project(
+        PrintOptions::plain(),
+        ProjectContext {
+            start_dir: dir.path().to_path_buf(),
+            explicit_project: None,
+        },
+    );
+    let mut fix_out = Vec::new();
+    let mut fix_err = Vec::new();
+    let _ = run_eval_phrases(
+        &mut fix_engine,
+        &[format!(":load {}", foo_path.display()), ":fix".to_owned()],
+        &mut fix_out,
+        &mut fix_err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("run :load + :fix");
+    let fix_stderr = String::from_utf8(fix_err).expect("utf8 fix stderr");
+    assert!(
+        fix_stderr.contains("no failed phrase to fix"),
+        "expected `:fix` after `:load` to report `no failed phrase to fix`, got:\n{fix_stderr}"
+    );
 }

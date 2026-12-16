@@ -73,6 +73,19 @@ pub fn parse_image_args(rest: &str) -> Result<ImageCommand, String> {
     }
 }
 
+fn is_valid_module_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('.').all(|seg| {
+            seg.starts_with(|c: char| c.is_ascii_uppercase())
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+fn extract_loaded_module_name(msg: &str) -> Option<&str> {
+    let candidate = msg.strip_prefix("loaded ")?.split_whitespace().next()?;
+    is_valid_module_name(candidate).then_some(candidate)
+}
+
 /// Derives a valid `UpperCamel` Flick module name from a file path stem.
 #[must_use]
 pub fn derive_module_name(path: &Path) -> String {
@@ -626,8 +639,7 @@ where
             result: Some(ref msg),
             ..
         } = response
-            && let Some(mod_name) = msg.strip_prefix("loaded ").map(str::trim)
-            && !mod_name.is_empty()
+            && let Some(mod_name) = extract_loaded_module_name(msg)
         {
             let _ = engine.eval(
                 &format!("import {mod_name} exposing (..)"),
