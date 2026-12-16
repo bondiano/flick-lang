@@ -31,6 +31,7 @@ use crate::repl::engine::ReplEngine;
 const ERR_UNAUTHORIZED: i64 = -32001;
 const ACCEPT_POLL_MS: u64 = 20;
 static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
+static CONN_THREAD_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Serves Content-Length JSON-RPC directly over stdin/stdout.
 pub fn serve_stdio<E>(engine: E) -> io::Result<()>
@@ -235,6 +236,15 @@ impl BidirStream for TcpStream {
     }
 }
 
+#[cfg(test)]
+pub(super) fn spawn_tcp_client_for_test(
+    hub: Arc<SessionHub>,
+    stream: TcpStream,
+    required_token: Option<Arc<String>>,
+) -> io::Result<()> {
+    spawn_stream_client(hub, stream, required_token)
+}
+
 fn spawn_stream_client<S: BidirStream>(
     hub: Arc<SessionHub>,
     stream: S,
@@ -243,23 +253,36 @@ fn spawn_stream_client<S: BidirStream>(
     stream.make_blocking()?;
     let mut writer_stream = stream.split_clone()?;
     let (client_tx, client_rx) = mpsc::channel::<Value>();
-    let client_id = hub.register_client(client_tx.clone());
+    let conn_id = CONN_THREAD_SEQ.fetch_add(1, Ordering::Relaxed);
+    let initial_client_id = if required_token.is_none() {
+        Some(hub.register_client(client_tx.clone()))
+    } else {
+        None
+    };
 
-    thread::Builder::new()
-        .name(format!("flick-repl-out-{client_id}"))
+    if let Err(err) = thread::Builder::new()
+        .name(format!("flick-repl-out-{conn_id}"))
         .spawn(move || {
             while let Ok(msg) = client_rx.recv() {
                 if protocol::write(&mut writer_stream, &msg).is_err() {
                     break;
                 }
             }
-        })?;
+        })
+    {
+        if let Some(id) = initial_client_id {
+            hub.unregister_client(id);
+        }
+        return Err(err);
+    }
 
-    thread::Builder::new()
-        .name(format!("flick-repl-in-{client_id}"))
+    let reader_hub = Arc::clone(&hub);
+    if let Err(err) = thread::Builder::new()
+        .name(format!("flick-repl-in-{conn_id}"))
         .spawn(move || {
             let mut reader = BufReader::new(stream);
             let mut authed = required_token.is_none();
+            let mut client_id = initial_client_id;
             while let Ok(Some(msg)) = protocol::read(&mut reader) {
                 if !authed {
                     let supplied = msg
@@ -279,6 +302,7 @@ fn spawn_stream_client<S: BidirStream>(
                         continue;
                     }
                     authed = true;
+                    client_id = Some(reader_hub.register_client(client_tx.clone()));
                     if msg.get("method").and_then(Value::as_str) == Some("auth") {
                         if let Some(id) = msg.get("id") {
                             let _ = client_tx
@@ -287,12 +311,20 @@ fn spawn_stream_client<S: BidirStream>(
                         continue;
                     }
                 }
-                if hub.handle_message(&msg, &client_tx) {
+                if reader_hub.handle_message(&msg, &client_tx) {
                     break;
                 }
             }
-            hub.unregister_client(client_id);
-        })?;
+            if let Some(id) = client_id {
+                reader_hub.unregister_client(id);
+            }
+        })
+    {
+        if let Some(id) = initial_client_id {
+            hub.unregister_client(id);
+        }
+        return Err(err);
+    }
 
     Ok(())
 }
