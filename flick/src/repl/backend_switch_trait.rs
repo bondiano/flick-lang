@@ -112,6 +112,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().set_timeout(timeout);
     }
 
+    fn defers_timeout_until_execution(&self) -> bool {
+        self.active_ref().defers_timeout_until_execution()
+    }
+
     fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
         self.replay_effects = policy;
         self.active_mut().set_replay_effects(policy);

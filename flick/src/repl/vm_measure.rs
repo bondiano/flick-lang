@@ -14,7 +14,7 @@ use flick_vm::session::{
     AllocStats, EngineMetrics, EvalOutcome, PrintableEvalOutcome, ProfileData,
 };
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::measure::{
     AllocSummary, TimeVmCounts, format_alloc_summary, format_time_summary, parse_alloc_args,
     parse_profile_args, parse_time_args, render_profile_output,
@@ -98,6 +98,7 @@ impl VmReplEngine {
             root: prep.lowered.root.as_ref(),
             await_task: prep.plan.is_task,
         };
+        notify_execution_start();
         for run_idx in 0..parsed.runs {
             if interrupt.load(Ordering::Acquire) {
                 self.session.rollback_last();
@@ -176,6 +177,7 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
+        notify_execution_start();
         let report = match self.host.measure_alloc(
             &MeasureRequest {
                 program: &prep.lowered.program,
@@ -253,6 +255,7 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
+        notify_execution_start();
         let report = match self.host.measure_profile(
             &MeasureRequest {
                 program: &prep.lowered.program,

@@ -8,7 +8,7 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{HandlerStyle, SessionPhraseKind};
 use flick_vm::session::{EvalOutcome, HandlerKind};
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::map_vm_outcome;
 use super::vm_engine::VmReplEngine;
 use crate::vm::lower;
@@ -46,6 +46,7 @@ impl VmReplEngine {
                 };
             }
         };
+        notify_execution_start();
         let outcome = self.host.install_handler(
             &lowered.program,
             &entry,
@@ -108,6 +109,7 @@ impl VmReplEngine {
                 };
             }
         };
+        notify_execution_start();
         let outcome = self.host.install_layer(
             &lowered.program,
             &entry,

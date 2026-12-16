@@ -251,6 +251,10 @@ impl ReplEngine for BackendReplEngine {
         self.replay.policy = policy;
     }
 
+    fn defers_timeout_until_execution(&self) -> bool {
+        true
+    }
+
     fn replay_notices(&self) -> &[String] {
         &self.last_replay_notices
     }

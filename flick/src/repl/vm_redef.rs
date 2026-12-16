@@ -19,7 +19,7 @@ use flick_vm::session::{
 };
 
 use super::config::RedefMode;
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
@@ -268,6 +268,7 @@ impl VmReplEngine {
             0
         } else {
             let batch = MigrationBatchRequest::with_fuel(migrations, MIGRATION_FUEL_LIMIT);
+            notify_execution_start();
             match self.host.migrate_state_cells(&batch) {
                 Ok(report) => report.migrated_cells.len(),
                 Err(err) => {
@@ -394,6 +395,7 @@ impl VmReplEngine {
             migrate_program: lowered.program,
         };
         let batch = MigrationBatchRequest::with_fuel(vec![migration], MIGRATION_FUEL_LIMIT);
+        notify_execution_start();
         let report = match self.host.migrate_state_cells(&batch) {
             Ok(report) => report,
             Err(err) => {

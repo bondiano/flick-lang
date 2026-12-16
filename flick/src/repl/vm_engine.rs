@@ -508,6 +508,10 @@ impl ReplEngine for VmReplEngine {
         self.host.debug_location().map(str::to_owned)
     }
 
+    fn defers_timeout_until_execution(&self) -> bool {
+        true
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         self.paused_phrase = None;
         self.host.shutdown()

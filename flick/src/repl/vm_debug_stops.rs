@@ -14,7 +14,7 @@ use flick_vm::repl_host::{
 };
 use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
 use super::vm_breakpoints::{PausedKind, PausedPhrase, error};
 use super::vm_engine::VmReplEngine;
@@ -65,6 +65,7 @@ impl VmReplEngine {
         };
         accelerate_list_range(&mut lowered.program);
         self.sync_debug_sources();
+        notify_execution_start();
         let started = self.host.start_expression(StartExpression {
             program: &lowered.program,
             entry: &entry,
@@ -109,6 +110,7 @@ impl VmReplEngine {
         };
         accelerate_list_range(&mut lowered.program);
         self.sync_debug_sources();
+        notify_execution_start();
         let started = self.host.start_declarations(StartDeclarations {
             program: &lowered.program,
             module: plan.module.clone(),
@@ -172,6 +174,7 @@ impl VmReplEngine {
         };
         accelerate_list_range(&mut lowered.program);
         self.sync_debug_sources();
+        notify_execution_start();
         let started = self.host.start_let_bang(StartLetBang {
             program: &lowered.program,
             module: plan.module.clone(),
@@ -200,6 +203,7 @@ impl VmReplEngine {
     }
 
     pub(super) fn drive_active_phrase(&mut self, interrupt: &AtomicBool) -> EngineResponse {
+        notify_execution_start();
         match self
             .host
             .run_active_until_stop(DEFAULT_DEBUG_SLICE, interrupt)
@@ -343,6 +347,7 @@ impl VmReplEngine {
             .paused_phrase
             .as_ref()
             .map_or_default(|p| p.type_ctx.clone());
+        notify_execution_start();
         let outcome = self.host.eval_in_active_frame(
             &FrameEvalRequest {
                 program: &lowered.program,

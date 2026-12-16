@@ -29,6 +29,7 @@ use super::backend_types::{
 use super::compare::history::CompareHistory;
 use super::engine::{
     EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags_with_sources,
+    notify_execution_start,
 };
 use super::output::format_repl_value;
 use super::recovery::CommittedPhrase;
@@ -329,6 +330,7 @@ impl BackendReplEngine {
             action: exec.action.clone(),
         };
 
+        notify_execution_start();
         match runner.eval(phrase_id, &eval_msg, interrupt) {
             EvalWaitOutcome::Result {
                 outcome,

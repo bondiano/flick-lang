@@ -16,7 +16,7 @@ use super::compare::ComparePlan;
 use super::compare::history::{
     CAPTURE_LIMITS, LetBangBinder, build_compare_plan, let_bang_binders_from_accepted,
 };
-use super::engine::{EngineResponse, ReplEngine};
+use super::engine::{EngineResponse, ReplEngine, notify_execution_start};
 use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
 use super::recovery::{CommittedPhrase, build_cached_binders};
 use super::vm_engine::VmReplEngine;
@@ -107,6 +107,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_expression(
             &ExpressionRequest {
                 program: &lowered.program,
@@ -162,6 +163,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_declarations(
             &lowered.program,
             &plan.module,
@@ -287,6 +289,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_let_bang(
             &LetBangRequest {
                 program: &lowered.program,

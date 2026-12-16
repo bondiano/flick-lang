@@ -142,6 +142,47 @@ Clock.now ()
 }
 
 #[test]
+fn repl_cold_declaration_compilation_does_not_count_against_timeout() {
+    let out = run_repl_piped_args(
+        &[
+            "--keep-going",
+            "--eval",
+            ":set timeout 100ms",
+            "--eval",
+            "spin : Int -> Int\nlet rec spin n = spin (n + 1)",
+            "--eval",
+            "spin 0",
+            "--eval",
+            "1 + 2",
+        ],
+        "",
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 from `spin 0` timeout under --keep-going: status={:?}\nstdout={}\nstderr={}",
+        out.status,
+        stdout(&out),
+        stderr(&out)
+    );
+    let err = stderr(&out);
+    let out_text = stdout(&out);
+    assert_eq!(
+        err.matches("timed out after 100ms").count(),
+        1,
+        "expected exactly one timeout (for `spin 0`, not `let rec spin`), got stderr:\n{err}\nstdout:\n{out_text}"
+    );
+    assert!(
+        !err.contains("FLICK-T001"),
+        "`let rec spin` must have succeeded before `spin 0`, got stderr:\n{err}"
+    );
+    assert!(
+        out_text.contains("3 : Int"),
+        "expected `1 + 2` to evaluate after timeout, got stdout:\n{out_text}"
+    );
+}
+
+#[test]
 fn repl_auto_awaits_tasks_and_continues_after_typed_error() {
     let script = "\
 type error Boom = Boom String
