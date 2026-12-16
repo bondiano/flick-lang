@@ -424,9 +424,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
             reply,
         } => (
             reply,
-            run_timed(engine, exec_started, |eng| {
-                eng.debugger(command, interrupt)
-            }),
+            run_timed(engine, exec_started, |eng| eng.debugger(command, interrupt)),
         ),
         WorkerRequest::Handle {
             expr,

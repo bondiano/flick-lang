@@ -4,7 +4,9 @@
 use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{Session, format_fix_report, render_diagnostics as render_repl_diagnostics};
 
-use super::engine::{EngineResponse, FixPreview, extract_structured_diags_with_sources};
+use super::engine::FixPreview;
+#[cfg(feature = "vm")]
+use super::engine::{EngineResponse, extract_structured_diags_with_sources};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
 

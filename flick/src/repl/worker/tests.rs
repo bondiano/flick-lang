@@ -338,7 +338,10 @@ fn timeout_excludes_compilation_and_still_interrupts_execution() {
 
     // Slow compilation (120ms) exceeds the 50ms timeout, yet succeeds because
     // the deadline starts only when runtime execution begins.
-    let decl = worker.eval("let rec spin n = spin (n + 1)", Arc::new(AtomicBool::new(false)));
+    let decl = worker.eval(
+        "let rec spin n = spin (n + 1)",
+        Arc::new(AtomicBool::new(false)),
+    );
     assert_eq!(
         decl,
         EngineResponse::Output {

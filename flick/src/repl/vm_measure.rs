@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::PrintableValue;
+use flick_core::repl::{PrintableValue, Session};
 use flick_core::types::{Type, show_type};
 use flick_vm::repl_host::MeasureRequest;
 use flick_vm::session::{
@@ -350,7 +350,7 @@ impl VmReplEngine {
 fn map_measured_failure(
     outcome: EvalOutcome,
     err_type: Option<Type>,
-    session: &flick_core::repl::Session,
+    session: &Session,
 ) -> EngineResponse {
     match outcome {
         EvalOutcome::TypedError { rendered, stdout } => {

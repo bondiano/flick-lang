@@ -159,10 +159,7 @@ where
         &mut self,
         label: &str,
         interrupt: &Arc<AtomicBool>,
-        build: impl FnOnce(
-            Option<Sender<()>>,
-            Sender<Result<EngineResponse, String>>,
-        ) -> WorkerRequest,
+        build: impl FnOnce(Option<Sender<()>>, Sender<Result<EngineResponse, String>>) -> WorkerRequest,
     ) -> EngineResponse {
         let (reply_tx, reply_rx) = mpsc::channel();
         let (exec_tx, exec_rx) = if self.timeout.is_some() {

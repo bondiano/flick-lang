@@ -408,25 +408,29 @@ where
     }
 
     fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.call_timed_response(&format!(":time {args}"), &interrupt, |exec_started, reply| {
-            WorkerRequest::MeasureTime {
+        self.call_timed_response(
+            &format!(":time {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::MeasureTime {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
                 exec_started,
                 reply,
-            }
-        })
+            },
+        )
     }
 
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.call_timed_response(&format!(":alloc {args}"), &interrupt, |exec_started, reply| {
-            WorkerRequest::MeasureAlloc {
+        self.call_timed_response(
+            &format!(":alloc {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::MeasureAlloc {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
                 exec_started,
                 reply,
-            }
-        })
+            },
+        )
     }
 
     fn measure_profile(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {

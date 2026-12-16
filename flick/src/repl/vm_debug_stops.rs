@@ -261,7 +261,8 @@ impl VmReplEngine {
                 let response = self.finish_declaration_outcome(eval_outcome);
                 if matches!(response, EngineResponse::Output { .. }) {
                     self.register_repl_exports(&module, &phrase_names, &phrase_iface);
-                    self.compare_history.record_decl(module, paused.input.clone());
+                    self.compare_history
+                        .record_decl(module, paused.input.clone());
                     self.record_vm_committed(decl_kind, &paused.input);
                 }
                 response

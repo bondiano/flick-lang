@@ -2,6 +2,8 @@
 //! `step_repl_phrase`, `start_eval_repl_let_bang`, `step_repl_let_bang`) with
 //! structured [`PrintableValue`] extraction and explicit `Show` overrides.
 
+use std::mem;
+
 use flick_core::ir::memory::{Name, Program};
 use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
 use flick_core::types::Type;
@@ -374,12 +376,12 @@ impl VmSession {
                             self.rollback_module(module);
                             return ReplStepOutcome::Other(EvalOutcome::Fault {
                                 message: err.to_string(),
-                                stdout: std::mem::take(stdout),
+                                stdout: mem::take(stdout),
                             });
                         }
                         if remaining.is_empty() {
                             return ReplStepOutcome::Other(EvalOutcome::Declaration {
-                                stdout: std::mem::take(stdout),
+                                stdout: mem::take(stdout),
                             });
                         }
                         let next = remaining.remove(0);
@@ -387,7 +389,7 @@ impl VmSession {
                             self.start_eval_inner(&next, false, false, Some(module.to_owned()))
                         {
                             self.rollback_module(module);
-                            let prior = std::mem::take(stdout);
+                            let prior = mem::take(stdout);
                             if !prior.is_empty() {
                                 prepend_outcome_stdout(&mut outcome, &prior);
                             }
@@ -399,8 +401,7 @@ impl VmSession {
                         ReplStepOutcome::Yielded { fuel_used: 0 }
                     }
                     other => {
-                        let outcome =
-                            self.classify_non_value_outcome(other, std::mem::take(stdout));
+                        let outcome = self.classify_non_value_outcome(other, mem::take(stdout));
                         self.rollback_module(module);
                         ReplStepOutcome::Other(outcome)
                     }

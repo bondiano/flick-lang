@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
 
-use flick_core::repl::{PrintOptions, ReplCompletion};
+use flick_core::repl::{PrintOptions, ReplCompletion, Session};
 use reedline::{
     Completer, CompletionResult, CompletionStatus, KeyCode, KeyModifiers, Menu, ReedlineEvent,
     Span, default_emacs_keybindings, default_vi_insert_keybindings,
@@ -329,7 +329,7 @@ fn suggestion_formatting_badges_menu_and_tab_bindings() {
 
 #[test]
 fn measure_and_stack_flag_completions_replace_leading_dashes() {
-    let mut session = flick_core::repl::Session::new();
+    let mut session = Session::new();
     let _ = session.enter("let x = 1");
     let session = Arc::new(session);
     let handle: CompletionHandle =

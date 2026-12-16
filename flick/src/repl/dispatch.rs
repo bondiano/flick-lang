@@ -280,7 +280,11 @@ where
             Ok(record_error(state))
         }
         None => {
-            write_error_message(state, stderr, &format!("unknown command `{cmd}` (try `:help`)"))?;
+            write_error_message(
+                state,
+                stderr,
+                &format!("unknown command `{cmd}` (try `:help`)"),
+            )?;
             Ok(record_error(state))
         }
     }

@@ -144,11 +144,13 @@ impl Session {
                 || parsed.diagnostics.is_empty()
                 || starts_declaration(input, file))
         {
-            return Err(vec![self.input_error(
-                file,
-                "cannot evaluate declarations while paused at a breakpoint; pass an expression"
-                    .to_owned(),
-            )]);
+            return Err(vec![
+                self.input_error(
+                    file,
+                    "cannot evaluate declarations while paused at a breakpoint; pass an expression"
+                        .to_owned(),
+                ),
+            ]);
         }
 
         let mut own = BTreeSet::new();

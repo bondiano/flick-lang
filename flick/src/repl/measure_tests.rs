@@ -321,10 +321,7 @@ fn measure_arg_parsers_support_quoted_folded_paths_end_of_options_and_comments()
         expr_after_measure_flags(":time", "-- comment\n1 + 2"),
         Some("-- comment\n1 + 2")
     );
-    assert_eq!(
-        expr_after_measure_flags(":time", "-- 1 + 2"),
-        Some("1 + 2")
-    );
+    assert_eq!(expr_after_measure_flags(":time", "-- 1 + 2"), Some("1 + 2"));
 }
 
 #[cfg(feature = "vm")]
@@ -359,10 +356,7 @@ fn profile_creates_missing_parent_dirs_for_quoted_path_and_uses_one_based_lines(
         .join("nested dir")
         .join("sub dir")
         .join("fib.folded");
-    let args = format!(
-        "--interval 8 --folded \"{}\" fib 12",
-        folded_path.display()
-    );
+    let args = format!("--interval 8 --folded \"{}\" fib 12", folded_path.display());
     let resp = engine.measure_profile(&args, Arc::new(AtomicBool::new(false)));
     let text = match resp {
         EngineResponse::Output {

@@ -14,6 +14,8 @@ use flick_core::ir::memory::{
     Block, CodeId, Exit, Function, Instruction, Intrinsic, Name as MemoryName, Operation, Program,
     ValueRep,
 };
+#[cfg(feature = "vm")]
+use flick_core::repl::Session;
 use flick_core::repl::{PrintOptions, PrintableValue, format_value};
 use flick_core::types::Type;
 #[cfg(feature = "vm")]
@@ -319,10 +321,7 @@ pub(super) fn format_unhandled_capability(
 }
 
 #[cfg(feature = "vm")]
-pub(super) fn map_vm_outcome(
-    outcome: EvalOutcome,
-    session: &flick_core::repl::Session,
-) -> EngineResponse {
+pub(super) fn map_vm_outcome(outcome: EvalOutcome, session: &Session) -> EngineResponse {
     match outcome {
         EvalOutcome::Value { rendered, stdout } => EngineResponse::Output {
             stdout,

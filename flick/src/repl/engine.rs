@@ -112,6 +112,7 @@ pub trait ReplEngine {
     /// Whether this engine calls [`notify_execution_start`] once compilation
     /// and lowering finish, deferring the `:set timeout` deadline until runtime
     /// execution begins.
+    #[cfg_attr(not(any(feature = "vm", test)), allow(dead_code))]
     fn defers_timeout_until_execution(&self) -> bool {
         false
     }
