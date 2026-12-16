@@ -37,6 +37,8 @@ pub enum SessionPhraseKind {
     Handle,
     /// Session-wide `:provide <expr>` layer installation.
     Provide,
+    /// Live in-place `:redef` or hotswap redefinition of an existing binding.
+    Redef,
 }
 
 /// Snapshot of one binder introduced by a committed `let!` phrase.

@@ -277,6 +277,11 @@ where
         }
     }
 
+    fn redef_mode(&self) -> RedefMode {
+        self.call_query(|reply| WorkerRequest::RedefMode { reply })
+            .unwrap_or(RedefMode::Shadow)
+    }
+
     fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
         complete_via_slot(&self.tx, input, at, dotted)
     }
@@ -353,23 +358,44 @@ where
         Some(Arc::new(move |mode| reload_via_slot(&slot, mode)))
     }
 
+    fn supports_redef(&self) -> bool {
+        self.call_query(|reply| WorkerRequest::SupportsRedef { reply })
+            .unwrap_or(false)
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.call_response(&format!(":redef {decl}"), None, |reply| {
+        self.last_committed = None;
+        let response = self.call_response(&format!(":redef {decl}"), None, |reply| {
             WorkerRequest::Redef {
                 decl: decl.to_owned(),
                 reply,
             }
-        })
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.call_response(&format!(":migrate {cell}"), None, |reply| {
+        self.last_committed = None;
+        let response = self.call_response(&format!(":migrate {cell}"), None, |reply| {
             WorkerRequest::Migrate {
                 cell: cell.to_owned(),
                 expr: expr.to_owned(),
                 reply,
             }
-        })
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {

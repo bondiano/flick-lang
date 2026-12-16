@@ -152,6 +152,9 @@ pub(super) enum WorkerRequest {
     TakeStartupNotice {
         reply: Sender<Result<Option<String>, String>>,
     },
+    SupportsRedef {
+        reply: Sender<Result<bool, String>>,
+    },
     Redef {
         decl: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -162,6 +165,9 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     SetRedefMode(RedefMode),
+    RedefMode {
+        reply: Sender<Result<RedefMode, String>>,
+    },
     SetReplayEffects(ReplayEffectsPolicy),
     TakeLastCommitted {
         reply: Sender<Result<Option<CommittedPhrase>, String>>,
@@ -244,6 +250,16 @@ pub(super) fn worker_main<E, F>(
             WorkerRequest::SetMaxValueBytes(max_bytes) => engine.set_max_value_bytes(max_bytes),
             WorkerRequest::SetReplayEffects(policy) => engine.set_replay_effects(policy),
             WorkerRequest::SetRedefMode(mode) => engine.set_redef_mode(mode),
+            WorkerRequest::RedefMode { reply } => {
+                if send_guarded(&reply, || engine.redef_mode()) {
+                    return;
+                }
+            }
+            WorkerRequest::SupportsRedef { reply } => {
+                if send_guarded(&reply, || engine.supports_redef()) {
+                    return;
+                }
+            }
             WorkerRequest::Shutdown { reply } => {
                 let res = catch_unwind(AssertUnwindSafe(|| engine.shutdown()))
                     .unwrap_or_else(|p| Err(panic_message(&p)));
@@ -536,6 +552,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)
         | WorkerRequest::SetRedefMode(_)
+        | WorkerRequest::RedefMode { .. }
+        | WorkerRequest::SupportsRedef { .. }
         | WorkerRequest::ListJobs { .. }
         | WorkerRequest::PrepareFix { .. }
         | WorkerRequest::PrepareCompare { .. }

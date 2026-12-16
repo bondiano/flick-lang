@@ -22,6 +22,7 @@ enum SavedPhraseKind {
     Expression,
     Handle,
     Provide,
+    Redef,
 }
 
 impl From<SessionPhraseKind> for SavedPhraseKind {
@@ -33,6 +34,7 @@ impl From<SessionPhraseKind> for SavedPhraseKind {
             SessionPhraseKind::Expression => Self::Expression,
             SessionPhraseKind::Handle => Self::Handle,
             SessionPhraseKind::Provide => Self::Provide,
+            SessionPhraseKind::Redef => Self::Redef,
         }
     }
 }
@@ -295,6 +297,23 @@ fn rebuild_session_from_meta(meta: &ReplImageMeta, color: bool) -> Result<Sessio
                     ));
                 }
             }
+            SavedPhraseKind::Redef => match fresh_session.plan_redef(&phrase.source) {
+                Ok(flick_core::repl::RedefPlan::ValueSwap {
+                    targets,
+                    new_decl_source,
+                    ..
+                }) => {
+                    fresh_session.commit_redef_value(&targets, &new_decl_source);
+                }
+                Ok(_) => {}
+                Err(diags) => {
+                    return Err(super::vm_errors::render_diagnostics(
+                        &fresh_session,
+                        &diags,
+                        color,
+                    ));
+                }
+            },
             SavedPhraseKind::Import
             | SavedPhraseKind::Declaration
             | SavedPhraseKind::Expression => match fresh_session.enter(&phrase.source) {

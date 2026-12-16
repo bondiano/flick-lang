@@ -292,6 +292,11 @@ pub trait ReplEngine {
         None
     }
 
+    /// Returns `true` when this engine natively supports live `:redef` swaps.
+    fn supports_redef(&self) -> bool {
+        false
+    }
+
     /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
     fn redef(&mut self, decl: &str) -> EngineResponse {
         EngineResponse::Error {

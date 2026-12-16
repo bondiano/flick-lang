@@ -35,6 +35,7 @@ pub enum PreambleStep {
     Decl(String),
     Handle(String),
     Provide(String),
+    Redef(String),
 }
 
 /// Checked execution plan built from the active session before spawning
@@ -277,11 +278,25 @@ fn run_plan_on_engine(
     plan: &ComparePlan,
     interrupt: &Arc<AtomicBool>,
 ) -> CompareRow {
-    for step in &plan.preamble {
+    let owned_steps;
+    let steps: &[PreambleStep] = if !engine.supports_redef()
+        && plan
+            .preamble
+            .iter()
+            .any(|s| matches!(s, PreambleStep::Redef(_)))
+    {
+        owned_steps = super::recovery::flatten_redef_preamble(&plan.preamble);
+        &owned_steps
+    } else {
+        &plan.preamble
+    };
+
+    for step in steps {
         let resp = match step {
             PreambleStep::Decl(src) => engine.eval(src, Arc::clone(interrupt)),
             PreambleStep::Handle(src) => engine.handle(src, Arc::clone(interrupt)),
             PreambleStep::Provide(src) => engine.provide(src, Arc::clone(interrupt)),
+            PreambleStep::Redef(src) => engine.redef(src),
         };
         if let Some(err_row) = preamble_failure_row(backend_name, resp) {
             return err_row;

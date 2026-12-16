@@ -27,6 +27,7 @@ pub(super) enum SavedPhraseKind {
     Expression,
     Handle,
     Provide,
+    Redef,
 }
 
 impl From<SessionPhraseKind> for SavedPhraseKind {
@@ -38,6 +39,7 @@ impl From<SessionPhraseKind> for SavedPhraseKind {
             SessionPhraseKind::Expression => Self::Expression,
             SessionPhraseKind::Handle => Self::Handle,
             SessionPhraseKind::Provide => Self::Provide,
+            SessionPhraseKind::Redef => Self::Redef,
         }
     }
 }
@@ -51,6 +53,7 @@ impl SavedPhraseKind {
             Self::Expression => "expression",
             Self::Handle => "handle",
             Self::Provide => "provide",
+            Self::Redef => "redef",
         }
     }
 }
@@ -384,6 +387,16 @@ impl ReplSession {
                                         .map_or("compile error", |d| d.message.as_str())
                                 )
                             })?;
+                    }
+                }
+                SavedPhraseKind::Redef => {
+                    if let Ok(flick_core::repl::RedefPlan::ValueSwap {
+                        targets,
+                        new_decl_source,
+                        ..
+                    }) = fresh.plan_redef(&phrase.source)
+                    {
+                        fresh.commit_redef_value(&targets, &new_decl_source);
                     }
                 }
                 SavedPhraseKind::Import

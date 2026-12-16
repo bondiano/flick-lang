@@ -118,11 +118,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn set_redef_mode(&mut self, mode: RedefMode) {
+        self.redef_mode = mode;
         self.active_mut().set_redef_mode(mode);
     }
 
     fn redef_mode(&self) -> RedefMode {
-        self.active_ref().redef_mode()
+        self.redef_mode
     }
 
     fn replay_notices(&self) -> &[String] {
@@ -267,12 +268,16 @@ impl ReplEngine for SwitchingReplEngine {
         }))
     }
 
+    fn supports_redef(&self) -> bool {
+        self.active_ref().supports_redef()
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.active_mut().redef(decl)
+        self.run_tracked(|engine| engine.redef(decl))
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.active_mut().migrate(cell, expr)
+        self.run_tracked(|engine| engine.migrate(cell, expr))
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {
@@ -284,6 +289,7 @@ impl ReplEngine for SwitchingReplEngine {
             return match entry.kind {
                 SessionPhraseKind::Handle => self.handle(&entry.source, interrupt),
                 SessionPhraseKind::Provide => self.provide(&entry.source, interrupt),
+                SessionPhraseKind::Redef => self.redef(&entry.source),
                 SessionPhraseKind::Import
                 | SessionPhraseKind::Declaration
                 | SessionPhraseKind::LetBang

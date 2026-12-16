@@ -8,7 +8,7 @@ use flick_core::repl::PrintOptions;
 
 pub use super::backend_catalog::resolve_cli_backend;
 use super::backend_engine::{BackendReplEngine, capability_label};
-use super::config::ReplayEffectsPolicy;
+use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{CompletionHandle, EngineResponse, ReplEngine, WatchReloadHandle};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::{SessionLog, restore_session};
@@ -44,6 +44,7 @@ pub struct SwitchingReplEngine {
     pub(super) max_value_bytes: usize,
     pub(super) timeout: Option<Duration>,
     pub(super) replay_effects: ReplayEffectsPolicy,
+    pub(super) redef_mode: RedefMode,
     pub(super) resolver: BackendResolver,
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
@@ -91,6 +92,7 @@ impl SwitchingReplEngine {
             max_value_bytes,
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
+            redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
@@ -118,6 +120,7 @@ impl SwitchingReplEngine {
             max_value_bytes,
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
+            redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(None)),
@@ -191,6 +194,7 @@ impl SwitchingReplEngine {
                     self.project_context.clone(),
                 );
                 let report = restore_session(&mut worker, &self.log);
+                worker.set_redef_mode(self.redef_mode);
                 worker.sync_journal(self.log.clone());
                 let summary = report.format_summary(&format!("{verb} vm"));
                 return Ok((ActiveEngine::Vm(Box::new(worker)), summary, report.warnings));

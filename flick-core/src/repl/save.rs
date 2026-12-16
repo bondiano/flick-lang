@@ -69,7 +69,9 @@ impl Session {
                         }
                     }
                 }
-                SessionPhraseKind::Declaration => decl_entries.push((idx, entry.source.as_str())),
+                SessionPhraseKind::Declaration | SessionPhraseKind::Redef => {
+                    decl_entries.push((idx, entry.source.as_str()));
+                }
                 SessionPhraseKind::LetBang => let_bangs.push(entry.source.as_str()),
                 SessionPhraseKind::Handle => handles.push(entry.source.as_str()),
                 SessionPhraseKind::Provide => provides.push(entry.source.as_str()),

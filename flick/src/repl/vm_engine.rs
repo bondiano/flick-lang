@@ -425,6 +425,10 @@ impl ReplEngine for VmReplEngine {
         self.session.tracked_file_paths()
     }
 
+    fn supports_redef(&self) -> bool {
+        true
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
         if let Some(refused) = self.refuse_while_paused() {
             return refused;

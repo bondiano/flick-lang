@@ -53,6 +53,10 @@ pub enum HistoryEntry {
         module: String,
         source: String,
     },
+    Redef {
+        module: String,
+        source: String,
+    },
 }
 
 impl HistoryEntry {
@@ -61,7 +65,8 @@ impl HistoryEntry {
             Self::Decl { module, .. }
             | Self::LetBang { module, .. }
             | Self::Handle { module, .. }
-            | Self::Provide { module, .. } => module,
+            | Self::Provide { module, .. }
+            | Self::Redef { module, .. } => module,
         }
     }
 }
@@ -93,6 +98,10 @@ impl CompareHistory {
 
     pub fn record_provide(&mut self, module: String, source: String) {
         self.entries.push(HistoryEntry::Provide { module, source });
+    }
+
+    pub fn record_redef(&mut self, module: String, source: String) {
+        self.entries.push(HistoryEntry::Redef { module, source });
     }
 
     pub fn entries(&self) -> &[HistoryEntry] {
@@ -421,6 +430,9 @@ fn build_preamble(
             }
             HistoryEntry::Provide { source, .. } => {
                 preamble.push(PreambleStep::Provide(source.clone()));
+            }
+            HistoryEntry::Redef { source, .. } => {
+                preamble.push(PreambleStep::Redef(source.clone()));
             }
         }
     }

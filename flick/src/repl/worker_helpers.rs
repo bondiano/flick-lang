@@ -121,6 +121,18 @@ pub(super) fn replay_journal_on_worker(tx: &Sender<WorkerRequest>, journal: &Ses
                     let _ = reply_rx.recv();
                 }
             }
+            SessionPhraseKind::Redef => {
+                let (reply_tx, reply_rx) = mpsc::channel();
+                if tx
+                    .send(WorkerRequest::Redef {
+                        decl: entry.source.clone(),
+                        reply: reply_tx,
+                    })
+                    .is_ok()
+                {
+                    let _ = reply_rx.recv();
+                }
+            }
             SessionPhraseKind::Handle => {
                 let (reply_tx, reply_rx) = mpsc::channel();
                 if tx

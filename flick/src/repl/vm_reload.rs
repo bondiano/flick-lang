@@ -250,6 +250,12 @@ impl VmReplEngine {
                         notices.push(format!("[reload] skipped layer {module}: {first}"));
                     }
                 }
+                HistoryEntry::Redef { module, source } => {
+                    if let EngineResponse::Error { message, .. } = fresh.redef(&source) {
+                        let first = message.lines().next().unwrap_or("redef error");
+                        notices.push(format!("[reload] skipped redef {module}: {first}"));
+                    }
+                }
                 HistoryEntry::LetBang {
                     phrase_num,
                     module,
