@@ -318,3 +318,69 @@ fn compare_pure_refuses_effectful_expression_before_running_backends() {
         "effectful expression must not run when refused by --pure"
     );
 }
+
+#[test]
+fn literalizes_multi_field_and_nested_records_with_semicolon_separators() {
+    let ctx = TypePrintContext::default();
+    let rec = PrintableValue::Record {
+        fields: vec![
+            ("a".to_owned(), PrintableValue::Number("1".to_owned())),
+            ("b".to_owned(), PrintableValue::Number("2".to_owned())),
+        ],
+        truncated: 0,
+    };
+    let lit = printable_to_flick_literal(&rec, None, &ctx).expect("record literal");
+    assert_eq!(lit, "{ a = 1; b = 2 }");
+
+    let nested = PrintableValue::Record {
+        fields: vec![
+            ("x".to_owned(), rec),
+            ("y".to_owned(), PrintableValue::Number("3".to_owned())),
+        ],
+        truncated: 0,
+    };
+    let nested_decl =
+        let_declaration_for_binder("r", &nested, None, &ctx).expect("nested record decl");
+    assert_eq!(nested_decl, "let r = { x = { a = 1; b = 2 }; y = 3 }");
+    let parsed = flick_core::syntax::parse(&nested_decl, flick_core::source::FileId::default());
+    assert!(
+        parsed.diagnostics.is_empty(),
+        "synthesized record literal must parse cleanly, got: {:?}",
+        parsed.diagnostics
+    );
+}
+
+#[test]
+fn let_bang_multi_field_record_survives_compare_and_restart() {
+    let mut engine = SwitchingReplEngine::new_vm(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+    );
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut engine,
+        &[
+            "let! r = task { { a = 1; b = 2 } }".to_owned(),
+            ":compare --backends vm r.a + r.b".to_owned(),
+            ":restart".to_owned(),
+            "r.a + r.b".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("eval phrases");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "unexpected error.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("3 : Int"),
+        "expected `3 : Int` from :compare and post-restart eval, got:\n{stdout}"
+    );
+}

@@ -99,7 +99,7 @@ const toFlickLiteralInner = (value: WireValue, atom: boolean): string | undefine
         if (rendered === undefined) return undefined;
         parts.push(`${label} = ${rendered}`);
       }
-      return `{ ${parts.join(", ")} }`;
+      return `{ ${parts.join("; ")} }`;
     }
     case "constructor": {
       if (value.fields.length === 0) return value.name;
