@@ -245,7 +245,7 @@ fn slow_completion_returns_stale_or_pending_without_blocking_and_refreshes_on_po
     );
 
     // Seed cache with a fast completion.
-    let fast = completer.complete("fast", 4);
+    let fast = complete_fresh(&mut completer, "fast", 4);
     assert!(matches!(fast, CompletionResult::Fresh { .. }));
 
     // Trigger slow completion: must return within bounded wait budget as Stale (never blocking 80ms).
