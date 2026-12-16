@@ -129,17 +129,17 @@ theorem id_eval {w : Nat} (hw : w < 2 ^ 64) :
 
 /-! ## The bodies -/
 
-theorem leaf3 : Leaf P 3 Captured.body_3 [v64 0] (.bool isTaggedLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf4 : Leaf P 4 Captured.body_4 [v64 0] (.bool isF64Leaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf5 : Leaf P 5 Captured.body_5 [v64 0] (.scalar tagLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf6 : Leaf P 6 Captured.body_6 [v64 0] (.scalar payloadLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf7 : Leaf P 7 Captured.body_7 [v64 0] (.scalar payload32Leaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf8 : Leaf P 8 Captured.body_8 [v64 0] (.scalar subtagLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf21 : Leaf P 21 Captured.body_21 [v64 0] (.bool isTaggedLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf22 : Leaf P 22 Captured.body_22 [v64 0] (.scalar tagLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf23 : Leaf P 23 Captured.body_23 [v64 0] (.scalar payload32Leaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf24 : Leaf P 24 Captured.body_24 [v64 0] (.scalar innerLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf25 : Leaf P 25 Captured.body_25 [v64 0] (.scalar idLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf5 : Leaf P 5 Captured.body_5 [v64 0] (.bool isTaggedLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf6 : Leaf P 6 Captured.body_6 [v64 0] (.bool isF64Leaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf7 : Leaf P 7 Captured.body_7 [v64 0] (.scalar tagLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf8 : Leaf P 8 Captured.body_8 [v64 0] (.scalar payloadLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf9 : Leaf P 9 Captured.body_9 [v64 0] (.scalar payload32Leaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf10 : Leaf P 10 Captured.body_10 [v64 0] (.scalar subtagLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf23 : Leaf P 23 Captured.body_23 [v64 0] (.bool isTaggedLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf24 : Leaf P 24 Captured.body_24 [v64 0] (.scalar tagLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf25 : Leaf P 25 Captured.body_25 [v64 0] (.scalar payload32Leaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf26 : Leaf P 26 Captured.body_26 [v64 0] (.scalar innerLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf27 : Leaf P 27 Captured.body_27 [v64 0] (.scalar idLeaf) := ⟨rfl, rfl, rfl⟩
 
 theorem args {w : Nat} (hw : w < 2 ^ 64) : [v64 0].map (SymVal.eval (env w)) = [Spec.u64 w] := by
   show [(v64 0).eval _] = _
@@ -166,30 +166,30 @@ theorem reads :
     Spec.Word1 P "rust-path-v1::value::nominal_inner_tag"
       (fun w => Spec.u64 (Spec.nominalInnerOf w)) ∧
     Spec.Word1 P "rust-path-v1::value::nominal_tag_id" (fun w => Spec.u32 (Spec.nominalIdOf w)) :=
-  ⟨word1 leaf3 rfl rfl (fun _ hw => isTagged_eval hw), word1 leaf4 rfl rfl (fun _ hw => isF64_eval hw),
-   word1 leaf5 rfl rfl (fun _ hw => tag_eval hw), word1 leaf6 rfl rfl (fun _ hw => payload_eval hw),
-   word1 leaf7 rfl rfl (fun _ hw => payload32_eval hw),
-   word1 leaf8 rfl rfl (fun _ hw => subtag_eval hw),
-   word1 leaf21 rfl rfl (fun _ hw => isTagged_eval hw),
-   word1 leaf22 rfl rfl (fun _ hw => tag_eval hw),
-   word1 leaf23 rfl rfl (fun _ hw => payload32_eval hw),
-   word1 leaf24 rfl rfl (fun _ hw => inner_eval hw), word1 leaf25 rfl rfl (fun _ hw => id_eval hw)⟩
+  ⟨word1 leaf5 rfl rfl (fun _ hw => isTagged_eval hw), word1 leaf6 rfl rfl (fun _ hw => isF64_eval hw),
+   word1 leaf7 rfl rfl (fun _ hw => tag_eval hw), word1 leaf8 rfl rfl (fun _ hw => payload_eval hw),
+   word1 leaf9 rfl rfl (fun _ hw => payload32_eval hw),
+   word1 leaf10 rfl rfl (fun _ hw => subtag_eval hw),
+   word1 leaf23 rfl rfl (fun _ hw => isTagged_eval hw),
+   word1 leaf24 rfl rfl (fun _ hw => tag_eval hw),
+   word1 leaf25 rfl rfl (fun _ hw => payload32_eval hw),
+   word1 leaf26 rfl rfl (fun _ hw => inner_eval hw), word1 leaf27 rfl rfl (fun _ hw => id_eval hw)⟩
 
-theorem verified3 : BodyVerified P 3 Captured.body_3 (fun _ => True) := verified leaf3 (cover64 rfl)
-theorem verified4 : BodyVerified P 4 Captured.body_4 (fun _ => True) := verified leaf4 (cover64 rfl)
 theorem verified5 : BodyVerified P 5 Captured.body_5 (fun _ => True) := verified leaf5 (cover64 rfl)
 theorem verified6 : BodyVerified P 6 Captured.body_6 (fun _ => True) := verified leaf6 (cover64 rfl)
 theorem verified7 : BodyVerified P 7 Captured.body_7 (fun _ => True) := verified leaf7 (cover64 rfl)
 theorem verified8 : BodyVerified P 8 Captured.body_8 (fun _ => True) := verified leaf8 (cover64 rfl)
-theorem verified21 : BodyVerified P 21 Captured.body_21 (fun _ => True) :=
-  verified leaf21 (cover64 rfl)
-theorem verified22 : BodyVerified P 22 Captured.body_22 (fun _ => True) :=
-  verified leaf22 (cover64 rfl)
+theorem verified9 : BodyVerified P 9 Captured.body_9 (fun _ => True) := verified leaf9 (cover64 rfl)
+theorem verified10 : BodyVerified P 10 Captured.body_10 (fun _ => True) := verified leaf10 (cover64 rfl)
 theorem verified23 : BodyVerified P 23 Captured.body_23 (fun _ => True) :=
   verified leaf23 (cover64 rfl)
 theorem verified24 : BodyVerified P 24 Captured.body_24 (fun _ => True) :=
   verified leaf24 (cover64 rfl)
 theorem verified25 : BodyVerified P 25 Captured.body_25 (fun _ => True) :=
   verified leaf25 (cover64 rfl)
+theorem verified26 : BodyVerified P 26 Captured.body_26 (fun _ => True) :=
+  verified leaf26 (cover64 rfl)
+theorem verified27 : BodyVerified P 27 Captured.body_27 (fun _ => True) :=
+  verified leaf27 (cover64 rfl)
 
 end Proof.ValueRead

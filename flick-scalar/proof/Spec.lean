@@ -133,6 +133,8 @@ def property (p : Program) : Prop :=
   IntOp p "rust-path-v1::numeric::int_add" (fun a b => Flick.FixedWidth.wrap 32 true (a + b)) ∧
   IntOp p "rust-path-v1::numeric::int_sub" (fun a b => Flick.FixedWidth.wrap 32 true (a - b)) ∧
   IntOp p "rust-path-v1::numeric::int_mul" (fun a b => Flick.FixedWidth.wrap 32 true (a * b)) ∧
+  IntOp p "rust-path-v1::numeric::int_div" (Flick.FixedWidth.safeDiv 32 true) ∧
+  IntOp p "rust-path-v1::numeric::int_rem" (Flick.FixedWidth.safeRem 32 true) ∧
   Values p ∧ Reversible
 
 def specs : Specs := ⟨fun _ _ => True, property⟩
