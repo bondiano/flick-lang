@@ -5,6 +5,11 @@ use std::sync::Arc;
 use flick_core::diagnostics::{Diagnostic, Severity};
 use flick_core::repl::{DependentPhrase, IncompatibleDef, ProjectRevision, ReplCompletion};
 
+/// Standard refusal returned by commands that mutate or reset session state
+/// while a phrase is paused at a CLI debugger breakpoint.
+pub(super) const PAUSED_SESSION_REFUSAL: &str =
+    "a phrase is paused: `:continue` or `:abort` it first";
+
 /// Thread-safe handle querying live-session completions while the interactive
 /// editor is waiting for input.
 pub type CompletionHandle = Arc<dyn Fn(&str, u32, bool) -> Vec<ReplCompletion> + Send + Sync>;

@@ -61,7 +61,7 @@ pub(super) fn output(result: String) -> EngineResponse {
 
 /// What a command that changes the session answers while a phrase is
 /// paused: the paused evaluation holds the session's globals.
-pub(super) const PAUSED: &str = "a phrase is paused: `:continue` or `:abort` it first";
+pub(super) const PAUSED: &str = super::engine_types::PAUSED_SESSION_REFUSAL;
 
 /// Resolves a CLI `:break` target against `session`'s scope and loaded source files.
 pub(super) fn resolve_cli_target(

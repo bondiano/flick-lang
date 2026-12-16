@@ -154,6 +154,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         let config = CompareConfig {
             print_options: self.print_options,
             max_value_bytes: self.max_value_bytes,
@@ -168,6 +174,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn switch_backend(&mut self, name: &str) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         self.combined_notices.clear();
         let name = name.trim();
         match self.open_and_restore(name, "switched backend to", false) {
@@ -191,6 +203,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn restart(&mut self) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         self.combined_notices.clear();
         let name = self.active_name.clone();
         let dropped = dropped_breakpoints(self.active_mut());

@@ -4,11 +4,13 @@
 //! all earlier session phrases without mutating session state, scope, or the
 //! shared module cache.
 
+use std::collections::BTreeSet;
+
 use super::analysis::inspect_task;
 use super::let_bang::{has_top_let_bang, is_internal_binding};
-use super::render::starts_declaration;
+use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
-use crate::diagnostics::Diagnostic;
+use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Namespace;
 use crate::project::{Compilation, ModuleCache, TargetOverride};
 use crate::source::FileId;
@@ -113,6 +115,74 @@ impl Session {
             expression,
             entry_names,
             is_task,
+            signature,
+            value_type,
+            input: file,
+        })
+    }
+
+    /// Checks a user expression evaluated while paused at a debugger breakpoint,
+    /// wrapping `input` in generated `prefix` / `suffix` lambda syntax so
+    /// diagnostics map exclusively onto the raw `input` and synthetic unused
+    /// frame-parameter warnings (`FLICK-R013`) are dropped.
+    ///
+    /// # Errors
+    /// Returns placed diagnostics when `input` is a declaration or fails
+    /// parsing/typechecking.
+    pub fn check_frame_expression(
+        &mut self,
+        prefix: &str,
+        input: &str,
+        suffix: &str,
+    ) -> Result<CheckedView, Vec<Diagnostic>> {
+        let qid = self.next_query_id();
+        let path = self.repl_module_path(VIEW_MODULE);
+        let file = self.sources.add(format!("<repl:view:{qid}>"), input);
+        let parsed = parse_repl_phrase(input, file);
+        if !input.trim().is_empty()
+            && (has_top_let_bang(&parsed.tree)
+                || parsed.diagnostics.is_empty()
+                || starts_declaration(input, file))
+        {
+            return Err(vec![self.input_error(
+                file,
+                "cannot evaluate declarations while paused at a breakpoint; pass an expression"
+                    .to_owned(),
+            )]);
+        }
+
+        let mut own = BTreeSet::new();
+        own.insert((Space::Value, "it".to_owned()));
+        let head = format!(
+            "module {VIEW_MODULE} exposing (..)\n{}",
+            self.scope_imports(&own, &[])
+        );
+        let previous_it = self
+            .scope
+            .names
+            .get(&(Space::Value, "it".to_owned()))
+            .map(|(_, m)| m.clone());
+        let initial_layout =
+            Layout::frame_expression(&head, prefix, input, suffix, previous_it.as_deref());
+        let mut cache = ModuleCache::default();
+        let (layout, diagnostics, compilation) =
+            self.check_and_sign_with(&path, initial_layout, None, Some(&mut cache));
+        self.files.remove(&path);
+
+        let mut placed = self.place(diagnostics, &path, &layout, file);
+        self.attach_definition_labels(&mut placed, input, file, true);
+        if placed.iter().any(|d| d.severity == Severity::Error) {
+            return Err(placed);
+        }
+
+        let value_type = Self::binding_scheme(&compilation, VIEW_MODULE, "it");
+        let signature = value_type.as_ref().map(show_signature);
+        Ok(CheckedView {
+            module: VIEW_MODULE.to_owned(),
+            compilation,
+            expression: true,
+            entry_names: vec!["it".to_owned()],
+            is_task: false,
             signature,
             value_type,
             input: file,

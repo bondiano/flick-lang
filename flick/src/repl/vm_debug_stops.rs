@@ -305,22 +305,35 @@ impl VmReplEngine {
         input: &str,
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
+        self.last_diagnostics.clear();
         // The types a frame shows may name a type out of scope at the prompt,
         // such as a loaded module's: then the phrase checks with inferred ones.
-        let (source, names) = match self.host.debug_frame_function(input, true) {
-            Ok(pair) => pair,
+        let (prefix, suffix, names) = match self.host.debug_frame_wrapper(true) {
+            Ok(triple) => triple,
             Err(message) => return error(message),
         };
-        let checked = match self.session.check_view(&source, None) {
+        let checked = match self.session.check_frame_expression(&prefix, input, &suffix) {
             Ok(checked) => checked,
             Err(diagnostics) => {
-                let (plain, _) = match self.host.debug_frame_function(input, false) {
-                    Ok(pair) => pair,
+                let (plain_prefix, plain_suffix, _) = match self.host.debug_frame_wrapper(false) {
+                    Ok(triple) => triple,
                     Err(message) => return error(message),
                 };
-                match self.session.check_view(&plain, None) {
-                    Ok(checked) if plain != source => checked,
-                    _ => return error(self.render_diagnostics(&diagnostics)),
+                if plain_prefix != prefix || plain_suffix != suffix {
+                    match self
+                        .session
+                        .check_frame_expression(&plain_prefix, input, &plain_suffix)
+                    {
+                        Ok(checked) => checked,
+                        Err(_) => {
+                            self.last_diagnostics =
+                                super::engine::extract_structured_diags(&diagnostics);
+                            return error(self.render_diagnostics(&diagnostics));
+                        }
+                    }
+                } else {
+                    self.last_diagnostics = super::engine::extract_structured_diags(&diagnostics);
+                    return error(self.render_diagnostics(&diagnostics));
                 }
             }
         };

@@ -465,6 +465,9 @@ impl VmReplEngine {
     }
 
     pub(super) fn prepare_vm_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        if self.host.is_paused() {
+            return Err(super::vm_breakpoints::PAUSED.to_owned());
+        }
         build_compare_plan(
             &mut self.session,
             &mut self.compare_history,
