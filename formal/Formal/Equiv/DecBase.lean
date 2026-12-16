@@ -135,7 +135,7 @@ theorem Sim.dec_base_sz : ∀ (n : Nat) {W : World} {x : Pos} {r t : Tm}, t.sz �
       first
         | exact (hrv (by constructor)).elim
         | exact .inr (.inl ⟨W', μ, [], _, RJ.refl _ _, .nil, OkE.nil,
-            Sim.mono hW (by constructor <;> first | assumption | decide), fun _ _ h => by cases h⟩)
+            Sim.mono hW (by constructor! <;> first | assumption | decide), fun _ _ h => by cases h⟩)
 
 theorem Sim.dec_base {x : Pos} {r t : Tm} (h : Sim W x r t) (hx : x = .any) (hrv : ¬ Value r)
     (hr : ∀ f a, r = .app f a → Value f ∧ Value a) (hrc : ∀ l e a, r ≠ .rcons l e a)

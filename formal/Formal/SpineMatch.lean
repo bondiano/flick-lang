@@ -23,7 +23,7 @@ inductive SpTy (S : Sig) (K : Name) (us : List Ty) : Pat → Ty → List Ty → 
 theorem PatsTy.spTy {K : Name} {us qs xs Δ} (h : PatsTy S qs xs Δ) :
     ∀ {p r Δ₀}, SpTy S K us p (Ty.arrows xs r) Δ₀ → SpTy S K us (qs.foldl .app p) r (Δ₀ ++ Δ) := by
   induction h with
-  | nil => intro p r Δ₀ h; simpa using h
+  | nil => intro p r Δ₀ h; simpa [Ty.arrows] using h
   | cons hq _ ih => intro p r Δ₀ h; simpa [List.foldl, List.append_assoc] using ih (.app h hq)
 
 theorem matchP_foldl_head {h : Tm} : ∀ (qs : List Pat) (p : Pat) {v δ},

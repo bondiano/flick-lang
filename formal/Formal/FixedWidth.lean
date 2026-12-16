@@ -218,7 +218,7 @@ theorem checkedDiv_min_neg_one_none (w : Nat) :
     simp only [minVal, maxVal, ↓reduceIte]
     omega
   simp only [checkedDiv, show (-1 : Int) ≠ 0 by omega, ↓reduceIte, htd]
-  rw [if_neg hnot]
+  rw [ite_eq_right hnot]
 
 /-- Shift count masked modulo bit-width `w`. -/
 def maskShift (w : Nat) (n : Int) : Nat :=

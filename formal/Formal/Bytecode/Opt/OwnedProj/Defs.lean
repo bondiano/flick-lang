@@ -106,7 +106,7 @@ theorem getFunction_optimizeOwnedProj {bp : BProgram}
     (optimizeOwnedProj bp).getFunction code =
       (bp.getFunction code).map optimizeOwnedProjFn := by
   unfold optimizeOwnedProj
-  rw [if_pos hcan]
+  rw [ite_eq_left hcan]
   unfold BProgram.getFunction
   exact find?_map_snd_eq (fun a => a == code) optimizeOwnedProjFn bp.functions
 

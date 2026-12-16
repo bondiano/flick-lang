@@ -12,16 +12,20 @@ mod retry;
 mod walk;
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, DefaultHasher};
 
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Pat};
 
 pub use self::retry::RetryTracker;
 use super::materialize::{MaterializeContext, expr_cost};
 use super::pattern::{PatMatch, match_pat};
+use super::telemetry::{
+    BodyKey, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry, callee_label,
+};
 use super::value::{DictEnv, Env, Value};
 use super::{
     DefTable, EvalBudget, EvalConfig, EvalCounters, EvalOutcome, PrimitiveEval, StopReason,
-    evaluate,
+    evaluate, evaluate_with_telemetry,
 };
 use crate::Known;
 use crate::opt::walk::Arity;
@@ -82,6 +86,7 @@ pub fn run_module_pass(
         module_steps_remaining,
         retries,
         counters,
+        None,
         &mut fresh,
         true,
     )
@@ -102,6 +107,7 @@ pub(crate) fn run_module_pass_with_opt(
     module_steps_remaining: &mut u32,
     retries: &mut RetryTracker,
     counters: &mut EvalCounters,
+    telemetry: Option<&mut EvalTelemetry>,
     fresh: &mut usize,
     preserve_types: bool,
 ) -> bool {
@@ -109,6 +115,7 @@ pub(crate) fn run_module_pass_with_opt(
         return false;
     }
     let defs = DefTable::build_with_exports(module, lookup, definitions, export_generics, lang);
+    let body_labels = telemetry.as_ref().map(|_| defs.body_labels());
     let analysis = analyze_module(module, exported);
     let current_module = module.name.clone();
     let mat_ctx = MaterializeContext {
@@ -119,6 +126,7 @@ pub(crate) fn run_module_pass_with_opt(
 
     let mut ctx = PassCtx {
         defs: &defs,
+        body_labels: body_labels.as_ref(),
         lang,
         primitives,
         config,
@@ -131,6 +139,7 @@ pub(crate) fn run_module_pass_with_opt(
         module_steps_remaining,
         retries,
         counters,
+        telemetry,
         fresh,
         preserve_types,
         changed: false,
@@ -153,6 +162,8 @@ pub(crate) fn run_module_pass_with_opt(
 
 pub(super) struct PassCtx<'a, 'b> {
     pub(super) defs: &'a DefTable,
+    pub(super) body_labels:
+        Option<&'a HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>>,
     pub(super) lang: &'a Known<'a>,
     pub(super) primitives: &'b dyn PrimitiveEval,
     pub(super) config: &'b EvalConfig,
@@ -165,6 +176,7 @@ pub(super) struct PassCtx<'a, 'b> {
     pub(super) module_steps_remaining: &'b mut u32,
     pub(super) retries: &'b mut RetryTracker,
     pub(super) counters: &'b mut EvalCounters,
+    pub(super) telemetry: Option<&'b mut EvalTelemetry>,
     pub(super) fresh: &'b mut usize,
     pub(super) preserve_types: bool,
     pub(super) changed: bool,
@@ -247,6 +259,30 @@ impl<'a> PassCtx<'a, '_> {
         self.try_eval_expr(e, env, false)
     }
 
+    fn record_early_skip(
+        &mut self,
+        e: &Expr,
+        kind: EvalDecisionKind,
+        orig_nodes: u32,
+        reason: StopReason,
+    ) {
+        self.counters.record_stop(reason);
+        if let Some(t) = self.telemetry.as_deref_mut() {
+            t.record_trial(EvalDecision {
+                span: e.span,
+                kind,
+                callee: callee_label(e),
+                outcome: EvalDecisionOutcome::Declined(reason),
+                steps: 0,
+                constructed_bytes: 0,
+                peak_frame_depth: 0,
+                orig_nodes,
+                residual_nodes: None,
+                residual_bytes: None,
+            });
+        }
+    }
+
     fn try_eval_expr<'e>(
         &mut self,
         e: &'e mut Expr,
@@ -256,51 +292,95 @@ impl<'a> PassCtx<'a, '_> {
     where
         'a: 'e,
     {
-        if *self.module_steps_remaining == 0 {
-            self.counters.record_stop(StopReason::ModuleBudget);
-            return EvalAttempt::Stopped;
-        }
+        let span = e.span;
+        let kind = if credit_removed_def {
+            EvalDecisionKind::CallSite
+        } else {
+            EvalDecisionKind::Compound
+        };
         let orig = expr_cost(e);
-        if self.retries.should_skip(e, orig.nodes, self.config) {
-            self.counters.record_stop(StopReason::RetryCap);
+        if *self.module_steps_remaining == 0 {
+            self.record_early_skip(e, kind, orig.nodes, StopReason::ModuleBudget);
             return EvalAttempt::Stopped;
         }
+        if self.retries.should_skip(e, orig.nodes, self.config) {
+            self.record_early_skip(e, kind, orig.nodes, StopReason::RetryCap);
+            return EvalAttempt::Stopped;
+        }
+        let callee = self.telemetry.as_ref().and_then(|_| callee_label(e));
         let removed_credit = if credit_removed_def {
             self.removed_def_credit(e)
         } else {
             0
         };
-        let mut budget = EvalBudget::new(self.config, *self.module_steps_remaining);
-        let replacement = {
-            let outcome = evaluate(
+        let steps_before = *self.module_steps_remaining;
+        let mut budget = EvalBudget::new(self.config, steps_before);
+        let (replacement, peak_depth) = {
+            let (outcome, peak_depth) = evaluate_with_telemetry(
                 e,
                 self.defs,
                 env.clone(),
-                DictEnv::default(),
+                &DictEnv::default(),
                 self.lang,
                 self.primitives,
                 &mut budget,
+                self.body_labels,
+                self.telemetry.as_deref_mut(),
             );
             *self.module_steps_remaining = budget.module_steps_remaining;
-            match outcome {
-                EvalOutcome::Stopped(reason) => Err((reason, false)),
+            let res = match outcome {
+                EvalOutcome::Stopped(reason) => Err((reason, false, None)),
                 EvalOutcome::Known(val) => {
                     self.materialize_outcome(e, env, orig, removed_credit, &val)
                 }
-            }
+            };
+            (res, peak_depth)
         };
+        let steps_used = steps_before.saturating_sub(budget.module_steps_remaining);
+        let bytes_used = self
+            .config
+            .max_constructed_bytes
+            .saturating_sub(budget.bytes_remaining);
         match replacement {
-            Ok(mut new_expr) => {
+            Ok((mut new_expr, res_nodes, res_bytes)) => {
                 if self.preserve_types && new_expr.ty.is_none() {
                     new_expr.ty.clone_from(&e.ty);
                 }
                 *e = new_expr;
                 self.changed = true;
                 self.counters.record_success();
+                if let Some(t) = self.telemetry.as_deref_mut() {
+                    t.record_trial(EvalDecision {
+                        span,
+                        kind,
+                        callee,
+                        outcome: EvalDecisionOutcome::Accepted,
+                        steps: steps_used,
+                        constructed_bytes: bytes_used,
+                        peak_frame_depth: peak_depth,
+                        orig_nodes: orig.nodes,
+                        residual_nodes: Some(res_nodes),
+                        residual_bytes: Some(res_bytes),
+                    });
+                }
                 EvalAttempt::Replaced
             }
-            Err((reason, evaluated_known)) => {
+            Err((reason, evaluated_known, residual)) => {
                 self.counters.record_stop(reason);
+                if let Some(t) = self.telemetry.as_deref_mut() {
+                    t.record_trial(EvalDecision {
+                        span,
+                        kind,
+                        callee,
+                        outcome: EvalDecisionOutcome::Declined(reason),
+                        steps: steps_used,
+                        constructed_bytes: bytes_used,
+                        peak_frame_depth: peak_depth,
+                        orig_nodes: orig.nodes,
+                        residual_nodes: residual.map(|(n, _)| n),
+                        residual_bytes: residual.map(|(_, b)| b),
+                    });
+                }
                 if !evaluated_known || reason == StopReason::ResidualGrowth {
                     self.retries.record_failure(e, orig.nodes);
                 }

@@ -159,7 +159,7 @@ theorem shortApply_sim (bp : BProgram) : PassSim bp (inlineShortApplies bp) := b
                               · exact codeAvoidsPc_getElem ha6 hins 6 ht rfl
                             exact oneStep hins_eq hnx htg_all
   · unfold inlineShortApplies
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `inlineShortApplies` (`#981` Commit 3). -/

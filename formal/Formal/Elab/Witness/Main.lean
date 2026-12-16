@@ -50,7 +50,7 @@ theorem doOk_pure (c I J : Nat) (hI : insts I = some ⟨cApp, [.con c], [], []�
   have hp : ∀ Γ (x : Exp) a (x' : Tm), (∀ n, ¬ a.Shown n) → Elab P Γ [] x a .P x' →
       Elab P Γ [] (.app (.meth 1) x) (appQ (.con c) .cnil a) .P (.app (.meth (.dict (.inst I)) 1) x') :=
     fun Γ x a x' ha hx => .app (elab_meth (Γ := Γ) S.hPure rfl (ts := [.con c, .cnil, a]) rfl
-      (by simpa [Cn.subst, Ty.subst, inst] using hA [])
+      (by simpa [Cn.subst, Ty.subst, inst, S] using hA [])
       (τ := arrP a (appQ (.con c) .cnil a)) rfl
       (Bounds.hold_one fun n hn => (ha n (by simpa [Ty.subst, inst] using hn)).elim)) hx (.inl rfl)
   exact .bind (.inst_eq (σ := Ty.var) (ds := []) hJ rfl rfl .nil)

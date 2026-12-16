@@ -47,7 +47,7 @@ theorem stepIntrinsic_rel (htr : translate p = .ok bp) {s b : State} (ho : Outsi
         simp only [List.length_range, hn]
         by_cases h2 : fn.params.length = 2
         · have hlen : fn.params.length = [vals.headD Val.unit, Val.unit].length := by simp [h2]
-          simp only [h2, beq_self_eq_true, if_true]
+          simp only [h2, beq_self_eq_true, ite_true]
           refine ⟨?_, none, ⟨rfl, rfl⟩, trivial⟩
           have := enterFrame_rel hbf hok hlen .top .top s.currentEvidence
           rw [hn, h2] at this

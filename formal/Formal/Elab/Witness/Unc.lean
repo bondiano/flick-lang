@@ -139,7 +139,8 @@ theorem typ_frBody {e : Ty} {A : Flick.Ty} {C0 : Caps} {φ} :
         (.acons (.adt (.app (.head (K := "Err") (ts := [.tvar 0]) (us := [tc "Errors" [trT N e], A]) rfl
           Sig.inj_plain rfl) .var) (tcon_hd _ _))
           (.raiseAdt (typ_var_mono rfl) (tcon_hd _ _)
-            ⟨fun _ h => h.elim, fun x hx => .inr (by simpa [instT, Flick.Ty.substT] using hx)⟩)
+            ⟨fun _ h => h.elim, fun x hx => .inr (by
+              simp [instT, Flick.Ty.substT] at hx ⊢; exact hx)⟩)
           .anil))
       (.inl (exh_ctors hall_res _)))
     (fun h => by simp [Flick.Tm.Has] at h) .refl

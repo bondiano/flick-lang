@@ -290,10 +290,10 @@ theorem Ctx.unproj {d w e₁ e₂ C₁ C₂ : Tm} {l : Label} (h : Ctx e₁ e₂
     by_cases hp : b = d ∧ l₀ = l
     · obtain ⟨rfl, rfl⟩ := hp
       obtain rfl := hb.eq_of_sz h₁
-      rw [if_pos ⟨rfl, rfl⟩]; exact Ctx.refl hw
+      rw [ite_eq_left ⟨rfl, rfl⟩]; exact Ctx.refl hw
     · have hp' : ¬ (b' = d ∧ l₀ = l) := fun ⟨hb', hl⟩ => by
         subst hb'; exact hp ⟨hb.symm.eq_of_sz h₂, hl⟩
-      rw [if_neg hp, if_neg hp']; exact .proj ih
+      rw [ite_eq_right hp, ite_eq_right hp']; exact .proj ih
   | _ => (try simp only [Tm.unproj]) <;> constructor <;> assumption
 
 theorem Prog.unproj {root : Roots} {d w C : Tm} {l : Label} (p : Prog S root C) (hs : C.Src)

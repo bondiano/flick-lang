@@ -186,7 +186,7 @@ theorem Ty.inst_substT (t : Ty) (σ : Atom → Ty) (ts : List Ty) :
   | v i =>
     by_cases hi : i < ts.length
     · simp [hi, Ty.substT, instT, liftT]
-    · simp only [liftT, instT, hi, if_false]
+    · simp only [liftT, instT, hi, ite_false]
       exact Ty.up_substT _ _ _ (by simp)
   | r p => simp only [liftT, instT, Ty.substT]; exact Ty.up_substT _ _ _ (by simp)
 
@@ -316,7 +316,7 @@ theorem Ty.asStage_substS (σ : Atom → Ty) (φ : Ty) : (φ.substS σ).asStage 
 
 theorem Ty.asStage_substT {φ : Ty} (σ : Atom → Ty) (h : φ.isStage = true) :
     (φ.substT σ).asStage = φ.asStage.substT σ := by
-  have := Ty.asStage_substS σ φ; simp only [Ty.substS, h, if_true] at this; exact this
+  have := Ty.asStage_substS σ φ; simp only [Ty.substS, h, ite_true] at this; exact this
 
 /-- What a substituted row term stands for, read from right to left: the form the typing
 rules write after a substitution. -/

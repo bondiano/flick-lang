@@ -55,7 +55,7 @@ theorem NoNames.lift {σ : Atom → Ty} (h : NoNames σ) (k : Nat) : NoNames (li
   | v i =>
     by_cases hik : i < k
     · simp [liftT, hik, Ty.asRow_tvar] at hb
-    · simp only [liftT, hik, if_false] at hb; exact h.up k _ N c hb
+    · simp only [liftT, hik, ite_false] at hb; exact h.up k _ N c hb
   | r q => exact h.up k _ N c hb
 
 theorem shift_lift (k : Nat) (σ : Atom → Ty) (a : Atom) :
@@ -79,7 +79,7 @@ theorem Fits.lift {σ : Atom → Ty} {e : Tm} (h : Fits σ e) (k : Nat) : Fits (
     | v i =>
       by_cases hik : i < k
       · simp [liftT, hik] at hb
-      · simp only [liftT, hik, if_false] at hb
+      · simp only [liftT, hik, ite_false] at hb
         exact absurd (h.2.1 hi _ p (key _ hb)) (by simp)
     | r q => simp only [liftT] at hb; exact h.2.1 hi _ p (key _ hb)
   · have up : ∀ b', (σ b').up k = liftT k σ b → σ b = σ b → (liftT k σ b) = a.ty := by
@@ -90,9 +90,9 @@ theorem Fits.lift {σ : Atom → Ty} {e : Tm} (h : Fits σ e) (k : Nat) : Fits (
     cases b with
     | v i =>
       by_cases hik : i < k
-      · simp only [liftT, hik, if_true] at hb ⊢
+      · simp only [liftT, hik, ite_true] at hb ⊢
         simp [Ty.reach] at hb; subst hb; rfl
-      · simp only [liftT, hik, if_false] at hb ⊢
+      · simp only [liftT, hik, ite_false] at hb ⊢
         have := up (.v (i - k)) (by simp [liftT, hik]) rfl
         simpa [liftT, hik] using this
     | r q => exact up (.r q) (by simp [liftT]) rfl

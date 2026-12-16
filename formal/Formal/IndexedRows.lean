@@ -75,7 +75,7 @@ theorem Ty.bound_int_not_bool (S : Name) :
     ¬ Ty.Equiv ((Ty.ref body).substT (instT [.base .int]))
       ((Ty.ref body).substT (instT [.base .bool])) := by
   intro body h
-  simp only [body, Ty.substT, Ty.isStage, if_true, Ty.nm1, liftT, instT] at h
+  simp only [body, Ty.substT, Ty.isStage, ite_true, Ty.nm1, liftT, instT] at h
   simp at h
   cases h.form with
   | rows hr _ => cases hr
@@ -89,7 +89,7 @@ theorem Ty.bound_int_not_bool (S : Name) :
         have := congrArg Stage.svc hφ.asStage
         have hi : (Ty.rnm S (.tapp (.adt S) (.base .int))).asRow
             (.nm S (Ty.tapp (.adt S) (.base .int)).classOf) := .inl rfl
-        have hb := Eq.mp (congrFun this _) (by simpa [Ty.up, Ty.ren, Atom.up, Atom.ty] using hi)
+        have hb := Eq.mp (congrFun this _) (by simpa [Ty.up, Ty.ren, Atom.up, Atom.ty, Stage.svc] using hi)
         simp only [Ty.asStage, Stage.svc, Ty.asRow, Row.union, Row.inst, Row.ofCaps,
           Elem.nm.injEq, true_and, or_false] at hb
         have := Ty.classOf_eq.mp hb

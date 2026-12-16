@@ -67,7 +67,7 @@ theorem Local.held {φ φ' : Fiber T V} (hl : Local K L C φ φ')
     (h : (φ.stack.filterMap Frame.held).Nodup) : (φ'.stack.filterMap Frame.held).Nodup := by
   cases hl with
   | resume _ hs | then_ _ hs | acqFail _ hs | parDone _ hs | parEarly _ _ hs => exact held_pop hs h
-  | acquire | join | par | modRead => simpa [Frame.held] using h
+  | acquire | join | par | modRead => simpa [Frame.held, List.filterMap_cons] using h
   | _ => exact h
 
 set_option maxHeartbeats 1000000 in

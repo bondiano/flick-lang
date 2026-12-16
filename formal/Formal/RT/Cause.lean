@@ -132,9 +132,9 @@ theorem nf_nil : NF ([] : Cause V) := rfl
 theorem comb_nf {a b : Cause V} (ha : NF a) (hb : NF b) : comb a b = nub (a ++ b) := by
   unfold comb
   by_cases h₁ : a = []
-  · subst h₁; simp only [if_true, List.nil_append]; exact hb.symm
+  · subst h₁; simp only [ite_true, List.nil_append]; exact hb.symm
   · by_cases h₂ : b = []
-    · subst h₂; simp only [h₁, if_true, if_false, List.append_nil]; exact ha.symm
+    · subst h₂; simp only [h₁, ite_true, ite_false, List.append_nil]; exact ha.symm
     · simp [h₁, h₂]
 
 theorem nf_comb {a b : Cause V} (ha : NF a) (hb : NF b) : NF (comb a b) := by
@@ -206,8 +206,8 @@ theorem head_comb (a b : Cause V) :
   by_cases h₁ : a = []
   · subst h₁; simp [head]
   · by_cases h₂ : b = []
-    · subst h₂; simp only [h₁, if_true, if_false]; cases head a <;> rfl
-    · simp only [h₁, h₂, if_false, head_nub, head_append]
+    · subst h₂; simp only [h₁, ite_true, ite_false]; cases head a <;> rfl
+    · simp only [h₁, h₂, ite_false, head_nub, head_append]
 
 /-- A cause as Go stores it: a binary tree read by `reasons()` (`cause.go:11-61`). -/
 inductive CTree (V : Type) where

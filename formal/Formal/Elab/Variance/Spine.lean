@@ -121,7 +121,7 @@ theorem Ty.unspine_foldl (us : List Ty) : ∀ (acc : Ty) (T : Nat) (vs : List Ty
     simpa using this
 
 theorem Ty.unspine_tcon (T : Nat) (us : List Ty) : (Ty.tcon T us).unspine = some (T, us) := by
-  simpa using Ty.unspine_foldl us (.con T) T [] rfl
+  simpa [Ty.tcon] using Ty.unspine_foldl us (.con T) T [] rfl
 
 theorem Ty.unspine_eq {t : Ty} {T : Nat} {us : List Ty} (h : t.unspine = some (T, us)) :
     t = Ty.tcon T us := by

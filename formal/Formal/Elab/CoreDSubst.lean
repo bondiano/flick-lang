@@ -19,11 +19,11 @@ theorem liftS_succ (m : Nat) (σ : Nat → Flick.Tm) (i : Nat) :
     liftS m (liftS 1 σ) i = liftS (m + 1) σ i := by
   simp only [liftS]
   by_cases h : i < m
-  · rw [if_pos h, if_pos (show i < m + 1 by omega)]
-  · rw [if_neg h]
+  · rw [ite_eq_left h, ite_eq_left (show i < m + 1 by omega)]
+  · rw [ite_eq_right h]
     by_cases h' : i < m + 1
-    · rw [if_pos h', if_pos (by omega : i - m < 1)]; simp only [Flick.Tm.rename]; congr 1; omega
-    · rw [if_neg h', if_neg (by omega : ¬ i - m < 1), Flick.Tm.rename_rename,
+    · rw [ite_eq_left h', ite_eq_left (by omega : i - m < 1)]; simp only [Flick.Tm.rename]; congr 1; omega
+    · rw [ite_eq_right h', ite_eq_right (by omega : ¬ i - m < 1), Flick.Tm.rename_rename,
         show i - m - 1 = i - (m + 1) by omega]
       congr 1; funext j; simp only [Function.comp]; omega
 
@@ -31,7 +31,7 @@ theorem lamsC_subst (m : Nat) (b : Flick.Tm) (σ : Nat → Flick.Tm) :
     (lamsC m b).subst σ = lamsC m (b.subst (liftS m σ)) := by
   induction m generalizing σ with
   | zero =>
-    simp only [lamsC]; congr 1; funext i; simp only [liftS, Nat.not_lt_zero, if_false, Nat.sub_zero]
+    simp only [lamsC]; congr 1; funext i; simp only [liftS, Nat.not_lt_zero, ite_false, Nat.sub_zero]
     exact ((σ i).rename_fix _ fun _ _ => rfl).symm
   | succ m ih =>
     simp only [lamsC, Flick.Tm.subst]
@@ -63,7 +63,7 @@ theorem ghyp_lift {τ : Nat → Flick.Tm} {γ₁ γ₂ γ₁' γ₂' : Nat → N
   · obtain ⟨h₁, h₂⟩ := hin x hx
     simp [liftS, h₁, h₂]
   · obtain ⟨h₁, h₂⟩ := hout x (by omega)
-    simp only [liftS, h₁, h₂, if_neg (by omega : ¬ γ₁ (x - j) + l < l), Nat.add_sub_cancel, h]
+    simp only [liftS, h₁, h₂, ite_eq_right (by omega : ¬ γ₁ (x - j) + l < l), Nat.add_sub_cancel, h]
     rfl
 
 /-- The premises under `l` more binders, `j` of them premises of the term. -/
@@ -77,11 +77,11 @@ theorem dhyp_lift {ρ : Nat → Dict} (hρ : ∀ k, (ρ k).Below 0) {τ : Nat �
   · obtain ⟨h₁, h₂⟩ := hin k hk
     simp [liftS, h₁, h₂, dsub, trDt, show k < j + L by omega]
   · obtain ⟨h₁, h₂⟩ := hout k (by omega)
-    simp only [liftS, h₁, if_neg (by omega : ¬ δ₁ (k - j) + l < l), Nat.add_sub_cancel, h,
+    simp only [liftS, h₁, ite_eq_right (by omega : ¬ δ₁ (k - j) + l < l), Nat.add_sub_cancel, h,
       trDt_rename]
     by_cases hL : k - j < L
     · simp [dsub, hL, trDt, h₂, show k < j + L by omega]
-    · simp only [dsub, if_neg hL, if_neg (show ¬ k < j + L by omega),
+    · simp only [dsub, ite_eq_right hL, ite_eq_right (show ¬ k < j + L by omega),
         show k - j - L = k - (j + L) by omega]
       exact trDt_below (hρ _)
 

@@ -29,7 +29,7 @@ theorem liftT_add (K k : Nat) (σ : Atom → Ty) : liftT k (liftT K σ) = liftT 
     · simp [liftT, h₁, show i < K + k by omega]
     · by_cases h₂ : i - k < K
       · simp [liftT, h₁, h₂, show i < K + k by omega, Ty.up_def, Ty.substT, shiftV]; omega
-      · simp only [liftT, h₁, h₂, if_false, show ¬ i < K + k by omega, Ty.up_up]
+      · simp only [liftT, h₁, h₂, ite_false, show ¬ i < K + k by omega, Ty.up_up]
         congr 3; omega
   | r p => simp [liftT, Ty.up_up]
 
@@ -50,7 +50,7 @@ theorem ctx_typing {Ψ Θ} :
         (φ' = .pure ∨ K = 0 ∧ Ext Θ Θ') ∧ Refill S Ψ Θ K Θ' t' φ' (plug E) t φ r ∧
         EInst S E φ' φ
   | [], _, _, _, _, _, h =>
-    ⟨0, Θ, _, _, by simpa using h, ⟨fun n hn => .inl (Row.le_modNames hn), fun _ _ h => h, fun h => h⟩,
+    ⟨0, Θ, _, _, by simpa [plug] using h, ⟨fun n hn => .inl (Row.le_modNames hn), fun _ _ h => h, fun h => h⟩,
       .inr ⟨rfl, Ext.refl _⟩,
       fun _ _ _ _ h' => by rw [List.map_up_zero, liftT_zero] at h'; exact h',
       fun _ _ _ _ _ _ _ _ h => h⟩

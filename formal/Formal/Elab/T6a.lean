@@ -159,7 +159,7 @@ theorem Elab.dbelow {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') : e'.DB Δ.
   | allLam _ ih => simpa using ih
   | allVar | varAll => trivial
   | let_ _ _ ih₁ ih₂ => exact ⟨ih₁, ih₂⟩
-  | letSig _ _ _ _ ih₁ ih₂ => exact ⟨by simpa using ih₁, ih₂⟩
+  | letSig _ _ _ _ ih₁ ih₂ => exact ⟨by simpa [Tm.DB] using ih₁, ih₂⟩
   | ite _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁, ih₂, ih₃⟩
   | caseOpt _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁, ih₂, ih₃⟩
   | caseK _ _ _ _ _ _ _ _ ih₁ ih₂ ih₃ => exact ⟨ih₁, by simpa [armΔ] using ih₂, ih₃⟩
@@ -221,7 +221,7 @@ theorem T6a {Γ Δ e τ φ e'} (h : Elab P Γ Δ e τ φ e') :
   | lam _ ih => exact X.lam ih
   | let_ _ _ ih₁ ih₂ =>
     refine X.let_ (k := 0) (bd := []) ?_ (fun h => absurd rfl h) (.inr rfl) ih₂
-    simpa [TSch.subst_up_zero, Cn.subst_up_zero] using ih₁
+    simpa [TSch.subst_up_zero, Cn.subst_up_zero, dicts, Function.comp_def] using ih₁
   | @letSig Γ Δ σ e b t φ₁ φ e' b' he hp hφ _ ih₁ ih₂ =>
     have hd := X.lamD (q := σ.q) ih₁ (fun h => hp (.inl h))
     rw [List.map_map] at hd

@@ -32,9 +32,9 @@ theorem LNest.fresh {c : Cfg} {home i E r b} (hn : LNest Ψ c anc home)
   have livep : ∀ x, Live c.rgs x → x ≠ p := fun x hx h => by subst h; exact Nat.lt_irrefl _ hx.lt
   let anc' : Nat → Nat → Prop := fun q => if q = p then (fun x => H x ∨ x = p) else anc q
   let home' : Nat → Option (Nat × Nat) := fun q => if q = p then i else home q
-  have ancq : ∀ q, q ≠ p → anc' q = anc q := fun q hq => if_neg hq
-  have ancp : anc' p = fun x => H x ∨ x = p := if_pos rfl
-  have homeq : ∀ q, q ≠ p → home' q = home q := fun q hq => if_neg hq
+  have ancq : ∀ q, q ≠ p → anc' q = anc q := fun q hq => ite_eq_right hq
+  have ancp : anc' p = fun x => H x ∨ x = p := ite_eq_left rfl
+  have homeq : ∀ q, q ≠ p → home' q = home q := fun q hq => ite_eq_right hq
   have chainH : Chain anc H := hWE.chain hn.le (hn.base_chain hi)
   have chainH' : Chain anc' H := fun x hx => by rw [ancq x (fun h => hpH (h ▸ hx))]; exact chainH x hx
   have hrW : (Tm.inside p b).Fw Ψ anc' H := ⟨hpH, ancp, hbW anc' ancp ancq⟩
@@ -125,7 +125,7 @@ theorem LNest.fresh {c : Cfg} {home i E r b} (hn : LNest Ψ c anc home)
       rcases frE q hq with hq | rfl
       · have := (hn.thread i _ hi).2 q (plug_of_hole hq)
         exact ⟨(homeq q (livep q this.2)).trans this.1, (hlive q).mpr (.inl this.2)⟩
-      · exact ⟨if_pos rfl, (hlive _).mpr (.inr rfl)⟩
+      · exact ⟨ite_eq_left rfl, (hlive _).mpr (.inr rfl)⟩
     · obtain ⟨h₁, h₂⟩ := hn.thread i' e' he'
       rw [base' i' e' he']
       refine ⟨h₁.mono (fun _ _ h => h) fun q hq => ancq q (livep q (hq.elim
@@ -142,7 +142,7 @@ theorem LNest.fresh {c : Cfg} {home i E r b} (hn : LNest Ψ c anc home)
                   · exact plug_of_hole h'
                   · exact (hr.frame q h').elim
       · exact ⟨e', he', hq'⟩
-    · exact ⟨plug E (.inside p b), by rw [show home' p = i from if_pos rfl, hat, if_pos rfl],
+    · exact ⟨plug E (.inside p b), by rw [show home' p = i from ite_eq_left rfl, hat, ite_eq_left rfl],
         plug_has E (by simp [Tm.Has])⟩
   · obtain ⟨g₀, h₀, h₁, h₂⟩ := Cfg.put_get hg
     rcases getA h₀ with ⟨hr, h₀⟩ | ⟨rfl, rfl⟩

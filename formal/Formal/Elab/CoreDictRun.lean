@@ -118,8 +118,8 @@ theorem Tm.field_subst {r t : Flick.Tm} {l : Label} (h : r.field l = some t) (σ
     simp only [Flick.Tm.field] at h ⊢
     simp only [Flick.Tm.subst, Flick.Tm.field]
     split
-    · rw [if_pos ‹_›] at h; cases h; rfl
-    · rw [if_neg ‹_›] at h; exact ih h
+    · rw [ite_eq_left ‹_›] at h; cases h; rfl
+    · rw [ite_eq_right ‹_›] at h; exact ih h
   | drec c r ih => exact ih h
   | _ => simp [Flick.Tm.field] at h
 

@@ -200,8 +200,8 @@ theorem QSpec.compose_instPremises (qs₁ qs₂ : QSpec) (ts : Nat → Ty) :
   funext n
   simp only [instQ, composeOuterTs]
   by_cases h : n < qs₁.k
-  · rw [if_pos (by omega), if_pos h]
-  · rw [if_neg (by omega), if_neg h]
+  · rw [ite_eq_left (by omega), ite_eq_left h]
+  · rw [ite_eq_right (by omega), ite_eq_right h]
     congr 1; omega
 
 /-- Instantiating `qs₂` (obtained via `P.quantSuper qs₁.head i = some qs₂`) at combined
@@ -223,11 +223,11 @@ theorem QSpec.compose_quantSuper_inst {P : QProg} {qs₁ qs₂ : QSpec} {i : Nat
     rw [quantSubst_eq_comp]
     simp only [quantSubst, instQ, composeOuterTs]
     by_cases h1 : n < qs₂.k
-    · rw [if_pos h1, if_pos (by omega)]
-    · rw [if_neg h1]
+    · rw [ite_eq_left h1, ite_eq_left (by omega)]
+    · rw [ite_eq_right h1]
       by_cases h2 : n - qs₂.k < qs₁.k
-      · rw [if_pos h2, if_pos (by omega), Nat.sub_add_cancel (by omega)]
-      · rw [if_neg h2, if_neg (by omega)]
+      · rw [ite_eq_left h2, ite_eq_left (by omega), Nat.sub_add_cancel (by omega)]
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
         congr 1; omega
   · simp only [QSpec.instHead, QSpec.subst, Cn.subst_comp]
     congr 1
@@ -235,11 +235,11 @@ theorem QSpec.compose_quantSuper_inst {P : QProg} {qs₁ qs₂ : QSpec} {i : Nat
     rw [quantSubst_eq_comp]
     simp only [quantSubst, instQ, composeOuterTs]
     by_cases h1 : n < qs₂.k
-    · rw [if_pos h1, if_pos (by omega)]
-    · rw [if_neg h1]
+    · rw [ite_eq_left h1, ite_eq_left (by omega)]
+    · rw [ite_eq_right h1]
       by_cases h2 : n - qs₂.k < qs₁.k
-      · rw [if_pos h2, if_pos (by omega), Nat.sub_add_cancel (by omega)]
-      · rw [if_neg h2, if_neg (by omega)]
+      · rw [ite_eq_left h2, ite_eq_left (by omega), Nat.sub_add_cancel (by omega)]
+      · rw [ite_eq_right h2, ite_eq_right (by omega)]
         congr 1; omega
 
 

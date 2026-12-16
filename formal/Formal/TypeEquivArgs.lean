@@ -26,7 +26,7 @@ theorem Ty.unspine_foldl (us : List Ty) : ∀ (acc : Ty) (T : Name) (vs : List T
     simpa using this
 
 theorem Ty.unspine_tcon (T : Name) (us : List Ty) : (Ty.tcon T us).unspine = some (T, us) := by
-  simpa using Ty.unspine_foldl us (.adt T) T [] rfl
+  simpa [Ty.tcon] using Ty.unspine_foldl us (.adt T) T [] rfl
 
 theorem Ty.tcon_eq {T T' : Name} {us vs : List Ty} (h : Ty.tcon T us = Ty.tcon T' vs) :
     T = T' ∧ us = vs := by

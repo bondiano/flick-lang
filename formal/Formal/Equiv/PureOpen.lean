@@ -285,7 +285,6 @@ theorem PureOpen.subst {root : Roots} {e : Tm} (h : PureOpen root e) {σ : Nat �
   intro τ hτ
   rw [Tm.subst_subst]
   refine h (fun i => (σ i).subst τ) fun i => ?_
-  dsimp only
   rcases hσ i with ⟨j, hj⟩ | hv
   · rw [hj]; exact hτ j
   · exact ⟨hv.subst, closed_subst_all (fun k => (hτ k).2)⟩

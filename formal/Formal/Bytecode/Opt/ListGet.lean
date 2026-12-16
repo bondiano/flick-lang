@@ -189,7 +189,7 @@ theorem listGet_sim (bp : BProgram) : PassSim bp (optimizeListGet bp) := by
                               · exact codeAvoidsPc_getElem ha4 hrest_get 4 ht rfl
                             exact oneStep hins_eq hnx htg_all
   · unfold optimizeListGet
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `optimizeListGet` (`#1858`). -/

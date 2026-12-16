@@ -51,16 +51,16 @@ theorem RgR.runFin {μ : List Tm} {τ : Option (Nat × Nat)} {p : Nat} {g g₂ :
   refine ⟨h.live, by simp [h.len], fun j a a' hj ha ha' => ?_, fun j a a' hj hl ha ha' hfa => ?_, hfs⟩
   · simp only [List.getElem?_append] at ha ha'
     by_cases hj' : j < g.kids.length
-    · rw [if_pos hj'] at ha; rw [if_pos (h.len ▸ hj')] at ha'
+    · rw [ite_eq_left hj'] at ha; rw [ite_eq_left (h.len ▸ hj')] at ha'
       exact h.kids j a a' hj (by simpa using ha) (by simpa using ha')
-    · rw [if_neg hj'] at ha; rw [if_neg (h.len ▸ hj')] at ha'
+    · rw [ite_eq_right hj'] at ha; rw [ite_eq_right (h.len ▸ hj')] at ha'
       simp [List.getElem?_cons, h.len] at ha ha'
       obtain ⟨-, rfl⟩ := ha; obtain ⟨-, rfl⟩ := ha'; exact .inl hf
   · simp only [List.getElem?_append] at ha ha'
     by_cases hj' : j < g.kids.length
-    · rw [if_pos hj'] at ha; rw [if_pos (h.len ▸ hj')] at ha'
+    · rw [ite_eq_left hj'] at ha; rw [ite_eq_left (h.len ▸ hj')] at ha'
       exact h.fin j a a' hj hl (by simpa using ha) (by simpa using ha') hfa
-    · rw [if_neg hj'] at ha; rw [if_neg (h.len ▸ hj')] at ha'
+    · rw [ite_eq_right hj'] at ha; rw [ite_eq_right (h.len ▸ hj')] at ha'
       simp [List.getElem?_cons, h.len] at ha ha'
       obtain ⟨-, rfl⟩ := ha; obtain ⟨-, rfl⟩ := ha'; exact hff hfa
 

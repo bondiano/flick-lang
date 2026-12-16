@@ -63,8 +63,8 @@ theorem step_finAll [DecidableEq V] (h : Hyp L) (I : Inv C) (hs : Step K L C C')
     first
     | exact hJ _ _ _ h'
     | (dsimp only; exact hJ _ _ _ ‹_›)
-    | (clear I; subst_vars; simp only [h.g7a_order, List.cons_append, List.mem_cons, or_and_right,
-        exists_or, exists_eq_left] at *; grind)
+    | (clear I; subst_vars; (try simp only [h.g7a_order, List.cons_append, List.mem_cons,
+        or_and_right, exists_or, exists_eq_left] at *); grind)
 
 theorem step_finIn [DecidableEq V] (h : Hyp L) (I : Inv C) (hs : Step K L C C') :
     ∀ π o t, C'.Λ π = some o → t ∈ o.F ++ o.fs → .fin π t.id ∈ C'.J ∧

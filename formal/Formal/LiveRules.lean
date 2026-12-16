@@ -303,7 +303,7 @@ def kField : Ty := .arrow kCallback .pure (.base .unit) Caps.none
 
 theorem kCallback_not_noV : ¬ kCallback.NoV 0 := by
   intro h
-  simp only [Ty.NoV, kCallback, Ty.substT, Ty.isStage, if_true, Ty.arrow.injEq, true_and] at h
+  simp only [Ty.NoV, kCallback, Ty.substT, Ty.isStage, ite_true, Ty.arrow.injEq, true_and] at h
   have := congrFun h (.v 0)
   simp [Caps.substT, kRow, dropV, Ty.reach, Caps.none] at this
 

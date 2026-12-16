@@ -32,7 +32,7 @@ use crate::Known;
 use crate::ir::{Expr, Item, ItemKind, Module, Pat};
 use flick_ir::TypeRef;
 
-use super::eval::{EvalConfig, EvalCounters, NoPrimitives, PrimitiveEval};
+use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, PrimitiveEval};
 use super::walk::size;
 use super::{Arity, Generics};
 use candidates::CallLookup;
@@ -376,9 +376,19 @@ impl<'a> CostRound<'a> {
         fresh: &mut usize,
         stats: &mut ModuleInlineStats,
         work: &mut InlineWorkState,
+        telemetry: Option<&mut InlineTelemetry>,
     ) -> bool {
         let env = self.pass_env(ctx, arities, preserve_types);
-        run_walk(body, mode, WalkMode::FastOnly, &env, fresh, stats, work)
+        run_walk(
+            body,
+            mode,
+            WalkMode::FastOnly,
+            &env,
+            fresh,
+            stats,
+            work,
+            telemetry,
+        )
     }
 
     /// Runs the unified call-site decision pass (fast paths for newly exposed
@@ -394,9 +404,19 @@ impl<'a> CostRound<'a> {
         fresh: &mut usize,
         stats: &mut ModuleInlineStats,
         work: &mut InlineWorkState,
+        telemetry: Option<&mut InlineTelemetry>,
     ) -> bool {
         let env = self.pass_env(ctx, arities, preserve_types);
-        run_walk(body, mode, WalkMode::Full, &env, fresh, stats, work)
+        run_walk(
+            body,
+            mode,
+            WalkMode::Full,
+            &env,
+            fresh,
+            stats,
+            work,
+            telemetry,
+        )
     }
 
     /// Runs external built-in fast-path and shape-driven inlining on a
@@ -432,6 +452,7 @@ impl<'a> CostRound<'a> {
             fresh,
             &mut scratch_stats,
             &mut scratch_work,
+            None,
         )
     }
 

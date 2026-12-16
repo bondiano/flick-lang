@@ -121,10 +121,10 @@ theorem learn_sound (I : Interval V) (op : Op) (c : V) (r : Bool) (x : Option V)
         rw [e] at hlo
         simp only [tightenLo]
         by_cases q : (!N.le c l || N.le l c && o) = true
-        · rw [if_pos q]; exact hs
-        · rw [if_neg q]; exact hlo
+        · rw [ite_eq_left q]; exact hs
+        · rw [ite_eq_right q]; exact hlo
     | false =>
-      simp only [onSide, Bool.false_eq_true, if_false] at hs
+      simp only [onSide, Bool.false_eq_true, ite_false] at hs
       refine ⟨hlo, ?_⟩
       cases e : I.hi with
       | none => simpa [tightenHi] using hs
@@ -133,8 +133,8 @@ theorem learn_sound (I : Interval V) (op : Op) (c : V) (r : Bool) (x : Option V)
         rw [e] at hhi
         simp only [tightenHi]
         by_cases q : (!N.le h c || N.le c h && o) = true
-        · rw [if_pos q]; exact hs
-        · rw [if_neg q]; exact hhi
+        · rw [ite_eq_left q]; exact hs
+        · rw [ite_eq_right q]; exact hhi
 
 /-- Every number above `e` is above `(c, o)`. -/
 def loImplies : Option (V × Bool) → V × Bool → Bool

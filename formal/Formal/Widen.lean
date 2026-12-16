@@ -23,7 +23,7 @@ theorem Ty.NoV.substT_eq {i : Nat} {t : Ty} (h : t.NoV i) {σ σ' : Atom → Ty}
   intro a
   by_cases ha : a = .v i
   · subst ha; simp [dropV, Ty.substT]
-  · simp only [dropV, ha, if_false]
+  · simp only [dropV, ha, ite_false]
     cases a <;> simp [Ty.ident, Ty.substT, hσ _ ha]
 
 theorem Stage.NoV.substT_eq {i : Nat} {φ : Stage} (h : φ.NoV i) {σ σ' : Atom → Ty}
@@ -33,7 +33,7 @@ theorem Stage.NoV.substT_eq {i : Nat} {φ : Stage} (h : φ.NoV i) {σ σ' : Atom
   congr 1; funext a
   by_cases ha : a = .v i
   · subst ha; simp [dropV, Ty.substT]
-  · simp only [dropV, ha, if_false]
+  · simp only [dropV, ha, ite_false]
     cases a <;> simp [Ty.ident, Ty.substT, hσ _ ha]
 
 /-- Two instances that differ only at `i` agree at every other atom. -/

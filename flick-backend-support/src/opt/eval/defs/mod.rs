@@ -12,9 +12,10 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::mem;
 
-use flick_ir::{Dict, Expr, ItemKind, Module};
+use flick_ir::{Dict, Expr, ExprKind, ItemKind, Module};
 
 use self::queues::{PolyCursor, RefQueues, enqueue_refs, walk_dict};
+use super::telemetry::BodyKey;
 use crate::Known;
 use crate::opt::{Generics, devirt};
 
@@ -398,6 +399,40 @@ impl DefTable {
         self.supers
             .get(super_key(module, instance, class).as_str())
             .map(|(c, d)| (c.as_slice(), d))
+    }
+
+    /// Maps each loaded definition body (and its outer `Lambda` body, if any)
+    /// to its semantic [`BodyKey`] for opt-in telemetry attribution.
+    pub(super) fn body_labels(
+        &self,
+    ) -> HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>> {
+        let mut labels = HashMap::default();
+        for (key, entry) in &self.defs {
+            let body_key = if let Some((module, name)) = split_value_key(key) {
+                BodyKey::Global {
+                    module: module.to_owned(),
+                    name: name.to_owned(),
+                }
+            } else if let Some((module, instance, method)) = split_method_key(key) {
+                BodyKey::Method {
+                    module: module.to_owned(),
+                    instance: instance.to_owned(),
+                    method: method.to_owned(),
+                }
+            } else {
+                continue;
+            };
+            labels.insert(&raw const entry.body, body_key.clone());
+            let mut inner = &entry.body;
+            if let ExprKind::Abstract(_, next) = &inner.kind {
+                inner = next;
+                labels.insert(&raw const *inner, body_key.clone());
+            }
+            if let ExprKind::Lambda { body, .. } = &inner.kind {
+                labels.insert(&raw const **body, body_key);
+            }
+        }
+        labels
     }
 }
 

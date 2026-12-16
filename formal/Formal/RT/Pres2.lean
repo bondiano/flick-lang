@@ -23,15 +23,15 @@ theorem step_stJ (I : Inv C) (hs : Step K L C C') :
     have A := hJ _ _ hσ
     have B := hJ _ _ ho
     by_cases h1 : π' = e.σ
-    · subst h1; simp only [if_true, Option.some.injEq] at h'; subst h'
+    · subst h1; simp only [ite_true, Option.some.injEq] at h'; subst h'
       obtain ⟨_, A2, A3⟩ := A; rw [hσo] at A2 A3
       simp only [St.live, true_iff] at A2
       simp only [reduceCtorEq, false_iff] at A3
       simp [St.live, A2, A3]
     · by_cases h2 : π' = π
-      · subst h2; simp only [h1, if_true, if_false, Option.some.injEq] at h'; subst h'
+      · subst h2; simp only [h1, ite_true, ite_false, Option.some.injEq] at h'; subst h'
         simp_all [St.live]
-      · simp only [h1, h2, if_false] at h'
+      · simp only [h1, h2, ite_false] at h'
         have := hJ _ _ h'; simp_all
   all_goals intro π' o' h' <;> (try simp only [upd, updO] at h') <;> (repeat' split at h') <;>
     (try simp only [Option.some.injEq, Option.map_some, Option.map_none, reduceCtorEq,

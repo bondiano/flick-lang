@@ -180,7 +180,8 @@ theorem eq_clsVar_inferred :
     inferClassVar P.dataVar P.clsVar 0 (P.supers cEq)
       [([], arrP (.var 0) (arrP (.var 0) boolTy))] = .neg := by
   simp [inferClassVar, inferMethodVar, P, supers, cEq, arrP, boolTy,
-    inferTyVar_arr, inferTyVar_var, inferTyVar_of_false, Ty.occursB, Stage.occursB, Variance.join]
+    inferTyVar_arr, inferTyVar_var, inferTyVar_con,
+    Ty.occursB, Stage.occursB, Variance.join]
 
 private theorem foldl_app_isApp : ∀ (xs : List Ty) (acc : Ty),
     (∃ f u, acc = .app f u) → ∃ f u, xs.foldl .app acc = .app f u

@@ -80,7 +80,7 @@ theorem Sim.refl : ∀ {e : Tm}, e.Src → ∀ x, x ≠ .park → Sim W x e e :=
   induction e <;> intro h x hx <;> simp only [Tm.Src] at h
   all_goals first
     | exact h.elim
-    | constructor <;> first
+    | constructor! <;> first
       | exact hx
       | exact Tm.Src.noIns h
       | exact Tm.Src.noIns h.1
@@ -162,7 +162,7 @@ theorem Sim.lower {x : Pos} {a b : Tm} (h : Sim W x a b) : Sim W .any a b := by
   | etaRC hB hE ha hf hr h hb hn _ => exact .etaRC hB hE ha hf hr h hb hn
   | projA hB hE hw hv hv' h _ => exact .projA hB hE hw hv hv' h
   | projC hB hE hw hv hv' hn h _ => exact .projC hB hE hw hv hv' hn h
-  | _ => constructor <;> first | assumption | decide
+  | _ => constructor! <;> first | assumption | decide
 
 theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a b) :
     Sim W' x a b := by
@@ -241,7 +241,7 @@ theorem Sim.mono {W' : World} (hW : W.le W') {x : Pos} {a b : Tm} (h : Sim W x a
   | etaRC hB hE ha hf hr _ hb hn ih => exact .etaRC (hW.B.1 hB) (hW.E.1 hE) ha hf hr ih hb hn
   | projA hB hE hw hv hv' _ ih => exact .projA (hW.B.1 hB) (hW.E.1 hE) hw (hW.R ▸ hv) hv' ih
   | projC hB hE hw hv hv' hn _ ih => exact .projC (hW.B.1 hB) (hW.E.1 hE) hw (hW.R ▸ hv) hv' hn ih
-  | _ => constructor <;> assumption
+  | _ => constructor! <;> assumption
 
 theorem FrS.mono {W' : World} (hW : W.le W') {F F' : Frame} (h : FrS W F F') : FrS W' F F' := by
   cases h with

@@ -97,7 +97,7 @@ theorem stepScheduling_rel {s b : State} (ho : Outside p bp s b) {aw : Option (L
         simp only [hact]
         refine ⟨by core_tac ho, ?_, ho.2.1, ho.2.2⟩
         cases fb.interruptPending && fb.maskDepth == 0 <;> simp only [ModeRel, Bool.false_eq_true,
-          if_false, if_true]
+          ite_false, ite_true]
         · exact hfs
         · exact ⟨trivial, none, hfs⟩
 

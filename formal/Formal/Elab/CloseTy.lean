@@ -21,7 +21,7 @@ theorem lift_comp (j : Nat) (σ τ : Nat → Ty) (n : Nat) :
     (lift j σ n).subst (lift j τ) = lift j (fun m => (σ m).subst τ) n := by
   by_cases h : n < j
   · simp [lift, h, Ty.subst]
-  · simp only [lift, h, if_false, Ty.subst_comp]
+  · simp only [lift, h, ite_false, Ty.subst_comp]
     congr 1; funext m
     simp [up, Ty.subst, lift, Nat.not_lt.2 (Nat.le_add_left j m)]
 
@@ -59,7 +59,7 @@ theorem lift_inst_pt {k : Nat} {ts : List Ty} (hk : ts.length = k) (θ : Nat →
   subst hk
   by_cases h : n < ts.length
   · simp [lift, inst, h, Ty.subst]
-  · simp only [lift, h, if_false, Ty.subst_comp]
+  · simp only [lift, h, ite_false, Ty.subst_comp]
     have : (fun m => (up ts.length m).subst (inst (ts.map (·.subst θ)))) = Ty.var := by
       funext m; simp [up, Ty.subst, inst, Nat.not_lt.2 (Nat.le_add_left ts.length m)]
     rw [this, Ty.subst_id]
@@ -83,8 +83,8 @@ theorem Ty.occurs_lift {σ : Nat → Ty} {k n : Nat} {t : Ty} (h : (t.subst (lif
   obtain ⟨m', hm', h⟩ := Ty.occurs_of_subst h
   unfold lift at h
   by_cases hk : m' < k
-  · simp only [hk, if_true, Ty.Occurs] at h; omega
-  · simp only [hk, if_false] at h
+  · simp only [hk, ite_true, Ty.Occurs] at h; omega
+  · simp only [hk, ite_false] at h
     obtain ⟨j, hj, h⟩ := Ty.occurs_of_subst h
     simp only [up, Ty.Occurs] at h
     refine ⟨m' - k, ?_, ?_⟩

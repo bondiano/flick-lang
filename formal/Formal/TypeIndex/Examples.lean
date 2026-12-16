@@ -153,7 +153,7 @@ theorem patchInt_well_kinded : HasKind patchEnv [] (patchTerm intTyTerm) .type :
     .sub hOptArrow (.arrow_fun (.refl .type) (.refl .type))
   have hp := HasKind.prim (E := patchEnv) (Γ := []) (op := .rowMapTypes)
     (args := [optionCtorTerm, intTyTerm]) (Nat.le_refl 2) (.cons hOptFun (.cons hInt .nil))
-  simpa [PrimOp.paramKinds, PrimOp.retKind, funArrowKind] using hp
+  simpa [PrimOp.paramKinds, PrimOp.retKind, funArrowKind, patchTerm] using hp
 
 /-- **Unselected record obligation under lazy branch (`unselected_record_obligation_lazy`)**:
 `Pick Yes Int (Patch Int)` leaves the unselected `else` branch suspended, normalizes

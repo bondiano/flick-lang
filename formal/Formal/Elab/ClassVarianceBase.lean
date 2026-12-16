@@ -76,13 +76,13 @@ abbrev arr (a b : Ty) : Ty := .arr .P a b .cnil
 /-- `Show a` (`show : a → String`) is contravariant (`-`). -/
 theorem infer_show :
     inferClassVar dvarEx cvarEx 0 [] [([], arr (.var 0) (.con tString))] = .neg := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_of_false,
+  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_con,
     Ty.occursB, Stage.occursB, Variance.join]
 
 /-- `Eq a` (`eq : a → a → Bool`) is contravariant (`-`). -/
 theorem infer_eq :
     inferClassVar dvarEx cvarEx 0 [] [([], arr (.var 0) (arr (.var 0) (.con tBool)))] = .neg := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_of_false,
+  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_con,
     Ty.occursB, Stage.occursB, Variance.join]
 
 /-- `Default a` (`default : a`) is covariant (`+`). -/
@@ -95,18 +95,18 @@ theorem infer_decode :
     inferClassVar dvarEx cvarEx 0 []
       [([], arr (.con tString) (.app (.app (.con tResult) (.con tString)) (.var 0)))] = .pos := by
   simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_app, inferTyVar_var,
-    inferTyVar_of_false, inferTyVarArgs_nil, inferTyVarArgs_cons, Ty.unspine, Ty.occursB,
+    inferTyVar_con, inferTyVarArgs_nil, inferTyVarArgs_cons, Ty.unspine, Ty.occursB,
     Stage.occursB, Variance.join, dvarEx, tResult]
 
 /-- `Into a b` (`into : a → b`) is `(-, +)`. -/
 theorem infer_into_0 :
     inferClassVar dvarEx cvarEx 0 [] [([], arr (.var 0) (.var 1))] = .neg := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_of_false,
+  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var,
     Ty.occursB, Stage.occursB, Variance.join]
 
 theorem infer_into_1 :
     inferClassVar dvarEx cvarEx 1 [] [([], arr (.var 0) (.var 1))] = .pos := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var, inferTyVar_of_false,
+  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_var,
     Ty.occursB, Stage.occursB, Variance.join]
 
 /-- `Monoid a` (`empty : a`, `combine : a → a → a`) is invariant (`inv`). -/
@@ -129,20 +129,20 @@ reach preservation forbids `+` below a contravariant flip. -/
 theorem infer_cont :
     inferClassVar dvarEx cvarEx 0 []
       [([], arr (arr (.var 0) (.con tInt)) (.con tInt))] = .inv := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_of_false,
+  simp [inferClassVar, inferMethodVar, inferTyVar_arr, inferTyVar_con,
     Ty.occursB, Stage.occursB, Variance.join]
 
 /-- `TypeName a` (`type_name : String`, unused parameter) is `bi`. -/
 theorem infer_typename :
     inferClassVar dvarEx cvarEx 0 [] [([], .con tString)] = .bi := by
-  simp [inferClassVar, inferMethodVar, inferTyVar_of_false, Ty.occursB, Variance.join]
+  simp [inferClassVar, inferMethodVar, inferTyVar_con, Variance.join]
 
 /-- `Ord a` (`Eq a => compare : a → a → Int`) inherits `-` from `Eq` and stays `-`. -/
 theorem infer_ord :
     inferClassVar dvarEx cvarEx 0 [⟨cEq, [.var 0]⟩]
       [([], arr (.var 0) (arr (.var 0) (.con tInt)))] = .neg := by
   simp [inferClassVar, inferMethodVar, inferCnVar, inferCnVar.go, inferTyVar_arr, inferTyVar_var,
-    inferTyVar_of_false, Ty.occursB, Stage.occursB, Variance.join, cvarEx, cEq]
+    inferTyVar_con, Ty.occursB, Stage.occursB, Variance.join, cvarEx, cEq]
 
 /-- `Tag a` (`Monoid a => tag : a → Int`) is forced to `inv` by its invariant superclass
 `Monoid a`, even though its own method `tag` is contravariant. -/
@@ -150,7 +150,7 @@ theorem infer_tag :
     inferClassVar dvarEx cvarEx 0 [⟨cMonoid, [.var 0]⟩]
       [([], arr (.var 0) (.con tInt))] = .inv := by
   simp [inferClassVar, inferMethodVar, inferCnVar, inferCnVar.go, inferTyVar_arr, inferTyVar_var,
-    inferTyVar_of_false, Ty.occursB, Stage.occursB, Variance.join, cvarEx, cMonoid]
+    inferTyVar_con, Ty.occursB, Stage.occursB, Variance.join, cvarEx, cMonoid]
 
 /-- Soundness certificates: each inferred non-`inv` variance satisfies the polarity invariants. -/
 theorem show_pol_sound : Ty.Pol dvarEx 0 .neg true (arr (.var 0) (.con tString)) :=
