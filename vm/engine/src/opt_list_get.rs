@@ -12,7 +12,7 @@
 
 use std::collections::BTreeSet;
 
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan};
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan, StringIntrinsic};
 use flick_core::ir::{Pat, Rep};
 
 use super::opcode::{CompiledFunction, Instr, Prepared};
@@ -69,12 +69,19 @@ pub(super) fn is_none_pat(pat: &Pat) -> bool {
     is_option_con(pat, "None", 0)
 }
 
+#[derive(Clone, Copy)]
+enum CheckedReadKind {
+    ListGet,
+    StringCharCodeAt,
+}
+
 struct FusedPlan {
+    kind: CheckedReadKind,
     prim_pc: usize,
     match_pc: usize,
     dst: Option<usize>,
     index: usize,
-    list: usize,
+    source: usize,
     some_drops: Vec<usize>,
     some_body_pc: usize,
     none_drops: Vec<usize>,
@@ -278,24 +285,28 @@ fn match_list_get_site(
     if fallback_pcs[pc] || pc + 1 >= instrs.len() {
         return None;
     }
-    let Instr::Primitive {
-        dst: opt,
-        kind: Intrinsic::List(ListIntrinsic::Get),
-        args,
-    } = &instrs[pc]
-    else {
+    let (opt, kind, args) = match &instrs[pc] {
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::List(ListIntrinsic::Get),
+            args,
+        } => (*dst, CheckedReadKind::ListGet, args),
+        Instr::Primitive {
+            dst,
+            kind: Intrinsic::String(StringIntrinsic::CharCodeAt),
+            args,
+        } => (*dst, CheckedReadKind::StringCharCodeAt, args),
+        _ => return None,
+    };
+    let &[index, source] = args.as_slice() else {
         return None;
     };
-    let &[index, list] = args.as_slice() else {
-        return None;
-    };
-    let opt = *opt;
 
     let mut match_pc = pc + 1;
     while match_pc < instrs.len()
         && !jump_targets.contains(&match_pc)
         && !fallback_pcs[match_pc]
-        && is_commutable_prefix_instr(&instrs[match_pc], opt, index, list)
+        && is_commutable_prefix_instr(&instrs[match_pc], opt, index, source)
     {
         match_pc += 1;
     }
@@ -390,7 +401,7 @@ fn match_list_get_site(
         .flatten()
     {
         if slot == index
-            || slot == list
+            || slot == source
             || dst == Some(slot)
             || some_drops.contains(&slot)
             || none_drops.contains(&slot)
@@ -403,11 +414,12 @@ fn match_list_get_site(
     }
 
     Some(FusedPlan {
+        kind,
         prim_pc: pc,
         match_pc,
         dst,
         index,
-        list,
+        source,
         some_drops,
         some_body_pc,
         none_drops,
@@ -440,6 +452,25 @@ fn emit_drop_pad(
     Some(start_rel)
 }
 
+fn build_fused_branch(plan: &FusedPlan) -> Instr {
+    match plan.kind {
+        CheckedReadKind::ListGet => Instr::ListGetBranch {
+            dst: plan.dst,
+            index: plan.index,
+            list: plan.source,
+            some_pc: plan.some_body_pc,
+            none_pc: plan.none_body_pc,
+        },
+        CheckedReadKind::StringCharCodeAt => Instr::StringCharCodeAtBranch {
+            dst: plan.dst,
+            index: plan.index,
+            string: plan.source,
+            some_pc: plan.some_body_pc,
+            none_pc: plan.none_body_pc,
+        },
+    }
+}
+
 fn fuse_list_get_in_function(func: &mut CompiledFunction) -> bool {
     let old_len = func.instructions.len();
     if old_len < 2 {
@@ -470,16 +501,7 @@ fn fuse_list_get_in_function(func: &mut CompiledFunction) -> bool {
             chunk.push((func.instructions[p].clone(), func.spans[p]));
         }
         let branch_rel = chunk.len();
-        chunk.push((
-            Instr::ListGetBranch {
-                dst: plan.dst,
-                index: plan.index,
-                list: plan.list,
-                some_pc: plan.some_body_pc,
-                none_pc: plan.none_body_pc,
-            },
-            sp,
-        ));
+        chunk.push((build_fused_branch(&plan), sp));
         // Keep the `None` pad before the `Some` pad so the hot `Some` return
         // sits last and falls through without a trailing `Jump` when spliced.
         let none_pad_rel = if plan.none_drops.is_empty()
@@ -527,6 +549,9 @@ fn fuse_list_get_in_function(func: &mut CompiledFunction) -> bool {
     for (prim_pc, branch_rel, some_pad_rel, none_pad_rel) in patch_rel {
         let base = starts[prim_pc];
         if let Instr::ListGetBranch {
+            some_pc, none_pc, ..
+        }
+        | Instr::StringCharCodeAtBranch {
             some_pc, none_pc, ..
         } = &mut new_instrs[base + branch_rel]
         {

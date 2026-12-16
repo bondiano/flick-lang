@@ -99,7 +99,8 @@ impl<'a> ArenaCtx<'a> {
         let bytes = s.as_bytes();
         let size = i32::try_from(8 + bytes.len()).ok()?;
         let ptr = self.alloc_bytes(size)?;
-        self.write_u32(ptr, OBJ_STRING);
+        let hdr = OBJ_STRING | (u32::from(s.is_ascii()) * OBJ_FLAG_STRING_ASCII);
+        self.write_u32(ptr, hdr);
         self.write_u32(ptr + 4, u32::try_from(bytes.len()).ok()?);
         self.write_bytes(ptr + 8, bytes);
         Some(val_ptr(ptr))
@@ -113,10 +114,7 @@ impl<'a> ArenaCtx<'a> {
         let ptr = self.alloc_bytes(size)?;
         self.write_u32(ptr, OBJ_UTF16);
         self.write_u32(ptr + 4, u32::try_from(units.len()).ok()?);
-        let mut buf = Vec::with_capacity(units.len() * 2);
-        for &u in units {
-            buf.extend_from_slice(&u.to_le_bytes());
-        }
+        let buf: Vec<u8> = units.iter().flat_map(|u| u.to_le_bytes()).collect();
         self.write_bytes(ptr + 8, &buf);
         Some(val_ptr(ptr))
     }

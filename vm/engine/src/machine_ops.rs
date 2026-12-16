@@ -264,6 +264,18 @@ impl Machine<'_, '_> {
                     self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc)?;
                 self.frame_mut().pc = next_pc;
             }
+            Instr::StringCharCodeAtBranch {
+                dst,
+                index,
+                string,
+                some_pc,
+                none_pc,
+            } => {
+                let next_pc = self.exec_string_char_code_at_branch(
+                    base, *dst, *index, *string, *some_pc, *none_pc,
+                )?;
+                self.frame_mut().pc = next_pc;
+            }
             Instr::CompareOrdBranch {
                 left,
                 right,

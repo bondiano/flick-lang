@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use flick_core::ir::Pat;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, StringIntrinsic};
 
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_join_calls::{
@@ -94,7 +94,9 @@ fn find_direct_ret_slot(callee: &CompiledFunction, dst: usize, args: &[usize]) -
     }
     let mut candidate = None;
     for ins in &callee.instructions {
-        if let Instr::ListGetBranch { dst: Some(d), .. } = ins {
+        if let Instr::ListGetBranch { dst: Some(d), .. }
+        | Instr::StringCharCodeAtBranch { dst: Some(d), .. } = ins
+        {
             if candidate.is_some() || callee.params.contains(d) {
                 return None;
             }
@@ -194,18 +196,21 @@ fn plan_direct_splices(
             && guard_globals_static_ok(prepared, &op.guard_globals)
         {
             let target_fn = &prepared.functions[op.code];
-            let has_fused = target_fn
-                .instructions
-                .iter()
-                .any(|ins| matches!(ins, Instr::ListGetBranch { .. }));
-            let consumes_list_get = !has_fused
+            let has_fused = target_fn.instructions.iter().any(|ins| {
+                matches!(
+                    ins,
+                    Instr::ListGetBranch { .. } | Instr::StringCharCodeAtBranch { .. }
+                )
+            });
+            let consumes_checked_read = !has_fused
                 && pc > 0
                 && !jump_targets.contains(&pc)
                 && matches!(
                     &caller.instructions[pc - 1],
                     Instr::Primitive {
                         dst: opt,
-                        kind: Intrinsic::List(ListIntrinsic::Get),
+                        kind: Intrinsic::List(ListIntrinsic::Get)
+                            | Intrinsic::String(StringIntrinsic::CharCodeAt),
                         ..
                     } if op.args.iter().position(|a| a == opt).is_some_and(|idx| {
                         target_fn
@@ -216,14 +221,14 @@ fn plan_direct_splices(
                 );
 
             let small_option_consumer = !has_fused
-                && !consumes_list_get
+                && !consumes_checked_read
                 && target_fn.instructions.len() <= 24
                 && target_fn
                     .params
                     .iter()
                     .any(|&p| callee_matches_option_param(target_fn, p));
 
-            if (has_fused || consumes_list_get || small_option_consumer)
+            if (has_fused || consumes_checked_read || small_option_consumer)
                 && target_fn.instructions.len() <= MAX_SPLICED_CALLEE_INSTRS
                 && function_return_arity(target_fn) == 1
                 && !callee_has_disallowed_ops(target_fn)

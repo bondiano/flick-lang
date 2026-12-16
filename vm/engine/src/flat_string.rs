@@ -160,19 +160,25 @@ fn eval_char_at(
     }
 }
 
+pub(super) fn string_char_code_at_unit(
+    heap: &mut FlatHeap,
+    first: FlatVal,
+    second: FlatVal,
+) -> Result<Option<i32>, Error> {
+    let index = first.as_int().ok_or(Error::ExpectedInt)?;
+    let units = heap.string_units(second)?;
+    Ok(usize::try_from(index)
+        .ok()
+        .and_then(|idx| units.get(idx))
+        .map(i32::from))
+}
+
 fn eval_char_code_at(
     heap: &mut FlatHeap,
     first: FlatVal,
     second: FlatVal,
 ) -> Result<FlatVal, Error> {
-    let index = first.as_int().ok_or(Error::ExpectedInt)?;
-    let found = {
-        let units = heap.string_units(second)?;
-        usize::try_from(index)
-            .ok()
-            .and_then(|idx| units.get(idx))
-            .map(i32::from)
-    };
+    let found = string_char_code_at_unit(heap, first, second)?;
     option_int_flat(heap, found)
 }
 

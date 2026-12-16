@@ -190,6 +190,7 @@ pub(crate) enum RegionIntrinsic {
     Intrinsic(Intrinsic),
     Neg(Num),
     FieldTag,
+    StringCharCodeAtRaw,
 }
 
 impl RegionTables {

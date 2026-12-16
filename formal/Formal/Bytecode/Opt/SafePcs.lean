@@ -49,7 +49,7 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 /-- Explicit intra-function jump targets of a bytecode instruction. -/
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
-  | .listGetBranch _ _ _ t e => [t, e]
+  | .listGetBranch _ _ _ t e | .stringCharCodeAtBranch _ _ _ t e => [t, e]
   | .compareOrdBranch _ _ l e g => [l, e, g]
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
@@ -372,6 +372,11 @@ theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
     simp only [stepFused]
     exact listGetBranch_step_safe_in hfpc
       (htgts lgSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · -- stringCharCodeAtBranch
+    rename_i scDst scIdx scStr scSome scNone
+    simp only [stepFused]
+    exact stringCharCodeAtBranch_step_safe_in hfpc
+      (htgts scSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
   · -- compareOrdBranch
     rename_i coLeft coRight coLt coEq coGt
     simp only [stepFused]

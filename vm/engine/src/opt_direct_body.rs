@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_core::ir::BinOp;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan};
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, MemorySpan, StringIntrinsic};
 use flick_core::numeric::Num;
 
 use super::block_table::compute_block_lengths;
@@ -267,7 +267,8 @@ pub(super) fn is_hoistable_arg_instr(instr: &Instr) -> bool {
         | Instr::ReadCell { .. }
         | Instr::IntBit { .. }
         | Instr::Primitive {
-            kind: Intrinsic::List(ListIntrinsic::Get),
+            kind:
+                Intrinsic::List(ListIntrinsic::Get) | Intrinsic::String(StringIntrinsic::CharCodeAt),
             ..
         } => true,
         Instr::Binary { op, .. } | Instr::Compute { op, .. } => {

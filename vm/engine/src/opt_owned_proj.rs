@@ -423,6 +423,11 @@ fn jumps_into_range(instr: &Instr, lo: usize, hi: usize) -> bool {
             some_pc: then_pc,
             none_pc: else_pc,
             ..
+        }
+        | Instr::StringCharCodeAtBranch {
+            some_pc: then_pc,
+            none_pc: else_pc,
+            ..
         } => in_r(*then_pc) || in_r(*else_pc),
         Instr::CompareOrdBranch {
             lt_pc,

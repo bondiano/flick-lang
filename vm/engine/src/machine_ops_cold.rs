@@ -373,6 +373,7 @@ impl Machine<'_, '_> {
             | Instr::PerformUnitMemo { .. }
             | Instr::Await { .. }
             | Instr::ListGetBranch { .. }
+            | Instr::StringCharCodeAtBranch { .. }
             | Instr::CompareOrdBranch { .. } => {
                 unreachable!("hot instruction handled before step_cold")
             }
