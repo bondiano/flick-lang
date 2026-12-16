@@ -55,38 +55,38 @@ theorem make_eval {t q : Nat} (ht : t < 2 ^ 64) (hq : q < 2 ^ 64) :
   have e5 := eval_binOp e3 e4 (op_or (or_lt (by decide) (mod_lt _)) (and_lt (by decide)))
   exact congrArg Val.scalar (e5.trans (congrArg u64 Arith.tagged_bits))
 
-theorem leaf9 : Leaf P 9 Captured.body_9 [v64 0, v64 1] (.scalar makeLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf11 : Leaf P 11 Captured.body_11 [v64 0, v64 1] (.scalar makeLeaf) := ⟨rfl, rfl, rfl⟩
 
 theorem make : ∀ t q, t < Spec.two64 → q < Spec.two64 →
     Spec.Returns P "rust-path-v1::value::make_tagged_bits" [Spec.u64 t, Spec.u64 q]
       (Spec.u64 (Spec.tagged t q)) := fun t q ht hq =>
-  returns leaf9 rfl (by
+  returns leaf11 rfl (by
       show [(v64 0).eval _, (v64 1).eval _] = _
       rw [eval_v64 (i := 0) rfl ht, eval_v64 (i := 1) rfl hq])
     (valid64_64 rfl ht hq) (make_eval ht hq)
 
-theorem verified9 : BodyVerified P 9 Captured.body_9 (fun _ => True) :=
-  verified leaf9 (cover64_64 rfl)
+theorem verified11 : BodyVerified P 11 Captured.body_11 (fun _ => True) :=
+  verified leaf11 (cover64_64 rfl)
 
 /-! ## Constants -/
 
-theorem leaf10 : Leaf P 10 Captured.body_10 [] (.conc (Spec.u64 (Spec.tagged 0 0))) := ⟨rfl, rfl, rfl⟩
-theorem leaf11 : Leaf P 11 Captured.body_11 [] (.conc (Spec.u64 (Spec.tagged 14 0))) := ⟨rfl, rfl, rfl⟩
-theorem leaf12 : Leaf P 12 Captured.body_12 [] (.conc (Spec.u64 (Spec.tagged 15 0))) := ⟨rfl, rfl, rfl⟩
-theorem leaf13 : Leaf P 13 Captured.body_13 [] (.conc (Spec.u64 (Spec.tagged 6 0))) := ⟨rfl, rfl, rfl⟩
+theorem leaf12 : Leaf P 12 Captured.body_12 [] (.conc (Spec.u64 (Spec.tagged 0 0))) := ⟨rfl, rfl, rfl⟩
+theorem leaf13 : Leaf P 13 Captured.body_13 [] (.conc (Spec.u64 (Spec.tagged 14 0))) := ⟨rfl, rfl, rfl⟩
+theorem leaf14 : Leaf P 14 Captured.body_14 [] (.conc (Spec.u64 (Spec.tagged 15 0))) := ⟨rfl, rfl, rfl⟩
+theorem leaf15 : Leaf P 15 Captured.body_15 [] (.conc (Spec.u64 (Spec.tagged 6 0))) := ⟨rfl, rfl, rfl⟩
 
 theorem constants :
     Spec.Returns P "rust-path-v1::value::val_unit" [] (Spec.u64 (Spec.tagged 0 0)) ∧
     Spec.Returns P "rust-path-v1::value::val_initializing" [] (Spec.u64 (Spec.tagged 14 0)) ∧
     Spec.Returns P "rust-path-v1::value::val_uninit" [] (Spec.u64 (Spec.tagged 15 0)) ∧
     Spec.Returns P "rust-path-v1::value::val_reuse_null" [] (Spec.u64 (Spec.tagged 6 0)) :=
-  ⟨returns leaf10 rfl rfl (valid0 rfl) rfl, returns leaf11 rfl rfl (valid0 rfl) rfl,
-   returns leaf12 rfl rfl (valid0 rfl) rfl, returns leaf13 rfl rfl (valid0 rfl) rfl⟩
+  ⟨returns leaf12 rfl rfl (valid0 rfl) rfl, returns leaf13 rfl rfl (valid0 rfl) rfl,
+   returns leaf14 rfl rfl (valid0 rfl) rfl, returns leaf15 rfl rfl (valid0 rfl) rfl⟩
 
-theorem verified10 : BodyVerified P 10 Captured.body_10 (fun _ => True) := verified leaf10 (cover0 rfl)
-theorem verified11 : BodyVerified P 11 Captured.body_11 (fun _ => True) := verified leaf11 (cover0 rfl)
 theorem verified12 : BodyVerified P 12 Captured.body_12 (fun _ => True) := verified leaf12 (cover0 rfl)
 theorem verified13 : BodyVerified P 13 Captured.body_13 (fun _ => True) := verified leaf13 (cover0 rfl)
+theorem verified14 : BodyVerified P 14 Captured.body_14 (fun _ => True) := verified leaf14 (cover0 rfl)
+theorem verified15 : BodyVerified P 15 Captured.body_15 (fun _ => True) := verified leaf15 (cover0 rfl)
 
 /-! ## `val_bool` -/
 
@@ -94,24 +94,24 @@ def boolTree : SymPathTree :=
   .splitBool (.var 0) (.ret (.conc (Spec.u64 (Spec.tagged 1 0))) [])
     (.ret (.conc (Spec.u64 (Spec.tagged 1 1))) [])
 
-theorem found14 : Trusted.MirSemantics.getElem? P.bodies 14 = some Captured.body_14 := rfl
-theorem adm14 : BodyStaticAdmitted P Captured.body_14 = true := rfl
-theorem tree14 : symProgExecTree (entryProgForBody P 14) [] 64
-    (symProgEntry 14 Captured.body_14 [.bool (.var 0)]) = some boolTree := rfl
+theorem found16 : Trusted.MirSemantics.getElem? P.bodies 16 = some Captured.body_16 := rfl
+theorem adm16 : BodyStaticAdmitted P Captured.body_16 = true := rfl
+theorem tree16 : symProgExecTree (entryProgForBody P 16) [] 64
+    (symProgEntry 16 Captured.body_16 [.bool (.var 0)]) = some boolTree := rfl
 
 theorem bool_holds (b : Bool) {post : Val → Prop}
     (hf : b = false → post (Spec.u64 (Spec.tagged 1 0)))
     (ht : b = true → post (Spec.u64 (Spec.tagged 1 1))) :
-    SymTreeHolds (entryProgForBody P 14) (envOf [.bool b]) post boolTree :=
+    SymTreeHolds (entryProgForBody P 16) (envOf [.bool b]) post boolTree :=
   ⟨fun h => ⟨rfl, hf h⟩, fun h => ⟨rfl, ht h⟩⟩
 
 theorem val_bool : ∀ b, Spec.Returns P "rust-path-v1::value::val_bool" [.bool b]
     (Spec.u64 (Spec.tagged 1 (if b then 1 else 0))) := fun b =>
-  returns_of_tree found14 rfl adm14 rfl rfl tree14
+  returns_of_tree found16 rfl adm16 rfl rfl tree16
     (bool_holds b (fun h => by subst h; rfl) (fun h => by subst h; rfl))
 
-theorem verified14 : BodyVerified P 14 Captured.body_14 (fun _ => True) := by
-  refine verified_of_tree found14 adm14 tree14 (fun e => ⟨fun _ => ⟨rfl, trivial⟩,
+theorem verified16 : BodyVerified P 16 Captured.body_16 (fun _ => True) := by
+  refine verified_of_tree found16 adm16 tree16 (fun e => ⟨fun _ => ⟨rfl, trivial⟩,
     fun _ => ⟨rfl, trivial⟩⟩) fun vals hValid => ?_
   have h : checkArgsMatch vals [.bool] = true := hValid
   match vals, h, args_length h with
@@ -148,7 +148,7 @@ theorem int_eval {v : Int} (hv : Spec.IsI32 v) :
     (op_or (by decide) (lt64 hb))
   exact congrArg Val.scalar (e.trans (congrArg u64 (Arith.tagged_low rfl hb)))
 
-theorem valid_i32 {v : Int} (hv : Spec.IsI32 v) : ValidEntryArgs Captured.body_15 [Spec.i32 v] := by
+theorem valid_i32 {v : Int} (hv : Spec.IsI32 v) : ValidEntryArgs Captured.body_17 [Spec.i32 v] := by
   have hb := int_bits hv
   have hl : (BitVec.ofNat 128 (Spec.intBits v)).toNat < intWidthModulus .i32 := by
     rw [toNat_ofNat (lt64 hb), mod32]; exact hb
@@ -157,18 +157,18 @@ theorem valid_i32 {v : Int} (hv : Spec.IsI32 v) : ValidEntryArgs Captured.body_1
   rw [show checkVal (Spec.i32 v) (.int .i32 true) = true from checkVal_scalar_of_toNat_lt hl]
   rfl
 
-theorem leaf15 : Leaf P 15 Captured.body_15 [.scalar (.var 0 .i32 true)] (.scalar intLeaf) :=
+theorem leaf17 : Leaf P 17 Captured.body_17 [.scalar (.var 0 .i32 true)] (.scalar intLeaf) :=
   ⟨rfl, rfl, rfl⟩
 
 theorem val_int : ∀ v, Spec.IsI32 v → Spec.Returns P "rust-path-v1::value::val_int" [Spec.i32 v]
     (Spec.u64 (Spec.tagged 2 (Spec.intBits v))) := fun v hv =>
-  returns leaf15 rfl (by
+  returns leaf17 rfl (by
       show [Val.scalar ((SymScalar.var 0 .i32 true).eval _)] = _
       rw [int_var hv]; rfl)
     (valid_i32 hv) (int_eval hv)
 
-theorem verified15 : BodyVerified P 15 Captured.body_15 (fun _ => True) := by
-  refine verified leaf15 fun vals hValid => ?_
+theorem verified17 : BodyVerified P 17 Captured.body_17 (fun _ => True) := by
+  refine verified leaf17 fun vals hValid => ?_
   have h : checkArgsMatch vals [.int .i32 true] = true := hValid
   match vals, h, args_length h with
   | [v], h, _ =>

@@ -18,6 +18,8 @@ is not yet, and when to extend it: [docs/formal/anneal.md](../docs/formal/anneal
   word as arithmetic, with the facts that make it reversible.
 - `proof/Proof.lean`, `proof/Proof/` — the proof: a symbolic run of each body
   (`symProgExecTree`, checked by `rfl`) and the arithmetic of its result.
+  `int_div` and `int_rem` divide, where symbolic runs stop: `Proof/Step.lean`
+  steps them by hand (`Proof/DivRem.lean`), which needs bodies without calls.
 
 ## Rules
 
@@ -31,7 +33,7 @@ is not yet, and when to extend it: [docs/formal/anneal.md](../docs/formal/anneal
   Anneal requires of a specification module; `formal/` builds it too.
 - Proof modules may import `Init.*` and Anneal's bundled `Anneal.*` libraries.
   `--shard-min-bodies 100` keeps the capture in one module, so the proofs name
-  bodies by index in the order of the roots in `request.json`.
+  bodies by index in source order; a new function renumbers the ones after it.
 - Every function is `#[inline]`: the crate replaced code the VM inlined.
 
 ## Checks
