@@ -268,7 +268,8 @@ pub(super) fn is_hoistable_arg_instr(instr: &Instr) -> bool {
         | Instr::IntBit { .. }
         | Instr::Primitive {
             kind:
-                Intrinsic::List(ListIntrinsic::Get) | Intrinsic::String(StringIntrinsic::CharCodeAt),
+                Intrinsic::List(ListIntrinsic::Get | ListIntrinsic::Length)
+                | Intrinsic::String(StringIntrinsic::CharCodeAt),
             ..
         } => true,
         Instr::Binary { op, .. } | Instr::Compute { op, .. } => {
