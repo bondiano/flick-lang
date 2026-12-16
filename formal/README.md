@@ -401,6 +401,10 @@ signature and golden certificates.
   `NaN` greatest (`ordNaNLast`, `ordNaNLast_greatest`). Pinned in `Formal/Axioms.lean`
   with zero `sorry` and no extra axioms. Separate from the core: it proves the numeric
   specification contract, not the Rust compiler or JS/Go runtime implementations.
+  The policy's definitions (`wrap`, `safeDiv`, `safeRem`, `maskShift`) live in the
+  `prelude` module `Formal/NumericPolicy.lean`, which the Anneal specification of
+  `flick-scalar` imports, so the Rust verified there and this model state one policy
+  ([`anneal.md`](../docs/formal/anneal.md)).
 - **The logic of `proof`** (`Formal/Proofs/`, [`proofs.md`](../docs/formal/proofs.md)): λPT,
   the total calculus a statement is about, has rigid type variables, `unit`, products, sums,
   functions, `let`, `case` and the globals of an acyclic environment, with by-value big-step

@@ -1,34 +1,17 @@
-//! Shared NaN-boxed 64-bit value representation and compact object header bit
-//! layout shared between Engine `FlatVal`/`FlatHeap` and native Wasm regions.
+//! Compact object header bit layout shared between the Engine's `FlatHeap` and
+//! native Wasm regions; the NaN-boxed value encoding is `flick_scalar::value`,
+//! re-exported here.
 
-pub const TAG_MASK: u64 = 0xFFFC_0000_0000_0000;
-pub const TAG_SHIFT: u32 = 46;
-pub const PAYLOAD_MASK: u64 = 0x0000_3FFF_FFFF_FFFF;
-pub const PAYLOAD32_MASK: u64 = 0x0000_0000_FFFF_FFFF;
-pub const SUBTAG_SHIFT: u32 = 32;
-pub const GEN14_MASK: u64 = 0x3FFF;
-pub const UNKNOWN_TABLE_IDX: u32 = 0x3FFF;
-
-pub const TAG_UNIT: u64 = 0;
-pub const TAG_BOOL: u64 = 1;
-pub const TAG_INT: u64 = 2;
-pub const TAG_PTR: u64 = 3;
-pub const TAG_STATIC_CLOSURE: u64 = 4;
-pub const TAG_EXTERNAL_CELL: u64 = 5;
-pub const TAG_REUSE_NULL: u64 = 6;
-pub const TAG_SMALL_NUM: u64 = 7;
-pub const TAG_NOMINAL: u64 = 8;
-pub const TAG_OWNER: u64 = 9;
-pub const TAG_ARENA_VIEW: u64 = 10;
-pub const TAG_INITIALIZING: u64 = 14;
-pub const TAG_UNINIT: u64 = 15;
-
-pub const SMALL_INT8: u64 = 0;
-pub const SMALL_INT16: u64 = 1;
-pub const SMALL_UINT8: u64 = 2;
-pub const SMALL_UINT16: u64 = 3;
-pub const SMALL_UINT32: u64 = 4;
-pub const SMALL_FLOAT32: u64 = 5;
+pub use flick_scalar::value::{
+    GEN14_MASK, PAYLOAD_MASK, PAYLOAD32_MASK, SMALL_FLOAT32, SMALL_INT8, SMALL_INT16, SMALL_UINT8,
+    SMALL_UINT16, SMALL_UINT32, SUBTAG_SHIFT, TAG_ARENA_VIEW, TAG_BOOL, TAG_EXTERNAL_CELL,
+    TAG_INITIALIZING, TAG_INT, TAG_MASK, TAG_NOMINAL, TAG_OWNER, TAG_PTR, TAG_REUSE_NULL,
+    TAG_SHIFT, TAG_SMALL_NUM, TAG_STATIC_CLOSURE, TAG_UNINIT, TAG_UNIT, UNKNOWN_TABLE_IDX,
+    is_f64_bits, is_tagged, is_tagged_bits, make_tagged_bits, nominal_inner_tag, nominal_tag_id,
+    payload_of_bits, payload32_of_bits, subtag_of_bits, tag_of_bits, val_bool, val_external_cell,
+    val_initializing, val_int, val_nominal, val_payload32, val_ptr, val_reuse_null, val_small_num,
+    val_static_closure, val_tag, val_uninit, val_unit,
+};
 
 pub const OBJ_FREE: u8 = 0;
 pub const OBJ_STRING: u8 = 1;
@@ -73,48 +56,6 @@ pub const HEADER_WORDS: usize = 2;
 pub const SCALAR64_WORDS: usize = 2;
 pub const VAR_CELL_WORDS: usize = 3;
 pub const LIST_SLICE_WORDS: usize = 4;
-
-#[inline]
-#[must_use]
-pub const fn is_tagged_bits(bits: u64) -> bool {
-    (bits & TAG_MASK) == TAG_MASK
-}
-
-#[inline]
-#[must_use]
-pub const fn is_f64_bits(bits: u64) -> bool {
-    (bits & TAG_MASK) != TAG_MASK
-}
-
-#[inline]
-#[must_use]
-pub const fn tag_of_bits(bits: u64) -> u64 {
-    (bits >> TAG_SHIFT) & 0xF
-}
-
-#[inline]
-#[must_use]
-pub const fn payload_of_bits(bits: u64) -> u64 {
-    bits & PAYLOAD_MASK
-}
-
-#[inline]
-#[must_use]
-pub const fn payload32_of_bits(bits: u64) -> u32 {
-    (bits & PAYLOAD32_MASK) as u32
-}
-
-#[inline]
-#[must_use]
-pub const fn subtag_of_bits(bits: u64) -> u32 {
-    ((bits >> SUBTAG_SHIFT) & GEN14_MASK) as u32
-}
-
-#[inline]
-#[must_use]
-pub const fn make_tagged_bits(tag: u64, payload: u64) -> u64 {
-    TAG_MASK | ((tag & 0xF) << TAG_SHIFT) | (payload & PAYLOAD_MASK)
-}
 
 #[inline]
 #[must_use]
