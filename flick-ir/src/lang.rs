@@ -324,4 +324,11 @@ lang_items! {
     ErrorsHasName = "errors_has_name",
     // the function a lint offers for `fun x -> x`
     Identity = "identity" in "std",
+    // The standard conversion classes and their dictionary operations.
+    Into = "convert_into" in "std",
+    IntoMethod = "into_method" in "std",
+    IntoIdentity = "into_identity" in "std",
+    From = "convert_from" in "std",
+    FromValue = "from_value" in "std",
+    TryInto = "try_into" in "std",
 }

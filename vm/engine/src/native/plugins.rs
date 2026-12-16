@@ -5,7 +5,7 @@ use std::sync::Arc;
 use flick_vm_core::plugins_abi::PluginInvoker;
 use flick_vm_core::sandbox::SandboxConfig;
 use flick_vm_core::{ExecutionReport, Heap};
-use flick_vm_stdlib::HostMode;
+use flick_vm_stdlib::{ConsoleSink, HostMode};
 
 use crate::{self as engine, PrepareError, Prepared as EnginePrepared};
 
@@ -44,6 +44,8 @@ pub fn execute_prepared_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Arc<dyn PluginInvoker>,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     engine::execute_prepared_sandboxed_native(
         heap,
@@ -52,9 +54,9 @@ pub fn execute_prepared_main_with_plugins(
         &image.regions,
         Vec::new(),
         host_mode,
-        Vec::new(),
+        program_args,
         true,
-        None,
+        console_sink,
         sandbox,
         Some(plugins),
     )

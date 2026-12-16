@@ -438,6 +438,12 @@ signature and golden certificates.
   proofs or the definitions change and the file is not written again, and a broken `map2`
   makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
+- **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
+  `typ_returnResult` types the two-arm core match after a pure error method
+  has been selected, or with equal error types. `returnResult_ok` and
+  `returnResult_err` show which arm a value enters by pure reduction.
+  This covers the expression after elaboration. Selection of the dictionary
+  and compilation of the lexical exit are outside this lemma.
 - **T7, local mutation** (`Formal/LetMut.lean`): the straight-line block
   fragment with assignments, branches and scope translates to a typed core
   term. `T7_pure` derives purity from T2a; `T7_regions` derives safety by

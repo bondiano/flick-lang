@@ -5,6 +5,22 @@ use num_bigint::{BigInt, Sign};
 
 use crate::syntax::{Lit, Term};
 
+pub(super) fn int_parse(args: &[Term], _: &mut String) -> Result<Term, String> {
+    let [Term::Lit(Lit::String(text))] = args else {
+        return Err(format!("{args:?}"));
+    };
+    // ECMAScript trim includes the byte order mark and excludes NEXT LINE.
+    let decimal =
+        text.trim_matches(|c: char| c == '\u{feff}' || (c != '\u{85}' && c.is_whitespace()));
+    Ok(match decimal.parse::<i32>() {
+        Ok(n) => super::data(
+            super::prelude("Option", "Some", 1),
+            vec![Term::Lit(Lit::Int(n))],
+        ),
+        Err(_) => super::data(super::prelude("Option", "None", 0), Vec::new()),
+    })
+}
+
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

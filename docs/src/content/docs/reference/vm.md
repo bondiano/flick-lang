@@ -14,7 +14,7 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 | Command | Behavior on `--target vm` |
 | - | - |
-| `flick run --target vm [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). |
+| `flick run --target vm [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). Links the [VM plugins](#vm-plugins) the dependencies ship; the capability flags narrow what the run may do. |
 | `flick test --target vm [--vm-tier <tier>] [--native on\|off] [test flags]` | Executes project tests (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process and checks for zero leaked heap slots and host handles after every suite. |
 | `flick build --target vm [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`), or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
 | `flick doctor --target vm` | Reports built-in VM availability and the default tier without checking Node.js or Go. |
@@ -56,9 +56,9 @@ deny-capability = []
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` in `repl`) |
 | `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `true` with `native-regions`, else `false` |
 | `exe` | `--exe` (`build`) | boolean | `false` |
-| `capabilities` | `--capabilities` (`build`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
-| `allow-capability` | `--allow-capability` (`build`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins` | `[]` |
-| `deny-capability` | `--deny-capability` (`build`, repeatable) | list of capability names above | `[]` |
+| `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
+| `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins` | `[]` |
+| `deny-capability` | `--deny-capability` (`build`, `run`, repeatable) | list of capability names above | `[]` |
 | `fuel` | `--fuel` (`build`) | positive integer string | unlimited |
 | `heap-bytes` | `--heap-bytes` (`build`) | positive integer string (bytes) | unlimited |
 | `wall-time` | `--wall-time` (`build`) | duration string (`"500ms"`, `"5s"`, `"2m"`, or ms) | unlimited |
@@ -463,3 +463,4 @@ VM plugins extend `--target vm` with custom intrinsics, host functions, and Engi
 - **Double-run verified passes:** each preparation pass receives and returns the CBOR encoding of `engine::Prepared`. The VM runs every pass twice on the same input, rejects non-deterministic outputs where the two byte streams differ, and checks the result with `verify_bytecode`.
 - **Hot intrinsics:** an `Int` intrinsic may supply a pure core WebAssembly module (types, functions, and exports only) spliced into the Engine's native regions under a per-call budget, bailing out to the interpreted Engine on exhaustion.
 - **Sandboxing and hosts:** loading or invoking any VM plugin requires `Capability::Plugins`; each component runs in an isolated instance capped at `64 MiB` memory with per-call fuel. Embedders link plugins via `flick_vm::plugins` (native `vm-plugins` feature) or `flick-vm-wasm`'s `run_image_with_plugins` (`vm-plugins` feature, Reference and the interpreted Engine). See [Plugins of the VM](../plugins/#plugins-of-the-vm) for authoring and component pinning details.
+- **Packages:** a library ships a plugin with `[package] vm-plugin = "<dir>"`, a directory holding `component.wasm` and `vm-plugin.json`. `flick run --target vm` checks each dependency's plugin against its pin, its exported world and its imports, links it before `main` starts, and refuses a failed check with `FLICK-P035` naming the package (see [A package that ships one](../plugins/#a-package-that-ships-one)).

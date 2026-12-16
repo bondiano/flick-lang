@@ -951,13 +951,53 @@ pair_written_out : Unit -> String
 let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
 ```
 
-Postfix `e?`, written right after its operand, unwraps it. On a
-`Result (Errors e) a` in a runtime function it is `from_result e`: the value,
-or a failure with the error, which joins the function's errors. On an
-`Option a` in a function returning an `Option` it is the value of `Some`, and
-a `None` returns `None` from the function at once. Elsewhere it is an error
-(inside `task`, `scope`, `provide`, `try` and `for`, which run on their own,
-too). `f x?` is `f (x?)`; write `(f x)?`.
+Postfix `e?` evaluates `e` once. Write `(f x)?` to unwrap the result of a
+call. In `f x?`, only `x` is unwrapped.
+
+- On an `Option`, `Some x` gives `x` and `None` returns `None` from the
+  nearest function, which must return an `Option`.
+- In a runtime stage, a `Result (Errors e) a` (including a single declared
+  error) keeps the meaning of `from_result`. A failure joins the stage's
+  error row, even when the function returns a `Result`. A `result { … }`
+  block catches these failures as usual.
+- Otherwise, if the nearest function is known to return `Result target b`,
+  `Ok x` gives `x` unchanged. The first `Err e` skips the rest of the
+  function and returns `Err e` for the same error type, even without `std`.
+  For a different error type `source`, `?` calls `from_value` once through
+  the unique `From target source` instance. The `From` class comes from
+  `std`, and you can define the instance yourself. `?` never chains
+  conversions or uses `Into` or `TryInto` to convert the error.
+
+An early return cannot cross a `task`, `scope`, `provide`, `try`, `catch` or
+a separately executed `for` clause. It must leave no live linear value behind.
+Returning an `Err` is ordinary completion for cleanup purposes. In this example,
+`increment (Ok 41)` gives `Ok 42` and `increment (Err Offline)` gives
+`Err (Database Offline)`.
+
+```flick
+type DbError = Offline
+type AppError = Database DbError
+
+instance From AppError DbError =
+  let from_value = Database
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+```
+
+Here the expected `Int` fixes the destination of `try_into`. Together with
+`String` this determines `Int.ParseError`. Only then does `?` select
+`From InputError Int.ParseError`. Calling `read_next "12"` gives `Ok 13`.
+
+```flick
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+read_next : String -> Result InputError Int
+let read_next s = Ok ((try_into s)? + 1)
+```
 
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,

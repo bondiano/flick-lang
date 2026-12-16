@@ -1,8 +1,9 @@
 //! Plugins as WebAssembly components in wasmtime. A component is pinned as
 //! a backend component is: the sha256 of its bytes, its id and version,
 //! and the range of `flick:vm-plugin` it speaks, checked before it runs.
-//! It imports nothing; each call gets a budget of fuel, and the instance a
-//! bounded memory, which keeps its state from call to call.
+//! It must export the world's interface with its types and import nothing,
+//! both checked before it runs; each call gets a budget of fuel, and the
+//! instance a bounded memory, which keeps its state from call to call.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -103,15 +104,12 @@ impl WasmtimePlugin {
         }
         let engine = engine().map_err(&refuse)?;
         let component = Component::new(engine, bytes).map_err(|e| refuse(e.to_string()))?;
-        let mut linker = Linker::new(engine);
-        // a VM plugin gets no host authority: any import traps
-        linker
-            .define_unknown_imports_as_traps(&component)
-            .map_err(|e| refuse(e.to_string()))?;
+        let pre = check_world(&pin.identity.id, engine, &component)?;
         let mut store = Store::new(engine, memory_limits(MEMORY));
         store.limiter(|limits| limits);
         prepare_fuel(&mut store, FUEL).map_err(|e| refuse(e.to_string()))?;
-        let bindings = wit::VmPlugin::instantiate(&mut store, &component, &linker)
+        let bindings = pre
+            .instantiate(&mut store)
             .map_err(|e| refuse(describe_trap(&e)))?;
         let plugin = Self {
             instance: Mutex::new((store, bindings)),
@@ -135,6 +133,48 @@ impl WasmtimePlugin {
         prepare_fuel(store, FUEL).map_err(|e| e.to_string())?;
         f(bindings.flick_vm_plugin_runtime(), store).map_err(|e| describe_trap(&e))
     }
+}
+
+/// Checks, before any of its code runs, that `component` exports the
+/// interface of the world this VM speaks with its types and imports
+/// nothing but that world's types: a VM plugin gets no host authority.
+fn check_world(
+    plugin: &str,
+    engine: &Engine,
+    component: &Component,
+) -> Result<wit::VmPluginPre<MemoryLimits>, PluginError> {
+    let world = |reason: String| PluginError::World {
+        plugin: plugin.to_owned(),
+        reason,
+    };
+    let runtime = format!("flick:vm-plugin/runtime@{INTERFACE_VERSION}");
+    let ty = component.component_type();
+    if ty.get_export(engine, &runtime).is_none() {
+        let exports: Vec<_> = ty
+            .exports(engine)
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        return Err(world(format!(
+            "it exports no `{runtime}`, only [{}]",
+            exports.join(", ")
+        )));
+    }
+    // the world's own types, an interface of no functions, grant nothing
+    let types = format!("flick:vm-plugin/types@{INTERFACE_VERSION}");
+    if let Some((import, _)) = ty.imports(engine).find(|(name, _)| *name != types) {
+        return Err(PluginError::Import {
+            plugin: plugin.to_owned(),
+            import: import.to_owned(),
+        });
+    }
+    let mut linker = Linker::new(engine);
+    linker
+        .instance(&types)
+        .map_err(|e| world(format!("{e:#}")))?;
+    linker
+        .instantiate_pre(component)
+        .and_then(wit::VmPluginPre::new)
+        .map_err(|e| world(format!("{e:#}")))
 }
 
 fn function(f: types::Function) -> Function {

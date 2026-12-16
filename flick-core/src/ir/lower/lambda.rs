@@ -68,11 +68,13 @@ impl Lower<'_> {
                 Expr::with_ty(ExprKind::Tuple(items), span, ty)
             }
         };
-        let body = Expr::with_ty(
-            ExprKind::Match(Box::new(subject), self.arms(node)),
-            span,
-            result,
-        );
+        let body = self.result_boundary(|lower| {
+            Expr::with_ty(
+                ExprKind::Match(Box::new(subject), lower.arms(node)),
+                span,
+                result,
+            )
+        });
         self.lambda_of(params, body, span)
     }
 
@@ -133,7 +135,7 @@ impl Lower<'_> {
                 binder_types,
             });
         }
-        let body = body(self);
+        let body = self.result_boundary(body);
         self.scope.truncate(mark);
         self.lambda_of_indexed(kept_params, &kept_indices, body, span)
     }

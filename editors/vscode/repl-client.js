@@ -33,8 +33,10 @@ function createReplClient(vscode, getCommand, options = {}) {
         })
       : null;
 
-  /** @type {Map<string, { root: string, conn: ReplConnection, backend: string, busy: boolean, closing: boolean }>} */
+  /** @type {Map<string, { root: string, conn: ReplConnection, backend: string, inFlight: number, serverBusy: boolean, readonly busy: boolean, closing: boolean }>} */
   const sessions = new Map();
+  /** @type {Map<string, Promise<object>>} */
+  const pendingSessions = new Map();
   /** @type {Map<string, Map<number, object>>} */
   const inlineResults = new Map();
   /** @type {Map<string, Array<object>>} */
@@ -114,10 +116,21 @@ function createReplClient(vscode, getCommand, options = {}) {
     if (!editor?.document || !display || !resultDecorationType) return;
     const uriStr = editor.document.uri.toString();
     const endLine = range?.end?.line ?? editor.selection?.active?.line ?? 0;
-    const lineEndChar =
-      typeof editor.document.lineAt === "function"
-        ? editor.document.lineAt(endLine).text.length
-        : (range?.end?.character ?? 0);
+    if (!Number.isInteger(endLine) || endLine < 0) return;
+    const lineCount = editor.document.lineCount;
+    if (typeof lineCount === "number" && (lineCount <= 0 || endLine >= lineCount)) {
+      return;
+    }
+    let lineEndChar;
+    if (typeof editor.document.lineAt === "function") {
+      try {
+        lineEndChar = editor.document.lineAt(endLine).text.length;
+      } catch {
+        return;
+      }
+    } else {
+      lineEndChar = range?.end?.character ?? 0;
+    }
     const decoRange =
       typeof vscode.Range === "function"
         ? new vscode.Range(endLine, lineEndChar, endLine, lineEndChar)
@@ -243,18 +256,21 @@ function createReplClient(vscode, getCommand, options = {}) {
     return findProjectRoot(process.cwd());
   }
 
-  async function ensureSession(editor) {
-    if (disposed) {
-      throw new Error("Flick REPL client is disposed");
+  function beginEval(session) {
+    session.inFlight += 1;
+    if (activeRoot === session.root && sessions.get(session.root) === session) {
+      formatStatusBar(session);
     }
-    const root = resolveRootForEditor(editor);
-    const existing = sessions.get(root);
-    if (existing && existing.conn.connected && !existing.closing) {
-      activeRoot = root;
-      formatStatusBar(existing);
-      return existing;
-    }
+  }
 
+  function endEval(session) {
+    session.inFlight = Math.max(0, session.inFlight - 1);
+    if (activeRoot === session.root && sessions.get(session.root) === session) {
+      formatStatusBar(session);
+    }
+  }
+
+  async function openSession(root) {
     const command = typeof getCommand === "function" ? getCommand() : "flick";
     const conn = connectionFactory({
       projectRoot: root,
@@ -269,7 +285,11 @@ function createReplClient(vscode, getCommand, options = {}) {
       root,
       conn,
       backend: "vm",
-      busy: false,
+      inFlight: 0,
+      serverBusy: false,
+      get busy() {
+        return this.inFlight > 0 || this.serverBusy;
+      },
       closing: false,
     };
 
@@ -280,14 +300,14 @@ function createReplClient(vscode, getCommand, options = {}) {
           session.backend = params.backend;
         }
         if (params.status === "busy") {
-          session.busy = true;
+          session.serverBusy = true;
         } else if (params.status === "idle") {
-          session.busy = false;
+          session.serverBusy = false;
           if (params.interrupted) {
             log(`[${session.backend}] interrupted`);
           }
         } else if (params.status === "restarted") {
-          session.busy = false;
+          session.serverBusy = false;
           clearAllInlineResults();
           clearAllDiagnostics();
           const lost = Array.isArray(params.lostBindings) && params.lostBindings.length > 0
@@ -295,7 +315,7 @@ function createReplClient(vscode, getCommand, options = {}) {
             : "";
           log(`[${session.backend}] restarted${params.summary ? `: ${params.summary}` : ""}${lost}`);
         }
-        if (activeRoot === root) {
+        if (activeRoot === root && sessions.get(root) === session) {
           formatStatusBar(session);
         }
       } else if (method === "output") {
@@ -327,22 +347,68 @@ function createReplClient(vscode, getCommand, options = {}) {
       if (sessions.get(root) === session) {
         sessions.delete(root);
       }
-      session.busy = false;
+      session.inFlight = 0;
+      session.serverBusy = false;
       if (activeRoot === root) {
         formatStatusBar(null);
       }
     });
 
-    await conn.connect();
-    const desc = await conn.request("describe", {});
-    if (desc && typeof desc.backend === "string") {
-      session.backend = desc.backend;
+    try {
+      await conn.connect();
+      const desc = await conn.request("describe", {});
+      if (disposed) {
+        throw new Error("Flick REPL client is disposed");
+      }
+      if (desc && typeof desc.backend === "string") {
+        session.backend = desc.backend;
+      }
+    } catch (err) {
+      session.closing = true;
+      await conn.close().catch(() => {});
+      throw err;
     }
     sessions.set(root, session);
     activeRoot = root;
     formatStatusBar(session);
     log(`[${session.backend}] connected to ${path.basename(root)} (${conn.transportKind || "stdio"})`);
     return session;
+  }
+
+  async function ensureSession(editor) {
+    if (disposed) {
+      throw new Error("Flick REPL client is disposed");
+    }
+    const root = resolveRootForEditor(editor);
+    const existing = sessions.get(root);
+    if (existing && existing.conn.connected && !existing.closing) {
+      activeRoot = root;
+      formatStatusBar(existing);
+      return existing;
+    }
+
+    const pending = pendingSessions.get(root);
+    if (pending) {
+      const session = await pending;
+      if (disposed) {
+        throw new Error("Flick REPL client is disposed");
+      }
+      activeRoot = root;
+      if (sessions.get(root) === session) {
+        formatStatusBar(session);
+      }
+      return session;
+    }
+
+    const connectPromise = openSession(root);
+    pendingSessions.set(root, connectPromise);
+    try {
+      return await connectPromise;
+    } finally {
+      if (pendingSessions.get(root) === connectPromise) {
+        pendingSessions.delete(root);
+      }
+    }
   }
 
   function currentSession(editor) {
@@ -355,8 +421,7 @@ function createReplClient(vscode, getCommand, options = {}) {
     const doc = editor?.document;
     const filePath = doc?.uri?.fsPath;
     const params = filePath && range ? { file: filePath, range, text } : { text };
-    session.busy = true;
-    formatStatusBar(session);
+    beginEval(session);
     try {
       const result = await session.conn.request("eval", params);
       if (result?.ok) {
@@ -371,10 +436,7 @@ function createReplClient(vscode, getCommand, options = {}) {
       }
       return result;
     } finally {
-      session.busy = false;
-      if (activeRoot === session.root) {
-        formatStatusBar(session);
-      }
+      endEval(session);
     }
   }
 
@@ -432,8 +494,7 @@ function createReplClient(vscode, getCommand, options = {}) {
     const doc = editor.document;
     const filePath = doc.uri?.fsPath;
     const text = doc.getText();
-    session.busy = true;
-    formatStatusBar(session);
+    beginEval(session);
     try {
       const result = await session.conn.request("evalBuffer", filePath ? { file: filePath, text } : { text });
       if (result?.ok) {
@@ -452,10 +513,7 @@ function createReplClient(vscode, getCommand, options = {}) {
       }
       return result;
     } finally {
-      session.busy = false;
-      if (activeRoot === session.root) {
-        formatStatusBar(session);
-      }
+      endEval(session);
     }
   }
 
@@ -477,8 +535,10 @@ function createReplClient(vscode, getCommand, options = {}) {
     if (res && typeof res.backend === "string") {
       session.backend = res.backend;
     }
-    session.busy = false;
-    formatStatusBar(session);
+    session.serverBusy = false;
+    if (activeRoot === session.root && sessions.get(session.root) === session) {
+      formatStatusBar(session);
+    }
     return res;
   }
 

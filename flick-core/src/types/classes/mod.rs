@@ -6,6 +6,7 @@
 
 mod call_site;
 mod coherence;
+mod conversions;
 mod declare;
 mod declare_quantified;
 mod derive;
@@ -120,6 +121,14 @@ fn assumes_bound(d: &Dict, bound: &[&str]) -> bool {
     }
 }
 
+/// Syntax that needs additional work once its dictionary is known.
+#[derive(Debug, Clone, Copy)]
+pub(in crate::types) enum WantedSite {
+    Plain,
+    Await(Span),
+    ReturnResult(super::typing::Range),
+}
+
 /// A constraint to solve, with what was assumed where it was required.
 #[derive(Debug, Clone)]
 pub struct Wanted {
@@ -128,8 +137,7 @@ pub struct Wanted {
     /// with a compiler relation whose concrete uses are erased.
     predicate_parameter: bool,
     pub span: Span,
-    /// Operand to highlight when a deferred `await` cannot be resolved.
-    pub await_operand: Option<Span>,
+    pub(in crate::types) site: WantedSite,
     pub givens: Vec<Type>,
     /// Local module dictionaries visible when this use was written.
     pub local: Vec<(Type, Dict)>,
@@ -373,7 +381,7 @@ impl Checker<'_> {
 
     /// Requires `constraint` at `span` where `givens` are in scope.
     pub fn want_under(&mut self, constraint: Type, span: Span, givens: Vec<Type>) {
-        self.enqueue_wanted(constraint, span, givens, None);
+        self.enqueue_wanted(constraint, span, givens, WantedSite::Plain);
     }
 
     /// Records an `Eq` dictionary resolved for an `==` or `!=` operator at `span`.
@@ -384,7 +392,26 @@ impl Checker<'_> {
     }
 
     pub(in crate::types) fn want_awaitable(&mut self, constraint: Type, span: Span, operand: Span) {
-        self.enqueue_wanted(constraint, span, self.classes.givens.clone(), Some(operand));
+        self.enqueue_wanted(
+            constraint,
+            span,
+            self.classes.givens.clone(),
+            WantedSite::Await(operand),
+        );
+    }
+
+    pub(in crate::types) fn want_question(
+        &mut self,
+        constraint: Type,
+        span: Span,
+        node: super::typing::Range,
+    ) {
+        self.enqueue_wanted(
+            constraint,
+            span,
+            self.classes.givens.clone(),
+            WantedSite::ReturnResult(node),
+        );
     }
 
     fn enqueue_wanted(
@@ -392,14 +419,14 @@ impl Checker<'_> {
         constraint: Type,
         span: Span,
         givens: Vec<Type>,
-        await_operand: Option<Span>,
+        site: WantedSite,
     ) {
         self.classes.required += 1;
         self.classes.wanted.push(Wanted {
             predicate_parameter: predicate_parameter(&constraint),
             constraint,
             span,
-            await_operand,
+            site,
             givens,
             local: self.classes.local.clone(),
             order: self.classes.required,

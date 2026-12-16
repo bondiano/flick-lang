@@ -9,6 +9,7 @@ mod limits;
 mod list_combinators;
 mod primitives;
 mod primitives_decline;
+mod telemetry;
 
 use std::collections::{BTreeMap, HashSet};
 
