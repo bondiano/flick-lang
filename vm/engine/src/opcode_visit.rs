@@ -171,6 +171,11 @@ impl Instr {
                 list: right,
                 ..
             }
+            | Self::StringCharCodeAtBranch {
+                index: left,
+                string: right,
+                ..
+            }
             | Self::CompareOrdBranch { left, right, .. } => {
                 f(*left);
                 f(*right);
@@ -477,7 +482,7 @@ impl Instr {
                     None
                 }
             }
-            Self::ListGetBranch { dst, .. } => *dst,
+            Self::ListGetBranch { dst, .. } | Self::StringCharCodeAtBranch { dst, .. } => *dst,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]

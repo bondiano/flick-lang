@@ -121,6 +121,7 @@ pub struct PreparedStats {
     pub tail_call_direct: usize,
     pub return_multi: usize,
     pub list_get_branch: usize,
+    pub string_char_code_at_branch: usize,
     pub compare_ord_branch: usize,
 }
 
@@ -285,6 +286,7 @@ impl Prepared {
                     Instr::TailCallDirect(_) => stats.tail_call_direct += 1,
                     Instr::ReturnMulti { .. } => stats.return_multi += 1,
                     Instr::ListGetBranch { .. } => stats.list_get_branch += 1,
+                    Instr::StringCharCodeAtBranch { .. } => stats.string_char_code_at_branch += 1,
                     Instr::CompareOrdBranch { .. } => stats.compare_ord_branch += 1,
                     _ => {}
                 }

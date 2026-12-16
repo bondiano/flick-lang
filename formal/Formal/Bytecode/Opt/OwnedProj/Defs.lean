@@ -57,7 +57,7 @@ def isPreOwnedProj : BInstr → Bool
   | .unpackOwned .. | .performScalar ..
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
-  | .listGetBranch .. | .compareOrdBranch .. => false
+  | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch .. => false
   | _ => true
 
 /-- Eligible image for `optimizeOwnedProj`: unique function IDs and no prior `.unpackOwned`. -/

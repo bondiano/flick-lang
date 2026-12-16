@@ -503,6 +503,12 @@ fn step_instr(
             some_pc,
             none_pc,
             ..
+        }
+        | Instr::StringCharCodeAtBranch {
+            dst,
+            some_pc,
+            none_pc,
+            ..
         } => {
             if let Some(d) = *dst {
                 slots[d] = Some(ValueFact::Unknown);

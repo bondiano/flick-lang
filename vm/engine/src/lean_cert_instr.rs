@@ -504,6 +504,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::TailCallDirect(_)
         | Instr::ReturnMulti { .. }
         | Instr::ListGetBranch { .. }
+        | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. } => {
             unreachable!("handled by lean_cert_instr_opt")
         }
