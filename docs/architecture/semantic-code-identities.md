@@ -1219,8 +1219,9 @@ socket or database, and the store and its addresses compile without
 
 `ContentStore` trusts nothing a host returns. `get` hashes the bytes with
 BLAKE3 and compares the digest with the requested address. It then decodes them
-under `DecodeLimits::DEFAULT` as the canonical frame of the address's domain
-and schema. Only bytes that pass both checks become a `VerifiedObject`. Its
+as the canonical frame of the address's domain and schema, under the default
+ceilings except for depth: 1024 levels instead of 64, since real bodies nest
+deeper than 64 (the std's reach 86). Only bytes that pass both checks become a `VerifiedObject`. Its
 fields are private, and `VerifiedObject::new` performs the same checks. A
 producer builds an object from the typed hash it computed, for example
 `VerifiedObject::new(body.hash().into(), body.bytes().to_vec())`, or from the
@@ -1235,13 +1236,50 @@ object's own address, and repeated puts of equal content return the same ID.
 | I/O failure | `Err(StoreError::Io(error))` | Recompute and report. |
 | Corrupt | `Err(StoreError::Corrupt(mismatch))` | `Mismatch::Digest` for changed or truncated bytes; `Mismatch::Frame` for correctly hashed bytes of another domain or schema, or non-canonical bytes. Recompute and report. |
 
-The shared conformance cases in `store_tests.rs` cover round trips,
-idempotent puts, coexistence, misses, eviction, cross-kind digests, corrupt
-bytes and host-error classes. Future adapters must pass the same cases.
+`MemoryHost` is the reference host, for the browser and tests. It keeps each
+object as an owned, immutable `Box<[u8]>` in a map keyed by `ContentId`, for as
+long as it lives, and two hosts share nothing. A write copies the bytes it is
+given, and a write of the bytes already kept is skipped. Every host's test
+calls `store_conformance::conformance` with a constructor of empty hosts. It
+covers misses, equal content from independent buffers, repeated reads, the
+host's own copy of a caller's buffer, cross-kind and cross-version bytes,
+corrupt bytes and their repair, and two isolated hosts. `store_tests.rs` adds
+eviction, host-error classes and objects at the depth ceiling.
+
+### Costs of the memory store
+
+These are the measurements for each object, taken with a counting global
+allocator on x86-64 Linux in a release build; the program is in the pull
+request that added `MemoryHost`. Each cell gives allocations / bytes
+allocated / time. A put into an
+empty host allocates the map node and a copy. A put of equal content compares
+the bytes and allocates nothing. A get copies the bytes once, in the host's
+`read`, then hashes and decodes them.
+
+| Object | Frame | Put, new | Put, equal | Get | Host copy within get |
+| --- | ---: | --- | --- | --- | --- |
+| Artifact bytes | 86 B | 2 / 670 B / 131 ns | 0 / 0 B / 8 ns | 5 / 679 B / 274 ns | 1 / 86 B / 24 ns |
+| Artifact bytes | 64 KiB | 2 / 64.6 KiB / 7.2 µs | 0 / 0 B / 564 ns | 5 / 128.5 KiB / 6.5 µs | 1 / 64 KiB / 632 ns |
+| Artifact bytes | 1 MiB | 2 / 1 MiB / 115 µs | 0 / 0 B / 12.8 µs | 5 / 2 MiB / 111 µs | 1 / 1 MiB / 14.2 µs |
+| Artifact bytes | 8 MiB | 2 / 8 MiB / 1.12 ms | 0 / 0 B / 131 µs | 5 / 16 MiB / 3.19 ms | 1 / 8 MiB / 104 µs |
+| std code group, p50 | 86 B | 2 / 670 B / 56 ns | 0 / 0 B / 8 ns | 11 / 896 B / 411 ns | 1 / 86 B / 24 ns |
+| std code group, largest | 272 B | 2 / 856 B / 56 ns | 0 / 0 B / 8 ns | 23 / 2.7 KiB / 1.0 µs | 1 / 272 B / 28 ns |
+| std body, p50 | 769 B | 2 / 1.3 KiB / 62 ns | 0 / 0 B / 11 ns | 201 / 13.6 KiB / 9.0 µs | 1 / 769 B / 27 ns |
+| std body, p90 | 4.8 KiB | 2 / 5.4 KiB / 103 ns | 0 / 0 B / 36 ns | 1,298 / 81.2 KiB / 65.5 µs | 1 / 4.8 KiB / 64 ns |
+| std body, largest | 172.8 KiB | 2 / 173.4 KiB / 2.5 µs | 0 / 0 B / 1.3 µs | 47,018 / 2.2 MiB / 3.15 ms | 1 / 172.8 KiB / 1.5 µs |
+
+The host's copy is 3–13% of a get of bytes, at most 6% of a get of a code
+group and under 1% of a get of a body. Decoding to verify is the remaining
+cost: it builds the whole CBOR tree and drops it. Reading all 1,671 std bodies
+(4.6 MiB) took 1,262,372 allocations, 70 MiB and 75–95 ms, against about 1 ms
+of host copies. A verifier that walks the frame without building the tree
+would bring a get down to the copy and the hash, and would also remove the
+depth ceiling.
 
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::store
 cargo test --locked -p flick-core --no-default-features --features embedded-std --lib ir::identity::store
 cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
+cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
 ```
