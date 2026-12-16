@@ -3,7 +3,7 @@
     "id": "vm_fixture",
     "version": "0.1.0"
   },
-  "sha256": "39203bd1afe073356fea2bf0132e487486c96e35146fc06f325f6fa0453f8122",
+  "sha256": "7174f8f034b9fc499951e7a2c673175773c493a0b5b9649a2cc3116589e9010f",
   "vm_plugin_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"

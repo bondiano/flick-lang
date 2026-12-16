@@ -5,6 +5,8 @@ mod build;
 pub(crate) mod check;
 mod descriptor;
 #[cfg(feature = "vm")]
+mod extensions;
+#[cfg(feature = "vm")]
 pub(crate) mod lower;
 #[cfg(feature = "vm")]
 mod run;

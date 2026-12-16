@@ -1,9 +1,9 @@
 // The plugin's pass replaces the literal "unprepared" of the bytecode, so
-// tiers 1 and 2 print "prepared" and tier 0, which prepares no bytecode,
-// prints "unprepared".
+// the Engine prints "prepared" and Reference, which prepares no bytecode,
+// prints "unprepared". Both calls of `host_count` reach one instance.
 module App.Main exposing (main, mix_twice)
 
-import VmFixture exposing (hot_mix, host_greet)
+import VmFixture exposing (hot_mix, host_greet, host_count)
 import Host
 import Platform
 
@@ -14,4 +14,7 @@ let mix_twice a b = hot_mix (hot_mix a b) 2
 main : Unit ->{Host.Console} Unit
 let main () =
   let stage = "unprepared"
-  Platform.stdout_line "\{stage}: \{host_greet "vm"}, \{show (mix_twice 4 5)}"
+  let greeting = host_greet "vm"
+  let first = host_count ()
+  let second = host_count ()
+  Platform.stdout_line "\{stage}: \{greeting}, \{show (mix_twice 4 5)}, calls \{show first} \{show second}"

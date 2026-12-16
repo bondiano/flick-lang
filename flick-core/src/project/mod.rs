@@ -72,6 +72,17 @@ pub fn hooked_plugins(
 ) -> Vec<(String, Option<PathBuf>)> {
     packages::Packages::load(host, sources, project, &mut Vec::new()).hooked(hook)
 }
+
+/// The libraries of `project` that ship a VM plugin, each with the
+/// directory of its component and pin, in the order of the dependencies.
+#[cfg(feature = "native-project")]
+pub fn vm_plugins(
+    host: &dyn Host,
+    sources: &mut SourceMap,
+    project: &Project,
+) -> Vec<(String, PathBuf)> {
+    packages::Packages::load(host, sources, project, &mut Vec::new()).vm_plugins()
+}
 use std::io;
 
 #[cfg(test)]

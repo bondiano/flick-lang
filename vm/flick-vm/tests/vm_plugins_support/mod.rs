@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use flick_core::diagnostics::Severity;
 use flick_core::iface::Interface;
@@ -25,8 +25,8 @@ use flick_vm::plugins::{
 use flick_vm::reference::{self, ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 
-pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159\n";
-pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159\n";
+pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159, calls 1 2\n";
+pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/plugin-fixture")
@@ -54,8 +54,11 @@ pub struct Lowered {
 }
 
 pub fn lower_fixture() -> Lowered {
-    let src = fixture_dir().join("src");
-    let roots = [src.join("VmFixture.fl"), src.join("App/Main.fl")];
+    let fixture = fixture_dir();
+    let roots = [
+        fixture.join("plugin/flick/VmFixture.fl"),
+        fixture.join("src/App/Main.fl"),
+    ];
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(&Disk, &mut sources, None, &roots);
     assert!(
@@ -118,13 +121,37 @@ pub fn run_in(
     let mode = HostMode::Deterministic;
     let report = match tier {
         Tier::Reference => Ok(reference::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            Vec::new(),
+            None,
         )),
         Tier::Engine => engine::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            Vec::new(),
+            None,
         ),
         Tier::EngineNative => native::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            Vec::new(),
+            None,
         ),
     }
     .map_err(|e| e.to_string())?;
@@ -158,6 +185,7 @@ pub struct Native {
     /// Whether `host_greet` fails, as a trap or the plugin's error does.
     pub host_fails: bool,
     runs: AtomicU32,
+    counted: AtomicI32,
 }
 
 impl Native {
@@ -167,6 +195,7 @@ impl Native {
             pass,
             host_fails: false,
             runs: AtomicU32::new(0),
+            counted: AtomicI32::new(0),
         }
     }
 }
@@ -188,7 +217,10 @@ impl PluginHost for Native {
             id: fixture::ID.to_owned(),
             version: "0.1.0".to_owned(),
             intrinsics: vec![function(fixture::HOT_MIX, fixture::HOT_MIX_SIGNATURE)],
-            host_functions: vec![function(fixture::HOST_GREET, self.host_greet_signature)],
+            host_functions: vec![
+                function(fixture::HOST_GREET, self.host_greet_signature),
+                function(fixture::HOST_COUNT, fixture::HOST_COUNT_SIGNATURE),
+            ],
             passes: vec![fixture::MARK_PREPARED.to_owned()],
         })
     }
@@ -202,11 +234,20 @@ impl PluginHost for Native {
         }
     }
 
-    fn invoke_host_function(&self, _: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        match args {
+    fn invoke_host_function(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, String> {
+        match (name, args) {
             _ if self.host_fails => Err("the host is down".to_owned()),
-            [PluginValue::String(name)] => Ok(PluginValue::String(fixture::host_greet(name))),
-            _ => Err("host_greet takes a String".to_owned()),
+            (fixture::HOST_GREET, [PluginValue::String(name)]) => {
+                Ok(PluginValue::String(fixture::host_greet(name)))
+            }
+            (fixture::HOST_COUNT, [PluginValue::Unit]) => Ok(PluginValue::Int(
+                self.counted.fetch_add(1, Ordering::Relaxed) + 1,
+            )),
+            _ => Err(format!("no host function `{name}` of these arguments")),
         }
     }
 

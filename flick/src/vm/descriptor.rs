@@ -92,8 +92,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             false,
             Some("all"),
             &["all", "pure", "untrusted"],
-            &[Verb::Build],
-            "Base host capability preset embedded into `--exe` (`all`, `pure`, or `untrusted`).",
+            &[Verb::Build, Verb::Run],
+            "Base host capability preset of `run` and of `--exe` (`all`, `pure`, or `untrusted`).",
         ),
         opt(
             "allow-capability",
@@ -101,8 +101,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build],
-            "Grant an additional host capability in `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            &[Verb::Build, Verb::Run],
+            "Grant an additional host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
         ),
         opt(
             "deny-capability",
@@ -110,8 +110,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build],
-            "Revoke a host capability in `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            &[Verb::Build, Verb::Run],
+            "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
         ),
     ];
     opts.extend(vm_limit_options());

@@ -67,6 +67,8 @@ pub fn execute_prepared_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Arc<dyn PluginInvoker>,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     execute_prepared_sandboxed(
         heap,
@@ -74,9 +76,9 @@ pub fn execute_prepared_main_with_plugins(
         None,
         Vec::new(),
         host_mode,
-        Vec::new(),
+        program_args,
         true,
-        None,
+        console_sink,
         sandbox,
         Some(plugins),
     )
