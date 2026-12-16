@@ -72,7 +72,7 @@ theorem app_progress {Ψ Θ Λ μ root f e a ψ t C φ} (hμ : μ.length = Ψ.le
       · obtain ⟨rfl, _, _, hr, hf⟩ := hra
         exact step (Step.performRoot (E := []) OkE.nil (fun _ h => by cases h) hr hf hve)
       · have hrow : Stage.le (Stage.rt (Ty.rnm E (Ty.tcon E us)).asRow Row.none) φ := by
-          simpa only [Stage.use_none] using Stage.le_trans hψ' hψ
+          simpa only [Stage.use_none, Ty.asStage, Ty.asRow] using Stage.le_trans hψ' hψ
         exact .inr (.perform (.inl ⟨[], _, _, _, _, _, _, OkE.nil, hve, rfl, hop, fun _ h => (by cases h),
           hra, _, Stage.le_svc hrow _ (.inl rfl)⟩))
     | scopeRun => exact step (Step.ofR (.scopeRun hve))

@@ -88,7 +88,7 @@ theorem takeTok_rel {T T' : Tokens} {l : Local} {s : Nat} (h : takeTok T l = .ok
       unfold takeTok at h
       by_cases hk : kf = l
       · subst hk
-        simp only [beq_self_eq_true, if_true, Except.ok.injEq, Prod.mk.injEq] at h
+        simp only [beq_self_eq_true, ite_true, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
         refine ⟨vf, fl, gl, takeEntry_cons_eq, takeEntry_cons_eq, ⟨h1, h2, h3⟩, hnd.2, ?_, ?_, hnd.1⟩
         · intro x hx; simp at hx ⊢; exact Or.inr hx

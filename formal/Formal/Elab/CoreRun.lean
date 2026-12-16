@@ -110,7 +110,7 @@ theorem slots_below (hRun : RealRun P N root) (hroot : RootTy Sg root) : SlotsBe
       (k - ins.ctx.length) := by
     rw [lamsC_free, Nat.sub_add_cancel (by omega)]
     have := trDt_free (N := N) (δ := dext ins.ctx.length id) hk
-    simp only [dext, if_neg hl, id, Nat.sub_add_cancel (Nat.le_of_not_lt hl)] at this
+    simp only [dext, ite_eq_right hl, id, Nat.sub_add_cancel (Nat.le_of_not_lt hl)] at this
     exact field_free (hf i s hs) this
   have := ht.frees _ hfree
   simp at this

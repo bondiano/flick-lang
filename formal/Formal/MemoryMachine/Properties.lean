@@ -57,8 +57,8 @@ private theorem countFinRuns_map_nodup (oid : OwnerId) (exit : ExitPath) :
       by_cases hEq : x.id = fid
       · subst hEq
         have hmem : x.id ∈ (x :: xs).map FinalizerEntry.id := List.mem_cons_self ..
-        rw [if_pos hmem]
-        rw [if_neg hnd.1] at ih
+        rw [ite_eq_left hmem]
+        rw [ite_eq_right hnd.1] at ih
         unfold countFinRuns at ih ⊢
         simp only [List.map_cons, List.filter_cons, beq_self_eq_true, Bool.and_self]
         exact congrArg (· + 1) ih
@@ -199,13 +199,13 @@ theorem finalization_lifo_exact_once_all_exits (prog : Program) (oracle : HostOr
     rw [hlog, countFinRuns_append, countFinRuns_map_nodup oid exit o.finalizers.reverse f.id hnodupRev]
     have hmem : f.id ∈ o.finalizers.reverse.map FinalizerEntry.id := by
       rw [List.map_reverse, List.mem_reverse]; exact List.mem_map_of_mem hf
-    rw [if_pos hmem]
+    rw [ite_eq_left hmem]
   · intro fid hnotmem
     change countFinRuns sBase.finalizerLog oid fid = _
     rw [hlog, countFinRuns_append, countFinRuns_map_nodup oid exit o.finalizers.reverse fid hnodupRev]
     have hnotmem' : fid ∉ o.finalizers.reverse.map FinalizerEntry.id := by
       rw [List.map_reverse, List.mem_reverse]; exact hnotmem
-    rw [if_neg hnotmem']; omega
+    rw [ite_eq_right hnotmem']; omega
   · intro exit2 resume2
     have hgetEnd : sEnd.getOwner oid = some oClosed := hgetClosed
     simp only [stepClosing, hgetEnd, hphaseClosed, true_and]

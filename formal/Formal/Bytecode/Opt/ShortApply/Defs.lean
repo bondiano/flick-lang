@@ -121,7 +121,7 @@ theorem getFunction_inlineShortApplies {bp : BProgram}
     (inlineShortApplies bp).getFunction code =
       (bp.getFunction code).map (inlineShortApplyFn bp) := by
   unfold inlineShortApplies
-  rw [if_pos hcan]
+  rw [ite_eq_left hcan]
   unfold BProgram.getFunction
   exact find?_map_snd_eq (fun a => a == code) (inlineShortApplyFn bp) bp.functions
 

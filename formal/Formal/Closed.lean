@@ -35,9 +35,9 @@ theorem Tm.rename_fix :
   intro e
   induction e with
   | var i => intro ξ h; simp [Tm.rename, h i rfl]
-  | lam b ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa using h)]
-  | fix f ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa using h)]
-  | scope e ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa using h)]
+  | lam b ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa [Tm.Free] using h)]
+  | fix f ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa [Tm.Free] using h)]
+  | scope e ih => intro ξ h; simp only [Tm.rename]; rw [bind ih (by simpa [Tm.Free] using h)]
   | let_ e b ih₁ ih₂ =>
     intro ξ h; simp only [Tm.rename]
     rw [ih₁ ξ fun i hi => h i (.inl hi), bind ih₂ fun i hi => h i (.inr hi)]
@@ -80,9 +80,9 @@ theorem Tm.subst_fix :
   intro e
   induction e with
   | var i => intro σ h; simp [Tm.subst, h i rfl]
-  | lam b ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa using h)]
-  | fix f ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa using h)]
-  | scope e ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa using h)]
+  | lam b ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa [Tm.Free] using h)]
+  | fix f ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa [Tm.Free] using h)]
+  | scope e ih => intro σ h; simp only [Tm.subst]; rw [bind ih (by simpa [Tm.Free] using h)]
   | let_ e b ih₁ ih₂ =>
     intro σ h; simp only [Tm.subst]
     rw [ih₁ σ fun i hi => h i (.inl hi), bind ih₂ fun i hi => h i (.inr hi)]

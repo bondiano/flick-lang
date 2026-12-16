@@ -90,7 +90,7 @@ theorem op_reuseWithDicts (_htr : translate p = .ok bp)
       take_tac (takeToks_cons h1 (takeToks_append h2 h3))
       rw [← List.cons_append] at hf1 hg1
       simp only [stepInstr, stepOp, stepReuseTagged]
-      rw [if_neg (by decide), if_neg (by decide)]
+      rw [ite_eq_right (by decide), ite_eq_right (by decide)]
       simp only [hf1, hg1, hlen]
       rcases vs with _ | ⟨cand, allFs⟩
       · simp only [ActRel]; rel_tac
@@ -117,7 +117,7 @@ theorem op_reuse (_htr : translate p = .ok bp)
       take_tac (takeToks_cons h1 (takeToks_append h2 (rfl : takeToks _ [] = .ok ([], _))))
       simp only [List.append_nil] at hf1 hg1
       simp only [stepInstr, stepOp, stepReuseTagged]
-      rw [if_neg (by decide), if_neg (by decide)]
+      rw [ite_eq_right (by decide), ite_eq_right (by decide)]
       simp only [List.append_nil, hf1, hg1, hlen]
       rcases vs with _ | ⟨cand, allFs⟩
       · simp only [ActRel]; rel_tac

@@ -121,10 +121,10 @@ theorem inst_snoc (ws : List Flick.Tm) (v : Flick.Tm) (i : Nat) :
     (liftS ws.length (Flick.inst [v]) i).subst (Flick.inst ws) = Flick.inst (ws ++ [v]) i := by
   unfold liftS
   by_cases h : i < ws.length
-  · rw [if_pos h]; simp only [Flick.Tm.subst, Flick.inst]
-    rw [dif_pos h, dif_pos (by simp; omega)]
+  · rw [ite_eq_left h]; simp only [Flick.Tm.subst, Flick.inst]
+    rw [dite_eq_left h, dite_eq_left (by simp; omega)]
     exact (List.getElem_append_left h).symm
-  · rw [if_neg h, Flick.Tm.subst_rename]
+  · rw [ite_eq_right h, Flick.Tm.subst_rename]
     by_cases h' : i = ws.length
     · subst h'
       have e : Flick.inst (ws ++ [v]) ws.length = v := by simp [Flick.inst]
@@ -134,12 +134,12 @@ theorem inst_snoc (ws : List Flick.Tm) (v : Flick.Tm) (i : Nat) :
       apply Flick.Tm.subst_fix
       intro j _
       simp only [Function.comp, Flick.inst]
-      rw [dif_neg (by omega)]; congr 1; omega
+      rw [dite_eq_right (by omega)]; congr 1; omega
     · simp only [Flick.inst, List.length_cons, List.length_nil,
         List.length_append]
-      rw [dif_neg (by omega : ¬ i - ws.length < 1), dif_neg (by omega : ¬ i < ws.length + 1)]
+      rw [dite_eq_right (by omega : ¬ i - ws.length < 1), dite_eq_right (by omega : ¬ i < ws.length + 1)]
       simp only [Flick.Tm.subst, Function.comp, Flick.inst]
-      rw [dif_neg (by omega)]; congr 1; omega
+      rw [dite_eq_right (by omega)]; congr 1; omega
 
 /-- `λ^n. D` applied to `n` arguments with values `vs` steps to `D` with the values; the
 first argument is the innermost variable's outermost binder. -/

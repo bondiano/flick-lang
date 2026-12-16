@@ -36,7 +36,7 @@ inductive DSim (P : Prog) : Dict → Dict → Prop
   | base {d d'} : d.NoVar → d'.NoVar → Eqv P d d' → DSim P d d'
 
 theorem DSim.refl (d : Dict) : DSim P d d := by
-  induction d <;> constructor <;> assumption
+  induction d <;> constructor! <;> assumption
 
 theorem DSim.eqv {d d' : Dict} (h : DSim P d d') : Eqv P d d' := by
   induction h with
@@ -57,7 +57,7 @@ theorem DSim.symm {d d' : Dict} (h : DSim P d d') : DSim P d' d := by
   | slot _ ih => exact .slot ih
   | ap _ _ ih₁ ih₂ => exact .ap ih₁ ih₂
   | base h₁ h₂ h => exact .base h₂ h₁ h.symm
-  | _ => constructor
+  | _ => constructor!
 
 theorem DSim.trans {d e f : Dict} (h₁ : DSim P d e) (h₂ : DSim P e f) : DSim P d f := by
   induction h₁ generalizing f with

@@ -41,8 +41,8 @@ variable {Ψ : List Flick.Ty} {Θ : Facts}
 
 theorem typ_seqFlatMap_tr (c d a b e : Ty) {φ} :
     Typ Sg Ψ Θ [] seqFlatMap (.ex (trT N (bindTy (.con 9) c d a b e)) φ) := by
-  simp only [bindTy, arrP, appQ, trT, if_neg (show (9 : Nat) ≠ 2 by decide),
-    if_neg (show (9 : Nat) ≠ 4 by decide)]
+  simp only [bindTy, arrP, appQ, trT, ite_eq_right (show (9 : Nat) ≠ 2 by decide),
+    ite_eq_right (show (9 : Nat) ≠ 4 by decide)]
   exact typ_seqFlatMap
 
 theorem frBody_has (s : Site) : ¬ frBody.Has s := by simp [frBody, Flick.Tm.Has]
@@ -58,7 +58,7 @@ theorem const_typ {c s b} (hc : constSch c = some s) (hb : constBody c = some b)
       split at hc
       · rename_i h0
         cases hc
-        simp only [constBody, if_pos h2, if_pos h0, Option.some.injEq] at hb; subst hb
+        simp only [constBody, ite_eq_left h2, ite_eq_left h0, Option.some.injEq] at hb; subst hb
         obtain ⟨m, hm⟩ : ∃ m, n / 2 = m + 1 := ⟨n / 2 - 1, by omega⟩
         rw [hm, Nat.add_sub_cancel]
         exact ⟨uncB_has m, typ_unc_tr m⟩
@@ -67,7 +67,7 @@ theorem const_typ {c s b} (hc : constSch c = some s) (hb : constBody c = some b)
       split at hc
       · rename_i h1
         cases hc
-        simp only [constBody, if_neg h2, if_pos h1, Option.some.injEq] at hb; subst hb
+        simp only [constBody, ite_eq_right h2, ite_eq_left h1, Option.some.injEq] at hb; subst hb
         exact ⟨frBody_has, typ_frBody⟩
       · cases hc
   all_goals cases hc <;> simp only [constBody, Option.some.injEq] at hb <;> subst hb
@@ -149,37 +149,37 @@ theorem rootTy : RootTy Sg root where
     · obtain ⟨ins, hi⟩ := instBody_some h
       obtain ⟨b, hb, hn⟩ := inst_body hi
       rw [hb] at h; cases h
-      rw [if_pos (by assumption), hi]
+      rw [ite_eq_left (by assumption), hi]
       exact ⟨hn, _, rfl, inst_typ hi hb⟩
     · split at h
       · obtain ⟨s, hs⟩ := constBody_some h
         obtain ⟨hn, ht⟩ := const_typ hs h
-        rw [if_neg (by assumption), if_pos (by assumption), hs]
+        rw [ite_eq_right (by assumption), ite_eq_left (by assumption), hs]
         refine ⟨hn, _, rfl, ?_⟩
         show Typ Sg [] (trBd N s.bd) [] v _
         rw [constSch_bd hs]; exact ht
       · split at h
         · cases h
-          rw [if_neg (by assumption), if_neg (by assumption), if_pos (by assumption)]
+          rw [ite_eq_right (by assumption), ite_eq_right (by assumption), ite_eq_left (by assumption)]
           exact ⟨strct_typ.1, _, rfl, strct_typ.2⟩
         · cases h
   globs g s h := by
     simp only [Sg, globF] at h
     simp only [root, bodyF]
     split at h
-    · rw [if_pos (by assumption)]
+    · rw [ite_eq_left (by assumption)]
       cases e : insts (g / 4) with
       | none => simp [e] at h
       | some ins => obtain ⟨b, hb, -⟩ := inst_body e; simp [hb]
-    · rw [if_neg (by assumption)]
+    · rw [ite_eq_right (by assumption)]
       split at h
-      · rw [if_pos (by assumption)]
+      · rw [ite_eq_left (by assumption)]
         cases e : constSch (g / 4) with
         | none => simp [e] at h
         | some s => obtain ⟨b, hb⟩ := constSch_body e; simp [hb]
-      · rw [if_neg (by assumption)]
+      · rw [ite_eq_right (by assumption)]
         split at h
-        · rw [if_pos (by assumption)]; rfl
+        · rw [ite_eq_left (by assumption)]; rfl
         · cases h
 
 theorem realRun : RealRun P N root where

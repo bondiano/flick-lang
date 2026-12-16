@@ -135,7 +135,7 @@ theorem parResult_keeps {L : Lib V} (h : Hyp L) (unit : V) (xs : List (Out V)) {
         · rcases List.mem_cons.1 hc' with rfl | hc'
           · refine ih _ (.inl ?_)
             dsimp only
-            rw [if_neg (by simp [List.isEmpty_iff, List.ne_nil_of_mem hr']),
+            rw [ite_eq_right (by simp [List.isEmpty_iff, List.ne_nil_of_mem hr']),
               h.g7e_elect, h.g7e_combine]
             exact kept_elect_comb (.inr (.inl hr'))
           · exact ih _ (.inr ⟨c', hc', hr'⟩)

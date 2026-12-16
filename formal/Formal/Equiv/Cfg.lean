@@ -118,7 +118,7 @@ theorem RgsR.reslot {μ : List Tm} {Λ Λ₂ : List Rgn} {p j : Nat} {k k₂ : T
   obtain ⟨h₁, h₂, h₃, h₄, h₅⟩ := h.2 q g₀ g₀' hg₀ hg₀'
   by_cases hq : q = p
   · subst hq
-    simp only [Rgn.slot, if_true]
+    simp only [Rgn.slot, ite_true]
     refine ⟨h₁, by simp [h₂], fun i a a' _ ha ha' => ?_, fun i a a' _ hl ha ha' hfa => ?_, h₅⟩
     · by_cases hi : i = j
       · subst hi

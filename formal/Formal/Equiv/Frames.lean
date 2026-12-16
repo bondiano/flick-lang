@@ -22,7 +22,7 @@ def World.Bij (W : World) : Prop :=
 
 theorem FrS.plug {F F' : Frame} (h : FrS W F F') {a a' : Tm} (ha : Sim W .any a a') :
     Sim W .any (F.plug a) (F'.plug a') := by
-  cases h <;> simp only [Frame.plug] <;> constructor <;> first | assumption | decide
+  cases h <;> simp only [Frame.plug] <;> constructor! <;> first | assumption | decide
 
 theorem Frame.plug_spine {F : Frame} (hF : F.ok) {a : Tm} (ha : a.Spine) : (F.plug a).Spine := by
   cases F <;> simp only [Frame.plug, Tm.Spine] <;> first | exact ha | exact .inl ha | exact .inr ⟨hF, ha⟩
@@ -89,7 +89,7 @@ theorem FrS.plugP {F F' : Frame} (h : FrS W F F') (hF : F.ok) (hF' : F'.ok) {a a
   | rconsR hv => exact .rconsV hF hF' (hv.value_any hF hF' _) ha
   | updL he => exact .updK hs ha he
   | updR hv => exact .updV hF hF' (hv.value_any hF hF' _) ha
-  | _ => simp only [Frame.plug]; constructor <;> assumption
+  | _ => simp only [Frame.plug]; constructor! <;> assumption
 
 theorem FrL.plugs {E E' : List Frame} (h : FrL W E E') :
     ∀ {a a' : Tm}, Sim W .any a a' → Sim W .any (plug E a) (plug E' a') := by
@@ -155,13 +155,13 @@ theorem armOf_eq {o : Name} {x : Pos} {al al' : Tm} (h : Sim W x al al') (hx : x
   | @acons _ p _ _ _ _ hb _ _ ihr =>
     simp only [Tm.armOf]
     by_cases hc : p.headName = some o
-    · simp only [hc, if_true]; exact .inl hb
-    · simp only [hc, if_false]; exact ihr hx
+    · simp only [hc, ite_true]; exact .inl hb
+    · simp only [hc, ite_false]; exact ihr hx
   | @aconsD _ p _ _ _ _ hd hn _ ihr =>
     simp only [Tm.armOf]
     by_cases hc : p.headName = some o
-    · simp only [hc, if_true]; exact .inr ⟨hd, hn⟩
-    · simp only [hc, if_false]; exact ihr hx
+    · simp only [hc, ite_true]; exact .inr ⟨hd, hn⟩
+    · simp only [hc, ite_false]; exact ihr hx
   | jL hx' | jR hx' | againF2 hx' | againR2 hx' => exact (hx' hx).elim
   | dropA | dropB | dropC | forceA | forceC | bornA | bornB | bornS | bornV | dead
   | o4A | o4B | o4Alloc1 | o4AllocR | o4Bind | o4Settle

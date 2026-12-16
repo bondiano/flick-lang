@@ -84,9 +84,10 @@ macro_rules
   | `(tactic| rel_tac) =>
     `(tactic| first
       | (refine halt_rel' ?_ _; parts_tac)
-      | (refine store_rel ?_ (by simpa using hm) rfl hh _; parts_tac)
+      | (refine store_rel ?_ (by first | simpa using hm | exact hm) rfl hh _; parts_tac)
       | (refine unwind_rel' ?_ hh _; parts_tac)
-      | (refine ⟨trivial, fun resp w => hostResp_rel ?_ (by simpa using hm) rfl hh resp w⟩; parts_tac)
+      | (refine ⟨trivial, fun resp w =>
+          hostResp_rel ?_ (by first | simpa using hm | exact hm) rfl hh resp w⟩; parts_tac)
       | (refine applyClosureVal_rel htr ?_ hh (d := .bind x) (d' := .bind y) ⟨rfl, rfl⟩ _ _; parts_tac)
       | (refine applyClosureVal_rel htr ?_ hh (d := .modifyCell _ x) (d' := .modifyCell _ y)
           ⟨rfl, rfl⟩ _ _; parts_tac)

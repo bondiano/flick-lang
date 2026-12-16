@@ -112,7 +112,7 @@ theorem Coherent.toQCoherent {P : Prog} {lt : Cn → Cn → Prop} {clsLt instLt 
     rw [Prog.toQProg_plainSuper] at hsup
     obtain ⟨s, hsl, hse⟩ := h.k7 hI₀ hsup
     refine ⟨s.toQDict, by simp [Inst.toQInst, hsl], fun hserv _ => ?_⟩
-    simpa using ent_toQEntBound h hI₀ hserv hse
+    simpa [Inst.toQInst] using ent_toQEntBound h hI₀ hserv hse
   k7_quant _ hq := by rw [Prog.toQProg_quantSuper] at hq; cases hq
   fields_subst := h.fields_subst
   prims_subst := h.prims_subst

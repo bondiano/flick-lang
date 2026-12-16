@@ -98,7 +98,7 @@ theorem check_sound {P : Prog} (hP : P.WF) {k : Nat} {L : List Stmt}
       intro θ γ γ' t j hV hrest hx n T hn
       by_cases hnx : n = x
       · subst hnx; simp only [at?]; exact hx T hn
-      · simp only [at?, if_neg hnx, hrest n hnx]; exact hV.rs n T hn
+      · simp only [at?, ite_eq_right hnx, hrest n hnx]; exact hV.rs n T hn
     cases hx : s.ctx[x]? with
     | none => simp [hx] at h
     | some T =>
@@ -182,7 +182,7 @@ theorem check_sound {P : Prog} (hP : P.WF) {k : Nat} {L : List Stmt}
         intro j t hj
         obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hj
         subst hget
-        simp only [va, dif_pos hlt]
+        simp only [va, dite_eq_left hlt]
         exact Classical.choose_spec (arg j l.ctx[j] (List.getElem?_eq_getElem hlt))
       have hVa : Vals P.bodies θ' l.ctx va := fun j t hj => (hva j t hj).2
       have hrel : RS P.bodies θ' l.ctx (fun j => (argSubst args j).subst γ) va :=
@@ -224,7 +224,7 @@ theorem check_sound {P : Prog} (hP : P.WF) {k : Nat} {L : List Stmt}
         intro j t hj
         obtain ⟨hlt, hget⟩ := List.getElem?_eq_some_iff.mp hj
         subst hget
-        simp only [va, dif_pos hlt]
+        simp only [va, dite_eq_left hlt]
         exact Classical.choose_spec (arg j l.ctx[j] (List.getElem?_eq_getElem hlt))
       have hVa : Vals P.bodies θ' l.ctx va := fun j t hj => (hva j t hj).2
       have hrel : RS P.bodies θ' l.ctx (fun j => (argSubst args j).subst γ) va :=

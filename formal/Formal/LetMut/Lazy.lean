@@ -174,7 +174,7 @@ theorem MutOk.lzAwait (h : LzSig S) {Ψ Θ Γ ms x f k r ε₀ C a ε t φ} (hx 
     pat_one h.ctorSome h.resSome rfl (by simp [Ty.substT, instT])
   refine .br (Typ.var_mono hΓ) hp (.ret (h.typ_out (Typ.var_mono rfl) hε))
     (.let_ (.await (Typ.var_mono hf) hs LeLive.refl) (.set (List.mem_map_of_mem hx)
-      (by simpa using hΓ) (h.typ_some (Typ.var_mono rfl)) (.ret (h.typ_out (Typ.var_mono rfl) hε))))
+      (by simpa [lzT] using hΓ) (h.typ_some (Typ.var_mono rfl)) (.ret (h.typ_out (Typ.var_mono rfl) hε))))
     hk
 
 /-- `x = v` of a `let lazy mut` sets the state to `Some (Ok v)`. -/

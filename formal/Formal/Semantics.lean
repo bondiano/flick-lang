@@ -25,6 +25,15 @@ def Rgn.new : Rgn := ⟨true, [], []⟩
 /-- A live region. -/
 def Live (Λ : List Rgn) (p : Nat) : Prop := ∃ g, Λ[p]? = some g ∧ g.live = true
 
+/-- Core's `BEq Int` and its `LawfulBEq` come from a linear-order package whose
+proofs use `Classical.choice`; `intEq` compares by decidable equality, which keeps
+the semantics constructive. -/
+local instance : BEq Int := instBEqOfDecidableEq
+
+local instance : LawfulBEq Int where
+  eq_of_beq := of_decide_eq_true
+  rfl := of_decide_eq_self_eq_true _
+
 /-- Pure steps `→ₚ` of core.md §3.3. -/
 inductive PHead : Tm → Tm → Prop
   | beta : Value v → PHead (.app (.lam b) v) (b.subst (inst [v]))

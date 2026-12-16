@@ -158,7 +158,7 @@ theorem ownedProjection_sim (bp : BProgram) : PassSim bp (optimizeOwnedProj bp) 
                               · exact codeAvoidsPc_getElem ha5 hins 5 ht rfl
                             exact oneStep hins_eq hnx htg_all
   · unfold optimizeOwnedProj
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `optimizeOwnedProj` (`#981` Commit 4). -/

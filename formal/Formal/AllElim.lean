@@ -124,7 +124,7 @@ theorem Facts.up_substT (Θ : Facts) (k : Nat) (ts : List Ty) (h : ts.length = k
   cases a with
   | v i =>
     have : ¬ i + k < ts.length := by omega
-    simp only [shiftV, Ty.substT, instT, dif_neg this, Ty.ident]
+    simp only [shiftV, Ty.substT, instT, dite_eq_right this, Ty.ident]
     congr 1; omega
   | r p => simp [shiftV, Ty.substT, instT, Ty.ident]
 

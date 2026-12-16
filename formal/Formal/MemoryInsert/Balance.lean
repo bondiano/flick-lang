@@ -221,7 +221,7 @@ theorem parameter_init_runs (parameters : List (Local width)) (unique : paramete
     runEvents (parameters.map Event.bind) initial =
       some (unitState (parameterMask parameters) (parameterMask parameters)) := by
   have executed := bindList_runs parameters (fun _ => false) (fun _ => false) unique (by intros; rfl)
-  simpa only [includeNames, parameterMask, Bool.false_or] using executed
+  exact executed
 
 /-- Function entry mirrors Rust's explicit rejection of duplicate parameter
 names. Fresh names may still repeat in different branch siblings. -/

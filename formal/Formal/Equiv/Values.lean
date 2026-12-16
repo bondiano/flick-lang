@@ -189,7 +189,7 @@ theorem Sim.vcu_sz : ∀ (n : Nat) {W : World} {x : Pos} {a b : Tm}, b.sz ≤ n 
     | _ =>
       first
         | (cases ha; done)
-        | exact ⟨W', μ, _, RJ.refl _ _, by constructor, Sim.mono hW (by constructor <;> assumption)⟩
+        | exact ⟨W', μ, _, RJ.refl _ _, by constructor, Sim.mono hW (by constructor! <;> assumption)⟩
 
 theorem Sim.vcu {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (ha : Value a)
     (W' : World) {μ₁ : List Tm} (μ : List Tm) (hW : W.le W') (hst : StR W' μ₁ μ)

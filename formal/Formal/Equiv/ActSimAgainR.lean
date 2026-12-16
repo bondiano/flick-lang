@@ -116,7 +116,7 @@ theorem act_sim_againR2 {root : Roots} {l : Lbl} {Λ Λ' : List Rgn} {μ μ' μ�
     Λ' = Λ ∧ KAns root W τ μ₂ (plug E₂ (.let_ (.settle l' e') (c₀.subst (subForce (.loc l') σ'))))
       μ μ' (plug E₁ (.let_ (.settle l₀ e) (c₀.subst (subVar σ)))) t' := by
   have hrunL : Running μ l₀ := hrun l₀ (by
-    rw [plug_settleCount]; simp only [Tm.settleCount, if_true]; omega)
+    rw [plug_settleCount]; simp only [Tm.settleCount, ite_true]; omega)
   rcases hfn with hv | ⟨v, hv, rfl⟩ | ⟨p, ℓ, u, rfl⟩
   · rcases step_in (F := .let_ _) hE₁ trivial (settle_redex hv) trivial hs with
       ⟨_, hh, -⟩ | ⟨_, hh, rfl⟩

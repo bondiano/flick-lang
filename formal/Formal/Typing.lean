@@ -82,7 +82,7 @@ theorem Sig.field_reach (S : Sig) {K k ts T} (hK : S.ctor K = some (k, ts, T)) {
   obtain ⟨b, hb, h⟩ := (Ty.reach_substT _ _ _).mp ha
   obtain ⟨i, hi, rfl⟩ := S.ctor_reach K k ts T hK f hf b hb
   have hi' : i < us.length := by omega
-  simp only [instT, hi', dif_pos] at h
+  simp only [instT, hi', dite_eq_left] at h
   exact Ty.reach_tcon_arg (List.getElem_mem hi') a h
 
 /-- The fields of a constructor that builds `T rs`, at the instance `us`, reach no

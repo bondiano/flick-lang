@@ -146,12 +146,11 @@ theorem qbeta_sem (hR : QRealRun P N root) {n : Nat} {b : QDict} (hpl : b.Plain)
   · unfold dext
     split
     · rename_i hk
-      dsimp only
-      rw [if_pos (by omega)]
+      rw [ite_eq_left (by omega)]
       congr 2; omega
     · rename_i hk
-      simp only [id, if_neg (by omega : ¬ (k - es.length + es.length < es.length)),
-        Nat.add_sub_cancel, dinst, dif_neg hk, trQDt]
+      simp only [id, ite_eq_right (by omega : ¬ (k - es.length + es.length < es.length)),
+        Nat.add_sub_cancel, dinst, dite_eq_right hk, trQDt]
 
 /-- Operational soundness of plain slot unfolding on a global `λ^l. drec c r`. -/
 theorem qslot_body_plain (hR : QRealRun P N root) {g l c : Nat} {r : Flick.Tm} {lab : Label}
@@ -182,9 +181,9 @@ theorem qslot_body_plain (hR : QRealRun P N root) {g l c : Nat} {r : Flick.Tm} {
     · exact var_sem _ _
   · unfold dext
     split
-    · rename_i hk; dsimp only; rw [if_pos (by omega)]; congr 2; omega
+    · rename_i hk; rw [ite_eq_left (by omega)]; congr 2; omega
     · rename_i hk
-      simp only [id, Nat.sub_add_cancel (Nat.le_of_not_lt hk), if_neg hk]
+      simp only [id, Nat.sub_add_cancel (Nat.le_of_not_lt hk), ite_eq_right hk]
       simp [argsQ, trQDt, List.getD, List.getElem?_eq_none (by omega : ds.length ≤ k)]
 
 /-- Helper: substituting `Flick.inst vs_es.reverse` after `liftS n (Flick.inst vs_ds.reverse)`
@@ -197,17 +196,17 @@ theorem liftS_inst_comp (n l : Nat) (vs_es vs_ds : List Flick.Tm)
       else .var (j - n - l) := by
   unfold liftS
   by_cases h1 : j < n
-  · rw [if_pos h1, dif_pos h1]
+  · rw [ite_eq_left h1, dite_eq_left h1]
     simp only [Flick.Tm.subst, Flick.inst, List.length_reverse, hes, h1, ↓reduceDIte]
-  · rw [if_neg h1, dif_neg h1, Flick.Tm.subst_rename]
+  · rw [ite_eq_right h1, dite_eq_right h1, Flick.Tm.subst_rename]
     simp only [Flick.inst, List.length_reverse, hds]
     by_cases h2 : j - n < l
-    · rw [dif_pos h2]
+    · rw [dite_eq_left h2]
       apply Flick.Tm.subst_fix
       intro m _
       simp only [Function.comp_def, Flick.inst, List.length_reverse, hes,
         show ¬ (m + n < n) by omega, ↓reduceDIte, Nat.add_sub_cancel]
-    · rw [dif_neg h2]
+    · rw [dite_eq_right h2]
       simp only [Flick.Tm.subst, Function.comp_def, Flick.inst, List.length_reverse, hes,
         show ¬ (j - n - l + n < n) by omega, ↓reduceDIte, Nat.add_sub_cancel]
 
@@ -267,33 +266,33 @@ theorem qslot_body_quant (hR : QRealRun P N root) {g l n c : Nat} {r : Flick.Tm}
       · simp only [hk2, ↓reduceIte, id, σ_target,
           show ¬ (k - n - l + l + n < n) by omega,
           Nat.add_sub_cancel, show ¬ (k - n - l + l < l) by omega]
-        simp only [appendD, dif_neg (by omega : ¬ k < es.length), argsQ, List.getD_eq_getElem?_getD,
+        simp only [appendD, dite_eq_right (by omega : ¬ k < es.length), argsQ, List.getD_eq_getElem?_getD,
           List.getElem?_eq_none (by omega : ds.length ≤ k - es.length), Option.getD_none, trQDt]; rfl
   rw [← hsub_eq]
   refine trQDt_sem_plain _ (fun j => ?_) hpl
   rw [liftS_inst_comp n l vs_es vs_ds hvel hvdl j]
   simp only [σ_target]
   by_cases h1 : j < n
-  · rw [dif_pos h1, if_pos h1]
+  · rw [dite_eq_left h1, ite_eq_left h1]
     have hk : n - 1 - j < es.length := by omega
     have hk' : n - 1 - j < vs_es.length := by omega
     simp only [List.getElem_reverse, appendD, hk, ↓reduceDIte]
     have e : vs_es.length - 1 - j = n - 1 - j := by omega
     simp only [e]
     exact (SemEq.of_eval (a_es.get _ hk hk')).symm
-  · rw [dif_neg h1, if_neg h1]
+  · rw [dite_eq_right h1, ite_eq_right h1]
     by_cases h2 : j - n < l
-    · rw [dif_pos h2, if_pos h2]
+    · rw [dite_eq_left h2, ite_eq_left h2]
       have hk : l - 1 - (j - n) < ds.length := by omega
       have hk' : l - 1 - (j - n) < vs_ds.length := by omega
       simp only [List.getElem_reverse, appendD,
-        dif_neg (by omega : ¬ n + (l - 1 - (j - n)) < es.length),
+        dite_eq_right (by omega : ¬ n + (l - 1 - (j - n)) < es.length),
         show n + (l - 1 - (j - n)) - es.length = l - 1 - (j - n) by omega,
         argsQ, getD_lt hk]
       have e : vs_ds.length - 1 - (j - n) = l - 1 - (j - n) := by omega
       simp only [e]
       exact (SemEq.of_eval (a_ds.get _ hk hk')).symm
-    · rw [dif_neg h2, if_neg h2]
+    · rw [dite_eq_right h2, ite_eq_right h2]
       exact var_sem _ _
 
 /-- **`QEqv` preserves operational values in λFlick⁺**:

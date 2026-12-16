@@ -40,8 +40,8 @@ theorem SubR.inst {vs ws : List Flick.Tm} (h : All2 (fun a b => ∀ x, Cg B x a 
   unfold Flick.inst
   have hl := h.length
   by_cases hi : i < vs.length
-  · rw [dif_pos hi, dif_pos (hl ▸ hi)]; exact h.get i hi (hl ▸ hi) x
-  · rw [dif_neg hi, dif_neg (hl ▸ hi), hl]; exact .var
+  · rw [dite_eq_left hi, dite_eq_left (hl ▸ hi)]; exact h.get i hi (hl ▸ hi) x
+  · rw [dite_eq_right hi, dite_eq_right (hl ▸ hi), hl]; exact .var
 
 theorem Cg.setField {v v₂ w w₂ : Flick.Tm} (h : Cg B true v v₂) (hw : Cg B true w w₂) (l : Label) :
     ORel (Cg B true) (v.setField l w) (v₂.setField l w₂) := by

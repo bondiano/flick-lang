@@ -99,7 +99,7 @@ theorem M_setEnt_bad {m₀ Ly₀ σ₀ : Nat} {e₀ : Option (Ent V)} {bad : Nat
   rw [hM]; unfold setEnt
   by_cases e : m = m₀
   · subst e
-    simp only [if_true, hm, Option.map_some, Option.some.injEq, exists_eq_left']
+    simp only [ite_true, hm, Option.map_some, Option.some.injEq, exists_eq_left']
     by_cases e' : Ly = Ly₀
     · subst e'; rw [hm₀] at hm; cases hm; rw [he₀] at he; cases he; exact absurd hσ hσ'
     · simpa [upd, e'] using he
@@ -137,9 +137,9 @@ theorem held_only (I : Inv C) {f j π : Nat} {φ ψ : Fiber T V} {fr s} (hf : C.
   intro fr' hfr' hh'
   obtain ⟨o, ho, _, hof⟩ := (I.frames f φ hf fr (by simp [hs])).hold hh
   by_cases e : j = f
-  · subst e; rw [if_pos rfl] at hfr'
+  · subst e; rw [ite_eq_left rfl] at hfr'
     exact held_rest (by rw [← hs]; exact I.held j φ hf) hh fr' hfr' hh'
-  · rw [if_neg e] at hfr'
+  · rw [ite_eq_right e] at hfr'
     obtain ⟨o', ho', _, hoj⟩ := (I.frames j ψ hj fr' hfr').hold hh'
     rw [ho] at ho'; cases ho'; exact e (hoj.symm.trans hof)
 
@@ -149,12 +149,12 @@ theorem held_only' (I : Inv C) {f j π : Nat} {φ ψ : Fiber T V} {fr : Frame T 
     {s : List (Frame T V)} (hf : C.Φ f = some (.run φ)) (hs : φ.stack = fr :: s)
     (hh : fr.held = some π) (hj : C.Φ j = some (.run ψ)) (hne : j ≠ f) :
     ∀ fr' ∈ ψ.stack, fr'.held ≠ some π := by
-  have := held_only I hf hs hh hj (.inl hne); rwa [if_neg hne] at this
+  have := held_only I hf hs hh hj (.inl hne); rwa [ite_eq_right hne] at this
 
 theorem held_only_self (I : Inv C) {f π : Nat} {φ : Fiber T V} {fr : Frame T V}
     {s : List (Frame T V)} (hf : C.Φ f = some (.run φ)) (hs : φ.stack = fr :: s)
     (hh : fr.held = some π) : ∀ fr' ∈ s, fr'.held ≠ some π := by
-  have := held_only I hf hs hh hf (.inr rfl); rwa [if_pos rfl] at this
+  have := held_only I hf hs hh hf (.inr rfl); rwa [ite_eq_left rfl] at this
 
 set_option hygiene false in
 /-- The shape of the new stacks, for steps that keep every owner. -/

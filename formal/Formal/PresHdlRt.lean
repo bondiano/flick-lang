@@ -106,7 +106,7 @@ theorem arms_body {Ψ Θ E al} {us : List Ty} {t' r ε : Ty} {n : Nat} (hn : al.
   have h₁ := h.substT (liftT 1 (kill n)) ((Fits.kill hb).lift 1)
   simp only [Flick.J.substT, List.map_nil] at h₁
   rw [shift_comm, shift_comm, Facts.up_comm, Ty.up_comm, hΨ', hidem] at h₁
-  simp only [Ty.substS, Ty.substT, Ty.isStage, if_true, Ty.substT_shift_comm, liftT,
+  simp only [Ty.substS, Ty.substT, Ty.isStage, ite_true, Ty.substT_shift_comm, liftT,
     Nat.zero_lt_one] at h₁
   have h₂ := h₁.substT (instT [.rg n]) (Fits.noIns hn fun _ => rfl)
   simp only [Flick.J.substT, List.map_map, Function.comp_def, Ty.up_inst1, List.map_id_fun', id,

@@ -50,7 +50,7 @@ theorem vars_inst {as : List Ty} {n : Nat} (rs : List Ty) (h : as.length = n) :
   apply List.ext_getElem (by simp [vars])
   intro i h₁ h₂
   simp only [vars, List.getElem_map, List.getElem_range, Ty.subst, inst]
-  rw [dif_pos (by simp; omega), List.getElem_append_left]
+  rw [dite_eq_left (by simp; omega), List.getElem_append_left]
 
 theorem elab_unc {Γ Δ φ} (a : Ty) (as : List Ty) (r q : Ty) :
     Elab P Γ Δ (.const (S.unc (as.length + 1)))
@@ -91,6 +91,6 @@ theorem elab_tuple {Γ Δ φ m dk} (hd : Ent P Δ [⟨S.applicative, [m]⟩] [dk
     have hp := elab_const (Γ := Γ) (Δ := Δ) (φ := φ) S.hPair (ts := [t, a])
       (τ := arrP t (arrP a ta)) rfl rfl
     have := elab_tuple hd hs (.app (.app (.app hm hp (.inl rfl)) h (.inl rfl)) he (.inl rfl))
-    simpa only [Sugar.tuple, nest] using this
+    simpa only [Sugar.tuple, nest, Sugar.both, ta] using this
 
 end Flick.Elab

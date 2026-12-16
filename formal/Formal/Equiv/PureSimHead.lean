@@ -70,7 +70,7 @@ theorem pure_val {x : Pos} {a b : Tm} (h : Sim W x a b) (hx : x = .any) (ha : Va
     subst hx
     first
       | (cases ha; done)
-      | exact ⟨by constructor, by constructor <;> assumption⟩
+      | exact ⟨by constructor, by constructor! <;> assumption⟩
 
 /-- A pure head step of pure terms related at `top` is matched by the same pure head step in the
 same world `W`. -/

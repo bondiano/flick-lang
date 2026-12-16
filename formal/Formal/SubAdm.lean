@@ -68,7 +68,7 @@ theorem LeLive.field {R R' : Ty} {l t} (h : LeLive S R R') (hf : R.field l = som
     simp only [Ty.field] at hf ⊢
     split at hf
     · cases hf; exact ⟨u', by simp [*], hu⟩
-    · simp only [*, if_false]
+    · simp only [*, ite_false]
   | _ => simp [Ty.field] at hf
 
 theorem Typ.sub {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) : ∀ {J'}, JLe S J J' → Typ S Ψ Θ Γ e J' := by

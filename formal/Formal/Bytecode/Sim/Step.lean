@@ -169,7 +169,7 @@ theorem step_rel (htr : translate p = .ok bp) {s b : State} (h : StateRel p bp s
   all_goals simp only [ActRel]
   all_goals try exact halt_of ho _
   case running.running.succ n =>
-    exact stepRunning_rel htr ⟨by core_tac ho, by simpa [hms, hmb] using hmode, ho.2.1, ho.2.2⟩
+    exact stepRunning_rel htr ⟨by core_tac ho, by simpa [hms, hmb, ModeRel] using hmode, ho.2.1, ho.2.2⟩
       (by simp) (by simp)
   case unwinding.unwinding.succ n =>
     obtain ⟨rfl, aw, hs⟩ := hmode

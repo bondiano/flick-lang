@@ -168,7 +168,7 @@ theorem directCall_sim (bp : BProgram) : PassSim bp (optimizeDirectCalls bp) := 
                               (by rintro ⟨h16, _⟩; omega)
                               (htg_of_cand hcand)
   · unfold optimizeDirectCalls
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `optimizeDirectCalls` (`#1819`). -/
