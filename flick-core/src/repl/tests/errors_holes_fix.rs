@@ -2,8 +2,80 @@ use super::super::{
     Session, collapse_repeated_notes, format_fix_diff, format_fix_report, render_diagnostics,
 };
 use super::{accept, reject, shown, type_of};
-use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
+use crate::diagnostics::{Code, Diagnostic, Edit, Severity, codes};
 use crate::source::{FileId, Span};
+
+fn error_snippets<'a>(input: &'a str, diagnostics: &[Diagnostic]) -> Vec<(Code, &'a str)> {
+    let mut errors: Vec<_> = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .map(|d| (d.code, d.span.expect("phrase error span")))
+        .collect();
+    errors.sort_by_key(|(_, span)| span.start);
+    errors
+        .into_iter()
+        .map(|(code, span)| (code, &input[span.range()]))
+        .collect()
+}
+
+#[test]
+fn function_body_errors_leave_out_inference_noise() {
+    let mut session = Session::with_target("vm");
+    let input = "let test x =\n  let mut a = 10\n  for i <- [2, 3, 3] do a + i\n  i";
+    let diags = reject(&mut session, input);
+    assert_eq!(
+        error_snippets(input, &diags),
+        [(codes::T003, "a + i"), (codes::T001, "i")]
+    );
+    assert!(diags.iter().any(|d| d.code == codes::R013));
+    assert!(diags.iter().any(|d| d.code == codes::R020));
+    assert!(session.value("test").is_none());
+
+    accept(
+        &mut session,
+        "let test x =\n  let mut a = x\n  for i <- [2, 3, 3] do a = a + i\n  a",
+    );
+    assert_eq!(type_of(&session, "test"), "Int -> Int");
+}
+
+#[test]
+fn function_body_errors_keep_local_and_unrelated_signature_errors() {
+    let mut session = Session::with_target("vm");
+    let foreign = "foreign pure parse from global \"Number.parseFloat\"\n  retry 3";
+    let input = format!("{foreign}\nlet broken x = missing");
+    let diags = reject(&mut session, &input);
+    assert_eq!(
+        error_snippets(&input, &diags),
+        [
+            (codes::T004, foreign),
+            (codes::S011, "retry"),
+            (codes::T001, "missing")
+        ]
+    );
+
+    let input =
+        "let good x = x + 1\nlet poly () =\n  value : a\n  let mut value = 1\n  value = 2\n  value";
+    let diags = reject(&mut session, input);
+    assert_eq!(error_snippets(input, &diags), [(codes::T013, "a")]);
+
+    let input = "let broken (UnknownCtor x) = x";
+    let diags = reject(&mut session, input);
+    assert_eq!(
+        error_snippets(input, &diags),
+        [(codes::T001, "UnknownCtor")]
+    );
+
+    let input = "fun x -> missing";
+    let diags = reject(&mut session, input);
+    assert_eq!(error_snippets(input, &diags), [(codes::T001, "missing")]);
+
+    let input = "let unsigned x = x + 1.0\n  @native \"Math.abs\" when js";
+    let diags = reject(&mut session, input);
+    assert_eq!(
+        error_snippets(input, &diags),
+        [(codes::T004, "let unsigned")]
+    );
+}
 
 #[test]
 fn input_mapped_diagnostic_renders_repl_source_not_generated_module() {

@@ -2,6 +2,7 @@
 //! note collapsing, and human rendering.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use super::Session;
 use super::render::{Layout, Name, Space};
@@ -12,7 +13,7 @@ use crate::source::{FileId, SourceMap, Span};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::{parse, parse_repl_phrase};
-use crate::types::show_signature;
+use crate::types::{let_parts, show_signature};
 
 /// Maximum cross-phrase definition labels attached to one diagnostic.
 const MAX_DEF_LABELS_PER_DIAG: usize = 2;
@@ -121,6 +122,45 @@ pub(super) fn declared_modules(tree: &Node, input: &str, file: FileId) -> Vec<(S
 }
 
 impl Session {
+    /// An error inside a function declaration can prevent signature inference.
+    /// Keep the inner error (which can itself be T013) and let `signed` handle
+    /// the other functions.
+    pub(super) fn suppress_signature_cascades(
+        &self,
+        path: &Path,
+        diagnostics: &mut Vec<Diagnostic>,
+    ) {
+        let mut broken: Vec<_> = diagnostics
+            .iter()
+            .filter(|d| d.code == codes::T004 && d.fixes.is_empty())
+            .filter_map(|d| d.span)
+            .collect();
+        if broken.is_empty() {
+            return;
+        }
+        let Some(module) = self.file_of(path) else {
+            return;
+        };
+        let text = &self.sources.get(module).text;
+        broken.retain(|&decl| {
+            decl.file == module
+                && is_complete_let(text, decl)
+                && diagnostics.iter().any(|d| {
+                    d.severity == Severity::Error
+                        && d.span.is_some_and(|s| {
+                            s.file == module
+                                && decl.start <= s.start
+                                && s.end <= decl.end
+                                && s != decl
+                        })
+                })
+        });
+        diagnostics.retain(|d| {
+            !matches!(d.code, codes::T004 | codes::T013)
+                || d.span.is_none_or(|span| !broken.contains(&span))
+        });
+    }
+
     /// Translates `span` from either the current phrase module or any earlier
     /// phrase module into its corresponding `<repl:N>` input file. Returns
     /// `None` if `span` falls in generated REPL wrapper code so `Repl/P<n>.fl`
@@ -357,4 +397,19 @@ fn name_expr_text(node: &Node, text: &str) -> String {
         .unwrap_or("")
         .trim()
         .to_owned()
+}
+
+/// T004 also marks foreign declarations and native override headers.
+/// Only a complete `let` declaration can drop cascade signature errors
+/// caused by an inner error in its parameters or body.
+fn is_complete_let(text: &str, decl: Span) -> bool {
+    let Some(source) = text.get(decl.range()) else {
+        return false;
+    };
+    let parsed = parse_repl_phrase(source, decl.file);
+    parsed
+        .tree
+        .nodes()
+        .find(|n| n.kind == K::LetDecl)
+        .is_some_and(|binding| let_parts(binding, source).body.is_some())
 }
