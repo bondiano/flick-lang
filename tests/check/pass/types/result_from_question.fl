@@ -1,0 +1,32 @@
+module App.ResultFromQuestion exposing (..)
+
+type DbError = Offline
+type AppError = Database DbError
+
+instance From AppError DbError =
+  let from_value = Database
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+
+keep : Result e a -> Result e (Option a)
+let keep r = Ok (Some r?)
+
+convert : From b a => Result a Int -> Result b Int
+let convert r = Ok (r? + 1)
+
+type error Invalid = Invalid Int
+
+runtime : Result Invalid Int ->{; Invalid} Result AppError Int
+let runtime r = Ok (r? + 1)
+
+caught : Result Invalid Int ->{} Result Invalid Int
+let caught r = result { r? + 1 }
+
+optional : Option Int -> Option Int
+let optional o = Some (o? + 1)
+
+type Wrapper = Wrapper (Unit -> Int)
+
+retain : (Result Wrapper Int)^c -> (Result Wrapper Int)^c
+let retain r = Ok (r? + 1)

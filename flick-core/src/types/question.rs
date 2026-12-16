@@ -2,15 +2,18 @@
 //! `from_result`: the value, or a failure with `e`, which joins the stage's
 //! errors. On an `Option a` in a function returning an `Option`, it is the
 //! value of `Some`, and `None` returns `None` from the function at once.
+//! A known `Result` return type similarly takes `Err`, converting its payload
+//! through `From` only when the error types differ.
 
 use super::Checker;
 use super::sugar_lints::unparen;
 use super::ty::Type;
-use super::typing::range;
+use super::typing::{Range, range};
 use crate::diagnostics::{Diagnostic, codes};
+use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind;
-use crate::types::lang::Lang;
+use crate::types::lang::{self, Lang};
 
 /// What a `?` does, by the operand it takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,6 +22,8 @@ pub enum Question {
     Result,
     /// The value of `Some`, or a return of `None`.
     Option,
+    /// Early `Err` return, with the dictionary site for a differing error.
+    ReturnResult(Option<Range>),
 }
 
 impl Checker<'_> {
@@ -26,7 +31,7 @@ impl Checker<'_> {
     pub fn question(&mut self, node: &Node, operand: &Node) -> Type {
         let ty = self.infer(operand);
         let span = self.span(node);
-        let resolved = self.whnf(&ty);
+        let (resolved, captures) = self.whnf_captured(&ty);
         let (head, args) = resolved.spine();
         let head = self.whnf(head);
         match args[..] {
@@ -65,17 +70,16 @@ impl Checker<'_> {
                     return item;
                 }
                 self.typing.questions.insert(range(span), Question::Option);
-                let floor = self
-                    .cx
-                    .ownership
-                    .closures
-                    .last()
-                    .map_or(0, |f| f.outer_mark);
-                self.ownership_check_early_exit(floor, span);
+                self.check_question_exit(span);
                 item
             }
-            [_, value] if head.is_lang(Lang::Result) => {
+            [error, value] if head.is_lang(Lang::Result) => {
                 let value = value.clone();
+                if self.result_return(node, error, captures.as_ref()) {
+                    return captures
+                        .as_ref()
+                        .map_or_else(|| value.clone(), |c| self.data_field(&value, c));
+                }
                 // errors are `abort`: a stage that is no `for` clause takes them, through its row
                 if self.cx.stage.pure.is_some() || self.cx.stage.only_sync.is_some() {
                     self.error(
@@ -132,6 +136,87 @@ impl Checker<'_> {
                 );
                 Type::Error
             }
+        }
+    }
+
+    fn check_question_exit(&mut self, span: Span) {
+        let floor = self
+            .cx
+            .ownership
+            .closures
+            .last()
+            .map_or(0, |f| f.outer_mark);
+        self.ownership_check_early_exit(floor, span);
+    }
+
+    /// Keep the established runtime interpretation whenever the operand
+    /// can carry an error row, including when that row is still inferred.
+    fn result_return(&mut self, node: &Node, source: &Type, captures: Option<&Type>) -> bool {
+        let stage = &self.cx.stage;
+        let Some(returns) = &stage.returns else {
+            return false;
+        };
+        let (returns, bound) = self.whnf_captured(returns);
+        let (head, args) = returns.spine();
+        let [target, _] = args[..] else {
+            return false;
+        };
+        if !head.is_lang(Lang::Result) {
+            return false;
+        }
+        let source_head = self.whnf(source);
+        if stage.pure.is_none()
+            && stage.only_sync.is_none()
+            && (self.error_label(&source_head).is_some()
+                || self.errors_row(&source_head).is_some()
+                || source_head.inference_meta_root().is_some())
+        {
+            return false;
+        }
+        // The implicit pattern and reconstructed Err have the same capture
+        // obligations as choosing the field and passing it to a constructor.
+        let field = captures.map_or_else(|| source.clone(), |c| self.data_field(source, c));
+        let expected = bound
+            .as_ref()
+            .map_or_else(|| target.clone(), |c| self.data_field(target, c));
+        let span = self.span(node);
+        let conversion = if self.unifies(source, target) {
+            self.check_error_field(&field, &expected, span);
+            None
+        } else {
+            let at = node
+                .child_tokens()
+                .find(|t| t.kind == SyntaxKind::Question)
+                .map_or_else(|| self.span(node), |token| self.token_span(token));
+            if lang::table()
+                .find(Lang::From)
+                .is_none_or(|item| self.class_info(&item.module, &item.name).is_none())
+            {
+                let (from, to) = (self.show(source), self.show(target));
+                self.error(codes::C001, at, format!("converting `{from}` to `{to}` at `?` needs `From {to} {from}` from `std`: match the result explicitly or add `std`"));
+                return true;
+            }
+            self.check_error_field(&field, source, span);
+            self.check_error_field(target, &expected, span);
+            self.want(
+                Type::apps(Type::lang(Lang::From), [target.clone(), source.clone()]),
+                at,
+            );
+            Some(range(at))
+        };
+        self.typing
+            .questions
+            .insert(node.range(), Question::ReturnResult(conversion));
+        self.check_question_exit(self.span(node));
+        true
+    }
+
+    /// No implicit conversion or lifting at either side of the From call.
+    fn check_error_field(&mut self, actual: &Type, expected: &Type, span: Span) {
+        if actual != expected
+            && let Err(mismatch) = self.subsume(actual, expected, span)
+        {
+            self.mismatch(&mismatch, actual, expected, span);
         }
     }
 }
