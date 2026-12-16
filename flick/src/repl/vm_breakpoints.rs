@@ -3,24 +3,46 @@
 
 use std::sync::atomic::AtomicBool;
 
+use flick_core::iface::{Export, Interface};
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::{Session, TypePrintContext};
+use flick_core::repl::{Session, SessionPhraseKind, TypePrintContext};
 use flick_core::types::Type;
 use flick_vm::debug::BreakpointSpec;
 use flick_vm::repl_host::DebugCommandReply;
 use flick_vm::session::VmSession;
 
+use super::compare::history::LetBangBinder;
 use super::debug_command::{BreakTarget, DebugCommand};
 use super::engine::{EngineResponse, ReloadOutcome};
 use super::vm_engine::VmReplEngine;
+
+/// Kind-specific commit metadata retained while a debugged phrase is paused.
+pub(super) enum PausedKind {
+    Expression {
+        display_ty: Option<Type>,
+        err_type: Option<Type>,
+    },
+    Declarations {
+        module: String,
+        decl_kind: SessionPhraseKind,
+        phrase_names: Vec<Export>,
+        phrase_iface: Interface,
+    },
+    LetBang {
+        module: String,
+        err_type: Option<Type>,
+        phrase_names: Vec<Export>,
+        phrase_iface: Interface,
+        binders: Vec<LetBangBinder>,
+    },
+}
 
 /// CLI-only metadata retained alongside the paused phrase managed by
 /// [`flick_vm::repl_host::ReplHost`].
 pub(super) struct PausedPhrase {
     pub(super) input: String,
-    pub(super) display_ty: Option<Type>,
-    pub(super) err_type: Option<Type>,
     pub(super) type_ctx: TypePrintContext,
+    pub(super) kind: PausedKind,
 }
 
 pub(super) fn error(message: impl Into<String>) -> EngineResponse {

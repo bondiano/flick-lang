@@ -122,23 +122,8 @@ impl ReplEngine for VmReplEngine {
         if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
             return err_resp;
         }
-        if let Some(lb) = plan.let_bang {
-            let resp = self.eval_let_bang(
-                &plan.module,
-                &lb,
-                &plan.compilation,
-                plan.is_task,
-                plan.err_type,
-                &interrupt,
-            );
-            if matches!(resp, EngineResponse::Output { .. }) {
-                self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
-                self.project_state
-                    .let_bang_sources
-                    .insert(plan.module.clone(), input.to_owned());
-                self.record_vm_let_bang(plan.module, input, &plan.type_ctx, plan.let_bang_binders);
-            }
-            resp
+        if let Some(lb) = plan.let_bang.clone() {
+            self.eval_vm_let_bang(plan, &lb, input, &interrupt)
         } else if plan.expression {
             self.eval_vm_expression(plan, input, interrupt)
         } else {

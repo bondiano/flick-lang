@@ -280,3 +280,93 @@ fn breakpoints_survive_a_reload_or_are_reported_dropped() {
     engine.shutdown().expect("no leaked VM roots");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn breakpoint_pauses_inside_let_declaration_and_commits_or_rolls_back() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+
+    let stop = ok(&mut engine, "let y = f 5");
+    assert!(
+        stop.contains("stopped at breakpoint 1") && stop.contains(".f"),
+        "expected breakpoint stop inside let declaration: {stop}"
+    );
+    assert!(engine.debug_location().is_some());
+    assert_eq!(ok(&mut engine, "x"), "5 : Int");
+
+    let resumed = engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt());
+    assert!(
+        matches!(
+            resumed,
+            EngineResponse::Output {
+                ref stdout,
+                result: None
+            } if stdout.is_empty()
+        ),
+        "expected declaration completion on :continue, got {resumed:?}"
+    );
+    assert!(engine.debug_location().is_none());
+    assert_eq!(ok(&mut engine, "y"), "15 : Int");
+
+    // Aborting a paused `let` declaration must roll back its binding cleanly.
+    let stop2 = ok(&mut engine, "let y2 = f 6");
+    assert!(stop2.contains("stopped at breakpoint 1"), "{stop2}");
+    let aborted = engine.debugger(DebugCommand::Abort, no_interrupt());
+    assert!(matches!(aborted, EngineResponse::Interrupted { .. }));
+    assert!(engine.debug_location().is_none());
+    assert!(
+        matches!(
+            engine.eval("y2", no_interrupt()),
+            EngineResponse::Error { .. }
+        ),
+        "aborted let binding `y2` must not remain in scope"
+    );
+
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn breakpoint_pauses_inside_let_bang_and_commits_or_rolls_back() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+
+    let stop = ok(&mut engine, "let! z = task { f 5 }");
+    assert!(
+        stop.contains("stopped at breakpoint 1") && stop.contains(".f"),
+        "expected breakpoint stop inside let! task: {stop}"
+    );
+    assert!(engine.debug_location().is_some());
+    assert_eq!(ok(&mut engine, "x"), "5 : Int");
+
+    let resumed = engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt());
+    assert!(
+        matches!(
+            resumed,
+            EngineResponse::Output {
+                ref stdout,
+                result: None
+            } if stdout.is_empty()
+        ),
+        "expected let! completion on :continue, got {resumed:?}"
+    );
+    assert!(engine.debug_location().is_none());
+    assert_eq!(ok(&mut engine, "z"), "15 : Int");
+
+    // Aborting a paused `let!` binding must roll back its binding cleanly.
+    let stop2 = ok(&mut engine, "let! z2 = task { f 6 }");
+    assert!(stop2.contains("stopped at breakpoint 1"), "{stop2}");
+    let aborted = engine.debugger(DebugCommand::Abort, no_interrupt());
+    assert!(matches!(aborted, EngineResponse::Interrupted { .. }));
+    assert!(engine.debug_location().is_none());
+    assert!(
+        matches!(
+            engine.eval("z2", no_interrupt()),
+            EngineResponse::Error { .. }
+        ),
+        "aborted let! binding `z2` must not remain in scope"
+    );
+
+    engine.shutdown().expect("no leaked VM roots");
+}

@@ -148,6 +148,9 @@ impl VmReplEngine {
                 result: None,
             };
         }
+        if self.host.debugging() {
+            return self.eval_debugged_declarations(plan, decl_kind, input, interrupt);
+        }
         let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
             Ok(lowered) => lowered,
             Err(err) => {
@@ -224,6 +227,34 @@ impl VmReplEngine {
         }
     }
 
+    pub(super) fn eval_vm_let_bang(
+        &mut self,
+        plan: VmPhrasePlan,
+        lb: &LetBang,
+        input: &str,
+        interrupt: &Arc<AtomicBool>,
+    ) -> EngineResponse {
+        if self.host.debugging() {
+            return self.eval_debugged_let_bang(plan, lb, input, interrupt);
+        }
+        let resp = self.eval_let_bang(
+            &plan.module,
+            lb,
+            &plan.compilation,
+            plan.is_task,
+            plan.err_type,
+            interrupt,
+        );
+        if matches!(resp, EngineResponse::Output { .. }) {
+            self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
+            self.project_state
+                .let_bang_sources
+                .insert(plan.module.clone(), input.to_owned());
+            self.record_vm_let_bang(plan.module, input, &plan.type_ctx, plan.let_bang_binders);
+        }
+        resp
+    }
+
     pub(super) fn eval_let_bang(
         &mut self,
         module: &str,
@@ -243,7 +274,7 @@ impl VmReplEngine {
         let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
         lower_entries.push(rhs_entry.clone());
         lower_entries.extend(binder_entries.iter().cloned());
-        let lowered = match lower::lower(compilation, &lower_entries, false) {
+        let mut lowered = match lower::lower(compilation, &lower_entries, false) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -253,6 +284,7 @@ impl VmReplEngine {
                 };
             }
         };
+        accelerate_list_range(&mut lowered.program);
         let outcome = self.host.eval_let_bang(
             &LetBangRequest {
                 program: &lowered.program,
@@ -268,7 +300,7 @@ impl VmReplEngine {
         self.finish_let_bang_outcome(outcome, err_type)
     }
 
-    fn finish_let_bang_outcome(
+    pub(super) fn finish_let_bang_outcome(
         &mut self,
         outcome: EvalOutcome,
         err_type: Option<Type>,
