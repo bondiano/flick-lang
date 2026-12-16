@@ -8,7 +8,7 @@ use std::{env, fs, process};
 use serde_json::{Value, json};
 
 use super::connect_stream::{format_diagnostic_line, format_state_line};
-use super::handlers_spans::{extract_eval_source, map_structured_diag};
+use super::handlers_spans::{extract_eval_source, map_structured_diag, resolve_cursor_offset};
 use super::hub::{SessionHub, normalize_method};
 use super::phrase::{extract_top_level_phrases, phrase_at_line};
 use super::transport::{constant_time_eq, generate_bearer_token, spawn_tcp_client_for_test};
@@ -554,4 +554,83 @@ fn tcp_unauthenticated_client_receives_no_broadcasts_until_authenticated() {
     );
 
     hub.shutdown_sync();
+}
+
+#[test]
+fn resolve_cursor_offset_clamps_to_utf8_char_boundary() {
+    // Each Cyrillic letter in "привет" is 2 UTF-8 bytes (total 12 bytes).
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 1})), 0);
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 3})), 2);
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 999})), 12);
+    assert_eq!(resolve_cursor_offset("👍x", &json!({"offset": 2})), 0);
+    assert_eq!(resolve_cursor_offset("👍x", &json!({"offset": 4})), 4);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() {
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let cid = hub.register_client(tx.clone());
+
+    let recv_for = |id: u64| -> Value {
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return msg;
+            }
+        }
+    };
+
+    // Establish live session binding.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let x = 123"}}),
+        &tx,
+    );
+    let resp = recv_for(1);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    // Query complete, hover, and typeAt with mid-char byte offset 1 and out-of-bounds offset 999.
+    for (id, method, offset) in [
+        (2, "complete", 1),
+        (3, "complete", 999),
+        (4, "hover", 1),
+        (5, "hover", 999),
+        (6, "typeAt", 1),
+        (7, "typeAt", 999),
+    ] {
+        hub.handle_message(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": {"text": "привет", "offset": offset}
+            }),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert!(
+            resp.get("result").is_some() && resp.get("error").is_none(),
+            "expected clean JSON result for {method} offset={offset}: {resp}"
+        );
+    }
+
+    // Worker must still be healthy and retain earlier live binding `x`.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 8, "method": "eval", "params": {"text": "x + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(8);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert_eq!(resp["result"]["display"].as_str(), Some("124 : Int"));
+
+    hub.shutdown_sync();
+    hub.unregister_client(cid);
 }

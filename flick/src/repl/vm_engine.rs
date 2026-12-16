@@ -516,12 +516,22 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let dotted = input[..(at as usize).min(input.len())].ends_with('.');
-        self.session.complete_pending(input, at, dotted)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        let dotted = input[..idx].ends_with('.');
+        self.session
+            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
-        self.session.hover_pending(input, at)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        self.session
+            .hover_pending(input, u32::try_from(idx).unwrap_or(u32::MAX))
     }
 
     fn session_history(&self) -> Vec<(usize, String)> {

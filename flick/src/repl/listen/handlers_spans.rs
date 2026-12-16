@@ -79,13 +79,18 @@ pub(crate) fn extract_eval_source(
 }
 
 pub(super) fn resolve_cursor_offset(text: &str, params: &Value) -> u32 {
-    if let Some(off) = params.get("offset").and_then(Value::as_u64) {
-        return u32::try_from(off).unwrap_or(u32::MAX);
+    let raw = if let Some(off) = params.get("offset").and_then(Value::as_u64) {
+        usize::try_from(off).unwrap_or(usize::MAX)
+    } else if let Some(pos) = params.get("position").filter(|v| v.is_object()) {
+        protocol::offset(text, pos) as usize
+    } else {
+        text.len()
+    };
+    let mut idx = raw.min(text.len());
+    while idx > 0 && !text.is_char_boundary(idx) {
+        idx -= 1;
     }
-    if let Some(pos) = params.get("position").filter(|v| v.is_object()) {
-        return protocol::offset(text, pos);
-    }
-    u32::try_from(text.len()).unwrap_or(u32::MAX)
+    u32::try_from(idx).unwrap_or(u32::MAX)
 }
 
 pub(super) fn emit_output(clients: &Arc<Mutex<BTreeMap<u64, mpsc::Sender<Value>>>>, stdout: &str) {
