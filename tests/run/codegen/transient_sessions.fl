@@ -1,0 +1,137 @@
+// Automatic transient sessions (`#1055`): verifies fold_left, fold_right,
+// self tail-recursive loops, uncaptured `let mut`, pipelines, and every
+// persistence-preservation case (read after next update, closure capture,
+// record storage, cross-fiber read, unknown function call, and `try`-recovered
+// mid-chain failure) across `Trie` and `HashRing`, checked on JS, TS, RT, Go,
+// and the reference model (`HashMap`/`HashSet` parity lives in
+// `flick/tests/go_transient_allocs.rs`).
+module App.Main exposing (main)
+
+import Fail
+import HashRing
+import Host
+import List
+import Option
+import Platform
+import Ref
+import Trie
+
+type error Boom = Boom String
+
+type alias Node = { name : String; rack : Int }
+
+quiet : Failure e ->{} Unit
+let quiet _ = ()
+
+inspect_trie : Trie.Trie Int -> Trie.Trie Int
+let inspect_trie t =
+  let _ = Trie.size t
+  t
+
+tail_fill_trie : Int -> Trie.Trie Int -> Trie.Trie Int
+let rec tail_fill_trie n acc =
+  if n <= 0 then
+    acc
+  else
+    tail_fill_trie (n - 1) (Trie.insert ("k" ++ show n) n acc)
+
+fail_if_two : Int ->{; Boom} Int
+let fail_if_two x =
+  if x == 2 then
+    Fail.fail (Boom "at-2")
+  else
+    x * 10
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  let t_fl =
+    List.fold_left (fun t k -> Trie.insert k (String.length k) t) Trie.empty ["alpha", "alp", "beta"]
+  let t_fr =
+    List.fold_right (fun k t -> Trie.insert k (String.length k) t) Trie.empty ["one", "two"]
+  let t_mod =
+    List.fold_left (Trie.modify _2 (+ 10) _1) t_fl ["alpha", "missing"]
+  let tt = tail_fill_trie 3 Trie.empty
+  let mut mut_t = Trie.empty
+  let mut i = 0
+  while i < 3 do
+    mut_t = Trie.insert ("m" ++ show i) (i + 1) mut_t
+    i = i + 1
+  let piped =
+    Trie.empty
+      |> Trie.insert "a" 1
+      |> Trie.insert "b" 2
+      |> Trie.modify "a" (+ 9)
+      |> Trie.remove "b"
+  let nested =
+    Trie.insert "x" 1 (Trie.insert "y" 2 (Trie.insert "z" 3 Trie.empty))
+  let c1 = Trie.insert "p" 10 Trie.empty
+  let c2 = Trie.insert "q" 20 c1
+  let c3 = Trie.remove "p" c2
+  // Multi-use, closure capture, record store, unknown call, cross-fiber read.
+  let a = Trie.insert "x" 10 Trie.empty
+  let read_snap = fun () -> Trie.get "y" a
+  let rec_snap = { saved = a }
+  let seen_unknown = inspect_trie a
+  let b = Trie.insert "y" 20 a
+  let fiber_cell = Ref.make None
+  scope owner {
+    ignore (Fiber.spawn owner quiet (task { Ref.set fiber_cell (Trie.get "y" a) }))
+  }
+  let fiber_seen = Ref.get fiber_cell
+  // Mid-chain failure recovered by `try`.
+  let orig_trie = Trie.insert "seed" 42 Trie.empty
+  let trie_outcome =
+    try
+      let t1 = Trie.insert "one" (fail_if_two 1) orig_trie
+      let t2 = Trie.insert "two" (fail_if_two 2) t1
+      Trie.size t2
+    with
+    | Boom _ -> -1
+  let ring0 = HashRing.make { baseWeight = Some 4 } .name
+  let ring1 =
+    List.fold_left
+      (HashRing.add { weight = Some 1.0 } _2 _1)
+      ring0
+      [{ name = "a"; rack = 1 }, { name = "b"; rack = 2 }]
+  let ring2 =
+    List.fold_left (HashRing.remove _2 _1) ring1 [{ name = "b"; rack = 2 }]
+  let orig_ring = HashRing.add { weight = Some 1.0 } { name = "seed"; rack = 0 } ring0
+  let ring_outcome =
+    try
+      let r1 = HashRing.add { weight = Some 1.0 } { name = "n1"; rack = fail_if_two 1 } orig_ring
+      let r2 = HashRing.add { weight = Some 1.0 } { name = "n2"; rack = fail_if_two 2 } r1
+      if HashRing.has { name = "n2"; rack = 0 } r2 then 1 else 0
+    with
+    | Boom _ -> -1
+  Platform.stdout_line
+    (show
+      ( Trie.get "alpha" t_mod
+      , Trie.get "one" t_fr
+      , Trie.size tt
+      , Trie.get "m2" mut_t
+      , Trie.get "a" piped
+      , Trie.get "b" piped
+      , Trie.size nested
+      , Trie.get "p" c3
+      , Trie.get "q" c3
+      ))
+  Platform.stdout_line
+    (show
+      ( Trie.get "y" a
+      , read_snap ()
+      , Trie.get "y" rec_snap.saved
+      , Trie.get "y" seen_unknown
+      , fiber_seen
+      , Trie.get "y" b
+      ))
+  Platform.stdout_line
+    (show
+      ( trie_outcome
+      , Trie.size orig_trie
+      , Trie.get "one" orig_trie
+      , HashRing.has { name = "a"; rack = 1 } ring2
+      , HashRing.has { name = "b"; rack = 2 } ring2
+      , ring_outcome
+      , HashRing.has { name = "seed"; rack = 0 } orig_ring
+      , HashRing.has { name = "n1"; rack = 10 } orig_ring
+      ))

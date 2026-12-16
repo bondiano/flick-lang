@@ -113,6 +113,7 @@ Bool
 Predicate
 Filter
 Function
+Trie.Node
 Trie
 HashRing
 PriorityQueue

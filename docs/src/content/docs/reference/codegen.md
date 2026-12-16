@@ -528,6 +528,7 @@ into `_flick/`.
 | foreign | a pure `foreign` that passes its arguments and result as they are is the import itself: `export const div$2 = $f_div`, and a full application in the module calls `$f_div`; functions carrying a selected `@native` override lower as `foreign` bindings and are treated as opaque by the release optimizer (never inlined or constant-folded away); a pure-stage Flick lambda of the callback's arity (not computing between stages) given to such a call arrives at its JS arity |
 | lone effects | a runtime body that only returns one effect, `Effect.gen(function* () { return yield* x; })`, is `Effect.suspend(() => x)`: built as late, without a generator |
 | matches and constructors | a `match` goes through the decision graph the go target uses too (see below), each test an `if`; the last test before a failure is not made, since the match is exhaustive; a tagged constructor applied to all its fields is the object it builds, `{ _tag: "Rect#…", _0: 3, _1: 4 }` |
+| automatic transients | on targets declaring transient capabilities (`TransientCaps`, enabled on Go for `HashMap`, `HashSet`, `Trie`, and `HashRing`; disabled on JS/Wasm), dead-version update chains in `List.fold_left`, `List.fold_right`, self tail-recursive accumulator loops, uncaptured `let mut` loops, nested pipelines, and single-use `let` chains execute inside one edit-token transient session (`docs/formal/transients.md`, `formal/Formal/Equiv/Transient.lean`). Intermediate versions read after the next update, captured by a closure, stored in data, sent across a fiber, passed to unknown code, or crossing a handler stay persistent; `Finish` closes the token in O(1) and `Abort` preserves every still-reachable version on unwind or `try`-recovered failure |
 
 A function whose first stage computes or runs something gets no worker:
 joining the stages would move that work after the next argument. The loop
@@ -654,12 +655,22 @@ walks them, by `Hash.hash` five bits at a time from the lowest,
 so an unsorted `to_list` prints the same on both targets.
 Bulk `HashMap` and `HashSet` operations (`from_list`, `from_seq`, `rehash`,
 `insert_many`, `remove_many`, `union`, `map`, `flat_map`, `filter`,
-`compact`, `filter_map`, `intersection`, `difference`) run inside a
-transient session keyed by a single edit token on both dynamic and typed
-tries: nodes created by the active session mutate in place, shared nodes
-from any existing map or set are copied at most once, and ending the
-session marks the token done in constant time so earlier versions stay
-immutable and Flick exposes no transient API.
+`compact`, `filter_map`, `intersection`, `difference`) — and, in release mode,
+compiler-recognized dead-version update chains (`List.fold_left`,
+`List.fold_right`, self tail loops, uncaptured `let mut` loops, nested
+pipelines, and single-use `let` chains) over `HashMap`, `HashSet`, `Trie`, and
+`HashRing` — run inside a transient session keyed by a single edit token with
+session-local slab allocation (`hamt_typed_slab.go`, `trie_transient.go`):
+nodes created by the active session mutate in place, shared nodes from any
+existing version are copied at most once, `Finish` closes the token in constant
+time, and `Abort` preserves every still-reachable version on unwind or
+`try`-recovered failure so Flick exposes no transient API. On the Go target,
+`Trie` and `HashRing` use typed Go runtime representations
+(`flickrt.typedTrie[V]` with exact UTF-16 code-unit order and
+`flickrt.typedHashRing[V]` with deferred point rebuild/sort in sessions via
+`@native ... when go`), while the pure Flick implementations in `Trie.fl` and
+`HashRing.fl` remain the portable implementation for JS, VM, Wasm, and
+`flick-model`.
 List concatenation `xs ++ ys` and `List.append` (`flickrt.ListConcat`,
 `flickrt.ListConcatSlice`, `flickrt.ListAppendSlice`) track the claimed
 length of each growing backing array in a bounded atomic table (256

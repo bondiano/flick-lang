@@ -1,0 +1,311 @@
+/// Pure ternary search tree nodes and traversal helpers for `Trie` on targets
+/// without a native trie runtime (JS, VM, Wasm, and the reference model).
+private module Trie.Node exposing (..)
+
+import List
+import Option
+import Seq
+import String
+
+/// A ternary search tree over the UTF-16 code units of the keys: `left` and
+/// `right` hold the keys whose unit here is less or greater, `mid` those that
+/// go on after it. An entry is at the node its last unit leads to.
+type Node v =
+  | Tip
+  | Node { code : Int; entry : Option (String, v); left : Node v; mid : Node v; right : Node v }
+
+/// Forward linked list built right-to-left in O(1) per entry.
+type Chain a = CNil | CCons a (Chain a)
+
+/// Specialized forward linked list for string keys so Go keeps them unboxed.
+type KeyChain = KNil | KCons String KeyChain
+
+/// Keep the current UTF-16 code unit while following left and right branches.
+type alias Cursor = { key : String; len : Int; at : Int; code : Int }
+
+cursor : String -> Int -> Int -> Cursor
+let cursor key len at = {
+  key = key
+  len = len
+  at = at
+  code = Option.with_default 0 (String.char_code_at at key)
+}
+
+/// Builds a fresh chain of nodes for the remaining units of the key.
+put_new : Cursor -> (String, v) -> Node v
+let rec put_new pos entry =
+  let next = pos.at + 1
+  if next == pos.len then
+    Node { code = pos.code; entry = Some entry; left = Tip; mid = Tip; right = Tip }
+  else
+    Node {
+      code = pos.code
+      entry = None
+      left = Tip
+      mid = put_new (cursor pos.key pos.len next) entry
+      right = Tip
+    }
+
+/// The tree with `entry` where the key leads, and whether the key was absent.
+put : Cursor -> (String, v) -> Node v -> { node : Node v; added : Bool }
+let rec put pos entry node =
+  match node with
+  | Tip -> { node = put_new pos entry; added = true }
+  | Node n ->
+    if pos.code < n.code then
+      let res = put pos entry n.left
+      { node = Node { ...n; left = res.node }; added = res.added }
+    else if pos.code > n.code then
+      let res = put pos entry n.right
+      { node = Node { ...n; right = res.node }; added = res.added }
+    else
+      let next = pos.at + 1
+      if next == pos.len then
+        ({ node = Node { ...n; entry = Some entry }; added = Option.is_none n.entry })
+      else
+        let res = put (cursor pos.key pos.len next) entry n.mid
+        { node = Node { ...n; mid = res.node }; added = res.added }
+
+is_tip : Node v -> Bool
+let is_tip node =
+  match node with
+  | Tip -> true
+  | Node _ -> false
+
+/// A node with the given parts, or `Tip` when it holds nothing.
+pruned_node :
+  { code : Int; entry : Option (String, v); left : Node v; mid : Node v; right : Node v } -> Node v
+let pruned_node n =
+  if Option.is_none n.entry && is_tip n.left && is_tip n.mid && is_tip n.right then Tip else Node n
+
+/// The tree without the entry where the key leads, or `None` if absent.
+drop : Cursor -> Node v -> Option (Node v)
+let rec drop pos node =
+  match node with
+  | Tip -> None
+  | Node n ->
+    if pos.code < n.code then
+      match drop pos n.left with
+      | None -> None
+      | Some left -> Some (pruned_node { ...n; left = left })
+    else if pos.code > n.code then
+      match drop pos n.right with
+      | None -> None
+      | Some right -> Some (pruned_node { ...n; right = right })
+    else
+      let next = pos.at + 1
+      if next == pos.len then
+        if Option.is_none n.entry then None else Some (pruned_node { ...n; entry = None })
+      else
+        match drop (cursor pos.key pos.len next) n.mid with
+        | None -> None
+        | Some mid -> Some (pruned_node { ...n; mid = mid })
+
+/// The node where the remaining units of the prefix lead, if present.
+under_node : Cursor -> Node v -> Option (Node v)
+let rec under_node pos node =
+  match node with
+  | Tip -> None
+  | Node n ->
+    if pos.code < n.code then
+      under_node pos n.left
+    else if pos.code > n.code then
+      under_node pos n.right
+    else
+      let next = pos.at + 1
+      if next == pos.len then Some node else under_node (cursor pos.key pos.len next) n.mid
+
+/// The entry at the end of the key, if present.
+find : Cursor -> Node v -> Option (String, v)
+let find pos node =
+  match under_node pos node with
+  | Some (Node n) -> n.entry
+  | _ -> None
+
+collect_entries :
+  Node v -> { items : Chain (String, v); count : Int } -> { items : Chain (String, v); count : Int }
+let rec collect_entries node acc =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = collect_entries n.right acc
+    let acc2 = collect_entries n.mid acc1
+    let acc3 =
+      match n.entry with
+      | Some pair -> { items = CCons pair acc2.items; count = acc2.count + 1 }
+      | None -> acc2
+    collect_entries n.left acc3
+
+collect_keys : Node v -> { items : KeyChain; count : Int } -> { items : KeyChain; count : Int }
+let rec collect_keys node acc =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = collect_keys n.right acc
+    let acc2 = collect_keys n.mid acc1
+    let acc3 =
+      match n.entry with
+      | Some (key, _) -> { items = KCons key acc2.items; count = acc2.count + 1 }
+      | None -> acc2
+    collect_keys n.left acc3
+
+build_chain : Int -> Chain a -> { xs : List a; rest : Chain a }
+let rec build_chain n cur =
+  if n <= 0 then
+    ({ xs = []; rest = cur })
+  else if n == 1 then
+    match cur with
+    | CCons a t -> { xs = [a]; rest = t }
+    | CNil -> { xs = []; rest = CNil }
+  else if n == 2 then
+    match cur with
+    | CCons a (CCons b t) -> { xs = [a, b]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else if n == 3 then
+    match cur with
+    | CCons a (CCons b (CCons c t)) -> { xs = [a, b, c]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else if n == 4 then
+    match cur with
+    | CCons a (CCons b (CCons c (CCons d t))) -> { xs = [a, b, c, d]; rest = t }
+    | _ -> { xs = []; rest = CNil }
+  else
+    let half = n / 2
+    let left = build_chain half cur
+    let right = build_chain (n - half) left.rest
+    { xs = left.xs ++ right.xs; rest = right.rest }
+
+chain_to_list : { items : Chain a; count : Int } -> List a
+let chain_to_list acc = (build_chain acc.count acc.items).xs
+
+build_key_chain : Int -> KeyChain -> { xs : List String; rest : KeyChain }
+let rec build_key_chain n cur =
+  if n <= 0 then
+    ({ xs = []; rest = cur })
+  else if n == 1 then
+    match cur with
+    | KCons a t -> { xs = [a]; rest = t }
+    | KNil -> { xs = []; rest = KNil }
+  else if n == 2 then
+    match cur with
+    | KCons a (KCons b t) -> { xs = [a, b]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else if n == 3 then
+    match cur with
+    | KCons a (KCons b (KCons c t)) -> { xs = [a, b, c]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else if n == 4 then
+    match cur with
+    | KCons a (KCons b (KCons c (KCons d t))) -> { xs = [a, b, c, d]; rest = t }
+    | _ -> { xs = []; rest = KNil }
+  else
+    let half = n / 2
+    let left = build_key_chain half cur
+    let right = build_key_chain (n - half) left.rest
+    { xs = left.xs ++ right.xs; rest = right.rest }
+
+key_chain_to_list : { items : KeyChain; count : Int } -> List String
+let key_chain_to_list acc = (build_key_chain acc.count acc.items).xs
+
+/// The last entry on the remaining path, or `best` if none.
+longest : Cursor -> Node v -> Option (String, v) -> Option (String, v)
+let rec longest pos node best =
+  match node with
+  | Tip -> best
+  | Node n ->
+    if pos.code < n.code then
+      longest pos n.left best
+    else if pos.code > n.code then
+      longest pos n.right best
+    else
+      let next_best = Option.or_else best n.entry
+      let next = pos.at + 1
+      if next == pos.len then next_best else longest (cursor pos.key pos.len next) n.mid next_best
+
+reduce_node : z -> (z -> v -> String -> z)^c -> Node v -> z
+let rec reduce_node acc f node =
+  match node with
+  | Tip -> acc
+  | Node n ->
+    let acc1 = reduce_node acc f n.left
+    let acc2 =
+      match n.entry with
+      | Some (key, value) -> f acc1 value key
+      | None -> acc1
+    let acc3 = reduce_node acc2 f n.mid
+    reduce_node acc3 f n.right
+
+map_node_key : (v -> String -> b)^c -> Node v -> Node b
+let rec map_node_key f node =
+  match node with
+  | Tip -> Tip
+  | Node n ->
+    let left = map_node_key f n.left
+    let entry =
+      match n.entry with
+      | Some (key, value) -> Some (key, f value key)
+      | None -> None
+    let mid = map_node_key f n.mid
+    let right = map_node_key f n.right
+    Node { code = n.code; entry = entry; left = left; mid = mid; right = right }
+
+filter_node : (v -> String -> Bool)^c -> Node v -> { node : Node v; count : Int }
+let rec filter_node f node =
+  match node with
+  | Tip -> { node = Tip; count = 0 }
+  | Node n ->
+    let l = filter_node f n.left
+    let kept_entry =
+      match n.entry with
+      | Some (key, value) -> if f value key then n.entry else None
+      | None -> None
+    let m = filter_node f n.mid
+    let r = filter_node f n.right
+    let self_count = if Option.is_some kept_entry then 1 else 0
+    {
+      node =
+        pruned_node {
+          code = n.code
+          entry = kept_entry
+          left = l.node
+          mid = m.node
+          right = r.node
+        }
+      count = l.count + self_count + m.count + r.count
+    }
+
+type WalkFrame v = VisitNode (Node v) | EmitEntry (String, v)
+
+type FrameStack v = Done | Push (WalkFrame v) (FrameStack v)
+
+walk_next : FrameStack v -> Option ((String, v), FrameStack v)
+let rec walk_next frames =
+  match frames with
+  | Done -> None
+  | Push (EmitEntry pair) rest -> Some (pair, rest)
+  | Push (VisitNode Tip) rest -> walk_next rest
+  | Push (VisitNode (Node n)) rest ->
+    let with_right = Push (VisitNode n.right) rest
+    let with_mid = Push (VisitNode n.mid) with_right
+    let with_entry =
+      match n.entry with
+      | Some pair -> Push (EmitEntry pair) with_mid
+      | None -> with_mid
+    walk_next (Push (VisitNode n.left) with_entry)
+
+map_node : (v^u -> b)^c -> (Node v)^d -> (Node b)^c
+let rec map_node f node =
+  match node with
+  | Tip -> Tip
+  | Node n ->
+    let mapped_entry =
+      match n.entry with
+      | Some (key, value) -> Some (key, f value)
+      | None -> None
+    Node {
+      code = n.code
+      entry = mapped_entry
+      left = map_node f n.left
+      mid = map_node f n.mid
+      right = map_node f n.right
+    }

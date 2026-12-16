@@ -52,6 +52,7 @@ mod shape;
 mod simplify;
 mod specialize;
 mod sroa;
+pub mod transient;
 pub mod tuple_match;
 mod types;
 #[cfg(feature = "typed-ir")]
@@ -69,6 +70,7 @@ pub use eval::{
 };
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
+pub use transient::{TransientCaps, TransientPlan, TransientStats};
 pub use walk::{Arity, arity, rename};
 
 use std::cell::RefCell;
@@ -325,9 +327,12 @@ fn optimize_inner(
     #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
+    let transient =
+        transient::analyze_module_stats(module, ctx.lang, ctx.inline_cost.transient_caps());
     OptimizeReport {
         eval: state.counters,
         inline: state.inline_stats,
+        transient,
     }
 }
 

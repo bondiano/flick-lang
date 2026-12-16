@@ -119,6 +119,7 @@ codegen/sort_primitives_and_custom_ord
 codegen/stage_order
 codegen/strings_utf16
 codegen/task_twice
+codegen/transient_sessions
 stdlib/cli/cli
 stdlib/cli/cli_exit
 stdlib/cli/file_parse

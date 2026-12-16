@@ -20,6 +20,7 @@ mod list_slice;
 mod numbers;
 pub(crate) mod seq;
 mod show;
+mod string;
 mod struct_ops;
 
 pub use struct_ops::structural_dict;
@@ -59,6 +60,9 @@ macro_rules! natives {
 natives! {
     "global", "Number", 1 => numbers::number;
     "global", "BigInt", 1 => numbers::bigint;
+    "global", "Math.floor", 1 => numbers::math_floor;
+    "global", "Math.round", 1 => numbers::math_round;
+    RT, "intTruncate", 1 => numbers::to_int32;
     RT, "showInt64", 1 => numbers::show_int64;
     RT, "showUInt64", 1 => numbers::show_uint64;
     RT, "toInt8", 1 => numbers::to_int8;
@@ -112,7 +116,7 @@ natives! {
     RT, "listMap", 2 => list_map;
     RT, "listMapEffect", 2 => list_map;
     RT, "listEachEffect", 2 => list_each;
-    RT, "listFoldEffect", 3 => list_fold;
+    RT, "listFoldEffect", 3 => list_ops::fold;
     RT, "listLength", 1 => list_length;
     RT, "listGet", 2 => list_get;
     RT, "listReverse", 1 => list_ops::reverse;
@@ -121,9 +125,13 @@ natives! {
     RT, "listTake", 2 => list_ops::take;
     RT, "listDrop", 2 => list_ops::drop;
     RT, "listAll", 2 => list_ops::all;
+    RT, "listAny", 2 => list_ops::any;
+    RT, "listFilter", 2 => list_ops::filter;
+    RT, "listSortBy", 2 => list_ops::sort_by;
     RT, "listSlice", 3 => list_slice::slice;
     RT, "listFlatMap", 2 => list_flat_map;
-    RT, "listFold", 3 => list_fold;
+    RT, "listFold", 3 => list_ops::fold;
+    RT, "listFoldRight", 3 => list_ops::fold_right;
     RT, "listMap2", 3 => list_map2;
     RT, "listRange", 2 => list_range;
     RT, "seqOfList", 1 => seq::of_list;
@@ -184,13 +192,16 @@ natives! {
     "flick:Exit", "flickIsSuccess", 1 => exit::is_success;
     RT, "flickTodo", 1 => todo;
     RT, "defect", 1 => todo;
-    STRING, "includes", 2 => includes;
-    STRING, "flickIncludes", 2 => includes;
-    STRING, "startsWith", 2 => starts_with;
-    STRING, "flickStartsWith", 2 => starts_with;
+    STRING, "length", 1 => string::length;
+    STRING, "flickCharCodeAt", 2 => string::char_code_at;
+    STRING, "includes", 2 => string::includes;
+    STRING, "flickIncludes", 2 => string::includes;
+    STRING, "startsWith", 2 => string::starts_with;
+    STRING, "flickStartsWith", 2 => string::starts_with;
     MODEL, "structShow", 2 => struct_ops::struct_show;
     MODEL, "structEq", 3 => struct_ops::struct_eq;
     MODEL, "structCompare", 3 => struct_ops::struct_compare;
+    MODEL, "listSortInsert", 3 => list_ops::sort_insert;
     MODEL, "seqListAt", 3 => seq::list_at;
     RT, "listInitialize", 2 => list_initialize::initialize;
     MODEL, "seqFromStep", 2 => seq::from_step;
@@ -312,26 +323,6 @@ fn stdout_line(args: &[Term], out: &mut String) -> Result<Term, String> {
     }
 }
 
-/// `text.includes(part)`, called `includes part text`.
-fn includes(args: &[Term], _: &mut String) -> Result<Term, String> {
-    match args {
-        [Term::Lit(Lit::String(part)), Term::Lit(Lit::String(text))] => {
-            Ok(Term::bool(text.contains(&**part)))
-        }
-        _ => Err(format!("{args:?}")),
-    }
-}
-
-/// `text.startsWith(prefix)`, called `startsWith prefix text`.
-fn starts_with(args: &[Term], _: &mut String) -> Result<Term, String> {
-    match args {
-        [Term::Lit(Lit::String(prefix)), Term::Lit(Lit::String(text))] => {
-            Ok(Term::bool(text.starts_with(&**prefix)))
-        }
-        _ => Err(format!("{args:?}")),
-    }
-}
-
 fn floats(args: &[Term]) -> Result<(f64, f64), String> {
     match args {
         [Term::Lit(Lit::Float(a)), Term::Lit(Lit::Float(b))] => Ok((*a, *b)),
@@ -418,13 +409,6 @@ fn list_flat_map(args: &[Term], _: &mut String) -> Result<Term, String> {
         .rev()
         .reduce(|acc, x| Term::apps(Term::prim(Prim::ListConcat), [x, acc]))
         .unwrap_or_else(|| Term::List(Rc::from([]))))
-}
-
-fn list_fold(args: &[Term], _: &mut String) -> Result<Term, String> {
-    let xs = list(&args[2])?;
-    Ok(xs.iter().fold(args[1].clone(), |acc, x| {
-        Term::apps(args[0].clone(), [acc, x.clone()])
-    }))
 }
 
 /// Every pair, the first list outermost.
