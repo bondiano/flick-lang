@@ -70,8 +70,9 @@ export function stamp(root, file) {
   const text = readFileSync(path.join(root, translation), "utf8");
   const head = frontmatter(text);
   if (!head) throw new Error(`${file} has no frontmatter`);
-  // Generated diagnostic pages quote the hash and are checked byte for byte.
-  const quote = /^source_hash:[ \t]*(["'])/m.exec(head[1])?.[1] ?? "";
+  // Generated diagnostic pages quote the hash and are checked byte for byte;
+  // unquoted, YAML reads a hash such as 33060e9781017553 as a number.
+  const quote = /^source_hash:[ \t]*(["'])/m.exec(head[1])?.[1] ?? '"';
   const line = `source_hash: ${quote}${hash(readFileSync(path.join(root, original)))}${quote}`;
   const fields = /^source_hash:.*$/m.test(head[1]) ? head[1].replace(/^source_hash:.*$/m, line) : `${head[1]}\n${line}`;
   writeFileSync(path.join(root, translation), `---\n${fields}${text.slice("---\n".length + head[1].length)}`);
