@@ -536,6 +536,10 @@ impl ReplEngine for VmReplEngine {
             .collect()
     }
 
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.vm_session_log_snapshot())
+    }
+
     fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
         self.vm_debug_action(action)
     }

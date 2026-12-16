@@ -1,18 +1,26 @@
 //! VM `:image save` / `:image load` and `:save` / `:edit` helpers for [`VmReplEngine`] (`#1022`).
 
 use std::collections::BTreeMap;
+use std::env;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use flick_core::ir::memory::Name;
+use flick_core::project::{self, Compilation, normalize};
 use flick_core::repl::{Session, SessionPhraseKind};
+use flick_core::source::SourceMap;
 use serde::{Deserialize, Serialize};
 
-use super::compare::history::CompareHistory;
+use super::compare::history::{CAPTURE_LIMITS, CompareHistory, LetBangBinder};
+use super::config::ProjectContext;
 use super::engine::EngineResponse;
+use super::recovery::{SessionLog, SessionLogEntry, build_cached_binders};
 use super::vm_engine::VmReplEngine;
+use super::vm_project::discover_project_roots;
+use crate::sources::FsHost;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum SavedPhraseKind {
@@ -59,6 +67,8 @@ struct SavedLostInfo {
 struct ReplImageMeta {
     phrases: Vec<SavedReplPhrase>,
     lost_bindings: BTreeMap<String, SavedLostInfo>,
+    #[serde(default)]
+    loaded_files: Vec<PathBuf>,
 }
 
 impl VmReplEngine {
@@ -75,11 +85,13 @@ impl VmReplEngine {
 
     pub(super) fn vm_save_image(&mut self, path: &Path) -> EngineResponse {
         let mut skipped_names = Vec::new();
+        let loaded_files = self.project_state.loaded_files.clone();
         let saved =
             match self
                 .host
                 .save_repl_image(self.session.phrase_interfaces(), |skipped_globals| {
-                    let (meta, names) = build_repl_image_meta(&self.session, skipped_globals);
+                    let (meta, names) =
+                        build_repl_image_meta(&self.session, skipped_globals, &loaded_files);
                     skipped_names = names;
                     let mut meta_bytes = Vec::new();
                     ciborium::into_writer(&meta, &mut meta_bytes)
@@ -137,31 +149,34 @@ impl VmReplEngine {
             }
         };
         let color = self.print_options.color;
-        let (loaded, fresh_session) = match self.host.load_repl_image_with(&bytes, |raw_meta| {
-            let meta: ReplImageMeta = match raw_meta {
-                Some(slice) => {
-                    let mut cursor = Cursor::new(slice);
-                    ciborium::from_reader(&mut cursor)
-                        .map_err(|err| format!("corrupt REPL metadata in image: {err}"))?
-                }
-                None => ReplImageMeta::default(),
-            };
-            // Rebuild the `flick-core` type environment purely (ZERO runtime execution)
-            // so module names `Repl.P1`, `Repl.P2`, ... align 1-to-1 with the restored VM
-            // globals and `:t` works for every restored and lost name.
-            rebuild_session_from_meta(&meta, color)
-        }) {
-            Ok(pair) => pair,
-            Err(message) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message,
+        let project_context = self.project_state.context.clone();
+        let (loaded, (fresh_session, restored_loaded_files)) =
+            match self.host.load_repl_image_with(&bytes, |raw_meta| {
+                let meta: ReplImageMeta = match raw_meta {
+                    Some(slice) => {
+                        let mut cursor = Cursor::new(slice);
+                        ciborium::from_reader(&mut cursor)
+                            .map_err(|err| format!("corrupt REPL metadata in image: {err}"))?
+                    }
+                    None => ReplImageMeta::default(),
                 };
-            }
-        };
+                // Rebuild the `flick-core` type environment purely (ZERO runtime execution)
+                // so module names `Repl.P1`, `Repl.P2`, ... align 1-to-1 with the restored VM
+                // globals and `:t` works for every restored and lost name.
+                rebuild_session_from_meta(&meta, project_context.as_ref(), color)
+            }) {
+                Ok(pair) => pair,
+                Err(message) => {
+                    return EngineResponse::Error {
+                        stdout: String::new(),
+                        message,
+                    };
+                }
+            };
 
         self.session = fresh_session;
-        self.compare_history = CompareHistory::default();
+        self.project_state.loaded_files = restored_loaded_files;
+        self.rebuild_history_from_loaded_session();
         self.last_printable = None;
         self.last_committed = None;
         self.paused_phrase = None;
@@ -197,13 +212,118 @@ impl VmReplEngine {
             result: Some(summary),
         }
     }
+
+    fn rebuild_history_from_loaded_session(&mut self) {
+        let mut history = CompareHistory::default();
+        self.project_state.let_bang_sources.clear();
+        let lost_bindings = self.session.lost_bindings().clone();
+        let phrases = self.session.phrase_log().to_vec();
+        let empty_comp = Compilation::default();
+
+        for entry in &phrases {
+            match entry.kind {
+                SessionPhraseKind::Import | SessionPhraseKind::Declaration => {
+                    history.record_decl(entry.module.clone(), entry.source.clone());
+                }
+                SessionPhraseKind::Handle => {
+                    history.record_handle(entry.module.clone(), entry.source.clone());
+                }
+                SessionPhraseKind::Provide => {
+                    history.record_provide(entry.module.clone(), entry.source.clone());
+                }
+                SessionPhraseKind::Redef => {
+                    history.record_redef(entry.module.clone(), entry.source.clone());
+                }
+                SessionPhraseKind::LetBang => {
+                    let type_ctx = self.session.type_print_context(&empty_comp, &entry.module);
+                    let mut binders = Vec::with_capacity(entry.let_bang_binders.len());
+                    let mut snapshots = Vec::with_capacity(entry.let_bang_binders.len());
+                    for b in &entry.let_bang_binders {
+                        let value = if lost_bindings.contains_key(&b.name) {
+                            None
+                        } else {
+                            let mem_name = Name::new(&entry.module, &b.name);
+                            self.host.extract_global_printable(
+                                &mem_name,
+                                b.ty.as_ref(),
+                                &type_ctx,
+                                &CAPTURE_LIMITS,
+                            )
+                        };
+                        snapshots.push((b.name.clone(), value.clone()));
+                        binders.push(LetBangBinder {
+                            name: b.name.clone(),
+                            ty: b.ty.clone(),
+                            display_type: b.display_type.clone(),
+                            value,
+                        });
+                    }
+                    self.session
+                        .set_let_bang_snapshots(&entry.module, snapshots);
+                    history.record_let_bang(entry.module.clone(), binders);
+                    self.project_state
+                        .let_bang_sources
+                        .insert(entry.module.clone(), entry.source.clone());
+                }
+                SessionPhraseKind::Expression => {}
+            }
+        }
+        self.compare_history = history;
+    }
+
+    pub(super) fn vm_session_log_snapshot(&self) -> SessionLog {
+        let empty_comp = Compilation::default();
+        let lost_bindings = self.session.lost_bindings();
+        let entries = self
+            .session
+            .phrase_log()
+            .iter()
+            .map(|entry| {
+                let let_bang_binders = if entry.kind == SessionPhraseKind::LetBang {
+                    let type_ctx = self.session.type_print_context(&empty_comp, &entry.module);
+                    let binders: Vec<LetBangBinder> = entry
+                        .let_bang_binders
+                        .iter()
+                        .map(|b| LetBangBinder {
+                            name: b.name.clone(),
+                            ty: b.ty.clone(),
+                            display_type: b.display_type.clone(),
+                            value: b.value.clone(),
+                        })
+                        .collect();
+                    let mut cached = build_cached_binders(&binders, &type_ctx);
+                    for c in &mut cached {
+                        if let Some(lost) = lost_bindings.get(&c.name)
+                            && c.literal_decl.is_err()
+                        {
+                            c.literal_decl = Err(lost.reason.clone());
+                        }
+                    }
+                    cached
+                } else {
+                    Vec::new()
+                };
+                SessionLogEntry {
+                    id: entry.id,
+                    kind: entry.kind,
+                    source: entry.source.clone(),
+                    let_bang_binders,
+                }
+            })
+            .collect();
+        SessionLog::from_entries(entries)
+    }
 }
 
 fn build_repl_image_meta(
     session: &Session,
     skipped_globals: &BTreeMap<Name, String>,
+    loaded_files: &[PathBuf],
 ) -> (ReplImageMeta, Vec<String>) {
-    let mut meta = ReplImageMeta::default();
+    let mut meta = ReplImageMeta {
+        loaded_files: loaded_files.to_vec(),
+        ..ReplImageMeta::default()
+    };
     for entry in session.phrase_log() {
         let binders: Vec<String> = entry
             .let_bang_binders
@@ -262,8 +382,60 @@ fn build_repl_image_meta(
     (meta, skipped_names)
 }
 
-fn rebuild_session_from_meta(meta: &ReplImageMeta, color: bool) -> Result<Session, String> {
-    let mut fresh_session = Session::with_target("vm");
+fn rebuild_session_from_meta(
+    meta: &ReplImageMeta,
+    project_context: Option<&ProjectContext>,
+    color: bool,
+) -> Result<(Session, Vec<PathBuf>), String> {
+    let mut fresh_session = if let Some(ctx) = project_context {
+        let host = FsHost::without_backends_in(ctx.start_dir.clone());
+        let mut sources = SourceMap::default();
+        match project::discover(
+            &host,
+            &mut sources,
+            &ctx.start_dir,
+            ctx.explicit_project.as_deref(),
+        ) {
+            Ok(Some(project)) => {
+                let roots = discover_project_roots(&project);
+                let mut session = Session::with_project(project, sources, Arc::new(host), "vm");
+                if !roots.is_empty() {
+                    let prepared = session.prepare_project_files(&roots).map_err(|diags| {
+                        super::vm_errors::render_diagnostics(&session, &diags, color)
+                    })?;
+                    let _ = session.commit_prepared_project(prepared);
+                }
+                session
+            }
+            Ok(None) | Err(_) => Session::with_host(Arc::new(host), "vm"),
+        }
+    } else if !meta.loaded_files.is_empty() {
+        let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let host = FsHost::without_backends_in(start_dir);
+        Session::with_host(Arc::new(host), "vm")
+    } else {
+        Session::with_target("vm")
+    };
+
+    let mut restored_loaded_files = Vec::new();
+    for path in &meta.loaded_files {
+        let normalized = normalize(path);
+        if !normalized.exists() {
+            continue;
+        }
+        if !fresh_session.tracked_file_paths().contains(&normalized) {
+            let prepared = fresh_session
+                .prepare_load_file(&normalized)
+                .map_err(|diags| {
+                    super::vm_errors::render_diagnostics(&fresh_session, &diags, color)
+                })?;
+            let _ = fresh_session.commit_prepared_file(prepared);
+        }
+        if !restored_loaded_files.contains(&normalized) {
+            restored_loaded_files.push(normalized);
+        }
+    }
+
     for phrase in &meta.phrases {
         match phrase.kind {
             SavedPhraseKind::Handle => {
@@ -336,5 +508,5 @@ fn rebuild_session_from_meta(meta: &ReplImageMeta, color: bool) -> Result<Sessio
             },
         }
     }
-    Ok(fresh_session)
+    Ok((fresh_session, restored_loaded_files))
 }

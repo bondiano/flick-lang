@@ -98,6 +98,14 @@ impl SessionLog {
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
+
+    /// Reconstructs a [`SessionLog`] from pre-numbered entries (such as a
+    /// loaded VM image snapshot), advancing `next_id` past the highest ID.
+    #[must_use]
+    pub fn from_entries(entries: Vec<SessionLogEntry>) -> Self {
+        let next_id = entries.iter().map(|entry| entry.id).max().unwrap_or(0);
+        Self { next_id, entries }
+    }
 }
 
 /// Summary of applying the 3-step restore policy to a fresh engine.

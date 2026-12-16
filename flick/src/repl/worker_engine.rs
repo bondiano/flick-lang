@@ -20,7 +20,7 @@ use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
     StructuredDiag, WatchReloadHandle,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::worker::SessionWorker;
 use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
@@ -493,12 +493,19 @@ where
     }
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
-        self.call_response(&format!(":image load {}", path.display()), None, |reply| {
-            WorkerRequest::LoadImage {
-                path: path.to_path_buf(),
-                reply,
-            }
-        })
+        let response =
+            self.call_response(&format!(":image load {}", path.display()), None, |reply| {
+                WorkerRequest::LoadImage {
+                    path: path.to_path_buf(),
+                    reply,
+                }
+            });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(log) = self.session_log_snapshot()
+        {
+            self.sync_journal(log);
+        }
+        response
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
@@ -527,6 +534,11 @@ where
     fn session_history(&self) -> Vec<(usize, String)> {
         self.call_query(|reply| WorkerRequest::SessionHistory { reply })
             .unwrap_or_default()
+    }
+
+    fn session_log_snapshot(&self) -> Option<SessionLog> {
+        self.call_query(|reply| WorkerRequest::SessionLogSnapshot { reply })
+            .flatten()
     }
 
     #[cfg(feature = "vm")]

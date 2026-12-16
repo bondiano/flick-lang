@@ -7,6 +7,15 @@ use std::process;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+#[cfg(feature = "vm")]
+use flick_core::repl::PrintOptions;
+
+#[cfg(feature = "vm")]
+use super::backend_session::TempSessionDir;
+#[cfg(feature = "vm")]
+use super::backend_switch::SwitchingReplEngine;
+#[cfg(feature = "vm")]
+use super::config::ProjectContext;
 use super::engine::{EngineResponse, ReplEngine};
 use super::session_io::{
     ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
@@ -379,5 +388,159 @@ fn vm_image_load_preserves_configured_tier_sandbox_and_args_and_drops_breakpoint
     }
 
     target.shutdown().expect("zero leaked VM roots");
+    let _ = fs::remove_file(&tmp_img);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_image_load_syncs_compare_history_and_switching_engine_log() {
+    let tmp_img = unique_tmp("compare-and-restart.fvm");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    {
+        let mut engine = SwitchingReplEngine::new_vm(
+            PrintOptions::plain(),
+            Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+        );
+        assert!(matches!(
+            engine.eval("let k = 40", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.eval("let addk x = x + k", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.eval("let! bonus = task { 2 }", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.save_image(&tmp_img),
+            EngineResponse::Output { .. }
+        ));
+        let _ = engine.shutdown();
+    }
+
+    let mut fresh = SwitchingReplEngine::new_vm(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+    );
+    match fresh.load_image(&tmp_img) {
+        EngineResponse::Output { .. } => {}
+        other => panic!("expected load_image to succeed, got: {other:?}"),
+    }
+
+    match fresh.eval("addk bonus", Arc::clone(&interrupt)) {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("42 : Int"));
+        }
+        other => panic!("expected `addk bonus == 42 : Int`, got: {other:?}"),
+    }
+
+    match fresh.compare("--backends vm addk bonus", Arc::clone(&interrupt)) {
+        EngineResponse::Output {
+            result: Some(table),
+            ..
+        } => {
+            assert!(
+                table.contains("42 : Int"),
+                "expected `:compare` after image load to return `42 : Int`, got:\n{table}"
+            );
+        }
+        other => panic!("expected `:compare` after image load to succeed, got: {other:?}"),
+    }
+
+    match fresh.restart() {
+        EngineResponse::Output { .. } => {}
+        other => panic!("expected `:restart` after image load to succeed, got: {other:?}"),
+    }
+
+    match fresh.eval("addk bonus", Arc::clone(&interrupt)) {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("42 : Int"));
+        }
+        other => panic!("expected `addk bonus == 42 : Int` after restart, got: {other:?}"),
+    }
+
+    let _ = fresh.shutdown();
+    let _ = fs::remove_file(&tmp_img);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn vm_image_load_preserves_project_context_and_project_modules() {
+    let outside = TempSessionDir::create("img_proj_outside").expect("outside dir");
+    let proj_dir = TempSessionDir::create("img_proj_demo").expect("proj dir");
+    let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let manifest = format!(
+        "schema-version = 1\n\n[package]\nname = \"demo\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n\n[dependencies]\nstd = {{ path = {:?} }}\n",
+        std_dir.display().to_string()
+    );
+    fs::create_dir_all(proj_dir.path().join("src/Demo")).expect("src/Demo");
+    fs::write(proj_dir.path().join("flick.toml"), manifest).expect("write flick.toml");
+    fs::write(
+        proj_dir.path().join("src/Demo/Math.fl"),
+        "module Demo.Math exposing (add)\n\nadd : Int -> Int -> Int\nlet add a b = a + b\n",
+    )
+    .expect("write Math.fl");
+
+    let tmp_img = unique_tmp("project-session.fvm");
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let make_ctx = || ProjectContext {
+        start_dir: outside.path().to_path_buf(),
+        explicit_project: Some(proj_dir.path().to_path_buf()),
+    };
+
+    {
+        let mut engine = SwitchingReplEngine::new_vm_with_project(
+            PrintOptions::plain(),
+            Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+            make_ctx(),
+        );
+        assert!(matches!(
+            engine.eval("import Demo.Math exposing (add)", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.eval("let x = add 20 22", Arc::clone(&interrupt)),
+            EngineResponse::Output { .. }
+        ));
+        assert!(matches!(
+            engine.save_image(&tmp_img),
+            EngineResponse::Output { .. }
+        ));
+        let _ = engine.shutdown();
+    }
+
+    let mut fresh = SwitchingReplEngine::new_vm_with_project(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+        make_ctx(),
+    );
+    match fresh.load_image(&tmp_img) {
+        EngineResponse::Output { .. } => {}
+        other => panic!("expected project image load to succeed, got: {other:?}"),
+    }
+
+    match fresh.eval("x", Arc::clone(&interrupt)) {
+        EngineResponse::Output { result, .. } => {
+            assert_eq!(result.as_deref(), Some("42 : Int"));
+        }
+        other => panic!("expected `x == 42 : Int` after project image load, got: {other:?}"),
+    }
+
+    match fresh.compare("--backends vm x", Arc::clone(&interrupt)) {
+        EngineResponse::Output {
+            result: Some(table),
+            ..
+        } => {
+            assert!(
+                table.contains("42 : Int"),
+                "expected `:compare` after project image load to return `42 : Int`, got:\n{table}"
+            );
+        }
+        other => panic!("expected `:compare` after project image load to succeed, got: {other:?}"),
+    }
+
+    let _ = fresh.shutdown();
     let _ = fs::remove_file(&tmp_img);
 }

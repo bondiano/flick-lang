@@ -341,7 +341,13 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
         self.combined_notices.clear();
-        self.active_mut().load_image(path)
+        let response = self.active_mut().load_image(path);
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(log) = self.active_ref().session_log_snapshot()
+        {
+            self.log = log;
+        }
+        response
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
@@ -370,6 +376,10 @@ impl ReplEngine for SwitchingReplEngine {
                 .map(|e| (e.id, e.source.clone()))
                 .collect()
         }
+    }
+
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.log.clone())
     }
 
     #[cfg(feature = "vm")]

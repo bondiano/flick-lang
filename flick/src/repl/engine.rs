@@ -398,6 +398,12 @@ pub trait ReplEngine {
         Vec::new()
     }
 
+    /// Returns a full replayable [`super::recovery::SessionLog`] snapshot of
+    /// the active engine (used to resync host/worker journals after `:image load`).
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        None
+    }
+
     /// Performs one bounded operation on the interactive bytecode debugger.
     #[cfg(feature = "vm")]
     fn debug_action(&mut self, _action: super::tui::DebugAction) -> super::tui::DebugReply {

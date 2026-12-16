@@ -17,7 +17,7 @@ use super::debug_command::DebugCommand;
 use super::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::worker_helpers::panic_message;
 
@@ -218,6 +218,9 @@ pub(super) enum WorkerRequest {
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
     },
+    SessionLogSnapshot {
+        reply: Sender<Result<Option<SessionLog>, String>>,
+    },
     #[cfg(feature = "vm")]
     Debug {
         action: super::tui::DebugAction,
@@ -391,6 +394,11 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::SessionHistory { reply } => {
                 if send_guarded(&reply, || engine.session_history()) {
+                    return;
+                }
+            }
+            WorkerRequest::SessionLogSnapshot { reply } => {
+                if send_guarded(&reply, || engine.session_log_snapshot()) {
                     return;
                 }
             }
@@ -574,6 +582,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::CompletePending { .. }
         | WorkerRequest::HoverPending { .. }
         | WorkerRequest::SessionHistory { .. }
+        | WorkerRequest::SessionLogSnapshot { .. }
         | WorkerRequest::Shutdown { .. } => return false,
     };
     let failed = result.is_err();
