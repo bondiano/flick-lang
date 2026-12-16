@@ -155,7 +155,7 @@ theorem specializeClosures_sim (bp : BProgram) : PassSim bp (specializeClosures 
                               · exact codeAvoidsPc_getElem ha4 hins 4 ht rfl
                             exact oneStep hins_eq hnx htg_all
   · unfold specializeClosures
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `specializeClosures` (`#981` Commit 2). -/

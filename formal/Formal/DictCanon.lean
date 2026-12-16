@@ -244,7 +244,7 @@ theorem Typ.dfs_field {Ψ Θ Γ l} : ∀ {r : Tm} {fs : List (Label × Scheme)} 
       by_cases he : l' = l
       · subst he; simp at hl; subst hl; exact ⟨_, by simp, hv⟩
       · have : (l == l') = false := by simpa using Ne.symm he
-        rw [this] at hl; simp only [he, if_false]; exact ih hr hl
+        rw [this] at hl; simp only [he, ite_false]; exact ih hr hl
   | _ => intro _ _ h; cases h
 
 theorem Tm.has_of_field {l : Label} {x : Site} : ∀ {r w : Tm}, r.field l = some w → w.Has x → r.Has x := by

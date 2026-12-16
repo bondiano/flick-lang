@@ -169,7 +169,7 @@ theorem Sim.value_any {x : Pos} {a b : Tm} (h : Sim W x a b) (ha : Value a) (hb 
   | projC => cases hb
   | etaRA hB hE hva hf hl h hn => intro _; exact .etaRA hB hE hva hf hl h hn
   | etaRC hB hE hva hf hr h hbn hn => intro _; exact .etaRC hB hE hva hf hr h hbn hn
-  | _ => intro y; first | (cases ha; done) | (constructor <;> assumption)
+  | _ => intro y; first | (cases ha; done) | (constructor! <;> assumption)
 
 /-- Related substitutions: related terms at either index, variables or values on both sides, and
 the right ones without a run-time form. -/

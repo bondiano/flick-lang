@@ -151,7 +151,8 @@ theorem trimInstructions_same (owned : Mask width) : trimInstructions owned owne
     | nil => rfl
     | cons head tail ih =>
         simp only [List.filter_cons]
-        cases h : owned head <;> simpa only [h] using ih
+        cases h : owned head <;> simpa only [h, Bool.false_and, Bool.true_and, Bool.not_true,
+          Bool.false_eq_true, ↓reduceIte] using ih
   unfold trimInstructions trimNames
   rw [empty]
   rfl

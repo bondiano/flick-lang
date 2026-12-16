@@ -198,7 +198,8 @@ private theorem Typ.frameCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       exact ⟨_, _, _, _, h₁, ⟨fun _ h => h.elim, fun _ _ h => h.elim, fun _ => rfl,
         fun _ h => (h rfl).elim, fun _ _ _ h => h.elim⟩, .inl rfl, fun σ hσ X _ h' => .letGen (by
           simpa [Facts.union_substT, Facts.up_comm] using h')
-          (by simpa [Scheme.substT] using (h₂.substT σ (hσ.sub fun _ h => .inr h)).weakenStore X),
+          (by simpa [Scheme.substT, Flick.J.substT] using
+            (h₂.substT σ (hσ.sub fun _ h => .inr h)).weakenStore X),
         fun _ h => h.elim⟩
     all_goals cases hterm
   | match_ h₁ h₂ hc =>

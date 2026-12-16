@@ -94,7 +94,7 @@ private theorem pure_base_step {μ₁ μ₂ : List Tm} (hst : StR W μ₁ μ₂)
     · first
         | exact (hnv (by constructor)).elim
         | (obtain ⟨t', ht', hs'⟩ :=
-            pure_phead hh (by constructor <;> first | assumption | decide) hB hnE hpa hpb
+            pure_phead hh (by constructor! <;> first | assumption | decide) hB hnE hpa hpb
            exact ⟨t', .inr (.head OkE.nil ht'), hs'⟩)
     · cases h
 

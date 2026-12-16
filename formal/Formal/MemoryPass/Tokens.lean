@@ -1,4 +1,3 @@
-import Std
 
 /-! # Ownership token checking and selected-path safety -/
 
@@ -11,6 +10,15 @@ structure State (width : Nat) where
   defined : Local width → Bool
 
 variable {width : Nat} {α : Type}
+
+/-- Core's `BEq (Fin n)` and its `LawfulBEq` come from a linear-order package
+whose proofs use `Classical.choice`; comparing locals by decidable equality
+keeps the pass, and every module that opens this namespace, constructive. -/
+scoped instance (priority := high) : BEq (Local width) := instBEqOfDecidableEq
+
+scoped instance (priority := high) : LawfulBEq (Local width) where
+  eq_of_beq := of_decide_eq_true
+  rfl := of_decide_eq_self_eq_true _
 
 def initial : State width := ⟨fun _ => 0, fun _ => false⟩
 

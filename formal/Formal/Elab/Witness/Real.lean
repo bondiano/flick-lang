@@ -41,13 +41,13 @@ theorem real : Real P Sg N where
   inst {I ins} h := by
     refine ⟨0, ?_, ?_⟩
     · simp only [Sg, globF, P, N] at h ⊢
-      rw [if_pos (by omega), show 4 * I / 4 = I by omega, h]; rfl
+      rw [ite_eq_left (by omega), show 4 * I / 4 = I by omega, h]; rfl
     · simp only [P] at h
       unfold insts at h
       split at h <;> cases h <;> intro σ σ' _ <;> rfl
   const {c s} h := by
     simp only [Sg, globF, P, N] at h ⊢
-    rw [if_neg (by omega), if_pos (by omega), show (4 * c + 1) / 4 = c by omega, h]; rfl
+    rw [ite_eq_right (by omega), ite_eq_left (by omega), show (4 * c + 1) / 4 = c by omega, h]; rfl
   strct {C τ ts} hC hτ := by
     simp only [P] at hC hτ
     split at hτ <;> cases hτ; subst_vars

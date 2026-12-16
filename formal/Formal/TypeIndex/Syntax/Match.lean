@@ -165,6 +165,15 @@ def Matched.map (f : α → β) : Matched α → Matched β
   | .apart => .apart
   | .unknown => .unknown
 
+/-- Core's `BEq Int` and its `LawfulBEq` come from a linear-order package whose
+proofs use `Classical.choice`; matching integer literals by decidable equality
+keeps apartness constructive. -/
+local instance : BEq Int := instBEqOfDecidableEq
+
+local instance : LawfulBEq Int where
+  eq_of_beq := of_decide_eq_true
+  rfl := of_decide_eq_self_eq_true _
+
 mutual
   /-- Matches `p` against `t`. Returns `.apart` only when `t` has a rigid head
   constructor, literal, record, or lambda incompatible with `p`; neutral and
@@ -331,7 +340,7 @@ mutual
       | ctor c args =>
         simp only [matchPat] at h
         by_cases hcond : (c.tag == tag && fs.length == args.length) = true
-        · rw [if_pos hcond] at h
+        · rw [ite_eq_left hcond] at h
           simp only [Term.subst, matchPat, substList_length, hcond, ↓reduceIte]
           exact apart_subst_stable_list σ h
         · simp [Term.subst, matchPat, substList_length, hcond]

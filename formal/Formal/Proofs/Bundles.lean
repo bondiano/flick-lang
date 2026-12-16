@@ -186,11 +186,11 @@ theorem Law.holds_of_equiv {P : Prog} (hP : P.WF) {law : Law} (ht : law.stmt.Typ
     by_cases hlt : n < law.params
     · have ht' : (law.stmt.ctx.take law.params)[n]? = some t := by
         rw [List.getElem?_take]; simp [hlt, hn]
-      simp only [γ₁, γ₂, Law.inst, if_pos hlt, Tm.subst]
+      simp only [γ₁, γ₂, Law.inst, ite_eq_left hlt, Tm.subst]
       exact (hV n t ht').E
     · have hn' : law.stmt.ctx[law.params + (n - law.params)]? = some t := by
         rwa [Nat.add_sub_cancel' (Nat.le_of_not_lt hlt)]
-      simp only [γ₁, γ₂, Law.inst, if_neg hlt]
+      simp only [γ₁, γ₂, Law.inst, ite_eq_right hlt]
       exact hm _ t hn' θ γ γ (fun _ _ h => by simp at h)
   have hFacts : (law.at m₂).FactsHold P.bodies θ γ := by
     intro f hfm

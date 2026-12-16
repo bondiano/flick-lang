@@ -273,7 +273,9 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
         repeat' (first
           | rfl
           | (split; try dsimp only [branchOn, setVarTo, State.getVar, State.setVar,
-               State.getGlobal, State.halt, storeTop, actionWithFuel])))
+               State.getGlobal, State.halt, storeTop, actionWithFuel])
+          -- `split` cannot reuse an `all … = true` guard that `simp` rewrote to `∀`
+          | (simp only [Bool.and_eq_true, List.all_eq_true]; split)))
 
 theorem stepInstr_fuel (bp : BProgram) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (i : BInstr) :

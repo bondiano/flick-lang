@@ -246,7 +246,7 @@ theorem Tm.dsubst_congr {ρ ρ' : Nat → Dict} {M : Nat} (h : ∀ k, k < M → 
       simp only [dsub]
       by_cases hkL : k < L
       · simp [hkL]
-      · simp only [hkL, if_false]; exact h _ (by omega)) hd]
+      · simp only [hkL, ite_false]; exact h _ (by omega)) hd]
   | .meth e _, _, hd => by simp [Tm.dsubst, Tm.dsubst_congr h (e := e) hd]
   | .app f a, _, hd => by
     simp [Tm.dsubst, Tm.dsubst_congr h (e := f) hd.1, Tm.dsubst_congr h (e := a) hd.2]

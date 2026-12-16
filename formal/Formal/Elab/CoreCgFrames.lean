@@ -42,7 +42,7 @@ variable {B : Flick.Tm → Flick.Tm → Prop}
 
 theorem FrR.plug {F F' : Frame} (h : FrR B F F') {a a' : Flick.Tm} (ha : Cg B false a a') :
     Cg B false (F.plug a) (F'.plug a') := by
-  cases h <;> simp only [Frame.plug] <;> constructor <;> assumption
+  cases h <;> simp only [Frame.plug] <;> constructor! <;> assumption
 
 theorem FrR.ok (hB : BNoVal B) {F F' : Frame} (h : FrR B F F') (hF : F.ok) : F'.ok := by
   cases h <;> simp only [Frame.ok] at hF ⊢ <;> first | trivial | exact (Cg.value hB hF ‹_›).1

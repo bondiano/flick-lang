@@ -37,9 +37,9 @@ theorem Ty.Equiv.instT_tcon {E : Name} {vs us : List Ty} (hl : vs.length = us.le
   have := (Ty.Equiv.foldl_tapp hl h).2
   rintro (i | p)
   · by_cases hi : i < vs.length
-    · simp only [instT, hi, dif_pos, show i < us.length by omega]
+    · simp only [instT, hi, dite_eq_left, show i < us.length by omega]
       exact this i hi (by omega)
-    · simp only [instT, dif_neg, show ¬ i < us.length by omega, not_false_eq_true, hl]
+    · simp only [instT, dite_eq_right, show ¬ i < us.length by omega, not_false_eq_true, hl]
       exact .refl
   · exact .refl
 

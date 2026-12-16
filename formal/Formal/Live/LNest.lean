@@ -116,9 +116,9 @@ theorem LNest.put_local {Ψ' : List Ty} {c : Cfg} {μ' : List Tm} {home i e e'}
   · obtain ⟨k, hk, hkq⟩ := hn.home q ((hlive q).mp hq)
     rw [hat]
     by_cases hh : home q = i
-    · rw [if_pos hh]; rw [hh] at hk; rw [hi] at hk; cases hk
+    · rw [ite_eq_left hh]; rw [hh] at hk; rw [hi] at hk; cases hk
       exact ⟨e', rfl, (hf q).mpr hkq⟩
-    · rw [if_neg hh]; exact ⟨k, hk, hkq⟩
+    · rw [ite_eq_right hh]; exact ⟨k, hk, hkq⟩
   · obtain ⟨g₀, h₀, h₁, h₂⟩ := Cfg.put_get hg
     rw [h₂] at hf'
     obtain ⟨h₃, h₄⟩ := hn.fins r g₀ h₀ (h₁ ▸ hgl) f hf'

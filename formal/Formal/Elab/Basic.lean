@@ -46,7 +46,7 @@ theorem Ty.agree_of_eq {t : Ty} {σ σ' : Nat → Ty} (h : t.subst σ = t.subst 
     simp only [Ty.subst, Ty.all.injEq, true_and] at h
     intro n hn
     have := iht h (n + k) hn
-    simp only [liftTy, show ¬ (n + k < k) by omega, if_false, Nat.add_sub_cancel] at this
+    simp only [liftTy, show ¬ (n + k < k) by omega, ite_false, Nat.add_sub_cancel] at this
     exact Ty.ren_inj this
   | var m => intro n hn; cases hn; exact h
   | con c => intro n hn; cases hn

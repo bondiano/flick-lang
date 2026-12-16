@@ -6,7 +6,7 @@ extended in place with the regions and typing by use of
 contract λRT in [`docs/formal/runtime.md`](../docs/formal/runtime.md)
 (`Formal/RT/`, see [λRT and T5](#λrt-and-t5)); and of the elaboration of classes into
 dictionaries in [`docs/formal/elaboration.md`](../docs/formal/elaboration.md)
-(`Formal/Elab/`, see [Elaboration and T6](#elaboration-and-t6)). Lean 4.29.1
+(`Formal/Elab/`, see [Elaboration and T6](#elaboration-and-t6)). Lean 4.35.0
 (`lean-toolchain`), no Mathlib.
 
 The module layer (`type module`, parameterized modules, `Module Sig`, and existential

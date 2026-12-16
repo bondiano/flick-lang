@@ -346,7 +346,7 @@ theorem replicateBody_typed :
 theorem replicate_typed :
     Typ vecSig [] Facts.none [] replicateBody (.ex (.all 2 replicateScheme.t) .pure) := by
   refine .allI .lam ?_
-  simpa [Facts.none_substT] using replicateBody_typed
+  simpa [Facts.none_substT, replicateScheme] using replicateBody_typed
 
 /-- Root environment binding global `0` to `replicateBody`. -/
 def replicateRoots : Roots where

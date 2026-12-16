@@ -33,7 +33,7 @@ private theorem Typ.fieldCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     simp only [Tm.field, Ty.field] at hw hR
     split at hw
     · simp_all
-    · next hne => simp only [hne, if_false] at hR; exact ih _ _ _ _ _ rfl hw hR
+    · next hne => simp only [hne, ite_false] at hR; exact ih _ _ _ _ _ rfl hw hR
   | allI | errVal | funcRef => intro R φ l w t hJ _ hR; cases hJ; simp [Ty.field] at hR
   | drec _ _ _ _ hT =>
     intro R φ l w t hJ _ hR; cases hJ
@@ -58,7 +58,7 @@ private theorem Typ.valueFieldCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       simp only [Tm.field, Ty.field] at hw hR
       split at hw
       · cases hw; exact hv₁
-      · next hne => simp only [hne, if_false] at hR; exact ih hv₂ _ _ _ _ _ rfl hw hR
+      · next hne => simp only [hne, ite_false] at hR; exact ih hv₂ _ _ _ _ _ rfl hw hR
   | allI | errVal | funcRef => intro _ R φ l w t hJ _ hR; cases hJ; simp [Ty.field] at hR
   | drec _ _ _ _ hT =>
     intro _ R φ l w t hJ _ hR; cases hJ
@@ -82,9 +82,9 @@ private theorem Typ.setFieldCore {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     intro R φ l w t v' hJ hw hv hR; cases hJ
     simp only [Tm.setField, Ty.field] at hv hR
     split at hv
-    · simp_all only [if_true, Option.some.injEq]
+    · simp_all only [ite_true, Option.some.injEq]
       subst hv hR; exact .rcons hRec hl hw ‹_›
-    · simp_all only [if_false]
+    · simp_all only [ite_false]
       obtain ⟨r', hr', rfl⟩ := Option.map_eq_some_iff.mp hv
       exact .rcons hRec hl he (ih _ _ _ _ _ _ rfl hw hr' hR)
   | allI | errVal | funcRef => intro R φ l w t v' hJ _ _ hR; cases hJ; simp [Ty.field] at hR

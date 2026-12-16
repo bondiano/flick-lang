@@ -131,7 +131,7 @@ theorem Stage.use_ctl_le (tl : Bool) (r ε : Row) (p : Nat) :
       (Stage.use (.rt r ε) (Ty.rg p).reach) := by
   cases tl with
   | true =>
-    simp only [if_true, Stage.use_none]
+    simp only [ite_true, Stage.use_none]
     exact Stage.le_use (Stage.rt r ε) (Ty.rg p).reach
   | false => exact Stage.le_refl _
 

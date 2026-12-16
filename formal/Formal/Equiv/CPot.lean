@@ -107,7 +107,7 @@ theorem ksum_slot_le {f f' : Tm → Nat} {Λ : List Rgn} {p j : Nat} (hz : f .to
   obtain ⟨g₀, hg₀, rfl⟩ := Option.map_eq_some_iff.mp hg
   by_cases hq : q = p
   · subst hq
-    simp only [Rgn.slot, if_true] at hk
+    simp only [Rgn.slot, ite_true] at hk
     by_cases hi : i = j
     · subst hi
       rw [List.getElem?_set_self'] at hk

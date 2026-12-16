@@ -103,7 +103,7 @@ theorem cell_op_fixed {Ψ : List Ty} {Θ n} {ℓ : Nat} {E o : Name} {c : OpClas
     (a.substT (instT us)).substT (kill n) = a.substT (instT us) ∧
       (b.substT (instT us)).substT (kill n) = b.substT (instT us) := by
   have hcy := hc.yf _ (List.mem_of_getElem? hℓ)
-  simp only [Ty.YF, Ty.substT, Ty.isStage, if_true, Ty.arrow.injEq] at hcy
+  simp only [Ty.YF, Ty.substT, Ty.isStage, ite_true, Ty.arrow.injEq] at hcy
   exact S.op_inst_fixed hop hus hcy.1
 
 /-- The cell of `resume` has no region not yet created. -/
@@ -111,9 +111,9 @@ theorem ctl_cell_yf {Ψ : List Ty} {Θ n} {ℓ p : Nat} {r ε : Ty} {u t' b₀ :
     (hℓ : Ψ[ℓ]? = some (.arrow u (.rt r ε) t' Caps.none)) (hb₀ : b₀.substT (kill n) = b₀)
     (hp : p < n) : (Ty.arrow b₀ (.rt r ε) t' (Ty.rg p).reach).YF n := by
   have hcy := hc.yf _ (List.mem_of_getElem? hℓ)
-  simp only [Ty.YF, Ty.substT, Ty.isStage, if_true, Ty.arrow.injEq, Ty.rt.injEq] at hcy
+  simp only [Ty.YF, Ty.substT, Ty.isStage, ite_true, Ty.arrow.injEq, Ty.rt.injEq] at hcy
   obtain ⟨-, ⟨hr, hε⟩, ht', -⟩ := hcy
-  simp only [Ty.YF, Ty.substT, Ty.isStage, if_true, hr, hε, ht', hb₀]
+  simp only [Ty.YF, Ty.substT, Ty.isStage, ite_true, hr, hε, ht', hb₀]
   rw [Caps.kill_fixed fun q hq => by cases hq; exact hp]
 
 /-- `abort`: the arm goes with the signal that unwinds the body. -/
@@ -146,7 +146,7 @@ theorem tail_pres {Ψ Θ n p ℓ Ef al rf o v b t φ} {Ei : List Frame} (hc : Rt
     (answered_hole hop hno (Stage.answered_hP hφ₀)) hc hbv (cell_op_fixed hc hℓ hop hus).1
   refine .hctl hus hℓ hal hrf hψ hop (by decide) (by simp) hEi rfl hno
     (refill_todo hEi perform_not_value he) hφ₀ ?_ (fun h => by cases h) hc' hφ hT hat
-  rw [if_pos rfl]
+  rw [ite_eq_left rfl]
   exact (hb.inst (Δ := [_]) (.cons hv hx .nil)).sub
     ⟨LeLive.refl, Stage.le_use _ _⟩
 
@@ -185,7 +185,7 @@ theorem ctl_pres {Ψ Θ n p ℓ Ef al rf o v b t φ} {Ei : List Frame} (hc : RtC
   refine .hctl hus (getElem?_ext hℓ) (hal.weakenStore _) (hrf.weakenStore _) hψ hop (by decide) (by simp)
     hEi rfl hno ((refill_todo hEi perform_not_value he).weakenStore _) hφ₀ ?_
     (fun _ => ⟨_, List.getElem?_concat_length, rfl⟩) hc' hφ hT hat
-  rw [if_neg (by decide)]
+  rw [ite_eq_right (by decide)]
   exact (hb.weakenStore _).inst (Δ := [_, _])
     (.cons hv (hx.weakenStore _) (.cons .kont (.kont List.getElem?_concat_length rfl .refl) .nil))
 
@@ -202,7 +202,7 @@ theorem resume_pres {Ψ Θ n p ℓh ℓ Ef al rf u k t φ} {A Ei : List Frame} (
   refine hT.typ fun _ hT => ?_
   obtain ⟨rfl, -⟩ := plug_hole_inj hEi hE (hk.symm.trans hk')
   obtain ⟨C', hl₁, hcp⟩ := hl rfl
-  rw [if_neg (by decide)] at ha
+  rw [ite_eq_right (by decide)] at ha
   have hx := hole_arg hA kont_not_value hu ha (kont_fn hl₁) (fun _ _ _ _ => trivial) hc hbu
     (cell_op_fixed hc hℓh hop hus).2
   have hw := Typ.hwith hus hℓh hal hrf hψ (refill_app hE perform_not_value hp (perform_fn hop hus)

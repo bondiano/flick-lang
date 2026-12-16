@@ -184,7 +184,7 @@ theorem ready_inst {ps : List Nat} {vs : List Tm} (hl : vs.length = ps.length)
   have hp : i < ps.length := by simpa using (List.getElem?_eq_some_iff.mp hi).1
   have hv : i < vs.reverse.length := by simpa [hl] using hp
   rw [List.getElem?_reverse hp] at hi
-  simp only [inst, dif_pos hv, List.getElem_reverse]
+  simp only [inst, dite_eq_left hv, List.getElem_reverse]
   exact h _ c _ (by rw [hl]; exact hi) (List.getElem?_eq_getElem _)
 
 /-- **A dictionary term over ready parameters is ready.** -/

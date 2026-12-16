@@ -103,7 +103,7 @@ theorem witness_diamond_named_alpha :
     (fun x ⟨hnb, _⟩ => by
       simp only [namedLeftTrans, List.mem_singleton] at hnb
       simp only [f, beq_iff_eq]
-      rw [if_neg hnb])).symm
+      rw [ite_eq_right hnb])).symm
 
 /-! ### Concrete `QProg` witness -/
 

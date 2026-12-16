@@ -110,9 +110,9 @@ theorem slot_body (hR : RealRun P N root) {g l c : Nat} {r : Flick.Tm} {lab : La
   · intro k
     unfold dext
     split
-    · rename_i hk; rw [if_pos (by omega)]; congr 2; omega
+    · rename_i hk; rw [ite_eq_left (by omega)]; congr 2; omega
     · rename_i hk
-      simp only [id, Nat.sub_add_cancel (Nat.le_of_not_lt hk), if_neg hk]
+      simp only [id, Nat.sub_add_cancel (Nat.le_of_not_lt hk), ite_eq_right hk]
       simp [args, trDt, List.getD, List.getElem?_eq_none (by omega : ds.length ≤ k)]
 
 /-- **`≈` keeps the values of a dictionary** (`docs/formal/elaboration.md#slot-rules-of-equivalence-take-closed-derivations`). -/

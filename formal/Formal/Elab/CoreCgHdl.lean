@@ -46,8 +46,8 @@ theorem Cg.armOf (hA : BNoAlts B) (hP : BPlain B) {o : Name} {x : Bool} {al al鈧
   | @acons _ p _ _ _ _ hb _ _ ihr =>
     simp only [Flick.Tm.armOf]
     by_cases hc : p.headName = some o
-    路 simp only [hc, if_true]; exact hb
-    路 simp only [hc, if_false]; exact ihr
+    路 simp only [hc, ite_true]; exact hb
+    路 simp only [hc, ite_false]; exact ihr
   | base hb => rw [armOf_none (hA _ _ hb), armOf_none (hP _ _ hb).2.2]; trivial
   | _ => simp [Flick.Tm.armOf, ORel]
 

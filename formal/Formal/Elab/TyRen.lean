@@ -11,7 +11,7 @@ theorem liftN_comp (k : Nat) (ξ ζ : Nat → Nat) (n : Nat) :
   simp only [liftN]
   split
   · simp [*]
-  · rw [if_neg (by omega)]; congr 2; omega
+  · rw [ite_eq_right (by omega)]; congr 2; omega
 
 theorem Ty.ren_ren (t : Ty) (ξ ζ : Nat → Nat) : (t.ren ξ).ren ζ = t.ren fun n => ζ (ξ n) := by
   induction t using Ty.ind generalizing ξ ζ with
@@ -25,7 +25,7 @@ theorem liftTy_liftN (k : Nat) (ξ : Nat → Nat) (θ : Nat → Ty) (n : Nat) :
   simp only [liftN, liftTy]
   split
   · simp [*]
-  · rw [if_neg (by omega)]; congr 2; omega
+  · rw [ite_eq_right (by omega)]; congr 2; omega
 
 theorem Ty.subst_ren (t : Ty) (ξ : Nat → Nat) (θ : Nat → Ty) :
     (t.ren ξ).subst θ = t.subst fun n => θ (ξ n) := by

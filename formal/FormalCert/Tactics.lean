@@ -93,7 +93,7 @@ macro "stage_le" : tactic => `(tactic| first
 /-- `σ.inst ts = T` of a concrete scheme at a concrete instance. -/
 macro "inst_eq" : tactic => `(tactic| (
   simp only [Scheme.inst, Scheme.mono, Scheme.up, Scheme.substT, liftT_zero, Ty.up_def, Ty.substT,
-    Ty.isStage, if_true, Ty.spine, Lit.base]
+    Ty.isStage, ite_true, Ty.spine, Lit.base]
   try simp [instT, liftT, Ty.up, Ty.ren, Ty.substT, Ty.isStage, Ty.spine, shiftV, Lit.base]
   all_goals first
     | caps_set
@@ -225,7 +225,7 @@ macro_rules
   | `(tactic| le_live) => `(tactic| first
     | exact LeLive.refl
     | (unfold Sig.ctorTy
-       simp only [Ty.arrows, Ty.tcon, List.map, List.foldl, Ty.substT, Ty.isStage, if_true]
+       simp only [Ty.arrows, Ty.tcon, List.map, List.foldl, Ty.substT, Ty.isStage, ite_true]
        le_live)
     | (refine LeLive.arrow ?_ ?_ ?_ ?_ <;> first | le_live | stage_le | caps_set)
     | (refine LeLive.eff ?_ ?_ ?_ <;> first | le_live | stage_le | caps_set)
@@ -249,7 +249,7 @@ they stand for. -/
 macro "inst_le" : tactic => `(tactic| first
   | (apply Cert.le_of_eq; inst_eq)
   | (simp only [Scheme.inst, Scheme.mono, Scheme.up, Scheme.substT, liftT_zero, Ty.up_def,
-      Ty.substT, Ty.isStage, if_true, Ty.spine, Lit.base, instT, liftT, Ty.up, Ty.ren, shiftV,
+      Ty.substT, Ty.isStage, ite_true, Ty.spine, Lit.base, instT, liftT, Ty.up, Ty.ren, shiftV,
       List.length_cons, List.length_nil, Nat.reduceAdd, Nat.reduceSub, Nat.reduceLT,
       Nat.lt_irrefl, dite_true, dite_false, List.getElem_cons_zero, List.getElem_cons_succ,
       Bool.false_eq_true, ↓reduceIte, ↓reduceDIte]; le_live))

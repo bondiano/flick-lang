@@ -41,10 +41,10 @@ theorem clo_close {Γ : List TSch} {Δl Δ : List Cn} {θ : Nat → Ty} {ρ : Na
   | @given k Q hk =>
     by_cases hl : k < Δl.length
     · rw [List.getElem?_append_left hl] at hk
-      simp only [Dict.subst, dsub, hl, if_true]
+      simp only [Dict.subst, dsub, hl, ite_true]
       exact X.dvar (by rw [List.getElem?_map, hk]; rfl)
     · rw [List.getElem?_append_right (by omega)] at hk
-      simp only [Dict.subst, dsub, hl, if_false]
+      simp only [Dict.subst, dsub, hl, ite_false]
       cases ent_typed X (Γ := Γ) (φ := φ) (Ent.weaken_nil (Δ := Δl.map (·.subst θ)) (hρ _ _ hk)) with
       | cons r _ => exact r
   | super _ hs ih => exact X.slot ih (Prog.super_subst θ hs)
@@ -92,7 +92,7 @@ theorem T6a_close (hP : P.ConstsClosed) (hC : P.CtorsClosed) {Γ D e τ φ e'}
     intro Δl Δ θ ρ hD hρ _; subst hD
     have hv := X.var (Γ := (Γ.map (·.subst θ)).map Scheme.tr) (Δ := Δl.map (·.subst θ)) (φ := φ.subst θ)
       (s := (σ.subst θ).tr) (ts := ts.map (·.subst θ))
-      (by rw [List.getElem?_map, List.getElem?_map, hx]; rfl) (by simpa [Scheme.subst] using hk)
+      (by rw [List.getElem?_map, List.getElem?_map, hx]; rfl) (by simpa [Scheme.subst, Scheme.tr] using hk)
       (by
         have := hb.subst θ
         simp only [Scheme.tr, Scheme.subst, List.map_map, Function.comp_def] at this ⊢
@@ -138,7 +138,7 @@ theorem T6a_close (hP : P.ConstsClosed) (hC : P.CtorsClosed) {Γ D e τ φ e'}
     -- the dictionaries of premises that `Δ` does not have are never read: close them anyway
     let ρ' : Nat → Dict := fun k => if k < Δ.length then ρ k else .inst 0
     have hρ' : Closes P Δ θ ρ' := fun k Q hk => by
-      simp only [ρ', if_pos (List.getElem?_eq_some_iff.mp hk).1]; exact hρ k Q hk
+      simp only [ρ', ite_eq_left (List.getElem?_eq_some_iff.mp hk).1]; exact hρ k Q hk
     have hcl : ∀ k, (ρ' k).Below 0 := fun k => by
       simp only [ρ']
       split
@@ -195,7 +195,7 @@ theorem T6a_close (hP : P.ConstsClosed) (hC : P.CtorsClosed) {Γ D e τ φ e'}
       simp [List.map_map, Function.comp_def, Scheme.up_lift, Scheme.tr_subst]
     rw [hΔl, hΓ] at h₁
     simp only [Ty.subst, liftTy_eq]
-    simpa using X.allLam h₁
+    simpa [Tm.dsubst] using X.allLam h₁
   | ite _ _ _ ihc iha ihb =>
     intro _ _ _ _ hD hρ hg; exact X.ite (ihc hD hρ hg) (iha hD hρ hg) (ihb hD hρ hg)
   | caseOpt _ _ _ ihe ihn ihs =>
@@ -213,7 +213,7 @@ theorem T6a_close (hP : P.ConstsClosed) (hC : P.CtorsClosed) {Γ D e τ φ e'}
     have h₂ := ih₂ hD hρ hg
     simp only [List.map_cons, Scheme.subst, lift_zero, List.map_nil, Ty.subst] at h₂
     refine X.let_ (k := 0) (bd := []) ?_ (fun h => absurd rfl h) (.inr rfl) h₂
-    simpa [TSch.subst_up_zero, Cn.subst_up_zero] using ih₁ hD hρ hg
+    simpa [TSch.subst_up_zero, Cn.subst_up_zero, dicts, Function.comp_def] using ih₁ hD hρ hg
   | @letSig Γ D σ e b t φ₁ φ e' b' he hp hφ _ ih₁ ih₂ =>
     intro Δl Δ θ ρ hD hρ hg; subst hD
     have hD' : σ.ctx ++ (Δl ++ Δ).map (·.subst (up σ.k)) =

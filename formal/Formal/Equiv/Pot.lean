@@ -77,10 +77,10 @@ theorem Forces.eq {μ : List Tm} {t : Tm} {q q' : List Frame × Nat × Tm} (h : 
 theorem xpot_eq {μ : List Tm} {t : Tm} {q : List Frame × Nat × Tm} (h : Forces W μ t q) :
     xpot W μ t = q.2.2.pot := by
   have hq : ∃ q, Forces W μ t q := ⟨q, h⟩
-  rw [xpot, dif_pos hq, Forces.eq (Classical.choose_spec hq) h]
+  rw [xpot, dite_eq_left hq, Forces.eq (Classical.choose_spec hq) h]
 
 theorem xpot_zero {μ : List Tm} {t : Tm} (h : ∀ q, ¬ Forces W μ t q) : xpot W μ t = 0 := by
-  rw [xpot, dif_neg (fun ⟨q, hq⟩ => h q hq)]
+  rw [xpot, dite_eq_right (fun ⟨q, hq⟩ => h q hq)]
 
 theorem xpot_le {W' : World} {μ μ' : List Tm} {t : Tm}
     (h : ∀ q, Forces W' μ' t q → Forces W μ t q) : xpot W' μ' t ≤ xpot W μ t := by

@@ -169,7 +169,7 @@ theorem scalarizeCall_sim (bp : BProgram) : PassSim bp (optimizeScalarizeCalls b
                               (by rintro ⟨h15, _⟩; omega)
                               (htg_of_cand hcand)
   · unfold optimizeScalarizeCalls
-    rw [if_neg hcan]
+    rw [ite_eq_right hcan]
     exact PassSim.refl bp
 
 /-- End-to-end correctness of `translate` followed by `optimizeScalarizeCalls` (`#1819`). -/
