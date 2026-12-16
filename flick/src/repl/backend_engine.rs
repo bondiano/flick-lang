@@ -402,8 +402,13 @@ impl BackendReplEngine {
                         typed_error_response(stdout, rendered, error_type, exec.err_type.as_ref())
                     }
                     EvalResult::UnhandledEffect { effect, op } => {
-                        self.session_lock().rollback_last();
-                        unhandled_effect_response(stdout, &effect, &op)
+                        let is_service = {
+                            let mut session = self.session_lock();
+                            let is_service = session.is_service(&effect);
+                            session.rollback_last();
+                            is_service
+                        };
+                        unhandled_effect_response(stdout, &effect, &op, is_service)
                     }
                     EvalResult::Fault { message } => {
                         self.session_lock().rollback_last();

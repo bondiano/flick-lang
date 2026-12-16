@@ -294,8 +294,9 @@ impl VmReplEngine {
             return error("no phrase is paused");
         }
         let outcome = self.host.abandon();
+        let resp = map_vm_outcome(outcome, &self.session);
         self.session.rollback_last();
-        map_vm_outcome(outcome)
+        resp
     }
 
     /// A phrase at a stop, given the selected frame's values as read-only
@@ -363,7 +364,7 @@ impl VmReplEngine {
                     self.max_value_bytes_val(),
                 )),
             },
-            PrintableEvalOutcome::Other(outcome) => map_vm_outcome(outcome),
+            PrintableEvalOutcome::Other(outcome) => map_vm_outcome(outcome, &self.session),
         }
     }
 }

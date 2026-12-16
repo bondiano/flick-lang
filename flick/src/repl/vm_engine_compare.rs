@@ -208,8 +208,9 @@ impl VmReplEngine {
                 EngineResponse::TypedError { stdout, message }
             }
             PrintableEvalOutcome::Other(other) => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -221,8 +222,9 @@ impl VmReplEngine {
                 result: None,
             },
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -319,8 +321,9 @@ impl VmReplEngine {
                 EngineResponse::TypedError { stdout, message }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -431,8 +434,9 @@ impl VmReplEngine {
                 Ok(true)
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                match map_vm_outcome(other) {
+                match resp {
                     EngineResponse::TypedError { message, .. }
                     | EngineResponse::Error { message, .. } => Err(message),
                     EngineResponse::UnhandledEffect { hint, .. } => Err(hint),

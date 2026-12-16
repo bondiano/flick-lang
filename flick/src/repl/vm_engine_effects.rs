@@ -73,8 +73,9 @@ impl VmReplEngine {
                 }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -133,8 +134,9 @@ impl VmReplEngine {
                 }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }

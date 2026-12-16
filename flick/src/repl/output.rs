@@ -296,8 +296,33 @@ pub(super) fn accelerate_list_range(program: &mut Program) {
 }
 
 /// Maps a VM [`EvalOutcome`] into a backend-neutral [`EngineResponse`].
+/// Formats an unhandled effect or service error message with the matching REPL
+/// recovery hint (`:provide` for services, `:handle` for effects).
+pub(super) fn format_unhandled_capability(
+    effect: &str,
+    op: &str,
+    is_service: bool,
+) -> (String, String) {
+    let short = effect.rsplit('.').next().unwrap_or(effect).to_owned();
+    let hint = if is_service {
+        format!(
+            "unhandled service `{short}` (operation `{op}`); \
+             provide a layer with `:provide <layer expr>`"
+        )
+    } else {
+        format!(
+            "unhandled effect `{short}` (operation `{op}`); \
+             install a handler with `:handle <expr>`"
+        )
+    };
+    (short, hint)
+}
+
 #[cfg(feature = "vm")]
-pub(super) fn map_vm_outcome(outcome: EvalOutcome) -> EngineResponse {
+pub(super) fn map_vm_outcome(
+    outcome: EvalOutcome,
+    session: &flick_core::repl::Session,
+) -> EngineResponse {
     match outcome {
         EvalOutcome::Value { rendered, stdout } => EngineResponse::Output {
             stdout,
@@ -312,11 +337,8 @@ pub(super) fn map_vm_outcome(outcome: EvalOutcome) -> EngineResponse {
             message: rendered,
         },
         EvalOutcome::UnhandledEffect { effect, op, stdout } => {
-            let short = effect.rsplit('.').next().unwrap_or(&effect).to_owned();
-            let hint = format!(
-                "unhandled effect `{short}` (operation `{op}`); \
-                 install a handler with `:handle <expr>`"
-            );
+            let (short, hint) =
+                format_unhandled_capability(&effect, &op, session.is_service(&effect));
             EngineResponse::UnhandledEffect {
                 stdout,
                 effect: short,

@@ -113,6 +113,35 @@ Cfg.port ()
 }
 
 #[test]
+fn repl_unhandled_service_suggests_provide_not_handle() {
+    let script = "\
+service Clock =
+  now : Unit ->{} Int
+
+Clock.now ()
+:quit
+";
+    let out = run_repl_piped_args(&["--keep-going"], script);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "expected exit 1 after unhandled service under --keep-going: status={:?}\nstdout={}\nstderr={}",
+        out.status,
+        stdout(&out),
+        stderr(&out)
+    );
+    let err = stderr(&out);
+    assert!(
+        err.contains("Clock") && err.contains(":provide"),
+        "expected unhandled service hint mentioning `Clock` and `:provide`, got:\n{err}"
+    );
+    assert!(
+        !err.contains(":handle"),
+        "unhandled service hint must not suggest `:handle`, got:\n{err}"
+    );
+}
+
+#[test]
 fn repl_auto_awaits_tasks_and_continues_after_typed_error() {
     let script = "\
 type error Boom = Boom String

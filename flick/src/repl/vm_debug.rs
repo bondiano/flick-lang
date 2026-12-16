@@ -97,7 +97,7 @@ impl VmReplEngine {
                     .session_mut()
                     .close_debug_eval(None, &task.module)
                     .map_err(|error| error.to_string())?;
-                Ok(DebugState::Finished(map_vm_outcome(outcome)))
+                Ok(DebugState::Finished(map_vm_outcome(outcome, &self.session)))
             }
         }
     }

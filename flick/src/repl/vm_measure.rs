@@ -128,7 +128,7 @@ impl VmReplEngine {
                 }
                 PrintableEvalOutcome::Other(other) => {
                     self.session.rollback_last();
-                    return map_measured_failure(other, prep.plan.err_type);
+                    return map_measured_failure(other, prep.plan.err_type, &self.session);
                 }
             }
         }
@@ -202,7 +202,7 @@ impl VmReplEngine {
         let (stdout, value) = match report.outcome {
             PrintableEvalOutcome::Value { value, stdout } => (stdout, value),
             PrintableEvalOutcome::Other(other) => {
-                return map_measured_failure(other, prep.plan.err_type);
+                return map_measured_failure(other, prep.plan.err_type, &self.session);
             }
         };
         let summary = format_alloc_summary(alloc_summary_of(report.stats), parsed.check_leaks);
@@ -283,7 +283,7 @@ impl VmReplEngine {
         let (stdout, value) = match report.outcome {
             PrintableEvalOutcome::Value { value, stdout } => (stdout, value),
             PrintableEvalOutcome::Other(other) => {
-                return map_measured_failure(other, prep.plan.err_type);
+                return map_measured_failure(other, prep.plan.err_type, &self.session);
             }
         };
         let table = match render_profile_output(
@@ -344,7 +344,11 @@ impl VmReplEngine {
     }
 }
 
-fn map_measured_failure(outcome: EvalOutcome, err_type: Option<Type>) -> EngineResponse {
+fn map_measured_failure(
+    outcome: EvalOutcome,
+    err_type: Option<Type>,
+    session: &flick_core::repl::Session,
+) -> EngineResponse {
     match outcome {
         EvalOutcome::TypedError { rendered, stdout } => {
             let message = match err_type {
@@ -353,7 +357,7 @@ fn map_measured_failure(outcome: EvalOutcome, err_type: Option<Type>) -> EngineR
             };
             EngineResponse::TypedError { stdout, message }
         }
-        other => map_vm_outcome(other),
+        other => map_vm_outcome(other, session),
     }
 }
 
