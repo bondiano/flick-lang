@@ -107,6 +107,7 @@ use std::time::Duration;
 
 use reedline::ValidationResult;
 
+use crate::args::DiagnosticsFormat;
 pub use config::{EditModeKind, ReplConfig, SessionSettings};
 pub(crate) use dispatch::dispatch_input;
 pub use engine::ReplEngine;
@@ -122,6 +123,7 @@ pub struct LoopOptions {
     pub keep_going: bool,
     pub color: bool,
     pub timeout: Option<Duration>,
+    pub diagnostics: DiagnosticsFormat,
 }
 
 /// Summary returned when a non-interactive or interactive REPL session finishes.
@@ -152,6 +154,7 @@ pub(crate) struct DispatchState {
     pub config_path: Option<PathBuf>,
     pub output: OutputBuffer,
     pub color: bool,
+    pub diagnostics: DiagnosticsFormat,
     pub mode: SessionMode,
     pub had_error: bool,
     pub last_failed: bool,
@@ -182,6 +185,7 @@ impl DispatchState {
             config_path,
             output: OutputBuffer::new(),
             color,
+            diagnostics: DiagnosticsFormat::Human,
             mode,
             had_error: false,
             last_failed: false,
@@ -230,6 +234,7 @@ where
 {
     let (mut state, cfg_warn) =
         DispatchState::load(options.color, false, !options.keep_going, options.timeout);
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }
@@ -276,6 +281,7 @@ where
         stop_on_error,
         options.timeout,
     );
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }

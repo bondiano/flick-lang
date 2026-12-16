@@ -23,7 +23,6 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::DebugCommand;
 use super::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
-    extract_structured_diags,
 };
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::CommittedPhrase;
@@ -110,13 +109,7 @@ impl ReplEngine for VmReplEngine {
         }
         let plan = match self.session.enter(input) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
-            Err(diagnostics) => {
-                self.last_diagnostics = extract_structured_diags(&diagnostics);
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
 
         if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
@@ -146,17 +139,13 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         if let Some(refused) = self.refuse_while_paused() {
             return refused;
         }
         let accepted = match self.session.enter_bg(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
@@ -226,58 +215,51 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn type_of(&mut self, expr: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.type_of_expr(expr) {
             Ok(ty) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(show_signature(&ty)),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.kind_report(ty) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.info_of(name) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn browse(&mut self, module: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.browse_module(module) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn list_scope(&mut self, query: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         EngineResponse::Output {
             stdout: String::new(),
             result: Some(self.session.list_scope(query)),
@@ -285,29 +267,25 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         let options = self.print_options;
         match self.session.doc_of(name, &options) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.search_formatted(query, limit) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
@@ -317,6 +295,7 @@ impl ReplEngine for VmReplEngine {
         expr: &str,
         options: CodeViewOptions,
     ) -> EngineResponse {
+        self.last_diagnostics.clear();
         render_code_view(
             &mut self.session,
             kind,

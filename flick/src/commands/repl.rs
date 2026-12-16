@@ -86,6 +86,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
             keep_going: options.keep_going,
             color,
             timeout: Some(DEFAULT_EVAL_TIMEOUT),
+            diagnostics: global.diagnostics,
         };
         return finish_repl_summary(repl::run_eval_phrases(
             &mut engine,
@@ -118,6 +119,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         keep_going: options.keep_going,
         color,
         timeout: None,
+        diagnostics: global.diagnostics,
     };
     finish_repl_summary(repl::run_loop(
         &mut engine,
@@ -150,6 +152,7 @@ fn run_interactive_mode(
         project_root,
         color,
         watch: options.watch,
+        diagnostics: global.diagnostics,
     };
     match repl::editor::run_interactive_loop(engine, stdout, stderr, interrupt, &interactive_opts) {
         Ok(()) => ExitCode::SUCCESS,

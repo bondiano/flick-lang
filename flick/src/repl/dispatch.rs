@@ -5,12 +5,17 @@ use std::io::{self, BufRead, Write};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use flick_core::diagnostics::render as diag_render;
+use serde::Serialize;
+
+use crate::args::DiagnosticsFormat;
+
 use super::config;
 use super::debug_command;
 #[cfg(feature = "vm")]
 use super::dispatch_inspect::browse_bytecode;
 use super::dispatch_inspect::{display_page, inspect_command, open_inspector, page_inspection};
-use super::engine::{EngineResponse, FixPreview, ReplEngine};
+use super::engine::{EngineResponse, FixPreview, ReplEngine, StructuredDiag};
 use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
 use super::session_io::{self, TranscriptEntry};
@@ -122,7 +127,14 @@ where
         is_command: false,
     });
     write_notices(engine.replay_notices(), stderr)?;
-    finish_response(response, engine.interrupt_note(), state, stdout, stderr)
+    finish_response(
+        engine,
+        response,
+        engine.interrupt_note(),
+        state,
+        stdout,
+        stderr,
+    )
 }
 
 fn dispatch_command<E, WOut, WErr>(
@@ -160,11 +172,15 @@ where
         }
         ":tui" | ":debug" => {
             if cmd == ":debug" && rest.is_empty() {
-                writeln!(stderr, "usage: :debug <expr>")?;
+                write_error_message(state, stderr, "usage: :debug <expr>")?;
                 return Ok(record_error(state));
             }
             if !screen {
-                writeln!(stderr, "`{cmd}` requires a local interactive terminal")?;
+                write_error_message(
+                    state,
+                    stderr,
+                    &format!("`{cmd}` requires a local interactive terminal"),
+                )?;
                 return Ok(record_error(state));
             }
             open_inspector(engine, rest, state, stdout, stderr, interrupt)
@@ -196,7 +212,7 @@ where
             if screen && page_inspection(&outcome, cmd, state, stdout, stderr, interrupt)? {
                 return Ok(DispatchOutcome::Continue);
             }
-            finish_response(outcome, None, state, stdout, stderr)
+            finish_response(engine, outcome, None, state, stdout, stderr)
         }
         ":fix" => dispatch_fix_command(
             engine,
@@ -247,14 +263,14 @@ where
             interrupt.store(false, Ordering::Release);
             let outcome = engine.debugger(command, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
-            finish_response(outcome, None, state, stdout, stderr)
+            finish_response(engine, outcome, None, state, stdout, stderr)
         }
         Some(Err(usage)) => {
-            writeln!(stderr, "{usage}")?;
+            write_error_message(state, stderr, &usage)?;
             Ok(record_error(state))
         }
         None => {
-            writeln!(stderr, "unknown command `{cmd}` (try `:help`)")?;
+            write_error_message(state, stderr, &format!("unknown command `{cmd}` (try `:help`)"))?;
             Ok(record_error(state))
         }
     }
@@ -283,7 +299,7 @@ where
             Ok(changed_mode.map_or(DispatchOutcome::Continue, DispatchOutcome::SwitchEditMode))
         }
         config::SetOutcome::Error(msg) => {
-            writeln!(stderr, "{msg}")?;
+            write_error_message(state, stderr, &msg)?;
             stderr.flush()?;
             Ok(record_error(state))
         }
@@ -308,33 +324,47 @@ where
     match cmd {
         ":handle" => {
             if rest.is_empty() {
-                writeln!(stderr, "usage: :handle <handler expr>")?;
+                write_error_message(state, stderr, "usage: :handle <handler expr>")?;
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
             let outcome = engine.handle(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":provide" => {
             if rest.is_empty() {
-                writeln!(stderr, "usage: :provide <layer expr>")?;
+                write_error_message(state, stderr, "usage: :provide <layer expr>")?;
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
             let outcome = engine.provide(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":bg" => {
             if rest.is_empty() {
-                writeln!(stderr, "usage: :bg <task expr>")?;
+                write_error_message(state, stderr, "usage: :bg <task expr>")?;
                 return Ok(record_error(state));
             }
             let outcome = engine.spawn_bg(rest);
-            finish_response(outcome, None, state, stdout, stderr)
+            finish_response(engine, outcome, None, state, stdout, stderr)
         }
         ":jobs" => {
             let jobs = engine.list_jobs();
@@ -351,9 +381,9 @@ where
         ":kill" => {
             if let Ok(id) = rest.parse::<u64>() {
                 let outcome = engine.kill_job(id);
-                return finish_response(outcome, None, state, stdout, stderr);
+                return finish_response(engine, outcome, None, state, stdout, stderr);
             }
-            writeln!(stderr, "usage: :kill <job-id>")?;
+            write_error_message(state, stderr, "usage: :kill <job-id>")?;
             Ok(record_error(state))
         }
         ":backend" => {
@@ -364,58 +394,93 @@ where
             }
             let outcome = engine.switch_backend(rest);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, None, state, stdout, stderr)
+            finish_response(engine, outcome, None, state, stdout, stderr)
         }
         ":restart" => {
             if !rest.is_empty() {
-                writeln!(stderr, "usage: :restart")?;
+                write_error_message(state, stderr, "usage: :restart")?;
                 return Ok(record_error(state));
             }
             let outcome = engine.restart();
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, None, state, stdout, stderr)
+            finish_response(engine, outcome, None, state, stdout, stderr)
         }
         ":rerun" => {
             let Ok(id) = rest.parse::<usize>() else {
-                writeln!(stderr, "usage: :rerun <phrase-number>")?;
+                write_error_message(state, stderr, "usage: :rerun <phrase-number>")?;
                 return Ok(record_error(state));
             };
             if id == 0 {
-                writeln!(stderr, "usage: :rerun <phrase-number>")?;
+                write_error_message(state, stderr, "usage: :rerun <phrase-number>")?;
                 return Ok(record_error(state));
             }
             interrupt.store(false, Ordering::Release);
             let outcome = engine.rerun(id, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":compare" => {
             interrupt.store(false, Ordering::Release);
             let outcome = engine.compare(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":time" => {
             interrupt.store(false, Ordering::Release);
             let outcome = engine.measure_time(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":alloc" => {
             interrupt.store(false, Ordering::Release);
             let outcome = engine.measure_alloc(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         ":profile" => {
             interrupt.store(false, Ordering::Release);
             let outcome = engine.measure_profile(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
         _ => Ok(DispatchOutcome::Continue),
     }
@@ -437,12 +502,12 @@ where
 {
     match engine.prepare_fix() {
         FixPreview::NothingToFix => {
-            writeln!(stderr, "no failed phrase to fix")?;
+            write_error_message(state, stderr, "no failed phrase to fix")?;
             stderr.flush()?;
             Ok(record_error(state))
         }
         FixPreview::NoSafeFixes { report } => {
-            writeln!(stderr, "{report}")?;
+            write_error_message(state, stderr, &report)?;
             stderr.flush()?;
             Ok(record_error(state))
         }
@@ -473,7 +538,14 @@ where
             interrupt.store(false, Ordering::Release);
             let outcome = engine.eval(&rewritten, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
-            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+            finish_response(
+                engine,
+                outcome,
+                engine.interrupt_note(),
+                state,
+                stdout,
+                stderr,
+            )
         }
     }
 }
@@ -488,20 +560,54 @@ pub(super) fn write_notices<WErr: Write>(notices: &[String], stderr: &mut WErr) 
     Ok(())
 }
 
-pub(super) fn finish_response<WOut: Write, WErr: Write>(
+pub(super) fn write_error_message<WErr: Write>(
+    state: &DispatchState,
+    stderr: &mut WErr,
+    message: &str,
+) -> io::Result<()> {
+    match state.diagnostics {
+        DiagnosticsFormat::Human => writeln!(stderr, "{message}"),
+        DiagnosticsFormat::Json => {
+            write_json_fallback(stderr, None, "error", &strip_ansi(message), None)
+        }
+    }
+}
+
+pub(super) fn finish_response<E, WOut, WErr>(
+    engine: &E,
     response: EngineResponse,
     interrupt_note: Option<&str>,
     state: &mut DispatchState,
     stdout: &mut WOut,
     stderr: &mut WErr,
-) -> io::Result<DispatchOutcome> {
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine + ?Sized,
+    WOut: Write,
+    WErr: Write,
+{
     let errored = matches!(
         response,
         EngineResponse::TypedError { .. }
             | EngineResponse::UnhandledEffect { .. }
             | EngineResponse::Error { .. }
     );
-    write_response(response, interrupt_note, &mut state.output, stdout, stderr)?;
+    let last_diags = if state.diagnostics == DiagnosticsFormat::Json
+        && matches!(response, EngineResponse::Error { .. })
+    {
+        engine.last_diagnostics()
+    } else {
+        Vec::new()
+    };
+    write_response(
+        response,
+        interrupt_note,
+        &last_diags,
+        state.diagnostics,
+        &mut state.output,
+        stdout,
+        stderr,
+    )?;
     if errored {
         return Ok(record_error(state));
     }
@@ -521,6 +627,8 @@ pub(super) fn record_error(state: &mut DispatchState) -> DispatchOutcome {
 fn write_response<WOut: Write, WErr: Write>(
     response: EngineResponse,
     interrupt_note: Option<&str>,
+    last_diags: &[StructuredDiag],
+    diagnostics_format: DiagnosticsFormat,
     output: &mut OutputBuffer,
     stdout: &mut WOut,
     stderr: &mut WErr,
@@ -541,7 +649,13 @@ fn write_response<WOut: Write, WErr: Write>(
             message,
         } => {
             output.write_stdout(&captured, stdout)?;
-            writeln!(stderr, "error: {message}")?;
+            match diagnostics_format {
+                DiagnosticsFormat::Human => writeln!(stderr, "error: {message}")?,
+                DiagnosticsFormat::Json => {
+                    let clean = format!("error: {}", strip_ansi(&message));
+                    write_json_fallback(stderr, None, "error", &clean, None)?;
+                }
+            }
             stderr.flush()?;
         }
         EngineResponse::UnhandledEffect {
@@ -550,15 +664,25 @@ fn write_response<WOut: Write, WErr: Write>(
             ..
         } => {
             output.write_stdout(&captured, stdout)?;
-            writeln!(stderr, "{hint}")?;
+            match diagnostics_format {
+                DiagnosticsFormat::Human => writeln!(stderr, "{hint}")?,
+                DiagnosticsFormat::Json => {
+                    write_json_fallback(stderr, None, "error", &strip_ansi(&hint), None)?;
+                }
+            }
             stderr.flush()?;
         }
         EngineResponse::Interrupted { stdout: captured } => {
             output.write_stdout(&captured, stdout)?;
-            if let Some(note) = interrupt_note {
-                writeln!(stderr, "interrupted ({note})")?;
-            } else {
-                writeln!(stderr, "interrupted")?;
+            let line = match interrupt_note {
+                Some(note) => format!("interrupted ({note})"),
+                None => "interrupted".to_owned(),
+            };
+            match diagnostics_format {
+                DiagnosticsFormat::Human => writeln!(stderr, "{line}")?,
+                DiagnosticsFormat::Json => {
+                    write_json_fallback(stderr, None, "error", &strip_ansi(&line), None)?;
+                }
             }
             stderr.flush()?;
         }
@@ -567,9 +691,94 @@ fn write_response<WOut: Write, WErr: Write>(
             message,
         } => {
             output.write_stdout(&captured, stdout)?;
-            writeln!(stderr, "{message}")?;
+            match diagnostics_format {
+                DiagnosticsFormat::Human => writeln!(stderr, "{message}")?,
+                DiagnosticsFormat::Json => {
+                    if last_diags.is_empty() {
+                        write_json_fallback(stderr, None, "error", &strip_ansi(&message), None)?;
+                    } else {
+                        for diag in last_diags {
+                            if let Some(line) = &diag.json {
+                                writeln!(stderr, "{line}")?;
+                            } else {
+                                write_json_fallback(
+                                    stderr,
+                                    Some(&diag.code),
+                                    diag.severity,
+                                    &diag.message,
+                                    Some(JsonRange {
+                                        start: diag.start,
+                                        end: diag.end,
+                                    }),
+                                )?;
+                            }
+                        }
+                    }
+                }
+            }
             stderr.flush()?;
         }
     }
     Ok(())
+}
+
+#[derive(Serialize)]
+struct JsonRange {
+    start: u32,
+    end: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct FallbackJsonDiag<'a> {
+    schema_version: u32,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    code: Option<&'a str>,
+    severity: &'a str,
+    message: &'a str,
+    path: Option<&'a str>,
+    range: Option<JsonRange>,
+    related: [(); 0],
+    fixes: [(); 0],
+}
+
+fn write_json_fallback<WErr: Write>(
+    stderr: &mut WErr,
+    code: Option<&str>,
+    severity: &str,
+    message: &str,
+    range: Option<JsonRange>,
+) -> io::Result<()> {
+    let event = FallbackJsonDiag {
+        schema_version: diag_render::SCHEMA_VERSION,
+        kind: "diagnostic",
+        code,
+        severity,
+        message,
+        path: None,
+        range,
+        related: [],
+        fixes: [],
+    };
+    let line = serde_json::to_string(&event).expect("fallback diagnostic serializes");
+    writeln!(stderr, "{line}")
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let _ = chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }

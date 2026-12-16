@@ -444,7 +444,7 @@ where
                 Arc::clone(interrupt),
             );
         }
-        return finish_response(response, None, state, stdout, stderr);
+        return finish_response(engine, response, None, state, stdout, stderr);
     }
 
     let entries = match split_fl_declarations(&content) {

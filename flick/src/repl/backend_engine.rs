@@ -27,7 +27,9 @@ use super::backend_types::{
     PhraseExec, encode_interface_summary, typed_error_response, unhandled_effect_response,
 };
 use super::compare::history::CompareHistory;
-use super::engine::{EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags};
+use super::engine::{
+    EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags_with_sources,
+};
 use super::output::format_repl_value;
 use super::recovery::CommittedPhrase;
 use super::vm_errors;
@@ -107,11 +109,18 @@ impl BackendReplEngine {
     }
 
     pub(super) fn diag_error(&mut self, diagnostics: &[Diagnostic]) -> EngineResponse {
-        self.last_diagnostics = extract_structured_diags(diagnostics);
-        let session = self.session_lock();
+        let color = self.print_options.color;
+        let (structured, message) = {
+            let session = self.session_lock();
+            (
+                extract_structured_diags_with_sources(session.sources(), diagnostics),
+                vm_errors::render_diagnostics(&session, diagnostics, color),
+            )
+        };
+        self.last_diagnostics = structured;
         EngineResponse::Error {
             stdout: String::new(),
-            message: vm_errors::render_diagnostics(&session, diagnostics, self.print_options.color),
+            message,
         }
     }
 

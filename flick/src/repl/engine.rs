@@ -20,7 +20,7 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::{DebugCommand, NEEDS_VM};
 pub use super::engine_types::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    StructuredDiag, WatchReloadHandle, extract_structured_diags,
+    StructuredDiag, WatchReloadHandle, extract_structured_diags_with_sources,
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};

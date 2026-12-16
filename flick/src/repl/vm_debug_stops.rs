@@ -325,15 +325,10 @@ impl VmReplEngine {
                         .check_frame_expression(&plain_prefix, input, &plain_suffix)
                     {
                         Ok(checked) => checked,
-                        Err(_) => {
-                            self.last_diagnostics =
-                                super::engine::extract_structured_diags(&diagnostics);
-                            return error(self.render_diagnostics(&diagnostics));
-                        }
+                        Err(_) => return self.diagnostics_error(&diagnostics),
                     }
                 } else {
-                    self.last_diagnostics = super::engine::extract_structured_diags(&diagnostics);
-                    return error(self.render_diagnostics(&diagnostics));
+                    return self.diagnostics_error(&diagnostics);
                 }
             }
         };

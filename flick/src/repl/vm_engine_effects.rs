@@ -20,14 +20,10 @@ impl VmReplEngine {
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
         self.last_committed = None;
+        self.last_diagnostics.clear();
         let accepted = match self.session.enter_handle(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
@@ -89,14 +85,10 @@ impl VmReplEngine {
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
         self.last_committed = None;
+        self.last_diagnostics.clear();
         let accepted = match self.session.enter_provide(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);

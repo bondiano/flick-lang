@@ -32,18 +32,10 @@ struct PreparedVmMeasure {
 
 impl VmReplEngine {
     fn prepare_vm_measure(&mut self, expr: &str) -> Result<PreparedVmMeasure, EngineResponse> {
+        self.last_diagnostics.clear();
         let plan = match self.session.enter(expr) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
-            Err(diagnostics) => {
-                return Err(EngineResponse::Error {
-                    stdout: String::new(),
-                    message: super::vm_errors::render_diagnostics(
-                        &self.session,
-                        &diagnostics,
-                        self.print_options.color,
-                    ),
-                });
-            }
+            Err(diagnostics) => return Err(self.diagnostics_error(&diagnostics)),
         };
         if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
             return Err(err_resp);

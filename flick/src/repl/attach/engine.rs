@@ -23,7 +23,7 @@ use crate::builtins;
 use crate::repl::config::RedefMode;
 use crate::repl::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
-    extract_structured_diags,
+    extract_structured_diags_with_sources,
 };
 use crate::repl::output::DEFAULT_MAX_VALUE_BYTES;
 use crate::repl::view::{CodeViewKind, CodeViewOptions, render_code_view};
@@ -130,7 +130,8 @@ impl ReplEngine for AttachReplEngine {
         let plan = match self.session.enter(input) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
             Err(diagnostics) => {
-                self.last_diagnostics = extract_structured_diags(&diagnostics);
+                self.last_diagnostics =
+                    extract_structured_diags_with_sources(self.session.sources(), &diagnostics);
                 return EngineResponse::Error {
                     stdout: String::new(),
                     message: self.render_diagnostics(&diagnostics),

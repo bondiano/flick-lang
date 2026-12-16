@@ -32,12 +32,15 @@ use super::validator::{FlickValidator, continuation_indent, validate_interactive
 use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
 use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
 
+use crate::args::DiagnosticsFormat;
+
 /// Runtime options for an interactive reedline REPL session.
 #[derive(Debug, Clone)]
 pub struct InteractiveOptions {
     pub project_root: Option<PathBuf>,
     pub color: bool,
     pub watch: bool,
+    pub diagnostics: DiagnosticsFormat,
 }
 
 /// Runs the interactive TTY REPL loop using `reedline`.
@@ -58,6 +61,7 @@ where
     WErr: Write,
 {
     let (mut state, cfg_warn) = DispatchState::load(options.color, true, false, None);
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }

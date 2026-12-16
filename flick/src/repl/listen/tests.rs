@@ -75,6 +75,7 @@ fn region_eval_extracts_slice_and_maps_diagnostic_to_original_file_line() {
         message: "expected Int, found String".to_owned(),
         start: 4,
         end: 9,
+        json: None,
     };
     let mapped = map_structured_diag(&diag, &slice, origin.as_ref());
     assert_eq!(

@@ -4,7 +4,7 @@
 use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{Session, format_fix_report, render_diagnostics as render_repl_diagnostics};
 
-use super::engine::FixPreview;
+use super::engine::{EngineResponse, FixPreview, extract_structured_diags_with_sources};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
 
@@ -12,6 +12,15 @@ use super::vm_engine::VmReplEngine;
 impl VmReplEngine {
     pub(super) fn render_diagnostics(&self, diagnostics: &[Diagnostic]) -> String {
         render_diagnostics(&self.session, diagnostics, self.print_options.color)
+    }
+
+    pub(super) fn diagnostics_error(&mut self, diagnostics: &[Diagnostic]) -> EngineResponse {
+        self.last_diagnostics =
+            extract_structured_diags_with_sources(self.session.sources(), diagnostics);
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: self.render_diagnostics(diagnostics),
+        }
     }
 }
 

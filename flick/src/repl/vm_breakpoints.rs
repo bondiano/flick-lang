@@ -112,6 +112,7 @@ impl VmReplEngine {
         command: DebugCommand,
         interrupt: &AtomicBool,
     ) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.host.debug_command(command, |vm, target| {
             resolve_cli_target(&self.session, vm, target)
         }) {
