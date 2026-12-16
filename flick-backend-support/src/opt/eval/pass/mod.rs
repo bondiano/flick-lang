@@ -25,7 +25,7 @@ use super::{
 };
 use crate::Known;
 use crate::opt::walk::Arity;
-use crate::opt::{Generics, bodies, devirt, inline};
+use crate::opt::{Generics, bodies, cost, devirt};
 use analysis::analyze_module;
 
 /// Hint computed bottom-up while walking an expression: whether strict
@@ -65,7 +65,8 @@ pub fn run_module_pass(
     retries: &mut RetryTracker,
     counters: &mut EvalCounters,
 ) -> bool {
-    let foreign = inline::Foreign::new(generics, &|_| false);
+    let mod_name = module.name.clone();
+    let inliner = cost::CostRound::foreign_only(&mod_name, generics, &|_| false);
     let mut fresh = 0;
     run_module_pass_with_opt(
         module,
@@ -73,7 +74,7 @@ pub fn run_module_pass(
         lookup,
         generics,
         generics,
-        &foreign,
+        &inliner,
         &|_, _| None,
         lang,
         primitives,
@@ -93,7 +94,7 @@ pub(crate) fn run_module_pass_with_opt(
     lookup: &devirt::Lookup<'_>,
     definitions: Generics<'_>,
     export_generics: Generics<'_>,
-    foreign: &inline::Foreign<'_>,
+    inliner: &cost::CostRound<'_>,
     arities: Arity<'_>,
     lang: &Known<'_>,
     primitives: &dyn PrimitiveEval,
@@ -124,7 +125,7 @@ pub(crate) fn run_module_pass_with_opt(
         mat_ctx: &mat_ctx,
         export_generics,
         visible_external_globals: &analysis.visible_external_globals,
-        foreign,
+        inliner,
         arities,
         single_use_private: &analysis.single_use_private,
         module_steps_remaining,
@@ -158,7 +159,7 @@ pub(super) struct PassCtx<'a, 'b> {
     pub(super) mat_ctx: &'a MaterializeContext<'a>,
     pub(super) export_generics: Generics<'a>,
     pub(super) visible_external_globals: &'a HashSet<String>,
-    pub(super) foreign: &'a inline::Foreign<'a>,
+    pub(super) inliner: &'a cost::CostRound<'a>,
     pub(super) arities: Arity<'a>,
     pub(super) single_use_private: &'a HashMap<String, usize>,
     pub(super) module_steps_remaining: &'b mut u32,

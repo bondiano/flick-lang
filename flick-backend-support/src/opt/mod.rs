@@ -5,8 +5,10 @@
 //!   methods of known instances, and a `match` of a known constructor;
 //! - [`specialize`]: a copy of a function of the module for the numeric
 //!   instances it is called with, whose methods become operators;
-//! - [`inline`]: known full applications of small pure functions of the
-//!   module, and beta reduction;
+//! - [`cost`]: unified call-site release inlining (small functions, single-use
+//!   private callees, projections, shape-driven combinators, and target
+//!   [`InlineCost`] boundary savings) with separate work and size budgets;
+//! - [`beta`]: beta reduction and block hoisting out of call positions;
 //! - [`project`]: a known projection, a path of field reads, applied or
 //!   mapped over a list by `List.map`, is its reads;
 //! - [`known`]: a function that chooses what it gives is inlined where that
@@ -55,8 +57,8 @@ mod types;
 mod variant_sroa;
 mod walk;
 pub use cost::{
-    CostScope, InlineBudget, InlineCost, LocalBinding, ModuleInlineStats, NoInlineCost,
-    OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
+    CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
+    NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
 };
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -191,7 +193,6 @@ fn optimize_inner(
     tuple_match::fold_tuple_matches(module);
     let preserve_types = cfg!(feature = "typed-ir") && preserve_types;
     let mut fresh = 0;
-    let foreign = inline::Foreign::new(ctx.generics, ctx.builtin);
     let found: RefCell<HashMap<String, usize>> = RefCell::default();
     let elsewhere = |m: &str, name: &str| {
         let key = format!("{m}.{name}");
@@ -236,10 +237,11 @@ fn optimize_inner(
             max_module_growth: budget.max_module_growth,
             ..ModuleInlineStats::default()
         },
+        inline_work: cost::InlineWorkState::default(),
         preserve_types,
     };
     for _ in 0..ROUNDS {
-        run_round(module, ctx, &foreign, &elsewhere, &mut state);
+        run_round(module, ctx, &elsewhere, &mut state);
     }
     #[cfg(feature = "typed-ir")]
     let own: HashMap<String, usize> = module
@@ -286,21 +288,19 @@ struct RoundState {
     retries: eval::RetryTracker,
     counters: eval::EvalCounters,
     inline_stats: ModuleInlineStats,
+    inline_work: cost::InlineWorkState,
     preserve_types: bool,
 }
 
 fn run_round(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
-    foreign: &inline::Foreign<'_>,
     elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
     st: &mut RoundState,
 ) {
     eta::module(module, elsewhere);
     constants(module, ctx.lang, st.preserve_types);
     let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
-    let candidates = inline::candidates(&module.name, &module.items, ctx.exported);
-    let own_shaped = inline::shaped_candidates(&module.name, &module.items, ctx.exported, foreign);
     let own: HashMap<String, usize> = module
         .items
         .iter()
@@ -308,7 +308,7 @@ fn run_round(
         .map(|(n, a)| (n.to_owned(), a))
         .collect();
     let mod_name = module.name.clone();
-    let cost_round = cost::CostRound::new(&mod_name, &module.items, ctx);
+    let cost_round = cost::CostRound::new(&mod_name, &module.items, ctx, st.preserve_types);
     let arities = |m: &str, n: &str| {
         if m == mod_name {
             own.get(n).copied()
@@ -320,19 +320,19 @@ fn run_round(
         let mode = cost::CostRound::mode_of(item);
         for body in bodies(item) {
             devirt::methods(body, &lookup, &mut st.fresh, 0);
-            inline::inline(
+            cost_round.run_fast_paths(
                 body,
-                &mod_name,
-                &candidates,
-                foreign,
-                &mut st.fresh,
+                mode,
+                ctx,
+                &arities,
                 st.preserve_types,
+                &mut st.fresh,
+                &mut st.inline_stats,
+                &mut st.inline_work,
             );
             project::projections(
                 body,
-                &mod_name,
-                &candidates,
-                foreign,
+                &|m, n| cost_round.projection_path(m, n),
                 ctx.lang,
                 &mut st.fresh,
             );
@@ -340,27 +340,16 @@ fn run_round(
             lazy::hoist(body, &mut st.fresh, ctx.lang);
             simplify_with(body, &arities, ctx.lang, st.preserve_types);
             for _ in 0..STEPS {
-                let mut inlined = inline::shaped(
+                let inlined = cost_round.run_body(
                     body,
-                    &mod_name,
-                    &own_shaped,
-                    foreign,
-                    &mut st.fresh,
-                    &mut Vec::new(),
+                    mode,
+                    ctx,
+                    &arities,
                     st.preserve_types,
+                    &mut st.fresh,
+                    &mut st.inline_stats,
+                    &mut st.inline_work,
                 );
-                if let Some(cr) = &cost_round {
-                    inlined |= cr.run_body(
-                        body,
-                        mode,
-                        ctx,
-                        foreign,
-                        &arities,
-                        st.preserve_types,
-                        &mut st.fresh,
-                        &mut st.inline_stats,
-                    );
-                }
                 if !(inlined
                     | known::branches(body, &mut st.fresh)
                     | devirt::named_scrutinees(body, &mut st.fresh, ctx.lang, st.preserve_types)
@@ -375,7 +364,7 @@ fn run_round(
             }
         }
     }
-    run_eval_pass(module, ctx, foreign, &arities, st);
+    run_eval_pass(module, ctx, &cost_round, &arities, st);
     for item in &mut module.items {
         for body in bodies(item) {
             if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
@@ -389,7 +378,7 @@ fn run_round(
 fn run_eval_pass(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
-    foreign: &inline::Foreign<'_>,
+    inliner: &cost::CostRound<'_>,
     arities: &dyn Fn(&str, &str) -> Option<usize>,
     st: &mut RoundState,
 ) {
@@ -400,7 +389,7 @@ fn run_eval_pass(
         &eval_lookup,
         ctx.definitions,
         ctx.generics,
-        foreign,
+        inliner,
         arities,
         ctx.lang,
         ctx.primitives,

@@ -24,7 +24,6 @@
 use std::collections::HashMap;
 use std::mem;
 
-use super::inline::{Candidates, Foreign};
 use crate::Known;
 use crate::ir::{Expr, ExprKind, Lit, Param, Pat, Stage, Stmt};
 use flick_ir::{IrType, Lang, Span, TypeRef};
@@ -41,22 +40,20 @@ fn lambda_path(f: &Expr) -> Option<Vec<String>> {
     }
 }
 
-/// Rewrites the uses of projections known in `e`, a body of `module`, and
-/// below; `fresh` numbers the names it binds. Whether anything changed.
+/// Rewrites the uses of projections known in `e` and below; `lookup` returns
+/// the field path for any top-level projection of the module, a built-in, or an
+/// exported cross-module summary; `fresh` numbers the names it binds. Whether
+/// anything changed.
 pub fn projections(
     e: &mut Expr,
-    module: &str,
-    candidates: &Candidates,
-    foreign: &Foreign,
+    lookup: &dyn Fn(&str, &str) -> Option<Vec<String>>,
     lang: &Known<'_>,
     fresh: &mut usize,
 ) -> bool {
     let mut locals = HashMap::new();
     bound(e, &mut locals);
     let known = Projections {
-        module,
-        candidates,
-        foreign,
+        lookup,
         lang,
         locals,
     };
@@ -66,9 +63,7 @@ pub fn projections(
 /// The projections a body knows: locals are unique in a definition, so a
 /// local bound once to one is that one wherever it is read.
 struct Projections<'a> {
-    module: &'a str,
-    candidates: &'a Candidates,
-    foreign: &'a Foreign<'a>,
+    lookup: &'a dyn Fn(&str, &str) -> Option<Vec<String>>,
     lang: &'a Known<'a>,
     locals: HashMap<String, Vec<String>>,
 }
@@ -98,14 +93,7 @@ impl Projections<'_> {
         match &f.kind {
             ExprKind::Lambda { params, body } => path(params, body),
             ExprKind::Local(name) => self.locals.get(name).cloned(),
-            ExprKind::Global { module, name, .. } => {
-                let (_, params, body) = if module == self.module {
-                    self.candidates.get(name).cloned()?
-                } else {
-                    self.foreign.body(module, name, false)?
-                };
-                path(&params, &body)
-            }
+            ExprKind::Global { module, name, .. } => (self.lookup)(module, name),
             _ => None,
         }
     }

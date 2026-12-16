@@ -1,127 +1,35 @@
-//! Inlining and beta reduction. A known full application of a small pure
-//! function, of the module or of a built-in one whose body names only what
-//! that one exports, becomes its body with the arguments bound in order, and
-//! `(fun x -> body) arg` becomes `let x = arg` before `body`: the function
-//! value is made without effects, so binding the arguments first keeps the
-//! order of evaluation.
+//! Shared IR inlining primitives, purity guards, and hygiene helpers.
+//!
+//! All release call-site inlining decisions (small functions, single-use
+//! private callees, projections, shape-driven combinators, forwarding wrappers,
+//! and target [`super::cost::InlineCost`] boundary savings) are owned by the
+//! unified call-site decision engine in [`super::cost`]. This module retains
+//! the pure IR predicates and binder/hygiene helpers shared by `cost`, `beta`,
+//! `fuse`, and `propagation`.
 
-mod shaped;
-
-use std::cell::RefCell;
-use std::collections::HashMap;
-
-use super::Generics;
-use super::project::path;
-use super::specialize::Generic;
 use super::types::subst_types;
-use super::walk::{rename, respan, size};
-use crate::ir::{
-    Expr, ExprKind, Foreign as IrForeign, Item, ItemKind, Lit, Param, Pat, Stage, Stmt,
-};
+use super::walk::rename;
+use crate::ir::{Expr, ExprKind, Foreign as IrForeign, Lit, Param, Pat, Stage, Stmt};
 use flick_ir::{FileId, Projection, Span, TypeRef};
 
-pub use shaped::shaped;
+/// Fast-path size budget for a body inlined at every saturated call, in IR nodes.
+pub(super) const SMALL: usize = 8;
 
-/// The size budget of a body inlined at every use, in IR nodes: no bigger
-/// than the call it replaces, give or take.
-const SMALL: usize = 8;
+/// Fast-path size budget for a single-use private function, whose deletion
+/// offsets the inlined body.
+pub(super) const ONCE: usize = 320;
 
-/// The size budget of a private function used once, which inlining removes.
-const ONCE: usize = 320;
+/// Size budget for a choosing body inlined where shape signals eliminate a
+/// closure, branch, or intermediate allocation.
+pub(super) const SHAPED: usize = 24;
 
-/// The size budget of a body inlined where that spares an object: a
-/// `match` of an option and what its arms do.
-const SHAPED: usize = 24;
-
-/// The type parameters, parameters and body of a function that may be inlined.
-type Inlined = (Vec<String>, Vec<Param>, Expr);
-
-/// A full application to inline: the function, its type arguments, its
-/// arguments in the order of its parameters, whether it is of another
-/// module, and whether the last argument was written first.
-struct Applied {
-    function: Inlined,
-    type_args: Vec<TypeRef>,
-    args: Vec<Expr>,
-    theirs: bool,
-    piped: bool,
-}
-
-/// Functions of a module that may be inlined: name → parameters and body.
-pub type Candidates = HashMap<String, Inlined>;
-
-/// The small functions of the built-in modules, as `generics` gives them,
-/// each asked for once. Those of the program's other modules stay calls:
-/// a body there may be written to be shared, as a `match` that is longer
-/// than its call. A projection, of any module of the build, is a path of
-/// field reads no longer than [`DEPTH`](super::project::DEPTH), which is
-/// inlined as a small body is.
-pub struct Foreign<'a> {
-    generics: Generics<'a>,
-    builtin: &'a dyn Fn(&str) -> bool,
-    found: RefCell<HashMap<(String, String), Option<Inlined>>>,
-    /// Those that choose, by a `match` or an `if`, what they give.
-    shaped: RefCell<HashMap<(String, String), Option<Inlined>>>,
-}
-
-impl<'a> Foreign<'a> {
-    pub fn new(generics: Generics<'a>, builtin: &'a dyn Fn(&str) -> bool) -> Self {
-        Foreign {
-            generics,
-            builtin,
-            found: RefCell::default(),
-            shaped: RefCell::default(),
-        }
-    }
-
-    /// The parameters and body of `name` of a built-in `module` when it is
-    /// plain pure code no bigger than `budget`, with a `match` only when
-    /// `choosing`: small, it is inlined at every call, as that makes the
-    /// module no bigger; one that chooses what it gives is bigger than its
-    /// call, and inlined only where that spares an object. Not `choosing`,
-    /// a projection: of a built-in module by its body, of another module of
-    /// the program by the summary its module exports, never by its body.
-    pub(super) fn body(&self, module: &str, name: &str, choosing: bool) -> Option<Inlined> {
-        let cache = if choosing { &self.shaped } else { &self.found };
-        let key = (module.to_owned(), name.to_owned());
-        if let Some(found) = cache.borrow().get(&key) {
-            return found.clone();
-        }
-        let budget = if choosing { SHAPED } else { SMALL };
-        let builtin = (self.builtin)(module);
-        let found = match (self.generics)(module, name) {
-            Some(Generic {
-                type_params,
-                dicts,
-                body,
-                ..
-            }) if builtin => match body.kind {
-                ExprKind::Lambda { params, body }
-                    if dicts.is_empty()
-                        && (params.iter()).all(|p| p.stage == Stage::Pure && simple(&p.pat))
-                        && ((size(&body) <= budget
-                            && plain(&body, choosing)
-                            && !calls(&body, module, name))
-                            || (!choosing && path(&params, &body).is_some())) =>
-                {
-                    Some((type_params, params, *body))
-                }
-                _ => None,
-            },
-            Some(Generic {
-                projection: Some(summary),
-                ..
-            }) if !choosing => Some(summarized(&summary)),
-            _ => None,
-        };
-        cache.borrow_mut().insert(key, found.clone());
-        found
-    }
-}
+/// Size budget for a non-matching built-in forwarding wrapper (such as
+/// `Option.product`) inlined when given a known data or lambda argument.
+pub(super) const WRAPPER: usize = 12;
 
 /// The function a projection summary describes: `fun $read -> $read.l₁.…`,
 /// typed as the summary says.
-fn summarized(summary: &Projection) -> Inlined {
+pub(super) fn summarized(summary: &Projection) -> (Vec<String>, Vec<Param>, Expr) {
     let span = Span::new(FileId::new(0), 0, 0);
     let x = "$read".to_owned();
     let mut body = Expr::new(ExprKind::Local(x.clone()), span);
@@ -140,112 +48,8 @@ fn summarized(summary: &Projection) -> Inlined {
     (summary.type_params.clone(), vec![param], body)
 }
 
-/// Small functions, projections, and private ones used once: inlining them
-/// makes the module no bigger. Functions that reference host-sensitive
-/// foreign bindings (`caller`, `combat`, `requires`, observable metamethods,
-/// or dynamic lookup) are declined so calling context and barriers survive.
-pub fn candidates(module: &str, items: &[Item], exported: &dyn Fn(&str) -> bool) -> Candidates {
-    let mut refs = HashMap::new();
-    for item in items {
-        item_refs(item, module, &mut refs);
-    }
-    let sensitive: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Foreign(f) if is_sensitive_foreign(f) => Some(f.name.as_str()),
-            _ => None,
-        })
-        .collect();
-    items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Value {
-                name,
-                type_params,
-                dicts,
-                body,
-                ..
-            } if dicts.is_empty() => match &body.kind {
-                ExprKind::Lambda { params, body }
-                    if params
-                        .iter()
-                        .all(|p| p.stage == Stage::Pure && simple(&p.pat))
-                        && {
-                            let once = size(body) <= ONCE
-                                && !exported(name)
-                                && refs.get(name.as_str()) == Some(&1);
-                            (size(body) <= SMALL || path(params, body).is_some() || once)
-                                && plain(body, once && has_con_match(body))
-                        }
-                        && !calls(body, module, name)
-                        && !sensitive.iter().any(|s| calls(body, module, s)) =>
-                {
-                    Some((
-                        name.clone(),
-                        (type_params.clone(), params.clone(), (**body).clone()),
-                    ))
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
-}
-
-/// Same-module private pure functions up to [`SHAPED`] nodes that either return
-/// data at every branch end or match a parameter directly, eligible for shaped
-/// inlining when their result is immediately taken apart or given a known data
-/// argument.
-pub fn shaped_candidates(
-    module: &str,
-    items: &[Item],
-    exported: &dyn Fn(&str) -> bool,
-    foreign: &Foreign<'_>,
-) -> Candidates {
-    let is_builtin = (foreign.builtin)(module);
-    let sensitive: Vec<&str> = items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Foreign(f) if is_sensitive_foreign(f) => Some(f.name.as_str()),
-            _ => None,
-        })
-        .collect();
-    items
-        .iter()
-        .filter_map(|item| match &item.kind {
-            ItemKind::Value {
-                name,
-                type_params,
-                dicts,
-                body,
-                ..
-            } if dicts.is_empty() && (is_builtin || !exported(name)) => match &body.kind {
-                ExprKind::Lambda { params, body }
-                    if !params.is_empty()
-                        && params
-                            .iter()
-                            .all(|p| p.stage == Stage::Pure && simple(&p.pat))
-                        && size(body) <= SHAPED
-                        && plain(body, true)
-                        && (super::known::ends_in_data(body)
-                            || params.iter().any(
-                                |p| matches!(&p.pat, Pat::Bind(x) if shaped::takes_apart(body, x)),
-                            ))
-                        && !calls(body, module, name)
-                        && !sensitive.iter().any(|s| calls(body, module, s)) =>
-                {
-                    Some((
-                        name.clone(),
-                        (type_params.clone(), params.clone(), (**body).clone()),
-                    ))
-                }
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
-}
-
+/// Whether `foreign` carries host-sensitive context or barrier annotations that
+/// forbid inlining callers across boundaries.
 pub(super) fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
     let a = &foreign.adapter;
     a.has_word("caller")
@@ -256,32 +60,6 @@ pub(super) fn is_sensitive_foreign(foreign: &IrForeign) -> bool {
         || a.has_word("secret_arg")
         || a.has_word_arg("metamethod", "observable")
         || a.has_word_arg("lookup", "dynamic")
-}
-
-/// How often each top-level value of `module` is named in `item`.
-fn item_refs<'a>(item: &'a Item, module: &str, out: &mut HashMap<&'a str, usize>) {
-    match &item.kind {
-        ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
-            refs(body, module, out);
-        }
-        ItemKind::Instance { methods, .. } => {
-            for (_, m) in methods {
-                refs(m, module, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn refs<'a>(e: &'a Expr, module: &str, out: &mut HashMap<&'a str, usize>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-    {
-        *out.entry(name.as_str()).or_default() += 1;
-    }
-    e.each_child(&mut |c| refs(c, module, out));
 }
 
 pub(super) fn simple(p: &Pat) -> bool {
@@ -300,27 +78,83 @@ pub(super) fn exits(e: &Expr) -> bool {
     found
 }
 
-/// Whether `e` contains a `match` whose patterns inspect a variant constructor
-/// (`Pat::Con`), so inlining a single-use private function can expose it to
-/// variant SROA or `List (Option Prim)` unboxing.
-fn has_con_match(e: &Expr) -> bool {
-    if let ExprKind::Match(_, arms) = &e.kind
-        && arms.iter().any(|a| matches!(a.pat, Pat::Con(..)))
-    {
-        return true;
+/// Compact single-pass purity summary of a candidate callee body.
+#[derive(Clone, Copy, Default)]
+pub(super) struct PuritySummary(u8);
+
+impl PuritySummary {
+    const CONTEXT_BARRIER: u8 = 1 << 0;
+    const DICT_OR_METHOD: u8 = 1 << 1;
+    const MATCH: u8 = 1 << 2;
+    const CON_MATCH: u8 = 1 << 3;
+
+    pub(super) fn has_context_barrier(self) -> bool {
+        (self.0 & Self::CONTEXT_BARRIER) != 0
     }
-    let mut found = false;
-    e.each_child(&mut |c| found |= has_con_match(c));
-    found
+
+    fn has(self, bit: u8) -> bool {
+        (self.0 & bit) != 0
+    }
+
+    fn set(&mut self, bit: u8) {
+        self.0 |= bit;
+    }
+
+    pub(super) fn plain_no_match(self) -> bool {
+        !self.has(Self::CONTEXT_BARRIER | Self::DICT_OR_METHOD | Self::MATCH)
+    }
+
+    pub(super) fn plain_choosing(self) -> bool {
+        !self.has(Self::CONTEXT_BARRIER | Self::DICT_OR_METHOD)
+    }
+
+    pub(super) fn plain_once(self) -> bool {
+        !self.has(Self::CONTEXT_BARRIER | Self::DICT_OR_METHOD)
+            && (!self.has(Self::MATCH) || self.has(Self::CON_MATCH))
+    }
+
+    pub(super) fn plain_for_cost(self) -> bool {
+        !self.has_context_barrier()
+    }
 }
 
-/// Whether a body is plain pure code: nothing that depends on where it
-/// runs (owners, handlers, services, dictionaries of its definition). When
-/// `choosing` is false, a `match` stays a call too: inlined at multiple sites
-/// it becomes statements, which cost more than the call; single-use private
-/// functions (`once`) and shaped combinators pass `choosing = true`.
-fn plain(e: &Expr, choosing: bool) -> bool {
-    let here = !matches!(
+/// Computes all inlining purity flags of `e` in a single AST pass, stopping
+/// early as soon as a hard context barrier (`Storage`, effects, loops, owners,
+/// handlers, early returns) is found.
+pub(super) fn analyze_purity(e: &Expr) -> PuritySummary {
+    fn visit(e: &Expr, out: &mut PuritySummary) {
+        if out.has_context_barrier() {
+            return;
+        }
+        if !context_free_node(e) {
+            out.set(PuritySummary::CONTEXT_BARRIER);
+            return;
+        }
+        match &e.kind {
+            ExprKind::Dicts(..) | ExprKind::Method { .. } => {
+                out.set(PuritySummary::DICT_OR_METHOD);
+            }
+            ExprKind::Match(_, arms) => {
+                out.set(PuritySummary::MATCH);
+                if !out.has(PuritySummary::CON_MATCH)
+                    && arms.iter().any(|a| matches!(a.pat, Pat::Con(..)))
+                {
+                    out.set(PuritySummary::CON_MATCH);
+                }
+            }
+            _ => {}
+        }
+        e.each_child(&mut |c| visit(c, out));
+    }
+    let mut out = PuritySummary::default();
+    visit(e, &mut out);
+    out
+}
+
+/// Whether `e` is free of context-dependent, effectful, looping, owner, or
+/// storage constructs that cannot be inlined across scopes.
+fn context_free_node(e: &Expr) -> bool {
+    !matches!(
         &e.kind,
         ExprKind::ControlLoop { .. }
             | ExprKind::LoopExit { .. }
@@ -335,8 +169,6 @@ fn plain(e: &Expr, choosing: bool) -> bool {
             | ExprKind::Task(_)
             | ExprKind::Await(_)
             | ExprKind::Abstract(..)
-            | ExprKind::Dicts(..)
-            | ExprKind::Method { .. }
             | ExprKind::Lift(..)
             | ExprKind::Perform { .. }
             | ExprKind::Unwrap(_)
@@ -345,11 +177,7 @@ fn plain(e: &Expr, choosing: bool) -> bool {
                 stage: Stage::Sync | Stage::Runtime,
                 ..
             }
-    );
-    let here = here && (choosing || !matches!(e.kind, ExprKind::Match(..)));
-    let mut children = true;
-    e.each_child(&mut |c| children &= plain(c, choosing));
-    here && children
+    )
 }
 
 pub(super) fn calls(e: &Expr, module: &str, name: &str) -> bool {
@@ -361,80 +189,42 @@ pub(super) fn calls(e: &Expr, module: &str, name: &str) -> bool {
     found
 }
 
-/// Inlines known full applications of `candidates` and of the small
-/// functions of other modules in `e`; `fresh` numbers the copies. Whether
-/// anything changed.
-pub fn inline(
-    e: &mut Expr,
-    module: &str,
-    candidates: &Candidates,
-    foreign: &Foreign,
-    fresh: &mut usize,
-    preserve_types: bool,
-) -> bool {
-    inline_depth(e, module, candidates, foreign, fresh, preserve_types, 0)
+/// Whether `e` reads a mutable `Var` or touches a `Storage` operation.
+pub(super) fn reads_mutable_var(e: &Expr) -> bool {
+    let mut found = matches!(e.kind, ExprKind::Var(_) | ExprKind::Storage(_));
+    if !found {
+        e.each_child(&mut |c| found |= reads_mutable_var(c));
+    }
+    found
 }
 
-fn inline_depth(
-    e: &mut Expr,
-    module: &str,
-    candidates: &Candidates,
-    foreign: &Foreign,
-    fresh: &mut usize,
-    preserve_types: bool,
-    depth: usize,
-) -> bool {
-    let mut changed = false;
-    e.each_child_mut(&mut |c| {
-        changed |= inline_depth(c, module, candidates, foreign, fresh, preserve_types, depth);
-    });
-    let Some(Applied {
-        function: (type_params, params, mut body),
-        type_args,
-        args,
-        theirs,
-        piped,
-    }) = full_application(e, module, candidates, foreign)
-    else {
-        return changed;
-    };
-    // the spans of another module are of its file
-    if theirs {
-        respan(&mut body, e.span);
+/// Whether `name` appears inside a deferred construct (lambda, loop, generator,
+/// handler, or task) inside `e`.
+pub(super) fn used_in_deferred(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Lambda { .. }
+        | ExprKind::Loop { .. }
+        | ExprKind::ControlLoop { .. }
+        | ExprKind::Generate { .. }
+        | ExprKind::Each { .. }
+        | ExprKind::Handle(_)
+        | ExprKind::Task(_) => e.uses(name) > 0,
+        _ => {
+            let mut inside = false;
+            e.each_child(&mut |c| inside |= used_in_deferred(c, name));
+            inside
+        }
     }
-    let (params, body) = prepare_lambda(&type_params, params, body, &type_args, e.span, fresh);
-    let mut stmts: Vec<Stmt> = params.iter().zip(args).map(|(p, a)| bind(p, a)).collect();
-    // the argument written first, of `a |> f`, is evaluated first
-    if piped {
-        stmts.rotate_right(1);
-    }
-    let ty = preserve_types
-        .then(|| e.ty.clone().or_else(|| body.ty.clone()))
-        .flatten();
-    *e = Expr::with_ty(ExprKind::Block(stmts, body), e.span, ty);
-    // Unwind short chains of small built-in forwarding wrappers (`Option.as_void`
-    // -> `Option.as_` -> `Option.map`) in the same round so shaped inlining and
-    // scalarization see the underlying combinator immediately.
-    if theirs && depth < 3 {
-        inline_depth(
-            e,
-            module,
-            candidates,
-            foreign,
-            fresh,
-            preserve_types,
-            depth + 1,
-        );
-    }
-    true
 }
 
+/// Instantiates type parameters and alpha-renames all binders of `(params, body)`
+/// with a fresh `$i<N>` suffix to preserve hygiene across inlined copies.
 pub(super) fn prepare_lambda(
     type_params: &[String],
     params: Vec<Param>,
     body: Expr,
     type_args: &[TypeRef],
-    span: flick_ir::Span,
+    span: Span,
     fresh: &mut usize,
 ) -> (Vec<Param>, Box<Expr>) {
     *fresh += 1;
@@ -461,29 +251,6 @@ pub(super) fn prepare_lambda(
     (params, body)
 }
 
-/// `f a b` or `b |> f a` of a candidate `f`, of the module or a small one
-/// of another, taking exactly the stages applied, all pure.
-fn full_application(
-    e: &Expr,
-    module: &str,
-    candidates: &Candidates,
-    foreign: &Foreign,
-) -> Option<Applied> {
-    let (m, name, type_args, args, piped) = applied_global(e)?;
-    let function = if m == module {
-        candidates.get(name).cloned()?
-    } else {
-        foreign.body(m, name, false)?
-    };
-    (args.len() == function.1.len()).then(|| Applied {
-        function,
-        type_args: type_args.to_vec(),
-        args: args.into_iter().cloned().collect(),
-        theirs: m != module,
-        piped,
-    })
-}
-
 /// `let pat = value`; a `()` or `_` parameter only evaluates its argument.
 pub(super) fn bind(param: &Param, value: Expr) -> Stmt {
     match &param.pat {
@@ -497,34 +264,4 @@ pub(super) fn bind(param: &Param, value: Expr) -> Stmt {
         }
         _ => Stmt::Expr(value),
     }
-}
-
-type AppliedGlobal<'a> = (&'a str, &'a str, &'a [TypeRef], Vec<&'a Expr>, bool);
-
-/// `f a b` or `b |> f a` of a top-level function, every stage pure: the
-/// function, its type arguments, and its arguments in the order of its
-/// parameters; whether the last one was written first, and so is evaluated
-/// first.
-fn applied_global(e: &Expr) -> Option<AppliedGlobal<'_>> {
-    let (mut head, mut piped) = (e, None);
-    if let ExprKind::App {
-        func,
-        arg,
-        stage: Stage::Pure,
-        arg_first: true,
-    } = &e.kind
-    {
-        (head, piped) = (func, Some(&**arg));
-    }
-    let (head, mut args) = head.pure_spine();
-    let ExprKind::Global {
-        module,
-        name,
-        type_args,
-    } = &head.kind
-    else {
-        return None;
-    };
-    args.extend(piped);
-    Some((module, name, type_args, args, piped.is_some()))
 }

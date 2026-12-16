@@ -1,39 +1,12 @@
-//! Helper routines for cost-guided trial substitution and argument inference.
+//! Helper routines for trial substitution and type-argument inference.
 
 use std::collections::BTreeMap;
 
 use crate::ir::{Expr, ExprKind};
 use flick_ir::TypeRef;
 
-use super::candidates::CostCallee;
+use super::candidates::Callee;
 use crate::opt::types::match_type;
-
-pub(super) fn record_fields_read_at_most_once(body: &Expr, name: &str) -> bool {
-    fn visit(e: &Expr, name: &str, seen: &mut Vec<String>, ok: &mut bool) {
-        if !*ok {
-            return;
-        }
-        if let ExprKind::Field(rec, rf) = &e.kind
-            && matches!(&rec.kind, ExprKind::Local(l) if l == name)
-        {
-            if seen.contains(&rf.label) {
-                *ok = false;
-            } else {
-                seen.push(rf.label.clone());
-            }
-            return;
-        }
-        if matches!(&e.kind, ExprKind::Local(l) if l == name) {
-            *ok = false;
-            return;
-        }
-        e.each_child(&mut |c| visit(c, name, seen, ok));
-    }
-    let mut seen = Vec::new();
-    let mut ok = true;
-    visit(body, name, &mut seen, &mut ok);
-    ok
-}
 
 pub(super) fn subst_local(e: &mut Expr, name: &str, replacement: &Expr) {
     if matches!(&e.kind, ExprKind::Local(l) if l == name) {
@@ -44,7 +17,7 @@ pub(super) fn subst_local(e: &mut Expr, name: &str, replacement: &Expr) {
 }
 
 pub(super) fn infer_type_args(
-    callee: &CostCallee,
+    callee: &Callee,
     args: &[&Expr],
     result_ty: Option<&TypeRef>,
 ) -> Vec<TypeRef> {

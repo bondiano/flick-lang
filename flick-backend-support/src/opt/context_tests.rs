@@ -373,10 +373,26 @@ fn inline_declines_storage_borrow_bodies() {
         },
         span: at,
     };
-    let candidates = super::inline::candidates("Test", &[item], &|_| false);
+    let eval_cfg = super::eval::EvalConfig::default();
+    let known = Known::of(&[]);
+    let ctx = super::OptimizeContext::minimal(
+        &|_| false,
+        &|_, _| None,
+        &|_, _| None,
+        &known,
+        &|_| false,
+        &eval_cfg,
+    );
+    let lookup = super::cost::candidates::CallLookup::new(
+        "Test",
+        &[item],
+        &ctx,
+        super::InlineBudget::default(),
+        true,
+    );
     assert!(
-        !candidates.contains_key("with_borrow"),
-        "storage borrow wrappers must not be inlined across scopes"
+        !lookup.contains("Test", "with_borrow"),
+        "storage borrow wrappers must not be inlined across scopes under any policy"
     );
 }
 
