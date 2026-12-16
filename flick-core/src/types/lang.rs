@@ -93,7 +93,15 @@ pub const ROLES_ABI: u32 = 1;
 
 /// Roles the compiler reads together: a provider declares all of a family or
 /// none of it.
-const FAMILIES: [&[Lang]; 2] = [
+const FAMILIES: [&[Lang]; 3] = [
+    &[
+        Lang::Into,
+        Lang::IntoMethod,
+        Lang::IntoIdentity,
+        Lang::From,
+        Lang::FromValue,
+        Lang::TryInto,
+    ],
     &[
         Lang::Generic,
         Lang::GenericSum,

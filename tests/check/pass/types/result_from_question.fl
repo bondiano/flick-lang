@@ -1,0 +1,49 @@
+module App.ResultFromQuestion exposing (..)
+
+type DbError = Offline
+type AppError = Database DbError
+
+instance From AppError DbError =
+  let from_value = Database
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+
+keep : Result e a -> Result e (Option a)
+let keep r = Ok (Some r?)
+
+convert : From b a => Result a Int -> Result b Int
+let convert r = Ok (r? + 1)
+
+type error Invalid = Invalid Int
+
+runtime : Result Invalid Int ->{; Invalid} Result AppError Int
+let runtime r = Ok (r? + 1)
+
+caught : Result Invalid Int ->{} Result Invalid Int
+let caught r = result { r? + 1 }
+
+optional : Option Int -> Option Int
+let optional o = Some (o? + 1)
+
+type Wrapper = Wrapper (Unit -> Int)
+
+retain : (Result Wrapper Int)^c -> (Result Wrapper Int)^c
+let retain r = Ok (r? + 1)
+
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+parse : String -> Result InputError Int
+let parse s = Ok ((try_into s)? + 1)
+
+parse_same : String -> Result Int.ParseError Int
+let parse_same s = Ok ((try_into s)? + 1)
+
+parse_runtime : String ->{} Result InputError Int
+let parse_runtime s = Ok ((try_into s)? + 1)
+
+parse_generic : (TryInto a Int e, From b e) => a -> Result b Int
+let parse_generic x = Ok ((try_into x)? + 1)

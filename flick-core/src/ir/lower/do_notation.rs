@@ -74,7 +74,7 @@ impl Lower<'_> {
                 let (pat, binder_types) =
                     pattern.map_or((Pat::Wild, Vec::new()), |p| self.pattern_typed(p));
                 let param_ty = pattern.and_then(|p| self.ir_type(p.range()));
-                let body = self.do_rest(rest, span);
+                let body = self.result_boundary(|lower| lower.do_rest(rest, span));
                 self.scope.truncate(mark);
                 let params = vec![Param {
                     pat,

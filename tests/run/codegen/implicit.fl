@@ -23,6 +23,27 @@ let value (Feet n) = n
 convert : Meters -> Feet
 let convert x = x
 
+type Box a = Box a
+
+type Minutes = Minutes Int
+type Seconds = Seconds Int
+
+instance Into Minutes Seconds =
+  let into (Minutes n) = Seconds (60 * n)
+
+@implicit
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+seconds : Box Seconds -> Int
+let seconds (Box (Seconds n)) = n
+
+nested : Box (Box Seconds) -> Int
+let nested (Box x) = seconds x
+
+keep : Box Minutes -> Box Minutes
+let keep = identity
+
 main : Unit ->{Host.Console} Unit
 let main () =
   let distance : Feet = Meters 2.0
@@ -39,3 +60,13 @@ let main () =
     pure (x ++ y)
   }
   Platform.stdout_line (show (value from_applicative))
+  let source = Box (Minutes 2)
+  Platform.stdout_line (show (seconds source))
+  Platform.stdout_line (show (seconds (into source)))
+  Platform.stdout_line (show (nested (Box source)))
+  Platform.stdout_line (show (nested (into (Box source))))
+  let number : Box Float = Box (7 : Int)
+  let Box widened = number
+  Platform.stdout_line (show (widened + 0.5))
+  let Box (Minutes minutes) = keep source
+  Platform.stdout_line (show minutes)
