@@ -57,11 +57,13 @@ impl Session {
                 roots.push(extra);
             }
         }
-        if let Some(cache) = external_cache {
+        let (mut diagnostics, compilation) = if let Some(cache) = external_cache {
             self.compile_roots_with(&roots, target_override, cache, true)
         } else {
             self.compile_roots(&roots, true, true)
-        }
+        };
+        self.suppress_signature_cascades(path, &mut diagnostics);
+        (diagnostics, compilation)
     }
 
     /// The file the last check read for the phrase module at `path`.
