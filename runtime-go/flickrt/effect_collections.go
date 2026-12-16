@@ -207,3 +207,8 @@ func EffectFilterMapOrFail(fb *Fiber, filter, orFail, task Value) Value {
 	}
 	return Fail(Apply(fb, orFail, value(r)))
 }
+
+// EffectAll runs the tasks by the concurrency given, the results in order.
+func EffectAll(fb *Fiber, concurrency, tasks Value) Value {
+	return byConcurrency(fb, concurrency, List(tasks))
+}

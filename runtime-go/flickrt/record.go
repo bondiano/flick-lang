@@ -487,3 +487,10 @@ func (s *Shape) Values(from Value, into []Value) {
 		into[i] = rv.Get(k)
 	}
 }
+
+func recordField(r RecordView, k string) Value {
+	if v, ok := r.Lookup(k); ok {
+		return v
+	}
+	return nil
+}

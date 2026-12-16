@@ -12,6 +12,7 @@ use flick_pretty::{Document, DocumentArena, Documentable, docvec};
 
 use super::go_type::{GoType, Typed};
 use super::layout::{INDENT, StmtItem, block, call, finish_stmts, param_list, single, statement};
+use super::list_tail::TailListAppend;
 use super::shape::Types;
 use super::transient_emit::ActiveSession;
 use super::{Gen, names};
@@ -35,6 +36,8 @@ pub(super) struct Tail<'a> {
     state: Option<&'static str>,
     /// Active transient session replacing parameter `param_idx` (`param_name`).
     session: Option<(usize, String, ActiveSession<'a>)>,
+    /// Active dead-version list-append accumulator replacing parameter `param_idx`.
+    list_append: Option<TailListAppend<'a>>,
 }
 
 impl<'a> Tail<'a> {
@@ -44,6 +47,17 @@ impl<'a> Tail<'a> {
             return None;
         }
         Some((acc.clone(), sess.clone()))
+    }
+
+    pub(super) fn exit_list_append_if_no_jump(
+        &self,
+        e: &Expr,
+    ) -> Option<(&'a str, TailListAppend<'a>)> {
+        let plan = self.list_append.as_ref()?;
+        if has_tail_call(e, &self.members, Calls::Direct) {
+            return None;
+        }
+        Some((self.vars[plan.param_idx], plan.clone()))
     }
 }
 
@@ -124,6 +138,7 @@ impl<'a> Gen<'a> {
             self.local_funcs.clone(),
             self.raw_origins.clone(),
             mem::take(&mut self.active_sessions),
+            mem::take(&mut self.scalar_refs),
             mem::replace(&mut self.in_go_loop, false),
         );
         let looping = target.filter(|t| {
@@ -162,8 +177,13 @@ impl<'a> Gen<'a> {
                 for ty in loop_types.iter().flatten() {
                     self.register_go_type(ty);
                 }
-                let (stmts, tail_session) =
+                let (mut stmts, tail_session) =
                     self.init_tail_vars(params, &heads, &vars, &loop_types, body, types);
+                let tail_list_append = if tail_session.is_none() {
+                    self.init_tail_list_append(params, &loop_types, body, &target, &mut stmts)
+                } else {
+                    None
+                };
                 let tail = Tail {
                     members: vec![(target, params.len())],
                     current: 0,
@@ -172,6 +192,7 @@ impl<'a> Gen<'a> {
                     types: loop_types,
                     state: None,
                     session: tail_session,
+                    list_append: tail_list_append,
                 };
                 self.in_go_loop = true;
                 let (inner, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
@@ -180,7 +201,6 @@ impl<'a> Gen<'a> {
                     .into_iter()
                     .map(StmtItem::from)
                     .chain(inner);
-                let mut stmts = stmts;
                 stmts.push(statement(a, docvec![a, "for ", block(a, body)]).into());
                 (heads, stmts)
             }
@@ -193,6 +213,7 @@ impl<'a> Gen<'a> {
             self.local_funcs,
             self.raw_origins,
             self.active_sessions,
+            self.scalar_refs,
             self.in_go_loop,
         ) = saved;
         result
@@ -258,13 +279,14 @@ impl<'a> Gen<'a> {
     /// variables, then the body in tail position.
     fn iteration(&mut self, params: &[Param], vars: &[&'a str], body: &Expr, tail: Tail<'a>) {
         let sess_idx = tail.session.as_ref().map(|(idx, ..)| *idx);
+        let list_idx = tail.list_append.as_ref().map(|p| p.param_idx);
         if let Some((_, ref acc, ref sess)) = tail.session {
             let mut s = sess.clone();
             s.alias_of = Some(acc.clone());
             self.active_sessions.insert(acc.clone(), s);
         }
         for (i, ((p, &var), go_ty)) in params.iter().zip(vars).zip(&tail.types).enumerate() {
-            if sess_idx == Some(i) {
+            if sess_idx == Some(i) || list_idx == Some(i) {
                 continue;
             }
             match &p.pat {
@@ -343,6 +365,7 @@ impl<'a> Gen<'a> {
             self.clear_schema_locals();
             self.local_funcs.clear();
             self.active_sessions.clear();
+            self.scalar_refs.clear();
             let tail = Tail {
                 members: members.clone(),
                 current: k,
@@ -351,6 +374,7 @@ impl<'a> Gen<'a> {
                 types: vec![None; vars.len()],
                 state: Some("state"),
                 session: None,
+                list_append: None,
             };
             let (stmts, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
             let stmts = a.concat(finish_stmts(a, stmts)).nest(a, INDENT);
@@ -404,11 +428,12 @@ impl<'a> Gen<'a> {
             return false;
         };
         let tail = self.tail.as_ref().expect("a jump is inside a loop");
-        let (vars, binds, tail_types, session) = (
+        let (vars, binds, tail_types, session, list_append) = (
             tail.vars.clone(),
             tail.binds.clone(),
             tail.types.clone(),
             tail.session.clone(),
+            tail.list_append.clone(),
         );
         let state = tail.state.filter(|_| j != tail.current);
         if let Some((sess_idx, acc_name, sess)) = session {
@@ -430,6 +455,10 @@ impl<'a> Gen<'a> {
                 state,
                 j,
             );
+            return true;
+        }
+        if let Some(plan) = list_append {
+            self.emit_tail_list_jump(&plan, &args, &vars, &binds, &tail_types);
             return true;
         }
         // a parameter passed on unchanged keeps its variable

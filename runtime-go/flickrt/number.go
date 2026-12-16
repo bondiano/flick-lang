@@ -327,3 +327,5 @@ func FieldString(v Value) string {
 	}
 	return v.(string)
 }
+
+func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }

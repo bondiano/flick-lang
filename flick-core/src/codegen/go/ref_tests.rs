@@ -31,16 +31,31 @@ let mk_poly = Ref.make _
 read_poly : Ref a ->{} a
 let read_poly = Ref.get _
 
+bump64 : Ref Int64 -> Int64 ->{} Int64
+let bump64 cell d =
+  Ref.set cell (Ref.get cell + d)
+  Ref.get cell
+
+bump_f : Ref Float -> Float ->{} Float
+let bump_f cell d =
+  Ref.set cell (Ref.get cell + d)
+  Ref.get cell
+
+flip_b : Ref Bool ->{} Bool
+let flip_b cell =
+  Ref.set cell (not (Ref.get cell))
+  Ref.get cell
+
 main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   let ci : Ref Int = Ref.make 0
   let total = count ci 5000
   let c64 : Ref Int64 = Ref.make (Int64.from_int 10)
-  Ref.set c64 (Ref.get c64 + Int64.from_int 5)
+  let r64 = bump64 c64 (Int64.from_int 5)
   let cf : Ref Float = Ref.make 1.5
-  Ref.set cf (Ref.get cf + 2.5)
+  let rf = bump_f cf 2.5
   let cb : Ref Bool = Ref.make false
-  Ref.set cb (not (Ref.get cb))
+  let rb = flip_b cb
   let j_out =
     match (
       Codec.encode_result (Codec.json Schema.number) 1.0,
@@ -57,11 +72,11 @@ let main () =
   Platform.stdout_line (
     show total
       ++ " "
-      ++ show (Ref.get c64)
+      ++ show r64
       ++ " "
-      ++ show (Ref.get cf)
+      ++ show rf
       ++ " "
-      ++ show (Ref.get cb)
+      ++ show rb
       ++ " "
       ++ j_out
       ++ " "
@@ -173,6 +188,79 @@ fn multi_fiber_program_never_emits_local_ref_and_keeps_modify_atomic() {
     );
 
     let want = "401\n";
+    assert_eq!(run_emitted_go(&dbg), want);
+    assert_eq!(run_emitted_go(&rel), want);
+}
+
+const NON_ESCAPING_SCALAR_REF_SRC: &str = r#"module App.Main exposing (main)
+
+import Host
+import Int64
+import Platform
+import Ref
+
+main : Unit ->{Host.Console, Async} Unit
+let main () =
+  let ci : Ref Int = Ref.make 0
+  let mut i = 0
+  while i < 10 do
+    Ref.set ci (Ref.get ci + i)
+    i = i + 1
+  let c64 : Ref Int64 = Ref.make (Int64.from_int 10)
+  Ref.set c64 (Ref.get c64 + Int64.from_int 5)
+  let cf : Ref Float = Ref.make 1.5
+  Ref.set cf (Ref.get cf + 2.5)
+  let cb : Ref Bool = Ref.make false
+  Ref.set cb (not (Ref.get cb))
+  let shared : Ref Int = Ref.make 1
+  scope s {
+    let f = Fiber.spawn s (fun _ -> ()) (task {
+      Ref.set shared (Ref.get shared + 2)
+    })
+    Fiber.join f
+  }
+  Platform.stdout_line (
+    show (Ref.get ci)
+      ++ " "
+      ++ show (Ref.get c64)
+      ++ " "
+      ++ show (Ref.get cf)
+      ++ " "
+      ++ show (Ref.get cb)
+      ++ " "
+      ++ show (Ref.get shared)
+  )
+"#;
+
+#[test]
+fn non_escaping_local_scalar_refs_unbox_even_in_multi_fiber_program() {
+    let (dbg, dbg_diags) = build_go_program(NON_ESCAPING_SCALAR_REF_SRC, false);
+    assert!(dbg_diags.is_empty(), "debug diagnostics: {dbg_diags:?}");
+    let (rel, rel_diags) = build_go_program(NON_ESCAPING_SCALAR_REF_SRC, true);
+    assert!(rel_diags.is_empty(), "release diagnostics: {rel_diags:?}");
+    let main_go = find_go_file(&rel, "m_App_Main.go");
+
+    assert!(
+        main_go.contains("var l_ci int32")
+            && main_go.contains("var l_c64 int64")
+            && main_go.contains("var l_cf float64")
+            && main_go.contains("var l_cb bool"),
+        "non-escaping scalar refs should unbox to plain Go locals:\n{main_go}"
+    );
+    assert!(
+        !main_go.contains("RefMakeInt64")
+            && !main_go.contains("RefMakeFloat")
+            && !main_go.contains("RefMakeBool"),
+        "unboxed scalar refs must not allocate runtime Ref cells:\n{main_go}"
+    );
+    assert!(
+        main_go.contains("flickrt.RefMakeInt(")
+            && main_go.contains("flickrt.RefGetInt(")
+            && main_go.contains("flickrt.RefSetInt("),
+        "fiber-captured Ref Int must remain an atomic runtime cell:\n{main_go}"
+    );
+
+    let want = "45 15 4 true 3\n";
     assert_eq!(run_emitted_go(&dbg), want);
     assert_eq!(run_emitted_go(&rel), want);
 }

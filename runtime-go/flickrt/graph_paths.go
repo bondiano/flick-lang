@@ -101,7 +101,6 @@ func (g *Graph) weights(fb *Fiber, cost Value, bad func(w float64) bool, message
 
 func negativeOrNaN(w float64) bool  { return math.IsNaN(w) || w < 0 }
 func nanOrMinusInf(w float64) bool  { return math.IsNaN(w) || math.IsInf(w, -1) }
-func finite(x float64) bool         { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 func overflows(w, sum float64) bool { return !math.IsInf(w, 1) && !finite(sum) }
 
 func pathResult(path, edges []int, distance float64, costs []Value) Value {

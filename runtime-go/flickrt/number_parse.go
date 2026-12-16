@@ -96,9 +96,3 @@ func NumberRemainder(y, x float64) float64 {
 	}
 	return r
 }
-
-// exactInt is an integral Float as a BigInt, every digit kept.
-func exactInt(x float64) *big.Int {
-	n, _ := new(big.Float).SetFloat64(x).Int(nil)
-	return n
-}

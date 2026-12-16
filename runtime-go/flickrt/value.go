@@ -328,6 +328,15 @@ func Rest(v Value, n int) Value { return v.([]Value)[n:] }
 // List is the elements of a list.
 func List(v Value) []Value { return v.([]Value) }
 
+func stringsOf(list Value) []string {
+	vs := List(list)
+	out := make([]string, len(vs))
+	for i, v := range vs {
+		out[i] = v.(string)
+	}
+	return out
+}
+
 // Curry2 is a Go function of two arguments as a Flick function of them.
 func Curry2(f func(*Fiber, Value, Value) Value) Fn2 { return f }
 

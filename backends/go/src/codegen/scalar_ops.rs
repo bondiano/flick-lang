@@ -1,7 +1,7 @@
 //! Built-in scalar `Eq`/`Ord`/`Hash`/`Show`/`Display` instance method and `Ord`
 //! operator lowering directly to typed Go operations.
 
-use flick_ir::{Arith, Dict, Expr, ExprKind, Lang, Lit, Num};
+use flick_ir::{Arith, Dict, Expr, ExprKind, Lang, Lit, Num, Stage};
 use flick_pretty::docvec;
 
 use super::Gen;
@@ -258,6 +258,36 @@ impl<'a> Gen<'a> {
             code: call(a, f, operands).into(),
             ty: Some(GoType::Scalar(n)),
         }
+    }
+
+    /// Returns the `Int` argument when `e` is a pure `show x` or `Int.to_string x`
+    /// call on an unboxed `Int`, enabling single-allocation `ConcatStringInt`.
+    pub(super) fn show_int_arg<'e>(&self, e: &'e Expr) -> Option<&'e Expr> {
+        let ExprKind::App {
+            func,
+            arg,
+            stage: Stage::Pure,
+            arg_first: false,
+        } = &e.kind
+        else {
+            return None;
+        };
+        if self.predict_go_type(arg, &[]) != Some(GoType::Scalar(Native::Int)) {
+            return None;
+        }
+        if resolve_scalar_method_head(func, self.input.lang)
+            == Some(ScalarMethod::Show(Native::Int))
+        {
+            return Some(arg.as_ref());
+        }
+        if let ExprKind::Global { module, name, .. } = &func.kind
+            && module == "Int"
+            && name == "to_string"
+            && self.input.own_module("Int").is_none()
+        {
+            return Some(arg.as_ref());
+        }
+        None
     }
 }
 
