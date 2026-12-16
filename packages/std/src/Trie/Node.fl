@@ -2,9 +2,7 @@
 /// without a native trie runtime (JS, VM, Wasm, and the reference model).
 private module Trie.Node exposing (..)
 
-import List
 import Option
-import Seq
 import String
 
 /// A ternary search tree over the UTF-16 code units of the keys: `left` and
