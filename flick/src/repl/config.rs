@@ -6,8 +6,8 @@ use std::str::FromStr;
 use std::time::Duration;
 use std::{env, fs, io};
 
-use flick_core::repl::{PrintLimits, PrintOptions};
 use flick_core::project::normalize;
+use flick_core::repl::{PrintLimits, PrintOptions};
 use serde::{Deserialize, Serialize};
 
 use super::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
@@ -30,11 +30,7 @@ impl ProjectContext {
     /// before `start_dir`; otherwise checks `start_dir` before the discovered
     /// project root.
     #[must_use]
-    pub fn resolve_relative_path(
-        &self,
-        path: &Path,
-        discovered_root: Option<&Path>,
-    ) -> PathBuf {
+    pub fn resolve_relative_path(&self, path: &Path, discovered_root: Option<&Path>) -> PathBuf {
         if path.is_absolute() {
             return normalize(path);
         }

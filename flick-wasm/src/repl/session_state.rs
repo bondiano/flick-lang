@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 
 use flick_core::iface::Interface;
-use flick_core::repl::{Session as CoreSession, SessionPhraseKind};
+use flick_core::repl::{RedefPlan, Session as CoreSession, SessionPhraseKind};
 use flick_core::sort::{sort_strs, sort_unstable_dyn};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -351,74 +351,7 @@ impl ReplSession {
     pub(super) fn apply_image_meta(&mut self, meta: &ReplImageMeta) -> Result<Value, String> {
         let mut fresh = self.fresh_session();
         for phrase in &meta.phrases {
-            match phrase.kind {
-                SavedPhraseKind::Handle => {
-                    let _ = fresh.enter_handle(&phrase.source);
-                }
-                SavedPhraseKind::Provide => {
-                    let _ = fresh.enter_provide(&phrase.source);
-                }
-                SavedPhraseKind::LetBang => {
-                    let mut lost_reasons = BTreeMap::new();
-                    for binder in &phrase.let_bang_binders {
-                        if let Some(info) = meta.lost_bindings.get(binder) {
-                            lost_reasons.insert(binder.clone(), info.reason.clone());
-                        }
-                    }
-                    if lost_reasons.is_empty() {
-                        fresh.enter(&phrase.source).map_err(|diags| {
-                            format!(
-                                "failed to restore let! phrase {}: {}",
-                                phrase.id,
-                                diags
-                                    .first()
-                                    .map_or("compile error", |d| d.message.as_str())
-                            )
-                        })?;
-                    } else {
-                        fresh
-                            .enter_lost_let_bang(phrase.id, &phrase.source, &lost_reasons)
-                            .map_err(|diags| {
-                                format!(
-                                    "failed to restore lost let! phrase {}: {}",
-                                    phrase.id,
-                                    diags
-                                        .first()
-                                        .map_or("compile error", |d| d.message.as_str())
-                                )
-                            })?;
-                    }
-                }
-                SavedPhraseKind::Redef => {
-                    if let Ok(flick_core::repl::RedefPlan::ValueSwap {
-                        targets,
-                        new_decl_source,
-                        ..
-                    }) = fresh.plan_redef(&phrase.source)
-                    {
-                        fresh.commit_redef_value(&targets, &new_decl_source);
-                    }
-                }
-                SavedPhraseKind::Import
-                | SavedPhraseKind::Declaration
-                | SavedPhraseKind::Expression => {
-                    let accepted = fresh.enter(&phrase.source).map_err(|diags| {
-                        format!(
-                            "failed to restore phrase {}: {}",
-                            phrase.id,
-                            diags
-                                .first()
-                                .map_or("compile error", |d| d.message.as_str())
-                        )
-                    })?;
-                    let mod_name = accepted.phrase.module.clone();
-                    let comp = accepted.compilation;
-                    if let Some(lost) = fresh.check_uses_lost_binding(&comp, &mod_name) {
-                        fresh.rollback_last();
-                        let _ = fresh.enter_lost_declaration(phrase.id, &phrase.source, &lost);
-                    }
-                }
-            }
+            restore_image_phrase(&mut fresh, phrase, &meta.lost_bindings)?;
         }
 
         let phrases_json: Vec<Value> = meta
@@ -460,4 +393,78 @@ impl ReplSession {
             "lostBindings": lost_json,
         }))
     }
+}
+
+fn restore_image_phrase(
+    fresh: &mut CoreSession,
+    phrase: &SavedReplPhrase,
+    lost_bindings: &BTreeMap<String, SavedLostInfo>,
+) -> Result<(), String> {
+    match phrase.kind {
+        SavedPhraseKind::Handle => {
+            let _ = fresh.enter_handle(&phrase.source);
+        }
+        SavedPhraseKind::Provide => {
+            let _ = fresh.enter_provide(&phrase.source);
+        }
+        SavedPhraseKind::LetBang => {
+            let mut lost_reasons = BTreeMap::new();
+            for binder in &phrase.let_bang_binders {
+                if let Some(info) = lost_bindings.get(binder) {
+                    lost_reasons.insert(binder.clone(), info.reason.clone());
+                }
+            }
+            if lost_reasons.is_empty() {
+                fresh.enter(&phrase.source).map_err(|diags| {
+                    format!(
+                        "failed to restore let! phrase {}: {}",
+                        phrase.id,
+                        diags
+                            .first()
+                            .map_or("compile error", |d| d.message.as_str())
+                    )
+                })?;
+            } else {
+                fresh
+                    .enter_lost_let_bang(phrase.id, &phrase.source, &lost_reasons)
+                    .map_err(|diags| {
+                        format!(
+                            "failed to restore lost let! phrase {}: {}",
+                            phrase.id,
+                            diags
+                                .first()
+                                .map_or("compile error", |d| d.message.as_str())
+                        )
+                    })?;
+            }
+        }
+        SavedPhraseKind::Redef => {
+            if let Ok(RedefPlan::ValueSwap {
+                targets,
+                new_decl_source,
+                ..
+            }) = fresh.plan_redef(&phrase.source)
+            {
+                fresh.commit_redef_value(&targets, &new_decl_source);
+            }
+        }
+        SavedPhraseKind::Import | SavedPhraseKind::Declaration | SavedPhraseKind::Expression => {
+            let accepted = fresh.enter(&phrase.source).map_err(|diags| {
+                format!(
+                    "failed to restore phrase {}: {}",
+                    phrase.id,
+                    diags
+                        .first()
+                        .map_or("compile error", |d| d.message.as_str())
+                )
+            })?;
+            let mod_name = accepted.phrase.module.clone();
+            let comp = accepted.compilation;
+            if let Some(lost) = fresh.check_uses_lost_binding(&comp, &mod_name) {
+                fresh.rollback_last();
+                let _ = fresh.enter_lost_declaration(phrase.id, &phrase.source, &lost);
+            }
+        }
+    }
+    Ok(())
 }

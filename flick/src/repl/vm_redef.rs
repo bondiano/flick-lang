@@ -212,10 +212,7 @@ impl VmReplEngine {
             };
         }
         self.session.commit_redef_value(targets, new_decl_source);
-        let target_module = targets
-            .first()
-            .map(|t| t.target_module.clone())
-            .unwrap_or_default();
+        let target_module = targets.first().map_or_default(|t| t.target_module.clone());
         self.compare_history
             .record_redef(target_module, new_decl_source.to_owned());
         self.record_vm_committed(SessionPhraseKind::Redef, new_decl_source);
@@ -478,12 +475,9 @@ impl VmReplEngine {
                 Some(&plan.new_inner_ty),
                 &empty_ctx,
                 &CAPTURE_LIMITS,
-            ) && let Ok(decl) = let_declaration_for_binder(
-                &plan.name,
-                &val,
-                Some(&plan.new_inner_ty),
-                &empty_ctx,
-            ) {
+            ) && let Ok(decl) =
+                let_declaration_for_binder(&plan.name, &val, Some(&plan.new_inner_ty), &empty_ctx)
+            {
                 self.compare_history.record_decl(new_module, decl.clone());
                 self.record_vm_committed(SessionPhraseKind::Declaration, &decl);
             }

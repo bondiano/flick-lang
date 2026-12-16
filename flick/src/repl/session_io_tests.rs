@@ -608,10 +608,7 @@ fn live_stash_and_load_preserves_multiline_string_with_stash_markers() {
     let mut err = Vec::new();
     let summary = run_eval_phrases(
         &mut fresh,
-        &[
-            format!(":load {}", stash_path.display()),
-            "s".to_owned(),
-        ],
+        &[format!(":load {}", stash_path.display()), "s".to_owned()],
         &mut out,
         &mut err,
         &LoopOptions::default(),
@@ -925,7 +922,7 @@ fn relative_load_resolves_against_explicit_project_and_invalid_manifest_fails_ev
 }
 
 #[test]
-fn stash_parse_and_live_replay_skip_non_state_commands_and_keep_state_commands() {
+fn stash_parse_skips_non_state_commands_and_keeps_state_commands() {
     let entries: Vec<TranscriptEntry> = [
         ("let f x = x + 1", false),
         (":?", true),
@@ -946,7 +943,7 @@ fn stash_parse_and_live_replay_skip_non_state_commands_and_keep_state_commands()
         (":set", true),
         (":backend", true),
         (":module", true),
-        (":set width 100", true),
+        (":set print-width 100", true),
         (":handle | Ask.ask () -> 42", true),
         (":provide File.node", true),
         (":redef let f x = x + 10", true),
@@ -970,7 +967,7 @@ fn stash_parse_and_live_replay_skip_non_state_commands_and_keep_state_commands()
         replayed,
         vec![
             "let f x = x + 1",
-            ":set width 100",
+            ":set print-width 100",
             ":handle | Ask.ask () -> 42",
             ":provide File.node",
             ":redef let f x = x + 10",
@@ -981,84 +978,92 @@ fn stash_parse_and_live_replay_skip_non_state_commands_and_keep_state_commands()
             ":restart",
         ]
     );
+}
 
-    #[cfg(feature = "vm")]
+#[cfg(feature = "vm")]
+#[test]
+fn stash_live_replay_skips_non_state_commands_and_keeps_state_commands() {
+    let stash_path = unique_tmp("filter-commands.fl");
+    let interrupt = Arc::new(AtomicBool::new(false));
     {
-        let stash_path = unique_tmp("filter-commands.fl");
-        let interrupt = Arc::new(AtomicBool::new(false));
-        {
-            let mut engine = super::vm_engine::VmReplEngine::new();
-            let mut out = Vec::new();
-            let mut err = Vec::new();
-            let summary = run_eval_phrases(
-                &mut engine,
-                &[
-                    "effect Ask = ask : Unit ->{} Int".to_owned(),
-                    ":handle | Ask.ask () -> 42".to_owned(),
-                    "let f x = x + 1".to_owned(),
-                    ":?".to_owned(),
-                    ":break f".to_owned(),
-                    ":jobs".to_owned(),
-                    ":t f".to_owned(),
-                    ":time 1 + 1".to_owned(),
-                    ":bc 1 + 1".to_owned(),
-                    ":set print-width 100".to_owned(),
-                    ":redef let f x = x + 100".to_owned(),
-                    format!(":stash {}", stash_path.display()),
-                ],
-                &mut out,
-                &mut err,
-                &LoopOptions::default(),
-                &interrupt,
-            )
-            .expect("live stash with mixed commands");
-            assert!(
-                !summary.had_error,
-                "stash session failed:\nstdout:\n{}\nstderr:\n{}",
-                String::from_utf8_lossy(&out),
-                String::from_utf8_lossy(&err)
-            );
-        }
-
-        let stash_text = fs::read_to_string(&stash_path).expect("read stashed file");
-        for skipped in [":?", ":break f", ":jobs", ":t f", ":time 1 + 1", ":bc 1 + 1"] {
-            assert!(
-                !stash_text.contains(skipped),
-                "expected non-state command `{skipped}` omitted from stash:\n{stash_text}"
-            );
-        }
-
-        let mut fresh = super::vm_engine::VmReplEngine::new();
+        let mut engine = super::vm_engine::VmReplEngine::new();
         let mut out = Vec::new();
         let mut err = Vec::new();
         let summary = run_eval_phrases(
-            &mut fresh,
+            &mut engine,
             &[
-                format!(":load {}", stash_path.display()),
-                "Ask.ask ()".to_owned(),
-                "f 1".to_owned(),
+                "effect Ask = ask : Unit ->{} Int".to_owned(),
+                ":handle | Ask.ask () -> 42".to_owned(),
+                "let f x = x + 1".to_owned(),
+                ":?".to_owned(),
+                ":break f".to_owned(),
+                ":jobs".to_owned(),
+                ":t f".to_owned(),
+                ":time 1 + 1".to_owned(),
+                ":bc 1 + 1".to_owned(),
+                ":set print-width 100".to_owned(),
+                ":redef let f x = x + 100".to_owned(),
+                format!(":stash {}", stash_path.display()),
             ],
             &mut out,
             &mut err,
             &LoopOptions::default(),
             &interrupt,
         )
-        .expect("live load filtered stash");
-        let stdout = String::from_utf8(out).expect("utf8 stdout");
-        let stderr = String::from_utf8(err).expect("utf8 stderr");
+        .expect("live stash with mixed commands");
         assert!(
             !summary.had_error,
-            "load failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+            "stash session failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&out),
+            String::from_utf8_lossy(&err)
         );
-        assert!(
-            stdout.contains("42 : Int") && stdout.contains("101 : Int"),
-            "expected `:handle` and `:redef` replayed cleanly, got:\n{stdout}"
-        );
-        assert!(
-            !stdout.contains("Flick REPL") && !stdout.contains("(no background jobs)"),
-            "expected non-state commands not replayed, got:\n{stdout}"
-        );
-
-        let _ = fs::remove_file(&stash_path);
     }
+
+    let stash_text = fs::read_to_string(&stash_path).expect("read stashed file");
+    for skipped in [
+        ":?",
+        ":break f",
+        ":jobs",
+        ":t f",
+        ":time 1 + 1",
+        ":bc 1 + 1",
+    ] {
+        assert!(
+            !stash_text.contains(skipped),
+            "expected non-state command `{skipped}` omitted from stash:\n{stash_text}"
+        );
+    }
+
+    let mut fresh = super::vm_engine::VmReplEngine::new();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut fresh,
+        &[
+            format!(":load {}", stash_path.display()),
+            "Ask.ask ()".to_owned(),
+            "f 1".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("live load filtered stash");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "load failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.contains("42 : Int") && stdout.contains("101 : Int"),
+        "expected `:handle` and `:redef` replayed cleanly, got:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Flick REPL") && !stdout.contains("(no background jobs)"),
+        "expected non-state commands not replayed, got:\n{stdout}"
+    );
+
+    let _ = fs::remove_file(&stash_path);
 }

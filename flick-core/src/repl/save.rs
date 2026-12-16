@@ -70,15 +70,15 @@ impl Session {
             config_file,
             workspace: self.project.workspace.clone(),
         };
-        scratch.target = self.target.clone();
-        scratch.external_host = self.external_host.clone();
+        scratch.target.clone_from(&self.target);
+        scratch.external_host.clone_from(&self.external_host);
         scratch.has_external_project = self.has_external_project;
-        scratch.packages = self.packages.clone();
+        scratch.packages.clone_from(&self.packages);
         scratch.package_selection = self.package_selection;
-        scratch.project_roots = self.project_roots.clone();
-        scratch.loaded_files = self.loaded_files.clone();
-        scratch.pinned_modules = self.pinned_modules.clone();
-        scratch.extra_interfaces = self.extra_interfaces.clone();
+        scratch.project_roots.clone_from(&self.project_roots);
+        scratch.loaded_files.clone_from(&self.loaded_files);
+        scratch.pinned_modules.clone_from(&self.pinned_modules);
+        scratch.extra_interfaces.clone_from(&self.extra_interfaces);
         scratch
     }
 
@@ -94,59 +94,14 @@ impl Session {
     pub fn render_saved_module(&self, module_name: &str) -> Result<String, String> {
         validate_module_name(module_name)?;
 
-        let mut import_lines: Vec<String> = Vec::new();
-        let mut import_set: BTreeSet<String> = BTreeSet::new();
-        let mut decl_entries: Vec<(usize, &str)> = Vec::new();
-        let mut session_items: Vec<SessionItem<'_>> = Vec::new();
-        let mut tainted_binders: BTreeSet<String> = BTreeSet::new();
-        let mut handles: Vec<&str> = Vec::new();
-        let mut provides: Vec<&str> = Vec::new();
-
-        for (idx, entry) in self.phrase_log.iter().enumerate() {
-            match entry.kind {
-                SessionPhraseKind::Import => {
-                    for line in entry.source.lines() {
-                        let trimmed = line.trim();
-                        if !trimmed.is_empty() && import_set.insert(trimmed.to_owned()) {
-                            import_lines.push(trimmed.to_owned());
-                        }
-                    }
-                }
-                SessionPhraseKind::Declaration | SessionPhraseKind::Redef => {
-                    let (_, defined) = extract_decl_keys_and_names(idx, &entry.source);
-                    let mut refs = collect_ident_tokens(&entry.source);
-                    for name in &defined {
-                        refs.remove(name);
-                    }
-                    let depends_on_let_bang =
-                        !tainted_binders.is_empty() && refs.iter().any(|r| tainted_binders.contains(r));
-                    if depends_on_let_bang && is_local_let_decl(&entry.source) {
-                        tainted_binders.extend(defined);
-                        session_items.push(SessionItem::LocalDecl(entry.source.as_str()));
-                    } else {
-                        for name in &defined {
-                            tainted_binders.remove(name);
-                        }
-                        decl_entries.push((idx, entry.source.as_str()));
-                    }
-                }
-                SessionPhraseKind::LetBang => {
-                    tainted_binders.extend(let_bang_binder_names(entry));
-                    session_items.push(SessionItem::LetBang(entry.source.as_str()));
-                }
-                SessionPhraseKind::Handle => handles.push(entry.source.as_str()),
-                SessionPhraseKind::Provide => provides.push(entry.source.as_str()),
-                SessionPhraseKind::Expression => {}
-            }
-        }
-
-        let retained = select_and_order_declarations(&decl_entries);
+        let mut partitioned = partition_phrase_log(&self.phrase_log);
+        let retained = select_and_order_declarations(&partitioned.decl_entries);
         let has_user_main = retained.iter().any(|d| d.defined_names.contains("main"));
 
         // Build a scratch session containing only the saved imports and retained
         // latest declarations so we can infer `session`'s exact effect/error row.
         let mut scratch = self.scratch_for_save();
-        for imp in &import_lines {
+        for imp in &partitioned.import_lines {
             let _ = scratch.enter(imp);
         }
         for decl in &retained {
@@ -166,50 +121,150 @@ impl Session {
             }
         }
 
-        let session_block =
-            if session_items.is_empty() && handles.is_empty() && provides.is_empty() {
-                None
-            } else {
-                let (sig_str, body_src, session_mods) =
-                    build_session_function(&mut scratch, &session_items, &handles, &provides)?;
-                extra_mods.extend(session_mods);
-                Some((sig_str, body_src))
-            };
+        let session_block = if partitioned.session_items.is_empty()
+            && partitioned.handles.is_empty()
+            && partitioned.provides.is_empty()
+        {
+            None
+        } else {
+            let (sig_str, body_src, session_mods) = build_session_function(
+                &mut scratch,
+                &partitioned.session_items,
+                &partitioned.handles,
+                &partitioned.provides,
+            )?;
+            extra_mods.extend(session_mods);
+            Some((sig_str, body_src))
+        };
 
-        for mod_name in extra_mods {
-            let imp = format!("import {mod_name}");
-            let already = import_lines.iter().any(|line| {
-                line == &imp
-                    || line
-                        .strip_prefix("import ")
-                        .and_then(|rest| rest.split_whitespace().next())
-                        == Some(mod_name.as_str())
-            });
-            if !already && import_set.insert(imp.clone()) {
-                import_lines.push(imp);
-            }
-        }
+        append_extra_module_imports(
+            &mut partitioned.import_lines,
+            &mut partitioned.import_set,
+            extra_mods,
+        );
 
-        let mut out = format!("module {module_name} exposing (..)\n");
-        if !import_lines.is_empty() {
-            out.push('\n');
-            for line in &import_lines {
-                let _ = writeln!(out, "{line}");
-            }
-        }
-        for block in &decl_blocks {
-            out.push('\n');
-            out.push_str(block);
-            out.push('\n');
-        }
-        if let Some((sig, body)) = session_block {
-            let _ = write!(out, "\nsession : {sig}\nlet session () =\n{body}");
-            if !has_user_main {
-                let _ = write!(out, "\nmain : {sig}\nlet main () = session ()\n");
-            }
-        }
-        Ok(out)
+        Ok(format_saved_module(
+            module_name,
+            &partitioned.import_lines,
+            &decl_blocks,
+            session_block.as_ref(),
+            has_user_main,
+        ))
     }
+}
+
+struct PartitionedPhraseLog<'a> {
+    import_lines: Vec<String>,
+    import_set: BTreeSet<String>,
+    decl_entries: Vec<(usize, &'a str)>,
+    session_items: Vec<SessionItem<'a>>,
+    handles: Vec<&'a str>,
+    provides: Vec<&'a str>,
+}
+
+fn partition_phrase_log(phrase_log: &[LoggedPhrase]) -> PartitionedPhraseLog<'_> {
+    let mut import_lines: Vec<String> = Vec::new();
+    let mut import_set: BTreeSet<String> = BTreeSet::new();
+    let mut decl_entries: Vec<(usize, &str)> = Vec::new();
+    let mut session_items: Vec<SessionItem<'_>> = Vec::new();
+    let mut tainted_binders: BTreeSet<String> = BTreeSet::new();
+    let mut handles: Vec<&str> = Vec::new();
+    let mut provides: Vec<&str> = Vec::new();
+
+    for (idx, entry) in phrase_log.iter().enumerate() {
+        match entry.kind {
+            SessionPhraseKind::Import => {
+                for line in entry.source.lines() {
+                    let trimmed = line.trim();
+                    if !trimmed.is_empty() && import_set.insert(trimmed.to_owned()) {
+                        import_lines.push(trimmed.to_owned());
+                    }
+                }
+            }
+            SessionPhraseKind::Declaration | SessionPhraseKind::Redef => {
+                let (_, defined) = extract_decl_keys_and_names(idx, &entry.source);
+                let mut refs = collect_ident_tokens(&entry.source);
+                for name in &defined {
+                    refs.remove(name);
+                }
+                let depends_on_let_bang =
+                    !tainted_binders.is_empty() && refs.iter().any(|r| tainted_binders.contains(r));
+                if depends_on_let_bang && is_local_let_decl(&entry.source) {
+                    tainted_binders.extend(defined);
+                    session_items.push(SessionItem::LocalDecl(entry.source.as_str()));
+                } else {
+                    for name in &defined {
+                        tainted_binders.remove(name);
+                    }
+                    decl_entries.push((idx, entry.source.as_str()));
+                }
+            }
+            SessionPhraseKind::LetBang => {
+                tainted_binders.extend(let_bang_binder_names(entry));
+                session_items.push(SessionItem::LetBang(entry.source.as_str()));
+            }
+            SessionPhraseKind::Handle => handles.push(entry.source.as_str()),
+            SessionPhraseKind::Provide => provides.push(entry.source.as_str()),
+            SessionPhraseKind::Expression => {}
+        }
+    }
+
+    PartitionedPhraseLog {
+        import_lines,
+        import_set,
+        decl_entries,
+        session_items,
+        handles,
+        provides,
+    }
+}
+
+fn append_extra_module_imports(
+    import_lines: &mut Vec<String>,
+    import_set: &mut BTreeSet<String>,
+    extra_mods: BTreeSet<String>,
+) {
+    for mod_name in extra_mods {
+        let imp = format!("import {mod_name}");
+        let already = import_lines.iter().any(|line| {
+            line == &imp
+                || line
+                    .strip_prefix("import ")
+                    .and_then(|rest| rest.split_whitespace().next())
+                    == Some(mod_name.as_str())
+        });
+        if !already && import_set.insert(imp.clone()) {
+            import_lines.push(imp);
+        }
+    }
+}
+
+fn format_saved_module(
+    module_name: &str,
+    import_lines: &[String],
+    decl_blocks: &[String],
+    session_block: Option<&(String, String)>,
+    has_user_main: bool,
+) -> String {
+    let mut out = format!("module {module_name} exposing (..)\n");
+    if !import_lines.is_empty() {
+        out.push('\n');
+        for line in import_lines {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    for block in decl_blocks {
+        out.push('\n');
+        out.push_str(block);
+        out.push('\n');
+    }
+    if let Some((sig, body)) = session_block {
+        let _ = write!(out, "\nsession : {sig}\nlet session () =\n{body}");
+        if !has_user_main {
+            let _ = write!(out, "\nmain : {sig}\nlet main () = session ()\n");
+        }
+    }
+    out
 }
 
 fn validate_module_name(name: &str) -> Result<(), String> {
@@ -533,8 +588,7 @@ fn build_session_function(
         match item {
             SessionItem::LetBang(raw) => {
                 let (pat, rhs) = split_let_bang_source(raw)?;
-                let is_eff =
-                    is_task_in_block(scratch, &stmts, &rhs, &classified_handles, provides);
+                let is_eff = is_task_in_block(scratch, &stmts, &rhs, &classified_handles, provides);
                 if is_eff {
                     stmts.push(format!("let {pat} = await ({rhs})"));
                 } else {
@@ -582,7 +636,15 @@ fn is_task_in_block(
     let probe_handlers: Vec<(&str, SaveHandlerKind)> = handlers
         .iter()
         .copied()
-        .filter(|(_, kind)| matches!(kind, SaveHandlerKind::Arms | SaveHandlerKind::Thunk { returns_task: false }))
+        .filter(|(_, kind)| {
+            matches!(
+                kind,
+                SaveHandlerKind::Arms
+                    | SaveHandlerKind::Thunk {
+                        returns_task: false
+                    }
+            )
+        })
         .collect();
     let ty = if !probe_handlers.is_empty() || !provides.is_empty() {
         let wrapped = render_wrapped_body(&probe_stmts, &probe_handlers, provides);

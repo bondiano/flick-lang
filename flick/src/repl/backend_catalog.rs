@@ -107,9 +107,10 @@ fn collect_wasm_backends(
     project_context: Option<&ProjectContext>,
     entries: &mut Vec<BackendEntry>,
 ) {
-    let start_dir = project_context
-        .map(|ctx| ctx.start_dir.clone())
-        .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let start_dir = project_context.map_or_else(
+        || env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+        |ctx| ctx.start_dir.clone(),
+    );
     let explicit = project_context.and_then(|ctx| ctx.explicit_project.as_deref());
     let host = FsHost::in_dir(start_dir);
     let mut sources = SourceMap::default();
@@ -170,9 +171,10 @@ pub fn resolve_cli_backend_with_project(
     }
     #[cfg(feature = "wasm-backends")]
     {
-        let start_dir = project_context
-            .map(|ctx| ctx.start_dir.clone())
-            .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        let start_dir = project_context.map_or_else(
+            || env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            |ctx| ctx.start_dir.clone(),
+        );
         let explicit = project_context.and_then(|ctx| ctx.explicit_project.as_deref());
         let host = FsHost::in_dir(start_dir);
         let mut sources = SourceMap::default();

@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::repl::{PrintOptions, PrintableValue, Session, TypePrintContext};
+use flick_core::source::FileId;
+use flick_core::syntax::parse;
 use flick_core::types::Type;
 
 use super::format::{printable_values_agree, render_compare_table, rows_agree};
@@ -347,7 +349,7 @@ fn literalizes_multi_field_and_nested_records_with_semicolon_separators() {
     let nested_decl =
         let_declaration_for_binder("r", &nested, None, &ctx).expect("nested record decl");
     assert_eq!(nested_decl, "let r = { x = { a = 1; b = 2 }; y = 3 }");
-    let parsed = flick_core::syntax::parse(&nested_decl, flick_core::source::FileId::default());
+    let parsed = parse(&nested_decl, FileId::default());
     assert!(
         parsed.diagnostics.is_empty(),
         "synthesized record literal must parse cleanly, got: {:?}",
@@ -412,7 +414,9 @@ fn explicit_project_context_flows_into_compare_and_non_vm_sessions() {
         let mut session = Session::with_target(target);
         attach_graph(&mut session, proj_dir.path());
         assert!(
-            session.loaded_module_names().contains(&"Demo.Math".to_owned()),
+            session
+                .loaded_module_names()
+                .contains(&"Demo.Math".to_owned()),
             "expected {target} session to preload Demo.Math, got: {:?}",
             session.loaded_module_names()
         );

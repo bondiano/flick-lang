@@ -238,17 +238,16 @@ fn open_one_target(
 
 #[cfg(feature = "vm")]
 fn open_vm_target(config: &CompareConfig) -> TargetBackend {
-    let mut vm = match config.project_context.clone() {
-        Some(ctx) => VmReplEngine::with_project(config.print_options, ctx),
-        None => {
-            let mut vm = VmReplEngine::with_print_options(config.print_options);
-            // phrases see what the project declares, or outside one `std` with its
-            // prelude, as the other backends' sessions do
-            if let Ok(dir) = env::current_dir() {
-                attach_graph(&mut vm.session, &dir);
-            }
-            vm
+    let mut vm = if let Some(ctx) = config.project_context.clone() {
+        VmReplEngine::with_project(config.print_options, ctx)
+    } else {
+        let mut vm = VmReplEngine::with_print_options(config.print_options);
+        // phrases see what the project declares, or outside one `std` with its
+        // prelude, as the other backends' sessions do
+        if let Ok(dir) = env::current_dir() {
+            attach_graph(&mut vm.session, &dir);
         }
+        vm
     };
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);

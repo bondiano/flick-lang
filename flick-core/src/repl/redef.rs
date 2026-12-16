@@ -379,9 +379,7 @@ impl Session {
         if touched_loaded {
             self.rebuild_extra_interfaces();
         }
-        let target_module = targets
-            .first()
-            .map_or_default(|t| t.target_module.clone());
+        let target_module = targets.first().map_or_default(|t| t.target_module.clone());
         self.push_phrase_log(
             target_module,
             super::phrase_log::SessionPhraseKind::Redef,

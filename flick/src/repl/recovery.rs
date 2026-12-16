@@ -101,6 +101,7 @@ impl SessionLog {
 
     /// Reconstructs a [`SessionLog`] from pre-numbered entries (such as a
     /// loaded VM image snapshot), advancing `next_id` past the highest ID.
+    #[cfg(feature = "vm")]
     #[must_use]
     pub fn from_entries(entries: Vec<SessionLogEntry>) -> Self {
         let next_id = entries.iter().map(|entry| entry.id).max().unwrap_or(0);
@@ -558,12 +559,9 @@ pub fn flatten_redef_preamble(steps: &[PreambleStep]) -> Vec<PreambleStep> {
                 });
             }
             PreambleStep::Redef(src) => {
-                apply_redef_slot(
-                    &mut out,
-                    src,
-                    PreambleStep::Decl,
-                    |slot_step, new_src| *slot_step = PreambleStep::Decl(new_src),
-                );
+                apply_redef_slot(&mut out, src, PreambleStep::Decl, |slot_step, new_src| {
+                    *slot_step = PreambleStep::Decl(new_src);
+                });
             }
             PreambleStep::Handle(_) | PreambleStep::Provide(_) => {
                 out.push(FlattenedSlot::Other {

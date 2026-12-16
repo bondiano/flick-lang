@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use flick_core::ir::memory::Name;
 use flick_core::project::{self, Compilation, normalize};
-use flick_core::repl::{Session, SessionPhraseKind};
+use flick_core::repl::{RedefPlan, Session, SessionPhraseKind};
 use flick_core::source::SourceMap;
 use serde::{Deserialize, Serialize};
 
@@ -437,58 +437,68 @@ fn rebuild_session_from_meta(
     }
 
     for phrase in &meta.phrases {
-        match phrase.kind {
-            SavedPhraseKind::Handle => {
-                let _ = fresh_session.enter_handle(&phrase.source);
-            }
-            SavedPhraseKind::Provide => {
-                let _ = fresh_session.enter_provide(&phrase.source);
-            }
-            SavedPhraseKind::LetBang => {
-                let mut lost_reasons = BTreeMap::new();
-                for binder in &phrase.let_bang_binders {
-                    if let Some(info) = meta.lost_bindings.get(binder) {
-                        lost_reasons.insert(binder.clone(), info.reason.clone());
-                    }
+        restore_image_phrase(&mut fresh_session, phrase, &meta.lost_bindings, color)?;
+    }
+    Ok((fresh_session, restored_loaded_files))
+}
+
+fn restore_image_phrase(
+    fresh_session: &mut Session,
+    phrase: &SavedReplPhrase,
+    lost_bindings: &BTreeMap<String, SavedLostInfo>,
+    color: bool,
+) -> Result<(), String> {
+    match phrase.kind {
+        SavedPhraseKind::Handle => {
+            let _ = fresh_session.enter_handle(&phrase.source);
+        }
+        SavedPhraseKind::Provide => {
+            let _ = fresh_session.enter_provide(&phrase.source);
+        }
+        SavedPhraseKind::LetBang => {
+            let mut lost_reasons = BTreeMap::new();
+            for binder in &phrase.let_bang_binders {
+                if let Some(info) = lost_bindings.get(binder) {
+                    lost_reasons.insert(binder.clone(), info.reason.clone());
                 }
-                if !lost_reasons.is_empty() {
-                    if let Err(diags) =
-                        fresh_session.enter_lost_let_bang(phrase.id, &phrase.source, &lost_reasons)
-                    {
-                        return Err(super::vm_errors::render_diagnostics(
-                            &fresh_session,
-                            &diags,
-                            color,
-                        ));
-                    }
-                } else if let Err(diags) = fresh_session.enter(&phrase.source) {
+            }
+            if !lost_reasons.is_empty() {
+                if let Err(diags) =
+                    fresh_session.enter_lost_let_bang(phrase.id, &phrase.source, &lost_reasons)
+                {
                     return Err(super::vm_errors::render_diagnostics(
-                        &fresh_session,
+                        fresh_session,
                         &diags,
                         color,
                     ));
                 }
+            } else if let Err(diags) = fresh_session.enter(&phrase.source) {
+                return Err(super::vm_errors::render_diagnostics(
+                    fresh_session,
+                    &diags,
+                    color,
+                ));
             }
-            SavedPhraseKind::Redef => match fresh_session.plan_redef(&phrase.source) {
-                Ok(flick_core::repl::RedefPlan::ValueSwap {
-                    targets,
-                    new_decl_source,
-                    ..
-                }) => {
-                    fresh_session.commit_redef_value(&targets, &new_decl_source);
-                }
-                Ok(_) => {}
-                Err(diags) => {
-                    return Err(super::vm_errors::render_diagnostics(
-                        &fresh_session,
-                        &diags,
-                        color,
-                    ));
-                }
-            },
-            SavedPhraseKind::Import
-            | SavedPhraseKind::Declaration
-            | SavedPhraseKind::Expression => match fresh_session.enter(&phrase.source) {
+        }
+        SavedPhraseKind::Redef => match fresh_session.plan_redef(&phrase.source) {
+            Ok(RedefPlan::ValueSwap {
+                targets,
+                new_decl_source,
+                ..
+            }) => {
+                fresh_session.commit_redef_value(&targets, &new_decl_source);
+            }
+            Ok(_) => {}
+            Err(diags) => {
+                return Err(super::vm_errors::render_diagnostics(
+                    fresh_session,
+                    &diags,
+                    color,
+                ));
+            }
+        },
+        SavedPhraseKind::Import | SavedPhraseKind::Declaration | SavedPhraseKind::Expression => {
+            match fresh_session.enter(&phrase.source) {
                 Ok(accepted) => {
                     let mod_name = accepted.phrase.module.clone();
                     let comp = accepted.compilation;
@@ -500,13 +510,13 @@ fn rebuild_session_from_meta(
                 }
                 Err(diags) => {
                     return Err(super::vm_errors::render_diagnostics(
-                        &fresh_session,
+                        fresh_session,
                         &diags,
                         color,
                     ));
                 }
-            },
+            }
         }
     }
-    Ok((fresh_session, restored_loaded_files))
+    Ok(())
 }

@@ -1,3 +1,4 @@
+use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -400,7 +401,7 @@ fn redef_and_hotswap_survive_save_compare_restart_and_backend_switch() {
     );
     assert_eq!(host.redef_mode(), RedefMode::Hotswap);
 
-    let saved = std::fs::read_to_string(&redef_save_path).expect("read SavedRedef.fl");
+    let saved = fs::read_to_string(&redef_save_path).expect("read SavedRedef.fl");
     assert!(
         saved.contains("let f x = x + 100"),
         "expected :save to contain redefined f, got:\n{saved}"
@@ -410,7 +411,7 @@ fn redef_and_hotswap_survive_save_compare_restart_and_backend_switch() {
         "expected :save to drop old f definition, got:\n{saved}"
     );
 
-    let saved2 = std::fs::read_to_string(&hotswap_save_path).expect("read SavedHotswap.fl");
+    let saved2 = fs::read_to_string(&hotswap_save_path).expect("read SavedHotswap.fl");
     assert!(
         saved2.contains("let f x = x + 200"),
         "expected :save to contain hotswapped f, got:\n{saved2}"
@@ -457,8 +458,12 @@ fn redef_replays_updated_body_onto_mock_non_vm_backend_on_switch() {
             if name != "lit" {
                 return Err(format!("unknown backend {name}"));
             }
-            let (engine, _killed) =
-                open_killable_literal("lit", LiteralSession::live(), false, Duration::from_secs(1))?;
+            let (engine, _killed) = open_killable_literal(
+                "lit",
+                LiteralSession::live(),
+                false,
+                Duration::from_secs(1),
+            )?;
             Ok(Box::new(engine))
         }),
     );
