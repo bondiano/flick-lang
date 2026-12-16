@@ -13,7 +13,8 @@ use flick_test_backend::session::LiteralSession;
 use super::backend_switch::SwitchingReplEngine;
 use super::engine::{EngineResponse, ReplEngine};
 use super::measure::{
-    format_seconds, median_and_iqr, parse_alloc_args, parse_profile_args, parse_time_args,
+    expr_after_measure_flags, format_seconds, median_and_iqr, parse_alloc_args, parse_profile_args,
+    parse_time_args,
 };
 use super::recovery_tests::{eval_plain, open_killable_literal};
 #[cfg(feature = "vm")]
@@ -249,4 +250,132 @@ fn time_reports_vm_counts_replay_build_run_split_and_non_vm_unavailable_notices(
         other => panic!("expected unavailable message for :profile, got {other:?}"),
     }
     host.shutdown().expect("shutdown");
+}
+
+#[test]
+fn measure_arg_parsers_support_quoted_folded_paths_end_of_options_and_comments() {
+    // Quoted `--folded` paths containing spaces (space-separated and `=` forms).
+    let p1 = parse_profile_args(r#"--folded "/tmp/a b/out.folded" 1 + 2"#).expect("quoted space");
+    assert_eq!(
+        p1.folded.as_deref().and_then(|p| p.to_str()),
+        Some("/tmp/a b/out.folded")
+    );
+    assert_eq!(p1.expr, "1 + 2");
+
+    let p2 = parse_profile_args(r#"--folded="/tmp/a b/out.folded" 1 + 2"#).expect("quoted =");
+    assert_eq!(
+        p2.folded.as_deref().and_then(|p| p.to_str()),
+        Some("/tmp/a b/out.folded")
+    );
+    assert_eq!(p2.expr, "1 + 2");
+
+    let p3 = parse_profile_args("--folded '/tmp/c d/out.folded' 1 + 2").expect("single quoted");
+    assert_eq!(
+        p3.folded.as_deref().and_then(|p| p.to_str()),
+        Some("/tmp/c d/out.folded")
+    );
+    assert_eq!(p3.expr, "1 + 2");
+    assert!(parse_profile_args(r#"--folded "/tmp/unterminated 1 + 2"#).is_err());
+
+    assert_eq!(
+        expr_after_measure_flags(":profile", r#"--folded "/tmp/a b/out.folded" 1 + 2"#),
+        Some("1 + 2")
+    );
+    assert_eq!(
+        expr_after_measure_flags(":profile", r#"--folded="/tmp/a b/out.folded" 1 + 2"#),
+        Some("1 + 2")
+    );
+
+    // `--` end-of-options separator consumes `--`.
+    let t_sep = parse_time_args("--runs 2 -- 1 + 2").expect("time --");
+    assert_eq!(t_sep.runs, 2);
+    assert_eq!(t_sep.expr, "1 + 2");
+    assert_eq!(parse_time_args("-- 1 + 2").expect("bare --").expr, "1 + 2");
+    assert!(parse_time_args("--").is_err());
+    assert_eq!(
+        parse_alloc_args("-- [1, 2]").expect("alloc --").expr,
+        "[1, 2]"
+    );
+    assert_eq!(
+        parse_profile_args("-- fib 10").expect("profile --").expr,
+        "fib 10"
+    );
+
+    // Flick `-- comment\n<expr>` line comments stop flag parsing and keep the comment.
+    let t_comment = parse_time_args("-- comment\n1 + 2").expect("time comment");
+    assert_eq!(t_comment.runs, 1);
+    assert_eq!(t_comment.expr, "-- comment\n1 + 2");
+    assert_eq!(
+        parse_alloc_args("-- note\n[1, 2]")
+            .expect("alloc comment")
+            .expr,
+        "-- note\n[1, 2]"
+    );
+    assert_eq!(
+        parse_profile_args("-- note\nfib 10")
+            .expect("profile comment")
+            .expr,
+        "-- note\nfib 10"
+    );
+    assert_eq!(
+        expr_after_measure_flags(":time", "-- comment\n1 + 2"),
+        Some("-- comment\n1 + 2")
+    );
+    assert_eq!(
+        expr_after_measure_flags(":time", "-- 1 + 2"),
+        Some("1 + 2")
+    );
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn profile_creates_missing_parent_dirs_for_quoted_path_and_uses_one_based_lines() {
+    let mut engine = VmReplEngine::with_print_options(PrintOptions::plain());
+    let def = "let rec fib n = if n <= 1 then n else fib (n - 1) + fib (n - 2)";
+    assert!(matches!(
+        eval_plain(&mut engine, def),
+        EngineResponse::Output { .. }
+    ));
+
+    // `:time` with a Flick `-- comment\n1 + 2` evaluates cleanly.
+    match engine.measure_time("-- comment\n1 + 2", Arc::new(AtomicBool::new(false))) {
+        EngineResponse::Output {
+            result: Some(text), ..
+        } => assert!(text.contains("3 : Int"), "{text}"),
+        other => panic!("expected :time with comment to succeed, got {other:?}"),
+    }
+
+    // `:profile --folded` with a quoted path containing spaces and missing parent dirs.
+    let tmp_dir = super::backend_session::TempSessionDir::create("profile-nested").expect("tmp");
+    let folded_path = tmp_dir
+        .path()
+        .join("nested dir")
+        .join("sub dir")
+        .join("fib.folded");
+    let args = format!(
+        "--interval 8 --folded \"{}\" fib 12",
+        folded_path.display()
+    );
+    let resp = engine.measure_profile(&args, Arc::new(AtomicBool::new(false)));
+    let text = match resp {
+        EngineResponse::Output {
+            result: Some(text), ..
+        } => text,
+        other => panic!("expected Output from :profile with nested quoted path, got {other:?}"),
+    };
+    assert!(text.contains("144 : Int"), "{text}");
+    assert!(
+        !text.contains(":0)"),
+        "profile output must use 1-based line numbers, never `:0`:\n{text}"
+    );
+    assert!(
+        text.contains("Repl.P1.fib (<repl:1>:1)"),
+        "expected single-line `fib` to report `<repl:1>:1`:\n{text}"
+    );
+
+    let folded = fs::read_to_string(&folded_path).expect("folded file created in nested dir");
+    assert!(!folded.contains(":0)"), "folded file had `:0`:\n{folded}");
+    assert!(folded.contains("Repl.P1.fib (<repl:1>:1)"), "{folded}");
+
+    engine.shutdown().expect("shutdown");
 }
