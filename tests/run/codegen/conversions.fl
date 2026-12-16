@@ -65,6 +65,18 @@ let byte = checked
 decimal : String -> Result Int.ParseError Int
 let decimal = try_into
 
+type InputError = BadNumber Int.ParseError
+  deriving Show
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+parse : String -> Result InputError Int
+let parse s = Ok ((try_into s)? + 1)
+
+parse_same : String -> Result Int.ParseError Int
+let parse_same s = Ok ((try_into s)? + 1)
+
 main : Unit ->{Host.Console} Unit
 let main () =
   Platform.stdout_line (show (seconds (from_value (Minutes 2))))
@@ -82,3 +94,5 @@ let main () =
   Platform.stdout_line (show (List.map byte [-1, 0, 255, 256]))
   Platform.stdout_line (show (List.map decimal ["12", "12x", " +12 ", "-2147483648", "2147483648"]))
   Platform.stdout_line (show (List.map port [0, 80]))
+  Platform.stdout_line (show (List.map parse ["12", "12x"]))
+  Platform.stdout_line (show (List.map parse_same ["12", "12x"]))

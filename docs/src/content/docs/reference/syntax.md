@@ -985,6 +985,20 @@ increment : Result DbError Int -> Result AppError Int
 let increment r = Ok (r? + 1)
 ```
 
+Here the expected `Int` fixes the destination of `try_into`. Together with
+`String` this determines `Int.ParseError`. Only then does `?` select
+`From InputError Int.ParseError`. Calling `read_next "12"` gives `Ok 13`.
+
+```flick
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+read_next : String -> Result InputError Int
+let read_next s = Ok ((try_into s)? + 1)
+```
+
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,
 the function `Bool -> Bool`: `List.map not flags`, `Atom.update open not`. As

@@ -6,6 +6,7 @@
 //! through `From` only when the error types differ.
 
 use super::Checker;
+use super::classes::args_of;
 use super::sugar_lints::unparen;
 use super::ty::Type;
 use super::typing::{Range, range};
@@ -165,11 +166,21 @@ impl Checker<'_> {
             return false;
         }
         let source_head = self.whnf(source);
+        // The success context can still determine the error of try_into
+        // through its functional dependency. Do not bind it to the outer
+        // error (or an error row) before that context has been checked.
+        let pending = source_head.inference_meta_root().is_some_and(|meta| {
+            self.classes.wanted.iter().any(|w| {
+                args_of(&w.constraint, Lang::TryInto).is_some_and(|args| {
+                    matches!(&args[..], [_, _, err] if self.whnf(err).inference_meta_root() == Some(meta))
+                })
+            })
+        });
         if stage.pure.is_none()
             && stage.only_sync.is_none()
             && (self.error_label(&source_head).is_some()
                 || self.errors_row(&source_head).is_some()
-                || source_head.inference_meta_root().is_some())
+                || (!pending && source_head.inference_meta_root().is_some()))
         {
             return false;
         }
@@ -180,7 +191,7 @@ impl Checker<'_> {
             .as_ref()
             .map_or_else(|| target.clone(), |c| self.data_field(target, c));
         let span = self.span(node);
-        let conversion = if self.unifies(source, target) {
+        let conversion = if !pending && self.unifies(source, target) {
             self.check_error_field(&field, &expected, span);
             None
         } else {
@@ -198,9 +209,10 @@ impl Checker<'_> {
             }
             self.check_error_field(&field, source, span);
             self.check_error_field(target, &expected, span);
-            self.want(
+            self.want_question(
                 Type::apps(Type::lang(Lang::From), [target.clone(), source.clone()]),
                 at,
+                node.range(),
             );
             Some(range(at))
         };

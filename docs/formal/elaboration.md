@@ -534,6 +534,12 @@ the dictionary for `From B A`. Resolve it at `?`. Only the failure arm
 applies it, once. The success arm binds `y : τ` without a conversion.
 Both early returns check the outstanding ownership and capture obligations.
 
+For `(try_into x)?`, the success context may still determine the destination.
+Allow the functional dependency of `TryInto` to determine its error first.
+Source and target errors need no conversion dictionary when they become
+equal. This discharges only the obligation introduced by `?` and gives no
+evidence for a standalone `From A A`.
+
 The implementation (`ir/lower/question.rs`) evaluates the operand once,
 matches it and uses a lexical `LoopExit` to leave the nearest function's
 one-shot `ControlLoop`. A lambda or `do` continuation has its own boundary.

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: de502374d1e64054
+source_hash: c5feb79d9f0a105c
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -1019,6 +1019,20 @@ instance From AppError DbError =
 
 increment : Result DbError Int -> Result AppError Int
 let increment r = Ok (r? + 1)
+```
+
+Здесь ожидаемый тип `Int` определяет результат `try_into`, а пара `String` и
+`Int` определяет ошибку `Int.ParseError`. Только после этого `?` выбирает
+`From InputError Int.ParseError`. Вызов `read_next "12"` даёт `Ok 13`.
+
+```flick
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+read_next : String -> Result InputError Int
+let read_next s = Ok ((try_into s)? + 1)
 ```
 
 `todo` (с необязательной строкой после него) — выражение любого типа, а

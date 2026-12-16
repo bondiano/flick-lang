@@ -30,3 +30,20 @@ type Wrapper = Wrapper (Unit -> Int)
 
 retain : (Result Wrapper Int)^c -> (Result Wrapper Int)^c
 let retain r = Ok (r? + 1)
+
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+parse : String -> Result InputError Int
+let parse s = Ok ((try_into s)? + 1)
+
+parse_same : String -> Result Int.ParseError Int
+let parse_same s = Ok ((try_into s)? + 1)
+
+parse_runtime : String ->{} Result InputError Int
+let parse_runtime s = Ok ((try_into s)? + 1)
+
+parse_generic : (TryInto a Int e, From b e) => a -> Result b Int
+let parse_generic x = Ok ((try_into x)? + 1)
