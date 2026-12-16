@@ -169,6 +169,8 @@ let main () =
 
 ## Execution tiers
 
+For architecture diagrams, the boundary between Lean proofs and differential checks, measured performance charts, runtime comparisons, and guidance on choosing flags, see [VM execution tiers](../../handbook/vm-tiers/).
+
 Reference executes over the counted `reference::Heap`, whereas the Engine executes over the compact NaN-boxed `FlatVal` (`<= 8` B) and `FlatHeap` (`vm/core/src/flat/`) via `vm/kernel` representation traits (checking zero live objects on `finish` without a tracing GC), marshaling to and from cold `Heap`/`Value`/`Data` at FFI, plugin, host-service, session, and `.fvm` image boundaries while delegating standard-library and host primitives to `flick_vm::stdlib`. The `.fvm` image format, CLI flags, and external embedding contracts are unchanged (`--vm-tier reference` keeps `reference::Heap` verbatim). Select a tier with `--vm-tier reference|engine` (`--tier` on `build`, `tier` in `[target.vm]`); `--native on|off` (`native` in `[target.vm]`) decides whether the Engine also runs native code. Each value from before the rename fails with `FLICK-P058` naming its replacement: `0` and `tier0` became `reference`, `1` and `tier1` became `engine --native off`, `2` and `tier2` became `engine`.
 
 | Tier | Mechanism | Guarantees and boundaries |

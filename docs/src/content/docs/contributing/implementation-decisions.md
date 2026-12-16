@@ -544,7 +544,9 @@ explicit ownership and memory IR (`flick-ir/src/memory/`) executed directly by
   Live `VmSession` hot swaps (`swap_definitions`, `swap_with_migration`) verify
   polymorphic scheme subsumption (`check_scheme_subsumes`) and execute typed
   `Old -> New` `Ref` migrations atomically, rolling back every cell on failure or
-  fuel exhaustion.
+  fuel exhaustion. See [VM execution tiers](../../handbook/vm-tiers/) for the
+  full tier pipeline, Lean-vs-differential map, performance charts, and runtime
+  comparisons.
 - **Explicit proof boundary:** Lean 4 (`formal/`, built with `lake build --wfail`
   and zero `sorry` axioms) mechanizes the core type, refinement, region and
   higher-order module calculi

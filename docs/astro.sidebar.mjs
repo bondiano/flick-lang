@@ -53,6 +53,7 @@ export const sidebar = [
       { slug: "handbook/typed-dsl" },
       { slug: "handbook/type-level-examples" },
       { slug: "handbook/hot-reload-http" },
+      { slug: "handbook/vm-tiers" },
       { slug: "handbook/independent-releases" },
       { slug: "handbook/upgrading" },
     ],
