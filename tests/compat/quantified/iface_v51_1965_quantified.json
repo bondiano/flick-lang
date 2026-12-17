@@ -1,0 +1,95 @@
+{
+  "iface-version": 51,
+  "compiler": "0.3.0",
+  "module": "Compat.Trans1965",
+  "exports": [
+    {
+      "module": "Compat.Trans1965",
+      "namespace": "type",
+      "name": "MonadTrans",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            {
+              "arrow": [
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                },
+                {
+                  "arrow": [
+                    "type",
+                    "type"
+                  ]
+                }
+              ]
+            },
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "t"
+        ],
+        "supers": [
+          {
+            "forall": {
+              "vars": [
+                {
+                  "name": "m",
+                  "kind": {
+                    "arrow": [
+                      "type",
+                      "type"
+                    ]
+                  }
+                }
+              ],
+              "constraints": [
+                {
+                  "app": {
+                    "head": {
+                      "con": {
+                        "module": "Prelude",
+                        "name": "Monad"
+                      }
+                    },
+                    "arg": {
+                      "var": "m"
+                    }
+                  }
+                }
+              ],
+              "body": {
+                "app": {
+                  "head": {
+                    "con": {
+                      "module": "Prelude",
+                      "name": "Monad"
+                    }
+                  },
+                  "arg": {
+                    "app": {
+                      "head": {
+                        "var": "t"
+                      },
+                      "arg": {
+                        "var": "m"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
+        "methods": [
+          "lift"
+        ]
+      }
+    }
+  ]
+}
