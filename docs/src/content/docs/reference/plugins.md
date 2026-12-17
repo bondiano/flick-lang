@@ -717,8 +717,11 @@ intrinsics, host functions and preparation passes. It is a component of the
 world `flick:vm-plugin/vm-plugin@0.1.0`
 ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
 which imports nothing but its own types and exports `describe`, `invoke-intrinsic`,
-`invoke-host-function`, `run-pass` and `hot-intrinsic-wasm`. A Rust crate
-builds one with the feature `vm-guest` of `flick-plugin`, as the fixture
+`invoke-host-function`, `run-pass`, `hot-intrinsic-wasm`, and `adopt`, `take`
+and `release` for its buffers. A Rust crate builds one with the feature
+`vm-guest` of `flick-plugin`: it implements `flick_plugin::vm_guest::Plugin`
+and exports it with `flick_plugin::export_vm_plugin!`, whose glue keeps the
+plugin's buffers, as the fixture
 [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
 does.
 
@@ -745,16 +748,37 @@ another type than the plugin declares fails to link, naming the binding and
 the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
 binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
-`Bool`, the integers and floats, `String` and `Bytes`, copied in and out.
-Lists, tuples, records, variants and functions do not cross; a plugin whose
-signature names one is refused when it loads. A record crosses as its
-fields: the sample [`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
+`Bool`, the integers and floats and `String`, copied in and out, and
+`Bytes`, as buffers in the plugin's memory. Lists, tuples, records, variants
+and functions do not cross; a plugin whose signature names one is refused
+when it loads. A record crosses as its fields: the sample
+[`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
 binds `mix_fields : Bytes -> Int -> Int -> Int -> Bytes` and wraps it in
-`mix : Mix -> Bytes -> Bytes`. `Plugins::boundary_calls` and
-`Plugins::copies` of a run's `Linked` count the calls that crossed and the
-copies of the `Bytes` and `String` payloads they made: each payload argument
-is copied three times on Reference and four times on the Engine, and a
-payload result once on Reference and twice on the Engine.
+`mix : Mix -> Bytes -> Bytes`.
+
+A buffer, `{ handle, len }`, names bytes the plugin keeps. A call gets
+`bytes(buffer)` when the VM lends it bytes the program still holds: the
+plugin reads them in place and must not change them. It gets
+`owned-bytes(buffer)` when the VM moves bytes nothing else in the program
+holds: the plugin may change them in place and return them. A result's
+bytes always move to the VM. The glue of `vm-guest` gives a call lent bytes
+as a borrowed `Cow` and moved ones as an owned one, so a plugin that changes
+lent bytes copies them first, and the program never sees bytes change after
+it passed them. The Engine keeps a view of a buffer as the program's
+`Bytes`: bytes the program made are copied into the plugin (`adopt`) the
+first time they cross, a buffer the plugin made is copied out (`take`) the
+first time the program reads its bytes, and a call copies none. Reference
+copies each argument's bytes into a buffer moved to the call and a result's
+out of it. The buffers of bytes the program dropped end at the plugin's next
+call (`release`).
+
+`Plugins::boundary_calls` and `Plugins::copies` of a run's `Linked` count
+the calls that crossed and the copies of `Bytes` and `String` payloads. On
+the Engine, a run of the sample copies its buffer into the plugin once
+however many calls it makes, and a buffer the plugin made with `filled` and
+the program only passes back is never copied; on Reference each call copies
+its bytes in and a result's out. A `String` is copied into a call and out of
+it on both tiers.
 
 | Tier | Intrinsics and host functions | Passes | Hot intrinsics |
 | - | - | - | - |
@@ -787,7 +811,8 @@ and a linked program calls none.
 
 The wasm32 build of the VM takes plugins as JS objects over components jco
 transpiled (`run_image_with_plugins` of `flick-vm-wasm`, built with the
-feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture through it).
+feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture and the bytes
+sample through it). A buffer crosses that bridge as its handle in JSON.
 It runs Reference and the interpreted Engine, so it runs no hot intrinsic.
 
 ### A package that ships one

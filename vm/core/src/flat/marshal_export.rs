@@ -32,7 +32,7 @@ pub(crate) fn export_cold(
             cold.allocate_with_ascii_state(Data::String(text.clone()), *ascii)
         }
         ColdObject::Utf16(u) => cold.allocate(Data::Utf16(u.clone())),
-        ColdObject::Bytes(b) => cold.allocate(Data::Bytes(b.clone())),
+        ColdObject::Bytes(b) => cold.allocate(Data::Bytes(b.bytes()?.to_vec())),
         ColdObject::BigInt(s) => cold.allocate(Data::BigInt(s.clone())),
         ColdObject::LocalArray { execution, fields } => {
             let allocated = cold.allocate(Data::LocalArray {

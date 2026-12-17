@@ -2,6 +2,13 @@ package flick:vm-plugin@0.1.0;
 
 /// What a plugin adds to the Flick VM and the values it exchanges with it.
 interface types {
+  /// Bytes in the plugin's memory, which the VM holds as a `Bytes` value
+  /// without a copy: `handle` names them to the plugin, `len` counts them.
+  record buffer {
+    handle: u32,
+    len: u32,
+  }
+
   /// A value crossing the boundary. The VM's value ABI `flick.vm-plugin`
   /// 0.1.0 lists the Flick type of each case; lists, tuples, records,
   /// variants and functions do not cross.
@@ -19,7 +26,11 @@ interface types {
     float(f64),
     float32(f32),
     %string(string),
-    bytes(list<u8>),
+    /// `Bytes` lent for the call: the VM keeps them, so they must not change.
+    bytes(buffer),
+    /// `Bytes` moved to the callee, which may change them in place and
+    /// return them. A result's buffer is always moved to the VM.
+    owned-bytes(buffer),
   }
 
   /// A function of the plugin. A program binds an intrinsic with
@@ -43,7 +54,7 @@ interface types {
 }
 
 interface runtime {
-  use types.{descriptor, value};
+  use types.{buffer, descriptor, value};
 
   describe: func() -> descriptor;
   invoke-intrinsic: func(name: string, args: list<value>) -> result<value, string>;
@@ -55,6 +66,14 @@ interface runtime {
   /// `i32` values, which a native region may call in place of the
   /// component. It may define types, functions and exports only.
   hot-intrinsic-wasm: func(name: string) -> option<list<u8>>;
+  /// A new buffer holding `bytes`, moved to the VM: how `Bytes` the
+  /// program made enter the plugin's memory, copied once.
+  adopt: func(bytes: list<u8>) -> buffer;
+  /// The bytes of a buffer of the VM's, which ends it: how the VM reads
+  /// `Bytes` a plugin made, copied once.
+  take: func(handle: u32) -> result<list<u8>, string>;
+  /// Ends buffers the VM no longer holds.
+  release: func(handles: list<u32>);
 }
 
 world vm-plugin {
