@@ -98,16 +98,15 @@ fn fetch<H: StoreHost>(
     location: PackageLocation,
     id: ContentId,
 ) -> Result<VerifiedObject, PackageError> {
-    let package = package.to_owned();
     match store.get(id) {
         Ok(Some(object)) => Ok(object),
         Ok(None) => Err(PackageError::Dangling {
-            package,
+            package: package.to_owned(),
             location,
             id,
         }),
         Err(error) => Err(PackageError::Store {
-            package,
+            package: package.to_owned(),
             location,
             error,
         }),
