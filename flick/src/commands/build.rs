@@ -217,22 +217,20 @@ impl BuildCommand {
             };
         }
         let descriptor = backend.descriptor();
-        let resolved = match &descriptor {
-            Some(descriptor) => match options::resolve(
-                descriptor,
-                self.verb(),
-                project.as_ref(),
-                &self.options.backend_options,
-            ) {
-                Ok(resolved) => resolved.with_cli_fuel(self.options.backend_fuel),
-                Err(diagnostics) => {
-                    return Outcome {
-                        sources,
-                        diagnostics,
-                    };
-                }
-            },
-            None => ResolvedOptions::default(),
+        let resolved = match settings::resolve_options(
+            self,
+            host,
+            project.as_ref(),
+            &backend,
+            descriptor.as_ref(),
+        ) {
+            Ok(resolved) => resolved,
+            Err(diagnostics) => {
+                return Outcome {
+                    sources,
+                    diagnostics,
+                };
+            }
         };
         let stages_by_class = options::stages_by_class(descriptor.as_ref(), &resolved);
         if let Some(problem) = project

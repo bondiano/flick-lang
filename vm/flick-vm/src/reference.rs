@@ -406,11 +406,15 @@ pub fn execute_main_with_plugins(
 }
 
 // Crate-internal session, image, attach, and embed hooks.
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+pub(crate) use flick_vm_reference::execute_image_main_with_bridge as execute_main_with_persistent_state;
+#[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
+pub(crate) use flick_vm_reference::execute_main_with_persistent_state;
 pub(crate) use flick_vm_reference::{
-    build_session_layer_value, execute_main_with_persistent_state,
-    execute_program_with_persistent_state, execute_session_apply, execute_session_apply_unary,
-    execute_session_step, execute_session_step_ephemeral, release_staged_cells_and_lazies,
-    start_reference_step, start_session_eval, step_reference_n, step_session_eval,
+    build_session_layer_value, execute_program_with_persistent_state, execute_session_apply,
+    execute_session_apply_unary, execute_session_step, execute_session_step_ephemeral,
+    release_staged_cells_and_lazies, start_reference_step, start_session_eval, step_reference_n,
+    step_session_eval,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use flick_vm_reference::{start_embed_call, step_embed_call};

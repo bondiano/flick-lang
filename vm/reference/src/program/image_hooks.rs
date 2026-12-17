@@ -12,12 +12,51 @@ pub fn execute_main_with_persistent_state(
     execution: usize,
     entry: &Name,
     root: Option<&Name>,
+    persistent: SessionPersistentState,
+    fuel: u64,
+    host_mode: HostMode,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
+    sandbox: Option<&SandboxConfig>,
+) -> ExecutionReport {
+    execute_image_main_with_bridge(
+        heap,
+        program,
+        execution,
+        entry,
+        root,
+        persistent,
+        fuel,
+        host_mode,
+        program_args,
+        console_sink,
+        sandbox,
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+        None,
+    )
+}
+
+/// Reference main protocol with an optional host-supplied foreign bridge.
+/// The caller checks the sandbox before creating a worker.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "restored image and host execution inputs"
+)]
+pub fn execute_image_main_with_bridge(
+    heap: &mut Heap,
+    program: &Program,
+    execution: usize,
+    entry: &Name,
+    root: Option<&Name>,
     mut persistent: SessionPersistentState,
     fuel: u64,
     host_mode: HostMode,
     program_args: Vec<String>,
     console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
     sandbox: Option<&SandboxConfig>,
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))] bridge: Option<
+        &mut (dyn ForeignBridge + 'static),
+    >,
 ) -> ExecutionReport {
     if let Some(cfg) = sandbox
         && let Err(err) =
@@ -69,6 +108,10 @@ pub fn execute_main_with_persistent_state(
     machine.host_mode = host_mode;
     machine.program_args = program_args;
     machine.console_sink = console_sink;
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+    {
+        machine.bridge = bridge;
+    }
     if let Some(cfg) = sandbox {
         machine.configure_sandbox(cfg);
     }

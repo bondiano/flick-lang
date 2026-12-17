@@ -1,6 +1,8 @@
 //! Built-in in-process VM target (`--target vm`) on `flick_vm::{reference, engine, engine::native}`.
 
 #[cfg(feature = "vm")]
+mod binary;
+#[cfg(feature = "vm")]
 mod build;
 pub(crate) mod check;
 mod descriptor;
@@ -39,8 +41,12 @@ use flick_core::project::{Compilation, Project};
 use flick_core::source::SourceMap;
 #[cfg(any(test, feature = "vm"))]
 use flick_core::source::Span;
+#[cfg(feature = "vm")]
+use flick_vm::runtime::{Distribution, Runtime};
 
-pub(crate) use descriptor::{descriptor, runtime_cache_fingerprint};
+#[cfg(feature = "vm")]
+pub(crate) use binary::{RuntimeBinary, cache_identity, prepare_build};
+pub(crate) use descriptor::descriptor;
 
 use crate::args::{GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;
@@ -177,6 +183,16 @@ pub(crate) fn resolve_tier_with_options(
     project: Option<&Project>,
 ) -> Result<VmTier, Vec<Diagnostic>> {
     let resolved = options::resolve(&descriptor(), verb, project, backend_options)?;
+    resolved_tier(cli_tier, backend_options, project, &resolved)
+}
+
+#[cfg(any(test, feature = "vm"))]
+fn resolved_tier(
+    cli_tier: Option<&str>,
+    backend_options: &BTreeMap<String, Vec<String>>,
+    project: Option<&Project>,
+    resolved: &options::ResolvedOptions,
+) -> Result<VmTier, Vec<Diagnostic>> {
     let native = resolved.get("native");
     if let Some(raw) = cli_tier {
         let native = native.map(|value| value == "on");
@@ -193,6 +209,63 @@ pub(crate) fn resolve_tier_with_options(
             .map(|entry| entry.value_span)
     };
     tier_from_options(resolved.get("tier"), native, span).map_err(|diag| vec![diag])
+}
+
+#[cfg(feature = "vm")]
+pub(crate) fn resolve_runtime(
+    cli: Option<&str>,
+    project: Option<&Project>,
+) -> Result<Runtime, Diagnostic> {
+    let mut flags = BTreeMap::new();
+    if let Some(name) = cli {
+        flags.insert("runtime".to_owned(), vec![name.to_owned()]);
+    }
+    let resolved = options::resolve(&descriptor(), Verb::Run, project, &flags)
+        .map_err(|mut diagnostics| diagnostics.remove(0))?;
+    selected_runtime(&resolved)
+}
+
+#[cfg(feature = "vm")]
+fn requested_distribution(resolved: &options::ResolvedOptions) -> Result<Distribution, Diagnostic> {
+    resolved
+        .get("runtime")
+        .unwrap_or("dev")
+        .parse()
+        .map_err(|e: String| Diagnostic::new(codes::P058, Severity::Error, e))
+}
+
+#[cfg(feature = "vm")]
+fn selected_runtime(resolved: &options::ResolvedOptions) -> Result<Runtime, Diagnostic> {
+    let distribution = requested_distribution(resolved)?;
+    let runtime = Runtime::select(distribution)
+        .map_err(|e| Diagnostic::new(codes::P012, Severity::Error, e))?;
+    tracing::debug!(%distribution, "selected VM runtime");
+    Ok(runtime)
+}
+
+#[cfg(feature = "vm")]
+#[derive(Clone, Copy)]
+struct Execution {
+    tier: VmTier,
+    runtime: Runtime,
+    explicit_tier: bool,
+}
+
+#[cfg(feature = "vm")]
+fn resolve_execution(
+    verb: Verb,
+    cli_tier: Option<&str>,
+    flags: &BTreeMap<String, Vec<String>>,
+    project: Option<&Project>,
+) -> Result<Execution, Vec<Diagnostic>> {
+    let resolved = options::resolve(&descriptor(), verb, project, flags)?;
+    let tier = resolved_tier(cli_tier, flags, project, &resolved)?;
+    let runtime = selected_runtime(&resolved).map_err(|e| vec![e])?;
+    Ok(Execution {
+        tier,
+        runtime,
+        explicit_tier: cli_tier.is_some() || resolved.get("tier").is_some(),
+    })
 }
 
 /// Builds the compiler `TargetOverride` for the `vm` target.
@@ -229,13 +302,6 @@ pub(crate) fn build_artifacts(
 ) -> Emission {
     #[cfg(feature = "vm")]
     {
-        let diagnostics = check::check_target(compilation);
-        if !diagnostics.is_empty() {
-            return Emission {
-                artifacts: Vec::new(),
-                diagnostics,
-            };
-        }
         build::artifacts(project, compilation, output)
     }
     #[cfg(not(feature = "vm"))]

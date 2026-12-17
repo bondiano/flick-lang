@@ -29,6 +29,12 @@ pub use reference_bridge::{
     execute_rooted_main_program_outcome_with_bridge, execute_tests_program_with_bridge,
 };
 
+/// Query the host itself because Cargo can unify its features independently
+/// of the facade when another consumer depends on both crates.
+pub const HTTP_ENABLED: bool = cfg!(all(feature = "http", not(target_arch = "wasm32")));
+pub const SQLITE_ENABLED: bool = cfg!(all(feature = "sqlite", not(target_arch = "wasm32")));
+pub const BRIDGE_ENABLED: bool = cfg!(all(feature = "ffi", not(target_arch = "wasm32")));
+
 /// Registers the process-wide native OS host services, C FFI linker, and HTTP
 /// worker certification hook in `flick-vm-stdlib` and `flick-vm-engine`.
 ///

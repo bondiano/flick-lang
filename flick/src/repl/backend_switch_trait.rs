@@ -8,6 +8,8 @@ use std::time::Duration;
 use flick_core::repl::{
     CheckedBuffer, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
 };
+#[cfg(feature = "vm")]
+use flick_vm::runtime::Runtime;
 
 use super::backend_catalog::{discover_backends, format_backend_table};
 use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
@@ -155,6 +157,15 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         let config = CompareConfig {
+            #[cfg(feature = "vm")]
+            runtime: self
+                .project_context
+                .as_ref()
+                .map(|ctx| {
+                    ctx.as_ref()
+                        .map_or_else(Runtime::compiled, |ctx| ctx.runtime)
+                })
+                .map_err(Clone::clone),
             print_options: self.print_options,
             max_value_bytes: self.max_value_bytes,
             timeout: self.timeout,

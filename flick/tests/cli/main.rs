@@ -108,6 +108,7 @@ pub mod vm_image;
 pub mod vm_live_console;
 pub mod vm_live_timers;
 pub mod vm_native;
+pub mod vm_runtime;
 pub mod vm_std_cli;
 pub mod vm_test_runner;
 pub mod vm_tiers;

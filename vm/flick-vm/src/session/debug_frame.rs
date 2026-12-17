@@ -74,7 +74,7 @@ impl VmSession {
             Ok(argument) => argument,
             Err(error) => return fault(error.to_string(), String::new()),
         };
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), None) {
             let _ = self.heap.drop_value(argument);
             return PrintableEvalOutcome::Other(denied);
         }

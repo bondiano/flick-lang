@@ -41,33 +41,33 @@ impl ConsoleSink for StdioConsoleSink {
     }
 }
 
+fn read_image(path: &Path) -> Result<VmImage, Diagnostic> {
+    let bytes = fs::read(path).map_err(|err| {
+        Diagnostic::new(
+            codes::P013,
+            Severity::Error,
+            format!("cannot read VM image `{}`: {err}", path.display()),
+        )
+    })?;
+    VmImage::decode(&bytes).map_err(|err| {
+        Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            format!("invalid VM image `{}`: {err}", path.display()),
+        )
+    })
+}
+
 pub(super) fn run_image(
     path: &Path,
-    tier: VmTier,
+    execution: super::Execution,
     options: &RunArguments,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(
-                codes::P013,
-                Severity::Error,
-                format!("cannot read VM image `{}`: {err}", path.display()),
-            );
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
-    };
-    let image = match VmImage::decode(&bytes) {
+    let image = match read_image(path) {
         Ok(image) => image,
-        Err(err) => {
-            let diagnostic = Diagnostic::new(
-                codes::P012,
-                Severity::Error,
-                format!("invalid VM image `{}`: {err}", path.display()),
-            );
+        Err(diagnostic) => {
             report::render(global, sources, &[diagnostic]);
             return ExitCode::from(1);
         }
@@ -89,6 +89,12 @@ pub(super) fn run_image(
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
     };
+    let tier = execution.tier;
+    if let Err(err) = image.check_runtime(execution.runtime, &entry) {
+        let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
+        report::render(global, sources, &[diagnostic]);
+        return ExitCode::from(1);
+    }
     if let Err(err) = link_program(image.program(), CapabilitySet::all()) {
         return super::run_attach::render_ffi_link_error(&err, sources, global);
     }
@@ -96,7 +102,7 @@ pub(super) fn run_image(
         return super::run_attach::execute_image_with_attach(
             attach_raw,
             options.attach_token_file.clone(),
-            tier,
+            execution,
             &image,
             &entry,
             options.args.clone(),

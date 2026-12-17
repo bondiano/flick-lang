@@ -14,6 +14,7 @@ pub use capabilities::{
     is_embed_host_module, required_capability_for_effect, required_capability_for_foreign_call,
     required_capability_for_host_primitive, required_capability_for_host_service,
 };
+pub use capabilities_scan::visit_reachable_operations;
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::SystemWallClock;
 pub use limits::{

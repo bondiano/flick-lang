@@ -12,7 +12,12 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
+default = ["dist-dev"]
+# Build a named distribution with -p flick-vm --no-default-features.
+# Keep these additive so custom combinations and --all-features still work.
+dist-server = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
+dist-client = ["native-host", "record-shapes", "ffi", "native-regions"]
+dist-dev = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
 native-host = [
     "dep:base64",
     "dep:rustix",

@@ -9,6 +9,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+#[cfg(feature = "vm")]
+use flick_core::project;
 use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
 use signal_hook::consts::SIGINT;
@@ -22,6 +24,8 @@ use crate::repl::output::current_terminal_width;
 use crate::repl::vm_project::ProjectContext;
 use crate::repl::{self};
 use crate::report;
+#[cfg(feature = "vm")]
+use crate::sources::FsHost;
 use crate::vm;
 
 const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
@@ -45,6 +49,15 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     let target = options.target.as_deref().unwrap_or("vm");
+    if options.runtime.is_some() && target != "vm" {
+        let diag = Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "`flick repl --runtime` requires `--target vm`",
+        );
+        report::render(global, &SourceMap::default(), &[diag]);
+        return ExitCode::from(2);
+    }
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
     let listen_mode = options.listen.is_some();
@@ -259,11 +272,21 @@ fn open_repl_engine(
         start_vm_engine(options, global, print_options)
     } else {
         match resolve_cli_backend(target, print_options) {
-            Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend(
-                backend_engine,
-                print_options,
-                Box::new(resolve_cli_backend),
-            )),
+            Ok(backend_engine) => {
+                let engine = SwitchingReplEngine::new_backend(
+                    backend_engine,
+                    print_options,
+                    Box::new(resolve_cli_backend),
+                );
+                // Defer VM configuration errors until a component session
+                // requests the VM via `:backend vm` or `:compare`.
+                #[cfg(feature = "vm")]
+                let engine = engine.with_vm_context(
+                    vm_project_context(options, global, &mut SourceMap::default())
+                        .map_err(|diag| diag.message),
+                );
+                Ok(engine)
+            }
             Err(message) => {
                 let diag = Diagnostic::new(codes::P012, Severity::Error, message);
                 report::render(global, &SourceMap::default(), &[diag]);
@@ -304,17 +327,41 @@ fn start_vm_engine(
                 return Err(report::exit_code(&diagnostics));
             }
         }
-        let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let project_context = ProjectContext {
-            start_dir,
-            explicit_project: global.project.as_deref().map(PathBuf::from),
-        };
+        let mut sources = SourceMap::default();
+        let project_context =
+            vm_project_context(options, global, &mut sources).map_err(|diag| {
+                report::render(global, &sources, &[diag]);
+                ExitCode::from(2)
+            })?;
         Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
             Box::new(resolve_cli_backend),
             project_context,
         ))
     }
+}
+
+#[cfg(feature = "vm")]
+fn vm_project_context(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    sources: &mut SourceMap,
+) -> Result<ProjectContext, Diagnostic> {
+    let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let explicit_project = global.project.as_deref().map(PathBuf::from);
+    let host = FsHost::without_backends_in(start_dir.clone());
+    let project = project::discover(&host, sources, &start_dir, explicit_project.as_deref());
+    // Discovery errors are reported by the project loader, which keeps
+    // the REPL open so the user can fix the project and reload it.
+    let runtime = vm::resolve_runtime(
+        options.runtime.as_deref(),
+        project.as_ref().ok().and_then(Option::as_ref),
+    )?;
+    Ok(ProjectContext {
+        start_dir,
+        explicit_project,
+        runtime,
+    })
 }
 
 fn resolve_repl_color(color: Color, interactive: bool, stdout_tty: bool) -> bool {

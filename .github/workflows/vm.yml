@@ -33,6 +33,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just language-vm
       - run: just vm-cases
+      - run: just vm-runtime-matrix
       # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks;
       # the bytes sample: boundary calls and payload copies of each call
       - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin

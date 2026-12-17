@@ -70,6 +70,7 @@ use crate::reference::{
     Error, Heap, HostMode, SessionHandlerKind, SessionPersistentState, Value,
     allocate_execution_id, shutdown_persistent_state,
 };
+use crate::runtime::Runtime;
 use crate::sandbox::{
     Capability, CapabilitySet, LimitKind, ResourceLimits, SandboxConfig, verify_image_bytes,
 };
@@ -189,6 +190,7 @@ pub struct VmSession {
     active_eval: Option<ActiveEval>,
     debugger: Debugger,
     pub(crate) fuel: u64,
+    runtime: Runtime,
     pub(crate) sandbox: SandboxConfig,
     shutdown_done: bool,
 }
@@ -256,6 +258,7 @@ impl VmSession {
             debugger: Debugger::default(),
             fuel,
             sandbox,
+            runtime: Runtime::compiled(),
             shutdown_done: false,
         }
     }
@@ -270,6 +273,17 @@ impl VmSession {
     #[must_use]
     pub const fn force_region_guard_fail(&self) -> bool {
         self.force_region_guard_fail
+    }
+
+    /// Effective service inventory, independent of sandbox grants.
+    #[must_use]
+    pub const fn runtime(&self) -> Runtime {
+        self.runtime
+    }
+
+    /// Selects the available runtime services before loading session code.
+    pub fn set_runtime(&mut self, runtime: Runtime) {
+        self.runtime = runtime;
     }
 
     /// Links `incoming` into this session's accumulated program without running `main`.
