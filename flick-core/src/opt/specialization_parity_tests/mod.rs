@@ -5,13 +5,9 @@ mod formula_and_callbacks;
 mod semantics_and_boundaries;
 
 use std::collections::BTreeMap;
-use std::env;
-use std::fs;
 use std::io;
 use std::iter;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use flick_backend_support::EffectBridge;
 use flick_backend_support::opt::eval::{EvalConfig, ReviewedPrimitives};
@@ -23,6 +19,7 @@ use flick_ir::{ItemKind, Module};
 use crate::build::go::bindings;
 use crate::build::{self, Artifact, Settings, builtin_modules};
 use crate::codegen::go::GoInlineCost;
+use crate::codegen::go::fixture_tests::run_emitted_go_with_args as run_emitted_go;
 use crate::codegen::{Known, Labels};
 use crate::diagnostics::Severity;
 use crate::ir::lang_items;
@@ -111,46 +108,6 @@ pub(super) fn find_artifact<'a>(artifacts: &'a [Artifact], suffix: &str) -> &'a 
             let names: Vec<_> = artifacts.iter().map(|a| a.path.as_str()).collect();
             panic!("missing `{suffix}` in {names:?}");
         })
-}
-
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-pub(super) fn run_emitted_go(artifacts: &[Artifact], args: &[&str]) -> String {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = env::temp_dir().join(format!("flick-opt-parity-{}-{id}", process::id()));
-    let _guard = TempDir(dir.clone());
-    for art in artifacts {
-        let full = dir.join(&art.path);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).expect("mkdir");
-        }
-        fs::write(&full, &art.contents).expect("write artifact");
-    }
-    let mut cmd = Command::new("go");
-    cmd.args(["run", "."]);
-    if !args.is_empty() {
-        cmd.args(args);
-    }
-    let out = cmd
-        .current_dir(dir.join("go/main"))
-        .env("GOTOOLCHAIN", "local")
-        .env("CGO_ENABLED", "0")
-        .output()
-        .expect("run emitted go");
-    assert!(
-        out.status.success(),
-        "Go fixture failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    String::from_utf8(out.stdout).expect("utf-8 stdout")
 }
 
 fn builtin_generic(owner: &str, name: &str) -> Option<opt::Generic> {
