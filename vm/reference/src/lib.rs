@@ -69,7 +69,8 @@ pub use program::{
 };
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub use program::{
-    execute_main_program_outcome_with_bridge, execute_main_with_bridge_and_inits,
-    execute_rooted_main_program_outcome_with_bridge, execute_tests_program_with_bridge,
+    execute_image_main_with_bridge, execute_main_program_outcome_with_bridge,
+    execute_main_with_bridge_and_inits, execute_rooted_main_program_outcome_with_bridge,
+    execute_tests_program_with_bridge,
 };
 pub use standalone::execute;

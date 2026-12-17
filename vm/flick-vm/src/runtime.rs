@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::engine::native;
 
+pub mod requirements;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[repr(u8)]

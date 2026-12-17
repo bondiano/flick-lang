@@ -2,7 +2,7 @@
 //!
 //! Layout (little-endian):
 //! - `[0..4]`   magic: `b"FLKM"`
-//! - `[4..8]`   `format_version`: `u32` (1)
+//! - `[4..8]`   `format_version`: `u32` (2)
 //! - `[8..40]`  `compiler_hash`: `[u8; 32]`
 //! - `[40..72]` `memory_ir_hash`: `[u8; 32]`
 //! - `[72..76]` `section_count`: `u32`
@@ -27,13 +27,14 @@ use super::{
     GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord, PreparedMetadata, VmImage,
     compiler_hash, memory_ir_hash,
 };
+use crate::runtime::requirements::Requirement;
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
 /// Fixed 4-byte container magic header.
 pub const IMAGE_MAGIC: &[u8; 4] = b"FLKM";
 
 /// Current binary container format version.
-pub const IMAGE_FORMAT_VERSION: u32 = 1;
+pub const IMAGE_FORMAT_VERSION: u32 = 2;
 
 const HEADER_BYTES: usize = 80;
 const DIR_ENTRY_BYTES: usize = 20;
@@ -46,6 +47,7 @@ const TAG_PREPARED: u32 = 4;
 const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
+const TAG_REQUIREMENTS: u32 = 8;
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> ImageHash {
     Sha256::digest(bytes).into()
@@ -97,6 +99,11 @@ pub(crate) fn encode(image: &VmImage) -> Result<Vec<u8>, ImageError> {
     if let Some(meta) = &image.repl_meta {
         sections.push((TAG_REPL_META, meta.clone()));
     }
+
+    sections.push((
+        TAG_REQUIREMENTS,
+        cbor_encode(&image.requirements(), "service requirements")?,
+    ));
 
     let section_count = u32::try_from(sections.len())
         .map_err(|_| ImageError::Corrupt("section count overflow".into()))?;
@@ -189,6 +196,14 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
         repl_meta,
     };
     verify_image(&image)?;
+    // A producer cannot suppress an unavailable service by omitting it.
+    let section = require_section(&slices, TAG_REQUIREMENTS, "service requirements")?;
+    let recorded: Vec<Requirement> = cbor_decode(section, "service requirements")?;
+    if recorded != image.requirements() {
+        return Err(ImageError::Corrupt(
+            "service requirements disagree with verified memory IR".into(),
+        ));
+    }
     Ok(image)
 }
 
@@ -209,7 +224,7 @@ fn parse_header(bytes: &[u8]) -> Result<(ImageHash, ImageHash, u32), ImageError>
     let version = read_u32(bytes, 4)?;
     if version != IMAGE_FORMAT_VERSION {
         return Err(ImageError::Corrupt(format!(
-            "unsupported VM image format version {version} (expected {IMAGE_FORMAT_VERSION})"
+            "unsupported VM image format version {version} (expected {IMAGE_FORMAT_VERSION}). Rebuild the image with this version of Flick"
         )));
     }
     let found_compiler: ImageHash = bytes[8..40]
@@ -280,6 +295,7 @@ fn parse_section_directory(
                 | TAG_GLOBALS
                 | TAG_HEAP
                 | TAG_REPL_META
+                | TAG_REQUIREMENTS
         ) {
             return Err(ImageError::Corrupt(format!("unknown section tag {tag}")));
         }

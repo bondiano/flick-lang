@@ -127,7 +127,14 @@ impl VmSession {
         &self,
         staged: &StagedProgramSwap,
         added_names: &[Name],
+        root: Option<&Name>,
     ) -> Result<bool, HotSwapError> {
+        // Check the remapped replacement initializers against the live
+        // dependencies before migrations, eager initialization or commit.
+        let mut roots = staged.temp_globals.clone();
+        roots.extend_from_slice(added_names);
+        self.check_services(self.program.program(), &roots, root)
+            .map_err(HotSwapError::Vm)?;
         let extra_codes = self.all_pinned_codes();
         let mut all_verified = true;
         for entry_name in staged.temp_globals.iter().chain(added_names.iter()) {

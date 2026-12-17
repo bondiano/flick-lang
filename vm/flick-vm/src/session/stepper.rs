@@ -87,6 +87,14 @@ impl VmSession {
     /// cached bytecode on [`ExecutionTier::Engine`], re-preparing after any swap
     /// invalidation).
     pub fn eval_existing_on_tier(&mut self, tier: ExecutionTier, entry: &Name) -> EvalOutcome {
+        if let Some(denied) = self.check_link(self.program.program(), slice::from_ref(entry), None)
+        {
+            return denied;
+        }
+        self.eval_admitted(tier, entry)
+    }
+
+    fn eval_admitted(&mut self, tier: ExecutionTier, entry: &Name) -> EvalOutcome {
         match tier {
             ExecutionTier::Reference => {
                 let spec = SessionRunSpec {
@@ -176,30 +184,11 @@ impl VmSession {
         incoming: &Program,
         entry: &Name,
     ) -> EvalOutcome {
-        if let Err(err) = check_program_capabilities(
-            incoming,
-            Some(slice::from_ref(entry)),
-            self.sandbox.capabilities,
-        ) {
-            return match err {
-                SandboxError::CapabilityDenied {
-                    capability,
-                    binding,
-                    span,
-                } => EvalOutcome::CapabilityDenied {
-                    capability,
-                    binding,
-                    span,
-                    stdout: String::new(),
-                },
-                other => EvalOutcome::Fault {
-                    message: other.to_string(),
-                    stdout: String::new(),
-                },
-            };
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), None) {
+            return denied;
         }
         self.program.load(incoming);
-        let outcome = self.eval_existing_on_tier(tier, entry);
+        let outcome = self.eval_admitted(tier, entry);
         if matches!(
             outcome,
             EvalOutcome::TypedError { .. }
@@ -245,6 +234,8 @@ impl VmSession {
         incoming: &Program,
         entry: &Name,
     ) -> Result<(), HotSwapError> {
+        self.check_services(incoming, slice::from_ref(entry), None)
+            .map_err(HotSwapError::Vm)?;
         if let Err(err) = check_program_capabilities(
             incoming,
             Some(slice::from_ref(entry)),
@@ -295,6 +286,8 @@ impl VmSession {
         arguments: Vec<Value>,
         native: bool,
     ) -> Result<StepTaskId, HotSwapError> {
+        self.check_services(self.program.program(), slice::from_ref(entry), None)
+            .map_err(HotSwapError::Vm)?;
         let task = match tier {
             ExecutionTier::Reference => {
                 let t0 = start_reference_step(

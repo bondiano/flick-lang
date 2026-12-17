@@ -1,0 +1,193 @@
+use flick_core::ir::memory::{HostServiceIntrinsic, Instruction, Intrinsic, Name, Operation};
+
+use super::tests::adder_module_program;
+use super::{VmImage, build_static_image};
+use crate::session::VmSession;
+
+fn image_with_listener(entry: &str) -> VmImage {
+    let mut program = adder_module_program("App");
+    let closure = program.functions.get_mut(&1).expect("closure");
+    closure.body.instructions[1] = Instruction::Let {
+        binding: 2,
+        value: Operation::Intrinsic {
+            kind: Intrinsic::HostService(HostServiceIntrinsic::HttpClose),
+            args: vec![1],
+        },
+    };
+    build_static_image(program, vec![], Some(Name::new("App", entry)), None).expect("static image")
+}
+
+fn read_u32(bytes: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"))
+}
+
+fn read_offset(bytes: &[u8], at: usize) -> usize {
+    usize::try_from(u64::from_le_bytes(
+        bytes[at..at + 8].try_into().expect("offset"),
+    ))
+    .expect("usize")
+}
+
+fn requirements_at(bytes: &[u8]) -> usize {
+    let last = 80 + (read_u32(bytes, 72) as usize - 1) * 20;
+    assert_eq!(read_u32(bytes, last), 8, "service requirements section");
+    last
+}
+
+#[test]
+fn image_requires_the_exact_services_reachable_from_its_entry() {
+    let mut bytes = image_with_listener("make_adder").encode().expect("encode");
+    assert_eq!(read_u32(&bytes, 4), 2);
+    VmImage::decode(&bytes).expect("verified image");
+    let last = requirements_at(&bytes);
+    let at = read_offset(&bytes, last + 4);
+    let pure = image_with_listener("tag").encode().expect("encode pure");
+    assert_eq!(
+        &pure[read_offset(&pure, requirements_at(&pure) + 4)..],
+        &[0x80]
+    );
+    assert_ne!(&bytes[at..], &[0x80]);
+    let mut unknown = bytes[at..].to_vec();
+    let service = b"http-listener";
+    let index = unknown
+        .windows(service.len())
+        .position(|w| w == service)
+        .expect("listener service");
+    unknown[index] = b'x';
+    for forged in [&[0x80][..], unknown.as_slice()] {
+        bytes.truncate(at);
+        bytes.extend_from_slice(forged);
+        bytes[last + 12..last + 20].copy_from_slice(&(forged.len() as u64).to_le_bytes());
+        let err = VmImage::decode(&bytes).expect_err("forged requirements");
+        assert!(err.to_string().contains("requirements"), "{err}");
+    }
+    let count = read_u32(&bytes, 72);
+    bytes[72..76].copy_from_slice(&(count - 1).to_le_bytes());
+    assert!(
+        VmImage::decode(&bytes)
+            .expect_err("missing requirements")
+            .to_string()
+            .contains("requirements")
+    );
+}
+
+#[test]
+fn legacy_images_require_rebuild_without_replacing_live_state() {
+    let mut session = VmSession::new();
+    session.program.load(&adder_module_program("Existing"));
+    let before = session
+        .save_image(None)
+        .expect("snapshot")
+        .encode()
+        .expect("encode before");
+    let mut bytes = image_with_listener("tag").encode().expect("encode");
+    bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
+    let err = session.load_image_bytes(&bytes).expect_err("legacy v1");
+    assert!(
+        err.to_string().contains("version 1") && err.to_string().contains("Rebuild"),
+        "{err}"
+    );
+    assert_eq!(
+        before,
+        session
+            .save_image(None)
+            .expect("retained")
+            .encode()
+            .expect("encode after")
+    );
+    session.shutdown().expect("shutdown");
+}
+
+#[test]
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+fn entry_override_and_partial_link_cannot_bypass_client_admission() {
+    use super::{SaveSelection, tests::partial_consumer_program};
+    use crate::runtime::{Distribution, Runtime};
+
+    let client = Runtime::select(Distribution::Client).expect("client");
+    let image = image_with_listener("tag");
+    image
+        .check_runtime(client, &Name::new("App", "tag"))
+        .expect("unreachable listener");
+    let err = image
+        .check_runtime(client, &Name::new("App", "make_adder"))
+        .expect_err("override");
+    assert!(err.to_string().contains("http-listener"), "{err}");
+
+    // Attaching uses the selected entry as well, even when the image
+    // declares a different default that this runtime cannot provide.
+    let mut attached = VmSession::new();
+    attached.set_runtime(client);
+    let server = image_with_listener("make_adder");
+    attached.load_image(&server).expect_err("server default");
+    attached
+        .load_image_for_entry(&server, &Name::new("App", "tag"))
+        .expect("pure override");
+    attached.shutdown().expect("shutdown attached session");
+
+    // The consumer slice is pure in isolation. Its external dependency resolves
+    // to the library's listener only when linked against the live session.
+    let mut producer = VmSession::new();
+    producer.program.load(image.program());
+    producer
+        .program
+        .load(&partial_consumer_program("Consumer", "App"));
+    let bytes = producer
+        .save_modules(SaveSelection::Modules(&["Consumer"]), None)
+        .expect("save partial")
+        .encode()
+        .expect("encode partial");
+    let consumer = VmImage::decode(&bytes).expect("decode partial");
+    assert!(consumer.requirements().is_empty());
+    let mut session = VmSession::new();
+    session.set_runtime(client);
+    session.load_image(&image).expect("pure entry");
+    let before = session
+        .save_image(None)
+        .expect("snapshot")
+        .encode()
+        .expect("encode before");
+    let err = session
+        .load_image(&consumer)
+        .expect_err("cross-module listener");
+    assert!(err.to_string().contains("http-listener"), "{err}");
+    assert_eq!(
+        before,
+        session
+            .save_image(None)
+            .expect("retained")
+            .encode()
+            .expect("encode after")
+    );
+    session.shutdown().expect("shutdown");
+    producer.shutdown().expect("shutdown producer");
+}
+
+#[test]
+fn initialized_layers_and_snapshotted_closures_are_admission_roots() {
+    use super::heap_types::{SnapNode, SnapObject, SnapValue};
+
+    let mut image = image_with_listener("tag");
+    assert!(image.requirements().is_empty());
+    let expected = image_with_listener("make_adder").requirements();
+    assert_eq!(expected.len(), 1);
+    image.manifest.root_layer = Some(Name::new("App", "make_adder"));
+    assert_eq!(image.requirements(), expected);
+
+    image.manifest.root_layer = None;
+    image.heap.objects.push(SnapNode {
+        owner_module: Some("App".into()),
+        data: SnapObject::Closure {
+            code: 1,
+            captures: vec![],
+        },
+    });
+    let tag = image
+        .globals
+        .iter_mut()
+        .find(|g| g.name.name == "tag")
+        .expect("tag");
+    tag.value = Some(SnapValue::Object(0));
+    let warm = VmImage::decode(&image.encode().expect("warm image")).expect("warm decode");
+    assert_eq!(warm.requirements(), expected);
+}

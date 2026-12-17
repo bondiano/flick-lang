@@ -1,6 +1,7 @@
 //! Static link-time capability verification over reachable memory-IR blocks.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::iter;
 
 use flick_core::ir::memory::{
     Block, CodeId, Exit, Instruction, Intrinsic, MemorySpan, Name, Operation, Program,
@@ -34,95 +35,94 @@ pub fn check_program_capabilities(
         return Ok(());
     }
 
-    let global_init: BTreeMap<&Name, CodeId> = program
-        .globals
-        .iter()
-        .map(|g| (&g.name, g.initializer))
-        .collect();
+    visit_reachable_operations(program, None, roots, &BTreeSet::new(), |op, span| {
+        check_operation(op, span, capabilities)
+    })
+}
 
-    let mut work: Vec<(CodeId, Option<MemorySpan>)> = Vec::new();
-    if let Some(names) = roots {
-        for name in names {
-            if let Some(&code) = global_init.get(name) {
-                work.push((code, None));
-            }
-        }
-    } else {
-        let skip_host_live = program.globals.len() > 1;
-        for global in &program.globals {
-            if skip_host_live && global.name.module == "Host" && global.name.name == "live" {
-                continue;
-            }
-            work.push((global.initializer, None));
+/// Visit each operation reachable from the requested globals and snapshot
+/// closures once. Before a live link, the two programs have independent code
+/// ID spaces. Existing globals take precedence, as in `SessionProgram::load`.
+pub fn visit_reachable_operations<E>(
+    program: &Program,
+    existing: Option<&Program>,
+    roots: Option<&[Name]>,
+    extra: &BTreeSet<CodeId>,
+    mut visit: impl FnMut(&Operation, Option<MemorySpan>) -> Result<(), E>,
+) -> Result<(), E> {
+    let mut globals = BTreeMap::new();
+    for (index, source) in iter::once(program).chain(existing).enumerate() {
+        for global in &source.globals {
+            globals.insert(&global.name, (index, global.initializer));
         }
     }
-
-    let mut visited: BTreeSet<CodeId> = BTreeSet::new();
-    while let Some((code, inherited_span)) = work.pop() {
-        if !visited.insert(code) {
+    let mut work = Vec::new();
+    let mut enqueue = |name: &Name| {
+        if let Some(&site) = globals.get(name) {
+            work.push((site, None));
+        }
+    };
+    if let Some(names) = roots {
+        for name in names {
+            enqueue(name);
+        }
+    } else {
+        for global in &program.globals {
+            if program.globals.len() > 1
+                && global.name.module == "Host"
+                && global.name.name == "live"
+            {
+                continue;
+            }
+            enqueue(&global.name);
+        }
+    }
+    work.extend(extra.iter().map(|&code| ((0, code), None)));
+    let sources = [program, existing.unwrap_or(program)];
+    let mut visited = BTreeSet::new();
+    while let Some(((index, code), inherited_span)) = work.pop() {
+        if !visited.insert((index, code)) {
             continue;
         }
-        let Some(func) = program.functions.get(&code) else {
+        let source = sources[index];
+        let Some(func) = source.functions.get(&code) else {
             continue;
         };
         let mut op_idx = 0usize;
-        scan_block(
-            program,
-            &global_init,
-            code,
-            &func.body,
-            inherited_span,
-            capabilities,
-            &mut op_idx,
-            &mut work,
-        )?;
+        scan_block(&func.body, &mut |instruction| {
+            let current = op_idx;
+            op_idx += 1;
+            if let Instruction::Let { value, .. } = instruction {
+                let span = source
+                    .op_spans
+                    .get(&(code, current))
+                    .copied()
+                    .or(inherited_span);
+                visit(value, span)?;
+                let target = match value {
+                    Operation::Global(name) => globals.get(name).copied(),
+                    _ => callee_code(value).map(|id| (index, id)),
+                };
+                if let Some(target) = target {
+                    work.push((target, span));
+                }
+            }
+            Ok(())
+        })?;
     }
     Ok(())
 }
 
-#[expect(clippy::too_many_arguments, reason = "pre-order block capability walk")]
-fn scan_block(
-    program: &Program,
-    global_init: &BTreeMap<&Name, CodeId>,
-    code: CodeId,
+fn scan_block<E>(
     block: &Block,
-    inherited_span: Option<MemorySpan>,
-    capabilities: CapabilitySet,
-    op_idx: &mut usize,
-    work: &mut Vec<(CodeId, Option<MemorySpan>)>,
-) -> Result<(), CapabilityDeniedError> {
-    for inst in &block.instructions {
-        let current_idx = *op_idx;
-        *op_idx += 1;
-        let Instruction::Let { value, .. } = inst else {
-            continue;
-        };
-        let op_span = program.op_spans.get(&(code, current_idx)).copied();
-        let span = op_span.or(inherited_span);
-        check_operation(value, span, capabilities)?;
-        enqueue_callees(value, global_init, span, work);
+    visit: &mut impl FnMut(&Instruction) -> Result<(), E>,
+) -> Result<(), E> {
+    for instruction in &block.instructions {
+        visit(instruction)?;
     }
     if let Exit::Branch { then_, else_, .. } = &block.exit {
-        scan_block(
-            program,
-            global_init,
-            code,
-            then_,
-            inherited_span,
-            capabilities,
-            op_idx,
-            work,
-        )?;
-        scan_block(
-            program,
-            global_init,
-            code,
-            else_,
-            inherited_span,
-            capabilities,
-            op_idx,
-            work,
-        )?;
+        scan_block(then_, visit)?;
+        scan_block(else_, visit)?;
     }
     Ok(())
 }
@@ -172,12 +172,7 @@ fn required_capability_for_external_global(name: &Name) -> Option<(Capability, S
     Some((cap, format!("{}.{}", name.module, name.name)))
 }
 
-fn enqueue_callees(
-    op: &Operation,
-    global_init: &BTreeMap<&Name, CodeId>,
-    span: Option<MemorySpan>,
-    work: &mut Vec<(CodeId, Option<MemorySpan>)>,
-) {
+fn callee_code(op: &Operation) -> Option<CodeId> {
     match op {
         Operation::Closure { code, .. }
         | Operation::Task { code, .. }
@@ -187,14 +182,7 @@ fn enqueue_callees(
         | Operation::Loop { code, .. }
         | Operation::FunctionBoundary { code, .. }
         | Operation::GenerateStrict { code, .. }
-        | Operation::GenerateLazy { code, .. } => {
-            work.push((*code, span));
-        }
-        Operation::Global(name) => {
-            if let Some(&code) = global_init.get(name) {
-                work.push((code, span));
-            }
-        }
-        _ => {}
+        | Operation::GenerateLazy { code, .. } => Some(*code),
+        _ => None,
     }
 }
