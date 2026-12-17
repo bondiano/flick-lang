@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use crate::engine::native::region::hot::HotFunction;
 use crate::sandbox::{Capability, CapabilitySet};
 
-pub use flick_vm_core::plugins_abi::{HostBound, PluginError, plugin_of};
+pub use flick_vm_core::plugins_abi::{Copies, CopyCounter, HostBound, PluginError, plugin_of};
 pub use link::Linked;
 pub(crate) use passes::apply_passes;
 pub use passes::{decode_bytecode, encode_bytecode};
@@ -72,6 +72,18 @@ pub enum PluginValue {
     Bytes(Vec<u8>),
 }
 
+impl PluginValue {
+    /// The length of a `Bytes` or `String` payload, which a call copies.
+    #[must_use]
+    pub const fn payload_len(&self) -> Option<usize> {
+        match self {
+            Self::String(text) => Some(text.len()),
+            Self::Bytes(bytes) => Some(bytes.len()),
+            _ => None,
+        }
+    }
+}
+
 /// An instance of a plugin: a component in wasmtime, or one jco transpiled.
 /// Each method is the export of the same name; an `Err` is the plugin's
 /// own error or a trap.
@@ -82,6 +94,13 @@ pub trait PluginHost: HostBound {
     -> Result<PluginValue, String>;
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String>;
     fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+
+    /// The payload copies this host made for calls: its own conversions
+    /// and the component's into and out of its memory. A host that does
+    /// not count them reports none.
+    fn copies(&self) -> Copies {
+        Copies::default()
+    }
 }
 
 pub(crate) struct Loaded {
@@ -99,6 +118,8 @@ pub struct Plugins {
     pub(crate) loaded: Vec<Loaded>,
     /// Calls that crossed into a component: what a native region saves.
     pub(crate) boundary_calls: AtomicU64,
+    /// Payloads the VM copied for those calls, out of its heaps and back.
+    pub(crate) copies: CopyCounter,
 }
 
 impl fmt::Debug for Plugins {
@@ -161,6 +182,13 @@ impl Plugins {
     #[must_use]
     pub fn boundary_calls(&self) -> u64 {
         self.boundary_calls.load(Ordering::Relaxed)
+    }
+
+    /// The payload copies calls into components made so far: the VM's and
+    /// each host's.
+    #[must_use]
+    pub fn copies(&self) -> Copies {
+        (self.loaded.iter()).fold(self.copies.get(), |all, p| all.plus(p.host.copies()))
     }
 
     pub(crate) fn find(&self, plugin: &str) -> Option<&Loaded> {

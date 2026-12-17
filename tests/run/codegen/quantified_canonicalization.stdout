@@ -1,0 +1,6 @@
+P=41;Q=Q(4)
+P=41;Q=Q(4)
+P=102;Q=Q[hi]
+WrapR:P=71;Q=Q(7)
+WrapL:P=102;Q=Q[ok]
+OB:9:outer(31,Q(3))/inner(103,Q[abc])

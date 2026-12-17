@@ -1228,6 +1228,13 @@ name = "flick-test-support"
 version = "0.1.0"
 
 [[package]]
+name = "flick-test-vm-bytes"
+version = "0.1.0"
+dependencies = [
+ "flick-plugin",
+]
+
+[[package]]
 name = "flick-test-vm-fixture"
 version = "0.1.0"
 dependencies = [
@@ -1257,6 +1264,7 @@ dependencies = [
  "ciborium",
  "flick-backend",
  "flick-core",
+ "flick-test-vm-bytes",
  "flick-test-vm-fixture",
  "flick-vm-core",
  "flick-vm-engine",
