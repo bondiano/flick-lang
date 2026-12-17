@@ -308,7 +308,7 @@ class contracts match quantified superclasses up to class-parameter and binder
 alpha-renaming while checking exact class-parameter ownership.
 
 Persistent `.iface` files, `ModuleCache`/`ModuleStore`, and `PackageCache` are
-keyed by compiler and schema versions (`IFACE_VERSION = 52`, IR `0.26.0`) and
+keyed by compiler and schema versions (`IFACE_VERSION = 52`, IR `0.27.0`) and
 are independent of per-run local solver memoization:
 
 - Comment or documentation edits preserve `iface::fingerprint` and reuse
@@ -327,17 +327,17 @@ are independent of per-run local solver memoization:
 The verified cross-version compatibility matrix (pinned under
 `tests/compat/quantified/`) is:
 
-| Artifact | Producer revision / version | Current reader (`v52` / IR `0.26.0`) |
+| Artifact | Producer revision / version | Current reader (`v52` / IR `0.27.0`) |
 | - | - | - |
 | `.iface` v51 (plain pre-quantified or initial quantified) | Pre-v52 compilers (`iface-version: 51`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v52 (quantified superclasses + ABI + `type module`) | Current compiler (`iface-version: 52`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
 | `.iface` v53+ (future unknown `form`) | Future compilers (`iface-version > 52`) | Rejected by `iface-version` before full payload decode |
-| Portable IR `0.24.0` / `0.25.0` / `0.27.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
-| Portable IR `0.26.0` (`Dict::Lambda`, `Dict::Apply`) | Current compiler (`0.26.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.26.0` fail with `Error::Format` |
+| Portable IR `0.24.0` / `0.25.0` / `0.26.0` / `0.28.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
+| Portable IR `0.27.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`) | Current compiler (`0.27.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.27.0` fail with `Error::Format` |
 | Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
 
 Compatibility outside this matrix (for example mixing pre-v52 `.iface` files or
-pre-`0.26.0` backend components without rebuilding) is unsupported and fails
+pre-`0.27.0` backend components without rebuilding) is unsupported and fails
 closed at version gates rather than silently reusing stale evidence.
 
 ## Location in a package

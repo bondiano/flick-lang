@@ -14,7 +14,7 @@ language that implements this world.
 ## Status
 
 This is an initial 0.x contract and validation library. It explicitly keeps
-`flick:backend@0.1.0` and portable IR `0.26.0` on `0.x` rather than freezing
+`flick:backend@0.1.0` and portable IR `0.27.0` on `0.x` rather than freezing
 IR 1.0; see the [ABI and IR stability decision](stability.md) for the complete
 list of resolved and outstanding semantic prerequisites. Ordinary JS/TS and Go
 `build/run/dev/test/inspect` select the distributed `flick/js` or `flick/go`
@@ -172,6 +172,10 @@ none for a role of the language. A backend recognizes an item by its role,
 module and name as before.
 
 IR 0.26.0 adds version 1 memory requests to `StorageExpr.evidence`.
+IR 0.27.0 adds `Constraint.quantified`: the binders and premises of a quantified
+constraint, so that `ConstructorDecl.constraints` describes a dictionary a
+constructor holds for `forall vars. premises => head` (one dictionary per constraint,
+as before).
 The operation names its owner and field. A result refers to the allocated
 payload, a field to receiver zero, an element to receiver zero and index one,
 and a snapshot to the initialized contents of receiver zero. All operands
@@ -196,7 +200,7 @@ lowered instruction. The descriptor and compiler versions participate in cache
 identity. Rebuild packages and backend components compiled for IR 0.25.
 The WIT backend ABI remains at 0.1.0.
 
-In IR 0.26.0, `Program` carries quantified superclass dictionary terms (`Dict::Lambda` and `Dict::Apply`), host-named exports (`Module.exports.host`:
+In IR 0.27.0, `Program` carries quantified superclass dictionary terms (`Dict::Lambda` and `Dict::Apply`), host-named exports (`Module.exports.host`:
 `Vec<HostExport>` for `@export "name"` on top-level functions, also surfaced on
 `BuildRequest.exports` alongside `BuildRequest.headers`), fixed-width numeric types (`Int8`, `Int16`,
 `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`) as first-class `Lang`,

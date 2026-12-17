@@ -37,7 +37,8 @@ pub enum EvidenceTrust {
     /// evidence governed by K1'/K7 coherence (`QCoherent`).
     Coherent,
     /// Depends on an explicit first-class dictionary (`Dict::Value` or
-    /// `Dict::Opened`) outside global K1'/K7 coherence.
+    /// `Dict::Opened`) outside global K1'/K7 coherence, or on one a matched
+    /// value holds (`Dict::Field`), built where this scope cannot see.
     Explicit,
 }
 
@@ -62,10 +63,10 @@ pub(super) struct CanonicalQuant {
 }
 
 /// Classifies whether `dict` depends on any explicit first-class dictionary
-/// (`Dict::Value` or `Dict::Opened`).
+/// (`Dict::Value` or `Dict::Opened`) or on one a matched value holds.
 pub(super) fn evidence_trust(dict: &Dict) -> EvidenceTrust {
     match dict {
-        Dict::Value { .. } | Dict::Opened { .. } => EvidenceTrust::Explicit,
+        Dict::Value { .. } | Dict::Opened { .. } | Dict::Field(_) => EvidenceTrust::Explicit,
         Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => evidence_trust(dict),
         Dict::Apply { func, args } => {
             if evidence_trust(func) == EvidenceTrust::Explicit
@@ -88,11 +89,27 @@ pub(super) fn evidence_trust(dict: &Dict) -> EvidenceTrust {
                 EvidenceTrust::Coherent
             }
         }
+        Dict::Given(_) | Dict::Primitive { .. } | Dict::Site { .. } | Dict::Error => {
+            EvidenceTrust::Coherent
+        }
+    }
+}
+
+/// Whether `dict` depends on a dictionary a matched value holds.
+pub(super) fn is_held(dict: &Dict) -> bool {
+    match dict {
+        Dict::Field(_) => true,
+        Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => is_held(dict),
+        Dict::Apply { func, args } => is_held(func) || args.iter().any(is_held),
+        Dict::Instance { args, .. } | Dict::Structural { fields: args, .. } => {
+            args.iter().any(is_held)
+        }
         Dict::Given(_)
-        | Dict::Field(_)
+        | Dict::Value { .. }
+        | Dict::Opened { .. }
         | Dict::Primitive { .. }
         | Dict::Site { .. }
-        | Dict::Error => EvidenceTrust::Coherent,
+        | Dict::Error => false,
     }
 }
 

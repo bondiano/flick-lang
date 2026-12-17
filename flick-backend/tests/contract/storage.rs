@@ -114,8 +114,8 @@ fn a_matching_storage_class_cannot_hide_a_dropped_or_unsupported_range_requireme
     descriptor.capabilities.push(cap("memory.alignment"));
     handshake(&request.backend, &descriptor, &request.target).expect("matching names");
     let mut old = descriptor.clone();
-    old.ir.minimum = "0.25.0".into();
-    old.ir.maximum_exclusive = "0.26.0".into();
+    old.ir.minimum = "0.26.0".into();
+    old.ir.maximum_exclusive = "0.27.0".into();
     assert!(handshake(&request.backend, &old, &request.target).is_err());
     let error = check_storage(&request, &program, &PRIVATE_STORAGE_CAPABILITIES)
         .expect_err("an ordinary slot cannot promise 32-byte alignment");

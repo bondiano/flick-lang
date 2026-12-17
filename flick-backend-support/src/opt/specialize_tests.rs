@@ -104,6 +104,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
                 module: "Numeric".into(),
                 class: "Numeric".into(),
                 args: vec![var_a.clone()],
+                quantified: None,
             }],
             ty: Some(f_ty.clone()),
             body: Expr::with_ty(

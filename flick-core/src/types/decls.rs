@@ -356,7 +356,7 @@ impl Checker<'_> {
                 let mut supers = Vec::new();
                 for context in decl.nodes().filter(|n| n.kind == K::Context) {
                     for c in context.nodes() {
-                        supers.extend(self.superclass_constraints(c, Free::Reject));
+                        supers.extend(self.constraints(c, Free::Reject));
                     }
                 }
                 let fundeps = decl

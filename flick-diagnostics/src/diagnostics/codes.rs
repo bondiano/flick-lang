@@ -171,6 +171,8 @@ codes! {
     T109 = Types 109, "reading a non-duplicable value through shared or aliased storage";
     T110 = Types 110, "effect continuation `resume` duplicates or drops live ownership obligations";
     T111 = Types 111, "invalid erased witness annotation, argument, or runtime use";
+    T114 = Types 114, "evidence a matched constructor holds conflicts with other evidence";
+    T116 = Types 116, "a quantified constraint premise beyond rank 2";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

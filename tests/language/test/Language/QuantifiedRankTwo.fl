@@ -1,0 +1,65 @@
+// Rank-2 premises: a quantified constraint whose premise is itself
+// quantified, built at a call site from instances and consumed through
+// instance resolution. Expected values are computed by hand from the
+// element lists, independently of the evidence path.
+module Language.QuantifiedRankTwo exposing (tests)
+
+import Test
+
+type Wrap (f : Type -> Type) a = Wrap (f a)
+
+instance (forall b. Eq b => Eq (f b), Eq a) => Eq (Wrap f a) =
+  let eq (Wrap x) (Wrap y) = x == y
+
+/// Two layers: the inner container is compared through the outer one.
+type Twice (f : Type -> Type) a = Twice (f (f a))
+
+instance (forall b. Eq b => Eq (f b), Eq a) => Eq (Twice f a) =
+  let eq (Twice x) (Twice y) = x == y
+
+/// Equality of `t f a` for every container `f` whose equality lifts.
+same_list :
+  (forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)) => t List Int -> t List Int -> Bool
+let same_list = (==)
+
+same_option :
+  (forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)) =>
+  t Option String -> t Option String -> Bool
+let same_option = (==)
+
+/// Passes the rank-2 evidence on to another constrained function.
+forward :
+  (forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)) =>
+  t List Int -> t List Int -> (Bool, Bool)
+let forward = (same_list _1 _2, same_list _1 _1)
+
+tests : List Test.Test
+let tests = [
+  Test.group "rank-2 quantified premises" [
+    Test.test "a transformer over lists compares its elements" (fun () ->
+      Test.all [
+        Test.equal (same_list (Wrap [1, 2]) (Wrap [1, 2])) true,
+        Test.equal (same_list (Wrap [1, 2]) (Wrap [1, 3])) false,
+        Test.equal (same_list (Wrap []) (Wrap [])) true,
+      ]
+    ),
+    Test.test "the same evidence serves options" (fun () ->
+      Test.all [
+        Test.equal (same_option (Wrap (Some "a")) (Wrap (Some "a"))) true,
+        Test.equal (same_option (Wrap None) (Wrap (Some "b"))) false,
+      ]
+    ),
+    Test.test "a nested container lifts equality twice" (fun () ->
+      Test.all [
+        Test.equal (same_list (Twice [[1], [2, 3]]) (Twice [[1], [2, 3]])) true,
+        Test.equal (same_list (Twice [[1], [2, 3]]) (Twice [[1], [3, 2]])) false,
+      ]
+    ),
+    Test.test "rank-2 evidence passes through a caller" (fun () ->
+      Test.all [
+        Test.equal (forward (Wrap [4]) (Wrap [5])) (false, true),
+        Test.equal (forward (Twice [[4]]) (Twice [[4]])) (true, true),
+      ]
+    ),
+  ],
+]

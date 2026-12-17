@@ -177,7 +177,7 @@ impl Checker<'_> {
                 );
                 None
             }
-            Outcome::Conflict(part, paths) => {
+            Outcome::Conflict(part, paths, _) => {
                 let shown = self.show(&part);
                 self.error(
                     codes::C003,

@@ -1,0 +1,52 @@
+// Quantified constraints held by GADT constructors and rank-2 premises:
+// held evidence that meets other evidence, premises beyond rank 2, nested
+// heads, and the checks signatures already make.
+module App.QuantifiedHeld exposing (..)
+
+type Carrier (f : Type -> Type) =
+  | (forall a. Eq a => Eq (f a)) => Carrier (f Int) : Carrier f
+
+// The matched value and the signature both give equality on `f Int`.
+both : (forall a. Eq a => Eq (f a)) => Carrier f -> f Int -> Bool
+let both c y =
+  match c with
+  | Carrier x -> x == y
+
+// The held evidence and the instance for lists both give `Eq (List Int)`.
+type Lists =
+  | (forall a. Eq a => Eq (List a)) => Lists (List Int) : Lists
+
+lists : Lists -> Bool
+let lists l =
+  match l with
+  | Lists x -> [x] == []
+
+// A premise quantified over another quantified constraint.
+too_deep :
+  (forall f a. (forall b. (forall c. Eq c => Eq (f c)) => Eq (f b)) => Eq (t f a)) =>
+  t List Int -> Bool
+let too_deep _ = true
+
+type Bad (f : Type -> Type) =
+  // A quantified head must not be another `forall`.
+  | (forall a. Eq a => forall b. Show b => Eq (f (a, b))) => Nested : Bad f
+  // The premise is not smaller than the head.
+  | (forall a. Ord (List a) => Eq (f a)) => Larger : Bad f
+  // A sealed class cannot be assumed.
+  | (forall a. Eq a => Dup (f a)) => Sealed : Bad f
+  // An ill-kinded head.
+  | (forall a. Eq a => Eq (f a a)) => IllKinded : Bad f
+  // A binder the head does not determine.
+  | (forall a b. Eq b => Eq (f a)) => Ambiguous : Bad f
+  // A class that does not exist.
+  | (forall a. Eq a => Missing (f a)) => Unknown : Bad f
+
+//~ FLICK-T114 @13:18-13:24 conflicting evidence for `Eq (f Int)`: matched by quantified constraint `Eq a => Eq (f a)` (via given `forall a. Eq a => Eq (f a)`) and quantified constraint `Eq a => Eq (f a)` (via the matched value)
+//~ FLICK-T114 @22:16-22:25 conflicting evidence for `Eq (List (List Int))`: matched by instance `Eq (List a)` and quantified constraint `Eq a => Eq (List a)` (via the matched value)
+//~ FLICK-T116 @26:3-27:21 premise `forall b. (forall c. Eq c => Eq (f c)) => Eq (f b)` of quantified constraint
+//~ FLICK-T002 @32:6-32:57 nested quantified constraint `forall a. Eq a => forall b. Show b => Eq (f (a, b))` is not allowed
+//~ FLICK-C007 @34:5-34:44 quantified constraint premise `Ord (List a)` is not smaller than the head `Eq (f a)`
+//~ FLICK-C012 @36:5-36:37 quantified constraint head `Dup (f a)` cannot target compiler-owned constraint `Dup`
+//~ FLICK-T002 @38:55-38:56 `f` has kind Type -> Type, but a Type is expected here
+//~ FLICK-C007 @40:5-40:38 type variable `b` of quantified constraint premise `Eq b` is not in the head `Eq (f a)`
+//~ FLICK-T001 @42:24-42:31 unknown type `Missing`

@@ -115,7 +115,7 @@ impl Checker<'_> {
                     format!("{module}.{name}")
                 }
                 Dict::Opened { binder, field } => format!("{binder}.{field}"),
-                Dict::Field(name) => format!("field `{name}`"),
+                Dict::Field(_) => "the matched value".to_owned(),
                 Dict::Super { dict, class } => format!("{}.${class}", describe_dict(dict)),
                 Dict::Apply { func, .. } => format!("{}(..)", describe_dict(func)),
                 Dict::Lambda { .. } => "quantified dictionary".to_owned(),

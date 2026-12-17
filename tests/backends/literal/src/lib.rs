@@ -200,7 +200,7 @@ impl Backend for Literal {
                 version: "1.0.0".into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
-            ir: range("0.26.0", "0.27.0"),
+            ir: range("0.27.0", "0.28.0"),
             language: range("0.3.0", "0.4.0"),
             runtime_abis: vec![
                 NamedRange {

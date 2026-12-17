@@ -31,16 +31,8 @@ impl Checker<'_> {
                 Outcome::Missing(part, reason) => {
                     self.missing(&constraint, &part, reason.as_deref(), w.span);
                 }
-                Outcome::Conflict(part, paths) => {
-                    let shown = self.show(&part);
-                    self.error(
-                        codes::C003,
-                        w.span,
-                        format!(
-                            "conflicting evidence for `{shown}`: matched by {}",
-                            paths.join(" and ")
-                        ),
-                    );
+                Outcome::Conflict(part, paths, held) => {
+                    self.conflicting_evidence(&part, &paths, held, w.span);
                 }
                 // a route that is no path has its error where it is written;
                 // services still unknown at the end are none, so no `control` or `abort` one
@@ -72,6 +64,34 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Two evidence paths for `part`: `FLICK-T114` when one is evidence a
+    /// matched value holds, which is never merged with another path.
+    pub(in crate::types) fn conflicting_evidence(
+        &mut self,
+        part: &Type,
+        paths: &[String],
+        held: bool,
+        span: Span,
+    ) {
+        let shown = self.show(part);
+        let matched = paths.join(" and ");
+        if held {
+            self.error(
+                codes::T114,
+                span,
+                format!(
+                    "conflicting evidence for `{shown}`: matched by {matched}; evidence a matched constructor holds was built where this code cannot see, so it is not merged with other evidence"
+                ),
+            );
+        } else {
+            self.error(
+                codes::C003,
+                span,
+                format!("conflicting evidence for `{shown}`: matched by {matched}"),
+            );
         }
     }
 

@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Validator;
 use crate::storage::malformed_storage_type;
 use crate::{
-    ConstructorDecl, IrType, ItemKind, Lang, Module, Program, TypeDecl, TypeRef, cmp_utf16,
+    Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, Program, TypeDecl, TypeRef,
+    cmp_utf16,
 };
 
 /// Declared type parameters and body type of a top-level value or foreign.
@@ -182,9 +183,7 @@ impl Validator<'_> {
             }
         }
         for c in &ctor.constraints {
-            for a in &c.args {
-                self.check_type_wf_inner(a, Some(&bound), true);
-            }
+            self.check_constraint_wf(c, Some(&bound));
         }
         for f in &ctor.fields {
             self.check_type_wf(f, Some(&bound));
@@ -226,6 +225,34 @@ impl Validator<'_> {
 
     pub(super) fn check_type_wf_arg(&mut self, ty: &IrType, bound: Option<&BTreeSet<&str>>) {
         self.check_type_wf_inner(ty, bound, true);
+    }
+
+    /// Checks the type arguments of `c`, under its own binders when it is
+    /// quantified, and those of its premises.
+    fn check_constraint_wf(&mut self, c: &Constraint, bound: Option<&BTreeSet<&str>>) {
+        let Some(q) = &c.quantified else {
+            for a in &c.args {
+                self.check_type_wf_inner(a, bound, true);
+            }
+            return;
+        };
+        if has_dups(&q.vars) {
+            let module = self.module;
+            self.problems.push(format!(
+                "`{module}` quantified constraint `{c}` repeats a type variable"
+            ));
+        }
+        let extended = bound.map(|b| {
+            let mut next = b.clone();
+            next.extend(q.vars.iter().map(String::as_str));
+            next
+        });
+        for p in &q.premises {
+            self.check_constraint_wf(p, extended.as_ref());
+        }
+        for a in &c.args {
+            self.check_type_wf_inner(a, extended.as_ref(), true);
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -339,9 +366,7 @@ impl Validator<'_> {
                 });
                 let inner = extended.as_ref();
                 for c in constraints {
-                    for a in &c.args {
-                        self.check_type_wf_inner(a, inner, true);
-                    }
+                    self.check_constraint_wf(c, inner);
                 }
                 self.check_type_wf_inner(body, inner, false);
             }

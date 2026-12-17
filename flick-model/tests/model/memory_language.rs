@@ -27,6 +27,7 @@ const STAGE3_PURE_SUITES: &[&str] = &[
     "Floats",
     "Functions",
     "GadtRows",
+    "HeldQuantified",
     "Ints",
     "Json",
     "Loops",
@@ -34,6 +35,7 @@ const STAGE3_PURE_SUITES: &[&str] = &[
     "NumericBoundaries",
     "Patterns",
     "Properties",
+    "QuantifiedRankTwo",
     "Records",
     "Schemas",
     "Show",
@@ -48,6 +50,7 @@ fn stage3_language_suites_pass_with_zero_leaks() {
     let mut files = vec![
         lang_root.join("src/Language/Shapes.fl"),
         lang_root.join("src/Language/ClassVarianceDefs.fl"),
+        lang_root.join("src/Language/HeldEq.fl"),
     ];
     let suites: Vec<(&str, &[&str])> = STAGE3_PURE_SUITES.iter().map(|&s| (s, &[][..])).collect();
 

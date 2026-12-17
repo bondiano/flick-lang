@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use flick_ir::{Constraint, IrType, Stage, TypeInterner, TypeRef};
+use flick_ir::{Constraint, IrType, Quantified, Stage, TypeInterner, TypeRef};
 
 use super::Checker;
 use super::env::Form;
@@ -168,6 +168,20 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
     }
 
     fn lower_constraint(&mut self, constraint: &Type) -> Option<Constraint> {
+        if let Type::Forall {
+            vars,
+            constraints,
+            body,
+        } = constraint
+        {
+            let premises = self.lower_constraints(constraints);
+            let mut head = self.lower_constraint(body)?;
+            head.quantified = Some(Box::new(Quantified {
+                vars: vars.iter().map(|v| v.name.clone()).collect(),
+                premises,
+            }));
+            return Some(head);
+        }
         let (head, args) = constraint.spine();
         let Type::Con { module, name } = head else {
             return None;
@@ -177,6 +191,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
             module: module.clone(),
             class: name.clone(),
             args: ir_args,
+            quantified: None,
         })
     }
 
