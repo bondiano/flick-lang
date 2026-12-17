@@ -1,6 +1,6 @@
 ---
 title: "Справочник REPL"
-source_hash: "72c24422b9b0aa01"
+source_hash: "d987b2c7d943a0df"
 ---
 
 `flick repl` запускает интерактивную сессию Flick фраза за фразой, сохраняя
@@ -408,10 +408,11 @@ flick[Repl.P1.fact:1]> n * 10
   стек фреймов ВМ с исходными позициями и опциональным экспортом для flamegraph.
 - **Протокол редакторов (`--listen` / `--connect`) и клиенты**: обслуживает
   одну общую сессию проекта по `flick-repl/0.1` JSON-RPC с фреймингом
-  Content-Length (`describe`, `eval`, `evalBuffer`, `phraseAt`, `complete`,
-  `typeAt`/`hover`, `inspect`, `interrupt`, `restart`, `setBackend`, `history`,
-  `shutdown`), вычисляя и объявления, и отдельные выражения по порядку с точными
-  спанами файлов. Официальные клиенты поставляются для VS Code
+  Content-Length (`describe`, `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`,
+  `complete`, `typeAt`/`hover`, `inspect`, `interrupt`, `restart`, `setBackend`,
+  `history`, `shutdown`), вычисляя и объявления, и отдельные выражения по порядку
+  с точными спанами файлов; `checkBuffer` проверяет несохранённый файл проекта
+  по принятой ревизии без выполнения. Официальные клиенты поставляются для VS Code
   (`editors/vscode/`), Zed (`editors/zed/` — слэш-команда `/flick-repl` и
   `tasks.json`) и Emacs (`editors/emacs/flick-repl.el`); см.
   [Редакторы — Интерактивный REPL](../editor/#интерактивный-repl).

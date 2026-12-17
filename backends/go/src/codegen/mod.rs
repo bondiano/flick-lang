@@ -72,6 +72,7 @@ mod list_ops_get;
 mod list_ops_more;
 mod list_ops_search;
 mod list_spec;
+mod list_tail;
 mod list_typed;
 mod list_typed_loops;
 mod list_typed_range;
@@ -98,6 +99,7 @@ mod record_emit;
 mod record_expr;
 #[cfg(test)]
 mod record_overlay_tests;
+mod ref_local;
 mod runtime;
 mod runtime_fast;
 mod scalar_ops;
@@ -307,6 +309,8 @@ struct Gen<'a> {
     transient_plan: TransientPlan,
     /// Currently open `let mut` / alias transient sessions in lexical scope.
     active_sessions: HashMap<String, transient_emit::ActiveSession<'a>>,
+    /// Function-local non-escaping scalar `Ref` bindings lowered to plain Go vars.
+    scalar_refs: HashMap<String, arith::Native>,
     /// Whether emission is currently inside a Go `for` loop body.
     in_go_loop: bool,
 }
@@ -369,6 +373,7 @@ impl<'a> Gen<'a> {
             used_instance_dicts: HashSet::new(),
             transient_plan: TransientPlan::empty(),
             active_sessions: HashMap::new(),
+            scalar_refs: HashMap::new(),
             in_go_loop: false,
         }
     }

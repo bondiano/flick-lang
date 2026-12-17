@@ -376,6 +376,7 @@ let encode schema value =
     match Fln.try_stringify fln_val with
     | Ok text -> Ok text
     | Err msg -> Err (SchemaError [{ path = "(root)"; message = msg }])
+  @native "flick:rt" "schemaFlnEncodeText" when go
 
 /// Encodes `value` into deterministic canonical pretty-printed `.fln` text at `width` columns.
 encode_pretty_with : Int -> Schema a -> a -> Result SchemaError String

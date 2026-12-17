@@ -163,3 +163,20 @@ fn quantified_transformer_stack_eliminates_inst_super_in_go_while_dynamic_gadt_s
 
     assert_eq!(run_emitted_go(&artifacts), "2700\n2700\n2701\n");
 }
+
+#[test]
+fn quantified_canonicalization_nested_instance_method_specializes_cleanly_in_go() {
+    let src = include_str!("../../../../tests/run/codegen/quantified_canonicalization.fl");
+    let (artifacts, diags) = build_go_program(src, true);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+    let main_go = find_go_file(&artifacts, "m_App_Main.go");
+    let nested_block = fn_block(main_go, "func F_App_Main__use_nested_x24_s_");
+    assert!(
+        !nested_block.contains("flickrt.Inst(") && !nested_block.contains("flickrt.Super("),
+        "nested quantified superclass call should specialize statically without Inst/Super:\n{nested_block}"
+    );
+    assert_eq!(
+        run_emitted_go(&artifacts),
+        include_str!("../../../../tests/run/codegen/quantified_canonicalization.stdout")
+    );
+}

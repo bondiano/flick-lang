@@ -1,17 +1,71 @@
-//! Superclass closure of assumptions in scope, including transitive expansion
-//! and diamond deduplication of quantified superclasses.
+//! Superclass closure of assumptions in scope, including transitive expansion,
+//! hygienic alpha/premise canonicalization, and coherence-gated diamond
+//! deduplication of quantified superclasses.
 
 use std::cell::OnceCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::cache::ClosureProbe;
+use super::canon::{
+    EvidenceTrust, QuantEvidenceKey, QuantObligation, canonicalize_quant_rule, evidence_trust,
+    freshen_quant_vars, is_direct_quant_evidence, rename_quant_type,
+};
 use super::{ClosedGivens, QuantGiven, QuantStep};
 use crate::types::Checker;
-use crate::types::classes::{Dict, split, super_slot, vars};
+use crate::types::classes::{Dict, split, super_slot};
 use crate::types::gadt::branch::as_field_given;
 use crate::types::passes_dictionary;
 use crate::types::ty::{Binder, Type};
+
+struct ClosureState {
+    seen_atomic: HashSet<Type>,
+    /// Tracks `(constraint, dict)` pairs already expanded for explicit
+    /// dictionaries so multi-hop explicit diamonds (`Both -> Left/Right -> Base`)
+    /// retain distinct quantified evidence paths without duplicating `out.atomic`.
+    seen_explicit_atomic: HashMap<Type, Vec<Dict>>,
+    /// Indexes `out.quant` positions by logical [`QuantObligation`], keeping
+    /// obligation fingerprints strictly separate from executable evidence keys.
+    seen_quant: HashMap<QuantObligation, Vec<usize>>,
+    path: Vec<(String, String)>,
+}
+
+impl ClosureState {
+    fn new() -> Self {
+        Self {
+            seen_atomic: HashSet::new(),
+            seen_explicit_atomic: HashMap::new(),
+            seen_quant: HashMap::new(),
+            path: Vec::new(),
+        }
+    }
+
+    fn from_closed(base: &ClosedGivens) -> Self {
+        let seen_atomic = base.atomic.iter().map(|(t, _)| t.clone()).collect();
+        let mut seen_explicit_atomic: HashMap<Type, Vec<Dict>> = HashMap::new();
+        for (t, d) in &base.atomic {
+            if evidence_trust(d) == EvidenceTrust::Explicit {
+                seen_explicit_atomic
+                    .entry(t.clone())
+                    .or_default()
+                    .push(d.clone());
+            }
+        }
+        let mut seen_quant: HashMap<QuantObligation, Vec<usize>> = HashMap::new();
+        for (idx, q) in base.quant.iter().enumerate() {
+            seen_quant
+                .entry(q.obligation.clone())
+                .or_default()
+                .push(idx);
+        }
+        Self {
+            seen_atomic,
+            seen_explicit_atomic,
+            seen_quant,
+            path: Vec::new(),
+        }
+    }
+}
 
 impl Checker<'_> {
     /// The assumptions with their superclasses, transitively.
@@ -67,17 +121,13 @@ impl Checker<'_> {
             quant: base.quant.clone(),
             context_cache: OnceCell::new(),
         };
-        let mut seen_atomic: HashSet<Type> = out.atomic.iter().map(|(t, _)| t.clone()).collect();
-        let mut seen_quant: HashSet<Type> = out.quant.iter().map(|q| q.canonical.clone()).collect();
-        let mut path = Vec::new();
+        let mut state = ClosureState::from_closed(&out);
         for (constraint, dict) in extra {
             Self::visit_given(
                 self,
                 self.canon(constraint),
                 dict.clone(),
-                &mut path,
-                &mut seen_atomic,
-                &mut seen_quant,
+                &mut state,
                 &mut out,
             );
         }
@@ -88,9 +138,7 @@ impl Checker<'_> {
         checker: &Checker<'_>,
         g: Type,
         dict: Dict,
-        path: &mut Vec<(String, String)>,
-        seen_atomic: &mut HashSet<Type>,
-        seen_quant: &mut HashSet<Type>,
+        state: &mut ClosureState,
         out: &mut ClosedGivens,
     ) {
         if let Type::Forall {
@@ -112,7 +160,7 @@ impl Checker<'_> {
             } else {
                 vec![QuantStep::Apply(pass_indices)]
             };
-            let mut quant_path = path.clone();
+            let mut quant_path = state.path.clone();
             checker.expand_quant(
                 &vars,
                 &constraints,
@@ -120,35 +168,53 @@ impl Checker<'_> {
                 &dict,
                 &steps,
                 &mut quant_path,
-                seen_quant,
+                &mut state.seen_quant,
                 &mut out.quant,
             );
             return;
         }
-        if !seen_atomic.insert(g.clone()) {
-            return;
+        let is_explicit = evidence_trust(&dict) == EvidenceTrust::Explicit;
+        let fresh_atomic = state.seen_atomic.insert(g.clone());
+        if !fresh_atomic {
+            if !is_explicit {
+                return;
+            }
+            let seen_dicts = state.seen_explicit_atomic.entry(g.clone()).or_default();
+            if seen_dicts.contains(&dict) {
+                return;
+            }
+            seen_dicts.push(dict.clone());
+        } else if is_explicit {
+            state
+                .seen_explicit_atomic
+                .entry(g.clone())
+                .or_default()
+                .push(dict.clone());
         }
         let Some(((module, name), _)) = split(&g) else {
-            out.atomic.push((g, dict));
+            if fresh_atomic {
+                out.atomic.push((g, dict));
+            }
             return;
         };
-        if path.iter().any(|(m, n)| m == module && n == name) {
+        if state.path.iter().any(|(m, n)| m == module && n == name) {
             return;
         }
-        path.push((module.to_owned(), name.to_owned()));
+        state.path.push((module.to_owned(), name.to_owned()));
         let supers = checker.supers_of(&g);
-        let index = out.atomic.len();
-        out.atomic.push((g, dict));
+        if fresh_atomic {
+            out.atomic.push((g, dict.clone()));
+        }
         for (i, s) in supers.iter().enumerate().rev() {
             let class = super_slot(&supers, i);
             let s = checker.canon(s);
             let slot_dict = Dict::Super {
-                dict: Box::new(out.atomic[index].1.clone()),
+                dict: Box::new(dict.clone()),
                 class,
             };
-            Self::visit_given(checker, s, slot_dict, path, seen_atomic, seen_quant, out);
+            Self::visit_given(checker, s, slot_dict, state, out);
         }
-        path.pop();
+        state.path.pop();
     }
 
     fn closure_with<'a>(
@@ -156,43 +222,23 @@ impl Checker<'_> {
         givens: impl Iterator<Item = (&'a Type, Option<&'a str>)>,
     ) -> ClosedGivens {
         let mut out = ClosedGivens::default();
-        let mut seen_atomic = HashSet::new();
-        let mut seen_quant = HashSet::new();
-        let mut path = Vec::new();
+        let mut state = ClosureState::new();
         for (g, name) in givens {
             if let Some((local, c)) = as_field_given(g) {
                 let c = self.canon(c);
-                Self::visit_given(
-                    self,
-                    c,
-                    Dict::Field(local.to_owned()),
-                    &mut path,
-                    &mut seen_atomic,
-                    &mut seen_quant,
-                    &mut out,
-                );
+                Self::visit_given(self, c, Dict::Field(local.to_owned()), &mut state, &mut out);
                 continue;
             }
             let g = self.canon(g);
             let shown = name.map_or_else(|| self.show_exact(&g), str::to_owned);
-            Self::visit_given(
-                self,
-                g,
-                Dict::Given(shown),
-                &mut path,
-                &mut seen_atomic,
-                &mut seen_quant,
-                &mut out,
-            );
+            Self::visit_given(self, g, Dict::Given(shown), &mut state, &mut out);
         }
         for (constraint, dict) in self.classes.local.iter().rev() {
             Self::visit_given(
                 self,
                 self.canon(constraint),
                 dict.clone(),
-                &mut path,
-                &mut seen_atomic,
-                &mut seen_quant,
+                &mut state,
                 &mut out,
             );
         }
@@ -205,26 +251,26 @@ impl Checker<'_> {
     fn expand_quant(
         &self,
         vars: &[Binder],
-        premises: &[Type],
+        written_premises: &[Type],
         head: &Type,
         base: &Dict,
-        steps: &[QuantStep],
+        written_steps: &[QuantStep],
         path: &mut Vec<(String, String)>,
-        seen_quant: &mut HashSet<Type>,
+        seen_quant: &mut HashMap<QuantObligation, Vec<usize>>,
         out: &mut Vec<QuantGiven>,
     ) {
-        let canonical = canonical_quant(vars, premises, head);
-        if !seen_quant.insert(canonical.clone()) {
+        if !record_quant_given(
+            vars,
+            written_premises,
+            head,
+            base,
+            written_steps,
+            seen_quant,
+            out,
+        ) {
             return;
         }
-        out.push(QuantGiven {
-            vars: vars.to_vec(),
-            premises: premises.to_vec(),
-            head: head.clone(),
-            base: base.clone(),
-            steps: steps.to_vec(),
-            canonical,
-        });
+
         let Some(((module, name), _)) = split(head) else {
             return;
         };
@@ -245,22 +291,28 @@ impl Checker<'_> {
                 if matches!(inner_body.as_ref(), Type::Forall { .. } | Type::Error) {
                     continue;
                 }
-                let (renamed_vars, rename_subst) =
-                    freshen_quant_vars(vars, premises, head, &inner_vars);
+                let (renamed_vars, rename_map) = freshen_quant_vars(
+                    vars,
+                    written_premises,
+                    head,
+                    &inner_vars,
+                    &inner_premises,
+                    &inner_body,
+                );
                 let renamed_premises: Vec<Type> = inner_premises
                     .iter()
-                    .map(|p| p.substitute(&rename_subst))
+                    .map(|p| rename_quant_type(p, &rename_map))
                     .collect();
-                let renamed_body = inner_body.substitute(&rename_subst);
+                let renamed_body = rename_quant_type(&inner_body, &rename_map);
                 let mut next_vars = vars.to_vec();
                 next_vars.extend(renamed_vars);
-                let offset = premises.len();
-                let mut next_premises = premises.to_vec();
+                let offset = written_premises.len();
+                let mut next_premises = written_premises.to_vec();
                 next_premises.extend(renamed_premises);
                 let inner_pass: Vec<usize> = (offset..next_premises.len())
                     .filter(|&idx| passes_dictionary(&next_premises[idx]))
                     .collect();
-                let mut next_steps = steps.to_vec();
+                let mut next_steps = written_steps.to_vec();
                 next_steps.push(QuantStep::Super(slot));
                 if !inner_pass.is_empty() {
                     next_steps.push(QuantStep::Apply(inner_pass));
@@ -276,11 +328,11 @@ impl Checker<'_> {
                     out,
                 );
             } else {
-                let mut next_steps = steps.to_vec();
+                let mut next_steps = written_steps.to_vec();
                 next_steps.push(QuantStep::Super(slot));
                 self.expand_quant(
                     vars,
-                    premises,
+                    written_premises,
                     &sup,
                     base,
                     &next_steps,
@@ -294,87 +346,89 @@ impl Checker<'_> {
     }
 }
 
-/// Alpha-canonical representation of a quantified superclass for deduplicating
-/// superclass diamonds.
-fn canonical_quant(vars: &[Binder], premises: &[Type], head: &Type) -> Type {
-    let mut order: Vec<String> = Vec::new();
-    let mut record = |t: &Type| {
-        t.visit(&mut |sub| {
-            if let Type::Var(name) = sub
-                && vars.iter().any(|b| b.name == *name)
-                && !order.contains(name)
-            {
-                order.push(name.clone());
-            }
-        });
-    };
-    record(head);
-    for p in premises {
-        record(p);
-    }
-    for b in vars {
-        if !order.contains(&b.name) {
-            order.push(b.name.clone());
-        }
-    }
-    let subst: Vec<(String, Type)> = order
+/// Canonicalizes and records a quantified given under strict obligation-vs-evidence
+/// separation. Returns `true` when transitive superclasses should be expanded.
+fn record_quant_given(
+    vars: &[Binder],
+    written_premises: &[Type],
+    head: &Type,
+    base: &Dict,
+    written_steps: &[QuantStep],
+    seen_quant: &mut HashMap<QuantObligation, Vec<usize>>,
+    out: &mut Vec<QuantGiven>,
+) -> bool {
+    let canon = canonicalize_quant_rule(vars, written_premises, head);
+    let canon_premises: Vec<Type> = canon
+        .canon_to_orig
         .iter()
-        .enumerate()
-        .map(|(i, name)| (name.clone(), Type::Var(format!("$qvar{i}"))))
+        .map(|&orig_idx| written_premises[orig_idx].clone())
         .collect();
-    let canon_vars: Vec<Binder> = order
+    let remapped_steps: Vec<QuantStep> = written_steps
         .iter()
-        .enumerate()
-        .map(|(i, name)| {
-            let b = vars
-                .iter()
-                .find(|v| v.name == *name)
-                .expect("binder from vars");
-            Binder::with_ownership(format!("$qvar{i}"), b.kind.clone(), b.ownership)
+        .map(|step| match step {
+            QuantStep::Apply(indices) => QuantStep::Apply(
+                indices
+                    .iter()
+                    .map(|&orig_idx| canon.orig_to_canon[orig_idx])
+                    .collect(),
+            ),
+            QuantStep::Super(class) => QuantStep::Super(class.clone()),
         })
         .collect();
-    Type::Forall {
-        vars: canon_vars,
-        constraints: premises.iter().map(|p| p.substitute(&subst)).collect(),
-        body: Box::new(head.substitute(&subst)),
-    }
-}
+    let trust = evidence_trust(base);
+    let candidate_key = QuantEvidenceKey {
+        base,
+        steps: &remapped_steps,
+        premise_perm: &canon.canon_to_orig,
+    };
 
-/// Renames `inner_vars` apart from `outer_vars` and any variables appearing in
-/// `outer_premises` or `outer_head`.
-fn freshen_quant_vars(
-    outer_vars: &[Binder],
-    outer_premises: &[Type],
-    outer_head: &Type,
-    inner_vars: &[Binder],
-) -> (Vec<Binder>, Vec<(String, Type)>) {
-    let mut used: HashSet<String> = outer_vars.iter().map(|b| b.name.clone()).collect();
-    for t in outer_premises.iter().chain([outer_head]) {
-        for v in vars(t) {
-            used.insert(v);
-        }
+    let bucket = seen_quant.entry(canon.obligation.clone()).or_default();
+    if bucket.iter().any(|&idx| {
+        let existing = &out[idx];
+        QuantEvidenceKey {
+            base: &existing.base,
+            steps: &existing.steps,
+            premise_perm: &existing.premise_perm,
+        } == candidate_key
+    }) {
+        return false;
     }
-    let mut renamed = Vec::with_capacity(inner_vars.len());
-    let mut subst = Vec::new();
-    for b in inner_vars {
-        if !used.contains(&b.name) {
-            used.insert(b.name.clone());
-            renamed.push(b.clone());
-            continue;
+    if !bucket.is_empty()
+        && trust == EvidenceTrust::Coherent
+        && bucket
+            .iter()
+            .all(|&idx| out[idx].trust == EvidenceTrust::Coherent)
+    {
+        let rep_idx = bucket[0];
+        if is_direct_quant_evidence(base, &remapped_steps)
+            && !is_direct_quant_evidence(&out[rep_idx].base, &out[rep_idx].steps)
+        {
+            out[rep_idx] = QuantGiven {
+                vars: vars.to_vec(),
+                premises: canon_premises,
+                head: head.clone(),
+                base: base.clone(),
+                steps: remapped_steps,
+                premise_perm: canon.canon_to_orig,
+                obligation: canon.obligation,
+                trust,
+            };
         }
-        let mut suffix = 1usize;
-        let fresh = loop {
-            let candidate = format!("{}{suffix}", b.name);
-            if !used.contains(&candidate) {
-                break candidate;
-            }
-            suffix += 1;
-        };
-        used.insert(fresh.clone());
-        subst.push((b.name.clone(), Type::Var(fresh.clone())));
-        renamed.push(Binder::with_ownership(fresh, b.kind.clone(), b.ownership));
+        return false;
     }
-    (renamed, subst)
+    let new_idx = out.len();
+    out.push(QuantGiven {
+        vars: vars.to_vec(),
+        premises: canon_premises,
+        head: head.clone(),
+        base: base.clone(),
+        steps: remapped_steps,
+        premise_perm: canon.canon_to_orig,
+        obligation: canon.obligation,
+        trust,
+    });
+    bucket.push(new_idx);
+    true
 }
 
 /// All `Dict::Given` names referenced anywhere in `givens`, used to pick fresh

@@ -12,7 +12,7 @@ use crate::types::{Binder, Type};
 use super::encode::{
     NODE_TAG_APPLY, NODE_TAG_FIELD, NODE_TAG_GIVEN, NODE_TAG_INSTANCE, NODE_TAG_LAMBDA,
     NODE_TAG_OPENED, NODE_TAG_PRIMITIVE, NODE_TAG_SITE, NODE_TAG_STRUCTURAL, NODE_TAG_SUPER,
-    NODE_TAG_VALUE,
+    NODE_TAG_VALUE, validate_lambda_params,
 };
 use super::validate_module_id_from_provenance;
 use crate::ir::identity::cbor::CborValue;
@@ -193,6 +193,7 @@ impl BodyDictCtx<'_> {
                 [self.encode(dict, givens)?, class.as_str().into()],
             ),
             Dict::Lambda { params, body } => {
+                validate_lambda_params(params)?;
                 let mut inner_givens = givens.to_vec();
                 inner_givens.extend(params.iter().cloned());
                 let arity = u64::try_from(params.len()).map_err(|_| {

@@ -3,8 +3,8 @@ import test from "node:test";
 import { validateReport } from "./report.mjs";
 
 const complete = () => ({
-  seed: 42, passed: 826, failed: 0,
-  tests: Array.from({ length: 826 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
+  seed: 42, passed: 829, failed: 0,
+  tests: Array.from({ length: 829 }, (_, i) => ({ name: `assertion-${i}`, status: "passed" })),
 });
 
 test("the complete independent corpus is accepted", () => {
@@ -105,6 +105,13 @@ test("the previous corpus without the four ComposeT cases is refused", () => {
 test("the previous corpus without the three Int and Int64 bit-op cases is refused", () => {
   const report = complete();
   report.tests = report.tests.slice(0, 823);
+  report.passed = report.tests.length;
+  assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
+});
+
+test("the previous corpus without the three quantified canonicalization cases is refused", () => {
+  const report = complete();
+  report.tests = report.tests.slice(0, 826);
   report.passed = report.tests.length;
   assert.throws(() => validateReport(report, "effect-debug"), /the full corpus must execute/);
 });

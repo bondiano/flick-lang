@@ -1,0 +1,48 @@
+// Calls the plugin `vm_bytes` over one buffer: with the arguments
+// `<function> <size> <calls>`, it calls `checksum` or `mix` `calls` times
+// on a buffer of `size` bytes, each `mix` on the last result; with none,
+// it mixes 1 KiB three times.
+module App.Main exposing (main)
+
+import Bytes exposing (Bytes)
+import Host
+import Int
+import Option
+import Platform
+import String
+import VmBytes exposing (Mix, checksum, mix)
+
+/// Every second byte times 3 plus 1.
+settings : Mix
+let settings = { scale = 3; offset = 1; stride = 2 }
+
+/// `calls` calls of `mix` in a row, each on the last result.
+mix_rounds : Int -> Bytes -> Bytes
+let rec mix_rounds calls bytes =
+  if calls <= 0 then bytes else mix_rounds (calls - 1) (mix settings bytes)
+
+/// `calls` calls of `checksum` on `bytes`; the last result.
+checksum_rounds : Int -> Bytes -> Int -> Int
+let rec checksum_rounds calls bytes last =
+  if calls <= 0 then last else checksum_rounds (calls - 1) bytes (checksum bytes)
+
+number : String -> Int
+let number text = Option.with_default 0 (Int.parse text)
+
+/// What `calls` calls of `function` on `size` bytes of `a` give.
+result : String -> Int -> Int -> String
+let result function size calls =
+  let bytes = Bytes.encode_utf8 (String.repeat size "a")
+  if function == "checksum" then
+    show (checksum_rounds calls bytes 0)
+  else
+    let mixed = mix_rounds calls bytes
+    "\{show (Bytes.length mixed)} bytes, \{show (Bytes.get 0 mixed)} \{show (Bytes.get 1 mixed)}"
+
+main : Unit ->{Host.Arguments, Host.Console} Unit
+let main () =
+  let (function, size, calls) =
+    match Platform.args () with
+    | [function, size, calls] -> (function, number size, number calls)
+    | _ -> ("mix", 1024, 3)
+  Platform.stdout_line "\{function} \{show size} x\{show calls}: \{result function size calls}"

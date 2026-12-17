@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-use super::super::{ClosedGivens, QuantStep};
+use super::super::{ClosedGivens, EvidenceTrust, QuantStep};
 use super::remap::remap_skolems;
 use super::walk::{hash_value, intern_leaf, is_quant_param_name};
 use super::{MAX_CACHED_DICT_NODES, MAX_CONTEXT_NODES};
@@ -248,8 +248,10 @@ impl TemplateDict {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct CanonQuant {
-    canonical: Type,
+    obligation: Type,
     steps: Vec<QuantStep>,
+    premise_perm: Vec<usize>,
+    trust: EvidenceTrust,
     base: TemplateDict,
 }
 
@@ -297,12 +299,14 @@ impl ContextSummary {
             if let Some(((m, n), _)) = split(&q.head) {
                 quant_classes.insert((m.to_owned(), n.to_owned()));
             }
-            let canon_ty = remap_skolems(&q.canonical, &mut skolems, &mut budget)?;
+            let canon_ty = remap_skolems(&q.obligation.0, &mut skolems, &mut budget)?;
             let base =
                 TemplateDict::from_context_dict(&q.base, &mut leaves, &mut q_names, &mut bound)?;
             quant.push(CanonQuant {
-                canonical: canon_ty,
+                obligation: canon_ty,
                 steps: q.steps.clone(),
+                premise_perm: q.premise_perm.clone(),
+                trust: q.trust,
                 base,
             });
         }
@@ -367,8 +371,10 @@ impl ContextSummary {
                     )
                     .expect("validated context summary quant base");
                     CanonQuant {
-                        canonical: q.canonical.clone(),
+                        obligation: q.obligation.0.clone(),
                         steps: q.steps.clone(),
+                        premise_perm: q.premise_perm.clone(),
+                        trust: q.trust,
                         base,
                     }
                 })

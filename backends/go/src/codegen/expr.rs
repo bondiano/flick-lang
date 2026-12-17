@@ -423,7 +423,7 @@ impl<'a> Gen<'a> {
 
     /// Emits `e` in tail position: its value is returned.
     pub(super) fn tail_expr(&mut self, e: &Expr) {
-        if self.try_exit_tail_session(e) {
+        if self.try_exit_tail_session(e) || self.try_exit_tail_list_append(e) {
             return;
         }
         match &e.kind {

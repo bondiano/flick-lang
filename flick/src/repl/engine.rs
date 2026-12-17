@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
+    CheckedBuffer, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
 };
 
 #[cfg(feature = "vm")]
@@ -20,7 +20,7 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::{DebugCommand, NEEDS_VM};
 pub use super::engine_types::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    StructuredDiag, WatchReloadHandle, extract_structured_diags,
+    StructuredDiag, WatchReloadHandle, extract_structured_diags, severity_name,
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
@@ -266,6 +266,15 @@ pub trait ReplEngine {
     #[allow(dead_code)]
     fn project_revision(&self) -> ProjectRevision {
         ProjectRevision::NONE
+    }
+
+    /// Checks an unsaved buffer as the module file at `path` against the
+    /// accepted project revision, committing and running nothing.
+    fn check_buffer(&mut self, _path: &Path, _text: &str) -> Result<CheckedBuffer, String> {
+        Err(format!(
+            "checking a buffer is not supported by the {} REPL engine",
+            self.backend_name()
+        ))
     }
 
     /// Focuses a loaded module's scope including non-exported names (`:module <M>`),

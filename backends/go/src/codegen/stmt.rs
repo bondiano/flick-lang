@@ -134,10 +134,11 @@ impl<'a> Gen<'a> {
         result: &Expr,
         want: Want<'_>,
     ) -> Typed<'a> {
+        let saved_refs = self.scalar_refs.clone();
         let pending = self.emit_block_stmts_for(expr_key(block_expr), stmts, result, false);
-        if let Some((sess, last)) = pending {
+        let out = if let Some((sess, last)) = pending {
             let raw = self.finish_let_chain_result(&sess, result, &last);
-            return match want {
+            match want {
                 Want::Any | Want::Value => raw,
                 Want::Exact(gt) => {
                     self.register_go_type(gt);
@@ -146,21 +147,26 @@ impl<'a> Gen<'a> {
                         ty: Some(gt.clone()),
                     }
                 }
-            };
-        }
-        self.eval(result, want)
+            }
+        } else {
+            self.eval(result, want)
+        };
+        self.scalar_refs = saved_refs;
+        out
     }
 
     pub(super) fn tail_block_expr(&mut self, block_expr: &Expr, stmts: &[Stmt], result: &Expr) {
+        let saved_refs = self.scalar_refs.clone();
         let pending = self.emit_block_stmts_for(expr_key(block_expr), stmts, result, true);
         if let Some((sess, last)) = pending {
             let raw = self.finish_let_chain_result(&sess, result, &last);
             let ret = self.returns.clone();
             let v = self.coerce(raw, ret.as_ref());
             self.emit(docvec![self.a, "return ", v]);
-            return;
+        } else {
+            self.tail_expr(result);
         }
-        self.tail_expr(result);
+        self.scalar_refs = saved_refs;
     }
 
     pub(super) fn emit_block_stmts(&mut self, stmts: &[Stmt], result: &Expr) {
@@ -256,6 +262,9 @@ impl<'a> Gen<'a> {
             } => {
                 self.line(value.span);
                 if self.try_transient_let_alias(name, value) {
+                    return;
+                }
+                if self.try_bind_scalar_ref(name, value, rest, result) {
                     return;
                 }
                 if block_rest_uses(name, rest, result) {

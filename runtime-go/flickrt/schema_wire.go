@@ -458,13 +458,6 @@ func (w *wire) decode(fb *Fiber, in Value) (Value, []issue) {
 	panic(Defect{"a schema of no kind"})
 }
 
-func recordField(r RecordView, k string) Value {
-	if v, ok := r.Lookup(k); ok {
-		return v
-	}
-	return nil
-}
-
 // object decodes the fields `keys` of a JSON object: a key it does not
 // know comes first, then a missing one, then each field in order. A nil
 // schema takes the value as it is.

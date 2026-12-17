@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::matching::{Match, Subst, match_type_for_vars};
-use super::solve::{QuantGiven, QuantStep};
+use super::solve::{EvidenceTrust, QuantGiven, QuantStep};
 use super::solve_fundep::{FdCandidate, UnknownFrom};
 use super::{split, vars};
 use crate::types::Checker;
@@ -59,6 +59,12 @@ impl Checker<'_> {
         fd: &Fundep,
     ) {
         if quant_matched.len() <= 1 {
+            return;
+        }
+        if quant_matched
+            .iter()
+            .any(|(_, q, _)| q.trust != EvidenceTrust::Coherent)
+        {
             return;
         }
         let direct_indices: Vec<usize> = quant_matched

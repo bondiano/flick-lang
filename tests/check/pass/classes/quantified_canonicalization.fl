@@ -1,0 +1,105 @@
+// Hygienic quantified superclass canonicalization: alpha-renamed diamonds,
+// premise-permuted diamonds (`(P a, Q a)` vs `(Q b, P b)`), cross-ABI
+// quantified superclass discharge, and nested reused binders with free `a1`.
+module App.QuantifiedCanonicalization exposing (..)
+
+class P a =
+  p_num : a -> Int
+
+class Q a =
+  q_tag : a -> String
+
+class R (f : Type -> Type) =
+  r_run : forall a. f a -> String
+
+class (forall a. (P a, Q a) => R (t a)) => LeftPQ (t : Type -> Type -> Type) =
+  left_wrap : forall a. a -> t a a
+
+class (forall b. (Q b, P b) => R (t b)) => RightQP (t : Type -> Type -> Type) =
+  right_wrap : forall b. b -> t b b
+
+class (LeftPQ t, RightQP t) => BothPQ (t : Type -> Type -> Type) =
+  both_pq_tag : String
+
+class (RightQP t, LeftPQ t) => BothQP (t : Type -> Type -> Type) =
+  both_qp_tag : String
+
+// Coherent premise-permuted diamonds collapse cleanly in every order.
+use_both_pq : (BothPQ t, P a, Q a) => t a a -> String
+let use_both_pq x = r_run x
+
+use_both_qp : (BothQP t, P a, Q a) => t a a -> String
+let use_both_qp x = r_run x
+
+use_pair_lr : (LeftPQ t, RightQP t, P a, Q a) => t a a -> String
+let use_pair_lr x = r_run x
+
+use_pair_rl : (RightQP t, LeftPQ t, P a, Q a) => t a a -> String
+let use_pair_rl x = r_run x
+
+// Cross-ABI quantified superclass discharge: `RightQP` (`(Q, P) => R`)
+// satisfies wanted `NeedsPQ` (`(P, Q) => R`) via a permuting lambda, and
+// `LeftPQ` satisfies `NeedsQP` symmetrically.
+class (forall a. (P a, Q a) => R (t a)) => NeedsPQ (t : Type -> Type -> Type) =
+  needs_pq_tag : String
+
+class (forall b. (Q b, P b) => R (t b)) => NeedsQP (t : Type -> Type -> Type) =
+  needs_qp_tag : String
+
+type WrapR (t : Type -> Type -> Type) a b = WrapR (t a b)
+
+instance R (t a) => R (WrapR t a) =
+  let r_run (WrapR x) = r_run x
+
+instance RightQP t => NeedsPQ (WrapR t) =
+  let needs_pq_tag = "cross-pq"
+
+instance LeftPQ t => NeedsQP (WrapR t) =
+  let needs_qp_tag = "cross-qp"
+
+// Nested transitive quantified superclasses reusing binder names `a`/`b`
+// alongside a free variable `a1` that naive freshening would capture.
+class (forall a. (Q a, P a) => LeftPQ (g a)) => OuterLeft (g : Type -> Type -> Type -> Type) a1 =
+  outer_left_tag : a1 -> String
+
+class (forall b. (P b, Q b) => RightQP (g b)) => OuterRight (g : Type -> Type -> Type -> Type) a1 =
+  outer_right_tag : a1 -> String
+
+class (OuterLeft g a1, OuterRight g a1) => OuterBoth (g : Type -> Type -> Type -> Type) a1 =
+  outer_both_tag : a1 -> String
+
+use_nested_both : (OuterBoth g a1, P x, Q x, P y, Q y) => g x y y -> String
+let use_nested_both v = r_run v
+
+// Alpha-renamed MonadTrans diamond in both declaration orders.
+class (forall m. Monad m => Monad (t m)) => LeftTrans (t : (Type -> Type) -> Type -> Type) =
+  left_lift : forall m a. Monad m => m a -> t m a
+
+class (forall n. Monad n => Monad (t n)) => RightTrans (t : (Type -> Type) -> Type -> Type) =
+  right_lift : forall n a. Monad n => n a -> t n a
+
+class (LeftTrans t, RightTrans t) => BothTrans (t : (Type -> Type) -> Type -> Type) =
+  both_trans_tag : String
+
+class (RightTrans t, LeftTrans t) => BothTransRev (t : (Type -> Type) -> Type -> Type) =
+  both_trans_rev_tag : String
+
+use_trans_diamond : (BothTrans t, Monad m) => m Int -> t m Int
+let use_trans_diamond ma = map (+ 1) (left_lift ma)
+
+use_trans_diamond_rev : (BothTransRev t, Monad m) => m Int -> t m Int
+let use_trans_diamond_rev ma = map (+ 1) (right_lift ma)
+
+// Single explicit unpacked dictionary (no diamond) checks cleanly.
+class (forall m. Monad m => Monad (t m)) => SingleTrans (t : (Type -> Type) -> Type -> Type) =
+  single_lift : forall m a. Monad m => m a -> t m a
+
+type SingleBox (m : Type -> Type) a = SingleBox (m a)
+
+type module SingleBoxSig =
+  single : SingleTrans.Dict SingleBox
+  instance SingleTrans SingleBox from single
+
+use_single_explicit : Monad m => Module SingleBoxSig -> m Int -> SingleBox m Int
+let use_single_explicit m ma =
+  unpack m as K in map (+ 1) (single_lift ma)

@@ -127,6 +127,7 @@ impl<'a> Gen<'a> {
         self.raw_origins.remove(name);
         self.forget_schema_local(name);
         self.local_funcs.remove(name);
+        self.scalar_refs.remove(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);

@@ -80,6 +80,7 @@ rustix = { version = "1.1.6", features = ["fs", "net", "process"], optional = tr
 [dev-dependencies]
 flick-core = { path = "../../flick-core", default-features = false, features = ["embedded-std"] }
 flick-test-vm-fixture = { path = "../tests/plugin-fixture/plugin" }
+flick-test-vm-bytes = { path = "../tests/plugin-bytes/plugin" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"] }

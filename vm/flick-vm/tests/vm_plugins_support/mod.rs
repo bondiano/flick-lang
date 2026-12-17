@@ -28,8 +28,12 @@ use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159, calls 1 2\n";
 pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 
-fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/plugin-fixture")
+/// A sample project of `vm/tests`: an app and, in `plugin`, the package
+/// of its VM plugin.
+fn project_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests")
+        .join(name)
 }
 
 struct Disk;
@@ -54,20 +58,26 @@ pub struct Lowered {
 }
 
 pub fn lower_fixture() -> Lowered {
-    let fixture = fixture_dir();
+    lower_project("plugin-fixture", "VmFixture.fl")
+}
+
+/// The project `name` of `vm/tests`, whose plugin package binds the
+/// plugin in `bindings`, lowered with `main` of `App.Main` as its entry.
+pub fn lower_project(name: &str, bindings: &str) -> Lowered {
+    let fixture = project_dir(name);
     let roots = [
-        fixture.join("plugin/flick/VmFixture.fl"),
+        fixture.join("plugin/flick").join(bindings),
         fixture.join("src/App/Main.fl"),
     ];
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(&Disk, &mut sources, None, &roots);
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "the fixture compiles: {diagnostics:?}"
+        "{name} compiles: {diagnostics:?}"
     );
     let entry = Name::new("App.Main", "main");
     let lowered = lower_compilation(&compilation, slice::from_ref(&entry), false)
-        .expect("the fixture lowers for the VM");
+        .expect("the project lowers for the VM");
     Lowered {
         program: lowered.program,
         entry,
@@ -80,9 +90,14 @@ pub fn lower_fixture() -> Lowered {
     }
 }
 
-/// The pinned component and its pin.
+/// The pinned component of the fixture and its pin.
 pub fn component() -> (ComponentPin, Vec<u8>) {
-    let package = fixture_dir().join("plugin/package");
+    component_of("plugin-fixture")
+}
+
+/// The pinned component of the project `name` and its pin.
+pub fn component_of(name: &str) -> (ComponentPin, Vec<u8>) {
+    let package = project_dir(name).join("plugin/package");
     let pin = fs::read_to_string(package.join("vm-plugin.json")).expect("the pin");
     let bytes = fs::read(package.join("component.wasm")).expect("the component");
     (ComponentPin::from_json(&pin).expect("a pin"), bytes)
@@ -116,9 +131,27 @@ pub fn run_in(
     plugins: &Linked,
     sandbox: &SandboxConfig,
 ) -> Result<String, String> {
+    run_with_args(tier, lowered, plugins, sandbox, &[])
+}
+
+/// Runs the program with the arguments `args`, on the live host when
+/// there are any.
+pub fn run_with_args(
+    tier: Tier,
+    lowered: &Lowered,
+    plugins: &Linked,
+    sandbox: &SandboxConfig,
+    args: &[&str],
+) -> Result<String, String> {
     let mut heap = Heap::new();
+    // a deterministic run reads no arguments
+    let mode = if args.is_empty() {
+        HostMode::Deterministic
+    } else {
+        HostMode::LiveOs
+    };
+    let args = || args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     let (program, entry, root) = (&lowered.program, &lowered.entry, lowered.root.as_ref());
-    let mode = HostMode::Deterministic;
     let report = match tier {
         Tier::Reference => Ok(reference::execute_main_with_plugins(
             &mut heap,
@@ -128,7 +161,7 @@ pub fn run_in(
             mode,
             sandbox,
             plugins,
-            Vec::new(),
+            args(),
             None,
         )),
         Tier::Engine => engine::execute_main_with_plugins(
@@ -139,7 +172,7 @@ pub fn run_in(
             mode,
             sandbox,
             plugins,
-            Vec::new(),
+            args(),
             None,
         ),
         Tier::EngineNative => native::execute_main_with_plugins(
@@ -150,7 +183,7 @@ pub fn run_in(
             mode,
             sandbox,
             plugins,
-            Vec::new(),
+            args(),
             None,
         ),
     }

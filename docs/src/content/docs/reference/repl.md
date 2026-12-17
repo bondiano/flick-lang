@@ -391,9 +391,11 @@ backends:
   flamegraph folded output.
 - **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
   project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
-  `eval`, `evalBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`, `inspect`,
-  `interrupt`, `restart`, `setBackend`, `history`, `shutdown`), evaluating both
-  declarations and bare expressions in order with exact file spans. First-party
+  `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`,
+  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`),
+  evaluating both declarations and bare expressions in order with exact file
+  spans; `checkBuffer` checks an unsaved project file against the accepted
+  revision without running it. First-party
   clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
   command `/flick-repl` and `tasks.json`), and Emacs
   (`editors/emacs/flick-repl.el`); see [Editors — Interactive

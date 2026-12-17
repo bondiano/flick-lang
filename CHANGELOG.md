@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- `Plugins::copies` of `flick_vm::plugins` counts the copies of `Bytes` and
+  `String` payloads that calls into VM plugins make, and the bytes copied,
+  beside `Plugins::boundary_calls`. `vm/tests/plugin-bytes` is a VM plugin
+  package over byte buffers, the baseline of the plugin call path.
 - `flick run --target vm` links the VM plugins that packages ship.
   `[package] vm-plugin = "<dir>"` names a directory with `component.wasm`
   and its pin `vm-plugin.json`. Before `main` starts, each plugin is checked
