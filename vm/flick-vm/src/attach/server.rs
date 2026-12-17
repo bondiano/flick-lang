@@ -1,7 +1,7 @@
 //! Socket listener and endpoint management for [`AttachServer`].
 
 use std::fs;
-use std::io::Write;
+use std::io::{self, Write};
 use std::net::{SocketAddr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,11 +14,11 @@ use flick_core::repl::framing::write_json_frame;
 use serde_json::{Value, json};
 
 use super::AttachError;
-#[cfg(unix)]
-use super::auth::bind_owner_only_unix;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use super::auth::current_euid;
-use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path, allocate_auto_unix_path};
+use super::auth::{AuthToken, CleanupGuard, allocate_auto_token_path};
+#[cfg(unix)]
+use super::auth::{allocate_auto_unix_path, bind_owner_only_unix};
 use super::config::{AttachAddress, AttachConfig, AttachDiagnosticEvent, AttachDiagnosticSink};
 use super::server_conn::spawn_tcp_accept_loop;
 #[cfg(unix)]
@@ -121,6 +121,13 @@ impl AttachServer {
     /// Returns [`AttachError`] if socket binding, permission hardening, or OS
     /// token generation fails.
     pub fn bind(config: AttachConfig) -> Result<Self, AttachError> {
+        Self::bind_with_token(config, AuthToken::generate)
+    }
+
+    pub(super) fn bind_with_token(
+        config: AttachConfig,
+        generate: fn() -> io::Result<AuthToken>,
+    ) -> Result<Self, AttachError> {
         crate::ensure_host_installed();
         let (work_tx, work_rx) = mpsc::channel();
         let eval_interrupt = Arc::new(AtomicBool::new(false));
@@ -167,7 +174,7 @@ impl AttachServer {
                 ))
             }
             AttachAddress::Tcp { addr, token_file } => {
-                let token = AuthToken::generate()?;
+                let token = generate()?;
                 let token_path = match token_file {
                     Some(p) => p.clone(),
                     None => allocate_auto_token_path()?,

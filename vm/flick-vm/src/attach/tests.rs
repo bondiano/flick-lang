@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::BufReader;
+use std::io::{BufReader, ErrorKind};
 use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::fs::PermissionsExt as _;
@@ -148,11 +148,44 @@ pub(super) fn make_env_program(module: &str, name: &str) -> Program {
 }
 
 #[test]
+fn tcp_bind_fails_closed_without_os_entropy() {
+    let path = auth::allocate_auto_token_path().expect("unique token path");
+    let sink = Arc::new(RecordingSink::default());
+    let config = AttachConfig::tcp("127.0.0.1:0", Some(path.clone()))
+        .with_diagnostics(Arc::clone(&sink) as Arc<dyn AttachDiagnosticSink>);
+    #[cfg(unix)]
+    let result = AttachServer::bind_with_token(config, || Err(ErrorKind::Unsupported.into()));
+    #[cfg(not(unix))]
+    let result = AttachServer::bind(config);
+    assert!(matches!(result, Err(AttachError::Io(e)) if e.kind() == ErrorKind::Unsupported));
+    assert!(!path.exists());
+    assert!(sink.snapshot().is_empty());
+}
+
+pub(super) fn bind_loopback(config: AttachConfig) -> AttachServer {
+    #[cfg(unix)]
+    let result = AttachServer::bind(config);
+    #[cfg(not(unix))]
+    let result = {
+        use crate::sandbox::CapabilitySet;
+        // Exercise real framing, authentication and evaluation even where
+        // production token creation is unsupported. Only allow pure loopback.
+        assert!(
+            matches!(config.address(), AttachAddress::Tcp { addr, token_file: None } if addr == "127.0.0.1:0")
+        );
+        let mut config = config;
+        config.sandbox.capabilities = CapabilitySet::pure();
+        AttachServer::bind_with_token(config, || Ok(auth::AuthToken::loopback_fixture()))
+    };
+    result.expect("bind loopback TCP attach server")
+}
+
+#[test]
 fn tcp_auth_refuses_missing_or_wrong_token_without_leaking_secret_in_logs() {
     let sink = Arc::new(RecordingSink::default());
     let config = AttachConfig::tcp("127.0.0.1:0", None)
         .with_diagnostics(Arc::clone(&sink) as Arc<dyn AttachDiagnosticSink>);
-    let server = AttachServer::bind(config).expect("bind TCP attach server");
+    let server = bind_loopback(config);
     let (addr, token_path) = server.endpoint().tcp_info().expect("tcp endpoint");
     let token_path_buf = token_path.to_path_buf();
 

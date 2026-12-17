@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::slice;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(test)]
+use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -84,6 +86,8 @@ struct BgLiveProgram {
 }
 
 struct BgRunInput {
+    #[cfg(test)]
+    on_first_yield: Option<Sender<()>>,
     program: Program,
     initial_generation: u64,
     live: Arc<Mutex<BgLiveProgram>>,
@@ -99,6 +103,8 @@ struct BgRunInput {
 }
 
 pub(super) struct JobTable {
+    #[cfg(test)]
+    pub(super) on_first_yield: Option<Sender<()>>,
     next_id: JobId,
     jobs: BTreeMap<JobId, BgJob>,
     live: Arc<Mutex<BgLiveProgram>>,
@@ -107,6 +113,8 @@ pub(super) struct JobTable {
 impl Default for JobTable {
     fn default() -> Self {
         Self {
+            #[cfg(test)]
+            on_first_yield: None,
             next_id: 0,
             jobs: BTreeMap::new(),
             live: Arc::new(Mutex::new(BgLiveProgram {
@@ -224,6 +232,8 @@ impl VmSession {
             live.generation
         });
         let input = BgRunInput {
+            #[cfg(test)]
+            on_first_yield: self.jobs.on_first_yield.take(),
             program: self.program.program().clone(),
             initial_generation,
             live: Arc::clone(&self.jobs.live),
@@ -438,6 +448,8 @@ fn execute_bg_job(
             return classify_bg_failure(heap, report.outcome);
         }
     };
+    #[cfg(test)]
+    let mut on_first_yield = input.on_first_yield.clone();
     loop {
         match step_session_eval(
             heap,
@@ -448,6 +460,10 @@ fn execute_bg_job(
             None,
         ) {
             SessionStepStatus::Yielded { .. } => {
+                #[cfg(test)]
+                if let Some(ready) = on_first_yield.take() {
+                    let _ = ready.send(());
+                }
                 if let Err(err) = sync_bg_swaps(
                     &input.live,
                     &mut seen_gen,
