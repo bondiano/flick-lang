@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::{fs, path};
 
 use flick_core::diagnostics::Severity;
-use flick_core::repl::{BufferDiagnostic, SearchLimit};
+use flick_core::repl::{BufferDiagnostic, DependencyQuery, SearchLimit};
 use serde_json::{Value, json};
 
 use super::PROTOCOL_VERSION;
@@ -365,6 +365,9 @@ pub(super) fn handle_inspect<E: ReplEngine>(
         "info" | ":i" | ":info" => engine.info_of(target),
         "browse" | ":browse" | ":b" => engine.browse(target),
         "doc" | ":doc" => engine.doc_of(target),
+        "deps" | ":deps" => engine.dependencies(DependencyQuery::Uses, target),
+        "dependents" | ":dependents" => engine.dependencies(DependencyQuery::UsedBy, target),
+        "impact" | ":impact" => engine.dependencies(DependencyQuery::Impact, target),
         "search" | ":search" => {
             let limit = if params.get("all").and_then(Value::as_bool).unwrap_or(false) {
                 SearchLimit::All

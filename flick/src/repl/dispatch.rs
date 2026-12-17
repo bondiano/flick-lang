@@ -191,7 +191,8 @@ where
             browse_bytecode(engine, rest, state, stdout, stderr, interrupt)
         }
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
-        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => {
+        | ":search" | ":deps" | ":dependents" | ":impact" | ":js" | ":go" | ":ir" | ":bc"
+        | ":bytecode" => {
             let outcome = inspect_command(engine, cmd, rest);
             if screen && page_inspection(&outcome, cmd, state, stdout, stderr, interrupt)? {
                 return Ok(DispatchOutcome::Continue);

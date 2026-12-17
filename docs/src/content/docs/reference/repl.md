@@ -233,6 +233,38 @@ List.map : (a -> b)^c -> List a -> List b
   - `:search [--all] <query>`: searches functions across the standard library
     and session by type signature (with instantiation, argument permutation, and
     constraint/effect subsumption) or by fuzzy name fallback.
+- **Dependencies of a value**, read from the accepted revision of the project
+  and the committed phrases. Asking runs nothing and leaves the files, the VM,
+  `it` and the history as they were.
+  - `:deps <name>`: the definitions the value uses directly.
+  - `:dependents <name>`: the definitions and phrases that use it directly.
+  - `:impact <name>`: every definition and numbered phrase an edit of the
+    value reaches transitively, each with a shortest path back to it.
+
+  A name resolves as a phrase would see it: the newest session binding, then
+  the focused module, then the one loaded module that exposes it. A name that
+  several modules expose is refused with its qualified choices. A local or a
+  shadowed declaration of the same spelling is never a use; an instance the
+  checker chose is one. A definition made by a phrase stands for the whole
+  phrase. What cannot be attributed is printed as `unknown:` with its scope:
+  evidence a caller passes for class constraints, calls of a class method,
+  modules attached without source and users inside packages that are not
+  loaded. `:dependents` and `:impact` end with `searched:`, the modules and
+  phrases they looked in, so an answer with no users means none there.
+
+  ```text
+  flick> :dependents App.Calc.price
+  App.Calc.price is used directly by:
+    App.Cart.quote  src/App/Cart.fl:6
+  searched: 2 project modules, 1 package module and 3 committed phrases
+  flick> :impact App.Calc.price
+  An edit of App.Calc.price reaches 1 definition and 3 session phrases:
+    App.Cart.quote ← App.Calc.price
+    <repl:1> ← App.Cart.quote ← App.Calc.price
+    <repl:2> ← App.Cart.quote ← App.Calc.price
+    <repl:3> ← total <repl:2> ← App.Cart.quote ← App.Calc.price
+  searched: 2 project modules, 1 package module and 3 committed phrases
+  ```
 - **Code views**:
   - `:js`, `:go` (`[--all] [--debug|--release]`): shows the code emitted
     by that backend for a phrase, folding session boilerplate by default.
@@ -389,7 +421,8 @@ backends:
 - **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
   project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
   `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`,
-  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`),
+  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`;
+  `inspect` also answers the kinds `deps`, `dependents` and `impact`),
   evaluating both declarations and bare expressions in order with exact file
   spans; `checkBuffer` checks an unsaved project file against the accepted
   revision without running it. First-party
@@ -555,6 +588,9 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:browse [Mod]` | `:b` | List exports of a module or the current session. |
 | `:doc <name>` | — | Render documentation for a name or module. |
 | `:search [--all] <query>` | — | Search functions by type signature or name. |
+| `:deps <name>` | — | List the definitions a value uses directly. |
+| `:dependents <name>` | — | List the definitions and phrases that use a value directly. |
+| `:impact <name>` | — | Trace an edit of a value to every definition and phrase it reaches. |
 | `:js [flags] <phrase>` | — | Show emitted JavaScript (`--all`, `--debug`, `--release`). |
 | `:go [flags] <phrase>` | — | Show emitted Go (`--all`, `--debug`, `--release`). |
 | `:ir [flags] <phrase>` | — | Show portable IR (`--opt`, `--all`). |
