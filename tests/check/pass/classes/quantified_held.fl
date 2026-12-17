@@ -70,3 +70,15 @@ let lifted l =
 
 lifting : Bool
 let lifting = lifted (Two (Wrap [1]) (Wrap [2]))
+
+/// A held plain constraint brings its quantified superclass into the branch.
+class (forall m. Monad m => Monad (t m)) => Raise (t : (Type -> Type) -> Type -> Type) =
+  raise : forall m a. Monad m => m a -> t m a
+
+type Raised (t : (Type -> Type) -> Type -> Type) =
+  | Raise t => Raised : Raised t
+
+raised : Raised t -> t Option Int
+let raised r =
+  match r with
+  | Raised -> pure 1
