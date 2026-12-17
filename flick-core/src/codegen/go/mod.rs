@@ -41,6 +41,8 @@ mod perform_tests;
 #[cfg(test)]
 mod projection_tests;
 #[cfg(test)]
+mod quantified_tests;
+#[cfg(test)]
 mod record_tests;
 #[cfg(test)]
 mod recursive_adt_tests;

@@ -18,6 +18,9 @@ use super::type_util::{
     is_growing_type_arg, mentions_any_free_var, subst_dict,
 };
 use super::types::{CanonicalDict, DefKey, FallbackReason};
+use crate::dict_norm::{
+    InstanceLookup, InstanceSummary, NormLimits, is_instance_construction_pure,
+};
 use crate::reach;
 
 /// Indexed reference to one top-level item in a [`Program`].
@@ -157,12 +160,25 @@ impl<'p> ProgramIndex<'p> {
             .is_some_and(|(_, decl)| !decl.constraints.is_empty() || !decl.existentials.is_empty())
     }
 
-    /// Resolves a statically known [`CanonicalDict`] (including superclass
-    /// chains) to its target `(module, instance_name)` and static context args.
+    /// Resolves a statically known [`CanonicalDict`] (including normalized
+    /// quantified superclass chains) to its target `(module, instance_name)`
+    /// and static context args.
     pub(crate) fn resolve_static_instance(
         &self,
         canon: &CanonicalDict,
     ) -> Option<(DefKey, Vec<CanonicalDict>)> {
+        let normalized = CanonicalDict::from_static_with(&canon.to_dict(), self)?;
+        self.resolve_static_instance_inner(&normalized, 0)
+    }
+
+    fn resolve_static_instance_inner(
+        &self,
+        canon: &CanonicalDict,
+        depth: usize,
+    ) -> Option<(DefKey, Vec<CanonicalDict>)> {
+        if depth >= NormLimits::default().max_depth {
+            return None;
+        }
         match canon {
             CanonicalDict::Instance { module, name, args } => {
                 let key = (module.clone(), name.clone());
@@ -170,10 +186,14 @@ impl<'p> ProgramIndex<'p> {
                     .then_some((key, args.clone()))
             }
             CanonicalDict::Super { dict, class } => {
-                let (inst_key, ctx_args) = self.resolve_static_instance(dict)?;
-                let Some(ItemEntry::Instance { info, .. }) = self.items.get(&inst_key) else {
+                let (inst_key, ctx_args) = self.resolve_static_instance_inner(dict, depth + 1)?;
+                let Some(ItemEntry::Instance { info, methods, .. }) = self.items.get(&inst_key)
+                else {
                     return None;
                 };
+                if !is_instance_construction_pure(info, methods) {
+                    return None;
+                }
                 let (_, super_dict) = info.supers.iter().find(|(c, _)| c == class)?;
                 let ctx_env: BTreeMap<String, Dict> = info
                     .context
@@ -182,11 +202,25 @@ impl<'p> ProgramIndex<'p> {
                     .zip(ctx_args.iter().map(CanonicalDict::to_dict))
                     .collect();
                 let resolved_super = subst_dict(super_dict, &ctx_env);
-                let canon_super = CanonicalDict::from_static(&resolved_super)?;
-                self.resolve_static_instance(&canon_super)
+                let canon_super = CanonicalDict::from_static_with(&resolved_super, self)?;
+                self.resolve_static_instance_inner(&canon_super, depth + 1)
             }
             _ => None,
         }
+    }
+}
+
+impl InstanceLookup for ProgramIndex<'_> {
+    fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
+        let key = (module.to_owned(), name.to_owned());
+        let ItemEntry::Instance { info, methods, .. } = self.items.get(&key).copied()? else {
+            return None;
+        };
+        Some(InstanceSummary {
+            context: info.context.clone(),
+            supers: info.supers.clone(),
+            construction_pure: is_instance_construction_pure(info, methods),
+        })
     }
 }
 

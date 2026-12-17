@@ -17,7 +17,7 @@ use super::shape_signal::{
 use super::{CostScope, InlineWorkState, ModuleInlineStats};
 use crate::opt::eval::{InlineDecision, InlineDecisionOutcome, InlinePolicy};
 use crate::opt::inline;
-use crate::opt::specialize::instantiate;
+use crate::opt::specialize::instantiate_with_instances;
 use crate::opt::walk::{respan, size};
 use crate::opt::{devirt, known, shape, simplify_with};
 
@@ -551,7 +551,13 @@ fn build_trial_expr(
             .map(String::as_str)
             .zip(raw.dicts)
             .collect();
-        instantiate(&mut body, &given, env.lang, env.preserve_types);
+        instantiate_with_instances(
+            &mut body,
+            &given,
+            env.lang,
+            env.instances,
+            env.preserve_types,
+        );
     }
     let args: Vec<Expr> = raw.args.iter().map(|a| (*a).clone()).collect();
     let last = params.len().saturating_sub(1);
