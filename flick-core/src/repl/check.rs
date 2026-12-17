@@ -58,7 +58,7 @@ impl Session {
             }
         }
         let (mut diagnostics, compilation) = if let Some(cache) = external_cache {
-            self.compile_roots_with(&roots, target_override, cache, true)
+            self.compile_roots_with(&roots, target_override, cache, true, None)
         } else {
             self.compile_roots(&roots, true, true)
         };

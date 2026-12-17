@@ -8,6 +8,7 @@
 //! fails leaves the session as it was.
 
 mod analysis;
+mod buffer_check;
 mod check;
 mod commands;
 pub mod debug_command;
@@ -52,6 +53,7 @@ use std::sync::Arc;
 
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
+pub use buffer_check::{BufferDiagnostic, CheckedBuffer};
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use debug_lookup::DebugSource;

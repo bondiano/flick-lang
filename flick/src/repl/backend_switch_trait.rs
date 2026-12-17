@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
 };
 
 use super::backend_catalog::{discover_backends, format_backend_table};
@@ -238,6 +238,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn project_revision(&self) -> ProjectRevision {
         self.active_ref().project_revision()
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        self.active_mut().check_buffer(path, text)
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {
