@@ -45,6 +45,8 @@ mod provenance;
 mod sidecar;
 mod store;
 #[cfg(feature = "native-project")]
+mod store_directory;
+#[cfg(feature = "native-project")]
 mod types;
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
@@ -107,6 +109,8 @@ pub use sidecar::{
 pub use store::{
     ContentId, ContentStore, MemoryHost, Mismatch, StoreError, StoreHost, VerifiedObject,
 };
+#[cfg(feature = "native-project")]
+pub use store_directory::DirectoryHost;
 #[cfg(feature = "native-project")]
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -224,6 +228,9 @@ pub(crate) mod store_conformance;
 
 #[cfg(test)]
 mod store_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod store_directory_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod manifest_tests;
