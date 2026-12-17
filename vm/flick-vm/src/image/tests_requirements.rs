@@ -5,12 +5,16 @@ use super::{VmImage, build_static_image};
 use crate::session::VmSession;
 
 fn image_with_listener(entry: &str) -> VmImage {
+    image_with_service(entry, HostServiceIntrinsic::HttpClose)
+}
+
+fn image_with_service(entry: &str, host: HostServiceIntrinsic) -> VmImage {
     let mut program = adder_module_program("App");
     let closure = program.functions.get_mut(&1).expect("closure");
     closure.body.instructions[1] = Instruction::Let {
         binding: 2,
         value: Operation::Intrinsic {
-            kind: Intrinsic::HostService(HostServiceIntrinsic::HttpClose),
+            kind: Intrinsic::HostService(host),
             args: vec![1],
         },
     };
@@ -212,4 +216,39 @@ fn initialized_layers_and_snapshotted_closures_are_admission_roots() {
     tag.value = Some(SnapValue::Object(0));
     let warm = VmImage::decode(&image.encode().expect("warm image")).expect("warm decode");
     assert_eq!(warm.requirements(), expected);
+}
+
+#[test]
+fn graphics_requirements_survive_image_roundtrip_and_server_rejects_before_main() {
+    use crate::runtime::{Distribution, Runtime, Service};
+    use HostServiceIntrinsic as H;
+    for (host, expected) in [
+        (H::GraphicsClose, vec![Service::Graphics]),
+        (H::WindowReady, vec![Service::Graphics, Service::Window]),
+        (H::WindowAcquire, vec![Service::Graphics, Service::Window]),
+        (H::InputPoll, vec![Service::Input]),
+    ] {
+        let bytes = image_with_service("make_adder", host)
+            .encode()
+            .expect("encode");
+        let image = VmImage::decode(&bytes).expect("decode");
+        assert_eq!(
+            image
+                .requirements()
+                .iter()
+                .map(|r| r.service)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        if let Ok(server) = Runtime::select(Distribution::Server) {
+            let mut s = VmSession::new();
+            s.set_runtime(server);
+            let err = s.load_image(&image).expect_err("missing service");
+            assert!(
+                err.to_string().contains("does not provide service"),
+                "{err}"
+            );
+            s.shutdown().expect("shutdown");
+        }
+    }
 }

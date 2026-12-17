@@ -12,7 +12,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["wasm-backends", "vm", "http"]
+default = ["wasm-backends", "vm", "http", "window"]
 # Direct Rust emission is an explicit development/parity option.
 native-backends-development = []
 # loads plugins built as WebAssembly components; release builds enable it
@@ -24,6 +24,8 @@ vm = ["dep:flick-vm", "flick-vm?/vm-plugins", "ffi", "native-regions"]
 # `http` rejects HTTP servers at the target check
 native-regions = ["flick-vm?/native-regions"]
 http = ["flick-vm?/http"]
+graphics = ["flick-vm?/graphics"]
+window = ["graphics", "flick-vm?/window"]
 sqlite = ["flick-vm?/sqlite"]
 ffi = ["flick-vm?/ffi"]
 

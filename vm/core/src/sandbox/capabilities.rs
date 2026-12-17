@@ -3,7 +3,7 @@
 //! Pure computation and console output (`Host.Console`, `PrintLine`,
 //! `StdoutWrite`, `StderrLine`) are always permitted. All external host
 //! capabilities (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`,
-//! `plugins`) are denied by [`CapabilitySet::default_untrusted`] unless
+//! `plugins`, `graphics`, `window`, `input`) are denied by [`CapabilitySet::default_untrusted`] unless
 //! explicitly granted by the host.
 
 use std::str::FromStr;
@@ -32,11 +32,17 @@ pub enum Capability {
     Ffi,
     /// Compiler/runtime plugin hooks (`Plugin`, `Plugins`).
     Plugins,
+    /// GPU devices, queues, and rendering.
+    Graphics,
+    /// Native windows and presentation frames.
+    Window,
+    /// Keyboard, pointer, and other interactive input.
+    Input,
 }
 
 impl Capability {
     /// All defined capabilities in canonical order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Fs,
         Self::Net,
         Self::Process,
@@ -45,6 +51,9 @@ impl Capability {
         Self::Random,
         Self::Ffi,
         Self::Plugins,
+        Self::Graphics,
+        Self::Window,
+        Self::Input,
     ];
 
     /// Canonical lowercase CLI/diagnostic name of this capability.
@@ -59,6 +68,9 @@ impl Capability {
             Self::Random => "random",
             Self::Ffi => "ffi",
             Self::Plugins => "plugins",
+            Self::Graphics => "graphics",
+            Self::Window => "window",
+            Self::Input => "input",
         }
     }
 
@@ -72,6 +84,9 @@ impl Capability {
             Self::Random => 1 << 5,
             Self::Ffi => 1 << 6,
             Self::Plugins => 1 << 7,
+            Self::Graphics => 1 << 8,
+            Self::Window => 1 << 9,
+            Self::Input => 1 << 10,
         }
     }
 }
@@ -90,7 +105,7 @@ impl fmt::Display for ParseCapabilityError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "unknown capability `{}` (expected one of: fs, net, process, env, clock, random, ffi, plugins)",
+            "unknown capability `{}` (expected one of: fs, net, process, env, clock, random, ffi, plugins, graphics, window, input)",
             self.0
         )
     }
@@ -111,6 +126,9 @@ impl FromStr for Capability {
             "random" => Ok(Self::Random),
             "ffi" => Ok(Self::Ffi),
             "plugins" => Ok(Self::Plugins),
+            "graphics" => Ok(Self::Graphics),
+            "window" => Ok(Self::Window),
+            "input" => Ok(Self::Input),
             other => Err(ParseCapabilityError(other.to_owned())),
         }
     }
@@ -126,7 +144,7 @@ pub struct CapabilitySet {
 }
 
 impl CapabilitySet {
-    const ALL_MASK: u16 = 0b1111_1111;
+    const ALL_MASK: u16 = (1 << Capability::ALL.len()) - 1;
 
     /// Pure preset: allows only pure computation and console output.
     #[must_use]
@@ -264,6 +282,9 @@ pub fn required_capability_for_host_service(
     op: HostServiceIntrinsic,
 ) -> Option<(Capability, String)> {
     use HostServiceIntrinsic as H;
+    if let Some((capability, binding)) = graphics_host_binding(op) {
+        return Some((capability, binding.into()));
+    }
     match op {
         H::ProcessMake
         | H::ProcessSetCwd
@@ -296,6 +317,57 @@ pub fn required_capability_for_host_service(
         }
         _ => Some((Capability::Fs, format!("FileSystem.{op:?}"))),
     }
+}
+
+/// Public Flick binding responsible for each native graphics call. Polls
+/// and presentation checks need no allocation unless permission is denied.
+#[must_use]
+pub const fn graphics_host_binding(op: HostServiceIntrinsic) -> Option<(Capability, &'static str)> {
+    use HostServiceIntrinsic as H;
+    Some(match op {
+        H::GraphicsOpen | H::GraphicsReady | H::GraphicsClose => {
+            (Capability::Graphics, "Vm.Graphics.open_device")
+        }
+        H::GraphicsInfo => (Capability::Graphics, "Vm.Graphics.info"),
+        H::GraphicsQueue => (Capability::Graphics, "Vm.Graphics.queue"),
+        H::GraphicsClear => (Capability::Graphics, "Vm.Graphics.clear"),
+        H::WindowOpen | H::WindowReady | H::WindowClose => {
+            (Capability::Window, "Vm.Window.open_window")
+        }
+        H::WindowAcquire | H::WindowFinish | H::WindowAbandon => {
+            (Capability::Window, "Vm.Window.with_frame")
+        }
+        H::InputPoll => (Capability::Input, "Vm.Input.poll"),
+        _ => return None,
+    })
+}
+
+/// Operations which also access the GPU through a window.
+#[must_use]
+pub const fn window_requires_graphics(op: HostServiceIntrinsic) -> bool {
+    use HostServiceIntrinsic as H;
+    matches!(
+        op,
+        H::WindowOpen | H::WindowReady | H::WindowAcquire | H::WindowFinish | H::WindowAbandon
+    )
+}
+
+/// Check the same grants at link time and at the point of host dispatch.
+#[must_use]
+pub fn missing_host_service_capability(
+    op: HostServiceIntrinsic,
+    capabilities: CapabilitySet,
+) -> Option<(Capability, String)> {
+    if let Some((cap, binding)) = graphics_host_binding(op) {
+        if !capabilities.contains(cap) {
+            return Some((cap, binding.into()));
+        }
+        if window_requires_graphics(op) && !capabilities.contains(Capability::Graphics) {
+            return Some((Capability::Graphics, binding.into()));
+        }
+        return None;
+    }
+    required_capability_for_host_service(op).filter(|(cap, _)| !capabilities.contains(*cap))
 }
 
 /// Classifies an effect/service `Perform { effect, op }` into a required

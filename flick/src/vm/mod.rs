@@ -386,6 +386,11 @@ pub(crate) fn doctor_lines() -> Vec<(Option<bool>, String, String)> {
 pub(crate) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
     #[cfg(feature = "vm")]
     {
+        #[cfg(all(feature = "window", not(target_arch = "wasm32")))]
+        {
+            flick_vm::run_with_windows(|| run::run(options, global))
+        }
+        #[cfg(not(all(feature = "window", not(target_arch = "wasm32"))))]
         run::run(options, global)
     }
     #[cfg(not(feature = "vm"))]

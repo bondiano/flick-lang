@@ -108,3 +108,15 @@ fn server_has_no_graphics_or_window_stack() {
         );
     }
 }
+
+#[test]
+fn graphics_and_window_stacks_are_feature_scoped() {
+    for feature in ["graphics", "dist-client", "dist-dev"] {
+        let deps = collect_runtime_deps(
+            "flick-vm",
+            &["--no-default-features", "--features", feature],
+        );
+        assert!(deps.contains("wgpu"), "{feature} needs graphics");
+        assert_eq!(deps.contains("winit"), feature != "graphics", "{feature}");
+    }
+}

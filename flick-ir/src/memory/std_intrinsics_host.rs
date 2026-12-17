@@ -95,6 +95,21 @@ pub enum HostServiceIntrinsic {
     SqliteQuery,
     /// Runs a statement with its parameters and answers the rows it changed.
     SqliteExecute,
+
+    // VM graphics, window ownership, and input (packages/vm-host).
+    GraphicsOpen,
+    GraphicsReady,
+    GraphicsClose,
+    GraphicsInfo,
+    GraphicsQueue,
+    GraphicsClear,
+    WindowOpen,
+    WindowReady,
+    WindowClose,
+    WindowAcquire,
+    WindowFinish,
+    WindowAbandon,
+    InputPoll,
 }
 
 impl HostServiceIntrinsic {
@@ -134,7 +149,17 @@ impl HostServiceIntrinsic {
             | Self::HttpAccept
             | Self::HttpHandler
             | Self::SqliteOpen
-            | Self::SqliteClose => 1,
+            | Self::SqliteClose
+            | Self::GraphicsOpen
+            | Self::GraphicsReady
+            | Self::GraphicsClose
+            | Self::GraphicsInfo
+            | Self::GraphicsQueue
+            | Self::WindowReady
+            | Self::WindowClose
+            | Self::WindowAcquire
+            | Self::WindowAbandon
+            | Self::InputPoll => 1,
 
             Self::FileWrite
             | Self::FsAccess
@@ -158,7 +183,10 @@ impl HostServiceIntrinsic {
             | Self::ProcessPipeTo
             | Self::ProcessSetStdin
             | Self::ProcessKillWith
-            | Self::HttpRespond => 2,
+            | Self::HttpRespond
+            | Self::GraphicsClear
+            | Self::WindowOpen
+            | Self::WindowFinish => 2,
 
             Self::FsCopy
             | Self::FsChown

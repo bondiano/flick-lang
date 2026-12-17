@@ -67,7 +67,10 @@ typedef enum flick_status {
 #define FLICK_CAP_RANDOM  (1u << 5)
 #define FLICK_CAP_FFI     (1u << 6)
 #define FLICK_CAP_PLUGINS (1u << 7)
-#define FLICK_CAP_ALL     (0xFFu)
+#define FLICK_CAP_GRAPHICS (1u << 8)
+#define FLICK_CAP_WINDOW   (1u << 9)
+#define FLICK_CAP_INPUT    (1u << 10)
+#define FLICK_CAP_ALL      (0x7FFu)
 
 /* Embeddable value discriminant tags. */
 typedef enum flick_val_kind {

@@ -44,7 +44,7 @@ Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
   --native <on|off>      Run the Engine with or without native code (on by default where built)
   --entry <MODULE>       Override the module whose `main` runs
-  --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
+  --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
   -h, --help             Print help
   -V, --version          Print version";
@@ -292,5 +292,10 @@ use std::process::ExitCode;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
+    #[cfg(feature = "window")]
+    {
+        flick_vm::run_with_windows(cli::entry)
+    }
+    #[cfg(not(feature = "window"))]
     cli::entry()
 }

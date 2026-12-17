@@ -29,10 +29,10 @@ The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.to
 | Runtime | Cargo feature | Services |
 | - | - | - |
 | `server` | `dist-server` | HTTP listener and worker threads. Runs without a display. |
-| `client` | `dist-client` | Outbound networking without the HTTP listener. |
+| `client` | `dist-client` | Graphics, windows, input and outbound networking. No HTTP listener. |
 | `dev` | `dist-dev` | Both service sets. The CLI provides the REPL, debugger, hot swap and opt-in attach. |
 
-All three builds include Reference, the Engine, native regions and, on Unix, C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach. Graphics, window and input services are not yet registered.
+All three builds include Reference, the Engine, native regions and, on Unix, C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach.
 
 Outbound `Http.FetchClient` calls use the existing Node.js 24 bridge and its worker files from the checkout. Run such an image with `flick-vm run --tier reference app.fvm` in an unrestricted sandbox. An explicit Engine selection never switches to Reference. A standalone Quickbin requires a program free of bridge dependencies. Pure applications and the native HTTP listener run without Node.js.
 
@@ -84,7 +84,7 @@ deny-capability = []
 | `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `true` with `native-regions`, else `false` |
 | `exe` | `--exe` (`build`) | boolean | `false` |
 | `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
-| `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins` | `[]` |
+| `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
 | `deny-capability` | `--deny-capability` (`build`, `run`, repeatable) | list of capability names above | `[]` |
 | `fuel` | `--fuel` (`build`) | positive integer string | unlimited |
 | `heap-bytes` | `--heap-bytes` (`build`) | positive integer string (bytes) | unlimited |
@@ -106,9 +106,29 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
+### Native windows
+
+Run the [window example](https://github.com/bondiano/flick-lang/tree/main/examples/vm-window) from a checkout with a graphical desktop. Press Space to switch between blue and orange. Holding the key keeps the same color. Escape or the window's close button exits.
+
+```sh
+flick run --project examples/vm-window --runtime client
+```
+
+Declare `vm-host` alongside `std` in `[dependencies]` and select `vm/native`. The example uses the local package. A JS or Go program that uses these modules gets `FLICK-P064`. The `server` runtime and builds without the required services reject the program before `main` with `FLICK-P012`. Granting a capability cannot add a missing service.
+
+Import [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/) and [`Vm.Input`](../../api/vm.input/) as `Graphics`, `Window` and `Input`.
+
+1. Inside a `scope`, call `Graphics.open_device Graphics.defaults`. Opening a device or window yields between readiness checks (4 ms). `Graphics.info` reports the adapter, backend, enabled features and limits. `Graphics.queue` borrows the queue. Neither requires a display.
+2. Call `Window.open_window device Window.defaults` in the same scope. The scope closes the window before releasing the device. `Window.with_frame` lends the callback a frame that cannot escape. Call `Graphics.clear` with linear RGBA components between 0 and 1, then return `Window.Present` or `Window.Discard`. Failure or cancellation discards an unfinished frame. The available drawing operation is a solid clear. There are no widgets, shaders or public command submission operations yet.
+3. Use `Input.poll` for an immediate `Option Event` or `Input.next` to wait cooperatively with 8 ms sleeps. `KeyDown` carries a physical key name and a repeat flag. Handle `Resized` and `Redraw` by repainting, skipping zero-sized surfaces. The example skips `Timeout` and `Outdated` frames and reports other `GraphicsError` messages.
+
+The queue holds `queue_capacity` events (1–4096, default 256) while the debugger is paused. It preserves the earliest events, reports current keys and buttons in `Overflow` after a gap, and gives close requests priority. Only one logical frame can be active, with one pending presentation. The host acquires a surface texture on OS redraw so a pause cannot pin the texture.
+
+The CLI and standalone runner start the window event loop on the main thread when the first window opens. Rust embedders use `flick_vm::run_with_windows` on the main thread. The native backend uses `wgpu` 27 and `winit` 0.30. The WebAssembly host has no native graphics or window services.
+
 ### SQLite (`Vm.Sqlite`)
 
-`Vm.Sqlite`, the other module of `packages/vm-host`, gives a program one SQLite connection through the `Sqlite` service. It needs a `flick` or `flick-vm` built with the `sqlite` Cargo feature, which compiles SQLite from source and links it statically; official releases do not enable it. Without it, on the deterministic host and on `wasm32`, opening a database fails with the reason `Unavailable` and a message saying why. On the JS and Go targets the module is gated by `@when "vm"`, so a use of it is `FLICK-P064`.
+`Vm.Sqlite` in `packages/vm-host` gives a program one SQLite connection through the `Sqlite` service. It needs a `flick` or `flick-vm` built with the `sqlite` Cargo feature, which compiles SQLite from source and links it statically; official releases do not enable it. Without it, on the deterministic host and on `wasm32`, opening a database fails with the reason `Unavailable` and a message saying why. On the JS and Go targets the module is gated by `@when "vm"`, so a use of it is `FLICK-P064`.
 
 - `memory`, `file path` and `layer config` open the connection, and the end of their `provide` closes it. `config path` is read-write, creates a missing file and has no timeout; `":memory:"` is a private database in memory.
 - `query sql params` returns the column names and rows of one statement, and `execute sql params` how many rows it inserted, updated or deleted. Parameters are positional (`?`, `?NNN`). Values are `Null`, `Integer Int64`, `Real Float`, `Text String` and `Blob Bytes`, as SQLite stores them. A statement is prepared, run and finalized within the call, so nothing of it outlives the call.
@@ -163,12 +183,14 @@ let main () =
 | `flick-vm`: `native-host` | yes | Native OS services (`rustix`, filesystem, child processes, attach sockets, live wall clock). Disabled on `wasm32`. |
 | `flick-vm`: `record-shapes` | yes | Structural record shape tables and shape-transition caches. Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `http` | yes | Native `Http.Server` listener and worker threads (implies `native-host`). Without it, `Http.Server.serve` fails at target check (`FLICK-P012`). |
+| `flick-vm`: `graphics` | yes | Native GPU device and queue through `wgpu`. Implies `native-host`. |
+| `flick-vm`: `window` | yes | Native windows, frame presentation and input through `winit`. Implies `graphics`. |
 | `flick-vm`: `sqlite` | no | `Vm.Sqlite`: SQLite 3.54 compiled from source by `rusqlite` and linked statically (implies `native-host`; needs a C compiler; about 2 MB of the binary). Without it, opening a database fails with `Unavailable`. |
 | `flick-vm`: `ffi` | yes | In-process Unix C shared library FFI (`libloading`, `libffi`, `flick.c-ffi@0.1.0`; implies `native-host`). Without it or on `wasm32`, C FFI bindings fail at target check (`FLICK-P012`). |
 | `flick-vm`: `wasm-region-emit` | via `native-regions` | Pure-Rust `wasm-encoder` emitter and pluggable `RegionBackend` seam for the Engine's native loops and pure regions (no `wasmtime`/`wasmparser` dependency). Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `native-regions` | yes | The Engine's native code on native hosts via `wasmparser` validation and `wasmtime` + Cranelift compilation (implies `wasm-region-emit`). |
 | `flick-vm`: `vm-plugins` | no (`flick` enables via `vm`) | `flick:vm-plugin@0.1.0` component host (`wasmtime` component model on native; JS-transpiled `jco` bridge in `flick-vm-wasm`). |
-| `flick`: `vm`, `http`, `ffi`, `native-regions`, `sqlite` | `vm`, `http` (default) | CLI integration for `--target vm`; `sqlite` turns on `flick-vm`'s `sqlite` for `flick run --target vm`, while a Quickbin takes SQLite from the `flick-vm` it is packed onto. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
+| `flick`: `vm`, `http`, `graphics`, `window`, `ffi`, `native-regions`, `sqlite` | `vm`, `http`, `window` (default) | CLI integration for `--target vm`; `sqlite` turns on `flick-vm`'s `sqlite` for `flick run --target vm`, while a Quickbin takes SQLite from the `flick-vm` it is packed onto. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
 
 ### Workspace crates
 
@@ -181,7 +203,7 @@ let main () =
 | `flick-vm-kernel` | `vm/kernel/` | Shared runtime semantic kernel (fibers, groups, handlers, continuations, layers, scopes/arenas, generators, coordinators, recovery, unwinding, lazy cells, resources, scheduler, cleanup, debugger, sandbox, and foreign-call hooks) parameterized over tier representation traits (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-reference` | `vm/reference/` | Reference AST/CFG executor and Lean rule tracing; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-engine` | `vm/engine/` | Engine register bytecode compiler, preparation passes, verifier, register machine, and `native/` emitter/Cranelift backend; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean under `wasm-region-emit`). |
-| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and Unix C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
+| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `graphics`, `window`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and Unix C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Public facade, `VmSession`, `.fvm` image codec/verifier, `--attach`, `embed`, `repl_host`, `plugins`, Quickbin packaging, and standalone `flick-vm` executable (`#![forbid(unsafe_code)]`). |
 
 ### Native vs. browser `wasm32` runtime
@@ -192,7 +214,7 @@ let main () =
 | Native compile trigger & stack cap | Compiles eligible loops and pure regions at prepare time | Lazy compile thresholds: pure-region call threshold `8`, loop span `64` or `4` hits; call-frame stack budget capped at `512` (`MAX_BROWSER_STACK_BUDGET`) |
 | Native bailout fallback | Zero-leak replay on the interpreted Engine with unmodified inputs | Identical transparent fallback to the interpreted Engine on guard miss, trap, 64 MiB arena limit, or stack budget |
 | Wall-clock limit | `SystemWallClock` (`std::time::Instant`) | JS `performance.now()` monotonic clock |
-| OS services (`http`, `ffi`, `fs`, `process`, `wasmtime`) | Available when feature-enabled | Absent (`wasm32` pulls zero OS or Cranelift dependencies); host supplies JS `HostCallbacks` (console, clock, random, env, and `Capability::Net`-gated `fetch`) |
+| OS services (`http`, `graphics`, `window`, `ffi`, `fs`, `process`, `wasmtime`) | Available when feature-enabled | Absent (`wasm32` pulls zero OS or Cranelift dependencies); host supplies JS `HostCallbacks` (console, clock, random, env, and `Capability::Net`-gated `fetch`) |
 
 ## Execution tiers
 
@@ -312,7 +334,7 @@ Process attach is **opt-in and disabled by default** in both debug and release b
 
 ### Sandbox capabilities, resource limits, and verifier caps
 
-Pure computation and console output (`Host.Console`) are always permitted. All eight external host capabilities are denied under `CapabilitySet::default_untrusted()` / `CapabilitySet::pure()` unless granted:
+Pure computation and console output (`Host.Console`) are always permitted. All eleven external host capabilities are denied under `CapabilitySet::default_untrusted()` / `CapabilitySet::pure()` unless granted:
 
 | Capability | Covered host surfaces |
 | - | - |
@@ -324,6 +346,9 @@ Pure computation and console output (`Host.Console`) are always permitted. All e
 | `random` | `Host.Random` |
 | `ffi` | Native C FFI (`from "<lib>" "<sym>"`) and bridged foreign calls (not required for embedder `from "host"` callbacks) |
 | `plugins` | Loading and calling `flick:vm-plugin@0.1.0` VM plugins (`from "plugin:<id>"`) |
+| `graphics` | Open and query GPU devices, borrow queues and clear frames |
+| `window` | Open and close windows, acquire and finish frames. Opening a window and working with frames also require `graphics`. |
+| `input` | Read keyboard, pointer and window events |
 
 Four host-owned resource limits bound untrusted execution (`ResourceLimits::sandbox_defaults()` shown alongside CLI names):
 

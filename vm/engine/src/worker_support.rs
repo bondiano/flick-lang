@@ -7,6 +7,7 @@ use std::{fmt, mem};
 use flick_vm_core::flat::{
     FlatCause, FlatHeap, FlatVal, MarshalInState, MarshalOutState, export_value, import_value,
 };
+use flick_vm_core::sandbox::CapabilitySet;
 use flick_vm_core::{Error, Heap, ProgramOutcome, Value};
 use flick_vm_kernel::value::KernelLanguageExit;
 use flick_vm_stdlib::{HostMode, HostServices};
@@ -119,6 +120,9 @@ impl WorkerSession {
                 Vec::new(),
                 false,
             );
+            // Only request-local operations are certified. Never give the
+            // callback the owner's host permissions, even for a dev runtime.
+            machine.sandbox.capabilities = CapabilitySet::pure();
             machine.set_execution(execution);
             machine.globals = flat_globals;
             machine.attn.set_top(flat_respond);

@@ -1,0 +1,223 @@
+//! Driver state. Only the request worker may perform adapter discovery and
+//! wait for device creation. Per-frame operations poll for completions once.
+use std::future::Future;
+#[cfg(any(feature = "window", test))]
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll, Waker};
+
+use super::Failure;
+
+#[cfg(any(feature = "window", test))]
+const MAX_PENDING: usize = 8;
+
+#[derive(Debug, Default)]
+struct Status {
+    fault: Mutex<Option<Failure>>,
+    closed: AtomicBool,
+    pending: AtomicUsize,
+}
+
+impl Status {
+    fn record(&self, fault: Failure) {
+        let mut current = self.fault.lock().unwrap_or_else(PoisonError::into_inner);
+        if current.is_none() || fault.reason == "Lost" {
+            *current = Some(fault);
+        }
+    }
+
+    fn check(&self) -> Result<(), Failure> {
+        if self.closed.load(Ordering::Acquire) {
+            return Err(Failure::closed());
+        }
+        let mut current = self.fault.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(fault) = current.take() {
+            if fault.reason == "Lost" {
+                *current = Some(fault.clone());
+            }
+            return Err(fault);
+        }
+        Ok(())
+    }
+}
+
+// A failed submission returns the slot immediately. Once submitted, only the
+// driver's completion callback releases it, even if a concurrent close or a
+// scoped validation error makes the call return an error to Flick.
+#[cfg(any(feature = "window", test))]
+#[derive(Debug)]
+struct Submission(Arc<Status>);
+
+#[cfg(any(feature = "window", test))]
+impl Submission {
+    fn reserve(status: &Arc<Status>) -> Result<Self, Failure> {
+        status
+            .pending
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                (n < MAX_PENDING).then_some(n + 1)
+            })
+            .map_err(|_| Failure::new("Timeout", "GPU queue at capacity"))?;
+        Ok(Self(status.clone()))
+    }
+}
+
+#[cfg(any(feature = "window", test))]
+impl Drop for Submission {
+    fn drop(&mut self) {
+        self.0.pending.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn driver_error(error: &wgpu::Error) -> Failure {
+    let reason = match error {
+        wgpu::Error::OutOfMemory { .. } => "OutOfMemory",
+        wgpu::Error::Validation { .. } => "Invalid",
+        wgpu::Error::Internal { .. } => "Lost",
+    };
+    Failure::new(reason, error.to_string())
+}
+
+// wgpu-core 27 wraps the results of request_adapter, request_device and
+// pop_error_scope in ready futures. Avoid an executor or a spin loop, and
+// report a typed failure if a future backend changes that contract.
+fn native_result<T>(request: impl Future<Output = T>) -> Result<T, Failure> {
+    let mut request = std::pin::pin!(request);
+    match request
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+    {
+        Poll::Ready(value) => Ok(value),
+        Poll::Pending => Err(Failure::new("Unsupported", "asynchronous driver backend")),
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Gpu {
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) instance: wgpu::Instance,
+    pub(crate) adapter: wgpu::Adapter,
+    pub(crate) device: wgpu::Device,
+    #[cfg_attr(not(feature = "window"), allow(dead_code))]
+    pub(crate) queue: wgpu::Queue,
+    status: Arc<Status>,
+}
+
+impl Gpu {
+    pub(super) fn open(limits: wgpu::Limits) -> Result<Self, Failure> {
+        let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
+        let adapter =
+            native_result(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?
+                .map_err(|why| Failure::new("Unavailable", why.to_string()))?;
+        if !limits.check_limits(&adapter.limits()) {
+            return Err(Failure::new(
+                "Unsupported",
+                "requested limits exceed adapter support",
+            ));
+        }
+        let (device, queue) = native_result(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_limits: limits,
+            ..Default::default()
+        }))?
+        .map_err(|why| Failure::new("Unavailable", why.to_string()))?;
+        let status = Arc::new(Status::default());
+        let errors = status.clone();
+        device.on_uncaptured_error(Arc::new(move |error| errors.record(driver_error(&error))));
+        let loss = status.clone();
+        device
+            .set_device_lost_callback(move |_, message| loss.record(Failure::new("Lost", message)));
+        Ok(Self {
+            instance,
+            adapter,
+            device,
+            queue,
+            status,
+        })
+    }
+
+    pub(crate) fn poll(&self) -> Result<(), Failure> {
+        self.status.check()?;
+        self.device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|why| Failure::new("Lost", why.to_string()))?;
+        self.status.check()
+    }
+
+    pub(super) fn retire(&self) {
+        self.status.closed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn outstanding(&self) -> bool {
+        self.status.pending.load(Ordering::Acquire) != 0
+            && self.device.poll(wgpu::PollType::Poll).is_ok()
+            && self.status.pending.load(Ordering::Acquire) != 0
+    }
+
+    #[cfg(any(feature = "window", test))]
+    pub(crate) fn checked<T>(&self, action: impl FnOnce() -> T) -> Result<T, Failure> {
+        self.poll()?;
+        let filters = [
+            wgpu::ErrorFilter::OutOfMemory,
+            wgpu::ErrorFilter::Internal,
+            wgpu::ErrorFilter::Validation,
+        ];
+        for filter in filters {
+            self.device.push_error_scope(filter);
+        }
+        let result = catch_unwind(AssertUnwindSafe(action));
+        for _ in filters {
+            match native_result(self.device.pop_error_scope()) {
+                Ok(Some(error)) => self.status.record(driver_error(&error)),
+                Ok(None) => {}
+                Err(error) => self.status.record(error),
+            }
+        }
+        self.status.check()?;
+        result.map_err(|_| Failure::new("Invalid", "driver rejected a graphics operation"))
+    }
+
+    #[cfg(any(feature = "window", test))]
+    pub(crate) fn submit(&self, command: wgpu::CommandBuffer) -> Result<(), Failure> {
+        self.poll()?;
+        let slot = Submission::reserve(&self.status)?;
+        self.checked(|| {
+            self.queue.submit([command]);
+            self.queue.on_submitted_work_done(move || drop(slot));
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Arc, Failure, MAX_PENDING, Ordering, Status, Submission};
+
+    #[test]
+    fn only_a_completion_reopens_a_full_queue() {
+        let status = Arc::new(Status::default());
+        let mut pending = (0..MAX_PENDING)
+            .map(|_| Submission::reserve(&status).expect("capacity"))
+            .collect::<Vec<_>>();
+        let error = Submission::reserve(&status).expect_err("full");
+        assert_eq!(error.reason, "Timeout");
+        drop(pending.pop());
+        let last = Submission::reserve(&status).expect("slot released");
+        drop((pending, last));
+        assert_eq!(status.pending.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn uncaptured_faults_report_once_but_device_loss_is_terminal() {
+        let status = Status::default();
+        status.record(Failure::new("OutOfMemory", "injected"));
+        assert_eq!(
+            status.check().expect_err("allocation failure").reason,
+            "OutOfMemory"
+        );
+        status.check().expect("recoverable");
+        status.record(Failure::new("Invalid", "validation"));
+        status.record(Failure::new("Lost", "adapter disconnected"));
+        for _ in 0..2 {
+            assert_eq!(status.check().expect_err("device loss").reason, "Lost");
+        }
+    }
+}

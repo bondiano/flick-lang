@@ -35,6 +35,9 @@ pub mod sandbox;
 pub mod session;
 pub mod stdlib;
 
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
+pub use flick_vm_host::host::window::run_with_windows;
+
 /// Installs process-wide native OS host services, C FFI linker, and HTTP
 /// worker certification hooks supplied by `flick-vm-host` (idempotent no-op
 /// after first registration or on non-native / `wasm32` builds).

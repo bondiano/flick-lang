@@ -1,0 +1,66 @@
+/// One native window. A frame belongs to the callback that draws it.
+@when "vm"
+module Vm.Window exposing (Window, Config, Decision(..), defaults, open_window, with_frame)
+
+import Duration
+import Effect
+import Resource
+import Result
+import Vm.Graphics exposing (Device, Frame, GraphicsError)
+
+type Window
+
+type alias Config = { title : String; width : Int; height : Int; queue_capacity : Int }
+
+/// Whether to show this frame or abandon it without changing the displayed color.
+type Decision = Present | Discard
+
+defaults : Config
+let defaults = { title = "Flick"; width = 800; height = 500; queue_capacity = 256 }
+
+raw_open : Device^c -> Config ->{; GraphicsError} Window
+foreign effect raw_open from "flick:vm/Window" "open"
+  retention call
+
+ready : Window^c ->{; GraphicsError} Bool
+foreign effect ready from "flick:vm/Window" "ready"
+  retention call
+
+wait_ready : Window^c ->{Async; GraphicsError} Unit
+let rec wait_ready window =
+  if ready window then
+    ()
+  else
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 4))
+    wait_ready window
+
+raw_close : Window ->{} Unit
+foreign effect raw_close from "flick:vm/Window" "close"
+
+/// Opens a window on the device. Closing its scope also closes the window.
+open_window : Device^{s} -> Config ->{Async, Scope s; GraphicsError} Window^{s}
+let open_window device config =
+  let window = Resource.make (task { raw_open device config }) (fun w _ -> raw_close w)
+  wait_ready window
+  window
+
+acquire : Window^c ->{; GraphicsError} Frame
+foreign effect acquire from "flick:vm/Window" "acquire"
+  retention call
+
+finish : Frame^c -> Decision ->{; GraphicsError} Unit
+foreign effect finish from "flick:vm/Window" "finish"
+  retention call
+
+abandon : Frame ->{} Unit
+foreign effect abandon from "flick:vm/Window" "abandon"
+
+/// Borrows one frame until draw returns Present or Discard. If draw fails or
+/// is interrupted, the scope releases the unfinished frame without showing it.
+with_frame :
+  Window^c -> (forall t. Frame^{t} ->{r; e} Decision)^d ->{Async | r; GraphicsError | e} Unit
+let with_frame window draw = scope {
+  let frame = Resource.make (task { acquire window }) (fun f _ -> abandon f)
+  let decision = draw frame
+  finish frame decision
+}

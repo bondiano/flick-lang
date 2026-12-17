@@ -230,3 +230,42 @@ fn invalid_vm_setting_and_unsupported_repl_target_explain_the_choice() {
     assert!(!other.status.success());
     assert!(stderr(&other).contains("--target vm"), "{}", stderr(&other));
 }
+
+#[cfg(all(feature = "http", feature = "window"))]
+#[test]
+fn graphics_demo_rejects_missing_services_and_grants_before_main() {
+    use std::path::Path;
+
+    let vm_host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/vm-host");
+    let manifest = include_str!("../../../examples/vm-window/flick.toml").replace(
+        "../../packages/vm-host",
+        &vm_host.to_string_lossy().replace('\\', "/"),
+    );
+    let source = include_str!("../../../examples/vm-window/src/App/Main.fl");
+    let dir = project(
+        "vm_graphics_policy",
+        &[("flick.toml", &manifest), ("src/App/Main.fl", source)],
+    );
+    let built = flick_no_path(&dir, &["build", "--runtime", "client", "--out-dir", "out"]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    for path in [&[][..], &["out/main.fvm"][..]] {
+        let out = flick_no_path(&dir, &[&["run", "--runtime", "server"][..], path].concat());
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        let err = stderr(&out);
+        assert!(
+            err.contains("does not provide service")
+                && err.contains("server")
+                && err.contains("Vm."),
+            "{err}"
+        );
+    }
+    for cap in ["graphics", "window", "input"] {
+        let args = ["run", "--runtime", "client", "--deny-capability", cap];
+        let out = flick_no_path(&dir, &args);
+        assert!(!out.status.success());
+        let err = stderr(&out);
+        assert!(err.contains("denied") && err.contains(cap), "{err}");
+        assert_eq!(stdout(&out), "");
+    }
+}

@@ -21,7 +21,8 @@ use super::VmTier;
 use crate::backends::options::ResolvedOptions;
 
 const CAPABILITY_CHOICES: &[&str] = &[
-    "fs", "net", "process", "env", "clock", "random", "ffi", "plugins",
+    "fs", "net", "process", "env", "clock", "random", "ffi", "plugins", "graphics", "window",
+    "input",
 ];
 
 fn opt(
@@ -104,7 +105,7 @@ fn vm_options() -> Vec<OptionDescriptor> {
             None,
             CAPABILITY_CHOICES,
             &[Verb::Build, Verb::Run],
-            "Grant an additional host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            "Grant an additional host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
         opt(
             "deny-capability",
@@ -113,7 +114,7 @@ fn vm_options() -> Vec<OptionDescriptor> {
             None,
             CAPABILITY_CHOICES,
             &[Verb::Build, Verb::Run],
-            "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
     ];
     opts.extend(vm_limit_options());
@@ -264,24 +265,17 @@ pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, D
 
 #[cfg(feature = "vm")]
 fn parse_capability(name: &str, opt_name: &str) -> Result<Capability, Diagnostic> {
-    match name {
-        "fs" => Ok(Capability::Fs),
-        "net" => Ok(Capability::Net),
-        "process" => Ok(Capability::Process),
-        "env" => Ok(Capability::Env),
-        "clock" => Ok(Capability::Clock),
-        "random" => Ok(Capability::Random),
-        "ffi" => Ok(Capability::Ffi),
-        "plugins" => Ok(Capability::Plugins),
-        other => Err(Diagnostic::new(
+    name.parse().map_err(|_| {
+        Diagnostic::new(
             codes::P058,
             Severity::Error,
             format!(
-                "invalid capability `{other}` for `--{opt_name}` of `flick/vm`; \
-                 expected one of: `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`"
+                "invalid capability `{name}` for `--{opt_name}` of `flick/vm`; \
+                 expected one of: `{}`",
+                CAPABILITY_CHOICES.join("`, `")
             ),
-        )),
-    }
+        )
+    })
 }
 
 #[cfg(feature = "vm")]

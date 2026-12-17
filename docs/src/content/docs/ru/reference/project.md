@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: 661642782114ccc0
+source_hash: "00b7b075a1238f87"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -171,7 +171,7 @@ max-params = 4
 
 - `flick/js` публикует тег `js`, взаимоисключающую ось `runtime` (`rt` по умолчанию, `effect`), аддитивную ось `adapter` (`effect-adapter`, активен при наличии `@flick-lang/effect-ts` в зависимостях проекта) и встроенные хосты `node`, `browser`, `bun` и `cloudflare`.
 - `flick/go` публикует тег `go`, аддитивную ось `cgo` (`cgo`, активен при `[target.go] cgo = true`) и встроенный хост `native`.
-- `flick/vm` публикует тег `vm` и встроенный хост `native` (`vm/native`, также оформленный в пакете `packages/vm-host`), предоставляя нативные Rust-сервисы хоста `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem` и `Process` (а в ВМ, собранной с фичей `sqlite`, ещё сервис `Sqlite` модуля `Vm.Sqlite`) и позволяя ограничивать пакеты и модули условиями `when = "vm"` / `@when "vm"`. Встраиваемые сессии ВМ также поддерживают изоляцию по возможностям (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), лимиты ресурсов (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`) и верификацию образов и байткода до загрузки, единую для нативных и `wasm32`-хостов (см. [Виртуальная машина](../vm/)).
+- `flick/vm` публикует тег `vm` и встроенный хост `native` (`vm/native`, также оформленный в пакете `packages/vm-host`), предоставляя нативные Rust-сервисы хоста `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem` и `Process` (а в ВМ, собранной с фичей `sqlite`, ещё сервис `Sqlite` модуля `Vm.Sqlite`) и позволяя ограничивать пакеты и модули условиями `when = "vm"` / `@when "vm"`. Встраиваемые сессии ВМ также поддерживают изоляцию по возможностям (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`), лимиты ресурсов (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`) и верификацию образов и байткода до загрузки, единую для нативных и `wasm32`-хостов (см. [Виртуальная машина](../vm/)).
 - Сторонние бэкенды публикуют собственные теги, оси и хосты по той же схеме дескриптора (см. [Бэкенды](../backends/)).
 
 Библиотека (`kind = "lib"`) может также объявить раздел `[host]`, задавая именованный хост `<backend>/<name>` и дополнительные теги:
@@ -352,7 +352,7 @@ std = { version = "0.3.0", prelude = false }
 только языковой Prelude и `std` (версии `std` по умолчанию, прочитанной из
 `packages/std/flick.toml` независимо от версии компилятора). Необязательные
 официальные пакеты (`stream`, `process`, `ui`, `http`, `rpc`, `observability`,
-`cli`, `js`) требуют манифеста проекта, который их объявляет; обращение к ним
+`cli`, `js`, `vm-host`) требуют манифеста проекта, который их объявляет; обращение к ним
 без манифеста даёт `FLICK-R021`.
 
 ```toml
@@ -375,6 +375,7 @@ http = "0.3.0" # also brings `stream`
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | ядро компилятора |
+| `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
 `Config` находится вместе с `Server`, поскольку секретной конфигурации нужна
 его возможность выполнения только на сервере. Пакет исходников не выбирает

@@ -235,7 +235,7 @@ check.
   Flick's runtime. Measured with `just bundle-size` on 2026-11-18, the UI
   programs this repository tracks were 80–92 KB gzipped, and 116–128 KB with
   the Effect adapter.
-- **Other platforms.** There is no mobile or desktop target. A WebAssembly
+- **Other platforms.** The [native VM](../../reference/vm/#native-windows) can open a window, read input and clear a frame. Flick has no desktop widget toolkit or mobile target. A WebAssembly
   target is planned and not on `main` yet.
 - **Teams already productive with TypeScript and Effect.** On JavaScript, Flick
   runs on its own runtime by default, or on the same Effect through an adapter

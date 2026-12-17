@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -66,6 +66,15 @@ async function probeImages(command, args, distribution, { pure, listener }) {
   assert.match(denied.stderr, /client/);
 }
 
+// These probes stop at service or permission checks and need no display.
+function checkRefusal(command, args, expected, cwd = stage) {
+  const timeout = args[0] === "build" ? 180_000 : 30_000;
+  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  for (const part of expected) assert(result.stderr.includes(part), result.stderr);
+}
+
 function inspect(runtime, distribution, features) {
   const info = JSON.parse(run(runtime, ["--runtime-info"]));
   assert.equal(info.schema, 1);
@@ -77,6 +86,10 @@ function inspect(runtime, distribution, features) {
   assert.equal(features.includes("http"), distribution !== "client");
   assert.deepEqual(features.filter(f => f.startsWith("dist-")), ["dist-" + distribution]);
   const services = ["native-host", "host-bridge"];
+  for (const feature of ["graphics", "window"]) {
+    assert.equal(features.includes(feature), distribution !== "server");
+  }
+  if (distribution !== "server") services.push("graphics", "window", "input");
   if (distribution !== "client") services.push("http-listener");
   if (process.platform !== "win32") services.push("native-ffi");
   assert.deepEqual(info.services.sort(), services.sort());
@@ -94,6 +107,13 @@ try {
   cpSync(join(root, "vm/tests/http/src"), join(fixture, "src"), { recursive: true });
   copyFileSync(join(root, "vm/tests/http/flick.toml"), join(fixture, "flick.toml"));
   writeFileSync(join(stage, "Pure.fl"), "module Pure exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n");
+  const demo = join(stage, "window");
+  cpSync(join(root, "examples/vm-window/src"), join(demo, "src"), { recursive: true });
+  const manifest = readFileSync(join(root, "examples/vm-window/flick.toml"), "utf8")
+    .replace("../../packages/vm-host", join(root, "packages/vm-host").replaceAll("\\", "/"));
+  writeFileSync(join(demo, "flick.toml"), manifest);
+  run(flick, ["build", "--offline", "--runtime", "client", "--out-dir", "out"], demo);
+  const windowImage = join(demo, "out/main.fvm");
   const fixtures = ["debug", "release"].map(profile => {
     const build = ["build", "--offline", "--target", "vm", "--profile", profile, "--out-dir", profile];
     run(flick, [...build, "Pure.fl"]);
@@ -118,6 +138,20 @@ try {
     const { staged: runtime, features } = build("flick-vm", join(stage, "runtimes", dist),
       ["--no-default-features", "--features", "dist-" + dist]);
     const current = inspect(runtime, dist, features);
+    if (dist === "server") {
+      checkRefusal(runtime, ["run", windowImage], ["server", "does not provide service", "Vm."]);
+      checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], ["server", "Vm."], demo);
+    } else {
+      for (const cap of ["graphics", "window", "input"]) {
+        checkRefusal(runtime, ["run", "--deny", cap, windowImage], ["denied", cap]);
+      }
+      // Building an executable replaces the output directory. Keep the
+      // original .fvm for the next distribution's denial checks.
+      const bin = "bin-" + dist;
+      run(flick, ["build", "--offline", "--runtime", dist, "--exe", "--out-dir", bin,
+        "--deny-capability", "input"], demo);
+      checkRefusal(join(demo, bin, "flick-main" + suffix), [], ["denied", "input"]);
+    }
     contract ??= current;
     assert.deepEqual(current, contract);
     if (dist === "client") await probeOutbound(stage, flick, runtime, env);
