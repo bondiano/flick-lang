@@ -9,8 +9,8 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    CheckedBuffer, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
-    Session,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion,
+    SearchLimit, Session,
 };
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
@@ -269,6 +269,19 @@ impl ReplEngine for VmReplEngine {
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         match self.session.info_of(name) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        match self.session.dependencies(query, name) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),

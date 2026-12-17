@@ -12,7 +12,8 @@ use flick_core::iface::Interface;
 use flick_core::implicit_packages::STD;
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    AttachedModuleSpec, PrintOptions, PrintableValue, ReplCompletion, SearchLimit, Session,
+    AttachedModuleSpec, DependencyQuery, PrintOptions, PrintableValue, ReplCompletion, SearchLimit,
+    Session,
 };
 use flick_core::types::{implicit_package_of, show_signature};
 use flick_vm::attach::{AttachGlobalInfo, decode_bytes_b64, decode_cbor_b64};
@@ -206,6 +207,19 @@ impl ReplEngine for AttachReplEngine {
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         match self.session.info_of(name) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => EngineResponse::Error {
+                stdout: String::new(),
+                message: self.render_diagnostics(&diagnostics),
+            },
+        }
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        match self.session.dependencies(query, name) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
