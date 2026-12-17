@@ -13,6 +13,8 @@ mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
 #[cfg(feature = "native-project")]
+mod package_manifests;
+#[cfg(feature = "native-project")]
 mod packages;
 #[cfg(feature = "native-project")]
 pub mod store;
@@ -55,6 +57,8 @@ pub use load::{
 pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
+#[cfg(feature = "native-project")]
+pub use package_manifests::package_manifests;
 #[cfg(feature = "native-project")]
 pub(crate) use packages::host_std;
 #[cfg(feature = "native-project")]

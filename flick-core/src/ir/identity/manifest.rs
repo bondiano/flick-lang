@@ -14,7 +14,7 @@
 //! [`signature_hash`](ModuleManifest::signature_hash) stay equal, so consumers
 //! keyed by them keep their results.
 mod build;
-mod codec;
+pub(super) mod codec;
 mod materialize;
 
 use std::error::Error;
