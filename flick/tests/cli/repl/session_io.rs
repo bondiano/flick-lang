@@ -151,7 +151,7 @@ let b = a + 32
     let orig_stdout = stdout(&orig);
     let stashed = fs::read_to_string(&stash_path).expect("read stash file");
     assert!(
-        stashed.contains("-- flick-repl-stash v1")
+        stashed.contains("-- flick-repl-stash v2")
             && stashed.contains("-- failed:\n-- 1 + \"oops\"")
             && stashed.contains("-- failed:\n-- :bogus"),
         "stash must preserve failed phrases and commands commented verbatim:\n{stashed}"

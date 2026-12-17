@@ -1,21 +1,26 @@
 //! The VM plugin `vm_bytes`, a sample over byte buffers and the baseline
 //! of the plugin call path: a component of the world
-//! `flick:vm-plugin/vm-plugin@0.1.0` with two intrinsics,
+//! `flick:vm-plugin/vm-plugin@0.1.0` with three intrinsics,
 //!
 //! - `checksum : Bytes -> Int`, the 32-bit FNV-1a hash of the bytes;
+//! - `filled : Int -> Int -> Bytes`, `size` bytes each `byte` modulo 256,
+//!   made in the plugin's memory, where they stay;
 //! - `mix_fields : Bytes -> Int -> Int -> Int -> Bytes`, the bytes with
 //!   every `stride`-th one, from the first, replaced by
 //!   `byte * scale + offset` modulo 256, changed in place in the buffer
-//!   the call passes. Its Flick wrapper `mix` takes the three numbers as
-//!   one record, whose fields cross one by one.
+//!   the call moves to it (a lent one is copied first). Its Flick wrapper
+//!   `mix` takes the three numbers as one record, whose fields cross one
+//!   by one.
 
 pub const ID: &str = "vm_bytes";
 pub const CHECKSUM: &str = "checksum";
 pub const MIX_FIELDS: &str = "mix_fields";
+pub const FILLED: &str = "filled";
 
 /// The signatures the program's bindings must have.
 pub const CHECKSUM_SIGNATURE: &str = "Bytes -> Int";
 pub const MIX_FIELDS_SIGNATURE: &str = "Bytes -> Int -> Int -> Int -> Bytes";
+pub const FILLED_SIGNATURE: &str = "Int -> Int -> Bytes";
 
 /// The 32-bit FNV-1a hash of `bytes`, its bits as an `Int`.
 #[must_use]
@@ -24,6 +29,15 @@ pub fn checksum(bytes: &[u8]) -> i32 {
         (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193)
     });
     i32::from_ne_bytes(hash.to_ne_bytes())
+}
+
+/// `size` bytes, each the low byte of `byte`.
+///
+/// # Errors
+/// When `size` is negative.
+pub fn filled(size: i32, byte: i32) -> Result<Vec<u8>, String> {
+    let size = usize::try_from(size).map_err(|_| format!("the size {size} is negative"))?;
+    Ok(vec![byte.to_le_bytes()[0]; size])
 }
 
 /// Replaces every `stride`-th byte of `bytes`, from the first, by
@@ -46,13 +60,8 @@ pub fn mix(bytes: &mut [u8], scale: i32, offset: i32, stride: i32) -> Result<(),
 
 #[cfg(feature = "guest")]
 mod guest {
-    use std::mem;
-
-    use flick_plugin::vm_guest::bindings::export_component;
-    use flick_plugin::vm_guest::bindings::exports::flick::vm_plugin::runtime::{
-        Descriptor, Guest, Value,
-    };
-    use flick_plugin::vm_guest::bindings::flick::vm_plugin::types::Function;
+    use flick_plugin::export_vm_plugin;
+    use flick_plugin::vm_guest::{Descriptor, Function, Plugin, Value};
 
     struct Sample;
 
@@ -63,7 +72,7 @@ mod guest {
         }
     }
 
-    impl Guest for Sample {
+    impl Plugin for Sample {
         fn describe() -> Descriptor {
             Descriptor {
                 id: super::ID.to_owned(),
@@ -71,47 +80,49 @@ mod guest {
                 intrinsics: vec![
                     function(super::CHECKSUM, super::CHECKSUM_SIGNATURE),
                     function(super::MIX_FIELDS, super::MIX_FIELDS_SIGNATURE),
+                    function(super::FILLED, super::FILLED_SIGNATURE),
                 ],
                 host_functions: Vec::new(),
                 passes: Vec::new(),
             }
         }
 
-        fn invoke_intrinsic(name: String, mut args: Vec<Value>) -> Result<Value, String> {
-            match (name.as_str(), args.as_mut_slice()) {
-                (super::CHECKSUM, [Value::Bytes(bytes)]) => Ok(Value::Int(super::checksum(bytes))),
-                (
-                    super::MIX_FIELDS,
-                    [
-                        Value::Bytes(bytes),
-                        Value::Int(scale),
-                        Value::Int(offset),
-                        Value::Int(stride),
-                    ],
-                ) => {
-                    // the buffer the call passed, changed where it is
-                    let mut bytes = mem::take(bytes);
-                    super::mix(&mut bytes, *scale, *offset, *stride)?;
-                    Ok(Value::Bytes(bytes))
-                }
-                _ => Err(format!("no intrinsic `{name}` of these arguments")),
+        fn invoke_intrinsic(name: &str, args: Vec<Value<'_>>) -> Result<Value<'static>, String> {
+            let refused = || format!("no intrinsic `{name}` of these arguments");
+            match name {
+                super::CHECKSUM => match args.as_slice() {
+                    [Value::Bytes(bytes)] => Ok(Value::Int(super::checksum(bytes))),
+                    _ => Err(refused()),
+                },
+                super::MIX_FIELDS => match <[_; 4]>::try_from(args) {
+                    Ok(
+                        [
+                            Value::Bytes(bytes),
+                            Value::Int(scale),
+                            Value::Int(offset),
+                            Value::Int(stride),
+                        ],
+                    ) => {
+                        // moved bytes change where they are; lent ones are
+                        // copied first, as the VM keeps them
+                        let mut bytes = bytes.into_owned();
+                        super::mix(&mut bytes, scale, offset, stride)?;
+                        Ok(Value::Bytes(bytes.into()))
+                    }
+                    _ => Err(refused()),
+                },
+                super::FILLED => match args.as_slice() {
+                    [Value::Int(size), Value::Int(byte)] => {
+                        Ok(Value::Bytes(super::filled(*size, *byte)?.into()))
+                    }
+                    _ => Err(refused()),
+                },
+                _ => Err(refused()),
             }
-        }
-
-        fn invoke_host_function(name: String, _: Vec<Value>) -> Result<Value, String> {
-            Err(format!("no host function `{name}`"))
-        }
-
-        fn run_pass(name: String, _: Vec<u8>) -> Result<Vec<u8>, String> {
-            Err(format!("no pass `{name}`"))
-        }
-
-        fn hot_intrinsic_wasm(_: String) -> Option<Vec<u8>> {
-            None
         }
     }
 
-    export_component!(Sample);
+    export_vm_plugin!(Sample);
 }
 
 #[cfg(test)]
@@ -134,5 +145,7 @@ mod tests {
         // 97 * 3 + 1 = 292, which is 36 modulo 256
         assert_eq!(bytes, [36, 97, 36, 97]);
         assert!(mix(&mut bytes, 3, 1, 0).is_err());
+        assert_eq!(filled(3, 0x161), Ok(vec![0x61; 3]));
+        assert!(filled(-1, 0).is_err());
     }
 }

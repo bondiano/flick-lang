@@ -51,10 +51,14 @@ pub mod recovery;
 mod recovery_crash_tests;
 #[cfg(test)]
 mod recovery_tests;
+pub mod replay;
 pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
 mod terminal;
+mod transcript;
+#[cfg(test)]
+mod transcript_tests;
 mod tui;
 pub mod validator;
 pub mod view;
@@ -155,6 +159,8 @@ pub(crate) struct DispatchState {
     pub mode: SessionMode,
     pub had_error: bool,
     pub last_failed: bool,
+    /// The printed result of the last phrase or command, if it had one.
+    pub last_result: Option<String>,
     pub transcript: Vec<session_io::TranscriptEntry>,
     #[cfg(feature = "vm")]
     pub last_bytecode: Option<bytecode::BytecodeView>,
@@ -177,7 +183,17 @@ impl DispatchState {
         } else {
             SessionMode::Batch { stop_on_error }
         };
-        let state = Self {
+        (Self::new(cfg, config_path, color, mode, timeout), warn)
+    }
+
+    pub(crate) fn new(
+        cfg: ReplConfig,
+        config_path: Option<PathBuf>,
+        color: bool,
+        mode: SessionMode,
+        timeout: Option<Duration>,
+    ) -> Self {
+        Self {
             settings: SessionSettings::new(cfg, timeout),
             config_path,
             output: OutputBuffer::new(),
@@ -185,11 +201,11 @@ impl DispatchState {
             mode,
             had_error: false,
             last_failed: false,
+            last_result: None,
             transcript: Vec::new(),
             #[cfg(feature = "vm")]
             last_bytecode: None,
-        };
-        (state, warn)
+        }
     }
 
     pub(crate) fn is_interactive(&self) -> bool {
