@@ -139,6 +139,14 @@ pub struct ReplArguments {
     #[arg(long)]
     pub watch: bool,
 
+    /// Replay a REPL transcript in a fresh temporary project and check its expectations (exits 1 naming the first failing step).
+    #[arg(
+        long = "replay",
+        value_name = "FILE",
+        conflicts_with_all = ["eval", "keep_going", "watch", "listen", "connect", "attach"]
+    )]
+    pub replay: Option<PathBuf>,
+
     /// Serve this REPL session over JSON-RPC (`stdio`, `<socket-path>`, `tcp`, or default project socket).
     #[arg(
         long = "listen",

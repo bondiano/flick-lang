@@ -1175,6 +1175,21 @@ and tier 1 refuses its call with `FLICK-P012` unless the plugin is linked.
 program that calls one runs only where an embedder links it. Existing Flick
 sources require no edits; a binding with another `from` is unchanged.
 
+## Plugins of the VM pass `Bytes` as buffers
+
+`flick:vm-plugin` 0.1.0 passes `Bytes` as buffers in the plugin's memory:
+the case `bytes` of `value` carries a `buffer`, a new case `owned-bytes`
+moves one, and `runtime` exports `adopt`, `take` and `release` (see
+[Plugins of the VM](../../reference/plugins/#plugins-of-the-vm)). A plugin
+built with `flick-plugin`'s `vm-guest` implements
+`flick_plugin::vm_guest::Plugin` and exports it with
+`flick_plugin::export_vm_plugin!` in place of the bindings' `Guest` and
+`export_component!`; its functions take `&str` names and `Value<'_>`
+arguments, whose `Bytes` is a `Cow<[u8]>`. Rebuild the component and its pin
+`vm-plugin.json`. An embedder's `PluginHost` implements `adopt`, `take` and
+`release`, and a JS plugin of `flick-vm-wasm` adds the methods of the same
+names; `PluginValue::Bytes` carries a `Buffer`. Flick sources need no edits.
+
 ## The VM debugger stops on breakpoints and failures
 
 Lowering to the VM's memory IR now keeps, beside the code as it keeps spans,

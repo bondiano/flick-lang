@@ -1,7 +1,9 @@
 // Calls the plugin `vm_bytes` over one buffer: with the arguments
 // `<function> <size> <calls>`, it calls `checksum` or `mix` `calls` times
-// on a buffer of `size` bytes, each `mix` on the last result; with none,
-// it mixes 1 KiB three times.
+// on a buffer of `size` bytes, each `mix` on the last result; `keep` mixes
+// as `mix` does and shows that the first buffer did not change; `made`
+// mixes a buffer the plugin made and shows its checksum, never reading its
+// bytes. With no arguments, it mixes 1 KiB three times.
 module App.Main exposing (main)
 
 import Bytes exposing (Bytes)
@@ -10,7 +12,7 @@ import Int
 import Option
 import Platform
 import String
-import VmBytes exposing (Mix, checksum, mix)
+import VmBytes exposing (Mix, checksum, filled, mix)
 
 /// Every second byte times 3 plus 1.
 settings : Mix
@@ -35,6 +37,11 @@ let result function size calls =
   let bytes = Bytes.encode_utf8 (String.repeat size "a")
   if function == "checksum" then
     show (checksum_rounds calls bytes 0)
+  else if function == "made" then
+    show (checksum (mix_rounds calls (filled size 97)))
+  else if function == "keep" then
+    let mixed = mix_rounds calls bytes
+    "\{show (Bytes.get 0 bytes)} \{show (Bytes.get 0 mixed)}"
   else
     let mixed = mix_rounds calls bytes
     "\{show (Bytes.length mixed)} bytes, \{show (Bytes.get 0 mixed)} \{show (Bytes.get 1 mixed)}"

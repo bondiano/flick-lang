@@ -557,6 +557,7 @@ mod listen_check;
 mod listen_connect;
 mod listen_deps;
 mod measure;
+mod replay;
 mod search;
 mod session_io;
 mod views;
