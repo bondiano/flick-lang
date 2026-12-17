@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: 24d8e0890fadffd7
+source_hash: "be01fcfcd80cfd5b"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -557,7 +557,7 @@ Panic — дефект, если не перехвачен через `catch`. �
 
 ## VM-target
 
-На [`--target vm`](../vm/) (с Cargo-фичей `ffi` на Unix) привязки `foreign` вида
+На [`--target vm`](../vm/) (с Cargo-фичей `ffi`, на Linux, macOS и Windows) привязки `foreign` вида
 `from "<library>" "<symbol>"` вызывают разделяемые библиотеки C внутри процесса
 через `libffi` и [таблицу ABI значений `flick/vm`](#abi-значений-flickvm)
 (`flick.c-ffi@0.1.0`), тогда как `from "plugin:<id>" "<name>"` по-прежнему
@@ -568,28 +568,37 @@ Panic — дефект, если не перехвачен через `catch`. �
 @c "struct"
 type Vec2 = Vec2 Float Float
 
-@c from "./libgeom" "geom_ctx_free"
+@c from "./geom" "geom_ctx_free"
 type GeomCtx
 
 geom_ctx_new : Int ->{} GeomCtx
-foreign geom_ctx_new from "./libgeom" "geom_ctx_new"
+foreign geom_ctx_new from "./geom" "geom_ctx_new"
 
 geom_ctx_take : GeomCtx ->{} Int
-foreign geom_ctx_take from "./libgeom" "geom_ctx_take"
+foreign geom_ctx_take from "./geom" "geom_ctx_take"
   owned 0
 
 geom_scale : Vec2 -> Float -> Vec2
-foreign pure geom_scale from "./libgeom" "geom_scale"
+foreign pure geom_scale from "./geom" "geom_scale"
 
 geom_fold : Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
-foreign geom_fold from "./libgeom" "geom_fold"
+foreign geom_fold from "./geom" "geom_fold"
 ```
 
 - **Разрешение символов при загрузке:** каждая разделяемая библиотека и символ
-  функции или финализатора C открываются через `dlopen` и разрешаются через
-  `dlsym` при загрузке программы — до запуска `main` или тестов. Отсутствующая
-  библиотека или символ завершают загрузку с `FLICK-P012` на спане привязки, а
-  не посреди выполнения.
+  функции или финализатора C открываются и разрешаются (`dlopen`/`dlsym` на Unix,
+  `LoadLibraryExW`/`GetProcAddress` на Windows) при загрузке программы — до
+  запуска `main` или тестов. Отсутствующая библиотека или символ завершают
+  загрузку с `FLICK-P012` на спане привязки, а не посреди выполнения.
+- **Пути библиотек:** библиотека, начинающаяся с `./` или `../`, ищется
+  относительно каталога исходного файла с объявлением. Без расширения
+  пробуется и имя файла платформы: `./geom` загружает `geom`, иначе `geom.so`
+  (`.dylib`, `.dll`), иначе `libgeom.so` (`libgeom.dylib`), поэтому одно
+  объявление находит `libgeom.so` на Linux, `libgeom.dylib` на macOS и
+  `geom.dll` на Windows. Любое другое имя библиотеки ищет системный загрузчик
+  (`libm.so.6`, `kernel32`). Библиотека на Rust — обычный крейт `cdylib` из
+  функций `#[unsafe(no_mangle)] extern "C"`, без отдельного SDK для Flick
+  ([`vm/tests/ffi-sample`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/ffi-sample)).
 - **`@c "struct"` по значению:** непараметризованный одноконструкторный тип-произведение
   `type` (с позиционными полями или закрытой записью), помеченный `@c "struct"`,
   передаётся и возвращается по значению с естественным выравниванием C и порядком
@@ -609,7 +618,7 @@ foreign geom_fold from "./libgeom" "geom_fold"
   возвращении из вызова. Обычные замыкания (`a -> b`) и `catch` отклоняются
   (`FLICK-F013`, `FLICK-F001`).
 - **Песочница и сборки без `ffi`:** отзыв `Capability::Ffi` (`flick-vm run --deny ffi`
-  или `--deny-capability ffi`) блокирует нативные привязки C до вызова `dlopen`.
+  или `--deny-capability ffi`) блокирует нативные привязки C до загрузки любой библиотеки.
   На `wasm32` (`flick-vm-wasm`) и в сборках без фичи `ffi` нативные привязки C
   отклоняются при проверке таргета с `FLICK-P012` на спане привязки.
 
