@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+use flick_core::ir::AdapterArg;
 use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-use flick_core::ir::memory::{CCallAbi, CFinalizer, CType};
+use flick_core::ir::memory::{CCallAbi, CFinalizer, CPointerRepr, CType};
 
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::raw::{LoadedLibrary, RawFinalizer, build_cif_for_abi};
@@ -95,6 +97,53 @@ fn resolve_library_path(specifier: &str, source_dir: Option<&str>) -> PathBuf {
         }
     }
     raw
+}
+
+/// The parameters a binding passes by pointer: each `pointer i` must name a
+/// `@c "struct"` parameter.
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+fn pointer_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<Vec<usize>, String> {
+    let mut out = Vec::new();
+    for word in &spec.adapter.words {
+        if word.name != "pointer" {
+            continue;
+        }
+        let [AdapterArg::Int(raw)] = word.args.as_slice() else {
+            return Err("`pointer` takes `<param>`".to_owned());
+        };
+        let idx = usize::try_from(*raw).unwrap_or(usize::MAX);
+        if !matches!(abi.params.get(idx), Some(CType::Struct { .. })) {
+            return Err(format!(
+                "`pointer {raw}` names no `@c \"struct\"` parameter"
+            ));
+        }
+        if out.contains(&idx) {
+            return Err(format!("parameter {raw} is passed by pointer twice"));
+        }
+        out.push(idx);
+    }
+    Ok(out)
+}
+
+/// The C signature libffi calls, in which a parameter passed by pointer is a `void *`.
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+fn call_abi(abi: &CCallAbi, pointers: &[usize]) -> CCallAbi {
+    let mut out = abi.clone();
+    for &idx in pointers {
+        if let CType::Struct {
+            type_module,
+            type_name,
+            ..
+        } = &abi.params[idx]
+        {
+            out.params[idx] = CType::Pointer {
+                type_module: type_module.clone(),
+                type_name: type_name.clone(),
+                repr: CPointerRepr::Opaque,
+            };
+        }
+    }
+    out
 }
 
 fn binding_label(spec: &ForeignCallSpec) -> String {
@@ -231,14 +280,17 @@ pub fn link_specs<'a>(
                     },
                 })?;
 
-            build_cif_for_abi(abi).map_err(|cause| FfiLinkError {
+            let invalid = |cause| FfiLinkError {
                 binding: binding.clone(),
                 decl_span: span,
                 kind: FfiLinkErrorKind::InvalidAbi {
                     symbol: abi.symbol.clone(),
                     cause,
                 },
-            })?;
+            };
+            let pointers = pointer_params(spec, abi).map_err(invalid)?;
+            let call_abi = call_abi(abi, &pointers);
+            build_cif_for_abi(&call_abi).map_err(invalid)?;
 
             let mut fin_specs = Vec::new();
             for p in &abi.params {
@@ -274,6 +326,8 @@ pub fn link_specs<'a>(
                     _lib: lib,
                     func_addr,
                     abi: abi.clone(),
+                    call_abi,
+                    pointers,
                     finalizers,
                 },
             );
