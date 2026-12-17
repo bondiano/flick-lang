@@ -24,6 +24,7 @@ mod meta;
 mod overlap;
 mod premises;
 mod quantified;
+mod quantified_canon;
 mod quantified_check;
 mod structural;
 mod sub;
@@ -35,6 +36,8 @@ mod tests_coherence;
 mod tests_quantified;
 #[cfg(test)]
 mod tests_quantified_cache;
+#[cfg(test)]
+mod tests_quantified_canon;
 #[cfg(test)]
 mod tests_quantified_compose;
 #[cfg(test)]
@@ -50,6 +53,7 @@ pub use matching::match_instance;
 pub use meta::MetaEnv;
 pub use overlap::instances_overlap;
 pub use quantified::{ContextConstraint, QuantConstraint};
+pub use quantified_canon::{EvidenceTrust, QuantObligation};
 pub use quantified_check::{QuantCoherenceError, check_quant_coherence};
 pub use sub::{caps_sub, reach_of, subst_type, ty_le};
 
@@ -59,7 +63,7 @@ use crate::types::{Caps, Kind, Row, Scheme, Stage, Type};
 use crate::variance::Sign;
 use fundep::{FdAnalysis, analyze_fundeps, apply_fd_improvements};
 use fundep_atomic::{AtomicFdResult, improve_by_atomic_givens};
-use givens::{ClosedGivens, expand_givens};
+use givens::{ClosedGivens, expand_givens, expand_givens_with_trust};
 use matching::{HeadMatch, TriMatch, given_serves_tri, match_head_tri};
 use premises::{EntailCx, entail_inst_context, entail_quant, entail_quant_premises};
 use quantified::{QuantGiven, collapse_subsumed_quant_matches};
@@ -248,6 +252,23 @@ pub fn entail_context(
     query: &ContextConstraint,
 ) -> Result<Term, ElabError> {
     entail_context_with_metas(decls, givens, query).map(|(term, _)| term)
+}
+
+/// Generalized B1 dictionary entailment supporting explicit vs coherent
+/// dictionary provenance per assumption.
+pub fn entail_context_with_trust(
+    decls: &Decls,
+    givens: &[(Name, ContextConstraint, EvidenceTrust)],
+    query: &ContextConstraint,
+) -> Result<Term, ElabError> {
+    let closed_givens = expand_givens_with_trust(decls, givens);
+    let instances = instances_of(decls);
+    let plain: Vec<(Name, ContextConstraint)> = givens
+        .iter()
+        .map(|(n, c, _)| (n.clone(), c.clone()))
+        .collect();
+    let mut metas = MetaEnv::for_problem(&plain, query);
+    entail_goal(decls, &closed_givens, &instances, query, &mut metas, 0)
 }
 
 /// Like [`entail_context`], also returning the final metavariable environment

@@ -1,9 +1,13 @@
-//! Quantified superclass expansion, α-canonicalization, and coherence checks
+//! Quantified superclass expansion, substitution, and coherence checks
 //! for the elaboration model (`Formal/Elab/Quant/{Syntax,Alpha,Hyp,Coherence}.lean`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
+use super::quantified_canon::{
+    EvidenceTrust, QuantObligation, canonicalize_quant_rule, collect_free_vars, insert_quant_given,
+    remap_quant_steps,
+};
 use super::sub::strip_outer_caps;
 use super::{Constraint, SubstVal, TypeSubst, expand_givens, serves, subst_type};
 use crate::decls::Decls;
@@ -119,18 +123,25 @@ pub(super) enum QuantStep {
     Super(Name),
 }
 
-pub(super) type QuantCanonical = (Vec<(Name, Kind)>, Vec<Constraint>, Constraint);
+pub(super) type QuantParts = (Vec<(Name, Kind)>, Vec<Constraint>, Constraint);
 
 /// A quantified superclass given `∀vars. premises ⇒ head` obtained from
 /// expanding the given constraints.
 #[derive(Clone, Debug)]
 pub(super) struct QuantGiven {
     pub vars: Vec<(Name, Kind)>,
+    /// Premises in canonical obligation order; [`QuantStep::Apply`] indices
+    /// address this slice in the callee's original slot ABI order.
     pub premises: Vec<Constraint>,
     pub head: Constraint,
     pub base: Term,
     pub steps: Vec<QuantStep>,
-    pub canonical: QuantCanonical,
+    /// Maps canonical premise slot `i` -> written premise index.
+    pub premise_perm: Vec<usize>,
+    /// Capture-avoiding alpha-normalized logical obligation.
+    pub obligation: QuantObligation,
+    /// Coherence trust classification of `base`.
+    pub trust: EvidenceTrust,
     /// Superclass path already traversed to reach `head.class` (cycle guard).
     pub visited_classes: Vec<Path>,
 }
@@ -153,6 +164,9 @@ fn occurs_in_subst(v: &Name, sigma: &TypeSubst) -> bool {
             r.vars
                 .iter()
                 .any(|rv| matches!(rv, Var::Named(n) if n == v))
+                || r.less
+                    .iter()
+                    .any(|(rv, _)| matches!(rv, Var::Named(n) if n == v))
                 || r.elems.values().any(|ts| ts.iter().any(|t| occurs(v, t)))
         }
         SubstVal::Caps(c) => {
@@ -160,81 +174,6 @@ fn occurs_in_subst(v: &Name, sigma: &TypeSubst) -> bool {
                 || c.vars.iter().any(|a| matches!(a, Var::Named(n) if n == v))
         }
     })
-}
-
-/// Collects every named type/row/capture variable appearing free in `t`.
-fn collect_free_vars(t: &Type, bound: &HashSet<Name>, out: &mut HashSet<Name>) {
-    match t {
-        Type::Var(Var::Named(n)) => {
-            if !bound.contains(n) {
-                out.insert(n.clone());
-            }
-        }
-        Type::App(h, a) | Type::Fun(h, _, a) => {
-            collect_free_vars(h, bound, out);
-            collect_free_vars(a, bound, out);
-        }
-        Type::Eff(s, e, x) => {
-            collect_row_vars(s, bound, out);
-            collect_row_vars(e, bound, out);
-            collect_free_vars(x, bound, out);
-        }
-        Type::Ref(x) | Type::Exists(_, _, x) | Type::OpenedExists(_, _, x) => {
-            collect_free_vars(x, bound, out);
-        }
-        Type::Captured(x, c) | Type::Bounded(x, c) => {
-            collect_free_vars(x, bound, out);
-            collect_caps_vars(c, bound, out);
-        }
-        Type::Record(f) => {
-            for ty in f.fields.values() {
-                collect_free_vars(ty, bound, out);
-            }
-        }
-        Type::Tuple(ts) | Type::Dict(_, ts) => {
-            for ty in ts.iter() {
-                collect_free_vars(ty, bound, out);
-            }
-        }
-        Type::Stuck(f, ts) => {
-            for ty in f.env().iter().chain(ts.iter()) {
-                collect_free_vars(ty, bound, out);
-            }
-        }
-        Type::Forall(s) => {
-            let mut inner = bound.clone();
-            for (v, _) in &s.vars {
-                inner.insert(v.clone());
-            }
-            collect_free_vars(&s.body, &inner, out);
-        }
-        _ => {}
-    }
-}
-
-fn collect_row_vars(r: &Row, bound: &HashSet<Name>, out: &mut HashSet<Name>) {
-    for v in &r.vars {
-        if let Var::Named(n) = v
-            && !bound.contains(n)
-        {
-            out.insert(n.clone());
-        }
-    }
-    for ts in r.elems.values() {
-        for t in ts.iter() {
-            collect_free_vars(t, bound, out);
-        }
-    }
-}
-
-fn collect_caps_vars(c: &Caps, bound: &HashSet<Name>, out: &mut HashSet<Name>) {
-    for v in c.atoms.iter().chain(c.vars.iter()) {
-        if let Var::Named(n) = v
-            && !bound.contains(n)
-        {
-            out.insert(n.clone());
-        }
-    }
 }
 
 pub(super) fn collect_constraint_vars(c: &Constraint, out: &mut HashSet<Name>) {
@@ -249,7 +188,7 @@ pub(super) fn subst_quant_scheme(
     scheme: &Scheme,
     sigma: &TypeSubst,
     avoid: &HashSet<Name>,
-) -> Option<QuantCanonical> {
+) -> Option<QuantParts> {
     let mut inner = sigma.clone();
     for (v, _) in &scheme.vars {
         inner.remove(v);
@@ -293,94 +232,46 @@ pub(super) fn subst_quant_scheme(
     Some((vars, premises, head))
 }
 
-fn collect_var_order(t: &Type, bound: &HashSet<Name>, order: &mut Vec<Name>) {
-    match t {
-        Type::Var(Var::Named(n)) => {
-            if bound.contains(n) && !order.contains(n) {
-                order.push(n.clone());
-            }
-        }
-        Type::App(h, a) | Type::Fun(h, _, a) => {
-            collect_var_order(h, bound, order);
-            collect_var_order(a, bound, order);
-        }
-        Type::Eff(_, _, x)
-        | Type::Ref(x)
-        | Type::Captured(x, _)
-        | Type::Bounded(x, _)
-        | Type::Exists(_, _, x)
-        | Type::OpenedExists(_, _, x) => collect_var_order(x, bound, order),
-        Type::Record(f) => {
-            for ty in f.fields.values() {
-                collect_var_order(ty, bound, order);
-            }
-        }
-        Type::Tuple(ts) | Type::Dict(_, ts) => {
-            for ty in ts.iter() {
-                collect_var_order(ty, bound, order);
-            }
-        }
-        Type::Stuck(f, ts) => {
-            for ty in f.env().iter().chain(ts.iter()) {
-                collect_var_order(ty, bound, order);
-            }
-        }
-        Type::Forall(s) => {
-            let mut inner = bound.clone();
-            for (v, _) in &s.vars {
-                inner.remove(v);
-            }
-            collect_var_order(&s.body, &inner, order);
-        }
-        _ => {}
-    }
-}
-
-pub(super) fn canonical_quant(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn record_quant_given(
     decls: &Decls,
-    vars: &[(Name, Kind)],
+    quant: &mut Vec<QuantGiven>,
+    vars: Vec<(Name, Kind)>,
     premises: &[Constraint],
-    head: &Constraint,
-) -> QuantCanonical {
-    let bound: HashSet<Name> = vars.iter().map(|(v, _)| v.clone()).collect();
-    let kind_of: HashMap<Name, Kind> = vars.iter().cloned().collect();
-    let mut order = Vec::new();
-    for a in &head.args {
-        collect_var_order(a, &bound, &mut order);
-    }
-    for p in premises {
-        for a in &p.args {
-            collect_var_order(a, &bound, &mut order);
-        }
-    }
-    for (v, _) in vars {
-        if !order.contains(v) {
-            order.push(v.clone());
-        }
-    }
-    let mut sigma = TypeSubst::new();
-    let mut norm_vars = Vec::with_capacity(order.len());
-    for (i, v) in order.into_iter().enumerate() {
-        let k = kind_of.get(&v).cloned().unwrap_or(Kind::Type);
-        let canon: Name = format!("$q{i}").into();
-        let val = match &k {
-            Kind::Services | Kind::Errors => SubstVal::Row(Row::var(Var::Named(canon.clone()))),
-            Kind::Captures => SubstVal::Caps(Caps::var(Var::Named(canon.clone()))),
-            _ => SubstVal::Type(Type::Var(Var::Named(canon.clone()))),
-        };
-        sigma.insert(v, val);
-        norm_vars.push((canon, k));
-    }
-    let norm_premises = premises.iter().map(|p| p.subst(decls, &sigma)).collect();
-    let norm_head = head.subst(decls, &sigma);
-    (norm_vars, norm_premises, norm_head)
+    head: Constraint,
+    base: Term,
+    raw_steps: &[QuantStep],
+    trust: EvidenceTrust,
+    parent_visited: &[Path],
+) {
+    let canon = canonicalize_quant_rule(decls, &vars, premises, &head);
+    let canon_premises = canon
+        .canon_to_orig
+        .iter()
+        .map(|&idx| premises[idx].clone())
+        .collect();
+    let steps = remap_quant_steps(raw_steps, &canon.orig_to_canon);
+    let mut visited_classes = parent_visited.to_vec();
+    visited_classes.push(head.class.clone());
+    insert_quant_given(
+        quant,
+        QuantGiven {
+            vars,
+            premises: canon_premises,
+            head,
+            base,
+            steps,
+            premise_perm: canon.canon_to_orig,
+            obligation: canon.obligation,
+            trust,
+            visited_classes,
+        },
+    );
 }
 
-/// Transitively expands superclasses of quantified heads (e.g.
-/// `forall m. Monad m => Monad (t m)` yields `Applicative (t m)` and
-/// `Functor (t m)`, plus any quantified-to-quantified superclasses),
-/// with hygienic binder freshening across all free variables and a
-/// superclass-path cycle guard matching `flick-core`'s closure.
+/// Transitively expands superclasses of quantified heads with hygienic
+/// canonicalization, premise ABI remapping, and coherence-gated deduplication
+/// matching `flick-core`'s closure.
 pub(super) fn expand_quant_givens(decls: &Decls, quant: &mut Vec<QuantGiven>) {
     let mut qi = 0;
     while qi < quant.len() {
@@ -398,8 +289,6 @@ pub(super) fn expand_quant_givens(decls: &Decls, quant: &mut Vec<QuantGiven>) {
             .zip(&q.head.args)
             .map(|(p, a)| (p.clone(), SubstVal::Type(a.clone())))
             .collect();
-        // Avoid capturing any binder already in `q.vars` OR any free variable in
-        // `q.premises` / `q.head` (mirrors `flick-core`'s `freshen_quant_vars`).
         let mut avoid: HashSet<Name> = q.vars.iter().map(|(v, _)| v.clone()).collect();
         for p in &q.premises {
             collect_constraint_vars(p, &mut avoid);
@@ -420,27 +309,25 @@ pub(super) fn expand_quant_givens(decls: &Decls, quant: &mut Vec<QuantGiven>) {
                     let mut vars = q.vars.clone();
                     vars.extend(inner_vars);
                     let start = q.premises.len();
-                    let mut premises = q.premises.clone();
-                    premises.extend(inner_premises);
-                    let canonical = canonical_quant(decls, &vars, &premises, &inner_head);
-                    if !quant.iter().any(|existing| existing.canonical == canonical) {
-                        let mut steps = q.steps.clone();
-                        steps.push(QuantStep::Super(field));
-                        if premises.len() > start {
-                            steps.push(QuantStep::Apply((start..premises.len()).collect()));
-                        }
-                        let mut visited_classes = q.visited_classes.clone();
-                        visited_classes.push(inner_head.class.clone());
-                        quant.push(QuantGiven {
-                            vars,
-                            premises,
-                            head: inner_head,
-                            base: q.base.clone(),
-                            steps,
-                            canonical,
-                            visited_classes,
-                        });
+                    let mut combined_premises = q.premises.clone();
+                    combined_premises.extend(inner_premises);
+                    let mut combined_steps = q.steps.clone();
+                    combined_steps.push(QuantStep::Super(field));
+                    if combined_premises.len() > start {
+                        combined_steps
+                            .push(QuantStep::Apply((start..combined_premises.len()).collect()));
                     }
+                    record_quant_given(
+                        decls,
+                        quant,
+                        vars,
+                        &combined_premises,
+                        inner_head,
+                        q.base.clone(),
+                        &combined_steps,
+                        q.trust,
+                        &q.visited_classes,
+                    );
                 }
                 continue;
             }
@@ -451,33 +338,36 @@ pub(super) fn expand_quant_givens(decls: &Decls, quant: &mut Vec<QuantGiven>) {
             if q.visited_classes.contains(&sup_head.class) {
                 continue;
             }
-            let canonical = canonical_quant(decls, &q.vars, &q.premises, &sup_head);
-            if !quant.iter().any(|existing| existing.canonical == canonical) {
-                let mut steps = q.steps.clone();
-                steps.push(QuantStep::Super(field));
-                let mut visited_classes = q.visited_classes.clone();
-                visited_classes.push(sup_head.class.clone());
-                quant.push(QuantGiven {
-                    vars: q.vars.clone(),
-                    premises: q.premises.clone(),
-                    head: sup_head,
-                    base: q.base.clone(),
-                    steps,
-                    canonical,
-                    visited_classes,
-                });
-            }
+            let mut combined_steps = q.steps.clone();
+            combined_steps.push(QuantStep::Super(field));
+            record_quant_given(
+                decls,
+                quant,
+                q.vars.clone(),
+                &q.premises,
+                sup_head,
+                q.base.clone(),
+                &combined_steps,
+                q.trust,
+                &q.visited_classes,
+            );
         }
     }
 }
 
-/// A single direct quantified constraint subsumes derived superclass
-/// projections whose instantiated premises entail its premises.
+/// A single direct coherent quantified constraint subsumes derived coherent
+/// superclass projections whose instantiated premises entail its premises.
 pub(super) fn collapse_subsumed_quant_matches(
     decls: &Decls,
     quant_matches: &mut Vec<(&QuantGiven, TypeSubst)>,
 ) {
     if quant_matches.len() <= 1 {
+        return;
+    }
+    if quant_matches
+        .iter()
+        .any(|(q, _)| q.trust != EvidenceTrust::Coherent)
+    {
         return;
     }
     let direct_indices: Vec<usize> = quant_matches

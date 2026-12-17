@@ -7,6 +7,7 @@ use super::fundep::{FdCandidate, UnknownFrom};
 use super::matching::{Dir, TriMatch, VarBounds, collect_match};
 use super::meta::{collect_named_vars, rigid_eq};
 use super::quantified::{QuantGiven, QuantStep};
+use super::quantified_canon::EvidenceTrust;
 use super::{
     Constraint, ContextConstraint, SubstVal, TypeSubst, expand_givens, serves, subst_type,
 };
@@ -59,6 +60,12 @@ pub(super) fn collapse_subsumed_quant_fd(
     fd: &Fundep,
 ) {
     if quant_matched.len() <= 1 {
+        return;
+    }
+    if quant_matched
+        .iter()
+        .any(|(_, q, _)| q.trust != EvidenceTrust::Coherent)
+    {
         return;
     }
     let direct_indices: Vec<usize> = quant_matched
