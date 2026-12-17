@@ -1,10 +1,4 @@
-//! Backend option descriptor, sandbox policy parsing, and prebuilt runtime
-//! binary resolution for the built-in `flick/vm` target (`--target vm`).
-
-use std::env;
-use std::fmt::Write as _;
-use std::fs;
-use std::path::PathBuf;
+//! Backend option descriptor and sandbox policy for the built-in VM target.
 
 use flick_backend::command::{Parameter, ValueKind};
 use flick_backend::{
@@ -20,7 +14,6 @@ use flick_core::types::{AbiConversion, AbiDirection, ForeignBackendSpec};
 use flick_vm::quickbin::VmExecTier;
 #[cfg(feature = "vm")]
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
-use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "vm")]
 use super::VmTier;
@@ -256,59 +249,6 @@ pub(crate) fn descriptor() -> Descriptor {
             admits_copied_data: table.admits_copied_data,
         }),
     }
-}
-
-/// Resolves the path to the prebuilt `flick-vm` runtime binary.
-///
-/// Honors `FLICK_VM_BIN` when explicitly set to a non-empty path; otherwise
-/// inspects the directory containing the running `flick` executable. Never
-/// searches `PATH` or downloads from the network.
-pub(crate) fn locate_runtime_binary_path() -> (PathBuf, bool) {
-    if let Some(explicit) = env::var_os("FLICK_VM_BIN")
-        && !explicit.is_empty()
-    {
-        return (PathBuf::from(explicit), true);
-    }
-    let bin_name = format!("flick-vm{}", env::consts::EXE_SUFFIX);
-    let sibling = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&bin_name)))
-        .unwrap_or_else(|| PathBuf::from(bin_name));
-    (sibling, false)
-}
-
-/// Fingerprint of the prebuilt `flick-vm` runtime binary for `.flick/cache` keys.
-pub(crate) fn runtime_cache_fingerprint() -> String {
-    let (path, _) = locate_runtime_binary_path();
-    let Ok(bytes) = fs::read(&path) else {
-        return format!("missing:{}", path.display());
-    };
-    let digest = Sha256::digest(&bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
-}
-
-#[cfg(feature = "vm")]
-pub(super) fn read_runtime_binary() -> Result<(PathBuf, Vec<u8>), Diagnostic> {
-    let (path, from_env) = locate_runtime_binary_path();
-    fs::read(&path).map(|bytes| (path.clone(), bytes)).map_err(|err| {
-        let detail = if from_env {
-            format!(
-                "cannot read `flick-vm` runtime binary at `{}` (from `FLICK_VM_BIN`): {err}",
-                path.display()
-            )
-        } else {
-            format!(
-                "cannot read prebuilt `flick-vm` runtime binary beside `flick` at `{}` ({err}); \
-                 install `flick-vm` from the matching release beside `flick` or set `FLICK_VM_BIN`",
-                path.display()
-            )
-        };
-        Diagnostic::new(codes::P013, Severity::Error, detail)
-    })
 }
 
 #[cfg(feature = "vm")]

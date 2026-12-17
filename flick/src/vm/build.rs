@@ -13,8 +13,8 @@ use flick_vm::quickbin::{VmExecTier, pack_quickbin};
 use flick_vm::runtime::Runtime;
 use flick_vm::sandbox::SandboxConfig;
 
-use super::descriptor::{parse_exec_tier, parse_sandbox_config, read_runtime_binary};
-use super::lower;
+use super::descriptor::{parse_exec_tier, parse_sandbox_config};
+use super::{RuntimeBinary, lower};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -54,6 +54,10 @@ pub(crate) fn artifacts(
         .map(|m| m.interface.clone())
         .collect();
 
+    if let Some(binary) = &output.options.vm_binary {
+        return emit_executables(compilation, &interfaces, output, tier, &sandbox, binary);
+    }
+
     let runtime = match super::selected_runtime(&output.options) {
         Ok(runtime) => runtime,
         Err(diag) => {
@@ -63,10 +67,6 @@ pub(crate) fn artifacts(
             };
         }
     };
-
-    if output.options.flag("exe") {
-        return emit_executables(compilation, &interfaces, output, tier, &sandbox, runtime);
-    }
 
     if !output.entries.is_empty() {
         let mut built = Vec::with_capacity(output.entries.len());
@@ -126,7 +126,7 @@ fn emit_executables(
     output: &BuildPlan,
     tier: VmExecTier,
     sandbox: &SandboxConfig,
-    runtime: Runtime,
+    binary: &RuntimeBinary,
 ) -> Emission {
     if output.entries.is_empty() {
         return Emission {
@@ -139,15 +139,6 @@ fn emit_executables(
             )],
         };
     }
-    let (runtime_path, runtime_bytes) = match read_runtime_binary() {
-        Ok(loaded) => loaded,
-        Err(diagnostic) => {
-            return Emission {
-                artifacts: Vec::new(),
-                diagnostics: vec![diagnostic],
-            };
-        }
-    };
     let mut built = Vec::with_capacity(output.entries.len());
     for (entry_name, entry_module) in &output.entries {
         let entry = MemoryName::new(entry_module, "main");
@@ -157,7 +148,7 @@ fn emit_executables(
             slice::from_ref(&entry),
             Some(entry.clone()),
             output.release,
-            runtime,
+            binary.runtime,
         ) {
             Ok(bytes) => bytes,
             Err(diagnostic) => {
@@ -167,7 +158,7 @@ fn emit_executables(
                 };
             }
         };
-        let exe_bytes = match pack_quickbin(&runtime_bytes, &image_bytes, tier, sandbox) {
+        let exe_bytes = match pack_quickbin(&binary.bytes, &image_bytes, tier, sandbox) {
             Ok(bytes) => bytes,
             Err(err) => {
                 return Emission {
@@ -177,7 +168,7 @@ fn emit_executables(
                         Severity::Error,
                         format!(
                             "`flick-vm` runtime binary at `{}` is incompatible with this compiler: {err}",
-                            runtime_path.display()
+                            binary.path.display()
                         ),
                     )],
                 };

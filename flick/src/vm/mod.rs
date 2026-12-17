@@ -1,6 +1,8 @@
 //! Built-in in-process VM target (`--target vm`) on `flick_vm::{reference, engine, engine::native}`.
 
 #[cfg(feature = "vm")]
+mod binary;
+#[cfg(feature = "vm")]
 mod build;
 pub(crate) mod check;
 mod descriptor;
@@ -42,7 +44,9 @@ use flick_core::source::Span;
 #[cfg(feature = "vm")]
 use flick_vm::runtime::{Distribution, Runtime};
 
-pub(crate) use descriptor::{descriptor, runtime_cache_fingerprint};
+#[cfg(feature = "vm")]
+pub(crate) use binary::{RuntimeBinary, cache_identity, prepare_build};
+pub(crate) use descriptor::descriptor;
 
 use crate::args::{GlobalArguments, RunArguments, TestArguments};
 use crate::backends::options;

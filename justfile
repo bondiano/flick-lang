@@ -311,6 +311,13 @@ language-vm seed="42": e2e-compiler
     diff -u target/language-js.txt target/language-vm.txt
     cat target/language-vm.txt
 
+# Stage isolated native VM distributions and exercise shared images on both tiers
+vm-runtime-matrix:
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    cargo test --locked -p flick-vm --test wasm_deps
+    node vm/tools/runtime-matrix.mjs
+
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
 vm-cases: e2e-compiler

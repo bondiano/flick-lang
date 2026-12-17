@@ -129,6 +129,8 @@ pub(crate) fn resolve(
     if diagnostics.is_empty() {
         Ok(ResolvedOptions {
             values,
+            #[cfg(feature = "vm")]
+            vm_binary: None,
             backend_fuel: project.and_then(|p| p.config.build.backend_fuel),
         })
     } else {
