@@ -591,6 +591,13 @@ foreign geom_fold from "./geom" "geom_fold"
   reference count reaches zero across normal return, `scope` exit, typed `raise`,
   and defect unwind; `owned i` transfers ownership to C and disarms the VM
   finalizer (subsequent borrows raise a defect rather than touching freed C memory).
+- **Copies:** on the Engine, a `Bytes` argument is lent to C in place, straight
+  from the VM's heap, until the call returns, and scalars, handles and pointers
+  cross without a copy. A `String` (copied into a C string), a by-value
+  `@c "struct"` and a `FuncRef`'s closure are copied. `ffi_calls` and
+  `ffi_copies` of `ExecutionCounters`
+  (`flick_vm::engine::native::execute_prepared_with_counters`) count both.
+  Reference gives the same results and may copy.
 - **`FuncRef` callbacks:** `FuncRef (a -> b)` passes as a C function pointer via
   a `libffi` closure trampoline bound to the owning VM thread. Calling the
   trampoline from a foreign OS thread never unwinds across C frames; it returns

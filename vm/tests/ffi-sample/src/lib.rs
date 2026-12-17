@@ -1,9 +1,9 @@
 //! A C-ABI library written in Rust: an ordinary `cdylib` whose `extern "C"`
 //! functions the VM loads like any C library. It needs no Flick-specific SDK;
 //! each function is bound by a `foreign … from "./flick_test_ffi_sample" "<symbol>"`
-//! declaration (`vm/flick-vm/tests/c_ffi_sample.rs`).
+//! declaration (`c_ffi_sample.rs` and `c_ffi_copies.rs` in `vm/flick-vm/tests`).
 
-use std::ffi::c_void;
+use std::ffi::{CStr, c_char, c_void};
 use std::slice;
 use std::sync::atomic::{AtomicI32, Ordering};
 
@@ -53,6 +53,45 @@ pub unsafe extern "C" fn sample_sum_bytes(data: *const u8, len: i32) -> i32 {
     // SAFETY: the caller lends `len` readable bytes at `data` for this call.
     let bytes = unsafe { slice::from_raw_parts(data, len) };
     bytes.iter().map(|&b| i32::from(b)).sum()
+}
+
+/// Folds `f` over the `len` bytes at `data` from `init`, calling back into
+/// Flick once per byte while it still reads the lent buffer.
+///
+/// # Safety
+///
+/// `data` points to `len` readable bytes for the whole call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sample_bytes_fold(
+    data: *const u8,
+    len: i32,
+    init: i32,
+    f: Option<extern "C" fn(i32, i32) -> i32>,
+) -> i32 {
+    let (Some(f), Ok(len)) = (f, usize::try_from(len)) else {
+        return init;
+    };
+    if data.is_null() || len == 0 {
+        return init;
+    }
+    // SAFETY: the caller lends `len` readable bytes at `data` for this call.
+    let bytes = unsafe { slice::from_raw_parts(data, len) };
+    bytes.iter().fold(init, |acc, &b| f(acc, i32::from(b)))
+}
+
+/// The byte length of the NUL-terminated string at `text`.
+///
+/// # Safety
+///
+/// `text` points to a NUL-terminated string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sample_strlen(text: *const c_char) -> i32 {
+    if text.is_null() {
+        return -1;
+    }
+    // SAFETY: the caller passes a NUL-terminated string.
+    let len = unsafe { CStr::from_ptr(text) }.to_bytes().len();
+    i32::try_from(len).unwrap_or(i32::MAX)
 }
 
 /// A counter behind an opaque handle whose finalizer is `sample_counter_free`.

@@ -177,7 +177,7 @@ pub(super) fn execute_prepared_with_runtime<'p>(
         machine.native = native;
         let result = machine.start_entry().and_then(|()| machine.run());
         let outcome = machine.finish(result);
-        let counters = machine.native.take().map_or_default(|t2| t2.counters);
+        let counters = machine.take_counters();
         (outcome, counters, machine.stdout, machine.stderr)
     };
     let outcome = export_outcome_preserving_error(&mut flat, heap, k_outcome);
