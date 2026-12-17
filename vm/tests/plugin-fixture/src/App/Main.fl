@@ -3,13 +3,14 @@
 // prints "unprepared". Both calls of `host_count` reach one instance.
 module App.Main exposing (main, mix_twice)
 
-import VmFixture exposing (hot_mix, host_greet, host_count)
+import VmFixture exposing (hot_area, hot_mix, host_greet, host_count)
 import Host
 import Platform
 
-/// Pure: a native region compiles it, taking in the hot intrinsic.
+/// Pure: a native region compiles it, taking in the hot intrinsics; the
+/// area of `mix_twice 4 5` is 2.
 mix_twice : Int -> Int -> Int
-let mix_twice a b = hot_mix (hot_mix a b) 2
+let mix_twice a b = hot_mix (hot_mix a b) (hot_area { width = 2; height = b - 4 })
 
 main : Unit ->{Host.Console} Unit
 let main () =

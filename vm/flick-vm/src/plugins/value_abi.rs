@@ -158,7 +158,7 @@ pub(super) fn check_signature(
 
 /// The types of a signature between its arrows; an empty effect row,
 /// `->{}`, belongs to its arrow, and a record's braces to the record.
-fn arrow_parts(signature: &str) -> Vec<&str> {
+pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
     let mut parts = Vec::new();
     let (mut depth, mut start, mut at) = (0_usize, 0, 0);
     while at < signature.len() {

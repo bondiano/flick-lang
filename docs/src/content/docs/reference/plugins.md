@@ -796,12 +796,16 @@ twice on the same input, refuses it when the two outputs differ, and checks
 what it returns with the bytecode verifier; either refusal names the plugin
 and the pass. Passes run in the order the plugins were loaded.
 
-An intrinsic over `Int`s may also ship as a core wasm module that exports
-it, which a native region of the Engine takes in as one of its own functions
-instead of crossing into the component. The module may define types,
-functions and exports only, so it computes and does nothing else; each call
-has a budget, and a call that spends it bails out to the interpreted Engine,
-which calls the component.
+An intrinsic over `Int`s and records of `Int`s may also ship as a core wasm
+module that exports it, which a native region of the Engine takes in as one
+of its own functions instead of crossing into the component. Its `i32`
+parameters are the `Int`s and each record's fields, in the order of their
+labels: the fixture's `hot_area : { height : Int; width : Int } -> Int`
+exports `hot_area (param i32 i32) (result i32)`, height first. The module may
+define types, functions and exports only, so it computes and does nothing
+else; each call has a budget, and a call that spends it bails out to the
+interpreted Engine, which calls the component. Byte buffers do not reach a
+hot intrinsic yet (#2182).
 
 A component is pinned as an official backend is: `component.wasm` beside
 `vm-plugin.json`, which records its id, version, sha256 and the range of

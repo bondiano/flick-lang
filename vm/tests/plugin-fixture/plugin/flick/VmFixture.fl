@@ -1,12 +1,21 @@
 // The functions of the VM plugin `vm_fixture`, which the VM links before
 // the program runs: this package ships them with its component.
-module VmFixture exposing (hot_mix, host_greet, host_count)
+module VmFixture exposing (Area, hot_area, hot_mix, host_greet, host_count)
 
 /// `a * 3 + b * 7 + 1`: an intrinsic, which a native region may compute
 /// without crossing into the plugin.
 hot_mix : Int -> Int -> Int
 foreign pure hot_mix from "plugin:vm_fixture" "hot_mix"
   arity 2
+
+/// A rectangle, which crosses into the plugin as its fields.
+type alias Area = { width : Int; height : Int }
+
+/// `height * width`: an intrinsic over a record, which a native region may
+/// compute from the record's fields without crossing into the plugin.
+hot_area : Area -> Int
+foreign pure hot_area from "plugin:vm_fixture" "hot_area"
+  arity 1
 
 /// `"hello, " ++ name`: a host function of the plugin.
 host_greet : String ->{} String

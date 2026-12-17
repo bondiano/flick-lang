@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- A hot intrinsic of a VM plugin may take records of `Int`s: a native
+  region passes each record's fields, in the order of their labels, as
+  `i32` parameters of the plugin's core wasm function, without crossing into
+  the component.
 - A VM plugin function may take a record whose fields are `Unit`, `Bool`,
   integers or floats: the plugin declares it as the compiler shows it and
   gets its fields one by one, sorted by label, on both tiers. The sample
