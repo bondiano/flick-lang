@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime};
 use super::super::package_tests::TempDir;
 use super::{action, conformance, outputs};
 use crate::ir::identity::vectors::hex;
-use crate::ir::identity::{ActionError, ActionPart, ContentId, ContentStore, DirectoryHost};
+use crate::ir::identity::{
+    ActionError, ActionPart, ContentId, ContentStore, DirectoryHost, StoreError,
+};
 
 /// The files under `dir`, recursively.
 fn files(dir: &Path) -> usize {
@@ -141,4 +143,60 @@ fn a_sweep_removes_staging_files_that_killed_publishers_of_records_left() {
     assert!(!killed.exists());
     assert!(record.exists());
     assert!(store.resolve_action(build).is_ok());
+}
+
+/// A root the process may not write keeps answering what it holds, and a
+/// publication it cannot complete fails with the part it could not keep,
+/// leaving no record behind.
+#[cfg(unix)]
+#[test]
+fn a_root_without_write_permission_answers_and_refuses_new_records() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = TempDir::new("records-read-only");
+    let store = ContentStore::new(DirectoryHost::new(&root.0));
+    let (build, test) = (action("build"), action("test"));
+    let kept = outputs(&[("app.js", b"main()")]);
+    store.publish_action(build, &kept).expect("published");
+    let lock = |mode| {
+        let mut stack = vec![root.0.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+                if entry.path().is_dir() {
+                    stack.push(entry.path());
+                }
+            }
+            fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).expect("permissions");
+        }
+    };
+    lock(0o555);
+    // a superuser writes anyway; the refusal is then not observable
+    if fs::write(root.0.join("probe"), b"").is_ok() {
+        lock(0o755);
+        return;
+    }
+    assert_eq!(store.resolve_action(build).expect("a hit").outputs, kept);
+    assert!(store.publish_action(build, &kept).is_ok(), "already kept");
+    // the outputs are kept, but the new record cannot be
+    assert!(matches!(
+        store.publish_action(test, &kept),
+        Err(ActionError::Store(ActionPart::Record, StoreError::Io(_)))
+    ));
+    assert!(matches!(
+        store.resolve_action(test),
+        Err(ActionError::Unrecorded)
+    ));
+    let fresh = outputs(&[("app.js", b"main(1)")]);
+    assert!(matches!(
+        store.publish_action(build, &fresh),
+        Err(ActionError::Store(ActionPart::Output(name), StoreError::Io(_))) if name == "app.js"
+    ));
+    assert_eq!(
+        store
+            .resolve_action(build)
+            .expect("the kept result")
+            .outputs,
+        kept
+    );
+    lock(0o755);
 }
