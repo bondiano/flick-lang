@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "native-project")]
 use flick_ir::{Item, ItemKind};
 
+#[cfg(feature = "native-project")]
+mod action;
 mod address;
 #[cfg(feature = "native-project")]
 mod body;
@@ -50,6 +52,11 @@ mod store;
 mod store_directory;
 #[cfg(feature = "native-project")]
 mod types;
+#[cfg(feature = "native-project")]
+pub use action::{
+    ACTION_RECORD_DOMAIN, ACTION_RECORD_SCHEMA, ACTION_RESULT_DOMAIN, ACTION_RESULT_SCHEMA,
+    ActionError, ActionHit, ActionHost, ActionPart, ActionResult,
+};
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
@@ -245,3 +252,6 @@ mod manifest_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod package_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod action_tests;

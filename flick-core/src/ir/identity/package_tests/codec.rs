@@ -9,7 +9,7 @@ use crate::ir::identity::{
     SemanticProfile, decode_frame, encode_frame,
 };
 
-pub(super) fn sample() -> PackageManifest {
+pub(in crate::ir::identity) fn sample() -> PackageManifest {
     PackageManifest {
         identity: PackageIdentity {
             name: "lib".into(),
