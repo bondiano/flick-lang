@@ -749,12 +749,16 @@ the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
 binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
 `Bool`, the integers and floats and `String`, copied in and out, and
-`Bytes`, as buffers in the plugin's memory. Lists, tuples, records, variants
-and functions do not cross; a plugin whose signature names one is refused
-when it loads. A record crosses as its fields: the sample
+`Bytes`, as buffers in the plugin's memory. A record whose fields are
+`Unit`, `Bool`, integers or floats crosses as a parameter: the plugin
+declares it as the compiler shows it, its fields sorted by label, and gets
+its fields one by one in that order. The sample
 [`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
-binds `mix_fields : Bytes -> Int -> Int -> Int -> Bytes` and wraps it in
-`mix : Mix -> Bytes -> Bytes`.
+binds `mix : Mix -> Bytes -> Bytes`, which its plugin declares as
+`{ offset : Int; scale : Int; stride : Int } -> Bytes -> Bytes` and gets as
+three `Int`s and a buffer. Lists, tuples, variants, functions, records of
+other fields and records as results do not cross; a plugin whose signature
+names one is refused when it loads.
 
 A buffer, `{ handle, len }`, names bytes the plugin keeps. A call gets
 `bytes(buffer)` when the VM lends it bytes the program still holds: the

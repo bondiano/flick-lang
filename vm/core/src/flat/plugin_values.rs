@@ -1,5 +1,6 @@
 //! The Engine's values as plugin values and back, without a detour through
-//! a cold heap: scalars cross as they are, `Bytes` as buffers of the plugin.
+//! a cold heap: scalars cross as they are, a record as its fields and
+//! `Bytes` as buffers of the plugin.
 //! Bytes the program made enter the plugin's memory the first time they
 //! cross, copied once, and the value keeps a view of them from then on.
 
@@ -8,13 +9,66 @@ use std::sync::Arc;
 
 use super::cold::ColdObject;
 use super::heap::FlatHeap;
-use super::layout::{OBJ_BOXED_F64, OBJ_BYTES, OBJ_I64, OBJ_U64, word0_kind, word1_aux_id};
+use super::interners::ShapeId;
+use super::layout::{
+    HEADER_WORDS, OBJ_BOXED_F64, OBJ_BYTES, OBJ_FLAG_COLD_PAYLOAD, OBJ_I64, OBJ_RECORD, OBJ_U64,
+    word0_flags, word0_kind, word0_slot_count, word1_aux_id,
+};
 use super::val::FlatVal;
 use crate::heap::{Error, StringRef};
 use crate::plugins_abi::PluginValue;
 use crate::plugins_buffers::{BufferHost, BufferView, ByteBuf};
 
 impl FlatHeap {
+    /// `val`, an argument a call into the plugin of `host` consumes, into
+    /// `out`: a record as its fields, in the order of their labels, and
+    /// anything else as [`Self::to_plugin_value`] makes it.
+    ///
+    /// # Errors
+    /// As [`Self::to_plugin_value`].
+    pub fn push_plugin_values(
+        &mut self,
+        val: FlatVal,
+        host: &Arc<dyn BufferHost>,
+        out: &mut Vec<PluginValue>,
+    ) -> Result<(), Error> {
+        let Some(fields) = self.fields_by_label(val) else {
+            out.push(self.to_plugin_value(val, host)?);
+            return Ok(());
+        };
+        for field in fields {
+            out.push(self.to_plugin_value(field, host)?);
+        }
+        Ok(())
+    }
+
+    /// The fields of a record, in the order of their labels.
+    fn fields_by_label(&self, val: FlatVal) -> Option<Vec<FlatVal>> {
+        let ptr = self.check_ptr(val).ok()?;
+        let (w0, w1) = (self.word0(ptr), self.word1(ptr));
+        if word0_kind(w0) != OBJ_RECORD {
+            return None;
+        }
+        let mut fields: Vec<(&str, FlatVal)> = if word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD == 0 {
+            let slots = ptr as usize + HEADER_WORDS;
+            let labels = ShapeId::from_raw(word1_aux_id(w1)).fields();
+            (labels.iter().take(usize::from(word0_slot_count(w0))))
+                .enumerate()
+                .map(|(slot, label)| (label.as_str(), FlatVal::from_raw(self.words[slots + slot])))
+                .collect()
+        } else {
+            let Some(ColdObject::LargeRecord { shape, fields }) = self.cold_get(word1_aux_id(w1))
+            else {
+                return None;
+            };
+            (shape.fields().iter().map(|label| label.as_str()))
+                .zip(fields.iter().copied())
+                .collect()
+        };
+        fields.sort_unstable_by_key(|&(label, _)| label);
+        Some(fields.into_iter().map(|(_, field)| field).collect())
+    }
+
     /// `val`, an argument a call into the plugin of `host` consumes, as a
     /// plugin value. `Bytes` nothing else holds move to the plugin, which
     /// may then change them; others are lent.
@@ -164,4 +218,48 @@ impl FlatHeap {
 
 fn refused() -> Error {
     Error::Plugin("a value outside the value ABI `flick.vm-plugin@0.1.0` cannot cross".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::flat::interners::{FieldId, intern_shape};
+    use crate::plugins_buffers::Buffer;
+
+    struct NoBuffers;
+
+    impl BufferHost for NoBuffers {
+        fn adopt(&self, _: &[u8]) -> Result<Buffer, Error> {
+            Err(Error::Plugin("no buffers".to_owned()))
+        }
+
+        fn take(&self, _: Buffer) -> Result<Vec<u8>, Error> {
+            Err(Error::Plugin("no buffers".to_owned()))
+        }
+
+        fn discard(&self, _: u32) {}
+    }
+
+    #[test]
+    fn a_record_crosses_as_its_fields_in_the_order_of_their_labels() {
+        let mut heap = FlatHeap::new();
+        let host: Arc<dyn BufferHost> = Arc::new(NoBuffers);
+        let labels = ["stride", "offset", "scale"].map(FieldId::intern);
+        let wide = heap.from_int64(1 << 40);
+        let fields = [FlatVal::from_int(2), wide, FlatVal::from_int(3)];
+        let record = heap.alloc_record_shaped(intern_shape(&labels), &fields);
+        let mut out = Vec::new();
+        heap.push_plugin_values(record, &host, &mut out)
+            .expect("a record of scalars crosses");
+        heap.push_plugin_values(FlatVal::from_bool(true), &host, &mut out)
+            .expect("a scalar crosses");
+        let expected = [
+            PluginValue::Int64(1 << 40),
+            PluginValue::Int(3),
+            PluginValue::Int(2),
+            PluginValue::Bool(true),
+        ];
+        assert_eq!(out, expected);
+        heap.drop_val(record).expect("drops");
+    }
 }

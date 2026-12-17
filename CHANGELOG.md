@@ -6,6 +6,10 @@ break programs.
 
 ## Unreleased
 
+- A VM plugin function may take a record whose fields are `Unit`, `Bool`,
+  integers or floats: the plugin declares it as the compiler shows it and
+  gets its fields one by one, sorted by label, on both tiers. The sample
+  `vm/tests/plugin-bytes` binds `mix : Mix -> Bytes -> Bytes` directly.
 - **Breaking**. VM plugins pass `Bytes` as buffers in the plugin's memory:
   `flick:vm-plugin` 0.1.0's `value` carries a `buffer` in `bytes` and in the
   new `owned-bytes`, and `runtime` exports `adopt`, `take` and `release`.

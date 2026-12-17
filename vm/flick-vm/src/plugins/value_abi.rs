@@ -51,7 +51,8 @@ const REFUSALS: [(&str, &str); 7] = [
     ),
     (
         "record",
-        "records have no stable layout; pass scalar fields",
+        "a record crosses as its fields, in the order of their labels, only as a \
+         parameter whose fields are scalars",
     ),
     (
         "adt",
@@ -103,38 +104,114 @@ pub fn value_abi() -> ValueAbi {
     }
 }
 
-/// Whether a signature names only the table's types, a check made when a
-/// plugin loads, before a program links to it.
+/// What a record's fields may be: a record crosses as its fields.
+const SCALARS: [&str; 12] = [
+    "Unit", "Bool", "Int", "Int8", "Int16", "Int64", "UInt8", "UInt16", "UInt32", "UInt64",
+    "Float", "Float32",
+];
+
+/// Whether a signature names only the table's types, and records of
+/// scalars as parameters, a check made when a plugin loads, before a
+/// program links to it.
 pub(super) fn check_signature(
     plugin: &str,
     name: &str,
     signature: &str,
 ) -> Result<(), PluginError> {
-    let words = signature
-        .split(|c: char| c.is_whitespace() || "->{}()".contains(c))
-        .filter(|word| !word.is_empty());
-    for word in words {
-        if !ENTRIES.iter().any(|&(_, flick_type, _)| flick_type == word) {
-            return Err(PluginError::Unbound {
-                plugin: plugin.to_owned(),
-                binding: name.to_owned(),
-                reason: format!(
-                    "declares `{signature}`, and `{word}` is not in the value ABI \
-                     `{VALUE_ABI_NAME}@{VALUE_ABI_VERSION}`"
-                ),
-            });
+    let refuse = |reason: String| PluginError::Unbound {
+        plugin: plugin.to_owned(),
+        binding: name.to_owned(),
+        reason: format!("declares `{signature}`, and {reason}"),
+    };
+    let types = arrow_parts(signature);
+    let result = types.len() - 1;
+    for (at, ty) in types.into_iter().enumerate() {
+        let ty = ty
+            .trim()
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+            .trim();
+        if let Some(fields) = ty.strip_prefix('{').and_then(|t| t.strip_suffix('}')) {
+            if at == result {
+                return Err(refuse(
+                    "a record result does not cross; return its fields one by one".to_owned(),
+                ));
+            }
+            for field in fields.split(';').filter(|f| !f.trim().is_empty()) {
+                let scalar = field.split_once(':').map(|(_, t)| t.trim());
+                if !scalar.is_some_and(|t| SCALARS.contains(&t)) {
+                    return Err(refuse(format!(
+                        "the field `{}` is not a scalar, which a record's fields must be",
+                        field.trim()
+                    )));
+                }
+            }
+        } else if !ENTRIES.iter().any(|&(_, flick_type, _)| flick_type == ty) {
+            let head = ty.split_whitespace().next().unwrap_or(ty);
+            return Err(refuse(format!(
+                "`{head}` is not in the value ABI `{VALUE_ABI_NAME}@{VALUE_ABI_VERSION}`"
+            )));
         }
     }
     Ok(())
 }
 
-/// Copies an argument out of the heap, its bytes into a buffer of
-/// `buffers` moved to the call; the caller keeps it.
+/// The types of a signature between its arrows; an empty effect row,
+/// `->{}`, belongs to its arrow, and a record's braces to the record.
+fn arrow_parts(signature: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let (mut depth, mut start, mut at) = (0_usize, 0, 0);
+    while at < signature.len() {
+        let rest = &signature[at..];
+        if depth == 0 && rest.starts_with("->") {
+            parts.push(&signature[start..at]);
+            at += if rest.starts_with("->{}") { 4 } else { 2 };
+            start = at;
+            continue;
+        }
+        match rest.as_bytes()[0] {
+            b'{' => depth += 1,
+            b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        at += 1;
+    }
+    parts.push(&signature[start..]);
+    parts
+}
+
+/// Copies an argument out of the heap into `out`, its bytes into a buffer
+/// of `buffers` moved to the call and a record as its fields, in the order
+/// of their labels; the caller keeps it.
 pub(crate) fn to_plugin(
     heap: &Heap,
     value: &Value,
     buffers: &dyn BufferHost,
-) -> Result<PluginValue, Error> {
+    out: &mut Vec<PluginValue>,
+) -> Result<(), Error> {
+    if let Value::Object(token) = value
+        && let Data::Record(fields) = &heap.object(token.id())?.data
+    {
+        let mut fields: Vec<_> = fields.iter().collect();
+        fields.sort_unstable_by_key(|&(label, _)| label);
+        for (_, field) in fields {
+            out.push(scalar(field)?);
+        }
+        return Ok(());
+    }
+    out.push(match value {
+        Value::Object(_) => match heap.string_lossy(value) {
+            Ok(text) => PluginValue::String(text),
+            Err(_) => {
+                PluginValue::OwnedBytes(buffers.adopt(heap.bytes(value).map_err(|_| refused())?)?)
+            }
+        },
+        _ => scalar(value)?,
+    });
+    Ok(())
+}
+
+fn scalar(value: &Value) -> Result<PluginValue, Error> {
     Ok(match value {
         Value::Unit => PluginValue::Unit,
         Value::Bool(v) => PluginValue::Bool(*v),
@@ -148,12 +225,6 @@ pub(crate) fn to_plugin(
         Value::UInt64(v) => PluginValue::Uint64(*v),
         Value::Float(v) => PluginValue::Float(*v),
         Value::Float32(v) => PluginValue::Float32(*v),
-        Value::Object(_) => match heap.string_lossy(value) {
-            Ok(text) => PluginValue::String(text),
-            Err(_) => {
-                PluginValue::OwnedBytes(buffers.adopt(heap.bytes(value).map_err(|_| refused())?)?)
-            }
-        },
         _ => return Err(refused()),
     })
 }
@@ -203,5 +274,11 @@ mod tests {
         assert!(check_signature("p", "f", "(Bytes) -> UInt8").is_ok());
         let refused = check_signature("p", "f", "List Int -> Int").expect_err("a list");
         assert!(refused.to_string().contains("`List`"), "{refused}");
+        let record = "{ offset : Int; scale : Int64 } -> Bytes ->{} Bytes";
+        assert!(check_signature("p", "f", record).is_ok());
+        let nested = check_signature("p", "f", "{ name : String } -> Int").expect_err("text");
+        assert!(nested.to_string().contains("`name : String`"), "{nested}");
+        let result = check_signature("p", "f", "Int -> { a : Int }").expect_err("a result");
+        assert!(result.to_string().contains("record result"), "{result}");
     }
 }
