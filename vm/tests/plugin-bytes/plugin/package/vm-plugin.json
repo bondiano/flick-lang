@@ -1,0 +1,11 @@
+{
+  "identity": {
+    "id": "vm_bytes",
+    "version": "0.1.0"
+  },
+  "sha256": "ed0df5dd4662f1ceb5fc4bbb36cffcfaea885ef990a354640d95ed79ae65a666",
+  "vm_plugin_api": {
+    "minimum": "0.1.0",
+    "maximum_exclusive": "0.2.0"
+  }
+}

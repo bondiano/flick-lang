@@ -145,6 +145,11 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `flick-test-vm-fixture` component `plugin/package/{component.wasm,vm-plugin.json}`)
   exercised by `flick-vm/tests/vm_plugins.rs`, `tools/wasm/plugins_check.mjs`
   and `flick run --target vm` in `flick/tests/cli/vm_extensions.rs`.
+- `tests/plugin-bytes/` — the same layout for the package `vm-bytes`
+  (`flick-test-vm-bytes`: `checksum` and an in-place `mix` over `Bytes`,
+  with a record wrapper), the baseline of the plugin call path:
+  `flick-vm/tests/vm_bytes_plugin.rs` asserts the boundary calls and payload
+  copies of each call on every tier, and its ignored test measures a call.
 - `tools/cases/` — `tests/run/model.txt` corpus runner (`just vm-cases`).
 - `tools/wasm/` — Node verification harnesses for `flick-vm-wasm`
   (`just vm-wasm`, `just vm-wasm-plugins`).
@@ -212,8 +217,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `cargo test -p flick-vm -- --include-ignored`
 - `cargo test -p flick-vm --all-features`
 - `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-kernel -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
-- `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins`, and
-  `just check-component vm-fixture` after changing `tests/plugin-fixture/plugin`
+- `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin`,
+  and `just check-component vm-fixture` (`vm-bytes`) after changing
+  `tests/plugin-fixture/plugin` (`tests/plugin-bytes/plugin`)
 - `cargo test -p flick-vm-c`, `cargo clippy -p flick-vm-c --all-targets -- -D warnings`,
   and `just vm-embed`
 - `cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings`,

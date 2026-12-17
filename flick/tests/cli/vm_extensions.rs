@@ -1,6 +1,6 @@
 //! `flick run --target vm` links the VM plugin a package ships, `[package]
-//! vm-plugin`: the app of `vm/tests/plugin-fixture` depends on its package
-//! `vm-fixture` by path. Each run links one instance before `main` starts,
+//! vm-plugin`: the apps of `vm/tests/plugin-fixture` and
+//! `vm/tests/plugin-bytes` depend on their packages by path. Each run links one instance before `main` starts,
 //! with native C FFI denied; a package whose component fails a check is
 //! refused before the program prints anything.
 
@@ -19,14 +19,22 @@ const PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 /// A copy of the fixture app and its package at `name`, without the Rust
 /// crate that builds the component.
 fn fixture(name: &str) -> PathBuf {
-    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vm/tests/plugin-fixture");
+    project("plugin-fixture", "VmFixture.fl", name)
+}
+
+/// A copy of the app `project` of `vm/tests` and its package, whose
+/// bindings are `bindings`, at `name`.
+fn project(project: &str, bindings: &str, name: &str) -> PathBuf {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../vm/tests")
+        .join(project);
     let to = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = fs::remove_dir_all(&to);
     for file in [
         "flick.toml",
         "src/App/Main.fl",
         "plugin/flick.toml",
-        "plugin/flick/VmFixture.fl",
+        &format!("plugin/flick/{bindings}"),
         "plugin/package/component.wasm",
         "plugin/package/vm-plugin.json",
     ] {
@@ -193,4 +201,22 @@ fn an_image_run_refuses_capability_options_it_cannot_apply() {
     let err = stderr(&out);
     assert!(err.contains("FLICK-P012"), "{err}");
     assert!(err.contains("do not apply to a `.fvm` image yet"), "{err}");
+}
+
+#[test]
+fn every_tier_runs_the_bytes_sample_with_its_arguments() {
+    let app = project("plugin-bytes", "VmBytes.fl", "vm-extensions-bytes");
+    for tier in VM_TIERS {
+        let out = run(&app, tier, &[]);
+        assert!(out.status.success(), "{tier:?}: {}", stderr(&out));
+        // 97 becomes 36, 109 and 72 at even offsets; odd ones stay 97
+        assert_eq!(
+            stdout(&out),
+            "mix 1024 x3: 1024 bytes, Some 72 Some 97\n",
+            "{tier:?}"
+        );
+        let out = run(&app, tier, &["--", "checksum", "65536", "2"]);
+        // the FNV-1a hash of 65536 bytes `a`
+        assert_eq!(stdout(&out), "checksum 65536 x2: 258055621\n", "{tier:?}");
+    }
 }

@@ -14,7 +14,7 @@ use flick_core::types::show_type;
 use flick_vm_core::plugins_abi::PluginInvoker;
 
 use super::value_abi::{from_plugin, to_plugin};
-use super::{PluginError, Plugins, plugin_of};
+use super::{PluginError, PluginValue, Plugins, plugin_of};
 use crate::reference::{Error, Heap, Value};
 
 /// Plugins linked to one program; the tiers run it with them.
@@ -38,7 +38,8 @@ impl Linked {
     }
 
     /// Calls a function of `plugin` across the component boundary with
-    /// copies of `args`, which stay the caller's.
+    /// copies of `args`, which stay the caller's; the result moves into
+    /// `heap`.
     pub(crate) fn call(
         &self,
         heap: &mut Heap,
@@ -64,6 +65,9 @@ impl Linked {
             .iter()
             .map(|arg| to_plugin(heap, arg))
             .collect::<Result<Vec<_>, _>>()?;
+        for len in args.iter().filter_map(PluginValue::payload_len) {
+            self.0.copies.add(1, len);
+        }
         self.0.boundary_calls.fetch_add(1, Ordering::Relaxed);
         let result = if intrinsic {
             loaded.host.invoke_intrinsic(name, &args)
@@ -86,6 +90,10 @@ impl PluginInvoker for Linked {
         args: &[Value],
     ) -> Result<Value, Error> {
         Self::call(self, heap, plugin, name, intrinsic, args)
+    }
+
+    fn copied(&self, len: usize) {
+        self.0.copies.add(1, len);
     }
 }
 
