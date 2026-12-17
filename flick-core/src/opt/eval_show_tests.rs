@@ -2,15 +2,12 @@
 //! `Option` and `Result` values across JS and Go (#807).
 
 use std::collections::BTreeMap;
-use std::env;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::Labels;
+use crate::codegen::go::fixture_tests::run_emitted_go;
 use crate::diagnostics::Severity;
 use crate::project::{self, Host};
 use crate::source::{FileId, SourceMap};
@@ -94,42 +91,6 @@ fn find_artifact<'a>(artifacts: &'a [Artifact], suffix: &str) -> &'a str {
             let names: Vec<_> = artifacts.iter().map(|a| a.path.as_str()).collect();
             panic!("missing `{suffix}` in {names:?}");
         })
-}
-
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-fn run_emitted_go(artifacts: &[Artifact]) -> String {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = env::temp_dir().join(format!("flick-eval-show-{}-{id}", process::id()));
-    let _guard = TempDir(dir.clone());
-    for art in artifacts {
-        let full = dir.join(&art.path);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).expect("mkdir");
-        }
-        fs::write(&full, &art.contents).expect("write artifact");
-    }
-    let out = Command::new("go")
-        .args(["run", "."])
-        .current_dir(dir.join("go/main"))
-        .env("GOTOOLCHAIN", "local")
-        .env("CGO_ENABLED", "0")
-        .output()
-        .expect("run emitted go");
-    assert!(
-        out.status.success(),
-        "Go fixture failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    String::from_utf8(out.stdout).expect("utf-8 stdout")
 }
 
 #[test]
