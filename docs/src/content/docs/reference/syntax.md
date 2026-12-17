@@ -153,6 +153,7 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints));
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and

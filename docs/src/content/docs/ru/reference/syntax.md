@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "f373e5aec080ba7f"
+source_hash: "80b604624b701a4b"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -169,6 +169,7 @@ false in when for yield do break continue
   типе (см. [упакованные модули](../modules/#упакованные-модули-и-экзистенциальные-результаты));
 - режимы внешних функций `pure`, `effect`, `blocked`, источники `global` и
   `inline` после `from`, а также `inline` после `foreign module`;
+- `always` и `never` после `@inline` (см. [подсказки встраивания](#подсказки-встраивания));
 - метаданные внешних функций: слова ядра контракта (`arity`, `catch`,
   `retention`, `nullable`, `optional`, `reviewed`, `owned`) и слова адаптеров,
   объявленные активным бэкендом (например, `this`, `cancel`, `variadic` в
