@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flick_core::repl::{
-    CheckedBuffer, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -138,6 +139,15 @@ where
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         self.call_response(&format!(":i {name}"), None, |reply| WorkerRequest::InfoOf {
+            name: name.to_owned(),
+            reply,
+        })
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let label = format!("{} {name}", query.command());
+        self.call_response(&label, None, |reply| WorkerRequest::Dependencies {
+            query,
             name: name.to_owned(),
             reply,
         })

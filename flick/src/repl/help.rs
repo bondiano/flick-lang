@@ -22,6 +22,9 @@ Finding names and documentation
   :t <expr>              Show the type of an expression (:type)
   :k <type>              Show the kind of a type (:kind)
   :i <name>              Inspect a name, its definition, and instances (:info)
+  :deps <name>           List the definitions a value uses directly
+  :dependents <name>     List the definitions and phrases that use a value directly
+  :impact <name>         Trace an edit of a value to every definition and phrase it reaches
 
 Inspecting and debugging code
   :bc [flags] <phrase>   Browse VM bytecode (:bytecode)
