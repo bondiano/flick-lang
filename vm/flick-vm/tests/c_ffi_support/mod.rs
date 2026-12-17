@@ -1,5 +1,6 @@
-//! Shared C99 fixture builder and multi-tier compilation/execution harness for `c_ffi.rs`.
-#![cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+//! Shared fixture builders (the C99 fixture on Unix, the Rust sample library
+//! everywhere) and the multi-tier compilation/execution harness of the C FFI tests.
+#![cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
@@ -7,7 +8,9 @@ use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+#[cfg(unix)]
+use std::process;
+use std::process::Command;
 use std::slice;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -22,6 +25,7 @@ use flick_vm::runner::StdioConsoleSink;
 use flick_vm::sandbox::SandboxConfig;
 
 static FIXTURE_LIB: OnceLock<PathBuf> = OnceLock::new();
+static SAMPLE_DIR: OnceLock<PathBuf> = OnceLock::new();
 static C_STATE_MUTEX: Mutex<()> = Mutex::new(());
 
 pub fn lock_c_state() -> MutexGuard<'static, ()> {
@@ -29,6 +33,7 @@ pub fn lock_c_state() -> MutexGuard<'static, ()> {
 }
 
 /// Compiles `tests/fixtures/c_abi_fixture.c` once into a shared library and returns its path.
+#[cfg(unix)]
 pub fn fixture_dylib_path() -> &'static Path {
     FIXTURE_LIB
         .get_or_init(|| {
@@ -95,8 +100,48 @@ pub struct LoweredVm {
     pub sources: SourceMap,
 }
 
+/// Builds `vm/tests/ffi-sample`, the C-ABI library written in Rust, once with
+/// cargo and returns the directory that holds it. Its own target directory
+/// keeps the build off the lock of the `cargo test` that runs this.
+pub fn sample_dylib_dir() -> &'static Path {
+    SAMPLE_DIR
+        .get_or_init(|| {
+            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("ffi-sample");
+            let output = Command::new(env!("CARGO"))
+                .args(["build", "-p", "flick-test-ffi-sample"])
+                .env("CARGO_TARGET_DIR", &target_dir)
+                .output()
+                .expect("invoke cargo build -p flick-test-ffi-sample");
+            assert!(
+                output.status.success(),
+                "cargo build -p flick-test-ffi-sample failed:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let dir = target_dir.join("debug");
+            let lib = dir.join(format!(
+                "{}flick_test_ffi_sample.{}",
+                env::consts::DLL_PREFIX,
+                env::consts::DLL_EXTENSION
+            ));
+            assert!(lib.is_file(), "expected {}", lib.display());
+            dir
+        })
+        .as_path()
+}
+
+/// Compiles `source` as `App.Main` from `Main.fl` in the sample library's
+/// directory, where `./flick_test_ffi_sample` names the library.
+pub fn compile_sample_source(source: &str) -> LoweredVm {
+    compile_vm_source_in(sample_dylib_dir(), source)
+        .unwrap_or_else(|diags| panic!("expected clean VM compile, got: {diags:#?}"))
+}
+
+#[cfg(unix)]
 pub fn compile_vm_source_result(source: &str) -> Result<LoweredVm, Vec<Diagnostic>> {
-    let dir = fixture_dylib_path().parent().expect("fixture dir");
+    compile_vm_source_in(fixture_dylib_path().parent().expect("fixture dir"), source)
+}
+
+fn compile_vm_source_in(dir: &Path, source: &str) -> Result<LoweredVm, Vec<Diagnostic>> {
     let main_path = dir.join("Main.fl");
     let mut files = BTreeMap::new();
     files.insert(main_path.clone(), source.as_bytes().to_vec());
@@ -145,6 +190,7 @@ pub fn compile_vm_source_result(source: &str) -> Result<LoweredVm, Vec<Diagnosti
     })
 }
 
+#[cfg(unix)]
 pub fn compile_vm_source(source: &str) -> LoweredVm {
     let lib_str = fixture_dylib_path().to_str().expect("utf8 path");
     let expanded = source.replace("__FIXTURE_LIB__", lib_str);

@@ -56,7 +56,7 @@ fn native_c_ffi_uses(compilation: &Compilation) -> Vec<Diagnostic> {
                 codes::P012,
                 format!(
                     "foreign binding `{}.{}` requires native C FFI support (`ffi` feature on a \
-                     Unix `flick-vm` target), and this `flick` build was compiled without it",
+                     native `flick-vm` target), and this `flick` build was compiled without it",
                     module.name, f.name
                 ),
                 Span::new(

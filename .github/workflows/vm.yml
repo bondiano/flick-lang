@@ -41,6 +41,24 @@ jobs:
       # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
       - run: just vm-embed
 
+  # native C FFI on macOS and Windows: the C-ABI library written in Rust
+  # (vm/tests/ffi-sample) on every tier, and the C99 fixture on macOS; Linux
+  # runs the same tests in ci.yml's `test (crates)`
+  c-ffi:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # the Flick sources inside the tests keep their LF line ends on windows
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p flick-vm --no-default-features --features ffi --test c_ffi_sample --test c_ffi --test c_ffi_callbacks --test c_ffi_safety
+
   # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness
   vm-wasm:
     runs-on: ubuntu-26.04
