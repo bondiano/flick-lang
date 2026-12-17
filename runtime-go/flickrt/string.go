@@ -75,6 +75,19 @@ func ConcatString(x, y string) string {
 	return stringConcat(x, y)
 }
 
+// ConcatStringInt concatenates `prefix` with the decimal formatting of `n`
+// in a single allocation for short prefixes. Decimal digits are pure ASCII, so
+// they never join with a trailing surrogate in `prefix`.
+func ConcatStringInt(prefix string, n int32) string {
+	if len(prefix) <= 32 {
+		var buf [48]byte
+		k := copy(buf[:], prefix)
+		out := strconv.AppendInt(buf[:k], int64(n), 10)
+		return string(out)
+	}
+	return stringConcat(prefix, strconv.Itoa(int(n)))
+}
+
 func concatSurrogate(x, y string) string {
 	hi, n := decode(x[len(x)-3:])
 	lo, m := decode(y)
@@ -330,3 +343,5 @@ func Chars(s string) []string {
 func FromCharCode(code Value) Value {
 	return fromUnits([]uint16{uint16(code.(int32))})
 }
+
+func utf16Len(s string) int { return int(stringLength(s)) }

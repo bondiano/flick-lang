@@ -461,6 +461,19 @@ impl<'a> Gen<'a> {
             && self.predict_go_type(lhs, &[]) == Some(GoType::Scalar(Native::String))
             && self.predict_go_type(rhs, &[]) == Some(GoType::Scalar(Native::String))
         {
+            if let Some(int_arg) = self.show_int_arg(rhs) {
+                let vals = self.ordered_into(
+                    &[lhs, int_arg],
+                    &[
+                        Some(GoType::Scalar(Native::String)),
+                        Some(GoType::Scalar(Native::Int)),
+                    ],
+                );
+                return Typed {
+                    code: call(a, "flickrt.ConcatStringInt", [vals[0].doc, vals[1].doc]).into(),
+                    ty: Some(GoType::Scalar(Native::String)),
+                };
+            }
             let operands = self.operands(lhs, rhs, Native::String);
             return Typed {
                 code: call(a, "flickrt.ConcatString", operands).into(),

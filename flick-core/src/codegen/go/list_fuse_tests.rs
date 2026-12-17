@@ -206,3 +206,61 @@ let main () =
         "expected negative-exponent failure from map before filter division by zero:\ndbg:\n{dbg_err}\nrel:\n{rel_err}"
     );
 }
+
+#[test]
+fn tail_list_append_accumulates_in_place_and_keeps_caller_slice_immutable() {
+    let src = r#"module App.Main exposing (main)
+
+import Host
+import List
+import Platform
+
+build_concat : List Int -> Int -> Int -> List Int
+let rec build_concat acc i n =
+  if i >= n then acc
+  else build_concat (acc ++ [i]) (i + 1) n
+
+build_append : List Int -> Int -> Int -> List Int
+let rec build_append acc i n =
+  if i >= n then acc
+  else build_append (acc ++ [i, i + 10]) (i + 1) n
+
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+let main () =
+  let extra = if List.is_empty (Platform.args ()) then 0 else 1
+  let base = [10, 20]
+  let a = build_concat base 1 (4 + extra)
+  let b = build_append base 7 (9 + extra)
+  let c = a ++ [99]
+  Platform.stdout_line (show base ++ "|" ++ show a ++ "|" ++ show b ++ "|" ++ show c)
+"#;
+
+    let (dbg_art, dbg_diags, _) = build_go_with(src, &[], false, &SpecializeConfig::default());
+    assert!(dbg_diags.is_empty(), "{dbg_diags:#?}");
+    let (rel_art, rel_diags, _) = build_go_with(src, &[], true, &SpecializeConfig::default());
+    assert!(rel_diags.is_empty(), "{rel_diags:#?}");
+
+    let main_go = find_go_file(&rel_art, "m_App_Main.go");
+    for name in [
+        "func F_App_Main__build_concat",
+        "func F_App_Main__build_append",
+    ] {
+        let fn_body = main_go
+            .split(name)
+            .nth(1)
+            .and_then(|r| r.split("\nfunc ").next())
+            .unwrap_or_else(|| panic!("missing {name} in:\n{main_go}"));
+        assert!(
+            fn_body.contains("= append(") && fn_body.contains("[:len("),
+            "{name} should accumulate in a private growable slice and cap capacity on exit:\n{fn_body}"
+        );
+        assert!(
+            !fn_body.contains("ListAppendSlice"),
+            "{name} should avoid per-element ListAppendSlice bookkeeping:\n{fn_body}"
+        );
+    }
+
+    let want = "[10, 20]|[10, 20, 1, 2, 3]|[10, 20, 7, 17, 8, 18]|[10, 20, 1, 2, 3, 99]\n";
+    assert_eq!(run_emitted_go(&dbg_art), want);
+    assert_eq!(run_emitted_go(&rel_art), want);
+}

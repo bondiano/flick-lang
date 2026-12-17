@@ -96,16 +96,6 @@ func approximately(...Value) func(string) (*Record, bool) {
 }
 
 // numberCompare is the order of numbers: NaN below every number.
-func numberCompare(a, b float64) int {
-	switch {
-	case a == b || a != a && b != b:
-		return 0
-	case a != a || a < b:
-		return -1
-	}
-	return 1
-}
-
 var (
 	numberChecks = orderChecks{
 		compare:  func(_ *Fiber, a, b Value) int { return numberCompare(numberOf(a), b.(float64)) },
