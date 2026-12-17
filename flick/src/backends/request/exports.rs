@@ -5,13 +5,13 @@ use std::collections::HashSet;
 
 use flick_backend::{Descriptor, HeaderRequest, HostExport, OptionValue, Span, Symbol};
 use flick_core::project::Compilation;
-use flick_ir::Program;
+use flick_ir::ProgramView;
 
 use crate::commands::build::BuildPlan;
 
 /// Collects every `@export "name"` entry from own modules in `compilation`.
 pub(crate) fn collect_own_host_exports(
-    program: &Program,
+    program: &ProgramView<'_>,
     compilation: &Compilation,
 ) -> Vec<HostExport> {
     let own: HashSet<&str> = compilation
@@ -23,18 +23,20 @@ pub(crate) fn collect_own_host_exports(
     collect_host_exports(program, &own)
 }
 
-/// Collects every `@export "name"` entry from own modules in `program` (whose
-/// spans have already been remapped to `Program.files`).
+/// Collects every `@export "name"` entry from own modules in `program`,
+/// remapping each span through its module's [`flick_ir::FileMap`].
 pub(crate) fn collect_host_exports(
-    program: &Program,
+    program: &ProgramView<'_>,
     own_modules: &HashSet<&str>,
 ) -> Vec<HostExport> {
     let mut out = Vec::new();
-    for module in &program.modules {
+    for view in &program.modules {
+        let module = view.module;
         if !own_modules.contains(module.name.as_str()) {
             continue;
         }
         for export in &module.exports.host {
+            let mapped = view.files.map_span(export.span);
             out.push(HostExport {
                 name: export.export_name.clone(),
                 symbol: Symbol {
@@ -42,9 +44,9 @@ pub(crate) fn collect_host_exports(
                     name: export.name.clone(),
                 },
                 span: Span {
-                    file: export.span.file.index(),
-                    start: export.span.start,
-                    end: export.span.end,
+                    file: mapped.file.index(),
+                    start: mapped.start,
+                    end: mapped.end,
                 },
             });
         }

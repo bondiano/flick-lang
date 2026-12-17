@@ -9,17 +9,21 @@ pub mod host;
 mod inputs;
 mod request;
 mod storage;
-pub use storage::{check_storage, storage_requirements};
+pub use storage::{check_storage, storage_requirements, storage_requirements_view};
 mod validate;
 mod value_abi;
 mod wit;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use driver::{CallTimings, GenerateCall, StageTimings, generate_with_timings};
-pub use driver::{Failure, Generated, generate};
+pub use driver::{
+    CallTimings, GenerateCall, StageTimings, generate_program_with_timings, generate_with_timings,
+};
+pub use driver::{Failure, Generated, generate, generate_program};
 pub use handshake::{handshake, validate_foreign_metadata, validate_options, validate_tags};
 pub use inputs::{DeclaredInputs, Inputs, sha256};
-pub use request::{validate_request, validate_source_spans};
+pub use request::{
+    validate_request, validate_request_program, validate_source_spans, validate_source_spans_view,
+};
 pub use validate::{
     Limits, Policy, validate_output_paths, validate_result, validate_serialized_size,
 };

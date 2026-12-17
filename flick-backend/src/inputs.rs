@@ -89,7 +89,7 @@ impl DeclaredInputs {
 
     pub(crate) fn new_for_request(
         request: &BuildRequest,
-        request_bytes: usize,
+        request_bytes: Option<usize>,
         read: impl FnMut(&str) -> Option<Vec<u8>>,
     ) -> Result<Self, String> {
         #[cfg(not(feature = "host"))]
@@ -97,12 +97,27 @@ impl DeclaredInputs {
         Self::build(
             &request.inputs,
             #[cfg(feature = "host")]
-            Some(VerifiedRequestSize {
+            request_bytes.map(|bytes| VerifiedRequestSize {
                 request_addr: ptr::from_ref(request) as usize,
-                bytes: request_bytes,
+                bytes,
             }),
             read,
         )
+    }
+
+    /// Record the verified CBOR size of `request` once its encoded `program`
+    /// has been attached, while the snapshot is exclusively owned by the driver.
+    #[cfg_attr(not(feature = "host"), allow(clippy::unused_self))]
+    pub(crate) fn set_verified_request_size(&mut self, request: &BuildRequest, bytes: usize) {
+        #[cfg(feature = "host")]
+        if let Some(snapshot) = Arc::get_mut(&mut self.snapshot) {
+            snapshot.request_size = Some(VerifiedRequestSize {
+                request_addr: ptr::from_ref(request) as usize,
+                bytes,
+            });
+        }
+        #[cfg(not(feature = "host"))]
+        let _ = (request, bytes);
     }
 
     #[cfg(feature = "host")]
