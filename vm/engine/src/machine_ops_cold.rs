@@ -374,7 +374,8 @@ impl Machine<'_, '_> {
             | Instr::Await { .. }
             | Instr::ListGetBranch { .. }
             | Instr::StringCharCodeAtBranch { .. }
-            | Instr::CompareOrdBranch { .. } => {
+            | Instr::CompareOrdBranch { .. }
+            | Instr::SeqNextBranch { .. } => {
                 unreachable!("hot instruction handled before step_cold")
             }
         }

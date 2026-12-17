@@ -216,6 +216,10 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases takeLocals fr [left, right] with
       | none => cases s; rfl
       | some p => cases s; rfl
+  | seqNextBranch dst iter somePc nonePc fallbackPc =>
+      cases s
+      dsimp only [stepFused, stepOpt, State.getIter, State.setIter, State.halt, actionWithFuel]
+      repeat' (first | rfl | split)
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

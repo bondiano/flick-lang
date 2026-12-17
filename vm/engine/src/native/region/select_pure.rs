@@ -132,6 +132,7 @@ pub(super) fn is_entry_worthy(instructions: &[Instr], _is_apply: bool) -> bool {
                 | Instr::CompareBranch { .. }
                 | Instr::ListGetBranch { .. }
                 | Instr::StringCharCodeAtBranch { .. }
+                | Instr::SeqNextBranch { .. }
                 | Instr::CompareOrdBranch { .. }
         ) || is_plugin_call(instr)
     })
@@ -171,6 +172,11 @@ pub(super) fn entry_applies_impure_closure(
                 ..
             }
             | Instr::StringCharCodeAtBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
+            }
+            | Instr::SeqNextBranch {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..

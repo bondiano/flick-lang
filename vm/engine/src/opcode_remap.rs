@@ -342,6 +342,19 @@ impl Instr {
                     eq_pc: mp(*eq_pc),
                     gt_pc: mp(*gt_pc),
                 },
+                Self::SeqNextBranch {
+                    dst,
+                    iterator,
+                    some_pc,
+                    none_pc,
+                    fallback_pc,
+                } => Self::SeqNextBranch {
+                    dst: dst.map(ms),
+                    iterator: ms(*iterator),
+                    some_pc: mp(*some_pc),
+                    none_pc: mp(*none_pc),
+                    fallback_pc: mp(*fallback_pc),
+                },
             }
         )
     }

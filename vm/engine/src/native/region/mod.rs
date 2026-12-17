@@ -38,6 +38,8 @@ mod emit_ops_match;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_seq;
 #[cfg(feature = "wasm-region-emit")]
+mod emit_ops_seq_branch;
+#[cfg(feature = "wasm-region-emit")]
 mod facts;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 pub mod hot;
