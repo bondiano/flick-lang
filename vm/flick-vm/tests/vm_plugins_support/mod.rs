@@ -19,8 +19,8 @@ use flick_core::source::SourceMap;
 use flick_test_vm_fixture as fixture;
 use flick_vm::engine::{self, native};
 use flick_vm::plugins::{
-    ComponentPin, Descriptor, Function, Linked, PluginError, PluginHost, PluginValue, Plugins,
-    WasmtimePlugin,
+    Buffer, ComponentPin, Descriptor, Function, Linked, PluginError, PluginHost, PluginValue,
+    Plugins, WasmtimePlugin,
 };
 use flick_vm::reference::{self, ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
@@ -291,5 +291,17 @@ impl PluginHost for Native {
 
     fn hot_intrinsic_wasm(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
         Ok(Some(fixture::HOT_MIX_WASM.to_vec()))
+    }
+
+    fn adopt(&self, _: &[u8]) -> Result<Buffer, String> {
+        Err("the fixture takes no Bytes".to_owned())
+    }
+
+    fn take(&self, _: u32) -> Result<Vec<u8>, String> {
+        Err("the fixture gives no Bytes".to_owned())
+    }
+
+    fn release(&self, _: &[u32]) -> Result<(), String> {
+        Ok(())
     }
 }

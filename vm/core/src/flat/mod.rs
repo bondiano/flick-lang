@@ -28,6 +28,7 @@ pub mod ops_runtime;
 pub mod ops_strings;
 pub mod patterns;
 mod patterns_checks;
+mod plugin_values;
 pub mod val;
 
 #[cfg(test)]
