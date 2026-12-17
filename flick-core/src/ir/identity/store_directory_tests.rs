@@ -1,10 +1,11 @@
 use std::cell::Cell;
 use std::env;
-use std::fs;
+use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use super::store_conformance::{conformance, type_frame, type_id, type_object, wire};
 use super::{
@@ -69,9 +70,12 @@ fn objects_are_files_named_by_their_whole_address() {
     let path = host.path(object.id());
     let relative = path.strip_prefix(root).expect("under the root");
     let parts: Vec<_> = relative.iter().map(|part| part.to_string_lossy()).collect();
-    let name = &parts[3];
-    assert_eq!((&*parts[0], &*parts[1]), ("v1", "objects"));
-    assert_eq!(parts.len(), 4);
+    let name = &parts[4];
+    assert_eq!(
+        (&*parts[0], &*parts[1], &*parts[2]),
+        ("cas", "v1", "objects")
+    );
+    assert_eq!(parts.len(), 5);
     assert_eq!(name.len(), 72);
     assert!(
         name.bytes()
@@ -82,7 +86,7 @@ fn objects_are_files_named_by_their_whole_address() {
         "01010201",
         "protocol, algorithm, domain and schema"
     );
-    assert_eq!(parts[2], name[8..10], "sharded by the first digest byte");
+    assert_eq!(parts[3], name[8..10], "sharded by the first digest byte");
     // the same digest under another domain is another object
     let interface: ContentId = InterfaceHash::from_wire(&wire(InterfaceHash::DOMAIN_TAG, b"x"))
         .expect("an address")
@@ -97,7 +101,7 @@ fn malformed_addresses_are_refused_before_they_name_a_path() {
     let id = ContentId::from_wire(&good).expect("an artifact address");
     assert_eq!(
         DirectoryHost::new(Path::new("r")).path(id).iter().count(),
-        5
+        6
     );
     let with = |at: usize, byte: u8| {
         let mut wire = good;
@@ -287,12 +291,7 @@ fn a_root_without_write_permission_serves_reads_and_refuses_puts() {
         .expect("a shard")
         .to_path_buf();
     let locked = |mode| {
-        for dir in [
-            &root.0,
-            &root.0.join("v1"),
-            &root.0.join("v1").join("objects"),
-            &shard,
-        ] {
+        for dir in shard.ancestors().take_while(|dir| dir.starts_with(&root.0)) {
             fs::set_permissions(dir, fs::Permissions::from_mode(mode)).expect("permissions");
         }
     };
@@ -311,4 +310,61 @@ fn a_root_without_write_permission_serves_reads_and_refuses_puts() {
         assert!(matches!(store.get(refused.id()), Ok(None)));
     }
     locked(0o755);
+}
+
+/// The names in `dir`, sorted.
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(dir)
+        .expect("a directory")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// A sweep removes a staging file only once it is old and its writer no
+/// longer holds the lock, and never an object, however old.
+#[test]
+fn a_sweep_removes_only_the_staging_files_of_killed_writers() {
+    let root = TempDir::new("sweep");
+    let host = DirectoryHost::new(&root.0);
+    host.sweep();
+    assert!(!root.0.join("cas").exists(), "a sweep creates nothing");
+    let store = ContentStore::new(host);
+    let kept = type_object(b"kept");
+    store.put(&kept).expect("a put");
+    let path = store.host().path(kept.id());
+    let shard = path.parent().expect("a shard");
+    let long_ago = SystemTime::now() - Duration::from_hours(2);
+    let written = |path: &Path, modified| {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path)
+            .expect("a file");
+        file.set_modified(modified).expect("a time of writing");
+        file
+    };
+    drop(written(&path, long_ago));
+    drop(written(&shard.join(".staging-killed"), long_ago));
+    drop(written(&shard.join(".staging-fresh"), SystemTime::now()));
+    let writer = written(&shard.join(".staging-writing"), long_ago);
+    writer.lock().expect("the writer's lock");
+    store.host().sweep();
+    let object = path.file_name().expect("a name").to_string_lossy();
+    assert_eq!(
+        names(shard),
+        [".staging-fresh", ".staging-writing", &object]
+    );
+    drop(writer);
+    store.host().sweep();
+    assert_eq!(names(shard), [".staging-fresh", &*object]);
+    assert_eq!(store.get(kept.id()).ok().flatten(), Some(kept));
 }

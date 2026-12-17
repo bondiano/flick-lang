@@ -1304,22 +1304,27 @@ objects. It needs `native-project`; the minimal and browser builds keep
 `MemoryHost`. [Directory host](../../flick-core/src/ir/identity/store_directory.rs)
 
 ```text
-<root>/v1/objects/<first digest byte>/<wire address>
+<root>/cas/v1/objects/<first digest byte>/<wire address>
 ```
 
 - **Names.** Both names are lowercase hex. A file is named by the object's
   whole 36-byte wire address, so its domain and schema are part of the name
-  and only a `ContentId` names a path. `v1` is the layout's version: another
-  layout lives beside it, an older compiler ignores it, and a newer one can
+  and only a `ContentId` names a path. `cas` keeps the objects apart from
+  other caches under the same root. `v1` is the layout's version: another
+  layout, such as packfiles, lives beside it as `cas/v2`, an older compiler ignores it, and a newer one can
   still read `v1`, since every object is verified on read.
 - **Writes.** A put of bytes the file already holds is skipped; this is the
   reuse of a second project or process. Otherwise the bytes go to a staging
-  file in the object's own directory, which is then renamed over the object's
-  name. A rename within one directory does not wait on the filesystem-wide
+  file in the object's own directory, locked while it is written, which is
+  then renamed over the object's name. A rename within one directory does not wait on the filesystem-wide
   lock of a rename across directories; with a shared staging directory, four
   writers of the same 5,310 objects took 1.3 s instead of about 0.2 s.
 - **Crashes.** A killed process never leaves part of an object under an
-  object's name; its staging file stays until a sweep by age removes it.
+  object's name. Its staging file stays until `DirectoryHost::sweep` finds
+  it older than an hour and unlocked, the rule the CLI's cache files follow;
+  a live writer holds the lock, and objects are never swept. The embedder
+  calls the sweep, for example when it collects garbage; puts never wait on
+  it.
   Nothing is synced to the disk, so a power loss may lose recent objects or
   leave torn ones. Verification turns either into a miss (`Ok(None)` or
   `Corrupt`) that the caller recomputes and the next put repairs; no crash
@@ -1333,7 +1338,8 @@ objects. It needs `native-project`; the minimal and browser builds keep
 Its tests run the shared conformance cases over fresh directories, write in
 one process and read in another after it exits (and the reverse), comparing
 ids and bytes with `MemoryHost`'s answers, race four writers over the same
-objects, and check an unwritable root.
+objects, check an unwritable root, and sweep only old, unlocked staging
+files.
 
 #### Choosing the backend (RFC Q5)
 
@@ -1378,8 +1384,10 @@ cannot open its WAL database on an unwritable root, and ingests large
 artifacts about 7 times slower. The files won: no new dependency, reads from any
 root that can be read, writers that never wait on each other, and garbage
 collection that deletes files. Their costs are about four times the disk for
-small objects and slow cold reads of many small objects; packfiles can
-answer both once a reader exists to measure them.
+small objects and slow cold reads of many small objects; packfiles (RFC
+§15.3) can answer both once a reader exists to measure them. The user chose
+the files, without syncing and without an index: the store is a
+self-verifying cache, so an object lost to a power loss is a miss.
 
 `DirectoryHost` as merged, with the walk, measured on the same mixes: small
 cold ingest 149–266 ms, warm get 29 ms, cold get 0.94 s, large ingest 8–11
