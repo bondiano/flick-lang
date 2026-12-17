@@ -13,6 +13,7 @@
 //!   - `length: u64`
 //! - Followed by section payloads encoded with CBOR (`ciborium`).
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::BTreeMap;
 
 use flick_core::ir::memory::{self, Program};
@@ -27,7 +28,6 @@ use super::{
     GlobalEntry, ImageError, ImageHash, ImageManifest, ModuleRecord, PreparedMetadata, VmImage,
     compiler_hash, memory_ir_hash,
 };
-use crate::runtime::requirements::Requirement;
 use crate::sandbox::{MAX_IMAGE_BYTES, verify_cbor_budget, verify_image};
 
 /// Fixed 4-byte container magic header.
@@ -48,6 +48,10 @@ const TAG_GLOBALS: u32 = 5;
 const TAG_HEAP: u32 = 6;
 const TAG_REPL_META: u32 = 7;
 const TAG_REQUIREMENTS: u32 = 8;
+
+// Tags in v2 are dense and start at one. Validate the tag before indexing,
+// so an untrusted directory cannot size the table or address outside it.
+type Sections<'a> = [Option<&'a [u8]>; TAG_REQUIREMENTS as usize + 1];
 
 pub(crate) fn sha256_bytes(bytes: &[u8]) -> ImageHash {
     Sha256::digest(bytes).into()
@@ -160,13 +164,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
     let manifest: ImageManifest = cbor_decode(manifest_slice, "manifest")?;
     let interfaces: Vec<ModuleRecord> = cbor_decode(interfaces_slice, "interfaces")?;
     let program: Program = cbor_decode(memory_ir_slice, "memory-ir")?;
-    let prepared: Option<PreparedMetadata> = match slices.get(&TAG_PREPARED) {
+    let prepared: Option<PreparedMetadata> = match slices[TAG_PREPARED as usize] {
         Some(slice) => Some(cbor_decode(slice, "prepared")?),
         None => None,
     };
     let globals: Vec<GlobalEntry> = cbor_decode(globals_slice, "globals")?;
     let heap: HeapSnapshot = cbor_decode(heap_slice, "heap-snapshot")?;
-    let repl_meta = match slices.get(&TAG_REPL_META) {
+    let repl_meta = match slices[TAG_REPL_META as usize] {
         Some(slice) => {
             verify_cbor_budget(slice, "repl-meta")?;
             Some(slice.to_vec())
@@ -198,8 +202,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<VmImage, ImageError> {
     verify_image(&image)?;
     // A producer cannot suppress an unavailable service by omitting it.
     let section = require_section(&slices, TAG_REQUIREMENTS, "service requirements")?;
-    let recorded: Vec<Requirement> = cbor_decode(section, "service requirements")?;
-    if recorded != image.requirements() {
+    // The writer emits a deterministic CBOR list. Compare it byte for byte
+    // without parsing or allocating from the untrusted declaration.
+    if section != cbor_encode(&image.requirements(), "service requirements")? {
         return Err(ImageError::Corrupt(
             "service requirements disagree with verified memory IR".into(),
         ));
@@ -262,10 +267,7 @@ fn parse_header(bytes: &[u8]) -> Result<(ImageHash, ImageHash, u32), ImageError>
     Ok((found_compiler, found_ir, section_count))
 }
 
-fn parse_section_directory(
-    bytes: &[u8],
-    section_count: u32,
-) -> Result<BTreeMap<u32, &[u8]>, ImageError> {
+fn parse_section_directory(bytes: &[u8], section_count: u32) -> Result<Sections<'_>, ImageError> {
     let dir_len = (section_count as usize)
         .checked_mul(DIR_ENTRY_BYTES)
         .ok_or_else(|| ImageError::Corrupt("section directory size overflow".into()))?;
@@ -280,26 +282,16 @@ fn parse_section_directory(
     }
 
     let mut ranges: Vec<(usize, usize, u32)> = Vec::with_capacity(section_count as usize);
-    let mut slices: BTreeMap<u32, &[u8]> = BTreeMap::new();
+    let mut slices: Sections<'_> = [None; TAG_REQUIREMENTS as usize + 1];
     for i in 0..(section_count as usize) {
         let base = HEADER_BYTES + i * DIR_ENTRY_BYTES;
         let tag = read_u32(bytes, base)?;
         let offset = read_u64(bytes, base + 4)?;
         let length = read_u64(bytes, base + 12)?;
-        if !matches!(
-            tag,
-            TAG_MANIFEST
-                | TAG_INTERFACES
-                | TAG_MEMORY_IR
-                | TAG_PREPARED
-                | TAG_GLOBALS
-                | TAG_HEAP
-                | TAG_REPL_META
-                | TAG_REQUIREMENTS
-        ) {
+        if !(TAG_MANIFEST..=TAG_REQUIREMENTS).contains(&tag) {
             return Err(ImageError::Corrupt(format!("unknown section tag {tag}")));
         }
-        if slices.contains_key(&tag) {
+        if slices[tag as usize].is_some() {
             return Err(ImageError::Corrupt(format!("duplicate section tag {tag}")));
         }
         let start = usize::try_from(offset)
@@ -321,7 +313,7 @@ fn parse_section_directory(
             )));
         }
         ranges.push((start, end, tag));
-        slices.insert(tag, &bytes[start..end]);
+        slices[tag as usize] = Some(&bytes[start..end]);
     }
 
     for i in 1..ranges.len() {
@@ -343,13 +335,11 @@ fn parse_section_directory(
 }
 
 fn require_section<'a>(
-    slices: &BTreeMap<u32, &'a [u8]>,
+    slices: &Sections<'a>,
     tag: u32,
     name: &str,
 ) -> Result<&'a [u8], ImageError> {
-    slices
-        .get(&tag)
-        .copied()
+    slices[tag as usize]
         .ok_or_else(|| ImageError::Corrupt(format!("missing required {name} section (tag {tag})")))
 }
 

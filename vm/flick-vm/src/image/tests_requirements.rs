@@ -35,6 +35,28 @@ fn requirements_at(bytes: &[u8]) -> usize {
 }
 
 #[test]
+fn section_directory_checks_tags_and_ranges_before_reading_requirements() {
+    let bytes = image_with_listener("make_adder").encode().expect("encode");
+    let last = requirements_at(&bytes);
+    for (tag, reason) in [(0_u32, "unknown"), (u32::MAX, "unknown"), (1, "duplicate")] {
+        let mut bad = bytes.clone();
+        bad[last..last + 4].copy_from_slice(&tag.to_le_bytes());
+        let err = VmImage::decode(&bad).expect_err("invalid directory tag");
+        assert!(err.to_string().contains(reason), "{err}");
+    }
+    let mut overlap = bytes.clone();
+    overlap[last + 4..last + 12].copy_from_slice(&bytes[84..92]);
+    let err = VmImage::decode(&overlap).expect_err("overlapping sections");
+    assert!(err.to_string().contains("overlaps"), "{err}");
+
+    // Directory entries are keyed by tag and may be in any order.
+    let mut reordered = bytes.clone();
+    reordered[80..100].copy_from_slice(&bytes[last..last + 20]);
+    reordered[last..last + 20].copy_from_slice(&bytes[80..100]);
+    VmImage::decode(&reordered).expect("reordered directory");
+}
+
+#[test]
 fn image_requires_the_exact_services_reachable_from_its_entry() {
     let mut bytes = image_with_listener("make_adder").encode().expect("encode");
     assert_eq!(read_u32(&bytes, 4), 2);

@@ -48,7 +48,8 @@ impl VmImage {
 
     /// The JS bridge is only available to live, unrestricted Reference runs.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn needs_bridge(&self, entry: &Name) -> bool {
+    #[must_use]
+    pub fn needs_bridge(&self, entry: &Name) -> bool {
         requirements_with_codes(
             self.program(),
             self.service_roots(Some(entry)).as_deref(),

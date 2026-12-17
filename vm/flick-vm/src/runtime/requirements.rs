@@ -1,7 +1,7 @@
 //! Runtime requirements are independent of the permissions granted by the sandbox.
 //! Walk lowered operations, including closures reachable from warm images, and
-//! keep one deterministic call site for each service and binding.
-use std::collections::{BTreeMap, BTreeSet};
+//! keep one deterministic call site for each required service.
+use std::collections::BTreeSet;
 use std::convert::Infallible;
 use std::{error, fmt};
 
@@ -9,12 +9,11 @@ use flick_core::ir::memory::{
     CodeId, HostServiceIntrinsic as Host, Intrinsic, MemorySpan, Name, Operation, Program,
 };
 use flick_vm_core::sandbox::{is_embed_host_module, visit_reachable_operations};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::{Distribution, Runtime, Service};
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Requirement {
     pub service: Service,
     pub binding: String,
@@ -118,21 +117,18 @@ pub fn requirements_with_codes(
     roots: Option<&[Name]>,
     codes: &BTreeSet<CodeId>,
 ) -> Vec<Requirement> {
-    let mut found = BTreeMap::new();
+    // One witness per service bounds the manifest even if a program contains
+    // thousands of distinct calls through the same bridge.
+    let mut found = Vec::new();
     let Ok(()) = visit_reachable_operations(program, None, roots, codes, |op, span| {
-        if let Some(req) = required(op, span) {
-            found.entry((req.service, req.binding)).or_insert(req.span);
+        if let Some(req) = required(op, span)
+            && let Err(i) = found.binary_search_by_key(&req.service, |r: &Requirement| r.service)
+        {
+            found.insert(i, req);
         }
         Ok::<_, Infallible>(())
     });
     found
-        .into_iter()
-        .map(|((service, binding), span)| Requirement {
-            service,
-            binding,
-            span,
-        })
-        .collect()
 }
 
 impl Runtime {
@@ -221,6 +217,34 @@ mod tests {
                 },
             },
         );
+    }
+
+    #[test]
+    fn manifest_names_one_reachable_binding_per_service() {
+        let mut app = Program::default();
+        let serve = Name::new("Server", "serve");
+        let route = Name::new("Server", "route");
+        for (name, host) in [
+            (&serve, HostServiceIntrinsic::HttpBind),
+            (&route, HostServiceIntrinsic::HttpRouteMatch),
+        ] {
+            global(
+                &mut app,
+                name,
+                Operation::Intrinsic {
+                    kind: Intrinsic::HostService(host),
+                    args: vec![],
+                },
+            );
+        }
+        let both = requirements(&app, None);
+        assert_eq!(both.len(), 1);
+        assert_eq!(both[0].service, Service::HttpListener);
+        assert_eq!(
+            requirements(&app, Some(&[serve]))[0].binding,
+            "Http.Server.serve"
+        );
+        assert_eq!(requirements(&app, Some(&[route]))[0].binding, "Http.Router");
     }
 
     #[test]

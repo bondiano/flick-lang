@@ -1,7 +1,6 @@
 //! Static link-time capability verification over reachable memory-IR blocks.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::iter;
 
 use flick_core::ir::memory::{
     Block, CodeId, Exit, Instruction, Intrinsic, MemorySpan, Name, Operation, Program,
@@ -50,15 +49,42 @@ pub fn visit_reachable_operations<E>(
     extra: &BTreeSet<CodeId>,
     mut visit: impl FnMut(&Operation, Option<MemorySpan>) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut globals = BTreeMap::new();
-    for (index, source) in iter::once(program).chain(existing).enumerate() {
+    // Share one graph walker across the permission, availability and image
+    // checks, even when the visitors return different diagnostic types.
+    let mut result = Ok(());
+    let _ = walk(program, existing, roots, extra, &mut |op, span| {
+        result = visit(op, span);
+        result.as_ref().copied().map_err(|_| ())
+    });
+    result
+}
+
+type OperationVisitor<'a> = dyn FnMut(&Operation, Option<MemorySpan>) -> Result<(), ()> + 'a;
+
+fn walk(
+    program: &Program,
+    existing: Option<&Program>,
+    roots: Option<&[Name]>,
+    extra: &BTreeSet<CodeId>,
+    visit: &mut OperationVisitor<'_>,
+) -> Result<(), ()> {
+    fn initializers(source: &Program) -> BTreeMap<&Name, CodeId> {
+        let mut map = BTreeMap::new();
         for global in &source.globals {
-            globals.insert(&global.name, (index, global.initializer));
+            map.insert(&global.name, global.initializer);
         }
+        map
     }
+    let incoming = initializers(program);
+    let live = existing.map_or_default(initializers);
+    let lookup = |name: &Name| {
+        live.get(name)
+            .map(|&code| (1, code))
+            .or_else(|| incoming.get(name).map(|&code| (0, code)))
+    };
     let mut work = Vec::new();
     let mut enqueue = |name: &Name| {
-        if let Some(&site) = globals.get(name) {
+        if let Some(site) = lookup(name) {
             work.push((site, None));
         }
     };
@@ -79,9 +105,9 @@ pub fn visit_reachable_operations<E>(
     }
     work.extend(extra.iter().map(|&code| ((0, code), None)));
     let sources = [program, existing.unwrap_or(program)];
-    let mut visited = BTreeSet::new();
+    let mut visited = [BTreeSet::new(), BTreeSet::new()];
     while let Some(((index, code), inherited_span)) = work.pop() {
-        if !visited.insert((index, code)) {
+        if !visited[index].insert(code) {
             continue;
         }
         let source = sources[index];
@@ -100,7 +126,7 @@ pub fn visit_reachable_operations<E>(
                     .or(inherited_span);
                 visit(value, span)?;
                 let target = match value {
-                    Operation::Global(name) => globals.get(name).copied(),
+                    Operation::Global(name) => lookup(name),
                     _ => callee_code(value).map(|id| (index, id)),
                 };
                 if let Some(target) = target {

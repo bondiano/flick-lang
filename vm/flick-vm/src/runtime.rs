@@ -1,7 +1,7 @@
 //! Compiled VM services, independent of permissions, devices and installed packages.
 use std::{fmt, str::FromStr};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::engine::native;
 
@@ -45,7 +45,7 @@ impl FromStr for Distribution {
 
 /// Bit positions are part of the native executable stamp. Record only
 /// implemented services. A device or optional package can still be absent.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 #[repr(u8)]
 pub enum Service {

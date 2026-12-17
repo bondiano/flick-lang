@@ -200,7 +200,7 @@ pub(super) fn execute_image_with_attach(
             }
         }
     }
-    let needs_bridge = needs_bridge(image.program(), entry, image.root_layer());
+    let needs_bridge = image.needs_bridge(entry);
     let (tier, mut bridge) = match attach_tier(execution, needs_bridge, sources, global) {
         Ok(result) => result,
         Err(code) => return code,

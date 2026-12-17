@@ -267,7 +267,7 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | `5` | `globals` | Global initializers and optional pre-initialized values for warm snapshots. |
 | `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
-| `8` | `requirements` | Required list of services, bindings and available source spans. |
+| `8` | `requirements` | One record per required service, with a reachable binding and its source span when available. |
 
 All three runtimes share format v2. Rebuild v1 applications. Saved v1 sessions can no longer be loaded. The VM checks requirements against verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
 
