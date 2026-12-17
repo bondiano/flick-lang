@@ -34,6 +34,7 @@ lint:
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
     cargo machete
+    node --test tools/style/*.test.mjs
     node tools/style/no-iife.mjs
 
 # Format everything
