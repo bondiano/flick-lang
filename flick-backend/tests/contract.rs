@@ -123,8 +123,7 @@ fn inputs_are_content_addressed_and_undeclared_reads_fail() {
     duplicate.push(duplicate[0].clone());
     assert!(
         DeclaredInputs::new(&duplicate, |_| Some(common::TEXT.as_bytes().to_vec()))
-            .err()
-            .expect("duplicate input")
+            .expect_err("duplicate input")
             .contains("duplicate input id")
     );
 }

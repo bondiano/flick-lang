@@ -39,6 +39,16 @@ pub const BUILD_ONLY_PLATFORM: &str = "flick.build-only.";
 /// Capability prefix selecting a declared launch runtime for an individual platform.
 pub const LAUNCH_RUNTIME_PLATFORM: &str = "flick.launch-runtime.";
 
+/// A descriptor projection (`version: "0.1.0"`): the backend reads own and
+/// built-in module interface side inputs (`ModuleInput.interface` with
+/// `InputKind::Interface`). Backends that omit it receive `interface: None`
+/// for own and built-in modules; external modules keep their explicit
+/// interface ABI.
+pub const INTERFACE_PROJECTION: &str = "flick.interface";
+
+/// The version of [`INTERFACE_PROJECTION`].
+pub const INTERFACE_PROJECTION_VERSION: &str = "0.1.0";
+
 // Generate the native records from the WIT itself, so the two cannot drift.
 #[allow(clippy::all, clippy::pedantic, missing_docs)]
 #[doc(hidden)]
@@ -56,6 +66,17 @@ pub mod bindings {
 }
 
 pub use bindings::flick::backend::types::*;
+
+impl Descriptor {
+    /// Whether this backend declares that it reads own and built-in module
+    /// interface side inputs (`flick.interface@0.1.0` in `projections`).
+    #[must_use]
+    pub fn reads_interfaces(&self) -> bool {
+        self.projections
+            .iter()
+            .any(|p| p.name == INTERFACE_PROJECTION && p.version == INTERFACE_PROJECTION_VERSION)
+    }
+}
 
 /// The id of the shared input of `flick.javascript@0.2.0`, a
 /// [`JavascriptSourcePaths`] that each [`JavascriptFile`] indexes.

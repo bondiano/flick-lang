@@ -42,6 +42,9 @@ mod go_templates;
 #[cfg(test)]
 mod go_tests;
 mod inline;
+#[cfg(test)]
+mod interface_tests;
+mod interfaces;
 mod javascript;
 mod javascript_facts;
 mod plugin_effects;
@@ -266,6 +269,7 @@ impl Prepared {
         descriptor: &Descriptor,
     ) -> Result<(), String> {
         let started = timings::enabled().then(Instant::now);
+        let wants_interfaces = descriptor.reads_interfaces();
         let interfaces = build::published_interfaces(
             compilation,
             package,
@@ -280,18 +284,22 @@ impl Prepared {
             .iter()
             .map(|(name, _)| *name)
             .collect();
+        let mut seen: HashSet<&str> = HashSet::with_capacity(compilation.modules.len());
         for module in &compilation.modules {
             let interface = &interfaces[module.name.as_str()];
             let text = iface::write(interface)?;
-            let input = self.input(
-                format!("interface/{}", module.name),
-                InputKind::Interface,
-                text.as_bytes().to_vec(),
-            );
+            let input = wants_interfaces.then(|| {
+                self.input(
+                    format!("interface/{}", module.name),
+                    InputKind::Interface,
+                    text.as_bytes().to_vec(),
+                )
+            });
             self.shared.push(Artifact::source(
                 format!("{}.iface", module.name.replace('.', "/")),
                 text,
             ));
+            seen.insert(module.name.as_str());
             self.request.modules.push(ModuleInput {
                 name: module.name.clone(),
                 role: ModuleRole::Own,
@@ -302,33 +310,10 @@ impl Prepared {
                     .or_else(|| module.package.clone())
                     .or_else(|| package.map(str::to_owned)),
                 output: codegen::module_path(&builtins, output.typescript, &module.name),
-                interface: Some(input),
+                interface: input,
             });
         }
-        // Built-ins have explicit lowered bodies and the actual texts used
-        // during lowering. They never alias the project's source identities.
-        for interface in types::builtins_of(output.stages_by_class) {
-            if self
-                .request
-                .modules
-                .iter()
-                .any(|m| m.name == interface.module)
-            {
-                continue;
-            }
-            let input = self.input(
-                format!("interface/{}", interface.module),
-                InputKind::Interface,
-                iface::write(interface)?.into_bytes(),
-            );
-            self.request.modules.push(ModuleInput {
-                name: interface.module.clone(),
-                role: ModuleRole::Builtin,
-                package: None,
-                output: codegen::module_path(&builtins, output.typescript, &interface.module),
-                interface: Some(input),
-            });
-        }
+        self.append_builtin_modules(&builtins, output, wants_interfaces, &mut seen)?;
         if let Some(started) = started {
             timings::phase("backend prepare: interface inputs", started.elapsed());
         }
@@ -372,10 +357,21 @@ impl Prepared {
     }
 
     fn input(&mut self, id: String, kind: InputKind, bytes: Vec<u8>) -> String {
+        let sha256 = flick_backend::sha256(&bytes);
+        self.input_hashed(id, kind, sha256, bytes)
+    }
+
+    fn input_hashed(
+        &mut self,
+        id: String,
+        kind: InputKind,
+        sha256: String,
+        bytes: Vec<u8>,
+    ) -> String {
         self.request.inputs.push(Input {
             id: id.clone(),
             kind,
-            sha256: flick_backend::sha256(&bytes),
+            sha256,
             size: u64::try_from(bytes.len()).expect("host input fits u64"),
         });
         self.bytes.insert(id.clone(), bytes);
