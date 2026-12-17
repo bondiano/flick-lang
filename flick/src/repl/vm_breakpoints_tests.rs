@@ -210,7 +210,7 @@ fn breakpoints_survive_a_reload_or_are_reported_dropped() {
     fs::write(&file, source).expect("write Calc.fl");
     let project = ProjectContext {
         start_dir: dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), project);
     let loaded = engine.load_file(&file.to_string_lossy());

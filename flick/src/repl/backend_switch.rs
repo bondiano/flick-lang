@@ -48,7 +48,7 @@ pub struct SwitchingReplEngine {
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
     #[cfg(feature = "vm")]
-    project_context: Option<ProjectContext>,
+    pub(super) project_context: Result<Option<ProjectContext>, String>,
     pub(super) log: SessionLog,
     pub(super) combined_notices: Vec<String>,
     pub(super) last_interrupt_note: Option<String>,
@@ -94,7 +94,7 @@ impl SwitchingReplEngine {
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
-            project_context,
+            project_context: Ok(project_context),
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
@@ -122,11 +122,18 @@ impl SwitchingReplEngine {
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(None)),
             #[cfg(feature = "vm")]
-            project_context: None,
+            project_context: Ok(None),
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
         }
+    }
+
+    #[cfg(feature = "vm")]
+    #[must_use]
+    pub fn with_vm_context(mut self, context: Result<ProjectContext, String>) -> Self {
+        self.project_context = context.map(Some);
+        self
     }
 
     pub(super) fn sync_handles(&self) {
@@ -188,7 +195,7 @@ impl SwitchingReplEngine {
                     self.print_options,
                     self.max_value_bytes,
                     self.timeout,
-                    self.project_context.clone(),
+                    self.project_context.clone()?,
                 );
                 let report = restore_session(&mut worker, &self.log);
                 worker.sync_journal(self.log.clone());

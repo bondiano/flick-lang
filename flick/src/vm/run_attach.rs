@@ -1,6 +1,7 @@
 //! Authenticated REPL attach session host for `flick run --target vm --attach`.
 
 use std::io::{self, Write as _};
+use std::iter;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -8,13 +9,14 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::Namespace;
-use flick_core::ir::memory::{Block, Exit, Instruction, Name as MemoryName, Operation, Program};
+use flick_core::ir::memory::{Name as MemoryName, Program};
 use flick_core::project::Compiled;
 use flick_core::repl::Session as ReplSession;
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::attach::{AttachAddress, AttachConfig, AttachServer};
 use flick_vm::ffi::FfiLinkError;
 use flick_vm::image::VmImage;
+use flick_vm::runtime::{Service, requirements::requirements};
 use flick_vm::session::{ExecutionTier, StateCellSpec, VmSession};
 use flick_vm::stdlib::HostBridge;
 use signal_hook::consts::{SIGINT, SIGTERM};
@@ -25,29 +27,52 @@ use super::{VmTier, lower};
 use crate::args::GlobalArguments;
 use crate::report;
 
-pub(super) fn has_foreign_calls(program: &Program) -> bool {
-    fn check_block(block: &Block) -> bool {
-        if block.instructions.iter().any(|inst| {
-            matches!(
-                inst,
-                Instruction::Let {
-                    value: Operation::ForeignCall { spec, .. },
-                    ..
-                } if spec.native_abi.is_none()
-                    && !spec
-                        .from
-                        .as_deref()
-                        .is_some_and(|from| from.starts_with("plugin:"))
-            )
-        }) {
-            return true;
-        }
-        if let Exit::Branch { then_, else_, .. } = &block.exit {
-            return check_block(then_) || check_block(else_);
-        }
-        false
+pub(super) fn needs_bridge(
+    program: &Program,
+    entry: &MemoryName,
+    root: Option<&MemoryName>,
+) -> bool {
+    let roots: Vec<_> = iter::once(entry).chain(root).cloned().collect();
+    requirements(program, Some(&roots))
+        .iter()
+        .any(|requirement| requirement.service == Service::HostBridge)
+}
+
+fn attach_tier(
+    execution: super::Execution,
+    bridge: bool,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> Result<(ExecutionTier, Option<HostBridge>), ExitCode> {
+    if !bridge {
+        return Ok((
+            match execution.tier {
+                VmTier::Reference => ExecutionTier::Reference,
+                VmTier::Engine | VmTier::EngineNative => ExecutionTier::Engine,
+            },
+            None,
+        ));
     }
-    program.functions.values().any(|f| check_block(&f.body))
+    let fail = |diagnostic| {
+        report::render(global, sources, &[diagnostic]);
+        ExitCode::from(1)
+    };
+    if execution.explicit_tier && execution.tier != VmTier::Reference {
+        return Err(fail(Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            "the Engine cannot run foreign calls through the JS host bridge. Use `--tier reference`",
+        )));
+    }
+    HostBridge::new()
+        .map(|bridge| (ExecutionTier::Reference, Some(bridge)))
+        .map_err(|err| {
+            fail(Diagnostic::new(
+                codes::P015,
+                Severity::Error,
+                err.to_string(),
+            ))
+        })
 }
 
 pub(super) fn render_ffi_link_error(
@@ -71,7 +96,7 @@ pub(super) fn render_ffi_link_error(
 pub(super) fn execute_with_attach(
     attach_raw: &str,
     token_file: Option<PathBuf>,
-    tier: VmTier,
+    execution: super::Execution,
     modules: &[Compiled],
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
@@ -79,34 +104,15 @@ pub(super) fn execute_with_attach(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
-        Ok(server) => server,
+    let needs_bridge = needs_bridge(&lowered.program, entry, lowered.root.as_ref());
+    let (tier, mut bridge) = match attach_tier(execution, needs_bridge, sources, global) {
+        Ok(result) => result,
         Err(code) => return code,
     };
-    let needs_bridge = has_foreign_calls(&lowered.program);
-    let mut bridge = if needs_bridge {
-        match HostBridge::new() {
-            Ok(b) => Some(b),
-            Err(err) => {
-                let diagnostic = Diagnostic::new(codes::P015, Severity::Error, err.to_string());
-                report::render(global, sources, &[diagnostic]);
-                return ExitCode::from(1);
-            }
-        }
-    } else {
-        None
-    };
-
     let mut session = VmSession::new();
+    session.set_runtime(execution.runtime);
     session.set_program_args(program_args);
-    session.set_tier(if needs_bridge {
-        ExecutionTier::Reference
-    } else {
-        match tier {
-            VmTier::Reference => ExecutionTier::Reference,
-            VmTier::Engine | VmTier::EngineNative => ExecutionTier::Engine,
-        }
-    });
+    session.set_tier(tier);
     session.load_program(&lowered.program);
     for compiled in modules {
         if compiled.test {
@@ -138,6 +144,10 @@ pub(super) fn execute_with_attach(
         }
     }
 
+    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
+        Ok(server) => server,
+        Err(code) => return code,
+    };
     run_session_with_attach(
         &mut session,
         entry,
@@ -154,20 +164,17 @@ pub(super) fn execute_with_attach(
 pub(super) fn execute_image_with_attach(
     attach_raw: &str,
     token_file: Option<PathBuf>,
-    tier: VmTier,
+    execution: super::Execution,
     image: &VmImage,
     entry: &MemoryName,
     program_args: Vec<String>,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
-        Ok(server) => server,
-        Err(code) => return code,
-    };
     let mut session = VmSession::new();
+    session.set_runtime(execution.runtime);
     session.set_program_args(program_args);
-    if let Err(err) = session.load_image(image) {
+    if let Err(err) = session.load_image_for_entry(image, entry) {
         let diagnostic = Diagnostic::new(codes::P012, Severity::Error, err.to_string());
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
@@ -193,26 +200,15 @@ pub(super) fn execute_image_with_attach(
             }
         }
     }
-    let needs_bridge = has_foreign_calls(image.program());
-    session.set_tier(if needs_bridge {
-        ExecutionTier::Reference
-    } else {
-        match tier {
-            VmTier::Reference => ExecutionTier::Reference,
-            VmTier::Engine | VmTier::EngineNative => ExecutionTier::Engine,
-        }
-    });
-    let mut bridge = if needs_bridge {
-        match HostBridge::new() {
-            Ok(b) => Some(b),
-            Err(err) => {
-                let diagnostic = Diagnostic::new(codes::P015, Severity::Error, err.to_string());
-                report::render(global, sources, &[diagnostic]);
-                return ExitCode::from(1);
-            }
-        }
-    } else {
-        None
+    let needs_bridge = needs_bridge(image.program(), entry, image.root_layer());
+    let (tier, mut bridge) = match attach_tier(execution, needs_bridge, sources, global) {
+        Ok(result) => result,
+        Err(code) => return code,
+    };
+    session.set_tier(tier);
+    let server = match bind_attach_server(attach_raw, token_file, sources, global) {
+        Ok(server) => server,
+        Err(code) => return code,
     };
     run_session_with_attach(
         &mut session,

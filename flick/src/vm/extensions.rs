@@ -43,8 +43,11 @@ pub(super) fn capabilities(
 
 /// Refuses capability options for a `.fvm` image, which runs outside the
 /// sandbox; shortcut: until an image run takes a sandbox and VM plugins.
-pub(super) fn image_capabilities(options: &RunArguments) -> Result<(), Vec<Diagnostic>> {
-    if capabilities(options, None)? == CapabilitySet::all() {
+pub(super) fn image_capabilities(
+    options: &RunArguments,
+    project: Option<&Project>,
+) -> Result<(), Vec<Diagnostic>> {
+    if capabilities(options, project)? == CapabilitySet::all() {
         return Ok(());
     }
     let message = "capability options of `flick run` do not apply to a `.fvm` image yet";

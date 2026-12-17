@@ -18,12 +18,13 @@ use flick_vm::reference::{
     execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
     execute_rooted_main_program_outcome_with_sink,
 };
+use flick_vm::runtime::Service;
 use flick_vm::stdlib::HostBridge;
 
-use super::run_attach::{execute_with_attach, has_foreign_calls, render_ffi_link_error};
+use super::run_attach::{execute_with_attach, needs_bridge, render_ffi_link_error};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::signals::{finish_signalled, interruptible};
-use super::{VmTier, extensions, lower, resolve_tier_with_options, target_override};
+use super::{VmTier, extensions, lower, resolve_execution, target_override};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -32,7 +33,7 @@ use crate::sources::FsHost;
 use crate::{builtins, package_cache, report};
 
 enum RunSource {
-    Image(PathBuf),
+    Image(PathBuf, Option<Box<Project>>),
     Standalone {
         path: PathBuf,
         project: Option<Box<Project>>,
@@ -124,7 +125,7 @@ fn resolve_source(
             .is_some_and(|p| p.config.entries.iter().any(|e| &e.name == name));
         if !is_project_entry && is_image_path(&host.cwd, name) {
             let path = project::normalize(&host.cwd.join(name));
-            return Ok(RunSource::Image(path));
+            return Ok(RunSource::Image(path, discovered.map(Box::new)));
         }
         if options.entry.is_none() && !is_project_entry && is_standalone_path(&host.cwd, name) {
             let path = project::normalize(&host.cwd.join(name));
@@ -171,11 +172,10 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         }
     };
     let project_ref = match &run_source {
-        RunSource::Image(_) => None,
-        RunSource::Standalone { project, .. } => project.as_deref(),
+        RunSource::Image(_, project) | RunSource::Standalone { project, .. } => project.as_deref(),
         RunSource::Project { project, .. } => Some(project.as_ref()),
     };
-    let tier = match resolve_tier_with_options(
+    let execution = match resolve_execution(
         Verb::Run,
         options.vm_tier.as_deref(),
         &options.backend_options,
@@ -187,19 +187,22 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
             return report::exit_code(&diagnostics);
         }
     };
-    if let RunSource::Image(path) = run_source {
-        if let Err(diagnostics) = extensions::image_capabilities(options) {
+    if global.verbose {
+        eprintln!("VM runtime: {}", execution.runtime.distribution);
+    }
+    if let RunSource::Image(path, _) = &run_source {
+        if let Err(diagnostics) = extensions::image_capabilities(options, project_ref) {
             report::render(global, &sources, &diagnostics);
             return report::exit_code(&diagnostics);
         }
-        return run_image(&path, tier, options, &sources, global);
+        return run_image(path, execution, options, &sources, global);
     }
     run_source_program(
         &host,
         &mut sources,
         &run_source,
         project_ref,
-        tier,
+        execution,
         options,
         global,
     )
@@ -210,7 +213,7 @@ fn run_source_program(
     sources: &mut SourceMap,
     run_source: &RunSource,
     project_ref: Option<&Project>,
-    tier: VmTier,
+    execution: super::Execution,
     options: &RunArguments,
     global: &GlobalArguments,
 ) -> ExitCode {
@@ -221,7 +224,7 @@ fn run_source_program(
         return ExitCode::from(2);
     }
     let (roots, explicit_entry) = match run_source {
-        RunSource::Image(_) => unreachable!("handled above"),
+        RunSource::Image(..) => unreachable!("handled above"),
         RunSource::Standalone { path, .. } => (vec![path.clone()], None),
         RunSource::Project {
             roots,
@@ -270,7 +273,7 @@ fn run_source_program(
     dispatch_lowered_run(
         options,
         project_ref,
-        tier,
+        execution,
         &compilation.modules,
         &lowered,
         &entry,
@@ -291,7 +294,6 @@ fn compile_vm_source(
     let override_cfg = target_override(target_overridden, false, Vec::new(), no_native_overrides);
     let (mut diagnostics, mut compilation) =
         package_cache::compile_for(host, sources, project_ref, roots, Some(&override_cfg), None);
-    diagnostics.extend(super::check::check_target(&compilation));
     if global.warnings_as_errors {
         diagnostics = report::promote(&diagnostics);
     }
@@ -317,13 +319,20 @@ fn compile_vm_source(
 fn dispatch_lowered_run(
     options: &RunArguments,
     project_ref: Option<&Project>,
-    tier: VmTier,
+    execution: super::Execution,
     compiled_modules: &[Compiled],
     lowered: &lower::LoweredProgram,
     entry: &MemoryName,
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
+    let super::Execution { tier, runtime, .. } = execution;
+    if let Err(diagnostic) =
+        super::check::check_lowered(runtime, lowered, slice::from_ref(entry), compiled_modules)
+    {
+        report::render(global, sources, &[diagnostic]);
+        return ExitCode::from(1);
+    }
     let capabilities = match extensions::capabilities(options, project_ref) {
         Ok(capabilities) => capabilities,
         Err(diagnostics) => {
@@ -334,14 +343,15 @@ fn dispatch_lowered_run(
     if let Err(err) = link_program(&lowered.program, capabilities) {
         return render_ffi_link_error(&err, sources, global);
     }
-    let linked = match extensions::link(project_ref, compiled_modules, lowered, capabilities) {
+    let plugin_project = project_ref.filter(|_| runtime.has(Service::VmPlugins));
+    let linked = match extensions::link(plugin_project, compiled_modules, lowered, capabilities) {
         Ok(linked) => linked,
         Err(diagnostic) => {
             report::render(global, sources, slice::from_ref(&diagnostic));
             return ExitCode::from(1);
         }
     };
-    let needs_bridge = has_foreign_calls(&lowered.program);
+    let needs_bridge = needs_bridge(&lowered.program, entry, lowered.root.as_ref());
     if let Some(plugins) = linked {
         // shortcut: attach and the JS host bridge run outside the sandbox and
         // link no VM plugin; refused until they take a sandbox
@@ -371,7 +381,7 @@ fn dispatch_lowered_run(
         return execute_with_attach(
             attach_raw,
             options.attach_token_file.clone(),
-            tier,
+            execution,
             compiled_modules,
             lowered,
             entry,
@@ -380,12 +390,7 @@ fn dispatch_lowered_run(
             global,
         );
     }
-    let explicit_bytecode_tier = matches!(tier, VmTier::Engine | VmTier::EngineNative)
-        && (options.vm_tier.is_some()
-            || project_ref
-                .and_then(|p| p.config.targets.get("vm"))
-                .is_some_and(|t| t.contains_key("tier")));
-    if needs_bridge && (tier == VmTier::Reference || !explicit_bytecode_tier) {
+    if needs_bridge && (tier == VmTier::Reference || !execution.explicit_tier) {
         return execute_reference_with_bridge(lowered, entry, sources, global);
     }
     execute_lowered(tier, lowered, entry, options.args.clone(), sources, global)

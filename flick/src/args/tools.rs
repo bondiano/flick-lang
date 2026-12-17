@@ -119,6 +119,10 @@ pub struct ReplArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
+    /// Restrict local VM services to `server`, `client` or `dev`.
+    #[arg(long, value_name = "RUNTIME", conflicts_with_all = ["attach", "connect"])]
+    pub runtime: Option<String>,
+
     /// VM execution tier for `--target vm`: only `reference`, the default.
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,

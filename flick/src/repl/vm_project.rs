@@ -14,6 +14,7 @@ use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
 use flick_core::types::Type;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
+use flick_vm::runtime::Runtime;
 use flick_vm::session::{AddedBinding, EvalOutcome, SwapDefinitionsRequest};
 
 use super::config::{RedefMode, ReplayEffectsPolicy};
@@ -31,6 +32,8 @@ pub struct ProjectContext {
     pub start_dir: PathBuf,
     /// Optional explicit `--project <path>` override.
     pub explicit_project: Option<PathBuf>,
+    /// Fixed at launch so restart, replay and full reload keep the same services.
+    pub runtime: Runtime,
 }
 
 impl Default for ProjectContext {
@@ -38,6 +41,7 @@ impl Default for ProjectContext {
         Self {
             start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             explicit_project: None,
+            runtime: Runtime::compiled(),
         }
     }
 }
@@ -71,6 +75,7 @@ impl VmReplEngine {
         config: ReplHostConfig,
     ) -> Self {
         let mut engine = Self::with_host_config(print_options, config);
+        engine.host.session_mut().set_runtime(context.runtime);
         let host = FsHost::without_backends_in(context.start_dir.clone());
         let mut sources = SourceMap::default();
         let discovered = project::discover(

@@ -58,6 +58,15 @@ fn opt(
 fn vm_options() -> Vec<OptionDescriptor> {
     let mut opts = vec![
         opt(
+            "runtime",
+            ValueKind::Text,
+            false,
+            Some("dev"),
+            &["server", "client", "dev"],
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "VM distribution to require: server, client or dev (default).",
+        ),
+        opt(
             "exe",
             ValueKind::Flag,
             false,

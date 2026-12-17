@@ -19,7 +19,7 @@ use flick_vm::reference::{
 use flick_vm::sandbox::CapabilitySet;
 
 use super::test_report::{ReportItem, emit_report, push_suite_results};
-use super::{VmTier, lower, resolve_tier_with_options, target_override};
+use super::{VmTier, lower, resolve_execution, target_override};
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -61,7 +61,7 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
     let Some(project) = project else {
         return ExitCode::from(1);
     };
-    let tier = match resolve_tier_with_options(
+    let execution = match resolve_execution(
         Verb::Test,
         options.vm_tier.as_deref(),
         &options.backend_options,
@@ -110,7 +110,6 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
         Some(&override_cfg),
         None,
     );
-    diagnostics.extend(super::check::check_target(&compilation));
     build::hooks::ir(Some(&project), &mut compilation, &mut diagnostics);
     if global.warnings_as_errors {
         diagnostics = report::promote(&diagnostics);
@@ -158,7 +157,23 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
             );
         }
     };
-    execute_suites(tier, &lowered, &entries, seed, options, &sources, global)
+    if global.verbose {
+        eprintln!("VM runtime: {}", execution.runtime.distribution);
+    }
+    if let Err(diagnostic) =
+        super::check::check_lowered(execution.runtime, &lowered, &entries, &compilation.modules)
+    {
+        return fail(&sources, vec![diagnostic]);
+    }
+    execute_suites(
+        execution.tier,
+        &lowered,
+        &entries,
+        seed,
+        options,
+        &sources,
+        global,
+    )
 }
 
 fn default_seed() -> u32 {
