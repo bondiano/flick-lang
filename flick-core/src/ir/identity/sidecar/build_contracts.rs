@@ -381,6 +381,21 @@ fn find_instance_item_ref(
     }
 }
 
+impl ModuleContracts {
+    /// The canonical octets [`exposed_interface_hash`](Self::exposed_interface_hash) addresses.
+    pub fn exposed_interface_payload(&self) -> Result<Vec<u8>, SidecarError> {
+        module_interface_payload(
+            &self.module_identity,
+            &self.declarations,
+            Some(ContractVisibility::Exposed),
+            &self.support_types,
+            &self.instances,
+            self.module_signature.as_ref(),
+            &self.suspended,
+        )
+    }
+}
+
 /// Deterministically derives a module's exposed or private [`InterfaceHash`] from its
 /// canonical contract entries, shared identically between builder and cross-validator.
 pub(super) fn compute_module_interface_hash(
@@ -392,6 +407,27 @@ pub(super) fn compute_module_interface_hash(
     module_signature: Option<&CanonicalContractBytes>,
     suspended: &BTreeMap<String, Vec<u32>>,
 ) -> Result<InterfaceHash, SidecarError> {
+    let payload = module_interface_payload(
+        module_identity,
+        declarations,
+        visibility_filter,
+        support_types,
+        instances,
+        module_signature,
+        suspended,
+    )?;
+    Ok(InterfaceHash::from_payload(&payload))
+}
+
+fn module_interface_payload(
+    module_identity: &ModuleIdentity,
+    declarations: &[DeclarationContract],
+    visibility_filter: Option<ContractVisibility>,
+    support_types: &[SupportTypeContract],
+    instances: &[InstanceContract],
+    module_signature: Option<&CanonicalContractBytes>,
+    suspended: &BTreeMap<String, Vec<u32>>,
+) -> Result<Vec<u8>, SidecarError> {
     let scope_tag = match visibility_filter {
         Some(ContractVisibility::Exposed) => MODULE_HASH_SCOPE_EXPOSED,
         Some(ContractVisibility::Private) | None => MODULE_HASH_SCOPE_PRIVATE,
@@ -457,7 +493,7 @@ pub(super) fn compute_module_interface_hash(
         encoded_sig,
         CborValue::Array(encoded_suspended),
     ]);
-    Ok(InterfaceHash::from_payload(&encode_canonical(&payload)))
+    Ok(encode_canonical(&payload))
 }
 
 pub(super) fn item_matches_def(item: &Item, def_id: &DefId) -> bool {

@@ -1071,7 +1071,7 @@ versioned files extend coverage without altering previously published digests:
 | --- | --- | --- |
 | [`v1.json`](../../tests/semantic-identity/v1.json) | Legacy v1 literal lock | 2 checked Flick compilations (`Vectors.answer = 7, 8`), 4 framed digests (`BodyHash` + `CodeHash`) |
 | [`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) | D04 canonical CBOR codec | 16 positive vectors (`u64::MAX`, `i64::MIN`, `-2^64`, `BigInt`, `f64`/`f32` signed zeros & qNaN, wire/tuple refs, RFC 8949 map) + 26 negative admission rejections |
-| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (8 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
+| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (9 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), 3 module-manifest vectors (`manifests`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
 
 The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 [`vectors.rs`](../../flick-core/src/ir/identity/vectors.rs) and
@@ -1085,6 +1085,7 @@ The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 | `nominal_and_applications` ([`corpus-v1-nominal.json`](../../tests/semantic-identity/corpus-v1-nominal.json)) | 9 | Nominal opaque wrappers (`UserId` != `OrderId`), nominal ADTs (`UserTag` != `OrderTag`), transparent alias (`PlainInt` `DefId`-only), generative application sites (`SiteA.Token` != `SiteB.Token`, `Facade.Token` == `SiteA.Token`), and generative service roles (`Primary.Store` != `Replica.Store`), invariant across checkout relocation and compilation order |
 | `dictionary_evidence` ([`corpus-v1-evidence.json`](../../tests/semantic-identity/corpus-v1-evidence.json)) | 11 | Static `Prelude.Eq Int`, dynamic `Given(0)` / `Field(0)` / `Opened(1, "eq")`, nested evidence mutation (`List.Eq (List a)`), UTF-16 structural record sorting, and Level-3 explicit dictionaries (`Tag.Dict Int` `tag = 7` != `tag = 8`) with embedded method `BodyHash`es |
 | `recursive_groups` ([`corpus-v1-groups.json`](../../tests/semantic-identity/corpus-v1-groups.json)) | 9 | Self-recursion (`SelfRec.fact` `[0, 0]` + `SelfRec.caller` `[1, fact_group, 0]`), mutual recursion (`{even, odd}` declaration-reordering invariant), and member-body mutation (`odd` updates group `CodeHash` while preserving untouched `even` `BodyHash`) |
+| `module_manifests` ([`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)) | 3 | The manifest of an annotated module (its source is in the file), the same manifest after a documentation-only edit, which differs only in its metadata reference, and the preamble artifact both reference; both manifests carry equal semantic and signature `FactHash`es, which the verifier derives from the manifest bytes |
 | Inequalities & boundaries ([`corpus-v1-compat.json`](../../tests/semantic-identity/corpus-v1-compat.json)) | 32 pairs + 46 cases | All 32 semantic-mutation inequality pairs plus 35 wire-address and 11 CBOR frame compatibility boundary cases |
 
 Shuffle tests in [`nominal_and_shuffle.rs`](../../flick-core/src/ir/identity/vectors_tests/nominal_and_shuffle.rs)
@@ -1097,7 +1098,7 @@ orders, declaration orders, and Kosaraju graph inputs across fresh evaluations.
 [`tools/semantic-identity/verify_vectors.py`](../../tools/semantic-identity/verify_vectors.py)
 (backed by [`cbor_d04.py`](../../tools/semantic-identity/cbor_d04.py) and
 [`blake3_ref.py`](../../tools/semantic-identity/blake3_ref.py))
-verifies all ten JSON files using only the Python standard library — with zero
+verifies all eleven JSON files using only the Python standard library — with zero
 calls into Rust or `flick-core`:
 
 - Implements RFC 8949 §4.2.1 deterministic CBOR encoding and strict bounded D04
@@ -1225,7 +1226,9 @@ deeper than 64 (the std's reach 86). Only bytes that pass both checks become a `
 fields are private, and `VerifiedObject::new` performs the same checks. A
 producer builds an object from the typed hash it computed, for example
 `VerifiedObject::new(body.hash().into(), body.bytes().to_vec())`, or from the
-group bytes that `visit_code_groups` passes. Therefore `put` returns the
+group bytes that `visit_code_groups` passes. A domain whose producer hashes its
+canonical octets, every domain but bodies and code groups, frames them with
+`VerifiedObject::from_payload(id, payload)`. Therefore `put` returns the
 object's own address, and repeated puts of equal content return the same ID.
 
 | Outcome | `get` | Caller |
@@ -1282,4 +1285,93 @@ cargo test --locked -p flick-core --lib ir::identity::store
 cargo test --locked -p flick-core --no-default-features --features embedded-std --lib ir::identity::store
 cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
+```
+
+## Module manifests (CACI-08.1, v1)
+
+A module manifest binds the source names of one checked module to the typed
+objects that define it. Two modules with identical code have separate
+manifests, each with its own initialization (D21). A manifest is an immutable
+store object under a `ManifestHash`: the frame `["flick:manifest:v1", 1, bytes]`
+wraps the canonical manifest `["flick:module-manifest:v1", 1, payload]`.
+`build_module_manifest` produces it from the module's checked `Interface`, the
+portable `Program` and the program's `SemanticSidecar`, together with every
+object it references: contracts, bodies, instance implementations, preambles,
+the exposed interface and the source metadata.
+[Manifest API](../../flick-core/src/ir/identity/manifest.rs)
+
+```text
+payload = [module_identity, interface, exports, declarations, instances,
+           initialization, resources, metadata | null]
+export = [namespace_tag(0..=2), name, def_id, interface]  // own or re-exported entity
+       | [3, host_name, def_id]                           // `@export "name"`
+       | [4, path, module_identity]                       // `module M`
+declaration = [def_id, interface, body | null]
+instance = [instance_id, interface, implementation]
+step = [0, def_id] | [1, instance_id] | [2, [binding, ...]]
+resource = [0, artifact]                                  // `foreign module inline`
+```
+
+References are 36-byte typed addresses: interfaces (domain 3), bodies (4),
+instance implementations (6) and artifacts (14). `interface` is the module's
+exposed contract, the sidecar's `exposed_interface_hash`, which covers the
+exported declarations, support types, instances and suspended positions.
+Exports are sorted by tag, then name bytes, declarations by `DefId` and
+instances by `InstanceId`. The decoder rejects unsorted or repeated entries,
+unknown tags and wrong arities, so every payload it accepts re-encodes to its
+own bytes.
+
+| Table | Contents | Taken from |
+| --- | --- | --- |
+| exports | Every name importers or the host reach: own and re-exported entities with their contracts, re-exported modules and host export names | `Interface.exports`, `Interface.qualifiers`, `Module.exports.host` |
+| declarations | Every declaration the module defines, exposed or private, with its contract and, for a value, its local body | Sidecar contracts and bodies |
+| instances | Each instance's contract and implementation fingerprint | Sidecar contracts and evidence |
+| initialization | The value and instance initializers in the order of the lowered items, then the lexical scopes that ascribed module expressions capture | `Module.items`, `Module.initialization` |
+| resources | The exact bytes of each preamble as an artifact, in source order | `Module.preambles` |
+| metadata | The module's `SourceMetadata` artifact: spans, documentation, paths | Sidecar metadata |
+
+Loading a module is pure, so the observable order of initialization is the
+order in which the backends initialize its items: depth first from the item
+order, each item after the items it uses
+([`order.rs`](../../flick-backend-support/src/order.rs)). The manifest records
+that item order, which together with the bodies determines the schedule. A
+reorder that leaves the schedule unchanged still yields a new plan. A lexical
+scope keeps its rank but not its source offset, which moves with formatting.
+
+Each downstream reader keys on one of three digests:
+
+| Reader | Digest | Covers | Unchanged by |
+| --- | --- | --- | --- |
+| Snapshot | `hash`, a `ManifestHash` | Everything, the metadata reference included | — |
+| Execution and linking | `semantic_hash`, a `FactHash` of the manifest frame with a null metadata element | Identity, contracts, bodies, instances, initialization, resources | Documentation, spans, paths |
+| Importers and other signature-only consumers | `signature_hash`, a `FactHash` of `["flick:module-signature:v1", 1, [module, interface, exports]]` | The exposed contract and every exported name | The above, private declarations and bodies |
+
+A documentation-only edit thus moves the metadata reference and the
+`ManifestHash`, every semantic reference and both projections stay equal, and
+a consumer keyed by the signature reuses its result. `export` and `lookup`
+resolve a source name to its entry, and `materialize` reads every reference
+from a `ContentStore`. A missing object is `ManifestError::Dangling` with its
+place in the manifest, such as `declarations[1].body`, and an object the store
+cannot read or verify is `ManifestError::Store` at its place.
+
+A module with an item that has no canonical identity yet has no manifest: a
+value without a v1 body, such as a definition with class constraints, a
+destructuring definition or a foreign definition. `build_module_manifest`
+returns `ManifestError::Unsupported` with the item, and the module keeps the
+compiler's ordinary path. No compiler, CLI or project path writes or reads
+manifests yet; the package, program and build manifests (CACI-08.2–08.4) and
+materialization for whole-program backends (CACI-08.5) build on them.
+[Manifest tests](../../flick-core/src/ir/identity/manifest_tests.rs)
+
+The golden fixture [`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)
+holds an annotated module, its manifest as a readable CBOR AST, the manifest
+after a documentation-only edit and the preamble artifact both reference.
+Both manifests carry their semantic and signature digests: `verify_vectors.py`
+derives them from the manifest bytes alone, and the Rust test rebuilds both
+manifests from the fixture's source.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::manifest_tests
+python3 tools/semantic-identity/verify_vectors.py
 ```
