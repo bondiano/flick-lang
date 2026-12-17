@@ -9,7 +9,8 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit, Session,
+    CheckedBuffer, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
+    Session,
 };
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
@@ -411,6 +412,10 @@ impl ReplEngine for VmReplEngine {
 
     fn project_revision(&self) -> ProjectRevision {
         self.session.project_revision()
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        Ok(self.session.check_buffer(path, text))
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {

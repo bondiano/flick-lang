@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_ir::{Exports, Initialization};
@@ -212,12 +212,12 @@ impl Session {
     ) -> (Vec<Diagnostic>, Compilation) {
         if use_session_cache {
             let mut cache = mem::take(&mut self.cache);
-            let out = self.compile_roots_with(roots, None, &mut cache, use_pinned);
+            let out = self.compile_roots_with(roots, None, &mut cache, use_pinned, None);
             self.cache = cache;
             out
         } else {
             let mut local_cache = ModuleCache::default();
-            self.compile_roots_with(roots, None, &mut local_cache, use_pinned)
+            self.compile_roots_with(roots, None, &mut local_cache, use_pinned, None)
         }
     }
 
@@ -227,6 +227,7 @@ impl Session {
         target_override: Option<&TargetOverride>,
         cache: &mut ModuleCache,
         use_pinned: bool,
+        buffer: Option<(&Path, &str)>,
     ) -> (Vec<Diagnostic>, Compilation) {
         let current_repl_mod = roots
             .first()
@@ -270,6 +271,7 @@ impl Session {
         let host = SessionHost {
             files: &self.files,
             pinned: use_pinned.then_some(&self.pinned_modules),
+            buffer,
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
             // the field, not `selected_packages`: the sources are borrowed apart
