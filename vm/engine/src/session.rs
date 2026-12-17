@@ -487,7 +487,7 @@ fn execute_session_prepared_inner<'p, 'h>(
         machine.globals = rg;
         machine.cells = rc;
         machine.lazies = rl;
-        let counters = machine.native.take().map_or_default(|t2| t2.counters);
+        let counters = machine.take_counters();
         let outcome = if let Err(error) = norm_res.and_then(|()| machine.cleanup()) {
             match outcome {
                 KernelOutcome::Returned(v) | KernelOutcome::Raised(v) => {

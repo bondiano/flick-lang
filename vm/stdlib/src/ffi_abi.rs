@@ -141,6 +141,16 @@ pub enum FfiCallOutcome {
 pub trait CallbackInvoker {
     fn heap_mut(&mut self) -> &mut Heap;
     fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome;
+
+    /// The address of the bytes the caller lends in place of the `index`-th
+    /// C argument (a `Bytes` parameter), valid until the call returns; the
+    /// argument value is then a placeholder.
+    fn lent_bytes(&self, _index: usize) -> Option<usize> {
+        None
+    }
+
+    /// Counts `n` values copied to cross the C boundary.
+    fn record_copies(&mut self, _n: u64) {}
 }
 
 /// Concrete linked native-library backend implemented by `flick-vm-host`.

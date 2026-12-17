@@ -129,7 +129,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
     `http_server.rs`, `http_limits.rs`, `engine_numeric.rs`, `native_loops.rs`,
-    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_sample.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
+    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_sample.rs`, `c_ffi_copies.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
     `lean_rules_coverage.rs`, `debugger.rs`, `sqlite.rs`, `fuzz_vm.rs`).
 - `c/` (`flick-vm-c`) — thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`)
   around `flick_vm::embed` (`include/flick_vm.h`, `src/{lib,handles,config,vm,call,values}.rs`,
