@@ -17,7 +17,7 @@ use super::validate::check_order;
 use super::validate_contracts::InstanceContractShape;
 use crate::iface::{Decl, Namespace};
 use crate::ir::identity::address::InstanceHash;
-use crate::ir::identity::body::canonical_scoped_body;
+use crate::ir::identity::body::canonical_instance_method_body;
 use crate::ir::identity::cbor::DecodeLimits;
 use crate::ir::identity::evidence::{
     CanonicalEvidence, CanonicalEvidenceNode, CanonicalInstance, DefaultMethodEvidence,
@@ -372,17 +372,12 @@ fn verify_declared_instance_methods(
         });
     }
     for (method_name, method_body) in methods {
-        let expected = canonical_scoped_body(
-            type_params,
-            &info.context,
-            method_body.ty.as_ref(),
-            method_body,
-            origins,
-        )
-        .ok_or_else(|| SidecarError::ContradictoryFact {
-            kind: "instance_method_body",
-            detail: format!("cannot canonicalize method `{}.{method_name}`", info.name),
-        })?;
+        let expected =
+            canonical_instance_method_body(type_params, &info.context, method_body, origins)
+                .ok_or_else(|| SidecarError::ContradictoryFact {
+                    kind: "instance_method_body",
+                    detail: format!("cannot canonicalize method `{}.{method_name}`", info.name),
+                })?;
         if decoded.method(method_name) != Some(expected.hash()) {
             return Err(SidecarError::ContradictoryFact {
                 kind: "instance_method_body",
