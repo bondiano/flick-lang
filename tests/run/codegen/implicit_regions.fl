@@ -1,0 +1,149 @@
+// The explicit forms that candidate rules for implicit local regions
+// elaborate to (tests/check/fail/regions/implicit/README.md). The model
+// erases each block and inserts it again under every rule, so a rule that
+// accepts a function must print what this program prints.
+module App.Main exposing (main)
+
+import Host
+import Platform
+import Ref
+
+type alias Counter = { mut value : Int }
+
+type error Full = Full Int
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+// Every rule: the whole body of a pure function.
+answer : Unit -> Int
+let answer () = mut {
+  let c = counter 41
+  increment c
+  c.value
+}
+
+// Masking and the smallest block: each call of the callback has a region.
+bumped : List Int -> List Int
+let bumped xs =
+  List.map
+    (fun x -> mut {
+      let c = counter x
+      increment c
+      c.value
+    })
+    xs
+
+// Masking alone: the body and each call of the callback have a region.
+offsets : List Int -> List Int
+let offsets xs = mut {
+  let base = counter 100
+  increment base
+  List.map
+    (fun x -> mut {
+      let c = counter x
+      increment c
+      c.value
+    })
+    xs
+    ++ [base.value]
+}
+
+// A runtime arrow: the block discharges `mut s`; `Ref.set` stays a step.
+record_into : Ref Int ->{} Int
+let record_into r = mut {
+  let c = counter 0
+  increment c
+  Ref.set r c.value
+  c.value
+}
+
+// Masking: `fresh` discharges its own region and becomes pure. Its
+// whole-body form checks but does not build yet (see the README).
+local_total_masked : Int -> Int
+let local_total_masked n =
+  let fresh () = mut {
+    let c = counter n
+    increment c
+    c.value
+  }
+  fresh () + fresh ()
+
+// Every rule: one region, though the inner cell is used in a nested block.
+nested : Unit -> Int
+let nested () = mut {
+  let o = counter 1
+  let inner_total =
+    let i = counter 10
+    increment i
+    i.value
+  increment o
+  o.value + inner_total
+}
+
+// The same program with the nesting written out: two regions.
+nested_explicit : Unit -> Int
+let nested_explicit () = mut outer {
+  let o = counter 1
+  let inner_total = mut inner {
+    let i = counter 10
+    increment i
+    i.value
+  }
+  increment o
+  o.value + inner_total
+}
+
+// One region holds the array and the cell it stores.
+merged : Unit -> Int
+let merged () = mut {
+  let cells = Local.Array.make 2 (counter 0)
+  let fresh = counter 5
+  try
+    Local.Array.set cells 1 fresh
+    increment fresh
+    let got = Local.Array.get cells 1
+    got.value
+  with
+  | Local.Array.IndexError _ -> -1
+}
+
+// A handled local error leaves nothing for the pure arrow.
+capped : Int -> Int
+let capped start = mut {
+  let c = counter start
+  try bump c with
+  | Full n -> c.value = n * 10
+  c.value
+}
+
+// The returned closure captures an immutable copy, not the cell.
+snapshot_reader : Int -> (Unit -> Int)
+let snapshot_reader n = mut {
+  let c = counter n
+  increment c
+  let v = c.value
+  fun () -> v
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let r = Ref.make 0
+  Platform.stdout_line (show (answer ()))
+  Platform.stdout_line (show (bumped [1, 2, 3]))
+  Platform.stdout_line (show (offsets [1, 2]))
+  Platform.stdout_line (show (record_into r))
+  Platform.stdout_line (show (Ref.get r))
+  Platform.stdout_line (show (local_total_masked 1))
+  Platform.stdout_line (show (nested ()))
+  Platform.stdout_line (show (nested_explicit ()))
+  Platform.stdout_line (show (merged ()))
+  Platform.stdout_line (show (capped 0))
+  Platform.stdout_line (show (capped 3))
+  Platform.stdout_line (show (snapshot_reader 41 ()))
