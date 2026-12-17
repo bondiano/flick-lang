@@ -2,14 +2,15 @@
 
 use flick_backend::command::{Parameter, ValueKind};
 use flick_backend::{
-    Abi as WireAbi, AbiConversion as WireConversion, AbiDirection as WireDirection, BackendId,
-    Capability as BackendCapability, Descriptor, Environment, Mode, OptionDescriptor, Profile,
-    TypeFormAttribute, ValueAbi as WireValueAbi, ValueAbiEntry as WireValueAbiEntry,
+    Abi as WireAbi, AbiConversion as WireConversion, AbiDirection as WireDirection, AdapterArg,
+    AdapterArgKind as WireArgKind, AdapterWord, BackendId, Capability as BackendCapability,
+    Descriptor, Environment, Mode, OptionDescriptor, Profile, TypeFormAttribute,
+    ValueAbi as WireValueAbi, ValueAbiEntry as WireValueAbiEntry,
     ValueAbiRefusal as WireValueAbiRefusal, Verb, VersionRange,
 };
 #[cfg(feature = "vm")]
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
-use flick_core::types::{AbiConversion, AbiDirection, ForeignBackendSpec};
+use flick_core::types::{AbiConversion, AbiDirection, AdapterArgKind, ForeignBackendSpec};
 #[cfg(feature = "vm")]
 use flick_vm::quickbin::VmExecTier;
 #[cfg(feature = "vm")]
@@ -200,7 +201,29 @@ pub(crate) fn descriptor() -> Descriptor {
         foreign_extension: None,
         foreign_suffixes: Vec::new(),
         handled_services: Vec::new(),
-        foreign_adapters: Vec::new(),
+        foreign_adapters: vm_foreign
+            .adapters
+            .into_iter()
+            .map(|word| AdapterWord {
+                name: word.name,
+                args: word
+                    .args
+                    .into_iter()
+                    .map(|arg| AdapterArg {
+                        name: arg.name,
+                        kind: match arg.kind {
+                            AdapterArgKind::Keyword(choices) => WireArgKind::Keyword(choices),
+                            AdapterArgKind::ParamIndex => WireArgKind::ParamIndex,
+                            AdapterArgKind::Uint => WireArgKind::Uint,
+                            AdapterArgKind::Text => WireArgKind::Text,
+                            AdapterArgKind::Word => WireArgKind::Word,
+                        },
+                    })
+                    .collect(),
+                repeatable: word.repeatable,
+                doc: word.doc,
+            })
+            .collect(),
         type_form_attributes: vm_foreign
             .type_form_attributes
             .into_iter()

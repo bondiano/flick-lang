@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: c5feb79d9f0a105c
+source_hash: "11684c527292d73c"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -172,7 +172,8 @@ false in when for yield do break continue
 - метаданные внешних функций: слова ядра контракта (`arity`, `catch`,
   `retention`, `nullable`, `optional`, `reviewed`, `owned`) и слова адаптеров,
   объявленные активным бэкендом (например, `this`, `cancel`, `variadic` в
-  `flick/js` и `flick/go`; неизвестные метаданные — `FLICK-S011`);
+  `flick/js` и `flick/go`, `pointer` в `flick/vm`; неизвестные метаданные —
+  `FLICK-S011`);
 - `sql` перед телом, именем и телом, `table` или `migration`: блок плагина
   пакета `std`, который читает его предложения, столбцы и DDL (см.
   [SQL](../sql/));
