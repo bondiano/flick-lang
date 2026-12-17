@@ -15,7 +15,7 @@ use serde::Deserialize;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
-use super::{Descriptor, Function, PluginError, PluginHost, PluginValue};
+use super::{Copies, CopyCounter, Descriptor, Function, PluginError, PluginHost, PluginValue};
 
 mod wit {
     wasmtime::component::bindgen!({
@@ -67,6 +67,7 @@ impl ComponentPin {
 /// An instance of a pinned component.
 pub struct WasmtimePlugin {
     instance: Mutex<(Store<MemoryLimits>, wit::VmPlugin)>,
+    copies: CopyCounter,
 }
 
 fn engine() -> Result<&'static Engine, String> {
@@ -113,6 +114,7 @@ impl WasmtimePlugin {
             .map_err(|e| refuse(describe_trap(&e)))?;
         let plugin = Self {
             instance: Mutex::new((store, bindings)),
+            copies: CopyCounter::default(),
         };
         let descriptor = plugin.describe().map_err(&refuse)?;
         if descriptor.id != pin.identity.id || descriptor.version != pin.identity.version {
@@ -235,9 +237,9 @@ impl PluginHost for WasmtimePlugin {
     }
 
     fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        let args: Vec<_> = args.iter().map(to_wit).collect();
-        self.call(|r, s| r.call_invoke_intrinsic(s, name, &args))?
-            .map(from_wit)
+        let wit_args = self.lower(args);
+        let result = self.call(|r, s| r.call_invoke_intrinsic(s, name, &wit_args))?;
+        Ok(self.lift(result?))
     }
 
     fn invoke_host_function(
@@ -245,9 +247,9 @@ impl PluginHost for WasmtimePlugin {
         name: &str,
         args: &[PluginValue],
     ) -> Result<PluginValue, String> {
-        let args: Vec<_> = args.iter().map(to_wit).collect();
-        self.call(|r, s| r.call_invoke_host_function(s, name, &args))?
-            .map(from_wit)
+        let wit_args = self.lower(args);
+        let result = self.call(|r, s| r.call_invoke_host_function(s, name, &wit_args))?;
+        Ok(self.lift(result?))
     }
 
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {
@@ -256,5 +258,30 @@ impl PluginHost for WasmtimePlugin {
 
     fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         self.call(|r, s| r.call_hot_intrinsic_wasm(s, name))
+    }
+
+    fn copies(&self) -> Copies {
+        self.copies.get()
+    }
+}
+
+impl WasmtimePlugin {
+    /// The arguments of a call as WIT values: each payload is copied here
+    /// and again by the canonical ABI into the component's memory.
+    fn lower(&self, args: &[PluginValue]) -> Vec<types::Value> {
+        for len in args.iter().filter_map(PluginValue::payload_len) {
+            self.copies.add(2, len);
+        }
+        args.iter().map(to_wit).collect()
+    }
+
+    /// A result, whose payload the canonical ABI copied out of the
+    /// component's memory.
+    fn lift(&self, result: types::Value) -> PluginValue {
+        let value = from_wit(result);
+        if let Some(len) = value.payload_len() {
+            self.copies.add(1, len);
+        }
+        value
     }
 }

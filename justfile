@@ -533,6 +533,7 @@ wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
 # The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
 wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     just check-component vm-fixture
+    just check-component vm-bytes
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings

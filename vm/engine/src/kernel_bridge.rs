@@ -4,7 +4,7 @@ use flick_vm_core::Error;
 use flick_vm_core::debug::{DebugRun, Site};
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
-use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_abi::{PluginInvoker, payload_len};
 use flick_vm_core::sandbox::SandboxConfig;
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_kernel::debug::debug_blocks_native;
@@ -171,7 +171,14 @@ impl Machine<'_, '_> {
         self.stage_slots(args)?;
         let plugins: Option<&dyn PluginInvoker> = self.plugins.as_deref();
         let value = flat_eval_cold_to_val(self.heap, &self.scratch, |cold, cold_args| {
-            invoke_plugin_call(
+            // each payload was copied out of the flat heap for the call, and
+            // the result is copied back into it
+            if let Some(plugins) = plugins {
+                for len in cold_args.iter().filter_map(|arg| payload_len(cold, arg)) {
+                    plugins.copied(len);
+                }
+            }
+            let result = invoke_plugin_call(
                 capabilities,
                 plugins,
                 cold,
@@ -179,7 +186,11 @@ impl Machine<'_, '_> {
                 name,
                 intrinsic,
                 cold_args,
-            )
+            )?;
+            if let (Some(plugins), Some(len)) = (plugins, payload_len(cold, &result)) {
+                plugins.copied(len);
+            }
+            Ok(result)
         })?;
         self.finish_primitive(dst, value)
     }

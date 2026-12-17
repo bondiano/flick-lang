@@ -747,7 +747,14 @@ binding an image calls is exported. Values cross the boundary in the value ABI `
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
 `Bool`, the integers and floats, `String` and `Bytes`, copied in and out.
 Lists, tuples, records, variants and functions do not cross; a plugin whose
-signature names one is refused when it loads.
+signature names one is refused when it loads. A record crosses as its
+fields: the sample [`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
+binds `mix_fields : Bytes -> Int -> Int -> Int -> Bytes` and wraps it in
+`mix : Mix -> Bytes -> Bytes`. `Plugins::boundary_calls` and
+`Plugins::copies` of a run's `Linked` count the calls that crossed and the
+copies of the `Bytes` and `String` payloads they made: each payload argument
+is copied three times on Reference and four times on the Engine, and a
+payload result once on Reference and twice on the Engine.
 
 | Tier | Intrinsics and host functions | Passes | Hot intrinsics |
 | - | - | - | - |

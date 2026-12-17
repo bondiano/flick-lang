@@ -12,7 +12,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const backend = process.argv[2];
 if (!/^[a-z]+(-[a-z]+)*$/.test(backend ?? "")) throw new Error("usage: build.mjs <name>");
 // VM plugins pinned like the backends, by the crate that builds each
-const vmPlugins = { "vm-fixture": "flick-test-vm-fixture" };
+const vmPlugins = { "vm-fixture": "flick-test-vm-fixture", "vm-bytes": "flick-test-vm-bytes" };
 const crate = vmPlugins[backend] ?? `flick-backend-${backend}`;
 const channel = /^channel = "([^"]+)"/m.exec(readFileSync(join(root, "rust-toolchain.toml"), "utf8"))?.[1];
 if (!channel) throw new Error("rust-toolchain.toml must pin a compiler channel");

@@ -1,9 +1,10 @@
 //! Pure-Rust VM plugin boundary types shared across Reference, the Engine,
 //! and the `flick-vm::plugins` component host.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::{error, fmt};
 
-use crate::heap::{Error, Heap, Value};
+use crate::heap::{Data, Error, Heap, Value};
 
 /// Lets the browser's host, a JS object, stand for a plugin: wasm32 runs
 /// one thread, and a native host is shared between threads.
@@ -155,6 +156,70 @@ pub trait PluginInvoker: fmt::Debug + HostBound {
         intrinsic: bool,
         args: &[Value],
     ) -> Result<Value, Error>;
+
+    /// Counts a payload of `len` bytes copied for a call outside the
+    /// invoker, as the Engine copies one out of its flat heap and back.
+    fn copied(&self, len: usize) {
+        let _ = len;
+    }
+}
+
+/// The copies of `Bytes` and `String` payloads that calls into plugins
+/// made, and the bytes they copied.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Copies {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+impl Copies {
+    #[must_use]
+    pub const fn plus(self, other: Self) -> Self {
+        Self {
+            count: self.count + other.count,
+            bytes: self.bytes + other.bytes,
+        }
+    }
+}
+
+/// A running count of [`Copies`].
+#[derive(Debug, Default)]
+pub struct CopyCounter {
+    count: AtomicU64,
+    bytes: AtomicU64,
+}
+
+impl CopyCounter {
+    /// Counts `copies` copies of a payload of `len` bytes.
+    pub fn add(&self, copies: u64, len: usize) {
+        let len = u64::try_from(len).unwrap_or(u64::MAX);
+        self.count.fetch_add(copies, Ordering::Relaxed);
+        self.bytes
+            .fetch_add(copies.saturating_mul(len), Ordering::Relaxed);
+    }
+
+    #[must_use]
+    pub fn get(&self) -> Copies {
+        Copies {
+            count: self.count.load(Ordering::Relaxed),
+            bytes: self.bytes.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// The length of `value` when it is a `Bytes` or `String` payload, which
+/// a call copies.
+#[must_use]
+pub fn payload_len(heap: &Heap, value: &Value) -> Option<usize> {
+    let Value::Object(id) = value else {
+        return None;
+    };
+    match &heap.object(id.id).ok()?.data {
+        Data::String(text) => Some(text.len()),
+        Data::Utf16(units) => Some(units.len() * 2),
+        Data::Bytes(bytes) => Some(bytes.len()),
+        _ => None,
+    }
 }
 
 /// The plugin a `foreign` binds, `<id>` of `from "plugin:<id>"`.
