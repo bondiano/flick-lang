@@ -151,3 +151,20 @@ fn playground_format_writes_canonical_function_forms() {
         source.replace("(fun x ->   x + 1)", "(fun x -> x + 1)")
     );
 }
+
+#[test]
+fn playground_checks_inline_hints_as_the_cli_does() {
+    let mut session = Session::new();
+    let ok = "module Main exposing (square)\n\n@inline always\nsquare : Int -> Int\nlet square x = x * x\n";
+    let diags: Value = serde_json::from_str(&session.update(ok)).expect("JSON");
+    assert_eq!(diags, serde_json::json!([]));
+    let bad = "module Main exposing (twice, square, limit)\n\n@inline sometimes\ntwice : Int -> Int\nlet twice x = x + x\n\n@inline\nsquare : Int -> Int\n@inline never\nlet square x = x * x\n\n@inline\nlimit : Int\nlet limit = 10\n";
+    let diags: Value = serde_json::from_str(&session.update(bad)).expect("JSON");
+    let codes: Vec<&str> = diags
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter_map(|d| d["code"].as_str())
+        .collect();
+    assert_eq!(codes, ["FLICK-S032", "FLICK-T112", "FLICK-T113"], "{diags}");
+}
