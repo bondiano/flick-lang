@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-use super::config::{self, Dependency, HostConfig, Kind, Source, TargetDependency};
+use super::config::{self, Dependency, HostConfig, Kind, Source};
 use super::lock::{LOCK_FILE, Lock};
 use super::store;
 use super::{Host, Project};
@@ -18,9 +18,11 @@ use crate::manifest::compiles_with;
 use crate::source::{SourceMap, Span};
 use crate::types;
 mod host;
+mod library;
 mod plugin;
 
 pub(crate) use host::host_std;
+pub use library::Library;
 pub use plugin::library_plugin;
 
 #[derive(Debug, Default)]
@@ -57,21 +59,6 @@ struct Package {
     host: Option<HostConfig>,
     /// Whether its own modules import `Std.Prelude`, as its manifest says.
     std_prelude: bool,
-}
-
-/// What the modules of a library of `[dependencies]` depend on besides the
-/// project: its sources, which `flick.lock` pins by checksum when they are
-/// fetched, and the libraries it depends on.
-#[derive(Debug)]
-pub struct Library {
-    /// Locked fetch origin, including its resolved revision and subdirectory.
-    pub origin: Option<String>,
-    pub checksum: Option<String>,
-    pub dependencies: Vec<String>,
-    /// Every package its manifest declares, official ones among them.
-    pub declares: Vec<String>,
-    /// The target ecosystem packages it needs under `[target.<name>.dependencies]`.
-    pub target_dependencies: Vec<TargetDependency>,
 }
 
 /// The project's own name in its backend's ecosystem, which owns its modules.
@@ -484,6 +471,10 @@ impl Libraries<'_> {
             library: Some(Library {
                 origin: locked.map(|entry| entry.source.clone()),
                 checksum: locked.map(|entry| entry.checksum.clone()),
+                version: (locked.map(|entry| &entry.version))
+                    .or(library.package.as_ref().map(|p| &p.version))
+                    .cloned(),
+                source: dependency.source.clone(),
                 dependencies,
                 declares: (library.dependencies.iter())
                     .map(|d| d.name.clone())

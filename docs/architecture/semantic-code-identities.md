@@ -1071,7 +1071,7 @@ versioned files extend coverage without altering previously published digests:
 | --- | --- | --- |
 | [`v1.json`](../../tests/semantic-identity/v1.json) | Legacy v1 literal lock | 2 checked Flick compilations (`Vectors.answer = 7, 8`), 4 framed digests (`BodyHash` + `CodeHash`) |
 | [`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) | D04 canonical CBOR codec | 16 positive vectors (`u64::MAX`, `i64::MIN`, `-2^64`, `BigInt`, `f64`/`f32` signed zeros & qNaN, wire/tuple refs, RFC 8949 map) + 26 negative admission rejections |
-| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (9 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), 3 module-manifest vectors (`manifests`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
+| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (10 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), 3 module-manifest vectors (`manifests`), 3 package-manifest vectors (`packages`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
 
 The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 [`vectors.rs`](../../flick-core/src/ir/identity/vectors.rs) and
@@ -1086,6 +1086,7 @@ The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 | `dictionary_evidence` ([`corpus-v1-evidence.json`](../../tests/semantic-identity/corpus-v1-evidence.json)) | 11 | Static `Prelude.Eq Int`, dynamic `Given(0)` / `Field(0)` / `Opened(1, "eq")`, nested evidence mutation (`List.Eq (List a)`), UTF-16 structural record sorting, and Level-3 explicit dictionaries (`Tag.Dict Int` `tag = 7` != `tag = 8`) with embedded method `BodyHash`es |
 | `recursive_groups` ([`corpus-v1-groups.json`](../../tests/semantic-identity/corpus-v1-groups.json)) | 9 | Self-recursion (`SelfRec.fact` `[0, 0]` + `SelfRec.caller` `[1, fact_group, 0]`), mutual recursion (`{even, odd}` declaration-reordering invariant), and member-body mutation (`odd` updates group `CodeHash` while preserving untouched `even` `BodyHash`) |
 | `module_manifests` ([`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)) | 3 | The manifest of an annotated module (its source is in the file), the same manifest after a documentation-only edit, which differs only in its metadata reference, and the preamble artifact both reference; both manifests carry equal semantic and signature `FactHash`es, which the verifier derives from the manifest bytes |
+| `package_manifests` ([`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)) | 3 | A package fetched from a git repository with two modules, a dependency, a VM plugin and a present, an absent and a system library; the same contents as a local package, with another snapshot and the same root, which the verifier derives from the manifest bytes; and the library artifact the present entry references |
 | Inequalities & boundaries ([`corpus-v1-compat.json`](../../tests/semantic-identity/corpus-v1-compat.json)) | 32 pairs + 46 cases | All 32 semantic-mutation inequality pairs plus 35 wire-address and 11 CBOR frame compatibility boundary cases |
 
 Shuffle tests in [`nominal_and_shuffle.rs`](../../flick-core/src/ir/identity/vectors_tests/nominal_and_shuffle.rs)
@@ -1469,9 +1470,10 @@ A module with an item that has no canonical identity yet has no manifest: a
 value without a v1 body, such as a definition with class constraints, a
 destructuring definition or a foreign definition. `build_module_manifest`
 returns `ManifestError::Unsupported` with the item, and the module keeps the
-compiler's ordinary path. No compiler, CLI or project path writes or reads
-manifests yet; the package, program and build manifests (CACI-08.2–08.4) and
-materialization for whole-program backends (CACI-08.5) build on them.
+compiler's ordinary path. Package manifests (below) are built on module
+manifests; no compiler or CLI path writes or reads either yet. The program and
+build manifests (CACI-08.3–08.4) and materialization for whole-program
+backends (CACI-08.5) build on them.
 [Manifest tests](../../flick-core/src/ir/identity/manifest_tests.rs)
 
 The golden fixture [`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)
@@ -1484,5 +1486,89 @@ manifests from the fixture's source.
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::manifest_tests
+python3 tools/semantic-identity/verify_vectors.py
+```
+
+## Package manifests (CACI-08.2, v1)
+
+A package manifest pins the contents of one resolved package while its name,
+version and lineage stay what the lock resolves. It is a store object under a
+`ManifestHash` (tag 15) whose bytes are the frame
+`["flick:package-manifest:v1", 1, payload]`, so the address protocol and the
+existing vectors are unchanged.
+[Package API](../../flick-core/src/ir/identity/package.rs)
+
+```text
+payload = [identity | null, semantics, modules, dependencies, plugins, foreign]
+identity = [name, version, lineage]        // lineage: "local" | "git+<url>?tag=…" | "url+<url>"
+semantics = [1, ir_version, interface_version]
+module = [module_name, module_manifest]    // sorted by name
+dependency = [name, package_snapshot]      // sorted by name
+plugin = [id, version, sha256, api_minimum, api_maximum_exclusive]  // sorted by id
+foreign = [0, module, specifier, artifact] // present: the library's bytes
+        | [1, module, specifier]           // absent when the manifest was built
+        | [2, name]                        // a system library, not shipped
+```
+
+A manifest has two digests:
+
+| Digest | Covers | Who uses it |
+| --- | --- | --- |
+| Snapshot, `hash`, a `ManifestHash` | Everything, the identity included | Dependents (each `dependencies` entry), locks and caches pin a package by it, and `reconstruct_package` reads a package back from it |
+| Root, `root`, a `FactHash` of the frame with a null identity | The contents: modules, the snapshots of the dependencies, plugins, foreign libraries and the semantic profile | Telling whether two packages hold the same contents: identical files from two lineages share a root, and a changed dependency, plugin or library moves it |
+
+Because a dependency is pinned by its snapshot, a consumer's root covers the
+exact resolved graph beneath it, lineages included. A documentation edit in a
+module moves that module's `ManifestHash` and so the package's snapshot and
+root; a consumer keyed on execution semantics reads the module manifests'
+`semantic_hash` instead.
+
+- **Identity.** The name is the dependency's name, the version is what
+  `flick.lock` pins or the package's `[package]` version, and the lineage is
+  the lock's source key without its commit. A path dependency, the project
+  itself and a git or url source on the local filesystem are `local`, so no
+  checkout path enters: moving a path dependency keeps both digests. A
+  package without a version has no manifest.
+- **Semantic profile.** `[1, flick_ir::VERSION, IFACE_VERSION]`, the versions
+  the package cache already keys saved modules on. It is its own versioned
+  field, so a later input is profile version 2, not a new meaning for version
+  1. The checked configuration (lint thresholds, solver limits) is left out:
+  it decides which programs are accepted, not what an accepted one means,
+  and the module manifests already pin what checking produced. The toolchain
+  build belongs to the build manifest.
+- **Plugins.** Each `[package] vm-plugin` by its `vm-plugin.json` pin: id,
+  version, the component's SHA-256 and the `flick:vm-plugin` range. A
+  declared VM plugin without a readable pin leaves its package without a
+  manifest.
+- **Foreign libraries.** `ForeignResource::resolve` follows the VM's loader:
+  a specifier starting `./` or `../` is a file beside its module, with the
+  platform's library extension when it has none. A present file is pinned by
+  its bytes, published as an artifact, so roots differ per platform; a
+  missing one is an explicit absent entry, whose root differs from the
+  present case, and linking still reports the missing library; any other
+  name is a system library, recorded by name only. A module with foreign
+  definitions has no module manifest yet, so a package with C bindings has
+  no package manifest until those definitions get a canonical form.
+
+`project::package_manifests` builds the manifest of every library of
+`[dependencies]` and of the project when it has `[package]`, dependencies
+first, from a materialized compilation. A package lists the modules the
+compilation checked of it. `reconstruct_package` reads a snapshot back from a
+`ContentStore` alone: the package and module manifests, every object they
+reference, the present libraries and, the same way, every dependency. A
+missing object is `PackageError::Dangling` with the package and its place,
+such as `modules[Lib]`, and a module manifest named as a package is a frame
+error. No CLI command reads package manifests yet; program closures from
+pinned entry points (CACI-08.3) are its first consumer.
+[Package tests](../../flick-core/src/ir/identity/package_tests.rs)
+
+The golden fixture [`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)
+holds a fetched package as a readable CBOR AST, the same contents as a local
+package and the library artifact the present entry references. The verifier
+derives the root from the manifest bytes alone; both packages share it.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::package_tests -- --nocapture
 python3 tools/semantic-identity/verify_vectors.py
 ```
