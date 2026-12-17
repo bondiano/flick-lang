@@ -36,3 +36,14 @@ service Clock =
 //~ FLICK-S032 @26:3-26:10 `@inline` belongs before a top-level function
 //~ FLICK-S032 @30:3-30:16 `@inline` belongs before a top-level function
 //~ FLICK-S032 @34:3-34:10 `@inline` belongs before a top-level function
+
+// a hint before a module stays there: it does not reach the function below
+@inline
+module Inner exposing (cube) =
+  cube : Int -> Int
+  let cube x = x * x * x
+
+@inline never
+after_module : Int -> Int
+let after_module x = x + x
+//~ FLICK-S032 @41:1-41:8 `@inline` belongs before a top-level function

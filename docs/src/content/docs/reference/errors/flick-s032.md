@@ -6,7 +6,7 @@ title: "FLICK-S032"
 before the function's signature or its `let`. It takes `always`, `never` or
 no argument. Any other argument, more than one, or a hint that no top-level
 declaration follows, as inside a class, an instance or a service, or before
-the module header or an import, is reported.
+the module header, an import or a module, is reported.
 
 ```flick fail S032
 module App.Example exposing (double)

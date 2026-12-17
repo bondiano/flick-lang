@@ -67,7 +67,10 @@ pub(super) fn check(
         let placed = matches!(placement, Placement::Variant | Placement::RecordField)
             || (top_level
                 && next.map_or(allow_trailing_attribute, |kind| {
-                    !matches!(kind, K::ModuleHeader | K::ImportDecl)
+                    !matches!(
+                        kind,
+                        K::ModuleHeader | K::ImportDecl | K::InlineModuleDecl | K::ModuleApplyDecl
+                    )
                 }));
         let message = match hint {
             Err(why) => why,
@@ -273,6 +276,10 @@ mod tests {
             ("@inline always never\nlet f x = x\n", (0, 20)),
             ("@inline 2\nlet f x = x\n", (0, 9)),
             ("@inline\nmodule App.M exposing (..)\n", (0, 7)),
+            (
+                "module App.M exposing (..)\n@inline\nmodule Inner exposing (f) =\n  let f x = x\n",
+                (27, 34),
+            ),
             (
                 "module App.M exposing (..)\n@inline\nimport List\n",
                 (27, 34),

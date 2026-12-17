@@ -2,16 +2,19 @@
 //! function. A hint before the signature or the `let` belongs to the one
 //! function they declare, so a function takes at most one, and only a Flick
 //! function with a body takes one. Malformed hints and hints outside the top
-//! level are syntax errors and are skipped here.
+//! level, as before a module or an import, are syntax errors and are skipped
+//! here.
 
 use super::Checker;
 use super::bindings::let_parts;
 use super::toplevel::next_non_attr;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::iface::Namespace;
+use crate::source::FileId;
 use crate::syntax::attr::inline_hint;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::lexer::lex;
 
 const BELONGS: &str = "`@inline` belongs before a Flick function with a body";
 
@@ -23,7 +26,9 @@ impl Checker<'_> {
         for (i, &decl) in decls.iter().enumerate() {
             match decl.kind {
                 K::Attribute => {
-                    if inline_hint(decl, self.text).is_some_and(|hint| hint.is_ok()) {
+                    if inline_hint(decl, self.text).is_some_and(|hint| hint.is_ok())
+                        && self.directly_before(decl, decls.get(i + 1).copied())
+                    {
                         pending.push(decl);
                     }
                 }
@@ -61,8 +66,8 @@ impl Checker<'_> {
                         .collect();
                     self.check_inline_hints(&members);
                 }
-                // a broken declaration is reported by the parser
-                K::Error => pending.clear(),
+                // the parser reports a broken declaration, the syntax check a hint before a module
+                K::Error | K::InlineModuleDecl | K::ModuleApplyDecl => pending.clear(),
                 kind => {
                     let what = match kind {
                         K::ForeignDecl => ", not a `foreign` declaration",
@@ -72,9 +77,7 @@ impl Checker<'_> {
                         K::ClassDecl => ", not a class",
                         K::InstanceDecl | K::DerivingDecl => ", not an instance",
                         K::ServiceDecl => ", not a service",
-                        K::ModuleTypeDecl | K::InlineModuleDecl | K::ModuleApplyDecl => {
-                            ", not a module"
-                        }
+                        K::ModuleTypeDecl => ", not a module type",
                         _ => ", not this declaration",
                     };
                     self.misplaced_hints(&pending, what);
@@ -94,6 +97,27 @@ impl Checker<'_> {
         if inline_hint(node, self.text).is_some_and(|hint| hint.is_ok()) {
             self.misplaced_hints(&[node], what);
         }
+    }
+
+    /// Whether only blanks and comments stand between `hint` and `next` in the
+    /// source. The checked tree leaves out the module header, imports and
+    /// inline modules, so a hint before them would reach the declaration after
+    /// them; a plugin's expansion stands where its block was written.
+    fn directly_before(&self, hint: &Node, next: Option<&Node>) -> bool {
+        let Some(next) = next else {
+            return true;
+        };
+        let (start, end) = (hint.range().1, next.range().0);
+        end >= self.generated
+            || self
+                .text
+                .get(start as usize..end as usize)
+                .is_some_and(|gap| {
+                    lex(gap, FileId::default())
+                        .0
+                        .iter()
+                        .all(|t| t.kind.is_trivia())
+                })
     }
 
     fn is_function_value(&self, name: &str) -> bool {
