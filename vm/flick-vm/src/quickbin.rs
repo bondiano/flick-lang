@@ -33,7 +33,7 @@ use crate::sandbox::{
 
 pub use quickbin_stamp::{
     RUNTIME_STAMP_BYTES, build_runtime_stamp, build_runtime_stamp_with_hashes, const_compiler_hash,
-    const_memory_ir_hash, verify_runtime_binary_stamp,
+    const_memory_ir_hash, runtime_from_binary, verify_runtime_binary_stamp,
 };
 
 /// Trailing 4-byte magic marker identifying a Quickbin executable.

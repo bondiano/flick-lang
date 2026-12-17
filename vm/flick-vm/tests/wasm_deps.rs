@@ -22,23 +22,16 @@ const FORBIDDEN_WASM_DEPS: &[&str] = &[
     "flick-vm-host",
 ];
 
-fn collect_wasm32_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<String> {
+const NATIVE_GRAPHICS: &[&str] = &["wgpu", "wgpu-core", "wgpu-hal", "winit", "sdl2", "glutin"];
+
+fn collect_runtime_deps(package: &str, extra_args: &[&str]) -> BTreeSet<String> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml");
     let output = Command::new(cargo)
         .args(["tree", "--manifest-path"])
         .arg(&manifest)
         .args([
-            "-p",
-            package,
-            "--target",
-            "wasm32-unknown-unknown",
-            "-e",
-            "normal",
-            "--prefix",
-            "none",
-            "--format",
-            "{p}",
+            "-p", package, "-e", "normal", "--prefix", "none", "--format", "{p}",
         ])
         .args(extra_args)
         .output()
@@ -86,16 +79,32 @@ fn wasm32_dependency_graph_contains_no_os_runtime_crates() {
         ),
         ("flick-vm-wasm", "default features", &[][..]),
     ] {
-        let deps = collect_wasm32_runtime_deps(package, extra);
+        let args = [&["--target", "wasm32-unknown-unknown"][..], extra].concat();
+        let deps = collect_runtime_deps(package, &args);
         assert!(
             deps.contains(package),
             "expected {package} in resolved dependency graph ({label})"
         );
-        for &forbidden in FORBIDDEN_WASM_DEPS {
+        for &forbidden in FORBIDDEN_WASM_DEPS.iter().chain(NATIVE_GRAPHICS) {
             assert!(
                 !deps.contains(forbidden),
                 "forbidden OS crate `{forbidden}` found in {package} wasm32 dependency graph ({label}): {deps:?}"
             );
         }
+    }
+}
+
+#[test]
+fn server_has_no_graphics_or_window_stack() {
+    let deps = collect_runtime_deps(
+        "flick-vm",
+        &["--no-default-features", "--features", "dist-server"],
+    );
+    assert!(deps.contains("flick-vm-host"));
+    for &name in NATIVE_GRAPHICS {
+        assert!(
+            !deps.contains(name),
+            "server unexpectedly depends on {name}"
+        );
     }
 }
