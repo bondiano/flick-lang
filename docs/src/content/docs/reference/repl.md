@@ -19,6 +19,7 @@ flick repl --project path/to/project
 flick repl --target js
 flick repl --eval '1 + 2' --eval 'it * 10'
 printf '1 + 2\nit * 10\n' | flick repl
+flick repl --replay bug.flrepl
 ```
 
 In a terminal, the prompt appears at once and the standard library loads
@@ -40,6 +41,7 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. |
+| `--replay <file>` | Runs a [transcript](#replaying-transcripts) in a fresh temporary project and checks its expectations; exits `1` naming the first step that misses one. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
 | `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
@@ -355,7 +357,8 @@ project's canonical root, and resolves project configuration and target
 backends:
 
 - **Project loading and live reload**: `:load <file>` loads a `.fl` module (or
-  replays a `:stash` transcript); `:module <M>` (or `-` to reset) focuses a
+  replays a [`:stash` transcript](#replaying-transcripts));
+  `:module <M>` (or `-` to reset) focuses a
   loaded module's non-exported names read-only with a `flick[M]> ` prompt
   marker; `:reload` incrementally re-checks changed files via `ModuleCache` and
   atomically stages both hot-swapped definitions and newly added initializers
@@ -413,6 +416,112 @@ backends:
   symbol names without tokens or values. For a step-by-step walkthrough on a
   live HTTP server, see [Hot-reloading an HTTP server on the
   VM](../../handbook/hot-reload-http/).
+
+## Replaying transcripts
+
+`flick repl --replay <file>` runs a transcript without a terminal and checks
+its results, for a bug report or a CI test. It creates a fresh temporary
+directory holding exactly the transcript's files, runs the session there on
+the selected `--target`, and deletes the directory afterwards. The run shows
+no prompts or ANSI escapes and reads no history, `repl.json` or earlier run,
+so repeating it gives the same verdict; `--project` does not apply. Results
+print on one line, and each step has the 60-second `--eval` timeout.
+
+A transcript is the file `:stash` writes, completed by hand. Its first line
+is `-- flick-repl-stash v2`. Each section below runs until the next one:
+
+| Line | Meaning |
+| - | - |
+| `-- file: <path>` | A file of the temporary project, relative to its root, written before the session starts. Without a `flick.toml` file the session has no project. |
+| `-- phrase N`, `-- command:` | A phrase or `:` command, run as the next step. `:stash`, `:save`, `:load`, `:edit`, `:image`, `:help` and `:quit` are skipped. |
+| `-- edit: <path>` | Replaces a file as the next step; a `:reload` after it picks the change up. |
+| `-- failed:` | A failed entry that `:stash` kept as comments; it is skipped. |
+| `(lines: N)` after a `phrase`, `command` or `failed` header | `:stash` adds it when the entry's own lines could read as sections; the next N lines are then the entry's text. |
+| `-- expect value: <v>` | The step printed `<v> : <type>`, or exactly `<v>`, such as the output of `:reload`. |
+| `-- expect type: <t>` | The step printed `<value> : <t>`, or exactly `<t>`, such as the output of `:t`. |
+| `-- expect diagnostic: <code>` | The step reported the diagnostic `<code>`; `T003` means `FLICK-T003`. |
+| `-- expect failure` | The step failed. |
+
+`-- expect` lines follow the phrase or command they check. Values and types
+are compared as the printed text, so write them as the REPL prints them. A
+step without `-- expect failure` or `-- expect diagnostic` must succeed.
+Outside a section, a line must be blank or start with `--`. An unknown
+`-- expect` line, a `-- file:` after the first step, or a path that is
+absolute or contains `..` makes the transcript invalid.
+
+The run prints each step's output and exits `0` when every step meets its
+expectations. At the first step that misses one, it exits `1` and names the
+line, the step and the difference. An unreadable or invalid transcript
+exits `2`.
+
+A bug report can carry the project and the session in one file. This one
+replays the two-module edit from the [project reload](#projects-live-reload-hot-swap-persistence-and-profiling)
+rules: `total` keeps the value it was initialized with, while `quote` calls
+the edited `price`:
+
+```text
+-- flick-repl-stash v2
+
+-- file: flick.toml
+schema-version = 1
+
+[project]
+kind = "lib"
+source-dir = "src"
+
+-- file: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 2
+
+-- file: src/App/Cart.fl
+module App.Cart exposing (total, quote)
+
+import App.Calc
+
+total : Int
+let total = App.Calc.price 21
+
+quote : Int -> Int
+let quote x = App.Calc.price x
+
+-- phrase 1
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 42)
+-- expect type: (Int, Int)
+
+-- edit: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 3
+
+-- command:
+:reload
+-- expect value: reloaded App.Calc (rev 2, 1 definition hot-swapped)
+
+-- phrase 2
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 63)
+
+-- phrase 3
+App.Cart.quote "21"
+-- expect diagnostic: T003
+```
+
+Had line 44 expected `(63, 63)`, the run would stop with:
+
+```text
+replay failed at bug.flrepl:44, step 4 `(App.Cart.total, App.Cart.quote 21)`: expected value `(63, 63)`, got `(42, 63) : (Int, Int)`
+```
+
+`:load <file>` replays a transcript's phrases and commands into the current
+session without checking its expectations. It refuses a transcript with
+`-- file:` or `-- edit:` sections, which would overwrite the project's files,
+and points to `--replay`. `:stash` writes version 2; `:load` and `--replay`
+still read version 1 files, whose lines starting with `-- file:`, `-- edit:`
+or `-- expect` are ordinary phrase text.
 
 ## Backends and the browser REPL
 

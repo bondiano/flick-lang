@@ -555,6 +555,7 @@ mod inspect;
 mod listen;
 mod listen_connect;
 mod measure;
+mod replay;
 mod search;
 mod session_io;
 mod views;
