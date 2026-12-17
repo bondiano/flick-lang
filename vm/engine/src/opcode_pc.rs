@@ -33,6 +33,11 @@ impl Instr {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..
+            }
+            | Self::StringCharCodeAtBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 f(*then_pc);
                 f(*else_pc);
@@ -41,6 +46,12 @@ impl Instr {
                 lt_pc,
                 eq_pc,
                 gt_pc,
+                ..
+            }
+            | Self::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
                 ..
             } => {
                 f(*lt_pc);
@@ -197,6 +208,11 @@ impl Instr {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..
+            }
+            | Self::StringCharCodeAtBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 *then_pc = map_pc(*then_pc);
                 *else_pc = map_pc(*else_pc);
@@ -205,6 +221,12 @@ impl Instr {
                 lt_pc,
                 eq_pc,
                 gt_pc,
+                ..
+            }
+            | Self::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
                 ..
             } => {
                 *lt_pc = map_pc(*lt_pc);

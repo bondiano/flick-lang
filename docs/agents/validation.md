@@ -35,6 +35,7 @@ the separate model, Lean or e2e gates.
 | Documentation content | `cargo test -p flick-core --test corpus docs_examples_check`, `pnpm -C docs test`; build with `just docs`, then `node docs/scripts/links.mjs` for site navigation/content changes. Keep hand-written site pages paired in en/ru. |
 | Playground, widgets or browser compiler | `just e2e-js`, `just bundle-size` (`just e2e-js` includes the WASM size gate). Check startup, editing, diagnostics, running, cancellation and applicable preview/share behavior. Preserve worker isolation, preview sandboxing and refusal to auto-run shared code. |
 | Cargo capabilities | `just feature-check`, `just feature-test`, `just wasm`. Workspace feature unification alone does not validate minimal consumers. |
+| Scalar code (`flick-scalar`) or the numeric policy module | `cargo test -p flick-scalar` and the suites of its callers (`flick-vm-core`, `flick-vm-engine` native regions). On x86-64 Linux, `just anneal` after `cargo anneal setup`; otherwise the optional `Anneal` CI job runs it. A changed function needs its Lean proof in `flick-scalar/proof/` updated; do not weaken `Spec.lean`. |
 | Performance or bundle size | Run the applicable benchmark before and after on equivalent inputs, plus `just bundle-size` and `just ratchet` for affected size budgets. Use `just perf` for its tracked compiler/LSP/server metrics on a supported host. Report actual measurements, not budget values as measurements. |
 
 Run UI/browser checks for new states, not only the happy path. SQL changes

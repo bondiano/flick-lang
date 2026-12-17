@@ -15,6 +15,7 @@ use super::{
     OptimizeContext,
 };
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{EvalConfig, NoPrimitives};
 use crate::opt::optimize_with_cost;
 
@@ -169,6 +170,7 @@ fn run_with(
         eval_config: &eval_config,
         primitives: &NoPrimitives,
         inline_cost: cost,
+        instances: &NoInstanceLookup,
     };
     optimize_with_cost(module, &ctx).inline
 }

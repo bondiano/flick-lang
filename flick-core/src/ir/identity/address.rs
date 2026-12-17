@@ -170,6 +170,7 @@ macro_rules! constructor {
     };
     (structured) => {
         // The body and group encoders own their original structured CBOR payload.
+        #[cfg(feature = "native-project")]
         pub(super) fn from_frame(bytes: &[u8]) -> Self {
             Self(*blake3::hash(bytes).as_bytes())
         }
@@ -181,6 +182,14 @@ macro_rules! addresses {
         fn domain_schema(domain: u8) -> Option<u8> {
             match domain {
                 $( $tag => Some($schema), )+
+                _ => None,
+            }
+        }
+
+        /// The frame domain string of a domain tag.
+        pub(super) fn domain_name(domain: u8) -> Option<&'static str> {
+            match domain {
+                $( $tag => Some($name::DOMAIN), )+
                 _ => None,
             }
         }

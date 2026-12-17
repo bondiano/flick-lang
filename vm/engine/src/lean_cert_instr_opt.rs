@@ -138,6 +138,16 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
             format!(".{ctor} {d} {index} {list} {some_pc} {none_pc}")
         }
+        Instr::StringCharCodeAtBranch {
+            dst,
+            index,
+            string,
+            some_pc,
+            none_pc,
+        } => {
+            let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
+            format!(".{ctor} {d} {index} {string} {some_pc} {none_pc}")
+        }
         Instr::CompareOrdBranch {
             left,
             right,
@@ -145,6 +155,16 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             eq_pc,
             gt_pc,
         } => format!(".{ctor} {left} {right} {lt_pc} {eq_pc} {gt_pc}"),
+        Instr::SeqNextBranch {
+            dst,
+            iterator,
+            some_pc,
+            none_pc,
+            fallback_pc,
+        } => {
+            let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
+            format!(".{ctor} {d} {iterator} {some_pc} {none_pc} {fallback_pc}")
+        }
         _ => return None,
     };
     Some(rendered)

@@ -2,6 +2,7 @@ import Formal.LocalState
 import Formal.Soundness
 import Formal.Elab.T6a
 import Formal.Elab.Coherence
+import Formal.Elab.Conversions
 import Formal.Elab.CoreT6a
 import Formal.Elab.CoreRun
 import Formal.Elab.ClassVariance
@@ -39,6 +40,7 @@ import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
 import Formal.Axioms.QuantSuper
 import Formal.Axioms.ListFuse
+import Formal.Axioms.Transient
 import Formal.HotSwap
 import Formal.Ownership
 
@@ -525,3 +527,15 @@ prints, and `#guard_msgs` turns the difference into an error.
 /-- info: 'Flick.Ownership.errdefer_blocks_competing_defer' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.Ownership.errdefer_blocks_competing_defer
+
+/-- info: 'Flick.typ_returnResult' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.typ_returnResult
+
+/-- info: 'Flick.returnResult_ok' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.returnResult_ok
+
+/-- info: 'Flick.returnResult_err' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.returnResult_err

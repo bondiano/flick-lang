@@ -31,7 +31,9 @@ impl Machine<'_, '_> {
 }
 
 /// Runs `main` of `program` (under the root layer `root`, if any) on Reference
-/// under `sandbox`, its plugin calls going to `plugins`.
+/// under `sandbox`, its plugin calls going to `plugins`; `console_sink`, if
+/// any, takes its console output as it is written.
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
 pub fn execute_main_with_plugins(
     heap: &mut Heap,
     program: &Program,
@@ -40,6 +42,8 @@ pub fn execute_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Arc<dyn PluginInvoker>,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     let fault = |error| ExecutionReport {
         outcome: ProgramOutcome::Fault(error),
@@ -71,6 +75,8 @@ pub fn execute_main_with_plugins(
     let fuel = sandbox.limits.fuel.unwrap_or(u64::MAX);
     let mut machine = Machine::new(heap, program, next_execution_id(), arguments, fuel, stage);
     machine.host_mode = host_mode;
+    machine.program_args = program_args;
+    machine.console_sink = console_sink;
     machine.plugins = Some(Arc::clone(plugins));
     machine.configure_sandbox(sandbox);
     let result = machine

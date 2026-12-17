@@ -156,7 +156,7 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     intro σ hσ
     have h₁ := ih (liftT 1 σ) (hσ.lift 1)
     simp only [Flick.J.substT, List.map_cons, Scheme.mono_substT, Ty.substT, liftT] at h₁
-    simp only [if_true, Nat.zero_lt_one] at h₁
+    simp only [ite_true, Nat.zero_lt_one] at h₁
     rw [shift_comm, shift_comm', Facts.union_substT, Facts.up_comm, Ty.up_comm] at h₁
     refine .scope hn ?_ h₁ ?_ (by simpa_substT Stage.le_substT σ hφ) (hT.substT σ)
     · rintro C s ⟨C₀, s₀, h₀, rfl, rfl⟩
@@ -167,7 +167,7 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
         cases i with
         | zero => exact hC hb
         | succ i =>
-          simp only [liftT, show ¬ i + 1 < 1 by omega, if_false] at hv
+          simp only [liftT, show ¬ i + 1 < 1 by omega, ite_false] at hv
           exact Ty.up_avoid_v0 _ hv
       | r q => simp only [liftT] at hv; exact Ty.up_avoid_v0 _ hv
     · have := Stage.le_substT (liftT 1 σ) hφ'
@@ -177,7 +177,7 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
       simp only [Stage.substT, Row.union_substT, Row.scope_substT, Row.up_comm] at this
       refine Stage.le_rt_sub (r := Row.union (Row.scope (.tvar 0)) (Row.union
         ((r.substT σ).substT (shiftV 1)) ((Row.disch (.v 0) (r.substT (shiftV 1))).substT (liftT 1 σ))))
-        (by simpa [Ty.substT, liftT] using this) ?_
+        (by simpa [Ty.substT, liftT, Stage.substT] using this) ?_
       rintro x (hx | hx | hx)
       · exact .inl hx
       · exact .inr (.inl hx)
@@ -249,14 +249,14 @@ theorem Typ.substT {Ψ Θ Γ e J} (h : Typ S Ψ Θ Γ e J) :
     have h₁ := ih₁ (liftT 1 σ) ((hσ.sub fun _ h => .inl h).lift 1)
     simp only [Flick.J.substT] at h₁
     rw [shift_comm, shift_comm', Facts.up_comm, Ty.up_comm] at h₁
-    simp only [Ty.substS, Ty.substT, Ty.isStage, if_true, Ty.substT_shift_comm, liftT,
+    simp only [Ty.substS, Ty.substT, Ty.isStage, ite_true, Ty.substT_shift_comm, liftT,
       Nat.zero_lt_one, List.map_map, Function.comp_def, Ty.up_comm] at h₁
     have h₂ := ih₂ σ (hσ.sub fun _ h => .inr (.inl h))
     have h₃ := ih₃ σ (hσ.sub fun _ h => .inr (.inr h))
     simp only [Flick.J.substT, Stage.substT_rt, Row.substT_asRow] at h₂ h₃
     have h₀ := Stage.le_hBody_substT σ hφ₀
     rw [Row.substT_asRow, Row.substT_asRow] at h₀
-    refine .hdl (by simpa using hus) (by simpa [List.map_map, Function.comp_def] using h₁) hn h₂
+    refine .hdl (by simpa using hus) (by simpa [List.map_map, Function.comp_def, Ty.substT] using h₁) hn h₂
       (by simpa only [Stage.use_substT, Stage.substT_asStage, Stage.substT_rt, Row.substT_asRow]
         using Stage.le_substT σ hψ) h₃ h₀ (by simpa [Row.single_substT] using hOb.substT σ)
       (hc.substT σ)

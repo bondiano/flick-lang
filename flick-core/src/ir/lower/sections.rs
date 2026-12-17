@@ -25,20 +25,22 @@ impl Lower<'_> {
             };
             saved.push((range, self.hole_params.insert(range, name.clone())));
         }
-        let body = if node.has_token(K::Comma) {
-            let items: Vec<Expr> = children.iter().map(|c| self.expr(c)).collect();
-            let ty = items
-                .iter()
-                .map(|e| e.ty.clone())
-                .collect::<Option<Vec<TypeRef>>>()
-                .map(|items| TypeRef::new(IrType::Tuple(items)));
-            Expr::with_ty(ExprKind::Tuple(items), span, ty)
-        } else {
-            match children.first() {
-                Some(child) => self.expr(child),
-                None => Expr::new(ExprKind::Lit(Lit::Unit), span),
+        let body = self.result_boundary(|lower| {
+            if node.has_token(K::Comma) {
+                let items: Vec<Expr> = children.iter().map(|c| lower.expr(c)).collect();
+                let ty = items
+                    .iter()
+                    .map(|e| e.ty.clone())
+                    .collect::<Option<Vec<TypeRef>>>()
+                    .map(|items| TypeRef::new(IrType::Tuple(items)));
+                Expr::with_ty(ExprKind::Tuple(items), span, ty)
+            } else {
+                match children.first() {
+                    Some(child) => lower.expr(child),
+                    None => Expr::new(ExprKind::Lit(Lit::Unit), span),
+                }
             }
-        };
+        });
         for (range, prev) in saved.into_iter().rev() {
             match prev {
                 Some(old) => self.hole_params.insert(range, old),

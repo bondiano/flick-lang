@@ -494,6 +494,11 @@ pub(super) fn thread_jumps(instrs: &mut [Instr]) {
                 some_pc: then_pc,
                 none_pc: else_pc,
                 ..
+            }
+            | Instr::StringCharCodeAtBranch {
+                some_pc: then_pc,
+                none_pc: else_pc,
+                ..
             } => {
                 *then_pc = resolve(*then_pc);
                 *else_pc = resolve(*else_pc);
@@ -502,6 +507,12 @@ pub(super) fn thread_jumps(instrs: &mut [Instr]) {
                 lt_pc,
                 eq_pc,
                 gt_pc,
+                ..
+            }
+            | Instr::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
                 ..
             } => {
                 *lt_pc = resolve(*lt_pc);

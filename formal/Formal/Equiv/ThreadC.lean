@@ -65,16 +65,16 @@ theorem RgR.addKid {μ : List Tm} {τ : Option (Nat × Nat)} {p : Nat} {g g₂ :
     h.fins⟩
   · simp only [List.getElem?_append] at ha ha'
     by_cases hj' : j < g.kids.length
-    · rw [if_pos hj'] at ha; rw [if_pos (h.len ▸ hj')] at ha'
+    · rw [ite_eq_left hj'] at ha; rw [ite_eq_left (h.len ▸ hj')] at ha'
       exact h.kids j a a' hj (by simpa using ha) (by simpa using ha')
-    · rw [if_neg hj'] at ha; rw [if_neg (h.len ▸ hj')] at ha'
+    · rw [ite_eq_right hj'] at ha; rw [ite_eq_right (h.len ▸ hj')] at ha'
       simp [List.getElem?_cons, h.len] at ha ha'
       obtain ⟨-, rfl⟩ := ha; obtain ⟨-, rfl⟩ := ha'; exact .inl hk
   · simp only [List.getElem?_append] at ha ha'
     by_cases hj' : j < g.kids.length
-    · rw [if_pos hj'] at ha; rw [if_pos (h.len ▸ hj')] at ha'
+    · rw [ite_eq_left hj'] at ha; rw [ite_eq_left (h.len ▸ hj')] at ha'
       exact h.fin j a a' hj hl (by simpa using ha) (by simpa using ha') hfa
-    · rw [if_neg hj'] at ha
+    · rw [ite_eq_right hj'] at ha
       simp [List.getElem?_cons] at ha
       obtain ⟨-, rfl⟩ := ha; exact (hnf hfa).elim
 

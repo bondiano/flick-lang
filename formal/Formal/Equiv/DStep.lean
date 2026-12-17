@@ -41,7 +41,7 @@ theorem _root_.Flick.Tm.field_putField {l : Label} {w w' : Tm} :
     simp only [Tm.putField]
     split
     · rename_i hl; simp [Tm.field, hl]
-    · rename_i hl; simp only [Tm.field, if_neg hl]; exact ih (by rwa [if_neg hl] at h)
+    · rename_i hl; simp only [Tm.field, ite_eq_right hl]; exact ih (by rwa [ite_eq_right hl] at h)
   | drec _ r ih => intro h; exact ih h
   | _ => intro h; simp [Tm.field] at h
 
@@ -51,11 +51,11 @@ theorem _root_.Flick.Tm.free_putField {l : Label} {w : Tm} {j : Nat} :
   induction r with
   | rcons l' e r _ ih =>
     by_cases hl : l' = l
-    · simp only [Tm.putField, if_pos hl]
+    · simp only [Tm.putField, ite_eq_left hl]
       intro h; rcases h with h | h
       · exact .inr h
       · exact .inl (.inr h)
-    · simp only [Tm.putField, if_neg hl]
+    · simp only [Tm.putField, ite_eq_right hl]
       intro h; rcases h with h | h
       · exact .inl (.inl h)
       · exact (ih h).imp .inr id
@@ -69,8 +69,8 @@ theorem _root_.Flick.Tm.Src.putField {l : Label} {w : Tm} (hw : w.Src) :
   | rcons l' e r _ ih =>
     intro h
     by_cases hl : l' = l
-    · simp only [Tm.putField, if_pos hl]; exact ⟨hw, h.2⟩
-    · simp only [Tm.putField, if_neg hl]; exact ⟨h.1, ih h.2⟩
+    · simp only [Tm.putField, ite_eq_left hl]; exact ⟨hw, h.2⟩
+    · simp only [Tm.putField, ite_eq_right hl]; exact ⟨h.1, ih h.2⟩
   | drec _ r ih => exact ih
   | _ => intro h; exact h
 
@@ -85,12 +85,12 @@ theorem Sim.putField {W : World} {l : Label} {w w' : Tm} (hw' : w'.Src) :
     intro hs h
     simp only [Tm.field] at h
     by_cases hl : l' = l
-    · rw [if_pos hl] at h; cases h
-      simp only [Tm.putField, if_pos hl]
+    · rw [ite_eq_left hl] at h; cases h
+      simp only [Tm.putField, ite_eq_left hl]
       exact ⟨fun h₁ => .rcons (by decide) h₁ (Sim.refl hs.2 _ (by decide)),
         fun h₂ => .rcons (by decide) h₂ (Sim.refl hs.2 _ (by decide))⟩
-    · rw [if_neg hl] at h
-      simp only [Tm.putField, if_neg hl]
+    · rw [ite_eq_right hl] at h
+      simp only [Tm.putField, ite_eq_right hl]
       have h₀ := ih hs.2 h
       exact ⟨fun h₁ => .rcons (by decide) (Sim.refl hs.1 _ (by decide)) (h₀.1 h₁),
         fun h₂ => .rcons (by decide) (Sim.refl hs.1 _ (by decide)) (h₀.2 h₂)⟩
@@ -115,10 +115,10 @@ theorem dfs_putField {l : Label} {w w' : Tm}
     cases ht with
     | dcons he hr =>
       by_cases hl : l' = l
-      · rw [if_pos hl] at h; cases h
-        simp only [Tm.putField, if_pos hl]; exact .dcons (hw he) hr
-      · rw [if_neg hl] at h
-        simp only [Tm.putField, if_neg hl]; exact .dcons he (ih h hr)
+      · rw [ite_eq_left hl] at h; cases h
+        simp only [Tm.putField, ite_eq_left hl]; exact .dcons (hw he) hr
+      · rw [ite_eq_right hl] at h
+        simp only [Tm.putField, ite_eq_right hl]; exact .dcons he (ih h hr)
   | drec _ r _ => intro _ _ _ _ _ ht; cases ht
   | _ => intro h; simp [Tm.field] at h
 

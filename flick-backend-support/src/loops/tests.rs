@@ -158,3 +158,36 @@ fn multi_level_continue_clears_intervening_loop_but_retains_target_flag() {
         "exit block must clear outer$step: {exit_block_assigns:?}"
     );
 }
+
+#[test]
+fn break_value_can_exit_an_outer_loop_before_the_inner_break() {
+    fn has_outer_exit(e: &Expr) -> bool {
+        let mut found = matches!(&e.kind, ExprKind::LoopExit { id, .. } if id == "outer");
+        e.each_child(&mut |child| found |= has_outer_exit(child));
+        found
+    }
+    let span = Span::new(FileId::new(0), 0, 0);
+    let exit = |id: &str, value| {
+        Expr::new(
+            ExprKind::LoopExit {
+                id: id.into(),
+                value: Some(Box::new(value)),
+            },
+            span,
+        )
+    };
+    let inner = Expr::new(
+        ExprKind::ControlLoop {
+            id: "inner".into(),
+            condition: None,
+            body: Box::new(exit("inner", exit("outer", boolean(true, span)))),
+            iterable: false,
+        },
+        span,
+    );
+    let lowered = lower(&Known::of(&[]), "outer", None, &inner, false, span);
+    assert!(!has_outer_exit(&lowered));
+    let mut names = Vec::new();
+    find_exit_block(&lowered, &mut names);
+    assert!(names.iter().any(|name| name == "outer$result"));
+}

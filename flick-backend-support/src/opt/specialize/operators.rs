@@ -1,9 +1,14 @@
 //! Numeric and primitive-class dictionary recognition, instantiation, and
 //! operator lowering.
 
+use std::collections::BTreeMap;
+
 use flick_ir::{Dict, Lang};
 
 use crate::Known;
+use crate::dict_norm::{
+    InstanceLookup, NoInstanceLookup, NormLimits, normalize_dict, subst_dict_hygienic,
+};
 use crate::ir::{BinOp, Expr, ExprKind, Lit};
 use crate::numeric::{Arith, Num};
 
@@ -116,50 +121,73 @@ pub(in crate::opt) fn instantiate(
     lang: &Known<'_>,
     preserve_types: bool,
 ) {
-    if given.is_empty() {
-        return;
-    }
+    instantiate_with_instances(e, given, lang, &NoInstanceLookup, preserve_types);
+}
+
+/// [`instantiate`] with an [`InstanceLookup`] for bounded quantified
+/// `Dict::Lambda`/`Dict::Apply` and superclass projection normalization,
+/// respecting lexical shadowing at [`Dict::Lambda`], [`ExprKind::Abstract`],
+/// and constrained local [`flick_ir::Stmt::Fun`].
+pub(in crate::opt) fn instantiate_with_instances(
+    e: &mut Expr,
+    given: &[(&str, &Dict)],
+    lang: &Known<'_>,
+    instances: &dyn InstanceLookup,
+    preserve_types: bool,
+) {
+    let env: BTreeMap<String, Dict> = given
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), (*v).clone()))
+        .collect();
+    instantiate_env(e, &env, lang, instances, preserve_types);
+}
+
+fn instantiate_env(
+    e: &mut Expr,
+    env: &BTreeMap<String, Dict>,
+    lang: &Known<'_>,
+    instances: &dyn InstanceLookup,
+    preserve_types: bool,
+) {
     match &mut e.kind {
-        ExprKind::Abstract(dicts, inner) => {
-            let shadowed: Vec<(&str, &Dict)> = given
-                .iter()
-                .copied()
-                .filter(|(n, _)| !dicts.iter().any(|d| d == n))
-                .collect();
-            instantiate(inner, &shadowed, lang, preserve_types);
+        ExprKind::Abstract(names, inner) => {
+            let mut inner_env = env.clone();
+            for name in names.iter() {
+                inner_env.remove(name);
+            }
+            instantiate_env(inner, &inner_env, lang, instances, preserve_types);
             return;
         }
         ExprKind::Block(stmts, result) => {
             for stmt in stmts {
                 match stmt {
                     flick_ir::Stmt::Fun { dicts, value, .. } if !dicts.is_empty() => {
-                        let shadowed: Vec<(&str, &Dict)> = given
-                            .iter()
-                            .copied()
-                            .filter(|(n, _)| !dicts.iter().any(|d| d == n))
-                            .collect();
-                        instantiate(value, &shadowed, lang, preserve_types);
+                        let mut inner_env = env.clone();
+                        for name in dicts.iter() {
+                            inner_env.remove(name);
+                        }
+                        instantiate_env(value, &inner_env, lang, instances, preserve_types);
                     }
                     flick_ir::Stmt::Let { value, .. }
                     | flick_ir::Stmt::Var { value, .. }
                     | flick_ir::Stmt::Assign(_, value)
                     | flick_ir::Stmt::Expr(value)
                     | flick_ir::Stmt::Fun { value, .. } => {
-                        instantiate(value, given, lang, preserve_types);
+                        instantiate_env(value, env, lang, instances, preserve_types);
                     }
                 }
             }
-            instantiate(result, given, lang, preserve_types);
+            instantiate_env(result, env, lang, instances, preserve_types);
             operator(e, lang, preserve_types);
             return;
         }
-        _ => e.each_child_mut(&mut |c| instantiate(c, given, lang, preserve_types)),
+        _ => e.each_child_mut(&mut |c| instantiate_env(c, env, lang, instances, preserve_types)),
     }
     match &mut e.kind {
-        ExprKind::Method { dict, .. } => *dict = resolve(dict, given, lang),
+        ExprKind::Method { dict, .. } => *dict = resolve(dict, env, lang, instances),
         ExprKind::Dicts(_, dicts) => {
             for d in dicts.iter_mut() {
-                *d = resolve(d, given, lang);
+                *d = resolve(d, env, lang, instances);
             }
         }
         _ => {}
@@ -167,43 +195,52 @@ pub(in crate::opt) fn instantiate(
     operator(e, lang, preserve_types);
 }
 
-fn resolve(d: &Dict, given: &[(&str, &Dict)], lang: &Known<'_>) -> Dict {
-    let d = match d {
-        Dict::Given(name) => given
-            .iter()
-            .find(|(n, _)| n == name)
-            .map_or_else(|| d.clone(), |(_, inst)| (*inst).clone()),
+fn resolve(
+    d: &Dict,
+    env: &BTreeMap<String, Dict>,
+    lang: &Known<'_>,
+    instances: &dyn InstanceLookup,
+) -> Dict {
+    let substituted = subst_dict_hygienic(d, env);
+    let normalized = normalize_dict(&substituted, instances, NormLimits::default()).dict;
+    simplify_known_numeric(&normalized, lang)
+}
+
+fn simplify_known_numeric(d: &Dict, lang: &Known<'_>) -> Dict {
+    let rebuilt = match d {
         Dict::Super { dict, class } => Dict::Super {
-            dict: Box::new(resolve(dict, given, lang)),
+            dict: Box::new(simplify_known_numeric(dict, lang)),
             class: class.clone(),
         },
         Dict::Instance { module, name, args } => Dict::Instance {
             module: module.clone(),
             name: name.clone(),
-            args: args.iter().map(|a| resolve(a, given, lang)).collect(),
+            args: args
+                .iter()
+                .map(|a| simplify_known_numeric(a, lang))
+                .collect(),
+        },
+        Dict::Lambda { params, body } => Dict::Lambda {
+            params: params.clone(),
+            body: Box::new(simplify_known_numeric(body, lang)),
+        },
+        Dict::Apply { func, args } => Dict::Apply {
+            func: Box::new(simplify_known_numeric(func, lang)),
+            args: args
+                .iter()
+                .map(|a| simplify_known_numeric(a, lang))
+                .collect(),
         },
         Dict::Structural { class, fields } => Dict::Structural {
             class: class.clone(),
-            fields: fields.iter().map(|f| resolve(f, given, lang)).collect(),
-        },
-        Dict::Apply { func, args } => Dict::Apply {
-            func: Box::new(resolve(func, given, lang)),
-            args: args.iter().map(|a| resolve(a, given, lang)).collect(),
-        },
-        Dict::Lambda { params, body } => {
-            let shadowed: Vec<(&str, &Dict)> = given
+            fields: fields
                 .iter()
-                .copied()
-                .filter(|(n, _)| !params.iter().any(|p| p == n))
-                .collect();
-            Dict::Lambda {
-                params: params.clone(),
-                body: Box::new(resolve(body, &shadowed, lang)),
-            }
-        }
+                .map(|f| simplify_known_numeric(f, lang))
+                .collect(),
+        },
         _ => d.clone(),
     };
-    known(&d, lang).unwrap_or(d)
+    known(&rebuilt, lang).unwrap_or(rebuilt)
 }
 
 /// A full application of a method of a numeric or canonical primitive `Eq`

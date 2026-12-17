@@ -249,7 +249,7 @@ theorem Shp.field {fl R v l t} (h : Shp S fl R v) (hf : fl = true) (hR : R.field
       obtain ⟨⟨w, hw⟩, hs⟩ := ih₂ rfl hR
       refine ⟨⟨w, by simp [Tm.field, he, hw]⟩, fun w' => ?_⟩
       obtain ⟨v', hv'⟩ := hs w'
-      exact ⟨_, by simp only [Tm.setField, he, if_false, hv', Option.map_some]; rfl⟩
+      exact ⟨_, by simp only [Tm.setField, he, ite_false, hv', Option.map_some]; rfl⟩
   | head => cases hf
   | app => cases hf
   | hidden ho =>

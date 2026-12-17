@@ -65,7 +65,7 @@ theorem Facts.NoV.substT_eq {i : Nat} {Θ : Facts} (h : Θ.NoV i) {σ σ' : Atom
   congr 1; funext a
   by_cases ha : a = .v i
   · subst ha; simp [dropV, Ty.substT]
-  · simp only [dropV, ha, if_false]
+  · simp only [dropV, ha, ite_false]
     cases a <;> simp [Ty.ident, Ty.substT, hσ _ ha]
 
 theorem Ty.Pol.toPolD {var : Name → Nat → Variance} {dvar : Nat → Nat → Variance}
@@ -321,7 +321,7 @@ theorem Ty.substT_eq_upto {t : Ty} {σ σ' : Atom → Ty} : ∀ n : Nat,
     refine Ty.substT_eq_upto n (fun a ha => ?_) (fun j hj hne => h j (by omega) ?_)
     · by_cases han : a = .v n
       · subst han; simp [μ]
-      · simp only [μ, han, if_false]
+      · simp only [μ, han, ite_false]
         exact hσ a fun j hj => by
           by_cases hjn : j = n
           · subst hjn; exact han

@@ -154,7 +154,7 @@ example (S : Sig) (hS₀ : S.arity "S" = 0) (hop : S.op "S" "op" = some (.tail, 
       (.var (T := .arrow (thunkTy (.rnm "S" (.adt "S"))) (.rt (.rnm "S" (.adt "S")) .cnil) (.base .unit) Caps.none)
         (ts := [.rnm "S" (.adt "S")]) rfl rfl (fun _ _ h => h.elim) ?_) ?_
         (by rw [Stage.use_none, hS]; exact Stage.le_refl _) .refl
-    · simp only [Scheme.inst, Ty.substT, thunkTy, Ty.isStage, if_true, instT, Caps.none_substT]
+    · simp only [Scheme.inst, Ty.substT, thunkTy, Ty.isStage, ite_true, instT, Caps.none_substT]
       exact .refl
     · refine .lam (ψ := .rt (.rnm "S" (.adt "S")) .cnil) (.let_ (a := .base .unit)
         (.app (.perform (t := .base .unit) (us := []) hS₀.symm hop .refl) .lit

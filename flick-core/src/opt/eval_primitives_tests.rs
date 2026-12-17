@@ -10,6 +10,7 @@ use crate::codegen::{EffectBridge, Known, Labels, Options, js};
 use crate::ir::lang_items;
 use crate::ir::tests::check_text;
 use crate::types;
+use flick_backend_support::dict_norm::NoInstanceLookup;
 use flick_backend_support::opt as portable;
 
 pub(super) fn emit_js_with_reviewed_primitives(
@@ -43,6 +44,7 @@ pub(super) fn emit_js_with_reviewed_primitives(
         eval_config: config,
         primitives: &primitives,
         inline_cost: &portable::NoInlineCost,
+        instances: &NoInstanceLookup,
     };
     let counters = portable::optimize_with_cost(&mut ir, &ctx).eval;
     let resolved = resolved_by(&ir, &str::to_owned);

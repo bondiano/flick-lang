@@ -116,9 +116,9 @@ virtual workspace root (`FLICK-P005`).
 | `target.vm.tier` | `"reference"` or `"engine"`; execution tier for the VM (`"engine"` runs verified register bytecode and is the default of `flick run`, `flick test`, and `flick build --target vm --exe`; `"reference"` selects the Reference oracle, the executable specification, which `flick repl` always uses); a value from before the rename (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`) fails with `FLICK-P058` naming its replacement; overridden by `--vm-tier` / `--tier` | `"engine"` |
 | `target.vm.native` | boolean; whether the Engine also runs native code (Cranelift-compiled loops and pure regions); Reference ignores it; overridden by `--native on\|off` | `true` with `native-regions`, else `false` |
 | `target.vm.exe` | boolean; pack each `flick build --target vm` entry onto the matching `flick-vm` runtime as a standalone Quickbin executable (`flick-<entry>`) | `false` |
-| `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset embedded into `--exe` executables | `"all"` |
-| `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `--exe` | `[]` |
-| `target.vm.deny-capability` | list of capability names revoked in `--exe` | `[]` |
+| `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset of `flick run` and of `--exe` executables | `"all"` |
+| `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `flick run` and `--exe` | `[]` |
+| `target.vm.deny-capability` | list of capability names revoked in `flick run` and `--exe` | `[]` |
 | `target.vm.fuel` | positive integer string; maximum VM instruction/step fuel embedded into `--exe` | none |
 | `target.vm.heap-bytes` | positive integer string; maximum live VM heap byte budget embedded into `--exe` | none |
 | `target.vm.wall-time` | positive duration string (`"500ms"`, `"5s"`, `"2m"`, or milliseconds); wall-clock limit embedded into `--exe` | none |
@@ -484,6 +484,19 @@ one extension are `FLICK-P045`. `hooks = ["emit"]` lets its plugin rewrite the
 files `flick build` writes (see
 [plugins.md](../plugins/#rewriting-what-a-build-writes)), and `hooks = ["ir"]`
 the IR a build compiles (see [plugins.md](../plugins/#rewriting-the-ir)).
+
+A library that ships a plugin of the VM, which `flick run --target vm` links
+before the program starts, names the directory inside the library that holds
+its `component.wasm` and pin `vm-plugin.json` (see
+[plugins.md](../plugins/#a-package-that-ships-one)); a directory outside the
+library is `FLICK-P032`. It is apart from `plugin`, and a library may have both:
+
+```toml
+[package]
+name = "vm-fixture"
+version = "0.1.0"
+vm-plugin = "package"
+```
 
 `flick install` fetches each git or url library the manifests name, directly
 or through a library, into the package store (`FLICK_STORE`, else

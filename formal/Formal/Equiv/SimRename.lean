@@ -153,6 +153,6 @@ theorem Sim.rename {x : Pos} {a b : Tm} (h : Sim W x a b) :
     exact .projC hB hE (Tm.field_rename ξ hw) (hv.rename ξ) hv'.rename (Tm.NoIns.rename ξ hn) (ih ξ)
   | _ =>
     intro ξ; simp only [Tm.rename]
-    constructor <;> first | assumption | exact Tm.NoIns.rename _ ‹_› | apply_assumption
+    constructor! <;> first | assumption | exact Tm.NoIns.rename _ ‹_› | apply_assumption
 
 end Flick.Equiv

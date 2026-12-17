@@ -185,7 +185,7 @@ theorem Sim.subst {x : Pos} {a b : Tm} (h : Sim W x a b) :
       (Tm.NoIns.subst hn hσ.noIns)
   | _ =>
     intro σ σ' hσ; simp only [Tm.subst]
-    constructor <;> first
+    constructor! <;> first
       | assumption
       | (apply_assumption <;> first | exact hσ | exact hσ.lift _)
       | exact Tm.NoIns.subst ‹_› (hσ.lift _).noIns

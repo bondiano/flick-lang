@@ -17,6 +17,9 @@ const SCRATCH_MAX_NODES: u32 = 512;
 /// Scratch byte cap while materializing unsimplified closure environments.
 const SCRATCH_MAX_BYTES: u32 = 4_096;
 
+type MaterializeSuccess = (Expr, u32, u32);
+type MaterializeFailure = (StopReason, bool, Option<(u32, u32)>);
+
 impl<'a> PassCtx<'a, '_> {
     pub(super) fn materialize_outcome<'e>(
         &mut self,
@@ -25,22 +28,22 @@ impl<'a> PassCtx<'a, '_> {
         orig: ExprCost,
         removed_credit: u32,
         val: &Value<'_>,
-    ) -> Result<Expr, (StopReason, bool)>
+    ) -> Result<MaterializeSuccess, MaterializeFailure>
     where
         'a: 'e,
     {
         let limits = MaterializeLimits::from_config(self.config);
         if !contains_callable(val) {
             return match materialize(val, e.span, self.mat_ctx, limits) {
-                Err(reason) => Err((reason, true)),
+                Err(reason) => Err((reason, true, None)),
                 Ok(mat) => match check_profitability(orig, &mat, removed_credit, self.config) {
-                    Ok(()) => Ok(mat.expr),
-                    Err(reason) => Err((reason, true)),
+                    Ok(()) => Ok((mat.expr, mat.nodes, mat.bytes)),
+                    Err(reason) => Err((reason, true, Some((mat.nodes, mat.bytes)))),
                 },
             };
         }
         if matches!(val, Value::Callable(_)) && !self.should_materialize_callable(e, env) {
-            return Err((StopReason::Unmaterializable, true));
+            return Err((StopReason::Unmaterializable, true, None));
         }
         let scratch = MaterializeLimits {
             max_nodes: limits.max_nodes.max(SCRATCH_MAX_NODES),
@@ -54,10 +57,10 @@ impl<'a> PassCtx<'a, '_> {
             preserve_types: self.preserve_types,
         };
         let mut mat = materialize_with_closures(val, e.span, self.mat_ctx, &mut cctx, scratch)
-            .map_err(|reason| (reason, true))?;
+            .map_err(|reason| (reason, true, None))?;
         self.simplify_materialized(&mut mat.expr);
         if mat.expr == *e {
-            return Err((StopReason::Unmaterializable, true));
+            return Err((StopReason::Unmaterializable, true, None));
         }
         let cost = expr_cost(&mat.expr);
         mat.nodes = cost.nodes;
@@ -68,7 +71,9 @@ impl<'a> PassCtx<'a, '_> {
         } else {
             check_profitability(orig, &mat, removed_credit, self.config)
         };
-        verdict.map(|()| mat.expr).map_err(|reason| (reason, true))
+        verdict
+            .map(|()| (mat.expr, mat.nodes, mat.bytes))
+            .map_err(|reason| (reason, true, Some((mat.nodes, mat.bytes))))
     }
 
     fn should_materialize_callable<'e>(&mut self, e: &'e Expr, env: &Env<'e>) -> bool

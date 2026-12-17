@@ -29,10 +29,11 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 
 use crate::Known;
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, Item, ItemKind, Module, Pat};
 use flick_ir::TypeRef;
 
-use super::eval::{EvalConfig, EvalCounters, NoPrimitives, PrimitiveEval};
+use super::eval::{EvalConfig, EvalCounters, InlineTelemetry, NoPrimitives, PrimitiveEval};
 use super::walk::size;
 use super::{Arity, Generics};
 use candidates::CallLookup;
@@ -144,6 +145,8 @@ pub struct OptimizeReport {
     pub eval: EvalCounters,
     /// Per-module IR size and unified call-site inlining statistics.
     pub inline: ModuleInlineStats,
+    /// Automatic transient-session analysis counters for this target.
+    pub transient: super::transient::TransientStats,
 }
 
 /// Whether the surrounding expression preserves natural typed representations
@@ -230,6 +233,12 @@ pub trait InlineCost {
     fn specialize_prim_classes(&self) -> bool {
         true
     }
+
+    /// Persistent collection families with target edit-token transient session
+    /// support (`#1055`). Defaults to [`super::transient::TransientCaps::NONE`].
+    fn transient_caps(&self) -> super::transient::TransientCaps {
+        super::transient::TransientCaps::NONE
+    }
 }
 
 /// Default cost hook that keeps all JS-calibrated target-neutral decisions unchanged.
@@ -252,11 +261,14 @@ pub struct OptimizeContext<'a> {
     pub eval_config: &'a EvalConfig,
     pub primitives: &'a dyn PrimitiveEval,
     pub inline_cost: &'a dyn InlineCost,
+    /// Instance definitions and cross-module dictionary value visibility used
+    /// for bounded quantified dictionary normalization and specialization.
+    pub instances: &'a dyn InstanceLookup,
 }
 
 impl<'a> OptimizeContext<'a> {
-    /// Constructs a context with `NoPrimitives` and `NoInlineCost`, whose
-    /// evaluator sees only what `generics` gives.
+    /// Constructs a context with `NoPrimitives`, `NoInlineCost`, and
+    /// `NoInstanceLookup`, whose evaluator sees only what `generics` gives.
     pub fn minimal(
         exported: &'a dyn Fn(&str) -> bool,
         generics: Generics<'a>,
@@ -275,6 +287,7 @@ impl<'a> OptimizeContext<'a> {
             eval_config,
             primitives: &NoPrimitives,
             inline_cost: &NoInlineCost,
+            instances: &NoInstanceLookup,
         }
     }
 }
@@ -371,14 +384,25 @@ impl<'a> CostRound<'a> {
         body: &mut Expr,
         mode: ItemMode,
         ctx: &OptimizeContext<'_>,
+        instances: &dyn InstanceLookup,
         arities: Arity<'_>,
         preserve_types: bool,
         fresh: &mut usize,
         stats: &mut ModuleInlineStats,
         work: &mut InlineWorkState,
+        telemetry: Option<&mut InlineTelemetry>,
     ) -> bool {
-        let env = self.pass_env(ctx, arities, preserve_types);
-        run_walk(body, mode, WalkMode::FastOnly, &env, fresh, stats, work)
+        let env = self.pass_env(ctx, instances, arities, preserve_types);
+        run_walk(
+            body,
+            mode,
+            WalkMode::FastOnly,
+            &env,
+            fresh,
+            stats,
+            work,
+            telemetry,
+        )
     }
 
     /// Runs the unified call-site decision pass (fast paths for newly exposed
@@ -389,14 +413,25 @@ impl<'a> CostRound<'a> {
         body: &mut Expr,
         mode: ItemMode,
         ctx: &OptimizeContext<'_>,
+        instances: &dyn InstanceLookup,
         arities: Arity<'_>,
         preserve_types: bool,
         fresh: &mut usize,
         stats: &mut ModuleInlineStats,
         work: &mut InlineWorkState,
+        telemetry: Option<&mut InlineTelemetry>,
     ) -> bool {
-        let env = self.pass_env(ctx, arities, preserve_types);
-        run_walk(body, mode, WalkMode::Full, &env, fresh, stats, work)
+        let env = self.pass_env(ctx, instances, arities, preserve_types);
+        run_walk(
+            body,
+            mode,
+            WalkMode::Full,
+            &env,
+            fresh,
+            stats,
+            work,
+            telemetry,
+        )
     }
 
     /// Runs external built-in fast-path and shape-driven inlining on a
@@ -415,6 +450,7 @@ impl<'a> CostRound<'a> {
             consumed_once: &self.consumed_once,
             arities,
             lang,
+            instances: &NoInstanceLookup,
             primitives,
             inline_cost: &NoInlineCost,
             cost_enabled: false,
@@ -432,12 +468,14 @@ impl<'a> CostRound<'a> {
             fresh,
             &mut scratch_stats,
             &mut scratch_work,
+            None,
         )
     }
 
     fn pass_env<'p>(
         &'p self,
         ctx: &'p OptimizeContext<'p>,
+        instances: &'p dyn InstanceLookup,
         arities: Arity<'p>,
         preserve_types: bool,
     ) -> PassEnv<'p> {
@@ -446,6 +484,7 @@ impl<'a> CostRound<'a> {
             consumed_once: &self.consumed_once,
             arities,
             lang: ctx.lang,
+            instances,
             primitives: ctx.primitives,
             inline_cost: ctx.inline_cost,
             cost_enabled: self.cost_enabled,

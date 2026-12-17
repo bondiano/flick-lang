@@ -57,7 +57,8 @@ def isPreClosureSpec : BInstr → Bool
   | .unpackOwned .. | .performScalar ..
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
-  | .listGetBranch .. | .compareOrdBranch .. => false
+  | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
+  | .seqNextBranch .. => false
   | _ => true
 
 /-- Eligible image for `specializeClosures`: unique function IDs and no prior `.closureSpec`. -/
@@ -191,7 +192,7 @@ theorem getFunction_specializeClosures {bp : BProgram}
     (specializeClosures bp).getFunction code =
       (bp.getFunction code).map (specializeClosureFn bp) := by
   unfold specializeClosures
-  rw [if_pos hcan]
+  rw [ite_eq_left hcan]
   unfold BProgram.getFunction
   exact find?_map_snd_eq (fun a => a == code) (specializeClosureFn bp) bp.functions
 

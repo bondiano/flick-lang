@@ -80,7 +80,7 @@ theorem Ty.ren_eq (t : Ty) (ξ : Atom → Atom) : t.ren ξ = t.substT fun a => (
     | v i =>
       by_cases hi : i < k
       · simp [liftA, liftT, hi, Atom.ty]
-      · simp only [liftA, liftT, hi, if_false, Ty.up]
+      · simp only [liftA, liftT, hi, ite_false, Ty.up]
         cases ξ (.v (i - k)) <;> rfl
     | r p => simp only [liftA, liftT, Ty.up]; cases ξ (.r p) <;> rfl
   | _ => simp_all [Ty.ren, Ty.substT, Atom.ty]
@@ -155,7 +155,7 @@ theorem Ty.reach_up_up (k : Nat) (t : Ty) (a : Atom) : (t.up k).reach (a.up k) �
 theorem liftT_reach (k : Nat) (σ : Atom → Ty) (b a : Atom) :
     (liftT k σ b).reach (a.up k) ↔ ∃ c : Atom, b = c.up k ∧ (σ c).reach a := by
   rcases liftA_cases k id b with ⟨i, hi, rfl, -⟩ | ⟨c, rfl⟩
-  · simp only [liftT, hi, if_true, Ty.reach_tvar]
+  · simp only [liftT, hi, ite_true, Ty.reach_tvar]
     constructor
     · intro h; exact (Atom.up_ne hi h).elim
     · rintro ⟨c, h, -⟩; exact (Atom.up_ne hi h.symm).elim
@@ -279,7 +279,7 @@ theorem liftT_comp (k : Nat) (σ σ' : Atom → Ty) (a : Atom) :
   | v i =>
     by_cases hi : i < k
     · simp [liftT, hi, Ty.substT]
-    · simp only [liftT, hi, if_false]; exact Ty.up_comm _ k σ'
+    · simp only [liftT, hi, ite_false]; exact Ty.up_comm _ k σ'
   | r p => simp only [liftT]; exact Ty.up_comm _ k σ'
 
 theorem Ty.substT_comp (t : Ty) (σ σ' : Atom → Ty) :

@@ -3,7 +3,7 @@
 // pinned component of vm/tests/plugin-fixture, transpiled, runs the
 // fixture's image on Reference and the Engine with the results the native VM gives
 // (vm/flick-vm/tests/vm_plugins.rs), and a sandbox without `plugins` loads
-// none of it.
+// none of it. Both runs call one instance, so the second counts on.
 //
 // Usage: node vm/tools/wasm/plugins_check.mjs <flick> <flick_vm_wasm.wasm> [wasm-bindgen]
 // where the VM is built with `--features vm-plugins`.
@@ -37,6 +37,10 @@ try {
   const app = path.join(work, "app");
   cpSync(path.join(fixture, "src"), path.join(app, "src"), { recursive: true });
   cpSync(path.join(fixture, "flick.toml"), path.join(app, "flick.toml"));
+  // the package the app depends on by path: its bindings and component
+  for (const part of ["flick.toml", "flick", "package"]) {
+    cpSync(path.join(fixture, "plugin", part), path.join(app, "plugin", part), { recursive: true });
+  }
   const env = { ...process.env, FLICK_STD_PATH: process.env.FLICK_STD_PATH ?? path.join(root, "packages/std") };
   run(flick, ["build", "--target", "vm", "--out-dir", "dist"], { cwd: app, env });
   const image = readFileSync(findSingleFvm(path.join(app, "dist")));
@@ -54,8 +58,8 @@ try {
 
   const config = JSON.stringify({ capabilities: ["plugins"], hostMode: "deterministic" });
   const expected = {
-    0: "unprepared: hello, vm, 159\n",
-    1: "prepared: hello, vm, 159\n",
+    0: "unprepared: hello, vm, 159, calls 1 2\n",
+    1: "prepared: hello, vm, 159, calls 3 4\n",
   };
   for (const [tier, stdout] of Object.entries(expected)) {
     const result = JSON.parse(vm.run_image_with_plugins(image, Number(tier), [plugin], config));

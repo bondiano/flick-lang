@@ -167,8 +167,7 @@ impl<'a> Gen<'a> {
         let a = self.a;
         let raw = match &e.kind {
             ExprKind::Block(stmts, result) => {
-                self.emit_block_stmts(stmts, result);
-                return self.eval(result, want);
+                return self.eval_block_expr(e, stmts, result, want);
             }
             ExprKind::If(cond, then, other) => return self.if_expr(e, cond, then, other, want),
             ExprKind::Match(scrutinee, arms) => return self.match_expr(e, scrutinee, arms, want),
@@ -424,10 +423,12 @@ impl<'a> Gen<'a> {
 
     /// Emits `e` in tail position: its value is returned.
     pub(super) fn tail_expr(&mut self, e: &Expr) {
+        if self.try_exit_tail_session(e) {
+            return;
+        }
         match &e.kind {
             ExprKind::Block(stmts, result) => {
-                self.emit_block_stmts_tail(stmts, result);
-                self.tail_expr(result);
+                self.tail_block_expr(e, stmts, result);
             }
             ExprKind::If(cond, then, other) => {
                 let test = self.expr_bool(cond).doc;

@@ -119,6 +119,7 @@ impl<'a> Machine<'a, '_> {
         )?;
         self.export_safe = export_safe;
         self.active_globals.push(body);
+        self.record_body_enter(body);
         Ok(Control::Eval { expr: body, env })
     }
 
@@ -278,6 +279,7 @@ impl<'a> Machine<'a, '_> {
                     return self.make_closure(next_env, &[], params, body, export_safe);
                 }
                 self.enter_call_boundary(export_safe)?;
+                self.record_body_enter(body);
                 Ok(Control::Eval {
                     expr: body,
                     env: next_env,

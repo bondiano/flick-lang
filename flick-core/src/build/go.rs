@@ -350,7 +350,7 @@ pub(crate) fn unsupported(u: Unsupported) -> Diagnostic {
 
 /// The Go functions of the runtime the tables of the implicit packages bind
 /// JS exports to, read once.
-pub(crate) fn bindings() -> &'static Bindings {
+pub fn bindings() -> &'static Bindings {
     static BINDINGS: PerWorld<Bindings> = PerWorld::new();
     BINDINGS.get_or_init(|| Bindings::parse(types::implicit_go_bindings().map(|(.., text)| text)))
 }

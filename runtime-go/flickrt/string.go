@@ -66,13 +66,21 @@ func Concat(a, b Value) Value { return ConcatString(a.(string), b.(string)) }
 // ConcatString is Concat on unboxed Go strings, preserving WTF-8 surrogate
 // pair joining without boxing arguments or the result.
 func ConcatString(x, y string) string {
-	if len(x) >= 3 && len(y) >= 3 {
-		hi, n := decode(x[len(x)-3:])
-		lo, m := decode(y)
-		if n == 3 && m == 3 && hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF {
-			pair := 0x10000 + (hi-0xD800)<<10 + lo - 0xDC00
-			return x[:len(x)-3] + string(pair) + y[3:]
-		}
+	if len(x) >= 3 && len(y) >= 3 && x[len(x)-3] == 0xED && y[0] == 0xED {
+		return concatSurrogate(x, y)
+	}
+	if len(x)+len(y) < growFrom {
+		return x + y
+	}
+	return stringConcat(x, y)
+}
+
+func concatSurrogate(x, y string) string {
+	hi, n := decode(x[len(x)-3:])
+	lo, m := decode(y)
+	if n == 3 && m == 3 && hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF {
+		pair := 0x10000 + (hi-0xD800)<<10 + lo - 0xDC00
+		return x[:len(x)-3] + string(pair) + y[3:]
 	}
 	return stringConcat(x, y)
 }

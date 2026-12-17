@@ -35,6 +35,7 @@
 
 mod beta;
 pub mod cost;
+mod dead;
 pub mod devirt;
 mod eta;
 pub mod eval;
@@ -51,6 +52,7 @@ mod shape;
 mod simplify;
 mod specialize;
 mod sroa;
+pub mod transient;
 pub mod tuple_match;
 mod types;
 #[cfg(feature = "typed-ir")]
@@ -60,13 +62,23 @@ pub use cost::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding, ModuleInlineStats,
     NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, module_ir_nodes,
 };
+pub use eval::{
+    BodyKey, BodyStats, EvalDecision, EvalDecisionKind, EvalDecisionOutcome, EvalTelemetry,
+    InlineDecision, InlineDecisionOutcome, InlinePolicy, InlineTelemetry, IrShapeCounts,
+    OptimizeTelemetry, OptimizeTelemetryReport, count_expr_ir_shape, count_module_ir_shape,
+    stop_reason_str,
+};
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
+pub use transient::{TransientCaps, TransientPlan, TransientStats};
 pub use walk::{Arity, arity, rename};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
 pub use simplify::simplify;
@@ -74,7 +86,6 @@ use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
 use simplify::{flatten, pass, propagate_block as propagate};
 pub use specialize::{Generic, names_only};
-use walk::droppable;
 
 /// Rounds of inlining: a body inlined in the first may inline again.
 const ROUNDS: usize = 2;
@@ -143,8 +154,9 @@ pub fn optimize_legacy_bare(
         eval_config,
         primitives,
         inline_cost: &NoInlineCost,
+        instances: &NoInstanceLookup,
     };
-    optimize_inner(module, &ctx, false).eval
+    optimize_inner(module, &ctx, false, None).eval
 }
 
 /// [`optimize`], with explicit evaluator budgets and a target [`eval::PrimitiveEval`]
@@ -173,21 +185,56 @@ pub fn optimize_with_eval(
         eval_config,
         primitives,
         inline_cost: &NoInlineCost,
+        instances: &NoInstanceLookup,
     };
-    optimize_inner(module, &ctx, true).eval
+    optimize_inner(module, &ctx, true, None).eval
 }
 
 /// Optimizes `module` in place with both [`eval::PrimitiveEval`] and a target
 /// [`InlineCost`] model, returning evaluator and per-module inlining statistics;
 /// the evaluator runs the `definitions` of other modules, not only `generics`.
 pub fn optimize_with_cost(module: &mut Module, ctx: &OptimizeContext<'_>) -> OptimizeReport {
-    optimize_inner(module, ctx, true)
+    optimize_inner(module, ctx, true, None)
+}
+
+/// [`optimize_with_cost`] with opt-in deterministic evaluator and inlining
+/// telemetry plus wall-clock timings (#809, #869).
+pub fn optimize_with_telemetry(
+    module: &mut Module,
+    ctx: &OptimizeContext<'_>,
+) -> OptimizeTelemetryReport {
+    let shape_before = count_module_ir_shape(module);
+    let mut telemetry = OptimizeTelemetry {
+        shape_before,
+        ..OptimizeTelemetry::default()
+    };
+    let mut eval_wall_nanos = 0u64;
+    #[cfg(not(target_arch = "wasm32"))]
+    let total_start = Instant::now();
+    let report = optimize_inner(
+        module,
+        ctx,
+        true,
+        Some((&mut telemetry, &mut eval_wall_nanos)),
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    let total_wall_nanos = u64::try_from(total_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+    #[cfg(target_arch = "wasm32")]
+    let total_wall_nanos = 0u64;
+    telemetry.shape_after = count_module_ir_shape(module);
+    OptimizeTelemetryReport {
+        report,
+        telemetry,
+        eval_wall_nanos,
+        total_wall_nanos,
+    }
 }
 
 fn optimize_inner(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
     preserve_types: bool,
+    telemetry: Option<(&mut OptimizeTelemetry, &mut u64)>,
 ) -> OptimizeReport {
     let ir_nodes_before = module_ir_nodes(module);
     tuple_match::fold_tuple_matches(module);
@@ -204,9 +251,11 @@ fn optimize_inner(
         });
         (taken != NO_ARITY).then_some(taken)
     };
+    let instances = specialize::normalize::CombinedInstanceLookup::new(module, ctx.instances);
+    specialize::normalize::normalize_module_dicts(module, &instances);
     devirt::defaults(
         module,
-        &devirt::Lookup::new(module, ctx.generics, ctx.lang),
+        &devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, &instances),
         &mut fresh,
     );
     for item in &mut module.items {
@@ -223,6 +272,7 @@ fn optimize_inner(
         module,
         ctx.generics,
         ctx.lang,
+        &instances,
         preserve_types,
         ctx.inline_cost.specialize_prim_classes(),
     );
@@ -238,10 +288,11 @@ fn optimize_inner(
             ..ModuleInlineStats::default()
         },
         inline_work: cost::InlineWorkState::default(),
+        telemetry,
         preserve_types,
     };
     for _ in 0..ROUNDS {
-        run_round(module, ctx, &elsewhere, &mut state);
+        run_round(module, ctx, &instances, &elsewhere, &mut state);
     }
     #[cfg(feature = "typed-ir")]
     let own: HashMap<String, usize> = module
@@ -272,35 +323,40 @@ fn optimize_inner(
             lazy::localize(body, ctx.lang);
         }
     }
-    unused_items(module, ctx.exported);
+    dead::unused_items(module, ctx.exported);
     #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
+    let transient =
+        transient::analyze_module_stats(module, ctx.lang, ctx.inline_cost.transient_caps());
     OptimizeReport {
         eval: state.counters,
         inline: state.inline_stats,
+        transient,
     }
 }
 
-struct RoundState {
+struct RoundState<'t> {
     fresh: usize,
     module_steps: u32,
     retries: eval::RetryTracker,
     counters: eval::EvalCounters,
     inline_stats: ModuleInlineStats,
     inline_work: cost::InlineWorkState,
+    telemetry: Option<(&'t mut OptimizeTelemetry, &'t mut u64)>,
     preserve_types: bool,
 }
 
 fn run_round(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
+    instances: &dyn InstanceLookup,
     elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState,
+    st: &mut RoundState<'_>,
 ) {
     eta::module(module, elsewhere);
     constants(module, ctx.lang, st.preserve_types);
-    let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
+    let lookup = devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, instances);
     let own: HashMap<String, usize> = module
         .items
         .iter()
@@ -324,11 +380,13 @@ fn run_round(
                 body,
                 mode,
                 ctx,
+                instances,
                 &arities,
                 st.preserve_types,
                 &mut st.fresh,
                 &mut st.inline_stats,
                 &mut st.inline_work,
+                st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
             );
             project::projections(
                 body,
@@ -344,11 +402,13 @@ fn run_round(
                     body,
                     mode,
                     ctx,
+                    instances,
                     &arities,
                     st.preserve_types,
                     &mut st.fresh,
                     &mut st.inline_stats,
                     &mut st.inline_work,
+                    st.telemetry.as_mut().map(|(t, _)| &mut t.inline),
                 );
                 if !(inlined
                     | known::branches(body, &mut st.fresh)
@@ -364,7 +424,7 @@ fn run_round(
             }
         }
     }
-    run_eval_pass(module, ctx, &cost_round, &arities, st);
+    run_eval_pass(module, ctx, instances, &cost_round, &arities, st);
     for item in &mut module.items {
         for body in bodies(item) {
             if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
@@ -378,12 +438,15 @@ fn run_round(
 fn run_eval_pass(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
+    instances: &dyn InstanceLookup,
     inliner: &cost::CostRound<'_>,
     arities: &dyn Fn(&str, &str) -> Option<usize>,
-    st: &mut RoundState,
+    st: &mut RoundState<'_>,
 ) {
-    let eval_lookup = devirt::Lookup::new(module, ctx.definitions, ctx.lang);
-    if eval::run_module_pass_with_opt(
+    #[cfg(not(target_arch = "wasm32"))]
+    let eval_start = st.telemetry.as_ref().map(|_| Instant::now());
+    let eval_lookup = devirt::Lookup::with_instances(module, ctx.definitions, ctx.lang, instances);
+    let changed = eval::run_module_pass_with_opt(
         module,
         ctx.exported,
         &eval_lookup,
@@ -397,9 +460,16 @@ fn run_eval_pass(
         &mut st.module_steps,
         &mut st.retries,
         &mut st.counters,
+        st.telemetry.as_mut().map(|(t, _)| &mut t.eval),
         &mut st.fresh,
         st.preserve_types,
-    ) {
+    );
+    #[cfg(not(target_arch = "wasm32"))]
+    if let (Some(start), Some((_, nanos))) = (eval_start, st.telemetry.as_mut()) {
+        let elapsed = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        **nanos = nanos.saturating_add(elapsed);
+    }
+    if changed {
         for item in &mut module.items {
             for body in bodies(item) {
                 simplify_with(body, arities, ctx.lang, st.preserve_types);
@@ -457,47 +527,12 @@ fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], pres
     e.each_child_mut(&mut |c| replace_globals(c, module, literals, preserve_types));
 }
 
-/// Drops private top-level values nothing reaches whose definition shows
-/// nothing when the module loads.
-fn unused_items(module: &mut Module, exported: &dyn Fn(&str) -> bool) {
-    loop {
-        let mut used = BTreeSet::new();
-        for item in &module.items {
-            item.each_body(&mut |e| globals(e, &module.name, &mut used));
-        }
-        let before = module.items.len();
-        module.items.retain(|item| match &item.kind {
-            ItemKind::Value {
-                name, dicts, body, ..
-            } => {
-                exported(name)
-                    || name.contains('$')
-                    || used.contains(name)
-                    || !(dicts.is_empty() && droppable(body))
-            }
-            _ => true,
-        });
-        if module.items.len() == before {
-            return;
-        }
-    }
-}
-
-fn globals(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-    {
-        out.insert(name.clone());
-    }
-    e.each_child(&mut |c| globals(c, module, out));
-}
-
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
 mod flatten_tests;
+#[cfg(all(test, feature = "typed-ir"))]
+mod quantified_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
 #[cfg(all(test, feature = "typed-ir"))]

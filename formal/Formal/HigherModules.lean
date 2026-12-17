@@ -154,26 +154,26 @@ def localDictionary (scopes : List Scope) (key : String) : Option Code :=
     | some dictionary => some dictionary
     | none => localDictionary rest key
 
-def dictionary (given : Scope) (locals : List Scope) (global : Scope) (key : String) : Option Code :=
-  match given key with
+def dictionary (givenScope : Scope) (locals : List Scope) (global : Scope) (key : String) : Option Code :=
+  match givenScope key with
   | some explicit => some explicit
   | none => match localDictionary locals key with
     | some selected => some selected
     | none => global key
 
-theorem explicit_dictionary_wins (given global : Scope) (locals : List Scope)
-    (key : String) (code : Code) (explicit : given key = some code) :
-    dictionary given locals global key = some code := by
+theorem explicit_dictionary_wins (givenScope global : Scope) (locals : List Scope)
+    (key : String) (code : Code) (explicit : givenScope key = some code) :
+    dictionary givenScope locals global key = some code := by
   simp [dictionary, explicit]
 
-theorem inner_dictionary_wins (given inner global : Scope) (outer : List Scope)
-    (key : String) (code : Code) (noGiven : given key = none) (hasLocal : inner key = some code) :
-    dictionary given (inner :: outer) global key = some code := by
+theorem inner_dictionary_wins (givenScope inner global : Scope) (outer : List Scope)
+    (key : String) (code : Code) (noGiven : givenScope key = none) (hasLocal : inner key = some code) :
+    dictionary givenScope (inner :: outer) global key = some code := by
   simp [dictionary, localDictionary, noGiven, hasLocal]
 
-theorem dictionary_falls_back_to_global (given global : Scope) (locals : List Scope)
-    (key : String) (noGiven : given key = none) (noLocal : localDictionary locals key = none) :
-    dictionary given locals global key = global key := by
+theorem dictionary_falls_back_to_global (givenScope global : Scope) (locals : List Scope)
+    (key : String) (noGiven : givenScope key = none) (noLocal : localDictionary locals key = none) :
+    dictionary givenScope locals global key = global key := by
   simp [dictionary, noGiven, noLocal]
 
 end Flick.Modules.HigherOrder

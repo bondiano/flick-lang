@@ -1,0 +1,15 @@
+schema-version = 1
+
+# The Flick bindings of the VM plugin `vm_fixture` and its pinned component,
+# which `flick run --target vm` links before the program starts.
+[package]
+name = "vm-fixture"
+version = "0.1.0"
+vm-plugin = "package"
+
+[project]
+kind = "lib"
+source-dir = "flick"
+
+[dependencies]
+std = "0.3.0"

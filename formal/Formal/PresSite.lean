@@ -276,13 +276,13 @@ theorem root_field {root Ψ Θ Ef o w f c v t φ} (hroot : RootTy S root) (hr₀
   -- the root answers every argument of its service: its record is over the parameters
   have ft := (field_typ hwt hf (S.op_field _ _ _ _ hop hne)).substT (instT us)
     (Fits.noIns (fun h => hwt.noIns hwv (matchP_below.field_has hf h)) fun _ => rfl)
-  simp only [Flick.J.substT, List.map_nil, Facts.none_substT, Ty.substT, Ty.isStage, if_true,
+  simp only [Flick.J.substT, List.map_nil, Facts.none_substT, Ty.substT, Ty.isStage, ite_true,
     Caps.none_substT, Stage.substT_pure] at ft
   have ft' := (ft.cut (Entails.none Θ)).weakenStore Ψ
   simp only [List.nil_append] at ft'
   obtain ⟨_, _, _, _, h, la, lψ, lt, -⟩ := hT'.arrow_left
   cases h
-  simp only [reduceCtorEq, if_false] at lt
+  simp only [reduceCtorEq, ite_false] at lt
   exact .app (ft'.sub ⟨LeLive.refl, Stage.pure_le _⟩) (hx.sub ⟨la, Stage.le_refl _⟩)
     ((Stage.use_none _).symm ▸
       Stage.none_le (Stage.use_rt_le_ne_pure (Stage.le_trans lψ hψ))) (lt.trans hT)

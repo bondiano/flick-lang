@@ -328,6 +328,17 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
             | some d => (jump f1 somePc).setLocal d .unit
             | none => jump f1 somePc
           .pure .intrinsic_pure { s with heap := h3, frames := f2 :: rest }
+  | .stringCharCodeAtBranch dst index string somePc _nonePc =>
+      match takeLocals f [index, string] with
+      | none => .pure .intrinsic_pure ({ s with frames := f :: rest }.halt (.fault .invalidLocal))
+      | some (vs, f1) =>
+          let h1 := s.heap.dropVals dropFuelConst vs
+          let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
+          let h3 := h2.dropVal dropFuelConst res
+          let f2 := match dst with
+            | some d => (jump f1 somePc).setLocal d .unit
+            | none => jump f1 somePc
+          .pure .intrinsic_pure { s with heap := h3, frames := f2 :: rest }
   | .compareOrdBranch left right ltPc _eqPc _gtPc =>
       match takeLocals f [left, right] with
       | none => .pure .intrinsic_pure ({ s with frames := f :: rest }.halt (.fault .invalidLocal))
@@ -336,6 +347,33 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
           let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
           let h3 := h2.dropVal dropFuelConst res
           .pure .intrinsic_pure { s with heap := h3, frames := jump f1 ltPc :: rest }
+  | .seqNextBranch dst iter somePc _nonePc _fallbackPc =>
+      let sBase := { s with frames := f :: rest }
+      match f.takeLocal iter with
+      | some (.iter iid, f1) =>
+          match sBase.getIter iid with
+          | some ⟨_, v :: vs⟩ =>
+              let (h1, someVal) := sBase.heap.alloc (.tagged 1 1 [v] none)
+              let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
+              let h3 := (h2.dropVal dropFuelConst res).dropVal dropFuelConst someVal
+              let f2 := match dst with
+                | some d => (jump f1 somePc).setLocal d .unit
+                | none => jump f1 somePc
+              .pure .op_seq_next
+                { sBase.setIter ⟨iid, vs⟩ with heap := h3, frames := f2 :: rest }
+          | some ⟨_, []⟩ =>
+              let (h1, noneVal) := sBase.heap.alloc (.tagged 0 0 [] none)
+              let (h2, res) := h1.alloc (.tagged 0 1 [.bool true] none)
+              let h3 := (h2.dropVal dropFuelConst res).dropVal dropFuelConst noneVal
+              let f2 := match dst with
+                | some d => (jump f1 somePc).setLocal d .unit
+                | none => jump f1 somePc
+              .pure .op_seq_next { sBase with heap := h3, frames := f2 :: rest }
+          | none => .pure .op_seq_next (sBase.halt (.fault .typeError))
+      | some (v, _) =>
+          .pure .op_seq_next
+            ({ sBase with heap := sBase.heap.dropVal dropFuelConst v }.halt (.fault .typeError))
+      | none => .pure .op_seq_next (sBase.halt (.fault .invalidLocal))
   | _ => .stuck
 
 end Flick.Bytecode

@@ -77,6 +77,7 @@ impl Instr {
             | Self::Yield { value: src, .. }
             | Self::SeqOpen { source: src, .. }
             | Self::SeqNext { iterator: src, .. }
+            | Self::SeqNextBranch { iterator: src, .. }
             | Self::SeqOfList { list: src, .. }
             | Self::SeqToList { seq: src, .. }
             | Self::RefMake { src, .. }
@@ -169,6 +170,11 @@ impl Instr {
             | Self::ListGetBranch {
                 index: left,
                 list: right,
+                ..
+            }
+            | Self::StringCharCodeAtBranch {
+                index: left,
+                string: right,
                 ..
             }
             | Self::CompareOrdBranch { left, right, .. } => {
@@ -477,7 +483,9 @@ impl Instr {
                     None
                 }
             }
-            Self::ListGetBranch { dst, .. } => *dst,
+            Self::ListGetBranch { dst, .. }
+            | Self::StringCharCodeAtBranch { dst, .. }
+            | Self::SeqNextBranch { dst, .. } => *dst,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]

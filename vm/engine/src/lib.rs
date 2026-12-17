@@ -112,6 +112,7 @@ mod opt_scalarize_call;
 mod opt_scalarize_match;
 mod opt_scalarize_ret;
 mod opt_scalarize_synth;
+mod opt_seq_next;
 mod opt_short_apply;
 mod opt_short_body;
 mod opt_slots;

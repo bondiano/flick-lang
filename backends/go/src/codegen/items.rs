@@ -32,6 +32,8 @@ impl<'a> Gen<'a> {
         self.go_types.clear();
         self.clear_schema_locals();
         self.local_funcs.clear();
+        self.active_sessions.clear();
+        self.in_go_loop = false;
         // whether the declaration made now holds a `//line` directive
         let lines = self.lines;
         match &item.kind {

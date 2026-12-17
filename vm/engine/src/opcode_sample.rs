@@ -540,12 +540,26 @@ impl InstrKind {
                 some_pc: pc1,
                 none_pc: pc2,
             },
+            Self::StringCharCodeAtBranch => Instr::StringCharCodeAtBranch {
+                dst: if fuzz { Some(dst) } else { None },
+                index: s1,
+                string: s2,
+                some_pc: pc1,
+                none_pc: pc2,
+            },
             Self::CompareOrdBranch => Instr::CompareOrdBranch {
                 left: s1,
                 right: s2,
                 lt_pc: pc1,
                 eq_pc: pc2,
                 gt_pc: pc1,
+            },
+            Self::SeqNextBranch => Instr::SeqNextBranch {
+                dst: if fuzz { Some(dst) } else { None },
+                iterator: s1,
+                some_pc: pc1,
+                none_pc: pc2,
+                fallback_pc: pc1,
             },
         }
     }

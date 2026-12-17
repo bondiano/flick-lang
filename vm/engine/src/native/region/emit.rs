@@ -24,7 +24,7 @@ use super::emit_calls::emit_function_body;
 use super::facts::RegionFacts;
 use super::layout::{
     ARENA_INITIAL_PAGES, ARENA_MAX_PAGES, ARENA_START, BAILOUT_GUARD, HOOK_FORCE_GUARD,
-    HOOK_FORCE_TRAP, OBJ_STRING, RegionTables, val_uninit,
+    HOOK_FORCE_TRAP, OBJ_FLAG_STRING_ASCII, OBJ_STRING, RegionTables, val_uninit,
 };
 use super::select::RegionPlan;
 use crate::opcode::Prepared as EnginePrepared;
@@ -442,7 +442,12 @@ fn build_static_string_data(tables: &mut RegionTables) -> (Vec<u8>, i32) {
         offsets.push(offset);
         let bytes = s.as_bytes();
         let len_u32 = u32::try_from(bytes.len()).expect("static string len u32");
-        data.extend_from_slice(&OBJ_STRING.to_le_bytes());
+        let hdr = if s.is_ascii() {
+            OBJ_STRING | OBJ_FLAG_STRING_ASCII
+        } else {
+            OBJ_STRING
+        };
+        data.extend_from_slice(&hdr.to_le_bytes());
         data.extend_from_slice(&len_u32.to_le_bytes());
         data.extend_from_slice(bytes);
         while data.len() % 8 != 0 {

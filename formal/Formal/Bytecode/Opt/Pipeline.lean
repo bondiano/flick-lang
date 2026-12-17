@@ -1,39 +1,42 @@
 import Formal.Bytecode.Opt.OwnedProj
-import Formal.Bytecode.Opt.CompareOrdBranch
+import Formal.Bytecode.Opt.SeqNext
 
 /-!
-# End-to-End 11-Pass Bytecode Preparation Pipeline Soundness (`#981` + `#1819` + `#1855` + `#1858` + `#1849`)
+# End-to-End 13-Pass Bytecode Preparation Pipeline Soundness (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112`)
 
-Chains all eleven bytecode preparation passes (`poolClosedDicts`,
+Chains all thirteen bytecode preparation passes (`poolClosedDicts`,
 `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
 `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
-`optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, and
-`optimizeCompareOrd`) into `optimizeAll` and proves bidirectional
-trace-and-outcome simulation (`optimizeAll_sim`) and end-to-end composition
-with `#980` (`optimizeAll_translate_correct`).
+`optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`,
+`optimizeCompareOrd`, `optimizeCharCodeAt`, and `optimizeSeqNext`) into
+`optimizeAll` and proves bidirectional trace-and-outcome simulation
+(`optimizeAll_sim`) and end-to-end composition with `#980`
+(`optimizeAll_translate_correct`).
 -/
 
 namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
-/-- Full `#981` + `#1819` + `#1855` + `#1858` + `#1849` bytecode preparation
-optimization pipeline composing all eleven passes. -/
+/-- Full `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112`
+bytecode preparation optimization pipeline composing all thirteen passes. -/
 def optimizeAll (bp : BProgram) : BProgram :=
-  optimizeCompareOrd
-    (optimizeListGet
-      (optimizeJoinCalls
-        (optimizeScalarizeCalls
-          (optimizeDirectCalls
-            (optimizeTryUnitArm
-              (optimizeScalarHandlers
-                (optimizeOwnedProj
-                  (inlineShortApplies
-                    (specializeClosures
-                      (poolClosedDicts bp))))))))))
+  optimizeSeqNext
+    (optimizeCharCodeAt
+      (optimizeCompareOrd
+        (optimizeListGet
+          (optimizeJoinCalls
+            (optimizeScalarizeCalls
+              (optimizeDirectCalls
+                (optimizeTryUnitArm
+                  (optimizeScalarHandlers
+                    (optimizeOwnedProj
+                      (inlineShortApplies
+                        (specializeClosures
+                          (poolClosedDicts bp))))))))))))
 
-/-- Bidirectional simulation for the complete 11-pass preparation pipeline
-(`#981` + `#1819` + `#1855` + `#1858` + `#1849`). -/
+/-- Bidirectional simulation for the complete 13-pass preparation pipeline
+(`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112`). -/
 theorem optimizeAll_sim (bp : BProgram) : PassSim bp (optimizeAll bp) := by
   unfold optimizeAll
   exact
@@ -47,11 +50,13 @@ theorem optimizeAll_sim (bp : BProgram) : PassSim bp (optimizeAll bp) := by
                   (PassSim.trans (scalarizeCall_sim _)
                     (PassSim.trans (joinCalls_sim _)
                       (PassSim.trans (listGet_sim _)
-                        (compareOrd_sim _))))))))))
+                        (PassSim.trans (compareOrd_sim _)
+                          (PassSim.trans (charCodeAt_sim _)
+                            (seqNext_sim _))))))))))))
 
 /-- End-to-end correctness of `Flick.Bytecode.translate` (`#980`) composed with
-the complete 11-pass `#981` + `#1819` + `#1855` + `#1858` + `#1849` bytecode
-preparation optimization pipeline. -/
+the complete 13-pass `#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112`
+bytecode preparation optimization pipeline. -/
 theorem optimizeAll_translate_correct {p : Program} {bp : BProgram}
     (htr : translate p = .ok bp)
     {s m : State} {code : CodeId} {args : List Val}

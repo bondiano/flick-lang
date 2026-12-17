@@ -59,14 +59,14 @@ theorem armτ_γ {m n L D G : Nat} {γ δ : Nat → Nat} {ρ : Nat → Dict} (hD
   subst hGl hDl
   unfold cγ armτ aγ
   by_cases hx : x < Gl.length
-  · simp only [hx, if_true, show Dl.length + x < Dl.length + Gl.length by omega,
+  · simp only [hx, ite_true, show Dl.length + x < Dl.length + Gl.length by omega,
       show ¬ Dl.length + x < m by omega, show ¬ Dl.length + x < m + L by omega,
-      show ¬ Dl.length + x < Dl.length by omega, if_false]
+      show ¬ Dl.length + x < Dl.length by omega, ite_false]
     by_cases hn : x < n
     · simp [hn, show Dl.length + x < Dl.length + n by omega]
-    · simp only [hn, show ¬ Dl.length + x < Dl.length + n by omega, if_false,
+    · simp only [hn, show ¬ Dl.length + x < Dl.length + n by omega, ite_false,
         show Dl.length + x - Dl.length - n = x - n by omega]
-  · simp only [hx, if_false, show ¬ Dl.length + Gl.length + 2 * x < Dl.length + Gl.length by omega]
+  · simp only [hx, ite_false, show ¬ Dl.length + Gl.length + 2 * x < Dl.length + Gl.length by omega]
     rw [show Dl.length + Gl.length + 2 * x - (Dl.length + Gl.length) = 2 * x by omega]
     simp
 
@@ -76,16 +76,16 @@ theorem armτ_δ {m n L D G : Nat} {γ δ : Nat → Nat} {ρ : Nat → Dict} (hc
   subst hGl hDl
   unfold cδ armτ
   by_cases hk : k < Dl.length
-  · simp only [hk, if_true, show k < Dl.length + Gl.length by omega]
+  · simp only [hk, ite_true, show k < Dl.length + Gl.length by omega]
     by_cases hm : k < m
     · simp [hm, dsub, show k < m + L by omega, trDt, aδ]
     · by_cases hL : k < m + L
       · simp [hm, hL, dsub, trDt, aδ]
-      · simp only [hm, hL, if_false, dsub]
+      · simp only [hm, hL, ite_false, dsub]
         exact trDt_below (hcl _)
-  · simp only [hk, if_false, show ¬ Dl.length + Gl.length + 2 * k + 1 < Dl.length + Gl.length by omega]
+  · simp only [hk, ite_false, show ¬ Dl.length + Gl.length + 2 * k + 1 < Dl.length + Gl.length by omega]
     rw [show Dl.length + Gl.length + 2 * k + 1 - (Dl.length + Gl.length) = 2 * k + 1 by omega]
-    simp only [show (2 * k + 1) % 2 ≠ 0 by omega, if_false, show (2 * k + 1) / 2 = k by omega]
+    simp only [show (2 * k + 1) % 2 ≠ 0 by omega, ite_false, show (2 * k + 1) / 2 = k by omega]
 
 theorem PatsTy.vars : ∀ (xs : List Flick.Ty), PatsTy S (List.replicate xs.length .var) xs xs
   | [] => .nil
@@ -129,22 +129,22 @@ theorem has_caseK (hR : Real P S N) {Γ : List TSch} {Δl Δ : List Cn} {e b r :
     have hjl := tbu.frees j hj
     simp only [canonC, List.length_append, List.length_map] at hjl
     unfold armτ at hτ
-    rw [if_pos (by omega)] at hτ
+    rw [ite_eq_left (by omega)] at hτ
     by_cases h₁ : j < c.ctx.length
-    · rw [if_pos h₁] at hτ; simp only [Flick.Tm.Free] at hτ; omega
-    · rw [if_neg h₁] at hτ
+    · rw [ite_eq_left h₁] at hτ; simp only [Flick.Tm.Free] at hτ; omega
+    · rw [ite_eq_right h₁] at hτ
       by_cases h₂ : j < c.ctx.length + Δl.length
-      · rw [if_pos h₂] at hτ; simp only [Flick.Tm.Free] at hτ
+      · rw [ite_eq_left h₂] at hτ; simp only [Flick.Tm.Free] at hτ
         have := lt_of_some (l := Γc) (i := δ (j - c.ctx.length)) (by
           rw [hc.dict, List.getElem?_map, List.getElem?_eq_getElem (by omega)]; rfl)
         omega
-      · rw [if_neg h₂] at hτ
+      · rw [ite_eq_right h₂] at hτ
         by_cases h₃ : j < (armΔ c θ (Δl ++ Δ)).length
-        · rw [if_pos h₃] at hτ; exact absurd hτ (trDt_noFree (hcl _) i)
-        · rw [if_neg h₃] at hτ
+        · rw [ite_eq_left h₃] at hτ; exact absurd hτ (trDt_noFree (hcl _) i)
+        · rw [ite_eq_right h₃] at hτ
           by_cases h₄ : j < (armΔ c θ (Δl ++ Δ)).length + c.fields.length
-          · rw [if_pos h₄] at hτ; simp only [Flick.Tm.Free] at hτ; omega
-          · rw [if_neg h₄] at hτ; simp only [Flick.Tm.Free] at hτ
+          · rw [ite_eq_left h₄] at hτ; simp only [Flick.Tm.Free] at hτ; omega
+          · rw [ite_eq_right h₄] at hτ; simp only [Flick.Tm.Free] at hτ
             have := lt_of_some (l := Γc) (i := γ (j - (armΔ c θ (Δl ++ Δ)).length - c.fields.length))
               (by rw [hc.var, List.getElem?_map, List.getElem?_eq_getElem (by omega)]; rfl)
             omega

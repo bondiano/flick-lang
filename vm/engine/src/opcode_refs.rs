@@ -136,7 +136,9 @@ impl Instr {
             Self::TailCallDirect(_) => InstrKind::TailCallDirect,
             Self::ReturnMulti { .. } => InstrKind::ReturnMulti,
             Self::ListGetBranch { .. } => InstrKind::ListGetBranch,
+            Self::StringCharCodeAtBranch { .. } => InstrKind::StringCharCodeAtBranch,
             Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
+            Self::SeqNextBranch { .. } => InstrKind::SeqNextBranch,
         }
     }
 
@@ -278,7 +280,9 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::ListGetBranch { .. }
+            | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
+            | Self::SeqNextBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -427,7 +431,9 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::ListGetBranch { .. }
+            | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
+            | Self::SeqNextBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }

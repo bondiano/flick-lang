@@ -21,10 +21,10 @@ theorem SubR.inst {vs ws : List Tm}
   unfold Flick.inst
   have hl := h.length
   by_cases hi : i < vs.length
-  · rw [dif_pos hi, dif_pos (hl ▸ hi)]
+  · rw [dite_eq_left hi, dite_eq_left (hl ▸ hi)]
     obtain ⟨hs, hn, hva, hvb⟩ := h.get i hi (hl ▸ hi)
     exact ⟨hs, hn, .inr hva, .inr hvb⟩
-  · rw [dif_neg hi, dif_neg (hl ▸ hi), hl]
+  · rw [dite_eq_right hi, dite_eq_right (hl ▸ hi), hl]
     exact ⟨fun _ hy => .var hy, by simp [Tm.NoIns, Tm.Has], .inl ⟨_, rfl⟩, .inl ⟨_, rfl⟩⟩
 
 /-- A value as a substituted term. -/

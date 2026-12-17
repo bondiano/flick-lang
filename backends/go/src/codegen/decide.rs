@@ -1,12 +1,6 @@
-//! The arms of a `match` through its decision graph
-//! ([`flick_backend_support::decision`]): each test of the scrutinee is made
-//! once for all the arms that need it, an `if` that ends in an arm's body,
-//! a jump or a failure, so the next test is what runs when it does not hold.
-//! An arm the graph reaches from more than one branch has its body written
-//! once after the tests: each branch assigns its names, declared before the
-//! tests, and goes there with `goto`. Every body ends in a `return`, or a
-//! `break` out of the loop of a `match` with a result, and the decision
-//! code is a block of its own, so no `goto` passes a declaration.
+//! Match arm lowering via [`flick_backend_support::decision`]: each scrutinee
+//! test runs once; shared arm bodies emit once behind a `goto` label, and
+//! loop-backed modes (`Assign`, `Discard`, `Linear`) terminate arms with `break`.
 
 use std::collections::HashMap;
 
@@ -14,6 +8,7 @@ use flick_pretty::{Document, docvec};
 
 use super::go_type::{GoType, OptCon, Typed};
 use super::layout::{StmtItem, block, statement};
+use super::transient_emit::ActiveSession;
 use super::tuple::OrdCon;
 use super::{Gen, names};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Test};
@@ -28,11 +23,16 @@ pub(super) enum ArmOut<'a> {
     Assign(&'a str, Option<GoType>),
     /// Statement/discard position: each arm discards its body and `break`s.
     Discard,
+    /// Transient linear step: updates `sess` in place and `break`s.
+    Linear(Box<ActiveSession<'a>>, &'a str, bool),
 }
 
 impl ArmOut<'_> {
     pub(super) fn uses_loop(&self) -> bool {
-        matches!(self, ArmOut::Assign(..) | ArmOut::Discard)
+        matches!(
+            self,
+            ArmOut::Assign(..) | ArmOut::Discard | ArmOut::Linear(..)
+        )
     }
 }
 
@@ -166,6 +166,10 @@ impl<'a> Gen<'a> {
             }
             ArmOut::Discard => {
                 self.discard(body);
+                self.emit("break");
+            }
+            ArmOut::Linear(s, n, iv) => {
+                self.emit_linear_step(s, body, n, *iv);
                 self.emit("break");
             }
             ArmOut::Return => self.tail_expr(body),
@@ -445,6 +449,9 @@ impl<'a> Gen<'a> {
                         self.emit(docvec![a, *r, " = ", v]);
                     }
                     ArmOut::Discard => self.discard(&w.arms[*arm].body),
+                    ArmOut::Linear(s, n, iv) => {
+                        self.emit_linear_step(s, &w.arms[*arm].body, n, *iv);
+                    }
                     ArmOut::Return => {
                         unreachable!("emit_if_tree is only used for loop-backed modes")
                     }

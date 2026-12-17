@@ -328,6 +328,38 @@ theorem listGetBranch_step_safe_in {Bad : CodeId → Nat → Prop}
             obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
       · exact hrest g hg
 
+theorem stringCharCodeAtBranch_step_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat}
+    {scDst : Option Local} {scIdx scStr scSome scNone : Nat}
+    (hfpc : f.pc = some (code, pcNext))
+    (hsome_ok : ¬ Bad code scSome)
+    (hframes : FramesSafe Bad (f :: rest))
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOpt bp s f rest (.stringCharCodeAtBranch scDst scIdx scStr scSome scNone)) := by
+  simp only [stepOpt]
+  cases ht : takeLocals f [scIdx, scStr] with
+  | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+  | some p =>
+      rcases p with ⟨vs, f1⟩
+      have hpc1 : f1.pc = some (code, pcNext) := (takeLocals_pc ht).trans hfpc
+      refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+      intro g hg; simp only [List.mem_cons] at hg
+      rcases hg with rfl | hg
+      · cases scDst with
+        | none =>
+            intro c pc hp
+            simp [jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+        | some d =>
+            intro c pc hp
+            simp [Frame.setLocal, jump, hpc1] at hp
+            obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+      · exact hrest g hg
+
 theorem compareOrdBranch_step_safe_in {Bad : CodeId → Nat → Prop}
     {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
     {code : CodeId} {pcNext : Nat}
@@ -353,5 +385,57 @@ theorem compareOrdBranch_step_safe_in {Bad : CodeId → Nat → Prop}
         simp [jump, hpc1] at hp
         obtain ⟨rfl, rfl⟩ := hp; exact hlt_ok
       · exact hrest g hg
+
+theorem seqNextBranch_step_safe_in {Bad : CodeId → Nat → Prop}
+    {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}
+    {code : CodeId} {pcNext : Nat}
+    {snDst : Option Local} {snIter snSome snNone snFb : Nat}
+    (hfpc : f.pc = some (code, pcNext))
+    (hsome_ok : ¬ Bad code snSome)
+    (hframes : FramesSafe Bad (f :: rest))
+    (hrest : FramesSafe Bad rest)
+    (hms : ModeSafe Bad s.mode)
+    (hcs : ∀ p ∈ s.continuations, ContSafe Bad p.2)
+    (hfbs : ∀ fb ∈ s.fibers, FramesSafe Bad fb.frames) :
+    ActionSafe Bad (stepOpt bp s f rest (.seqNextBranch snDst snIter snSome snNone snFb)) := by
+  simp only [stepOpt]
+  cases ht : f.takeLocal snIter with
+  | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+  | some p =>
+      rcases p with ⟨v, f1⟩
+      have hpc1 : f1.pc = some (code, pcNext) := (takeLocal_pc ht).trans hfpc
+      cases v with
+      | iter iid =>
+          dsimp only
+          cases State.getIter { s with frames := f :: rest } iid with
+          | none => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
+          | some it =>
+              rcases it with ⟨_, elems⟩
+              cases elems with
+              | nil =>
+                  refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+                  intro g hg; simp only [List.mem_cons] at hg
+                  rcases hg with rfl | hg
+                  · cases snDst with
+                    | none =>
+                        intro c pc hp; simp [jump, hpc1] at hp
+                        obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+                    | some d =>
+                        intro c pc hp; simp [Frame.setLocal, jump, hpc1] at hp
+                        obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+                  · exact hrest g hg
+              | cons _ _ =>
+                  refine actionSafe_pure ⟨?_, hms, hcs, hfbs⟩
+                  intro g hg; simp only [List.mem_cons] at hg
+                  rcases hg with rfl | hg
+                  · cases snDst with
+                    | none =>
+                        intro c pc hp; simp [jump, hpc1] at hp
+                        obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+                    | some d =>
+                        intro c pc hp; simp [Frame.setLocal, jump, hpc1] at hp
+                        obtain ⟨rfl, rfl⟩ := hp; exact hsome_ok
+                  · exact hrest g hg
+      | _ => exact actionSafe_pure ⟨hframes, trivial, hcs, hfbs⟩
 
 end Flick.Bytecode

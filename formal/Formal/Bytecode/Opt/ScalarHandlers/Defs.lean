@@ -20,7 +20,8 @@ def optimizeScalarFn (bf : BFunction) : BFunction :=
 def isPreScalar : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
-  | .listGetBranch .. | .compareOrdBranch .. => false
+  | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
+  | .seqNextBranch .. => false
   | _ => true
 
 def canOptimizeScalar (bp : BProgram) : Bool :=

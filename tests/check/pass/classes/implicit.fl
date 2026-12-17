@@ -26,3 +26,38 @@ let elements = [Feet 1.0, Meters 2.0]
 
 explicit : Feet
 let explicit = into (Meters 4.0)
+
+type Box a = Box a
+
+type Minutes = Minutes Int
+type Seconds = Seconds Int
+
+instance Into Minutes Seconds =
+  let into (Minutes n) = Seconds (60 * n)
+
+@implicit
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+single : Box Seconds
+let single = Box (Minutes 1)
+
+nested : Box (Box Seconds)
+let nested = Box (Box (Minutes 2))
+
+widen : Box Int -> Box Float
+let widen x = x
+
+ordinary : Box Minutes -> Box Minutes
+let ordinary x = x
+
+class Convert a b =
+  convert : a -> b
+
+@implicit
+instance Convert a b => Convert (Box a) (Box b) =
+  let convert (Box x) = Box (convert x)
+
+// Only Into has the required leaf here.
+unique : Box Minutes -> Box Seconds
+let unique x = x

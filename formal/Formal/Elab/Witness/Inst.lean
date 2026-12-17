@@ -45,14 +45,14 @@ theorem dcons_m {s : Scheme} {c : Nat} {v r : Flick.Tm} {fs l}
 
 theorem typ_optBind_tr (c d a b e : Ty) {φ} :
     Typ Sg Ψ Θ [] optBind (.ex (trT N (bindTy (.con 6) c d a b e)) φ) := by
-  simp only [bindTy, arrP, appQ, trT, if_neg (show (6 : Nat) ≠ 2 by decide),
-    if_neg (show (6 : Nat) ≠ 4 by decide)]
+  simp only [bindTy, arrP, appQ, trT, ite_eq_right (show (6 : Nat) ≠ 2 by decide),
+    ite_eq_right (show (6 : Nat) ≠ 4 by decide)]
   exact typ_optBind
 
 theorem typ_optMap2_tr (c d a b x d' : Ty) {φ} :
     Typ Sg Ψ Θ [] optMap2 (.ex (trT N (map2Ty (.con 6) c d a b x d')) φ) := by
-  simp only [map2Ty, arrP, appQ, trT, if_neg (show (6 : Nat) ≠ 2 by decide),
-    if_neg (show (6 : Nat) ≠ 4 by decide)]
+  simp only [map2Ty, arrP, appQ, trT, ite_eq_right (show (6 : Nat) ≠ 2 by decide),
+    ite_eq_right (show (6 : Nat) ≠ 4 by decide)]
   exact typ_optMap2
 
 theorem inst_typ {I ins b} (hI : insts I = some ins) (hb : instBody I = some b) :

@@ -3,7 +3,7 @@
 use std::mem;
 
 use super::solve::Outcome;
-use super::{Wanted, args_of, split};
+use super::{Wanted, WantedSite, args_of, split};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
 use crate::types::Checker;
@@ -20,7 +20,7 @@ impl Checker<'_> {
             }
             let constraint = self.canon(&w.constraint);
             if matches!(outcome, Outcome::Missing(..) | Outcome::Stuck)
-                && let Some(operand) = w.await_operand
+                && let WantedSite::Await(operand) = w.site
                 && let Some(args) = args_of(&constraint, Lang::Awaitable)
                 && let Some(input) = args.first()
             {

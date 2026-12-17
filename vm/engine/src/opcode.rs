@@ -679,6 +679,18 @@ pub enum Instr {
         some_pc: usize,
         none_pc: usize,
     },
+    /// Fused bounds-checked UTF-16 code-unit read and `Option` branch (`#2111`):
+    /// consumes `index` (`Int`) and `string` (`String`). When
+    /// `0 <= index < utf16_len`, writes the UTF-16 code unit (`Int`) into `dst`
+    /// (if `Some`) and jumps to `some_pc`; otherwise jumps to `none_pc` without
+    /// allocating.
+    StringCharCodeAtBranch {
+        dst: Option<usize>,
+        index: usize,
+        string: usize,
+        some_pc: usize,
+        none_pc: usize,
+    },
     /// Fused 3-way primitive comparison and `Ordering` branch (`#1849`):
     /// consumes `left` and `right`, compares them identically to
     /// `Intrinsic::PrimitiveCompare`, and jumps directly to `lt_pc`, `eq_pc`,
@@ -689,6 +701,18 @@ pub enum Instr {
         lt_pc: usize,
         eq_pc: usize,
         gt_pc: usize,
+    },
+    /// Fused list-iterator advancement and pattern-binding branch (`#2112`):
+    /// when `iterator` is a `ListIter` (or exhausted iterator), advances once
+    /// in place, drops `iterator`, optionally writes the element to `dst`, and
+    /// jumps to `some_pc` or `none_pc` without allocating an `Option` or match
+    /// tuple. For generators or guard-fail, jumps untouched to `fallback_pc`.
+    SeqNextBranch {
+        dst: Option<usize>,
+        iterator: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
     },
 }
 

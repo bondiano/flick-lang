@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: aa031f31f64d02a6
+source_hash: c5feb79d9f0a105c
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -986,13 +986,54 @@ pair_written_out : Unit -> String
 let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
 ```
 
-Постфиксный `e?`, записанный сразу после операнда, разворачивает его. От
-`Result (Errors e) a` в эффектной функции это `from_result e`: значение или
-сбой с ошибкой, которая попадает в строку ошибок функции. От `Option a` в
-функции, возвращающей `Option`, это значение `Some`, а `None` сразу возвращает
-`None` из функции. В остальных местах это ошибка (в том числе внутри `task`,
-`scope`, `provide`, `try` и `for`, которые выполняются отдельно). `f x?` — это
-`f (x?)`; пишите `(f x)?`.
+Постфиксный `e?` вычисляет `e` один раз. Чтобы развернуть результат вызова,
+пишите `(f x)?`. В записи `f x?` оператор относится только к `x`.
+
+- Для `Option` из `Some x` получается `x`, а `None` сразу возвращает `None`
+  из ближайшей функции. Она должна возвращать `Option`.
+- На эффектном этапе для `Result (Errors e) a`, в том числе с одной
+  объявленной ошибкой, действует правило `from_result`. Ошибка попадает
+  в строку ошибок этапа, даже если функция возвращает `Result`. Блок
+  `result { … }` по-прежнему перехватывает такие ошибки.
+- В остальных случаях, если известно, что ближайшая функция возвращает
+  `Result target b`, из `Ok x` получается `x` без преобразований. При первом
+  `Err e` функция пропускает оставшиеся вычисления и при совпадении типов
+  ошибок возвращает `Err e`. Это работает и без `std`. Если исходный тип
+  ошибки `source` отличается, оператор `?` один раз вызывает `from_value`
+  через единственный экземпляр `From target source`. Класс `From` определён
+  в `std`, а экземпляр можно написать самостоятельно.
+  Для ошибки не используются цепочки преобразований, `Into` и `TryInto`.
+
+Досрочный возврат не пересекает границы `task`, `scope`, `provide`, `try`,
+`catch` и отдельно выполняемых частей `for`. До выхода нужно использовать
+все линейные значения. Для `defer` и `errdefer` возврат `Err` означает
+обычное завершение. В примере `increment (Ok 41)` даёт `Ok 42`,
+а `increment (Err Offline)` даёт `Err (Database Offline)`.
+
+```flick
+type DbError = Offline
+type AppError = Database DbError
+
+instance From AppError DbError =
+  let from_value = Database
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+```
+
+Здесь ожидаемый тип `Int` определяет результат `try_into`, а пара `String` и
+`Int` определяет ошибку `Int.ParseError`. Только после этого `?` выбирает
+`From InputError Int.ParseError`. Вызов `read_next "12"` даёт `Ok 13`.
+
+```flick
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+read_next : String -> Result InputError Int
+let read_next s = Ok ((try_into s)? + 1)
+```
 
 `todo` (с необязательной строкой после него) — выражение любого типа, а
 `echo` без операнда — функция, как в `x |> echo`. Так же и `not` — функция

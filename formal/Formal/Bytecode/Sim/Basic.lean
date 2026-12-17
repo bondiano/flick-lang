@@ -65,7 +65,7 @@ theorem conts_filter {p : Program} {bp : BProgram} {cs cs' : List (ContId × Con
       · have hc' : b.1 = cid := hk ▸ hc
         simpa [List.filter_cons, hc, hc'] using ih
       · have hc' : ¬ b.1 = cid := hk ▸ hc
-        simp only [List.filter_cons, hc, hc', bne_iff_ne, ne_eq, not_false_eq_true, if_true]
+        simp only [List.filter_cons, hc, hc', bne_iff_ne, ne_eq, not_false_eq_true, ite_true]
         exact All2.cons hab ih
 
 theorem setCont_rel {p : Program} {bp : BProgram} {s b : State}

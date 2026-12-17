@@ -316,6 +316,19 @@ impl Instr {
                     some_pc: mp(*some_pc),
                     none_pc: mp(*none_pc),
                 },
+                Self::StringCharCodeAtBranch {
+                    dst,
+                    index,
+                    string,
+                    some_pc,
+                    none_pc,
+                } => Self::StringCharCodeAtBranch {
+                    dst: dst.map(ms),
+                    index: ms(*index),
+                    string: ms(*string),
+                    some_pc: mp(*some_pc),
+                    none_pc: mp(*none_pc),
+                },
                 Self::CompareOrdBranch {
                     left,
                     right,
@@ -328,6 +341,19 @@ impl Instr {
                     lt_pc: mp(*lt_pc),
                     eq_pc: mp(*eq_pc),
                     gt_pc: mp(*gt_pc),
+                },
+                Self::SeqNextBranch {
+                    dst,
+                    iterator,
+                    some_pc,
+                    none_pc,
+                    fallback_pc,
+                } => Self::SeqNextBranch {
+                    dst: dst.map(ms),
+                    iterator: ms(*iterator),
+                    some_pc: mp(*some_pc),
+                    none_pc: mp(*none_pc),
+                    fallback_pc: mp(*fallback_pc),
                 },
             }
         )

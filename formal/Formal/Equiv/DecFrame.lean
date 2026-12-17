@@ -175,7 +175,7 @@ theorem Sim.dec_frame_sz {F : Frame} {x : Tm} (hF : F.ok) {E₀ : List Frame} {r
       · rw [plug_snoc] at hxr
         cases G₀ <;> simp only [Frame.plug, reduceCtorEq, Tm.settle.injEq] at hxr
         obtain ⟨rfl, rfl⟩ := hxr
-        simpa [List.append_assoc] using Dec.pair (F := .let_ _) (F' := .let_ _)
+        simpa [List.append_assoc, Frame.plug] using Dec.pair (F := .let_ _) (F' := .let_ _)
           (fun W'' hW'' => FrL.againF (fun h' => hnB hB (hW''.B.2 h'))
             (hW''.L _ _ _ (hW.L _ _ _ hl)) hc
             (fun i y hy => (hσ i y hy).mono (hW.trans hW'')) hσn hσv hσv' .nil)
@@ -190,7 +190,7 @@ theorem Sim.dec_frame_sz {F : Frame} {x : Tm} (hF : F.ok) {E₀ : List Frame} {r
       · rw [plug_snoc] at hxr
         cases G₀ <;> simp only [Frame.plug, reduceCtorEq, Tm.settle.injEq] at hxr
         obtain ⟨rfl, rfl⟩ := hxr
-        simpa [List.append_assoc] using Dec.pair (F := .let_ _) (F' := .let_ _)
+        simpa [List.append_assoc, Frame.plug] using Dec.pair (F := .let_ _) (F' := .let_ _)
           (fun W'' hW'' => FrL.againR (fun h' => hnB hB (hW''.B.2 h'))
             (hW''.L _ _ _ (hW.L _ _ _ hl)) hc
             (fun i y hy => (hσ i y hy).mono (hW.trans hW'')) hσn hσv hσv' .nil)

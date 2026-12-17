@@ -65,7 +65,7 @@ def storesSig (S : Sig) (T : Name) (hT : ∀ K k ts, S.ctor K ≠ some (k, ts, T
       intro N i h K k ts hK
       by_cases hN : N = T
       · subst hN; exact absurd hK (hT K k ts)
-      · rw [if_neg hN] at h
+      · rw [ite_eq_right hN] at h
         obtain ⟨h1, h2, h3, h4⟩ := S.hidden_ok N i h K k ts hK
         refine ⟨h1, h2, h3, fun f hf => ?_⟩
         rcases h4 f hf with h | h | h | ⟨T', us, j, he, hj, hus⟩

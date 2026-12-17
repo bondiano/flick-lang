@@ -82,7 +82,9 @@ pub(super) fn marshal_ptr(
             let bytes = text.as_bytes();
             let size = i32::try_from(8 + bytes.len()).map_err(|_| RegionBailoutKind::ArenaLimit)?;
             let wptr = host.alloc(size)?;
-            let hdr = if *ascii == AsciiState::Ascii {
+            let hdr = if *ascii == AsciiState::Ascii
+                || (*ascii == AsciiState::Unknown && text.is_ascii())
+            {
                 OBJ_STRING | OBJ_FLAG_STRING_ASCII
             } else {
                 OBJ_STRING

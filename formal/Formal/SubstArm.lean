@@ -16,7 +16,7 @@ variable {S : Sig}
 theorem liftS_has_of {n : Nat} {σ : Nat → Tm} {i : Nat} {s : Site} (h : (σ i).Has s) :
     (liftS n σ (i + n)).Has s := by
   unfold liftS
-  rw [if_neg (by omega), Nat.add_sub_cancel]
+  rw [ite_eq_right (by omega), Nat.add_sub_cancel]
   exact (Tm.has_rename _ _ _).mpr h
 
 /-- Substitution keeps what a term writes. -/
@@ -144,7 +144,7 @@ theorem SubOk.restrict {Ψ Θ Γ Γ' σ} (h : SubOk S Ψ Θ Γ Γ' σ) (P : Nat 
   intro i s hi
   by_cases hP : P i
   · simpa [hP] using h i s hi
-  · simp only [hP, if_false]
+  · simp only [hP, ite_false]
     exact ⟨.todo, fun h => False.elim h, .inr (.inr (.inl rfl))⟩
 
 /-- A fit replacement whose terms fit `θ` is one under `θ`. -/
@@ -210,9 +210,9 @@ theorem Typ.aref_subst {Ψ : List Ty} {Θ : Facts} {Γ Γ' : List Scheme} {σ : 
   have hfit : ∀ i, Fits θ (if b.Free (i + (Pat.spine K qs).binds) then σ i else .todo) := by
     intro i
     by_cases hP : b.Free (i + (Pat.spine K qs).binds)
-    · rw [if_pos hP]
+    · rw [ite_eq_left hP]
       exact hθ.sub fun s h => Tm.has_subst_free b _ s _ hP (liftS_has_of h)
-    · rw [if_neg hP]
+    · rw [ite_eq_right hP]
       exact ⟨fun _ hp => False.elim hp, fun h => False.elim h,
         fun h => False.elim h, fun h => False.elim h⟩
   have h₁ := ((hσ.restrict fun i => b.Free (i + (Pat.spine K qs).binds)).up k Facts.none).mono
@@ -221,7 +221,7 @@ theorem Typ.aref_subst {Ψ : List Ty} {Θ : Facts} {Γ Γ' : List Scheme} {σ : 
   have e : b.subst (liftS (Pat.spine K qs).binds
       fun i => if b.Free (i + (Pat.spine K qs).binds) then σ i else .todo) =
       b.subst (liftS (Pat.spine K qs).binds σ) :=
-    Tm.subst_congr b (liftS_congr fun i hi => by rw [if_pos hi])
+    Tm.subst_congr b (liftS_congr fun i hi => by rw [ite_eq_left hi])
   rw [← e]; exact ihA θ hθb hu h₂
 
 end Flick

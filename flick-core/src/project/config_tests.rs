@@ -425,6 +425,22 @@ fn a_package_names_its_plugin_inside_itself() {
 }
 
 #[test]
+fn a_package_names_the_directory_of_its_vm_plugin_inside_itself() {
+    let package = |dir: &str| {
+        parse_text(&format!(
+            "schema-version = 1\n[package]\nname = \"pairs\"\nversion = \"1.0.0\"\nvm-plugin = \"{dir}\"\n[project]\nkind = \"lib\"\n"
+        ))
+    };
+    let config = package("plugin/package").expect("valid");
+    let dir = config.package.and_then(|p| p.vm_plugin);
+    assert_eq!(dir.as_deref(), Some("plugin/package"));
+    for outside in [".", "..", "../vm", "/tmp/vm"] {
+        let refused = package(outside).expect_err(outside);
+        assert_eq!(refused.code, codes::P032, "{outside}");
+    }
+}
+
+#[test]
 fn a_package_names_the_extensions_its_plugin_loads() {
     let package = |rest: &str| {
         parse_text(&format!(

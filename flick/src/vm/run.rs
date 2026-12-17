@@ -10,7 +10,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compiled, Project};
 use flick_core::source::{FileId, SourceMap, Span};
-use flick_vm::engine::{self, native};
+use flick_vm::engine::{self, PrepareError, native};
 use flick_vm::ffi::link_program;
 use flick_vm::image::IMAGE_MAGIC;
 use flick_vm::reference::{
@@ -18,13 +18,12 @@ use flick_vm::reference::{
     execute_main_program_outcome_with_sink, execute_rooted_main_program_outcome_with_bridge,
     execute_rooted_main_program_outcome_with_sink,
 };
-use flick_vm::sandbox::CapabilitySet;
 use flick_vm::stdlib::HostBridge;
 
 use super::run_attach::{execute_with_attach, has_foreign_calls, render_ffi_link_error};
 use super::run_image::{StdioConsoleSink, finish_report, run_image};
 use super::signals::{finish_signalled, interruptible};
-use super::{VmTier, lower, resolve_tier_with_options, target_override};
+use super::{VmTier, extensions, lower, resolve_tier_with_options, target_override};
 use crate::args::{GlobalArguments, RunArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -189,6 +188,10 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         }
     };
     if let RunSource::Image(path) = run_source {
+        if let Err(diagnostics) = extensions::image_capabilities(options) {
+            report::render(global, &sources, &diagnostics);
+            return report::exit_code(&diagnostics);
+        }
         return run_image(&path, tier, options, &sources, global);
     }
     run_source_program(
@@ -321,8 +324,48 @@ fn dispatch_lowered_run(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    if let Err(err) = link_program(&lowered.program, CapabilitySet::all()) {
+    let capabilities = match extensions::capabilities(options, project_ref) {
+        Ok(capabilities) => capabilities,
+        Err(diagnostics) => {
+            report::render(global, sources, &diagnostics);
+            return report::exit_code(&diagnostics);
+        }
+    };
+    if let Err(err) = link_program(&lowered.program, capabilities) {
         return render_ffi_link_error(&err, sources, global);
+    }
+    let linked = match extensions::link(project_ref, compiled_modules, lowered, capabilities) {
+        Ok(linked) => linked,
+        Err(diagnostic) => {
+            report::render(global, sources, slice::from_ref(&diagnostic));
+            return ExitCode::from(1);
+        }
+    };
+    let needs_bridge = has_foreign_calls(&lowered.program);
+    if let Some(plugins) = linked {
+        // shortcut: attach and the JS host bridge run outside the sandbox and
+        // link no VM plugin; refused until they take a sandbox
+        if options.attach.is_some() || needs_bridge {
+            let diagnostic = Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                "a run with VM plugins or capability options supports neither `--attach` \
+                 nor `foreign` calls through the JS host bridge",
+            );
+            report::render(global, sources, &[diagnostic]);
+            return ExitCode::from(1);
+        }
+        let args = options.args.clone();
+        return extensions::run(
+            tier,
+            lowered,
+            entry,
+            &plugins,
+            capabilities,
+            args,
+            sources,
+            global,
+        );
     }
     if let Some(attach_raw) = options.attach.as_deref() {
         return execute_with_attach(
@@ -337,7 +380,6 @@ fn dispatch_lowered_run(
             global,
         );
     }
-    let needs_bridge = has_foreign_calls(&lowered.program);
     let explicit_bytecode_tier = matches!(tier, VmTier::Engine | VmTier::EngineNative)
         && (options.vm_tier.is_some()
             || project_ref
@@ -526,22 +568,26 @@ fn execute_bytecode_tier(
             &mut console_sink,
         ),
     });
-    let report = match result {
-        Ok(report) => report,
-        Err(err) => {
-            let diagnostic = match err.span() {
-                Some(mem_span) if (mem_span.file as usize) < sources.files().count() => {
-                    Diagnostic::error(
-                        codes::P012,
-                        err.to_string(),
-                        Span::new(FileId::new(mem_span.file), mem_span.start, mem_span.end),
-                    )
-                }
-                _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
-            };
-            report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
-        }
+    match result {
+        Ok(report) => finish_signalled(&mut heap, report, signal),
+        Err(err) => prepare_failure(&err, sources, global),
+    }
+}
+
+/// Reports bytecode the Engine cannot prepare, at its span when it has one.
+pub(super) fn prepare_failure(
+    err: &PrepareError,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
+    let diagnostic = match err.span() {
+        Some(mem_span) if (mem_span.file as usize) < sources.files().count() => Diagnostic::error(
+            codes::P012,
+            err.to_string(),
+            Span::new(FileId::new(mem_span.file), mem_span.start, mem_span.end),
+        ),
+        _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
     };
-    finish_signalled(&mut heap, report, signal)
+    report::render(global, sources, &[diagnostic]);
+    ExitCode::from(1)
 }

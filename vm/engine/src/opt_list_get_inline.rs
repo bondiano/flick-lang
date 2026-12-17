@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use flick_core::ir::Pat;
-use flick_core::ir::memory::{Intrinsic, ListIntrinsic};
+use flick_core::ir::memory::{Intrinsic, ListIntrinsic, StringIntrinsic};
 
 use super::opcode::{CompiledFunction, Instr, Prepared};
 use super::opt_join_calls::{
@@ -88,20 +88,96 @@ fn callee_matches_option_param(callee: &CompiledFunction, param_slot: usize) -> 
     )
 }
 
+fn callee_produces_checked_read(callee: &CompiledFunction) -> Option<usize> {
+    if callee.instructions.len() > 24 || callee.instructions.len() < 2 {
+        return None;
+    }
+    let Instr::Return { value: ret_slot } = *callee.instructions.last()? else {
+        return None;
+    };
+    let mut i = callee.instructions.len() - 1;
+    while i > 0 {
+        i -= 1;
+        match &callee.instructions[i] {
+            Instr::Drop { src } if *src != ret_slot => {}
+            Instr::Primitive {
+                dst,
+                kind:
+                    Intrinsic::List(ListIntrinsic::Get) | Intrinsic::String(StringIntrinsic::CharCodeAt),
+                ..
+            } if *dst == ret_slot => {
+                let straight_line = callee.instructions[..callee.instructions.len() - 1]
+                    .iter()
+                    .all(|ins| !ins.meta().control.ends_block());
+                return straight_line.then_some(ret_slot);
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn checked_read_result_is_consumed(
+    prepared: &Prepared,
+    caller: &CompiledFunction,
+    hit_pc: usize,
+    dst: usize,
+    jump_targets: &BTreeSet<usize>,
+    fallback_pcs: &[bool],
+) -> bool {
+    let mut q = hit_pc;
+    while q < caller.instructions.len()
+        && !fallback_pcs[q]
+        && (q == hit_pc || !jump_targets.contains(&q))
+    {
+        match &caller.instructions[q] {
+            ins if matches!(
+                ins,
+                Instr::Dup { .. } | Instr::Move { .. } | Instr::Literal { .. } | Instr::Drop { .. }
+            ) && !instr_reads_slot(ins, dst)
+                && !instr_writes_slot(ins, dst) =>
+            {
+                q += 1;
+            }
+            Instr::Match {
+                object, pattern, ..
+            } if *object == dst && is_some_bind(pattern) => return true,
+            Instr::MatchBranch {
+                object, pattern, ..
+            } if *object == dst && (is_none_pat(pattern) || is_some_wild(pattern)) => return true,
+            Instr::CallDirect(op) | Instr::TailCallDirect(op) => {
+                return op.args.iter().position(|a| *a == dst).is_some_and(|idx| {
+                    prepared.functions.get(op.code).is_some_and(|f| {
+                        f.params
+                            .get(idx)
+                            .is_some_and(|&p| callee_matches_option_param(f, p))
+                            || is_option_match_helper_stub(prepared, f)
+                    })
+                });
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn find_direct_ret_slot(callee: &CompiledFunction, dst: usize, args: &[usize]) -> Option<usize> {
     if args.contains(&dst) {
         return None;
     }
     let mut candidate = None;
     for ins in &callee.instructions {
-        if let Instr::ListGetBranch { dst: Some(d), .. } = ins {
+        if let Instr::ListGetBranch { dst: Some(d), .. }
+        | Instr::StringCharCodeAtBranch { dst: Some(d), .. } = ins
+        {
             if candidate.is_some() || callee.params.contains(d) {
                 return None;
             }
             candidate = Some(*d);
         }
     }
-    let ret_slot = candidate?;
+    let ret_slot = candidate
+        .or_else(|| callee_produces_checked_read(callee).filter(|d| !callee.params.contains(d)))?;
     let mut writes = 0usize;
     let mut ret_uses = 0usize;
     for ins in &callee.instructions {
@@ -194,18 +270,21 @@ fn plan_direct_splices(
             && guard_globals_static_ok(prepared, &op.guard_globals)
         {
             let target_fn = &prepared.functions[op.code];
-            let has_fused = target_fn
-                .instructions
-                .iter()
-                .any(|ins| matches!(ins, Instr::ListGetBranch { .. }));
-            let consumes_list_get = !has_fused
+            let has_fused = target_fn.instructions.iter().any(|ins| {
+                matches!(
+                    ins,
+                    Instr::ListGetBranch { .. } | Instr::StringCharCodeAtBranch { .. }
+                )
+            });
+            let consumes_checked_read = !has_fused
                 && pc > 0
                 && !jump_targets.contains(&pc)
                 && matches!(
                     &caller.instructions[pc - 1],
                     Instr::Primitive {
                         dst: opt,
-                        kind: Intrinsic::List(ListIntrinsic::Get),
+                        kind: Intrinsic::List(ListIntrinsic::Get)
+                            | Intrinsic::String(StringIntrinsic::CharCodeAt),
                         ..
                     } if op.args.iter().position(|a| a == opt).is_some_and(|idx| {
                         target_fn
@@ -216,14 +295,39 @@ fn plan_direct_splices(
                 );
 
             let small_option_consumer = !has_fused
-                && !consumes_list_get
+                && !consumes_checked_read
                 && target_fn.instructions.len() <= 24
                 && target_fn
                     .params
                     .iter()
                     .any(|&p| callee_matches_option_param(target_fn, p));
 
-            if (has_fused || consumes_list_get || small_option_consumer)
+            let dst = op.dsts[0];
+            let swallows_return = !is_tail_direct
+                && !fallback_pcs[op.hit_pc]
+                && hit_pc_is_private(&caller.instructions, pc, op.hit_pc)
+                && matches!(caller.instructions[op.hit_pc], Instr::Return { value } if value == dst);
+            let is_tail = is_tail_direct || swallows_return;
+
+            let produces_checked_read = !has_fused
+                && !consumes_checked_read
+                && !small_option_consumer
+                && callee_produces_checked_read(target_fn).is_some()
+                && ((is_tail && old_len <= 24)
+                    || (!is_tail
+                        && checked_read_result_is_consumed(
+                            prepared,
+                            caller,
+                            op.hit_pc,
+                            dst,
+                            &jump_targets,
+                            &fallback_pcs,
+                        )));
+
+            if (has_fused
+                || consumes_checked_read
+                || small_option_consumer
+                || produces_checked_read)
                 && target_fn.instructions.len() <= MAX_SPLICED_CALLEE_INSTRS
                 && function_return_arity(target_fn) == 1
                 && !callee_has_disallowed_ops(target_fn)
@@ -232,15 +336,9 @@ fn plan_direct_splices(
                 && let Some(new_slot_count) = next_slots.checked_add(target_fn.slots)
                 && new_slot_count <= MAX_CALLER_SLOTS
             {
-                let dst = op.dsts[0];
-                let swallows_return = !is_tail_direct
-                    && !fallback_pcs[op.hit_pc]
-                    && hit_pc_is_private(&caller.instructions, pc, op.hit_pc)
-                    && matches!(caller.instructions[op.hit_pc], Instr::Return { value } if value == dst);
-                let is_tail = is_tail_direct || swallows_return;
                 let span_len = (op.hit_pc - pc) + usize::from(swallows_return);
                 let direct_params = can_bind_params_directly(target_fn, &op.args, dst, is_tail);
-                let direct_ret = if is_tail || !has_fused {
+                let direct_ret = if is_tail || !(has_fused || produces_checked_read) {
                     None
                 } else {
                     find_direct_ret_slot(target_fn, dst, &op.args)

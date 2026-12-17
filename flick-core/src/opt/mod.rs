@@ -8,12 +8,16 @@ mod portable {
     use crate::codegen::Known;
     use crate::ir::{self, Expr, Module};
     use crate::types;
+    use flick_backend_support::dict_norm::{InstanceLookup, NoInstanceLookup};
     use flick_backend_support::opt as portable;
     pub use flick_backend_support::opt::tuple_match;
     pub use flick_backend_support::opt::{
-        Arity, CostScope, Generic, InlineBudget, InlineCost, InlineWorkBudget, LocalBinding,
-        ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, ResultContext, arity,
-        module_ir_nodes, names_only, rename,
+        Arity, BodyKey, BodyStats, CostScope, EvalDecision, EvalDecisionKind, EvalDecisionOutcome,
+        EvalTelemetry, Generic, InlineBudget, InlineCost, InlineDecision, InlineDecisionOutcome,
+        InlinePolicy, InlineTelemetry, InlineWorkBudget, IrShapeCounts, LocalBinding,
+        ModuleInlineStats, NoInlineCost, OptimizeContext, OptimizeReport, OptimizeTelemetry,
+        OptimizeTelemetryReport, ResultContext, arity, count_expr_ir_shape, count_module_ir_shape,
+        module_ir_nodes, names_only, rename, stop_reason_str,
     };
     #[cfg(feature = "native-project")]
     pub use flick_backend_support::opt::{strip_legacy_bare_generic, strip_legacy_bare_types};
@@ -68,6 +72,33 @@ mod portable {
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
     ) -> OptimizeReport {
+        optimize_with_cost_and_instances(
+            module,
+            own,
+            exported,
+            generics,
+            definitions,
+            arity,
+            primitives,
+            inline_cost,
+            &NoInstanceLookup,
+        )
+    }
+
+    /// [`optimize_with_cost`] with an explicit cross-module [`InstanceLookup`]
+    /// for quantified dictionary normalization and specialization.
+    #[allow(clippy::too_many_arguments)]
+    pub fn optimize_with_cost_and_instances(
+        module: &mut Module,
+        own: &[&str],
+        exported: &dyn Fn(&str) -> bool,
+        generics: Generics,
+        definitions: Generics,
+        arity: Arity,
+        primitives: &dyn portable::eval::PrimitiveEval,
+        inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
+    ) -> OptimizeReport {
         let mut own = own.to_vec();
         let name = module.name.clone();
         own.push(&name);
@@ -79,6 +110,7 @@ mod portable {
             arity,
             primitives,
             inline_cost,
+            instances,
             &own,
         )
     }
@@ -95,6 +127,33 @@ mod portable {
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
     ) -> OptimizeReport {
+        optimize_builtin_with_cost_and_instances(
+            module,
+            own,
+            exported,
+            generics,
+            definitions,
+            arity,
+            primitives,
+            inline_cost,
+            &NoInstanceLookup,
+        )
+    }
+
+    /// [`optimize_builtin_with_cost`] with an explicit cross-module
+    /// [`InstanceLookup`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn optimize_builtin_with_cost_and_instances(
+        module: &mut Module,
+        own: &[&str],
+        exported: &dyn Fn(&str) -> bool,
+        generics: Generics,
+        definitions: Generics,
+        arity: Arity,
+        primitives: &dyn portable::eval::PrimitiveEval,
+        inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
+    ) -> OptimizeReport {
         optimize_with_cost_mode(
             module,
             exported,
@@ -103,8 +162,45 @@ mod portable {
             arity,
             primitives,
             inline_cost,
+            instances,
             own,
         )
+    }
+
+    /// [`optimize_with_cost`] with opt-in deterministic telemetry and custom evaluator budgets.
+    #[allow(clippy::too_many_arguments)]
+    pub fn optimize_with_telemetry(
+        module: &mut Module,
+        own: &[&str],
+        exported: &dyn Fn(&str) -> bool,
+        generics: Generics,
+        definitions: Generics,
+        arity: Arity,
+        eval_config: &portable::eval::EvalConfig,
+        primitives: &dyn portable::eval::PrimitiveEval,
+        inline_cost: &dyn InlineCost,
+    ) -> OptimizeTelemetryReport {
+        let mut own = own.to_vec();
+        let name = module.name.clone();
+        own.push(&name);
+        let table = ir::lang_items();
+        let known = Known::of_program(&table, &own);
+        let builtin = |m: &str| {
+            known.builtin(m) && types::builtin_sources().iter().any(|(name, _)| *name == m)
+        };
+        let ctx = OptimizeContext {
+            exported,
+            generics,
+            definitions,
+            arity,
+            lang: &known,
+            builtin: &builtin,
+            eval_config,
+            primitives,
+            inline_cost,
+            instances: &NoInstanceLookup,
+        };
+        portable::optimize_with_telemetry(module, &ctx)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -116,6 +212,7 @@ mod portable {
         arity: Arity,
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
         own: &[&str],
     ) -> OptimizeReport {
         let table = ir::lang_items();
@@ -134,6 +231,7 @@ mod portable {
             eval_config: &config,
             primitives,
             inline_cost,
+            instances,
         };
         portable::optimize_with_cost(module, &ctx)
     }
@@ -209,6 +307,8 @@ mod section_generated_tests;
 mod section_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod shape_tests;
+#[cfg(all(test, feature = "native-project", not(target_arch = "wasm32")))]
+mod specialization_parity_tests;
 #[cfg(all(test, feature = "native-js", not(target_arch = "wasm32")))]
 mod tests;
 

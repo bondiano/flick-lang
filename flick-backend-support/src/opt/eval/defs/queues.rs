@@ -147,6 +147,14 @@ pub(super) fn walk_dict(
                     enqueue_super_ref(dict, class, current_module, queues);
                     stack.push(dict);
                 }
+                Dict::Lambda { body, .. } => stack.push(body),
+                Dict::Apply { func, args } => {
+                    stack.push(func);
+                    for arg in args {
+                        stack.push(arg);
+                        inst_stack.push(arg);
+                    }
+                }
                 Dict::Structural { fields, .. } => {
                     for field in fields {
                         stack.push(field);
@@ -191,6 +199,13 @@ pub(super) fn walk_dict(
                 enqueue_super_ref(dict, class, current_module, queues);
                 inst_stack.push(dict);
             }
+            Dict::Lambda { body, .. } => inst_stack.push(body),
+            Dict::Apply { func, args } => {
+                inst_stack.push(func);
+                for arg in args {
+                    inst_stack.push(arg);
+                }
+            }
             Dict::Value { module, name } => {
                 if module != current_module {
                     queues
@@ -215,7 +230,11 @@ fn enqueue_super_ref(dict: &Dict, class: &str, current_module: &str, queues: &mu
                 .supers
                 .push(&mut queues.seen, super_key(module, name, class));
         }
-        Dict::Given(_) | Dict::Field(_) | Dict::Opened { .. } | Dict::Super { .. } => {
+        Dict::Given(_)
+        | Dict::Field(_)
+        | Dict::Opened { .. }
+        | Dict::Super { .. }
+        | Dict::Apply { .. } => {
             push_bounded_sorted(
                 &mut queues.super_classes,
                 class.to_owned(),

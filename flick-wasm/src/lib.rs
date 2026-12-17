@@ -367,5 +367,8 @@ mod emit_tests;
 #[cfg(test)]
 mod emit_binary_tests;
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod opt_parity_tests;
+
 #[cfg(test)]
 mod selection_tests;

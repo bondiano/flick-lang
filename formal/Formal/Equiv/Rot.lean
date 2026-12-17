@@ -15,7 +15,7 @@ def rot : Nat → Nat
   | i + 3 => i + 3
 
 theorem liftR2_up2 (ξ : Nat → Nat) : (liftR 2 ξ) ∘ (· + 2) = (· + 2) ∘ ξ := by
-  funext i; simp only [Function.comp, liftR]; rw [if_neg (by omega), Nat.add_sub_cancel]
+  funext i; simp only [Function.comp, liftR]; rw [ite_eq_right (by omega), Nat.add_sub_cancel]
 
 theorem rename_up2 (e : Tm) (ξ : Nat → Nat) :
     (e.rename (· + 2)).rename (liftR 2 ξ) = (e.rename ξ).rename (· + 2) := by
@@ -30,7 +30,7 @@ theorem subst_shift2 (e v f : Tm) : (e.rename (· + 2)).subst (inst [v, f]) = e 
   rw [Tm.subst_rename]
   refine Tm.subst_fix _ _ fun i _ => ?_
   simp only [Function.comp, inst, List.length_cons, List.length_nil]
-  rw [dif_neg (by omega), Nat.add_sub_cancel]
+  rw [dite_eq_right (by omega), Nat.add_sub_cancel]
 
 theorem rot_rename (b : Tm) (ξ : Nat → Nat) :
     (b.rename rot).rename (liftR 2 (liftR 1 ξ)) = (b.rename (liftR 1 (liftR 2 ξ))).rename rot := by
@@ -42,12 +42,12 @@ theorem rot_rename (b : Tm) (ξ : Nat → Nat) :
   | 2 => rfl
   | i + 3 =>
     have hL : liftR 2 (liftR 1 ξ) (rot (i + 3)) = ξ i + 3 := by
-      simp only [rot, liftR]
-      rw [if_neg (by omega), show i + 3 - 2 = i + 1 by omega, if_neg (by omega),
+      rw [show rot (i + 3) = i + 3 from rfl]; simp only [liftR]
+      rw [ite_eq_right (by omega), show i + 3 - 2 = i + 1 by omega, ite_eq_right (by omega),
         show i + 1 - 1 = i by omega]
     have hR : rot (liftR 1 (liftR 2 ξ) (i + 3)) = ξ i + 3 := by
       simp only [liftR]
-      rw [if_neg (by omega), show i + 3 - 1 = i + 2 by omega, if_neg (by omega),
+      rw [ite_eq_right (by omega), show i + 3 - 1 = i + 2 by omega, ite_eq_right (by omega),
         show i + 2 - 2 = i by omega]
       rfl
     exact hL.trans hR.symm
@@ -62,12 +62,12 @@ theorem rot_subst (b : Tm) (σ : Nat → Tm) :
   | 2 => simp [Function.comp, rot, liftS, Tm.rename]
   | i + 3 =>
     have hL : liftS 2 (liftS 1 σ) (rot (i + 3)) = ((σ i).rename (· + 1)).rename (· + 2) := by
-      simp only [rot, liftS]
-      rw [if_neg (by omega), show i + 3 - 2 = i + 1 by omega, if_neg (by omega),
+      rw [show rot (i + 3) = i + 3 from rfl]; simp only [liftS]
+      rw [ite_eq_right (by omega), show i + 3 - 2 = i + 1 by omega, ite_eq_right (by omega),
         show i + 1 - 1 = i by omega]
     have hR : (liftS 1 (liftS 2 σ) (i + 3)).rename rot = (((σ i).rename (· + 2)).rename (· + 1)).rename rot := by
       simp only [liftS]
-      rw [if_neg (by omega), show i + 3 - 1 = i + 2 by omega, if_neg (by omega),
+      rw [ite_eq_right (by omega), show i + 3 - 1 = i + 2 by omega, ite_eq_right (by omega),
         show i + 2 - 2 = i by omega]
     simp only [Function.comp]
     rw [hL, hR, Tm.rename_rename, Tm.rename_rename, Tm.rename_rename]
@@ -83,14 +83,14 @@ theorem subst_rot_loc (b : Tm) (l : Nat) :
   | 2 => simp [Function.comp, rot, liftS, inst]
   | i + 3 =>
     have hL : liftS 2 (inst [.loc l]) (rot (i + 3)) = .var (i + 2) := by
-      simp only [rot, liftS]
-      rw [if_neg (by omega), show i + 3 - 2 = i + 1 by omega]
+      rw [show rot (i + 3) = i + 3 from rfl]; simp only [liftS]
+      rw [ite_eq_right (by omega), show i + 3 - 2 = i + 1 by omega]
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show i + 1 - 1 = i by omega]
+      rw [dite_eq_right (by omega), show i + 1 - 1 = i by omega]
       rfl
     have hR : inst [.loc l] (i + 3) = .var (i + 2) := by
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show i + 3 - 1 = i + 2 by omega]
+      rw [dite_eq_right (by omega), show i + 3 - 1 = i + 2 by omega]
     exact hL.trans hR.symm
 
 theorem subst_loc_rename (c : Tm) (l : Nat) (ξ : Nat → Nat) :
@@ -102,14 +102,14 @@ theorem subst_loc_rename (c : Tm) (l : Nat) (ξ : Nat → Nat) :
   | succ i =>
     have hL : (inst [.loc l] (i + 1)).rename ξ = .var (ξ i) := by
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show i + 1 - 1 = i by omega]
+      rw [dite_eq_right (by omega), show i + 1 - 1 = i by omega]
       rfl
     have hR : inst [.loc l] (liftR 1 ξ (i + 1)) = .var (ξ i) := by
       have hl : liftR 1 ξ (i + 1) = ξ i + 1 := by
-        simp only [liftR]; rw [if_neg (by omega), show i + 1 - 1 = i by omega]
+        simp only [liftR]; rw [ite_eq_right (by omega), show i + 1 - 1 = i by omega]
       rw [hl]
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show ξ i + 1 - 1 = ξ i by omega]
+      rw [dite_eq_right (by omega), show ξ i + 1 - 1 = ξ i by omega]
     exact hL.trans hR.symm
 
 theorem subst_loc_rename2 (b : Tm) (l : Nat) (ξ : Nat → Nat) :
@@ -125,12 +125,12 @@ theorem subst_loc_subst (c : Tm) (l : Nat) (σ : Nat → Tm) :
   | zero => simp [inst, liftS, Tm.subst]
   | succ i =>
     simp only [inst, liftS, List.length_cons, List.length_nil]
-    rw [dif_neg (by omega), if_neg (by omega), show i + 1 - 1 = i by omega]
+    rw [dite_eq_right (by omega), ite_eq_right (by omega), show i + 1 - 1 = i by omega]
     simp only [Tm.subst]
     rw [Tm.subst_rename]
     exact (Tm.subst_fix _ _ fun j _ => by
       simp only [Function.comp, inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show j + 1 - 1 = j by omega]).symm
+      rw [dite_eq_right (by omega), show j + 1 - 1 = j by omega]).symm
 
 theorem subst_loc_subst2 (b : Tm) (l : Nat) (σ : Nat → Tm) :
     (b.subst (inst [.loc l])).subst (liftS 2 σ) =
@@ -152,14 +152,14 @@ theorem subst_inst_rename (c v : Tm) (ξ : Nat → Nat) :
   | succ i =>
     have hL : (inst [v] (i + 1)).rename ξ = .var (ξ i) := by
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show i + 1 - 1 = i by omega]
+      rw [dite_eq_right (by omega), show i + 1 - 1 = i by omega]
       rfl
     have hR : inst [v.rename ξ] (liftR 1 ξ (i + 1)) = .var (ξ i) := by
       have hl : liftR 1 ξ (i + 1) = ξ i + 1 := by
-        simp only [liftR]; rw [if_neg (by omega), show i + 1 - 1 = i by omega]
+        simp only [liftR]; rw [ite_eq_right (by omega), show i + 1 - 1 = i by omega]
       rw [hl]
       simp only [inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show ξ i + 1 - 1 = ξ i by omega]
+      rw [dite_eq_right (by omega), show ξ i + 1 - 1 = ξ i by omega]
     exact hL.trans hR.symm
 
 /-- Substitution commutes with the instance of a β-step. -/
@@ -171,12 +171,12 @@ theorem subst_inst_subst (c v : Tm) (σ : Nat → Tm) :
   | zero => simp [inst, liftS, Tm.subst]
   | succ i =>
     simp only [inst, liftS, List.length_cons, List.length_nil]
-    rw [dif_neg (by omega), if_neg (by omega), show i + 1 - 1 = i by omega]
+    rw [dite_eq_right (by omega), ite_eq_right (by omega), show i + 1 - 1 = i by omega]
     simp only [Tm.subst]
     rw [Tm.subst_rename]
     exact (Tm.subst_fix _ _ fun j _ => by
       simp only [Function.comp, inst, List.length_cons, List.length_nil]
-      rw [dif_neg (by omega), show j + 1 - 1 = j by omega]).symm
+      rw [dite_eq_right (by omega), show j + 1 - 1 = j by omega]).symm
 
 /-- The body of the λ a β-step of a function of two parameters gives, renamed. -/
 theorem body_inst_rename (b v : Tm) (ξ : Nat → Nat) :

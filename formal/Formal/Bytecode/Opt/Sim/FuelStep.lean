@@ -206,11 +206,20 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases takeLocals fr [index, list] with
       | none => cases s; rfl
       | some p => cases dst <;> cases s <;> rfl
+  | stringCharCodeAtBranch dst index string somePc nonePc =>
+      dsimp only [stepFused, stepOpt]
+      cases takeLocals fr [index, string] with
+      | none => cases s; rfl
+      | some p => cases dst <;> cases s <;> rfl
   | compareOrdBranch left right ltPc eqPc gtPc =>
       dsimp only [stepFused, stepOpt]
       cases takeLocals fr [left, right] with
       | none => cases s; rfl
       | some p => cases s; rfl
+  | seqNextBranch dst iter somePc nonePc fallbackPc =>
+      cases s
+      dsimp only [stepFused, stepOpt, State.getIter, State.setIter, State.halt, actionWithFuel]
+      repeat' (first | rfl | split)
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with
@@ -268,7 +277,9 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
         repeat' (first
           | rfl
           | (split; try dsimp only [branchOn, setVarTo, State.getVar, State.setVar,
-               State.getGlobal, State.halt, storeTop, actionWithFuel])))
+               State.getGlobal, State.halt, storeTop, actionWithFuel])
+          -- `split` cannot reuse an `all … = true` guard that `simp` rewrote to `∀`
+          | (simp only [Bool.and_eq_true, List.all_eq_true]; split)))
 
 theorem stepInstr_fuel (bp : BProgram) (s : State) (f : Nat)
     (fr : Frame) (rest : List Frame) (i : BInstr) :

@@ -46,7 +46,7 @@ test("each kind of problem is reported, and a stamp settles a translation", () =
     stamp(root, path.join(root, "ru/stale.md"));
     stamp(root, path.join(root, "ru/unstamped.md"));
     assert.equal(readFileSync(path.join(root, "ru/stale.md"), "utf8"), page("Устарело", of("stale.md", '"')));
-    assert.equal(readFileSync(path.join(root, "ru/unstamped.md"), "utf8"), page("Без отметки", of("unstamped.md")));
+    assert.equal(readFileSync(path.join(root, "ru/unstamped.md"), "utf8"), page("Без отметки", of("unstamped.md", '"')));
     assert.deepEqual(
       problems(root).map((line) => line.split(": ")[0]),
       ["alone.md", "stamped.md", "ru/stray.md"],

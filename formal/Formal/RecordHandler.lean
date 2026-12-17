@@ -28,7 +28,7 @@ theorem recArms_armOf {w : Tm} {o : Name} :
   | o' :: os, h => by
     by_cases he : o' = o
     · subst he; simp [recArms, Tm.armOf, Pat.spine, Pat.headName]
-    · simp only [recArms, Tm.armOf, Pat.spine, List.foldl, Pat.headName, Option.some.injEq, he, if_false]
+    · simp only [recArms, Tm.armOf, Pat.spine, List.foldl, Pat.headName, Option.some.injEq, he, ite_false]
       exact recArms_armOf ((List.mem_cons.mp h).resolve_left (Ne.symm he))
 
 /-- The arm of a record at the argument of its operation: the record is closed. -/
@@ -144,7 +144,7 @@ theorem recArms_typ {E : Name} {us : List Ty} {w : Tm} {Ψ Θ Γ t s} {r ε : Ty
     obtain ⟨x, y, hop⟩ := h o (by simp)
     refine .hatail hus hop ?_ (recArms_typ hus hw hne fun o' ho' => h o' (by simp [ho']))
     have hfield := Ty.field_substT (instT us) (S.op_field _ _ _ _ hop hne)
-    simp only [Ty.substT, Ty.isStage, if_true, Caps.none_substT] at hfield
+    simp only [Ty.substT, Ty.isStage, ite_true, Caps.none_substT] at hfield
     exact .app (C := Caps.none) (ψ := .rt .cnil .cnil)
       (.proj (hw _) hfield .refl)
       (.var (ts := []) rfl rfl (fun _ _ h => h.elim) (by rw [Scheme.inst_mono]; exact .refl))
@@ -266,7 +266,7 @@ theorem recArms_mem {w : Tm} {o : Name} : ∀ {os : List Name}, ((recArms w os).
   | o' :: os, h => by
     by_cases he : o' = o
     · simp [he]
-    · simp only [recArms, Tm.armOf, Pat.spine, List.foldl, Pat.headName, Option.some.injEq, he, if_false] at h
+    · simp only [recArms, Tm.armOf, Pat.spine, List.foldl, Pat.headName, Option.some.injEq, he, ite_false] at h
       exact List.mem_cons_of_mem _ (recArms_mem h)
 
 /-- The frame that answers an operation in a running chain is that of the first binding of
@@ -299,7 +299,7 @@ theorem hframes_split {E o w} : ∀ {bs : List Binding} {ps : List (Nat × Nat)}
         simp only [List.mem_cons] at hG
         rcases hG with rfl | rfl | hG
         · simp only [Frame.handles]
-          rw [if_neg]
+          rw [ite_eq_right]
           rintro ⟨h₁, h₂⟩
           exact hc ⟨h₁, recArms_mem h₂⟩
         · rfl

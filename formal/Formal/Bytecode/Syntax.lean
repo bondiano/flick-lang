@@ -132,8 +132,12 @@ inductive BInstr where
   | returnMulti (values : List Nat)
   -- Fused `List.get` + `Option` match instruction (#1858).
   | listGetBranch (dst : Option Nat) (index list somePc nonePc : Nat)
+  -- Fused `String.char_code_at` + `Option` match instruction (#2111).
+  | stringCharCodeAtBranch (dst : Option Nat) (index string somePc nonePc : Nat)
   -- Fused 3-way `PrimitiveCompare` + `Ordering` match instruction (#1849).
   | compareOrdBranch (left right ltPc eqPc gtPc : Nat)
+  -- Fused list-iterator advancement and pattern-binding branch (#2112).
+  | seqNextBranch (dst : Option Nat) (iter somePc nonePc fallbackPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

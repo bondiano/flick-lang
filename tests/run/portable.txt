@@ -82,6 +82,8 @@ codegen/known_failure
 codegen/known_instances
 codegen/unpack_dictionary
 codegen/implicit
+codegen/conversions
+codegen/result_from_question
 codegen/ints
 codegen/let_assert
 codegen/let_else
@@ -117,6 +119,7 @@ codegen/sort_primitives_and_custom_ord
 codegen/stage_order
 codegen/strings_utf16
 codegen/task_twice
+codegen/transient_sessions
 stdlib/cli/cli
 stdlib/cli/cli_exit
 stdlib/cli/file_parse

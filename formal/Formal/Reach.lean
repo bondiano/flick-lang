@@ -381,7 +381,7 @@ theorem Scheme.reach_substT (s : Scheme) (σ : Atom → Ty) (a : Atom) :
     | v i =>
       by_cases hi : i < s.k
       · simp [liftT, hi] at hb; subst hb; simp [Atom.down, hi] at hd
-      · simp only [liftT, hi, if_false, Ty.reach_up] at hb
+      · simp only [liftT, hi, ite_false, Ty.reach_up] at hb
         obtain ⟨x, hx, rfl⟩ := hb
         rw [Atom.down_up] at hd; cases hd
         exact ⟨.v (i - s.k), ⟨.v i, hc, by simp [Atom.down, hi]⟩, hx⟩
@@ -397,7 +397,7 @@ theorem Scheme.reach_substT (s : Scheme) (σ : Atom → Ty) (a : Atom) :
       by_cases hi : i < s.k
       · simp [Atom.down, hi] at hd
       · simp [Atom.down, hi] at hd; subst hd
-        simp only [liftT, hi, if_false, Ty.reach_up]; exact ⟨a, hb, rfl⟩
+        simp only [liftT, hi, ite_false, Ty.reach_up]; exact ⟨a, hb, rfl⟩
     | r p =>
       simp [Atom.down] at hd; subst hd
       simp only [liftT, Ty.reach_up]; exact ⟨a, hb, rfl⟩

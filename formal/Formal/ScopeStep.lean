@@ -120,7 +120,7 @@ theorem scope_body {Ψ : List Ty} {Θ : Facts} {e : Tm} {t₀ : Ty} {φ' : Stage
       cases i with
       | zero => exact (hv0 hb).elim
       | succ i =>
-        simp only [liftT, show ¬ i + 1 < 1 by omega, if_false] at hb₁
+        simp only [liftT, show ¬ i + 1 < 1 by omega, ite_false] at hb₁
         obtain ⟨a, _, rfl⟩ := (Ty.reach_up _ _ _).mp hb₁
         cases a <;> simp [kill, Atom.up] at *
         all_goals simp_all [Ty.substT, instT]

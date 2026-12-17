@@ -423,11 +423,22 @@ fn jumps_into_range(instr: &Instr, lo: usize, hi: usize) -> bool {
             some_pc: then_pc,
             none_pc: else_pc,
             ..
+        }
+        | Instr::StringCharCodeAtBranch {
+            some_pc: then_pc,
+            none_pc: else_pc,
+            ..
         } => in_r(*then_pc) || in_r(*else_pc),
         Instr::CompareOrdBranch {
             lt_pc,
             eq_pc,
             gt_pc,
+            ..
+        }
+        | Instr::SeqNextBranch {
+            some_pc: lt_pc,
+            none_pc: eq_pc,
+            fallback_pc: gt_pc,
             ..
         } => in_r(*lt_pc) || in_r(*eq_pc) || in_r(*gt_pc),
         Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => in_r(*hit_pc),
