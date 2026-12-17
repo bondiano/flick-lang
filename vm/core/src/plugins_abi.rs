@@ -227,3 +227,27 @@ pub fn payload_len(heap: &Heap, value: &Value) -> Option<usize> {
 pub fn plugin_of(from: Option<&str>) -> Option<&str> {
     from?.strip_prefix("plugin:").filter(|id| !id.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_payload_is_bytes_or_a_string() {
+        let mut heap = Heap::new();
+        let payloads = [
+            (Data::Bytes(vec![1, 2, 3]), Some(3)),
+            // UTF-8 bytes, not characters
+            (Data::String("héllo".to_owned()), Some(6)),
+            (Data::Utf16(vec![104, 105]), Some(4)),
+            (Data::BigInt("12".to_owned()), None),
+        ];
+        for (data, len) in payloads {
+            let value = heap.allocate(data);
+            assert_eq!(payload_len(&heap, &value), len);
+            heap.drop_value(value).expect("drop it");
+        }
+        assert_eq!(payload_len(&heap, &Value::Int(7)), None);
+        heap.finish().expect("no live objects");
+    }
+}
