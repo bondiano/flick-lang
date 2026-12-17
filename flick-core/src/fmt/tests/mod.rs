@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::source::SourceMap;
-use flick_test_support::files as fixture_files;
+use flick_test_support::files_excluding;
 
 mod accessors;
 mod classes;
@@ -67,16 +67,31 @@ fn formats_an_empty_file_and_a_file_of_comments() {
     );
 }
 
-/// Every `.fl` file of the repository, test fixtures and tools included.
-fn repository_sources() -> Vec<PathBuf> {
-    fixture_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."), "fl")
+/// Include fixtures and tools, but leave local research notes alone.
+fn repository_sources(root: &Path) -> Vec<PathBuf> {
+    files_excluding(root, "fl", &[root.join("docs/research")])
+}
+
+#[test]
+fn repository_sources_skip_only_the_root_research_notes() {
+    let root = std::env::temp_dir().join(format!("flick-fmt-sources-{}", std::process::id()));
+    fs::create_dir(&root).expect("create test repository");
+    let kept = ["docs/tour", "examples/docs/research", "examples/research"];
+    for dir in kept.into_iter().chain(["docs/research/notes"]) {
+        let dir = root.join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sample.fl"), "").unwrap();
+    }
+    let sources = repository_sources(&root);
+    fs::remove_dir_all(&root).unwrap();
+    assert_eq!(sources, kept.map(|dir| root.join(dir).join("sample.fl")));
 }
 
 /// The whole corpus formats without leaving a declaration as written, keeps
 /// its meaning (`format` checks it) and is a fixed point after one pass.
 #[test]
 fn the_repository_formats_canonically_and_idempotently() {
-    let sources = repository_sources();
+    let sources = repository_sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join(".."));
     assert!(sources.len() > 500, "only {} sources", sources.len());
     let mut problems = Vec::new();
     for path in sources {
