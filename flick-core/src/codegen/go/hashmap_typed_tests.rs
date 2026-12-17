@@ -83,10 +83,12 @@ fn hashmap_bench_uses_typed_string_hamt_and_streaming_reduce() {
 
     for required in [
         "flickrt.HashMapEmptyString[int32]()",
-        "flickrt.HashMapInsertString[int32]",
+        "flickrt.HashMapBeginString[int32]",
+        ".Set(",
+        ".Remove(",
+        ".Finish()",
         "flickrt.HashMapGetString[int32]",
-        "flickrt.HashMapModifyString",
-        "flickrt.HashMapRemoveString[int32]",
+        ".Modify(",
         "flickrt.HashMapReduceString[int32, int32]",
     ] {
         assert!(
@@ -124,7 +126,9 @@ fn classes_bench_uses_comparable_tuple_hamt_without_key_boxing() {
 
     for required in [
         "flickrt.HashMapEmptyComparable[",
-        "flickrt.HashMapInsertComparable[",
+        "flickrt.HashMapBeginComparable[",
+        ".Set(",
+        ".Finish()",
         "Hash_Tup_",
     ] {
         assert!(

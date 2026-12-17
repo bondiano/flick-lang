@@ -145,6 +145,8 @@ pub struct OptimizeReport {
     pub eval: EvalCounters,
     /// Per-module IR size and unified call-site inlining statistics.
     pub inline: ModuleInlineStats,
+    /// Automatic transient-session analysis counters for this target.
+    pub transient: super::transient::TransientStats,
 }
 
 /// Whether the surrounding expression preserves natural typed representations
@@ -230,6 +232,12 @@ pub trait InlineCost {
     /// (such as Go via #1049) return `false` so #743 owns those specializations.
     fn specialize_prim_classes(&self) -> bool {
         true
+    }
+
+    /// Persistent collection families with target edit-token transient session
+    /// support (`#1055`). Defaults to [`super::transient::TransientCaps::NONE`].
+    fn transient_caps(&self) -> super::transient::TransientCaps {
+        super::transient::TransientCaps::NONE
     }
 }
 

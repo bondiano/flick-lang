@@ -40,6 +40,7 @@ import Formal.Axioms.TypeIndex
 import Formal.Axioms.Proofs
 import Formal.Axioms.QuantSuper
 import Formal.Axioms.ListFuse
+import Formal.Axioms.Transient
 import Formal.HotSwap
 import Formal.Ownership
 

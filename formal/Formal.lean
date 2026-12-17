@@ -151,6 +151,7 @@ import Formal.Equiv.EtaSuper
 import Formal.Equiv.Init
 import Formal.Equiv.EtaInit
 import Formal.Equiv.ListFuse
+import Formal.Equiv.Transient
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed

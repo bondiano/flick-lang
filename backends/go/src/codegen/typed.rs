@@ -241,6 +241,7 @@ impl<'a> Gen<'a> {
         if let Some(lw) = self
             .list_piped_arg_want(head, total, arg)
             .or_else(|| self.hash_piped_arg_want(head, total, arg))
+            .or_else(|| self.trie_piped_arg_want(head, total, arg))
         {
             return Some(lw);
         }
@@ -372,6 +373,8 @@ impl<'a> Gen<'a> {
         if let Some(lt) = self
             .list_call_result_ty(e, head, given, last_arg, extra)
             .or_else(|| self.hash_call_result_ty(e, head, given))
+            .or_else(|| self.trie_call_result_ty(e, head, given))
+            .or_else(|| self.hashring_call_result_ty(e, head, given))
         {
             return Some(lt);
         }

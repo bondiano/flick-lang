@@ -549,6 +549,15 @@ signature and golden certificates.
   the pure-join simulation (`ctxEquiv_of_pure_join`, `JoinTm`, `csteps_join`). Like O1b and O4,
   these hold for the literals (`CtxEquiv`) and cover the core calculus, not the Rust optimizer or
   JS/Go runtimes.
+- **Automatic transient collection sessions** (`Formal/Equiv/Transient.lean`,
+  `Formal/Axioms/Transient.lean`, `docs/formal/transients.md`): `Transient.applyOp_preserves_unowned`,
+  `Transient.session_finish_matches_persistent`, `Transient.session_abort_preserves_orig`, and
+  `Transient.closed_token_never_mutates_in_place` prove copy-on-write snapshot preservation,
+  persistent equivalence on `finish`, abort safety on mid-chain failure, and post-close
+  immutability for the edit-token heap model; `Equiv.transient_chain_ctxEquiv` and
+  `Equiv.transient_fold_ctxEquiv` lift any session representation satisfying those abstraction laws
+  to core-calculus contextual equivalence (`CtxEquiv`) via `ctxEquiv_of_pure_join`. As with
+  `ListFuse`, these prove the model and core rewrite, not the Rust compiler or Go runtime.
 - **Eta-reduction** (`Formal/Equiv/Eta.lean`, `elaboration.md` §1.5): `Equiv.eta` proves
   contextual equivalence of the literals (`CtxEquiv`) between `fun x -> f x`, in the core
   `lam (app (f.rename (· + 1)) (var 0))`, and `f`, when `f` is a variable or a value of the core,

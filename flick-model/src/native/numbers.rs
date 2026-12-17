@@ -254,6 +254,33 @@ pub(super) fn to_float32(args: &[Term], _: &mut String) -> Result<Term, String> 
     Ok(Term::Lit(Lit::Float32(value)))
 }
 
+pub(super) fn math_floor(args: &[Term], _: &mut String) -> Result<Term, String> {
+    match args {
+        [Term::Lit(Lit::Float(x))] => Ok(Term::Lit(Lit::Float(x.floor()))),
+        _ => Err(format!("Math.floor of {args:?}")),
+    }
+}
+
+pub(super) fn math_round(args: &[Term], _: &mut String) -> Result<Term, String> {
+    match args {
+        [Term::Lit(Lit::Float(x))] => {
+            let f = x.floor();
+            #[allow(clippy::float_cmp, reason = "exact JS Math.round tie-breaking")]
+            let r = if !x.is_finite() || f == *x {
+                *x
+            } else if *x - f < 0.5 {
+                f
+            } else if f + 1.0 == 0.0 {
+                *x * 0.0
+            } else {
+                f + 1.0
+            };
+            Ok(Term::Lit(Lit::Float(r)))
+        }
+        _ => Err(format!("Math.round of {args:?}")),
+    }
+}
+
 pub(super) fn int64_bit_and(args: &[Term], _: &mut String) -> Result<Term, String> {
     match args {
         [Term::Lit(Lit::Int64(a)), Term::Lit(Lit::Int64(b))] => Ok(Term::Lit(Lit::Int64(a & b))),
