@@ -1,5 +1,7 @@
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process;
 
 use super::*;
 use crate::source::SourceMap;
@@ -74,16 +76,16 @@ fn repository_sources(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn repository_sources_skip_only_the_root_research_notes() {
-    let root = std::env::temp_dir().join(format!("flick-fmt-sources-{}", std::process::id()));
+    let root = env::temp_dir().join(format!("flick-fmt-sources-{}", process::id()));
     fs::create_dir(&root).expect("create test repository");
     let kept = ["docs/tour", "examples/docs/research", "examples/research"];
     for dir in kept.into_iter().chain(["docs/research/notes"]) {
         let dir = root.join(dir);
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("sample.fl"), "").unwrap();
+        fs::create_dir_all(&dir).expect("create fixture directory");
+        fs::write(dir.join("sample.fl"), "").expect("write fixture");
     }
     let sources = repository_sources(&root);
-    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&root).expect("remove test repository");
     assert_eq!(sources, kept.map(|dir| root.join(dir).join("sample.fl")));
 }
 
