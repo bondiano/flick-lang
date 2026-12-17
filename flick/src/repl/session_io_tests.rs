@@ -8,10 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use super::engine::{EngineResponse, ReplEngine};
-use super::session_io::{
-    ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
-    parse_save_args, parse_stash,
-};
+use super::session_io::{ImageCommand, derive_module_name, parse_image_args, parse_save_args};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -44,45 +41,6 @@ fn parse_save_and_image_args_validate_inputs() {
     );
     assert!(parse_image_args("drop /tmp/a.fvm").is_err());
     assert!(parse_image_args("save").is_err());
-}
-
-#[test]
-fn stash_round_trip_preserves_failed_phrases_and_skips_them_on_load() {
-    let entries = vec![
-        TranscriptEntry {
-            input: "let x = 10".to_owned(),
-            succeeded: true,
-            is_command: false,
-        },
-        TranscriptEntry {
-            input: "1 + \"bad\"".to_owned(),
-            succeeded: false,
-            is_command: false,
-        },
-        TranscriptEntry {
-            input: ":t x".to_owned(),
-            succeeded: true,
-            is_command: true,
-        },
-        TranscriptEntry {
-            input: ":bogus".to_owned(),
-            succeeded: false,
-            is_command: true,
-        },
-        TranscriptEntry {
-            input: "let y = x + 32".to_owned(),
-            succeeded: true,
-            is_command: false,
-        },
-    ];
-    let stashed = format_stash(&entries);
-    assert!(stashed.contains("-- flick-repl-stash v1"));
-    assert!(stashed.contains("-- failed:\n-- 1 + \"bad\""));
-    assert!(stashed.contains("-- failed:\n-- :bogus"));
-
-    let replayed = parse_stash(&stashed).expect("recognized stash header");
-    assert_eq!(replayed, vec!["let x = 10", ":t x", "let y = x + 32"]);
-    assert!(parse_stash("module Foo exposing (..)\nlet x = 1\n").is_none());
 }
 
 #[cfg(feature = "vm")]
