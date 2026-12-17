@@ -25,7 +25,7 @@ use super::address::{
     ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash, InstanceHash, InterfaceHash,
     LayoutHash, ManifestHash, ProofHash, SemanticRef, SourceHash, TypeHash, domain_name,
 };
-use super::cbor::{DecodeLimits, FrameError, decode_frame};
+use super::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
 
 /// The address of an immutable object: a typed address of any domain except
 /// the keys of computations.
@@ -94,6 +94,20 @@ impl VerifiedObject {
         // bounds the schema field by it.
         decode_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
         Ok(Self { id, bytes })
+    }
+
+    /// The object of a domain whose producer hashes its canonical octets:
+    /// every domain except bodies and code groups.
+    pub fn from_payload(id: ContentId, payload: &[u8]) -> Result<Self, Mismatch> {
+        let address = id.0;
+        let domain = domain_name(address.domain()).expect("an address has a known domain");
+        let bytes = encode_frame(
+            domain,
+            address.schema(),
+            &CborValue::Bytes(payload.to_vec()),
+        )
+        .expect("a known domain and schema frame");
+        Self::new(id, bytes)
     }
 
     /// The address the bytes were verified against.

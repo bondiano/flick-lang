@@ -36,6 +36,8 @@ mod evidence;
 #[cfg(feature = "native-project")]
 mod logical;
 #[cfg(feature = "native-project")]
+mod manifest;
+#[cfg(feature = "native-project")]
 mod metadata;
 #[cfg(feature = "native-project")]
 mod provenance;
@@ -74,6 +76,12 @@ pub use evidence::{
 };
 #[cfg(feature = "native-project")]
 pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId, is_valid_logical_package};
+#[cfg(feature = "native-project")]
+pub use manifest::{
+    DeclarationEntry, InitStep, InstanceEntry, MODULE_MANIFEST_DOMAIN, MODULE_MANIFEST_SCHEMA,
+    MODULE_SIGNATURE_DOMAIN, ManifestBuild, ManifestError, ManifestExport, ManifestLocation,
+    MaterializedModule, ModuleManifest, Resource, build_module_manifest,
+};
 #[cfg(feature = "native-project")]
 pub use metadata::{
     ByteRange, ExpansionProvenance, MetadataError, ModuleMetadataInput, NodePath,
@@ -216,3 +224,6 @@ pub(crate) mod store_conformance;
 
 #[cfg(test)]
 mod store_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod manifest_tests;

@@ -78,6 +78,23 @@ fn verified_objects_carry_the_bytes_their_address_names() {
     ));
 }
 
+#[test]
+fn a_payload_object_is_verified_like_any_other() {
+    let object = type_object(b"payload");
+    let id = object.id();
+    assert_eq!(VerifiedObject::from_payload(id, b"payload"), Ok(object));
+    assert_eq!(
+        VerifiedObject::from_payload(id, b"other"),
+        Err(Mismatch::Digest)
+    );
+    // a body's address is the digest of its own structured frame
+    let body = BodyHash::from_wire(&wire(BodyHash::DOMAIN_TAG, b"payload")).expect("an address");
+    assert_eq!(
+        VerifiedObject::from_payload(body.into(), b"payload"),
+        Err(Mismatch::Digest)
+    );
+}
+
 /// A frame of the body domain `depth` arrays deep, itself one of them, and
 /// its address.
 fn nested_body(depth: usize) -> (ContentId, Vec<u8>) {
