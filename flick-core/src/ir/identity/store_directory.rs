@@ -153,10 +153,11 @@ impl StoreHost for DirectoryHost {
         }
         let dir = path.parent().expect("an object has a shard directory");
         let (staged, mut file) = staging(dir)?;
-        // the lock tells a sweep that this writer is alive until the rename
+        // the lock tells a sweep that this writer is alive until the rename;
+        // without file locks the put goes on, and no sweep takes its file
+        let _ = file.lock();
         let published = file
-            .lock()
-            .and_then(|()| file.write_all(bytes))
+            .write_all(bytes)
             .and_then(|()| fs::rename(&staged, &path));
         drop(file);
         if published.is_err() {
