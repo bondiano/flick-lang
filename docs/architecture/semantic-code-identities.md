@@ -1219,10 +1219,14 @@ socket or database, and the store and its addresses compile without
 `native-project`. [Store API](../../flick-core/src/ir/identity/store.rs)
 
 `ContentStore` trusts nothing a host returns. `get` hashes the bytes with
-BLAKE3 and compares the digest with the requested address. It then decodes them
+BLAKE3 and compares the digest with the requested address. It then checks them
 as the canonical frame of the address's domain and schema, under the default
 ceilings except for depth: 1024 levels instead of 64, since real bodies nest
-deeper than 64 (the std's reach 86). Only bytes that pass both checks become a `VerifiedObject`. Its
+deeper than 64 (the std's reach 86). The check walks the bytes without
+building their values: `verify_frame` makes every check `decode_frame` makes,
+in the same order, and fails with the same error, which tests compare on
+fixed cases and on every single-byte change and truncation of a nested value.
+Only bytes that pass both checks become a `VerifiedObject`. Its
 fields are private, and `VerifiedObject::new` performs the same checks. A
 producer builds an object from the typed hash it computed, for example
 `VerifiedObject::new(body.hash().into(), body.bytes().to_vec())`, or from the
@@ -1230,6 +1234,9 @@ group bytes that `visit_code_groups` passes. A domain whose producer hashes its
 canonical octets, every domain but bodies and code groups, frames them with
 `VerifiedObject::from_payload(id, payload)`. Therefore `put` returns the
 object's own address, and repeated puts of equal content return the same ID.
+`ContentId::from_wire` is the one way from bytes to an address: it refuses a
+malformed address and the keys of computations, so no host builds a place in
+storage from either.
 
 | Outcome | `get` | Caller |
 | --- | --- | --- |
@@ -1257,34 +1264,138 @@ request that added `MemoryHost`. Each cell gives allocations / bytes
 allocated / time. A put into an
 empty host allocates the map node and a copy. A put of equal content compares
 the bytes and allocates nothing. A get copies the bytes once, in the host's
-`read`, then hashes and decodes them.
+`read`, then hashes and walks them; the walk allocates only its list of open
+containers.
 
 | Object | Frame | Put, new | Put, equal | Get | Host copy within get |
 | --- | ---: | --- | --- | --- | --- |
-| Artifact bytes | 86 B | 2 / 670 B / 131 ns | 0 / 0 B / 8 ns | 5 / 679 B / 274 ns | 1 / 86 B / 24 ns |
-| Artifact bytes | 64 KiB | 2 / 64.6 KiB / 7.2 µs | 0 / 0 B / 564 ns | 5 / 128.5 KiB / 6.5 µs | 1 / 64 KiB / 632 ns |
-| Artifact bytes | 1 MiB | 2 / 1 MiB / 115 µs | 0 / 0 B / 12.8 µs | 5 / 2 MiB / 111 µs | 1 / 1 MiB / 14.2 µs |
-| Artifact bytes | 8 MiB | 2 / 8 MiB / 1.12 ms | 0 / 0 B / 131 µs | 5 / 16 MiB / 3.19 ms | 1 / 8 MiB / 104 µs |
-| std code group, p50 | 86 B | 2 / 670 B / 56 ns | 0 / 0 B / 8 ns | 11 / 896 B / 411 ns | 1 / 86 B / 24 ns |
-| std code group, largest | 272 B | 2 / 856 B / 56 ns | 0 / 0 B / 8 ns | 23 / 2.7 KiB / 1.0 µs | 1 / 272 B / 28 ns |
-| std body, p50 | 769 B | 2 / 1.3 KiB / 62 ns | 0 / 0 B / 11 ns | 201 / 13.6 KiB / 9.0 µs | 1 / 769 B / 27 ns |
-| std body, p90 | 4.8 KiB | 2 / 5.4 KiB / 103 ns | 0 / 0 B / 36 ns | 1,298 / 81.2 KiB / 65.5 µs | 1 / 4.8 KiB / 64 ns |
-| std body, largest | 172.8 KiB | 2 / 173.4 KiB / 2.5 µs | 0 / 0 B / 1.3 µs | 47,018 / 2.2 MiB / 3.15 ms | 1 / 172.8 KiB / 1.5 µs |
+| Artifact bytes | 86 B | 2 / 670 B / 134 ns | 0 / 0 B / 8 ns | 2 / 246 B / 203 ns | 1 / 86 B / 24 ns |
+| Artifact bytes | 64 KiB | 2 / 64.6 KiB / 7.2 µs | 0 / 0 B / 544 ns | 2 / 64.2 KiB / 6.0 µs | 1 / 64 KiB / 699 ns |
+| Artifact bytes | 1 MiB | 2 / 1 MiB / 111 µs | 0 / 0 B / 13.1 µs | 2 / 1 MiB / 96.5 µs | 1 / 1 MiB / 13.2 µs |
+| Artifact bytes | 8 MiB | 2 / 8 MiB / 1.14 ms | 0 / 0 B / 116 µs | 2 / 8 MiB / 772 µs | 1 / 8 MiB / 104 µs |
+| std code group, p50 | 86 B | 2 / 670 B / 56 ns | 0 / 0 B / 8 ns | 2 / 246 B / 239 ns | 1 / 86 B / 24 ns |
+| std code group, largest | 272 B | 2 / 856 B / 55 ns | 0 / 0 B / 8 ns | 3 / 752 B / 545 ns | 1 / 272 B / 31 ns |
+| std body, p50 | 769 B | 2 / 1.3 KiB / 67 ns | 0 / 0 B / 11 ns | 4 / 1.8 KiB / 2.0 µs | 1 / 769 B / 26 ns |
+| std body, p90 | 4.8 KiB | 2 / 5.4 KiB / 114 ns | 0 / 0 B / 35 ns | 6 / 9.7 KiB / 10.3 µs | 1 / 4.8 KiB / 66 ns |
+| std body, largest | 172.8 KiB | 2 / 173.4 KiB / 2.3 µs | 0 / 0 B / 1.3 µs | 6 / 177.7 KiB / 300 µs | 1 / 172.8 KiB / 1.5 µs |
 
-The host's copy is 3–13% of a get of bytes, at most 6% of a get of a code
-group and under 1% of a get of a body. Decoding to verify is the remaining
-cost: it builds the whole CBOR tree and drops it. Reading all 1,671 std bodies
-(4.6 MiB) took 1,262,372 allocations, 70 MiB and 75–95 ms, against about 1 ms
-of host copies. A verifier that walks the frame without building the tree
-would bring a get down to the copy and the hash, and would also remove the
-depth ceiling.
+Before the walk, `get` decoded the frame into a CBOR tree and dropped it. A
+get of the p50 body took 201 allocations, 13.6 KiB and 9.0 µs, and one of the
+largest body 47,018 allocations, 2.2 MiB and 3.15 ms. Reading all 1,673 std
+bodies (4.6 MiB) through one store now takes 7,449 allocations, 7.6 MiB and
+12.8 ms, against 1,262,372 allocations, 70 MiB and 75–95 ms with the tree.
+The host's copy is now 6–14% of a get of bytes or a code group and about 1%
+of a get of a body; hashing and walking take the rest.
 
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::store
+cargo test --locked -p flick-core --lib ir::identity::cbor_tests::verify
 cargo test --locked -p flick-core --no-default-features --features embedded-std --lib ir::identity::store
 cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
+```
+
+### Directory host (CACI-02.3, v1)
+
+`DirectoryHost` keeps each object as a file under a root its embedder
+chooses, so every process and project that opens the same root shares its
+objects. It needs `native-project`; the minimal and browser builds keep
+`MemoryHost`. [Directory host](../../flick-core/src/ir/identity/store_directory.rs)
+
+```text
+<root>/cas/v1/objects/<first digest byte>/<wire address>
+```
+
+- **Names.** Both names are lowercase hex. A file is named by the object's
+  whole 36-byte wire address, so its domain and schema are part of the name
+  and only a `ContentId` names a path. `cas` keeps the objects apart from
+  other caches under the same root. `v1` is the layout's version: another
+  layout, such as packfiles, lives beside it as `cas/v2`, an older compiler ignores it, and a newer one can
+  still read `v1`, since every object is verified on read.
+- **Writes.** A put of bytes the file already holds is skipped; this is the
+  reuse of a second project or process. Otherwise the bytes go to a staging
+  file in the object's own directory, locked while it is written, which is
+  then renamed over the object's name. A rename within one directory does not wait on the filesystem-wide
+  lock of a rename across directories; with a shared staging directory, four
+  writers of the same 5,310 objects took 1.3 s instead of about 0.2 s.
+- **Crashes.** A killed process never leaves part of an object under an
+  object's name. Its staging file stays until `DirectoryHost::sweep` finds
+  it older than an hour and unlocked, the rule the CLI's cache files follow;
+  a live writer holds the lock, and objects are never swept. The embedder
+  calls the sweep, for example when it collects garbage; puts never wait on
+  it.
+  Nothing is synced to the disk, so a power loss may lose recent objects or
+  leave torn ones. Verification turns either into a miss (`Ok(None)` or
+  `Corrupt`) that the caller recomputes and the next put repairs; no crash
+  produces a wrong hit.
+- **Failures.** A root the process cannot write still serves its objects,
+  and a put fails with `StoreError::Io`, so the caller computes without the
+  store. An object of a schema the compiler does not know reads as
+  `Corrupt(Frame(UnknownSchema))`, and a missing one as `Ok(None)`; neither
+  affects other objects.
+
+Its tests run the shared conformance cases over fresh directories, write in
+one process and read in another after it exits (and the reverse), comparing
+ids and bytes with `MemoryHost`'s answers, race four writers over the same
+objects, check an unwritable root, and sweep only old, unlocked staging
+files.
+
+#### Choosing the backend (RFC Q5)
+
+The decision compared the files above with the same files plus an
+append-only index of ids, and with SQLite (WAL, one table of id and bytes,
+from the `rusqlite` 0.43 the VM host already uses), each without and with
+syncing every write. Every phase ran in a new process, on an AMD Ryzen 9
+9950X3D with 60 GiB RAM under WSL2 (kernel 6.6.87) on ext4 (`data=ordered`)
+on a virtual disk, in a release build. Warm reads are the best of two
+passes; cold reads first write back and drop the store's own pages
+(`posix_fadvise`), which WSL2's virtual disk may still serve from the host's
+cache.
+
+The small mix is 5,310 objects, 6.0 MiB: the 1,656 distinct std bodies, 802
+code groups, and one manifest family per std module (284 manifests, 1,673
+interface contracts, 611 instances, 284 metadata artifacts), sized from a
+real fixture manifest because std modules are built in and have no manifest
+yet. The large mix is 7 artifacts, 27 MiB (four of 1 MiB, two of 4 MiB, one of
+15 MiB). Times are for the whole mix, with the tree decoder unless noted.
+
+| Measure | Files | Files, synced | SQLite (`NORMAL`) | SQLite (`FULL`) |
+| --- | --- | --- | --- | --- |
+| Small, cold ingest | 155–180 ms | 16.6–20.8 s | 129 ms | 5.1 s |
+| Small, ingest again by a second project | 27 ms, +0 B | 25 ms | 12 ms, +0 B | 14 ms |
+| Small, warm get | 72 ms | 73 ms | 61 ms | 61 ms |
+| Small, warm get with the walk | 34 ms | 31 ms | 21 ms | 22 ms |
+| Small, cold get | 1.02 s | 0.75 s | 78 ms | 78 ms |
+| Lookup, hit / miss | 2 µs / 2 µs | 2 µs / 2 µs | 1 µs / 1 µs | 1 µs / 1 µs |
+| Small, disk allocated | 24.1 MiB, 5,310 files | 24.1 MiB | 7.1 MiB, 1 file | 7.1 MiB |
+| Large, ingest / cold get | 10 ms / 25 ms | 43 ms / 20 ms | 80 ms / 39 ms | 83 ms / 40 ms |
+| Four writers, same small mix (slowest) | 228 ms | 31 s | 115 ms | 5.2 s |
+| Unwritable root | reads all, put fails | reads all | cannot open | cannot open |
+| Eight `kill -9` during ingest | 0 corrupt | 0 corrupt | 0 corrupt | 0 corrupt |
+
+The index answered a lookup in 0.2 µs instead of 2 µs, made opening 0.4 ms
+slower, and changed nothing else. Syncing every write cost 3–5 ms per object here and buys only
+fewer recomputations after a power loss. SQLite is denser, ingests small
+objects faster and reads them cold 13 times faster. But it adds a C library
+to the compiler, takes one writer at a time (switching a new database to WAL
+failed with `database is locked` for two of four writers until it retried),
+cannot open its WAL database on an unwritable root, and ingests large
+artifacts about 7 times slower. The files won: no new dependency, reads from any
+root that can be read, writers that never wait on each other, and garbage
+collection that deletes files. Their costs are about four times the disk for
+small objects and slow cold reads of many small objects; packfiles (RFC
+§15.3) can answer both once a reader exists to measure them. The user chose
+the files, without syncing and without an index: the store is a
+self-verifying cache, so an object lost to a power loss is a miss.
+
+`DirectoryHost` as merged, with the walk, measured on the same mixes: small
+cold ingest 149–266 ms, warm get 29 ms, cold get 0.94 s, large ingest 8–11
+ms, and four writers 199–296 ms.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::store_directory
 ```
 
 ## Module manifests (CACI-08.1, v1)

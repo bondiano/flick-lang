@@ -22,10 +22,11 @@ use std::fmt;
 use std::io;
 
 use super::address::{
-    ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash, InstanceHash, InterfaceHash,
-    LayoutHash, ManifestHash, ProofHash, SemanticRef, SourceHash, TypeHash, domain_name,
+    ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
+    InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
+    SourceHash, SpecializationKey, TypeHash, domain_name,
 };
-use super::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame};
+use super::cbor::{CborValue, DecodeLimits, FrameError, encode_frame, verify_frame};
 
 /// The address of an immutable object: a typed address of any domain except
 /// the keys of computations.
@@ -57,18 +58,32 @@ content!(
     ManifestHash
 );
 
+impl ContentId {
+    /// The address `wire` names, checked before it can name a place in a
+    /// store: a malformed address and the key of a computation are refused.
+    pub fn from_wire(wire: &[u8]) -> Result<Self, AddressError> {
+        let address = SemanticRef::from_wire(wire)?;
+        match address.domain() {
+            SpecializationKey::DOMAIN_TAG | QueryKey::DOMAIN_TAG | ActionKey::DOMAIN_TAG => {
+                Err(AddressError::UnknownDomain(address.domain()))
+            }
+            _ => Ok(Self(address)),
+        }
+    }
+}
+
 impl From<ContentId> for SemanticRef {
     fn from(id: ContentId) -> Self {
         id.0
     }
 }
 
-/// The ceilings of a verifying read. The default depth of 64 is shallower
-/// than real bodies (the std's reach 86); the decoder keeps its stack on the
-/// heap, and only dropping the decoded tree recurses, a frame per level.
+/// The ceilings of a verifying read, which walks the frame without building
+/// its values. The default depth of 64 is shallower than real bodies (the
+/// std's reach 86).
 // shortcut: an object deeper than 1024 levels, of more than 1,000,000 items or
-// larger than 16 MiB reads as corrupt and is recomputed; verify without
-// building the tree once one is.
+// larger than 16 MiB reads as corrupt and is recomputed; raise the ceilings
+// once a producer needs more.
 pub(super) const VERIFY: DecodeLimits = DecodeLimits {
     max_depth: 1024,
     ..DecodeLimits::DEFAULT
@@ -90,9 +105,9 @@ impl VerifiedObject {
             return Err(Mismatch::Digest);
         }
         let domain = domain_name(address.domain()).expect("an address has a known domain");
-        // The domain string names its schema version; `decode_frame` also
-        // bounds the schema field by it.
-        decode_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
+        // The domain string names its schema version; the frame's schema
+        // field is also bounded by it.
+        verify_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
         Ok(Self { id, bytes })
     }
 
