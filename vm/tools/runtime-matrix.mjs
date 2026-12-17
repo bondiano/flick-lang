@@ -53,6 +53,19 @@ async function probeListener(runtime, args) {
   }
 }
 
+async function probeImages(command, args, distribution, { pure, listener }) {
+  assert.equal(run(command, [...args, pure]), "");
+  if (distribution !== "client") {
+    await probeListener(command, [...args, listener]);
+    return;
+  }
+  const denied = spawnSync(command, [...args, listener], { cwd: stage, env, encoding: "utf8", timeout: 15_000 });
+  assert.equal(denied.status, 1, denied.stderr);
+  assert.equal(denied.stdout, "");
+  assert.match(denied.stderr, /http-listener/);
+  assert.match(denied.stderr, /client/);
+}
+
 function inspect(runtime, distribution, features) {
   const info = JSON.parse(run(runtime, ["--runtime-info"]));
   assert.equal(info.schema, 1);
@@ -81,11 +94,16 @@ try {
   cpSync(join(root, "vm/tests/http/src"), join(fixture, "src"), { recursive: true });
   copyFileSync(join(root, "vm/tests/http/flick.toml"), join(fixture, "flick.toml"));
   writeFileSync(join(stage, "Pure.fl"), "module Pure exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n");
-  const buildVM = ["build", "--offline", "--target", "vm", "--out-dir", "out"];
-  run(flick, [...buildVM, "Pure.fl"]);
-  run(flick, buildVM, fixture);
-  const pure = join(stage, "out/main.fvm");
-  const listener = join(fixture, "out/server.fvm");
+  const fixtures = ["debug", "release"].map(profile => {
+    const build = ["build", "--offline", "--target", "vm", "--profile", profile, "--out-dir", profile];
+    run(flick, [...build, "Pure.fl"]);
+    run(flick, build, fixture);
+    return {
+      pure: join(stage, profile, "main.fvm"),
+      listener: join(fixture, profile, "server.fvm"),
+    };
+  });
+  const { pure } = fixtures[0];
   const runVM = ["run", "--offline", "--target", "vm"];
   assert.equal(run(reduced, [...runVM, "--runtime", "client", pure]), "");
   for (const dist of ["server", "dev"]) {
@@ -103,17 +121,10 @@ try {
     contract ??= current;
     assert.deepEqual(current, contract);
     if (dist === "client") await probeOutbound(stage, flick, runtime, env);
-    for (const tier of ["reference", "engine"]) {
-      const args = ["run", "--tier", tier];
-      assert.equal(run(runtime, [...args, pure]), "");
-      if (dist === "client") {
-        const denied = spawnSync(runtime, [...args, listener], { cwd: stage, env, encoding: "utf8", timeout: 15_000 });
-        assert.equal(denied.status, 1, denied.stderr);
-        assert.equal(denied.stdout, "");
-        assert.match(denied.stderr, /http-listener/);
-        assert.match(denied.stderr, /client/);
-      } else {
-        await probeListener(runtime, [...args, listener]);
+    for (const images of fixtures) {
+      for (const tier of ["reference", "engine"]) {
+        await probeImages(runtime, ["run", "--tier", tier], dist, images);
+        await probeImages(flick, [...runVM, "--runtime", dist, "--tier", tier], dist, images);
       }
     }
   }
