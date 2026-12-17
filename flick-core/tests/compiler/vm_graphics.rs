@@ -69,7 +69,7 @@ fn a_frame_cannot_be_returned_in_place_of_a_decision() {
 import Vm.Graphics as Graphics exposing (GraphicsError)
 import Vm.Window as Window
 
-escape : Window.Window^c -> Graphics.Color ->{Async; GraphicsError} Unit
+escape : Window.Window^{s} -> Graphics.Color ->{Async; GraphicsError} Unit
 let escape window color =
   Window.with_frame window (fun frame ->
     Graphics.clear frame color
@@ -92,7 +92,7 @@ import Ref
 import Vm.Graphics exposing (GraphicsError)
 import Vm.Window as Window
 
-escape : Window.Window^c ->{Async; GraphicsError} Unit
+escape : Window.Window^{s} ->{Async; GraphicsError} Unit
 let escape window =
   let cell = Ref.make None
   Window.with_frame window (fun frame ->

@@ -18,7 +18,7 @@ type Decision = Present | Discard
 defaults : Config
 let defaults = { title = "Flick"; width = 800; height = 500; queue_capacity = 256 }
 
-raw_open : Device^c -> Config ->{; GraphicsError} Window
+raw_open : Device^{s} -> Config ->{; GraphicsError} Window
 foreign effect raw_open from "flick:vm/Window" "open"
   retention call
 
@@ -44,7 +44,7 @@ let open_window device config =
   wait_ready window
   window
 
-acquire : Window^c ->{; GraphicsError} Frame
+acquire : Window^{s} ->{; GraphicsError} Frame
 foreign effect acquire from "flick:vm/Window" "acquire"
   retention call
 
@@ -58,7 +58,7 @@ foreign effect abandon from "flick:vm/Window" "abandon"
 /// Borrows one frame until draw returns Present or Discard. If draw fails or
 /// is interrupted, the scope releases the unfinished frame without showing it.
 with_frame :
-  Window^c -> (forall t. Frame^{t} ->{r; e} Decision)^d ->{Async | r; GraphicsError | e} Unit
+  Window^{s} -> (forall t. Frame^{t} ->{r; e} Decision)^c ->{Async | r; GraphicsError | e} Unit
 let with_frame window draw = scope {
   let frame = Resource.make (task { acquire window }) (fun f _ -> abandon f)
   let decision = draw frame
