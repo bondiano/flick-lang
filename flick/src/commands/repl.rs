@@ -48,7 +48,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
     let listen_mode = options.listen.is_some();
-    let interactive = !eval_mode && !listen_mode && stdin.is_terminal();
+    let interactive = !eval_mode && !listen_mode && options.replay.is_none() && stdin.is_terminal();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
     let color = resolve_repl_color(global.color, interactive, stdout.is_terminal());
@@ -68,10 +68,16 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         );
     }
 
-    let mut engine = match open_repl_engine(target, options, global, print_options) {
-        Ok(engine) => engine,
-        Err(code) => return code,
-    };
+    if let Some(path) = options.replay.as_deref() {
+        return run_replay_mode(path, target, options, global, print_options);
+    }
+
+    let explicit_project = global.project.as_deref().map(PathBuf::from);
+    let mut engine =
+        match open_repl_engine(target, explicit_project, options, global, print_options) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
 
     if let Some(listen_raw) = options.listen.as_deref() {
         return run_listen_mode(engine, listen_raw, &project_root);
@@ -199,6 +205,25 @@ fn run_attach_mode(
     }
 }
 
+fn run_replay_mode(
+    path: &Path,
+    target: &str,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    print_options: PrintOptions,
+) -> ExitCode {
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let _ = flag::register(SIGINT, Arc::clone(&interrupt));
+    // The transcript's own files make the project, so `--project` does not apply.
+    repl::replay::run_replay(
+        path,
+        || open_repl_engine(target, None, options, global, print_options),
+        &mut io::stdout(),
+        &mut io::stderr(),
+        &interrupt,
+    )
+}
+
 fn run_listen_mode(engine: SwitchingReplEngine, listen_raw: &str, project_root: &Path) -> ExitCode {
     let listen_target = repl::listen::parse_listen_target(listen_raw);
     match repl::listen::serve_listen(engine, &listen_target, project_root) {
@@ -251,12 +276,13 @@ fn run_connect_mode(
 
 fn open_repl_engine(
     target: &str,
+    explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     if target == "vm" {
-        start_vm_engine(options, global, print_options)
+        start_vm_engine(explicit_project, options, global, print_options)
     } else {
         match resolve_cli_backend(target, print_options) {
             Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend(
@@ -274,13 +300,14 @@ fn open_repl_engine(
 }
 
 fn start_vm_engine(
+    explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     #[cfg(not(feature = "vm"))]
     {
-        let _ = (options, print_options);
+        let _ = (explicit_project, options, print_options);
         let diag = vm::disabled_diagnostic();
         report::render(global, &SourceMap::default(), &[diag]);
         Err(ExitCode::from(2))
@@ -307,7 +334,7 @@ fn start_vm_engine(
         let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let project_context = ProjectContext {
             start_dir,
-            explicit_project: global.project.as_deref().map(PathBuf::from),
+            explicit_project,
         };
         Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
