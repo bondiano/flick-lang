@@ -306,11 +306,11 @@ impl BuildCommand {
             }
             host.inputs_current().then_some(()).ok_or_else(stale_inputs)
         };
-        // a cached build has no IR to write
+        // a cached build has no IR to write and pins no program
         let cached = cache_project
             .zip(cached_plan.as_ref())
             .zip(initial_key.as_ref())
-            .filter(|_| self.options.emit_ir.is_none())
+            .filter(|_| self.options.emit_ir.is_none() && resolved.get("store").is_none())
             .and_then(|((p, output), key)| self.cached(p, output, &progress, key, &current));
         if let Some(diagnostics) = cached {
             if !diagnostics.is_empty()
@@ -572,7 +572,7 @@ pub fn artifacts(
 ) -> Emission {
     match &output.backend {
         Selected::Native => native::artifacts(host, sources, project, compilation, output),
-        Selected::Vm => vm::build_artifacts(project, compilation, output),
+        Selected::Vm => vm::build_artifacts(host, sources, project, compilation, output),
         #[cfg(feature = "wasm-backends")]
         Selected::Component(package) => {
             package.artifacts(host, sources, project, compilation, output)
