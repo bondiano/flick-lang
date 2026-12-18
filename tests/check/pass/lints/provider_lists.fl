@@ -47,10 +47,3 @@ let closed log clock () = provide Log log {
   provide Clock clock { Clock.now () }
   // after the inner block
 }
-
-headed : Log.Impl -> Clock.Impl -> Unit ->{} Int
-let headed log clock () =
-  provide Log log // the log comes first
-  {
-    provide Clock clock { Clock.now () }
-  }
