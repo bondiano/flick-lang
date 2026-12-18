@@ -6,9 +6,10 @@ on:
   pull_request:
   workflow_call:
 
+# Replace superseded checks on main and PRs. Each release tag has its own ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   # the built-in in-process VM target (`--target vm`): `tests/language` parity

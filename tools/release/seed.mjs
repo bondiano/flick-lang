@@ -21,6 +21,7 @@ export const OFFICIAL_PACKAGES = [
   "observability",
   "cli",
   "js",
+  "vm-host",
 ];
 
 /** Parses `[package] version = "..."` from a `flick.toml` string. */

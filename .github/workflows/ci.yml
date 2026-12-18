@@ -6,10 +6,10 @@ on:
   pull_request:
   workflow_call:
 
-# a newer push to a pull request replaces the run of the older one
+# Replace superseded checks on main and PRs. Each release tag has its own ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
   lint:
@@ -49,7 +49,7 @@ jobs:
         with:
           node-version-file: .tool-versions
       - run: node --test .github/actions/setup-flick/install.test.mjs
-      - run: node --test .github/scripts/*.test.mjs
+      - run: node --test .github/scripts/*.test.mjs tools/release/seed.test.mjs
 
   emacs:
     runs-on: ubuntu-26.04

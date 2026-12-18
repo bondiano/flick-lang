@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { OFFICIAL_PACKAGES, buildSeed, parsePackageVersion, treeHash } from "./seed.mjs";
+import { buildSeed, parsePackageVersion, treeHash } from "./seed.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 
@@ -25,7 +25,7 @@ roles = 1
   assert.throws(() => parsePackageVersion("[project]\nkind = \"lib\"\n"), /missing \[package\] version/);
 });
 
-test("buildSeed bundles all 9 official packages with valid sha256 tree hashes", () => {
+test("buildSeed bundles every implicit package with valid sha256 tree hashes", () => {
   const dir = fs.mkdtempSync(path.join(tmpdir(), "flick-seed-test-"));
   try {
     const outDir = path.join(dir, "seed");
@@ -34,10 +34,10 @@ test("buildSeed bundles all 9 official packages with valid sha256 tree hashes", 
       outDir,
     });
     assert.equal(manifest.version, 1);
-    assert.deepEqual(
-      manifest.packages.map((p) => p.name),
-      OFFICIAL_PACKAGES,
-    );
+    const compiler = fs.readFileSync(path.join(repoRoot, "flick-core/src/implicit_packages.rs"), "utf8");
+    const list = compiler.match(/pub const IMPLICIT_PACKAGES: &\[&str\] = &\[([^\]]+)\];/)[1];
+    const expected = [...list.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    assert.deepEqual(manifest.packages.map((p) => p.name), expected);
     for (const entry of manifest.packages) {
       assert.match(entry.tree_hash, /^[0-9a-f]{64}$/);
       assert.ok(entry.source.endsWith(`&subdir=packages/${entry.name}`), entry.source);
