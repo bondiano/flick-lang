@@ -81,6 +81,7 @@ use std::time::Instant;
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
+use crate::ownership::{reconcile_module_ownership, scalarize_private_scratch_slots};
 pub use simplify::simplify;
 use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
@@ -294,6 +295,23 @@ fn optimize_inner(
     for _ in 0..ROUNDS {
         run_round(module, ctx, &instances, &elsewhere, &mut state);
     }
+    finalize_module(module, ctx, &elsewhere, state.preserve_types);
+    state.inline_stats.ir_nodes_after = module_ir_nodes(module);
+    let transient =
+        transient::analyze_module_stats(module, ctx.lang, ctx.inline_cost.transient_caps());
+    OptimizeReport {
+        eval: state.counters,
+        inline: state.inline_stats,
+        transient,
+    }
+}
+
+fn finalize_module(
+    module: &mut Module,
+    ctx: &OptimizeContext<'_>,
+    elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
+    preserve_types: bool,
+) {
     #[cfg(feature = "typed-ir")]
     let own: HashMap<String, usize> = module
         .items
@@ -311,28 +329,28 @@ fn optimize_inner(
             elsewhere(m, n)
         }
     };
+    #[cfg(not(feature = "typed-ir"))]
+    let _ = (elsewhere, preserve_types);
     for item in &mut module.items {
         for body in bodies(item) {
             #[cfg(feature = "typed-ir")]
             for _ in 0..4 {
-                if !variant_sroa::split_expr(body, ctx.lang, state.preserve_types) {
+                if !variant_sroa::split_expr(body, ctx.lang, preserve_types) {
                     break;
                 }
-                simplify_with(body, &arities, ctx.lang, state.preserve_types);
+                simplify_with(body, &arities, ctx.lang, preserve_types);
             }
             lazy::localize(body, ctx.lang);
         }
     }
+    let _ = scalarize_private_scratch_slots(module);
     dead::unused_items(module, ctx.exported);
     #[cfg(feature = "typed-ir")]
-    variant_sroa::hoist_constants(module, state.preserve_types);
-    state.inline_stats.ir_nodes_after = module_ir_nodes(module);
-    let transient =
-        transient::analyze_module_stats(module, ctx.lang, ctx.inline_cost.transient_caps());
-    OptimizeReport {
-        eval: state.counters,
-        inline: state.inline_stats,
-        transient,
+    variant_sroa::hoist_constants(module, preserve_types);
+    if !module.exports.ownership_evidence.is_empty()
+        || module.exports.values.iter().any(|v| v.ownership.is_some())
+    {
+        reconcile_module_ownership(module);
     }
 }
 
@@ -533,6 +551,8 @@ mod context_tests;
 mod flatten_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod quantified_tests;
+#[cfg(all(test, feature = "typed-ir"))]
+mod specialize_hint_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
 #[cfg(all(test, feature = "typed-ir"))]

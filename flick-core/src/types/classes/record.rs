@@ -140,7 +140,7 @@ impl Checker<'_> {
                         body: Box::new(dict),
                     }
                 }),
-                Outcome::Conflict(part, paths) => {
+                Outcome::Conflict(part, paths, _) => {
                     let part_shown = self.show(&part);
                     self.error(
                         codes::C003,
@@ -200,7 +200,7 @@ impl Checker<'_> {
         });
         match outcome {
             Outcome::Solved(dict) => Some(dict),
-            Outcome::Conflict(part, paths) => {
+            Outcome::Conflict(part, paths, _) => {
                 let part_shown = self.show(&part);
                 self.error(
                     codes::C003,

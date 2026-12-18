@@ -11,6 +11,8 @@ mod agree;
 mod decls;
 mod exprs;
 mod items;
+mod ownership;
+mod ownership_safety;
 mod patterns;
 mod records;
 mod scheme;
@@ -80,6 +82,7 @@ pub fn validate_view(
         v.file_map = &view.files;
         v.check_module_decls(module);
         v.check_module_items(module);
+        v.check_module_ownership(module);
     }
     v.problems
 }

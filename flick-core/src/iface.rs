@@ -28,7 +28,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 52;
+pub const IFACE_VERSION: u32 = 53;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -427,6 +427,12 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
                     format!("invalid memory requirement on '{}': {why}", value.name)
                 })?;
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(ownership) = &value.ownership {
+                ownership.validate_shape().map_err(|why| {
+                    format!("invalid ownership summary on '{}': {why}", value.name)
+                })?;
+            }
         }
     }
     support::validate(&file.interface)?;
@@ -450,3 +456,6 @@ mod variance_visibility_tests;
 
 #[cfg(test)]
 mod quantified_compat_tests;
+
+#[cfg(test)]
+mod quantified_gadt_compat_tests;

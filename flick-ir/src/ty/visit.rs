@@ -187,6 +187,9 @@ fn each_constraint<'a>(c: &'a Constraint, f: &mut dyn FnMut(&'a TypeRef)) {
     for a in &c.args {
         f(a);
     }
+    for p in c.quantified.iter().flat_map(|q| &q.premises) {
+        each_constraint(p, f);
+    }
 }
 
 fn each_constructor<'a>(c: &'a Constructor, f: &mut dyn FnMut(&'a TypeRef)) {
@@ -406,6 +409,9 @@ impl Expr {
 fn each_constraint_mut(c: &mut Constraint, f: &mut dyn FnMut(&mut TypeRef)) {
     for a in &mut c.args {
         f(a);
+    }
+    for p in c.quantified.iter_mut().flat_map(|q| &mut q.premises) {
+        each_constraint_mut(p, f);
     }
 }
 

@@ -8,6 +8,7 @@ mod quantified_canonicalization;
 mod quantified_compose;
 mod quantified_fd;
 mod quantified_fd_cases;
+mod quantified_gadt;
 mod quantified_structural;
 mod quantified_superclasses;
 mod variance;

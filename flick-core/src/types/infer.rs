@@ -258,11 +258,13 @@ impl<'c> Checker<'c> {
         let mark = self.classes.givens.len();
         let (body, skolems, givens) = self.skolemize(target);
         let is_borrow = self.cx.regions.pending_borrow.is_some();
-        if let Some((call_range, region_name)) = self.cx.regions.pending_borrow.take() {
+        if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
                 self.typing.borrow_regions.insert(*id, region_name.clone());
             }
-            self.typing.storage_borrows.insert(call_range, region_name);
+            self.typing
+                .storage_borrows
+                .insert(call_range, (region_name, exclusive));
         }
         let hidden = self.hidden_qualifier(expected);
         let body = match hidden {

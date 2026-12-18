@@ -11,12 +11,14 @@ mod expr_serialize;
 mod float;
 mod foreign;
 mod handler;
+mod inline;
 mod instance;
 mod lang;
 pub mod memory;
 mod num;
 mod op;
 mod order;
+mod ownership;
 mod program;
 mod projection;
 mod span;
@@ -40,6 +42,7 @@ pub use foreign::{
     ResultAdapter, Retention, Shape,
 };
 pub use handler::{Handled, Handler, OpArm};
+pub use inline::InlineHint;
 pub use instance::{GenericInfo, InstanceInfo, default_method};
 pub use lang::{Lang, LangItem, Namespace, STRUCTURAL};
 pub use num::{Arith, Num, NumKind};
@@ -47,6 +50,11 @@ pub use op::OpClass;
 pub use order::{
     apply_order, cmp_utf16, sort_by_str, sort_by_utf16, sort_indices, sort_strings_utf16,
     utf16_sorted_indices,
+};
+pub use ownership::{
+    OWNERSHIP_EVIDENCE_VERSION, OwnershipCapability, OwnershipEvidence, OwnershipFact,
+    OwnershipSite, OwnershipSummary, ParamOwnership, ParamRetention, ResultOwnership,
+    SubobjectPath, SubobjectStep,
 };
 pub use program::{Error, ModuleView, Program, ProgramView, VERSION};
 #[cfg(feature = "cbor")]
@@ -59,7 +67,7 @@ pub use storage::{
     MemoryProperty, MemoryRange, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
     StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
-pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
+pub use ty::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
 pub use validate::{validate, validate_view};
 
 pub(crate) mod sort {

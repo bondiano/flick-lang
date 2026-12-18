@@ -132,7 +132,14 @@ fn lower_inner<'a>(
     if lower.diagnostics.is_empty() {
         let records = mem::take(&mut lower.records);
         let preambles = mem::take(&mut lower.preambles);
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut exports = super::exports::host_exports(typing, &items);
+        #[cfg(target_arch = "wasm32")]
         let exports = super::exports::host_exports(typing, &items);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            exports.ownership_evidence = mem::take(&mut lower.borrow_evidence);
+        }
         Ok((
             Module {
                 builtin: false,
@@ -184,6 +191,8 @@ impl<'a> Lower<'a> {
             current_item: String::new(),
             #[cfg(not(target_arch = "wasm32"))]
             local_schemes: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            borrow_evidence: Vec::new(),
             diagnostics: Vec::new(),
         }
     }
@@ -242,6 +251,9 @@ struct Lower<'a> {
     /// Lowered local `let` / `let rec` schemes for `declarations`.
     #[cfg(not(target_arch = "wasm32"))]
     local_schemes: Vec<LocalScheme>,
+    /// Checked bounded borrow evidence (`borrow_owned` vs `borrow_read`) gathered during lowering.
+    #[cfg(not(target_arch = "wasm32"))]
+    borrow_evidence: Vec<flick_ir::OwnershipEvidence>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -370,6 +382,8 @@ impl Lower<'_> {
                     dicts,
                     dict_constraints,
                     ty,
+                    inline: (self.typing.inline_hints.iter())
+                        .find_map(|(n, hint)| (n == name).then_some(*hint)),
                     body,
                 }
             }
@@ -458,6 +472,7 @@ impl Lower<'_> {
                         dicts: self.givens(member),
                         dict_constraints: Vec::new(),
                         ty,
+                        inline: None,
                         body,
                     };
                     items.push(Item {

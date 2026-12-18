@@ -27,5 +27,6 @@ tools/bench/ownership/samples.json linguist-generated=true
 tools/bench/ownership/extra-samples.json linguist-generated=true
 # Raw samples emitted by the quantified constraint benchmark suite
 tools/perf/quantified/results/baseline.json linguist-generated=true
-# Compiler-emitted v52 .iface fixture for quantified superclass compatibility tests
+# Compiler-emitted v52 and v53 .iface fixtures for quantified superclass compatibility tests
 tests/compat/quantified/iface_v52_quantified.json linguist-generated=true
+tests/compat/quantified/iface_v53_quantified.json linguist-generated=true

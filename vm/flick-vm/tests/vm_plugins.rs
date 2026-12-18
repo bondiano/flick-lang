@@ -321,7 +321,7 @@ fn the_value_abi_is_a_valid_table() {
             version: "0.3.0".to_owned(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.26.0", "0.27.0"),
+        ir: range("0.28.0", "0.29.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

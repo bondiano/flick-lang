@@ -685,8 +685,11 @@ let describe = fun
 | `@inline always` | expansion is preferred even where the size heuristic declines; safety, visibility, recursion and resource limits still apply |
 | `@inline never` | calls of the body stay calls; a closed call can still fold |
 
-The compiler checks the hint now; carrying it to the optimizer is the work of
-[#2088](https://github.com/bondiano/flick-lang/issues/2088), so it does not change generated code yet. A selected
+The compiler checks the hint and carries it with the function: on its value in
+the IR, on every copy specialization makes of it and in the summary of an
+exported function in its published `.iface`. No optimizer pass reads it yet, so
+it does not change generated code; that is the rest of
+[#2088](https://github.com/bondiano/flick-lang/issues/2088). A selected
 `@native` override still takes precedence over the Flick body, and the hint
 promises nothing about purity, termination, allocation or a host compiler. A
 malformed or misplaced hint is `FLICK-S032`, a second hint of one function

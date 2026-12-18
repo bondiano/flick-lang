@@ -25,6 +25,7 @@ pub fn request() -> BuildRequest {
                 dicts: vec![],
                 dict_constraints: vec![],
                 ty: None,
+                inline: None,
                 body: Expr::new(
                     ExprKind::Lambda {
                         params: vec![Param {
@@ -132,7 +133,7 @@ pub fn descriptor() -> Descriptor {
     Descriptor {
         identity: request().backend.identity,
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.26.0", "0.27.0"),
+        ir: range("0.28.0", "0.29.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: vec![
             NamedRange {

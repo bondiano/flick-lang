@@ -14,7 +14,7 @@ use crate::{Expr, IrType, TypeInterner, TypeRef};
 /// Impossible as a Flick module name.
 const STORAGE: &str = "$storage";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StorageOwner {
     /// A generative local-state region, or its parameter in a helper.
     Local(String),
@@ -26,7 +26,7 @@ pub enum StorageOwner {
     Shared,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StorageFieldMode {
     Plain,
     Mutable,
@@ -35,7 +35,7 @@ pub enum StorageFieldMode {
     Publication,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StorageOrder {
     Relaxed,
     Acquire,
@@ -44,7 +44,7 @@ pub enum StorageOrder {
     SeqCst,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum AtomicAccess {
     Load(StorageOrder),
     Store(StorageOrder),
@@ -84,7 +84,7 @@ impl AtomicAccess {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum StorageOp {
     /// The one body runs in a fresh lexical region.
     Region {

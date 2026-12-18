@@ -146,6 +146,7 @@ fn gadts_filter_unreachable_constructors_and_box_existentials() {
                         module: "Prelude".into(),
                         class: "Show".into(),
                         args: vec![b.clone()],
+                        quantified: None,
                     }],
                     fields: vec![b],
                     record: None,

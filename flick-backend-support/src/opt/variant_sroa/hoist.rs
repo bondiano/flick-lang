@@ -63,6 +63,7 @@ pub fn hoist_constants(module: &mut Module, preserve_types: bool) -> bool {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty,
+                inline: None,
                 body,
             },
             span,

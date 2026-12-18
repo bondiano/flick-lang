@@ -709,6 +709,22 @@ signature and golden certificates.
   imply `QEqv` (`alpha_equiv_without_coherence_not_eqv`). Pinned in `Formal/Axioms/QuantSuper.lean`
   (`Formal/Axioms.lean`) under standard Lean axioms only (zero `sorry`); this is a theorem about the
   formal calculus, not a proof of `flick-core` or the JS/Go runtimes.
+- **Held and rank-2 quantified constraint coherence** (`Formal/Elab/QuantHeldCoherence.lean`,
+  `Formal/Elab/QuantHeld/*.lean`, [`elaboration.md`](../docs/formal/elaboration.md#43-held-and-rank-2-quantified-constraints)):
+  extends the quantified calculus to rank-2 premises (`QSpec2`), quantified instance contexts
+  (`HInst`), assumptions a matched constructor holds (`HG.held`), entailment `HEnt` with dictionary
+  lambdas for quantified wanteds, and the strict relation with `FLICK-T115` (`StrictHEnt`,
+  `StrictHEnt.held_alone`). Dictionary values `SV` are what the program builds; a derivation closed
+  by values is one (`HEnt.sv`), so a held dictionary is the value its construction site built
+  (`held_value`). Under `HCoherent` and the named hypothesis `Evaluates` (every plain value
+  evaluates to a head form; `FLICK-C008` and `FLICK-C007` are meant to ensure it, not mechanized),
+  any two values of one constraint are related by the coinductive bisimulation `Rel` (`sv_rel`,
+  with subject reduction `Ev.sv` and `Rel.unfold`), two derivations closed by values give related
+  dictionaries (`held_coherent`), and an observer respecting relatedness (`HSim`) sees one result
+  (`T6b_held`, `T6b_held_strict`). Closed derivations without lambdas are `QEqv` and semantically
+  equal in the plain part (`held_exact`, `held_exact_sem`, `held_exact_strict`). Pinned in
+  `Formal/Axioms/QuantHeld.lean` under standard Lean axioms only (zero `sorry`); a theorem about
+  the model, not a proof of `flick-core` or the runtimes.
 - **The hypotheses of T6 are satisfiable** (`Formal/Elab/Witness/`): one concrete program
   (with covariant `Option`/`List` and contravariant `Eq`, matching `inferClassVar` and
   `Sig.var_ok`/`Sig.dictVar_ok`) meets all of them, and `witness_T6a`, `witness_T6b`
@@ -745,6 +761,12 @@ for `quantSuper_{dcons,elim,transitive,eval}`, `appsC_typ`, `NamedQSpec.alphaRen
 `QuantWitness.*` witness and counterexample theorems (`T6b_quant`, `T6b_quant_strict`,
 `qdiamond_equiv`, `qslot_ok`, `qclosed_unique_common`, and `qent_eval` depend only on `propext` and
 `Quot.sound`; `no_*` and `strict_rejects_*` depend only on `propext`).
+
+`Formal/Axioms/QuantHeld.lean` (imported by `Formal/Axioms.lean`) pins `#print axioms` for
+`HEnt.sv`, `held_value`, `StrictHEnt.held_alone`, `Ev.sv`, `Rel.unfold`, `sv_rel`,
+`held_coherent`, `T6b_held`, `T6b_held_strict`, `held_exact`, `held_exact_sem` and
+`held_exact_strict` (`StrictHEnt.held_alone` and `Rel.unfold` depend only on `propext`,
+`held_exact` and `held_exact_strict` only on `propext` and `Quot.sound`).
 
 T4.3 is the premise G11 of T5 in the form [the answering provide must be live](../docs/formal/runtime.md#the-provide-liveness-premise-is-stronger-than-typing-gives) gives it: an operation answered by a handler of the region `q` happens only while `q` is live.
 It is the third conjunct of `SafeUse` (`Live.lean`), the counterpart of `G11` in
@@ -1320,6 +1342,7 @@ and `Target`, typed by use as in the core. See [The core as the target](#the-cor
 | T6(a) for the core | `T6a_core`, `T6a_closed`, `T6a_do_core`, `T6a_sugar_core` (`Elab/CoreT6a.lean`) |
 | §2.1–§2.3 quantified constraint dictionaries `∀ᾱ. D_{P̄} →P D_H` in the core — superclass slots and first-class quantified parameters in signatures and instance contexts (`lamsC`/`appsC`, transitive projection, beta-reduction) | `quantSuperScheme`, `lamsC_pure_typ`, `quantSuper_dcons`, `appsC_typ`, `quantSuper_elim`, `quantSuper_transitive`, `quantSuper_eval`, `quantParam_intro`, `quantParam_elim`, `quantParam_transitive`, `quantParam_eval` (`Elab/QuantSuper.lean`) |
 | §4.1–§4.2 quantified superclass entailment coherence (conservative extension of `Coherence.lean`): binders/α-renaming, substitution, transitive `QClo`/`QCloQ`, strict overlap rejection (`StrictQEnt`), non-circularity, slot transport, diamond equivalence, extended `T6b`, λFlick⁺ `QRealRun` operational soundness, witness and separation counterexamples | `QSpec`, `SuperDecl`, `QDict`, `QPath`, `QClo`, `QCloQ`, `QEnt`, `StrictQEnt`, `StrictQuantOk`, `QRed`, `QNormal`, `QEqv` (`Elab/Quant/{Syntax,Rel}.lean`); `QDict.subst_liftD_dinst`, `QPath.toLam_eqv`, `QRedStar.toQEqv`, `Ent.toQEnt`, `Eqv.toQEqv` (`Elab/Quant/{Subst,DictSubst}.lean`); `NamedQSpec.alphaRename_toQSpec`, `QSpec.AlphaEquiv.*` (`Elab/Quant/Alpha.lean`); `QCoherent`, `Coherent.toQCoherent` (`Elab/Quant/{Hyp,HypEmbed}.lean`); `qent_serves`, `qclo_rep`, `qcloQ_rep`, `qclosed_unique_common` (`Elab/Quant/{EntServes,CoherenceBase}.lean`); `qslot_ok`, `no_cyclic_superclass`, `no_self_quant_premise`, `no_circular_instance_slots`, `strict_rejects_*`, `qlemma_6_1`, `qlemma_6_1_strict`, `qlemma_6_2`, `qdiamond_equiv`, `qdiamond_equiv_strict`, `T6b_quant`, `T6b_quant_strict` (`Elab/Quant/{SlotOk,Coherence}.lean`); `QRealRun`, `qent_eval`, `qeqv_sem`, `qdiamond_eval_eq` (`Elab/Quant/CoreSem.lean`); `witness_QCoherent`, `witness_*`, `open_diamond_normal_forms_distinct`, `alpha_equiv_without_coherence_not_eqv` (`Elab/Quant/Witness*.lean`, re-exported by `Elab/QuantCoherence.lean`) |
+| §4.3 held and rank-2 quantified constraints: rank-2 premises, quantified instance contexts, held assumptions, the strict relation with `FLICK-T115`, dictionary values, evaluation, coinductive relatedness, coherence, exact equality without lambdas | `QSpec2`, `HF`, `HG`, `HInst`, `HProg`, `HPath`, `HClo`, `HCloQ`, `HEnt`, `StrictHEnt`, `StrictHEnt.held_alone` (`Elab/QuantHeld/{Syntax,Ent}.lean`); `SV`, `SVClose`, `HEnt.sv`, `SV.beta` (`Elab/QuantHeld/Value.lean`); `HCoherent` (`Elab/QuantHeld/Hyp.lean`); `Ev`, `Evaluates`, `Ev.sv` (`Elab/QuantHeld/Eval.lean`); `Obs`, `Rel`, `Rel.unfold`, `sv_rel`, `held_value`, `held_coherent`, `HSim`, `T6b_held`, `T6b_held_strict` (`Elab/QuantHeld/Bisim.lean`); `HProg.plainPart`, `HEnt.toPlain`, `held_exact`, `held_exact_sem`, `held_exact_strict` (`Elab/QuantHeld/Exact.lean`, re-exported by `Elab/QuantHeldCoherence.lean`) |
 | an elaboration with its premises closed by `θ`, `ρ` ([dictionaries typed closed in the run target](../docs/formal/elaboration.md#typing-the-whole-term-does-not-type-its-dictionaries-in-the-empty-context)) | `T6a_close`, `ent_close`, `closed_typed`, `Tm.Skel`, `fill_dsubst` (`Elab/Close.lean`); `Tm.dsubst`, `Tm.DB`, `Tm.dsubst_congr` (`Elab/Source.lean`); `lift_inst`, `up_lift`, `Prog.ConstsClosed`, `Prog.CtorsClosed` (`Elab/CloseTy.lean`); `Cn.Ground` (`Elab/Syntax.lean`) |
 | the hypotheses of T6 hold together: a witness program | `P`, `S`, `N`, `Sg`, `root`, `coherent`, `real`, `rootTy`, `realRun`, `witness_T6a`, `witness_T6a_do`, `witness_T6b`, `witness_T6b_example`, `witness_T6b_closed`, `witness_T6b_open` (`Elab/Witness/`, `T6b.lean`), `consts_closed` (`Consts.lean`); the bodies `seqFlatMap`, `seqEach`, `seqToList`, `iterL` (`Seq.lean`), `uncB`, `frBody`, `eqRec` (`Unc.lean`); arms for every constructor are exhaustive, `exh_ctors` (`Elab/Exh.lean`) |
 | the lazy `Monad Eff` in the core ([Prelude schemes translated with CRow qualifiers](../docs/formal/elaboration.md#value-qualifiers-in-prelude-schemes)), `Eff q b` with the field `eff ∅ ∅ b {q}` | `effT`, `effField`, `effPure`, `effMap2`, `effBind`, `typ_effPure_tr`, `typ_effMap2_tr`, `typ_effBind_tr` (`Elab/LazyEff.lean`) |

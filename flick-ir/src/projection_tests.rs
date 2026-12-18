@@ -108,15 +108,18 @@ fn program_with_projection() -> Program {
                 name: "name_of".to_owned(),
                 sync: None,
                 projection: Some(summary),
+                ownership: None,
             },
             Exported {
                 name: "plain".to_owned(),
                 sync: None,
                 projection: None,
+                ownership: None,
             },
         ],
         reexports: Vec::new(),
         host: Vec::new(),
+        ownership_evidence: Vec::new(),
     };
     Program::new("flick test", vec![module(exports)], Vec::new(), &|_| {
         "file.fl".to_owned()

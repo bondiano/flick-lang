@@ -5,7 +5,8 @@ use std::rc::Rc;
 
 use super::givens::{ClosedGivens, expand_closure};
 use super::meta::{MetaEnv, bind_fd_premise_vars};
-use super::quantified::{QuantGiven, QuantStep};
+use super::quantified::{QuantGiven, QuantStep, record_quant_given};
+use super::quantified_canon::EvidenceTrust;
 use super::{
     Constraint, ContextConstraint, ElabError, InstanceDecl, MAX_ENTAIL_DEPTH, QuantConstraint,
     TypeSubst, entail_goal, entail_inner,
@@ -32,13 +33,35 @@ pub(super) fn entail_quant(
         return Err(ElabError::DepthLimit(q.head.clone()));
     }
     let mut atomic = givens.atomic.clone();
+    let mut quant = givens.quant.clone();
     let mut params = Vec::with_capacity(q.premises.len());
     for (idx, p) in q.premises.iter().enumerate() {
         let param = Name::from(format!("$q{depth}_{idx}"));
         params.push(param.clone());
-        atomic.push((Term::Var(param), metas.resolve_constraint(p)));
+        let p = metas.resolve_constraint(p);
+        // a rank-2 premise is assumed as a quantified given of the body
+        if let Some(inner) = p.as_quantified_premise() {
+            let steps = if inner.premises.is_empty() {
+                Vec::new()
+            } else {
+                vec![QuantStep::Apply((0..inner.premises.len()).collect())]
+            };
+            record_quant_given(
+                decls,
+                &mut quant,
+                inner.vars,
+                &inner.premises,
+                inner.head,
+                Term::Var(param),
+                &steps,
+                EvidenceTrust::Coherent,
+                &[],
+            );
+        } else {
+            atomic.push((Term::Var(param), p));
+        }
     }
-    let extended = expand_closure(decls, atomic, givens.quant.clone());
+    let extended = expand_closure(decls, atomic, quant);
     let head = metas.resolve_constraint(&q.head);
     let body = entail_inner(decls, &extended, instances, &head, metas, depth + 1)?;
     Ok(params
@@ -73,7 +96,19 @@ pub(super) fn entail_quant_premises(
             let refined = metas.resolve_constraint(premise);
             progress |= refined != *premise;
             *premise = refined;
-            match entail_inner(cx.decls, cx.givens, cx.instances, premise, metas, depth + 1) {
+            // a rank-2 premise is a quantified wanted: its dictionary is a lambda
+            let solved = match premise.as_quantified_premise() {
+                Some(inner) => entail_goal(
+                    cx.decls,
+                    cx.givens,
+                    cx.instances,
+                    &ContextConstraint::Quant(inner),
+                    metas,
+                    depth + 1,
+                ),
+                None => entail_inner(cx.decls, cx.givens, cx.instances, premise, metas, depth + 1),
+            };
+            match solved {
                 Ok(solved) => {
                     *term = Some(solved);
                     progress = true;

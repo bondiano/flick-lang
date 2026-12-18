@@ -9,6 +9,8 @@ use std::fmt::Write as _;
 use std::mem;
 use std::slice;
 
+#[cfg(feature = "release-opt")]
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::Namespace;
 #[cfg(feature = "source-maps")]
 use flick_ir::Span;
@@ -348,6 +350,12 @@ impl<'a, 'd> Gen<'a, 'd> {
             local_uncurried: HashMap::new(),
             #[cfg(feature = "release-opt")]
             hoisted_somes: unbox_option::collect_hoisted_somes(&module.items, options.lang),
+            #[cfg(feature = "release-opt")]
+            ownership_plan: if options.release {
+                ModuleOwnershipPlan::for_module(module, &|_, _| None)
+            } else {
+                ModuleOwnershipPlan::empty()
+            },
         }
     }
 }

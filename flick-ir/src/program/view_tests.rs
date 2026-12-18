@@ -29,6 +29,7 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(pair_ty.clone()),
+                inline: Some(crate::InlineHint::Always),
                 body: Expr::with_ty(
                     ExprKind::Tuple(vec![
                         Expr::with_ty(
@@ -58,10 +59,12 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
         records: BTreeMap::default(),
         package: None,
         exports: crate::Exports {
+            ownership_evidence: Vec::new(),
             values: vec![crate::Exported {
                 name: "pair".into(),
                 sync: Some(0),
                 projection: None,
+                ownership: None,
             }],
             reexports: Vec::new(),
             host: vec![crate::HostExport {
@@ -81,6 +84,7 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(float_ty.clone()),
+                inline: None,
                 body: Expr::with_ty(ExprKind::Lit(Lit::Float(3.0)), std_span, Some(float_ty)),
             },
             span: std_span,
@@ -167,12 +171,22 @@ fn each_referenced_module_finds_every_ir_module_reference() {
     let span = Span::new(FileId::new(0), 0, 1);
     let mut interner = TypeInterner::new();
     let named_ty = interner.named("M.TypeNamed", "T", Vec::new());
+    let premise_ty = interner.named("M.PremiseType", "T", Vec::new());
     let forall_ty = interner.intern(IrType::Forall {
         vars: vec!["a".into()],
         constraints: vec![crate::Constraint {
             module: "M.ForallConstraint".into(),
             class: "Show".into(),
             args: vec![named_ty.clone()],
+            quantified: Some(Box::new(crate::Quantified {
+                vars: vec!["b".into()],
+                premises: vec![crate::Constraint {
+                    module: "M.Premise".into(),
+                    class: "Eq".into(),
+                    args: vec![premise_ty],
+                    quantified: None,
+                }],
+            })),
         }],
         body: named_ty.clone(),
     });
@@ -269,8 +283,10 @@ fn each_referenced_module_finds_every_ir_module_reference() {
                         module: "M.Constraint".into(),
                         class: "Eq".into(),
                         args: Vec::new(),
+                        quantified: None,
                     }],
                     ty: None,
+                    inline: None,
                     body,
                 },
                 span,
@@ -330,6 +346,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
         records: BTreeMap::default(),
         package: None,
         exports: crate::Exports {
+            ownership_evidence: Vec::new(),
             values: Vec::new(),
             reexports: vec![crate::Reexport {
                 module: "M.Reexport".into(),
@@ -364,6 +381,8 @@ fn each_referenced_module_finds_every_ir_module_reference() {
         "M.Constraint",
         "M.TypeNamed",
         "M.ForallConstraint",
+        "M.Premise",
+        "M.PremiseType",
     ]
     .into_iter()
     .map(str::to_owned)

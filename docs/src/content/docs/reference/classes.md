@@ -33,11 +33,16 @@ determine the types at `a`. A superclass may be a plain constraint `C τ̄`
 or a parenthesized quantified constraint `(forall ᾱ. P̄ => H)` (for example,
 `MonadTrans` guaranteeing `Monad (t m)` for every `Monad m`). Quantified
 constraints are allowed in class superclasses (`class` declarations and
-`type module` classes), `instance` contexts, and function or method
-signatures; writing one in a GADT constructor context, or nesting a
-`forall` inside a quantified constraint's head or premises, is `FLICK-T002`.
-A quantified constraint's head `H` must be a concrete non-sealed class
-application (`FLICK-C012` for compiler-owned heads), its premises must
+`type module` classes), `instance` contexts, function or method signatures
+and GADT constructor contexts ([dictionaries in values](#dictionaries-in-values)).
+A premise may itself be quantified once, as `forall b. Eq b => Eq (f b)` in
+`forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)`: the
+premise's own premises and head are plain constraints (`FLICK-T116` for a
+deeper `forall`). A `forall` nested in a quantified constraint's head is
+`FLICK-T002`; its safe fix writes `forall a. P => forall b. Q => H` as
+`forall a b. (P, Q) => H`. A quantified constraint's head `H` must be a
+concrete non-sealed class application: a constraint variable such as
+`c (f a)` is `FLICK-T002`, a compiler-owned class `FLICK-C012`. Its premises must
 shrink under the termination rules (`FLICK-C007`), and in a class superclass
 its head participates in superclass acyclicity (`FLICK-C008`). An instance
 or signature discharges a required quantified constraint by treating `ᾱ` as
@@ -360,6 +365,25 @@ trees_equal : Bool
 let trees_equal = Node 1 [Node 2 [], Node 3 []] == Node 1 [Node 2 [], Node 3 []]
 ```
 
+A premise may itself be quantified once (rank 2). `same_lists` asks for
+equality on `t f Int` for every container `f` that preserves equality and
+uses it at `List`, whose instance discharges the premise; the caller proves
+the constraint for `Wrap` from the instance above:
+
+```flick
+type Wrap (f : Type -> Type) a = Wrap (f a)
+
+instance (forall b. Eq b => Eq (f b), Eq a) => Eq (Wrap f a) =
+  let eq (Wrap x) (Wrap y) = x == y
+
+same_lists :
+  (forall f. (forall b. Eq b => Eq (f b)) => Eq (t f Int)) => t List Int -> t List Int -> Bool
+let same_lists = (==)
+
+wrapped : Bool
+let wrapped = same_lists (Wrap [1]) (Wrap [1])
+```
+
 Across `Prelude` and `std`, property-preserving instances support these
 quantified constraints uniformly over containers and transformers:
 
@@ -461,8 +485,8 @@ Inferred class signs are serialized in [`.iface`](../iface/#types-and-kinds)
 A constraint is solved, in order, by an assumption of the enclosing signature,
 instance or higher-rank `forall` (or one of their plain superclasses, compared in
 the class's variance direction), by a row primitive, or by a unique matching
-quantified assumption (from an enclosing signature, instance context, or
-superclass — including transitive superclasses of its head, such as
+quantified assumption (from an enclosing signature, instance context, matched
+constructor, or superclass — including transitive superclasses of its head, such as
 `Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
 structural instance of a record or tuple, or global instance whose head serves it
 in the class's variance direction. Coherent quantified diamonds with the same
@@ -496,7 +520,9 @@ logical obligation identity from executable evidence identity:
   global coherence: two distinct explicit dictionary paths — or an explicit
   dictionary alongside a coherent given — are never merged and fail with
   `FLICK-C003` regardless of traversal, declaration, or `unpack` order (including
-  for transitive superclasses).
+  for transitive superclasses). Dictionaries a matched constructor holds are
+  outside it as well: a held path is never merged with another path, and the
+  two together fail with `FLICK-T115`.
 - **Semantic identity**: `flick:type:v1` erases `forall` binder spellings while
   preserving declared constraint/ABI order, binder kinds, ownership, captures,
   and unused binders; `flick:evidence:v1` erases `Dict::Lambda` parameter names
@@ -505,9 +531,12 @@ logical obligation identity from executable evidence identity:
 
 Two distinct matching quantified assumptions (or distinct explicit-dictionary
 paths) — or a quantified assumption that overlaps a matching global or
-structural instance — are rejected with `FLICK-C003`. A wanted
+structural instance — are rejected with `FLICK-C003`, or with `FLICK-T115` when
+one of them is held by a matched constructor. A wanted
 quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
-assuming `P̄`, and solving `H`. When unknown types leave another instance or
+assuming `P̄`, and solving `H`. A quantified premise is a quantified wanted
+where its assumption serves a constraint, and a quantified assumption where
+the constraint that has it as a premise is solved. When unknown types leave another instance or
 quantified assumption possibly matching — including when a structural record or
 tuple instance could otherwise solve the constraint — the solver waits rather
 than committing early, rechecking after refinement (`FLICK-C003` on confirmed
@@ -891,3 +920,41 @@ let shown = List.map describe [Showable 1, Showable "two", Showable [3.5]]
 A `match` arm or a function clause can use the stored dictionaries. The
 pattern of a `let` or an ordinary parameter produces `FLICK-T058` here. `==` compares the fields of such values, not their
 dictionaries; in a `.d.ts` file a held dictionary is no field.
+
+A constructor may also hold a quantified constraint. Building the value
+turns it into a dictionary function from the instances and assumptions in
+scope there, and a branch on the constructor assumes it, here for whatever
+container `f` hides:
+
+```flick
+type Pair (f : Type -> Type) =
+  | (forall a. Eq a => Eq (f a)) => Pair (f Int) (f Int) : Pair f
+
+same : Pair f -> Bool
+let same = fun
+  | Pair x y -> x == y
+
+agree : Bool
+let agree = same (Pair [1, 2] [1, 2])
+```
+
+A held dictionary was built where the branch cannot see, so it is never
+merged with other evidence, nor is a quantified superclass of a held plain
+constraint. When it and an assumption or an instance both serve one
+constraint, the branch reports `FLICK-T115`; keep only one of them, for
+example by dropping the assumption from the function's signature.
+
+The formal model proves that the choice of evidence cannot change what a
+program computes ([`docs/formal/elaboration.md`
+§4.3](https://github.com/bondiano/flick-lang/blob/main/docs/formal/elaboration.md#43-held-and-rank-2-quantified-constraints)).
+It takes a held dictionary to be the value its construction site built, and
+shows that two elaborations of the same constraints give related
+dictionaries: both evaluate to the same instance with related arguments,
+and dictionary functions agree on every argument. Code that treats related
+dictionaries alike gives the same result with either. Dictionaries without
+dictionary functions are equal outright. The proof assumes that every
+dictionary evaluates to an instance, structural or primitive dictionary;
+superclass acyclicity (`FLICK-C008`) and the termination rules
+(`FLICK-C007`) are meant to ensure that, but it is not proved. The model
+has no explicit dictionaries, which `FLICK-T115` guards against. These are
+proofs about the model, not about the checker.

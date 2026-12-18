@@ -10,6 +10,7 @@ use crate::{
     TypeInterner,
 };
 
+mod inline_hints;
 mod quantified_compat;
 #[cfg(feature = "cbor")]
 mod serialization_depth;
@@ -24,6 +25,7 @@ fn program(x: f64) -> Program {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body,
         },
         span,
@@ -179,6 +181,7 @@ fn fixed_width_literals_survive_both_forms() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: Expr::new(ExprKind::Lit(lit.clone()), span),
         };
         assert_eq!(Program::from_json(&p.to_json()), Ok(p.clone()), "{lit:?}");
@@ -210,7 +213,7 @@ fn a_reader_takes_only_its_own_minor_version_before_1_0() {
     assert!(!compatible("0.23.0"));
     assert!(!compatible("0.24.0"));
     assert!(!compatible("0.25.0"));
-    for incompatible in ["0.25.0", "0.27.0"] {
+    for incompatible in ["0.27.0", "0.29.0"] {
         let mut p = program(1.0);
         p.ir_version = incompatible.into();
         let error = Error::Version {
@@ -337,6 +340,7 @@ fn wire_interning_deduplicates_and_shares_types() {
         dicts: Vec::new(),
         dict_constraints: Vec::new(),
         ty: Some(pair_ty.clone()),
+        inline: None,
         body: Expr::with_ty(ExprKind::Tuple(vec![a, b]), span, Some(pair_ty)),
     };
     let json = p.to_json();
@@ -387,6 +391,7 @@ fn wire_deserialization_accepts_modules_before_types() {
         dicts: Vec::new(),
         dict_constraints: Vec::new(),
         ty: Some(pair_ty.clone()),
+        inline: None,
         body: Expr::with_ty(ExprKind::Tuple(vec![a, b]), span, Some(pair_ty)),
     };
 
@@ -520,6 +525,7 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
         name: name.to_owned(),
         sync,
         projection: None,
+        ownership: None,
     };
     p.modules[0].exports = crate::Exports {
         values: vec![value("parse", Some(2)), value("x", None)],
@@ -533,6 +539,7 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
             export_name: "parseUrl".to_owned(),
             span: Span::new(FileId::new(0), 0, 18),
         }],
+        ownership_evidence: Vec::new(),
     };
     let written: serde_json::Value = serde_json::from_str(&p.to_json()).expect("JSON");
     assert_eq!(

@@ -104,8 +104,10 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
                 module: "Numeric".into(),
                 class: "Numeric".into(),
                 args: vec![var_a.clone()],
+                quantified: None,
             }],
             ty: Some(f_ty.clone()),
+            inline: None,
             body: Expr::with_ty(
                 ExprKind::Lambda {
                     params: vec![
@@ -151,6 +153,7 @@ fn specialize_handles_mixed_erased_and_typed_call_sites() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(pair_int_str.clone()),
+                inline: None,
                 body: Expr::with_ty(
                     ExprKind::App {
                         func: Box::new(Expr::with_ty(

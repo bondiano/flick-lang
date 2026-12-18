@@ -43,6 +43,7 @@ fn value_item(name: &str, body: Expr) -> Item {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body,
         },
         span: zero_span(),

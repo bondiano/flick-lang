@@ -21,7 +21,7 @@ use crate::types::lang::{self, Lang};
 
 enum EqLookup {
     Solved(Dict),
-    Conflict(Type, Vec<String>),
+    Conflict(Type, Vec<String>, bool),
     None,
 }
 
@@ -132,16 +132,8 @@ impl Checker<'_> {
             EqLookup::None
         };
         match eq_lookup {
-            EqLookup::Conflict(part, paths) => {
-                let shown = self.show(&part);
-                self.error(
-                    codes::C003,
-                    eq.span,
-                    format!(
-                        "conflicting evidence for `{shown}`: matched by {}",
-                        paths.join(" and ")
-                    ),
-                );
+            EqLookup::Conflict(part, paths, from_match) => {
+                self.conflicting_evidence(&part, &paths, from_match, eq.span);
                 return;
             }
             EqLookup::Solved(dict) => {
@@ -188,8 +180,8 @@ impl Checker<'_> {
             let canonical = this.canon(&constraint);
             match this.entail(&canonical, &closed, &mut Vec::new()) {
                 Outcome::Solved(dict) if dict != Dict::Error => Ok(dict),
-                Outcome::Conflict(part, paths) => {
-                    conflict = Some((part, paths));
+                Outcome::Conflict(part, paths, held) => {
+                    conflict = Some((part, paths, held));
                     Err(())
                 }
                 _ => Err(()),
@@ -197,8 +189,8 @@ impl Checker<'_> {
         });
         self.classes.local = saved_local;
         self.classes.steps = saved_steps;
-        if let Some((part, paths)) = conflict {
-            EqLookup::Conflict(part, paths)
+        if let Some((part, paths, held)) = conflict {
+            EqLookup::Conflict(part, paths, held)
         } else {
             solved.map_or(EqLookup::None, EqLookup::Solved)
         }

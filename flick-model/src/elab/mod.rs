@@ -47,6 +47,8 @@ mod tests_quantified_fd;
 #[cfg(test)]
 mod tests_quantified_fd_cases;
 #[cfg(test)]
+mod tests_quantified_held;
+#[cfg(test)]
 mod tests_quantified_structural;
 
 pub use matching::match_instance;
@@ -79,12 +81,39 @@ pub struct Constraint {
     pub args: Vec<Type>,
 }
 
+/// The class a rank-2 premise is carried under: the premise
+/// `forall b. P => H` of a quantified constraint is the constraint whose one
+/// argument is its own dictionary type, so renaming, substitution and
+/// canonical ordering treat it like any premise, and the solver alone opens
+/// it (`as_quantified_premise`).
+const QUANTIFIED_PREMISE: (&str, &str) = ("$", "forall");
+
 impl Constraint {
     pub fn new(class: Path, args: Vec<Type>) -> Self {
         Self { class, args }
     }
 
+    /// A rank-2 premise, carried as a constraint on its dictionary type.
+    pub fn quantified_premise(q: &QuantConstraint) -> Self {
+        let (module, name) = QUANTIFIED_PREMISE;
+        Self::new(Path::new(module, name), vec![q.to_dict_type()])
+    }
+
+    /// The quantified constraint this premise carries, if it is rank 2.
+    pub fn as_quantified_premise(&self) -> Option<QuantConstraint> {
+        let (module, name) = QUANTIFIED_PREMISE;
+        match &self.args[..] {
+            [t] if *self.class.module == *module && *self.class.name == *name => {
+                QuantConstraint::from_dict_type(t)
+            }
+            _ => None,
+        }
+    }
+
     pub fn to_dict_type(&self) -> Type {
+        if self.as_quantified_premise().is_some() {
+            return self.args[0].clone();
+        }
         Type::Dict(self.class.clone(), Rc::from(self.args.as_slice()))
     }
 

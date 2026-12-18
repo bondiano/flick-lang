@@ -8,7 +8,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
-use crate::types::classes::Dict;
+use crate::types::classes::{Dict, has_metas};
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
 use crate::types::typing::passes_dictionary;
@@ -21,11 +21,16 @@ impl Checker<'_> {
     /// Records the dictionaries of the constraints of a definition or
     /// argument checked at `span`.
     pub fn record_givens(&mut self, span: Span, givens: &[Type]) {
-        let shown: Vec<String> = givens
-            .iter()
-            .filter(|g| passes_dictionary(g))
-            .map(|g| self.show_exact(&self.canon(g)))
-            .collect();
+        let mut shown = Vec::new();
+        for g in givens.iter().filter(|g| passes_dictionary(g)) {
+            let name = self.show_exact(&self.canon(g));
+            // A use solved once these types are known must still name the
+            // dictionary as its binder does.
+            if has_metas(g) {
+                self.classes.given_names.push((g.clone(), name.clone()));
+            }
+            shown.push(name);
+        }
         if !shown.is_empty() {
             self.typing.givens.insert(range(span), shown);
         }

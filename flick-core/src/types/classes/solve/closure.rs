@@ -229,8 +229,15 @@ impl Checker<'_> {
                 Self::visit_given(self, c, Dict::Field(local.to_owned()), &mut state, &mut out);
                 continue;
             }
+            let recorded = || {
+                let mut named = self.classes.given_names.iter().rev();
+                named.find(|(t, _)| t == g).map(|(_, n)| n.clone())
+            };
             let g = self.canon(g);
-            let shown = name.map_or_else(|| self.show_exact(&g), str::to_owned);
+            let shown = name.map_or_else(
+                || recorded().unwrap_or_else(|| self.show_exact(&g)),
+                str::to_owned,
+            );
             Self::visit_given(self, g, Dict::Given(shown), &mut state, &mut out);
         }
         for (constraint, dict) in self.classes.local.iter().rev() {

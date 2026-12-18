@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::ptr;
 
 use super::{ModuleView, Program, ProgramView};
-use crate::{Expr, ExprKind, IrType, ItemKind, Module, Pat, Stmt};
+use crate::{Constraint, Expr, ExprKind, IrType, ItemKind, Module, Pat, Stmt};
 
 impl Program {
     /// Whether the program runs each of its modules, in order: one the host
@@ -95,7 +95,7 @@ impl Module {
         for decl in &self.types {
             for ctor in &decl.constructors {
                 for constraint in &ctor.constraints {
-                    f(&constraint.module);
+                    constraint_referenced(constraint, f);
                 }
             }
         }
@@ -107,7 +107,7 @@ impl Module {
                     ..
                 } => {
                     for constraint in dict_constraints {
-                        f(&constraint.module);
+                        constraint_referenced(constraint, f);
                     }
                     expr_referenced(body, f);
                 }
@@ -168,27 +168,26 @@ impl Module {
                     continue;
                 }
                 match cur {
-                    IrType::Named { module, args, .. } => {
-                        f(module);
-                        for arg in args {
-                            type_stack.push(arg);
-                        }
-                    }
-                    IrType::Forall {
-                        constraints, body, ..
-                    } => {
+                    IrType::Named { module, .. } => f(module),
+                    IrType::Forall { constraints, .. } => {
                         for constraint in constraints {
-                            f(&constraint.module);
-                            for arg in &constraint.args {
-                                type_stack.push(arg);
-                            }
+                            constraint_referenced(constraint, f);
                         }
-                        type_stack.push(body);
                     }
-                    _ => cur.each_child(&mut |child| type_stack.push(child)),
+                    _ => {}
                 }
+                cur.each_child(&mut |child| type_stack.push(child));
             }
         });
+    }
+}
+
+fn constraint_referenced(constraint: &Constraint, f: &mut dyn FnMut(&str)) {
+    f(&constraint.module);
+    if let Some(quantified) = &constraint.quantified {
+        for premise in &quantified.premises {
+            constraint_referenced(premise, f);
+        }
     }
 }
 
@@ -238,7 +237,7 @@ fn expr_referenced(root: &Expr, f: &mut dyn FnMut(&str)) {
                             dict_constraints, ..
                         } => {
                             for constraint in dict_constraints {
-                                f(&constraint.module);
+                                constraint_referenced(constraint, f);
                             }
                         }
                         Stmt::Var { .. } | Stmt::Assign(..) | Stmt::Expr(_) => {}
@@ -350,6 +349,7 @@ mod tests {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: None,
+                inline: None,
                 body,
             },
             span: Span::new(FileId::new(0), 0, 0),

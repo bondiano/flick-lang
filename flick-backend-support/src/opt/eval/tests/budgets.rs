@@ -524,6 +524,7 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
             dicts: vec!["d".into()],
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: lam(
                 &["x"],
                 app(
@@ -564,6 +565,7 @@ fn external_polymorphic_preload_is_deterministic_at_cap() {
             dict_constraints: Vec::new(),
             body: lam(&["n"], local("n")),
             projection: None,
+            inline: None,
         })
     };
     let lookup = devirt::Lookup::new(&module, &generics, &known);

@@ -17,6 +17,7 @@ impl Validator<'_> {
                     dicts,
                     dict_constraints,
                     ty,
+                    inline: _,
                     body,
                 } => {
                     self.check_value_item(
@@ -71,9 +72,7 @@ impl Validator<'_> {
             ));
         }
         for c in dict_constraints {
-            for a in &c.args {
-                self.check_type_wf_arg(a, None);
-            }
+            c.each_arg(&mut |a| self.check_type_wf_arg(a, None));
         }
         if let Some(ty) = ty {
             self.check_type_wf(ty, None);
@@ -292,9 +291,7 @@ impl Validator<'_> {
             ));
         }
         for c in dict_constraints {
-            for a in &c.args {
-                self.check_type_wf(a, None);
-            }
+            c.each_arg(&mut |a| self.check_type_wf(a, None));
         }
         if let Some(ty) = ty {
             self.check_type_wf(ty, None);

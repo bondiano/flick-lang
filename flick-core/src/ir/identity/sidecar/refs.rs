@@ -2,7 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use flick_ir::{Dict, Expr, ExprKind, IrType, Item, ItemKind, Pat, Program, Stmt, TypeRef};
+use flick_ir::{
+    Constraint, Dict, Expr, ExprKind, IrType, Item, ItemKind, Pat, Program, Stmt, TypeRef,
+};
 
 /// Collects every module name referenced by items, types, and expressions inside `program`.
 pub(super) fn collect_program_referenced_modules(program: &Program, out: &mut BTreeSet<String>) {
@@ -17,10 +19,7 @@ pub(super) fn collect_program_referenced_modules(program: &Program, out: &mut BT
                     collect_ir_type_modules(field, out);
                 }
                 for constraint in &ctor.constraints {
-                    out.insert(constraint.module.clone());
-                    for arg in &constraint.args {
-                        collect_ir_type_modules(arg, out);
-                    }
+                    collect_constraint_modules(constraint, out);
                 }
                 if let Some(args) = &ctor.result_args {
                     for arg in args {
@@ -35,6 +34,16 @@ pub(super) fn collect_program_referenced_modules(program: &Program, out: &mut BT
     }
 }
 
+fn collect_constraint_modules(c: &Constraint, out: &mut BTreeSet<String>) {
+    out.insert(c.module.clone());
+    for arg in &c.args {
+        collect_ir_type_modules(arg, out);
+    }
+    for p in c.quantified.iter().flat_map(|q| &q.premises) {
+        collect_constraint_modules(p, out);
+    }
+}
+
 fn collect_item_modules(item: &Item, out: &mut BTreeSet<String>) {
     match &item.kind {
         ItemKind::Value {
@@ -44,10 +53,7 @@ fn collect_item_modules(item: &Item, out: &mut BTreeSet<String>) {
             ..
         } => {
             for c in dict_constraints {
-                out.insert(c.module.clone());
-                for arg in &c.args {
-                    collect_ir_type_modules(arg, out);
-                }
+                collect_constraint_modules(c, out);
             }
             if let Some(ty) = ty {
                 collect_ir_type_modules(ty, out);
@@ -214,10 +220,7 @@ fn collect_stmt_modules(stmts: &[Stmt], out: &mut BTreeSet<String>) {
                 ..
             } => {
                 for c in dict_constraints {
-                    out.insert(c.module.clone());
-                    for arg in &c.args {
-                        collect_ir_type_modules(arg, out);
-                    }
+                    collect_constraint_modules(c, out);
                 }
                 if let Some(ty) = ty {
                     collect_ir_type_modules(ty, out);
@@ -329,10 +332,7 @@ fn collect_ir_type_modules(ty: &TypeRef, out: &mut BTreeSet<String>) {
             constraints, body, ..
         } => {
             for c in constraints {
-                out.insert(c.module.clone());
-                for arg in &c.args {
-                    collect_ir_type_modules(arg, out);
-                }
+                collect_constraint_modules(c, out);
             }
             collect_ir_type_modules(body, out);
         }

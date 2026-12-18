@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
-    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InstanceInfo, IrType, Item,
-    ItemKind, Module, Program, Span, TypeDecl, TypeRef,
+    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InlineHint, InstanceInfo, IrType,
+    Item, ItemKind, Module, Program, Span, TypeDecl, TypeRef,
 };
 
 use super::type_util::{
@@ -30,6 +30,7 @@ pub(crate) enum ItemEntry<'p> {
         type_params: &'p [String],
         dicts: &'p [String],
         ty: Option<&'p TypeRef>,
+        inline: Option<InlineHint>,
         body: &'p Expr,
         span: Span,
     },
@@ -54,6 +55,7 @@ pub(crate) struct ProgramIndex<'p> {
     pub items: BTreeMap<DefKey, ItemEntry<'p>>,
     pub type_decls: BTreeMap<DefKey, &'p TypeDecl>,
     pub ctor_decls: BTreeMap<(String, String, String), (&'p TypeDecl, &'p ConstructorDecl)>,
+    pub ownership_summaries: BTreeMap<DefKey, &'p flick_ir::OwnershipSummary>,
     pub module_type_key: Option<DefKey>,
 }
 
@@ -75,9 +77,16 @@ impl<'p> ProgramIndex<'p> {
         let mut items = BTreeMap::new();
         let mut type_decls = BTreeMap::new();
         let mut ctor_decls = BTreeMap::new();
+        let mut ownership_summaries = BTreeMap::new();
         let mut module_type_key = None;
 
         for (m_idx, &module) in modules.iter().enumerate() {
+            for exported in &module.exports.values {
+                if let Some(summary) = &exported.ownership {
+                    ownership_summaries
+                        .insert((module.name.clone(), exported.name.clone()), summary);
+                }
+            }
             for decl in &module.types {
                 let key = (module.name.clone(), decl.name.clone());
                 if module.name == "Prelude" && decl.name == "Module" {
@@ -112,6 +121,7 @@ impl<'p> ProgramIndex<'p> {
             items,
             type_decls,
             ctor_decls,
+            ownership_summaries,
             module_type_key,
         }
     }
@@ -252,6 +262,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
             type_params,
             dicts,
             ty,
+            inline,
             body,
             ..
         } => {
@@ -261,6 +272,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
                     type_params,
                     dicts,
                     ty: ty.as_ref(),
+                    inline: *inline,
                     body,
                     span: item.span,
                 },

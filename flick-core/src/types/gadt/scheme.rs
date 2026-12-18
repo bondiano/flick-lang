@@ -207,7 +207,7 @@ impl Checker<'_> {
         let mut out = Vec::new();
         for context in variant.nodes().filter(|n| n.kind == K::Context) {
             for c in context.nodes() {
-                out.extend(self.gadt_constraints(c, free));
+                out.extend(self.constraints(c, free));
             }
         }
         out
