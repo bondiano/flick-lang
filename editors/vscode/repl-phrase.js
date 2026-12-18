@@ -379,6 +379,7 @@ function analyzeLines(source) {
     end: line.end,
     depthAtStart: 0,
     continuedTokenAtStart: false,
+    startsProvideBody: false,
     indent: null,
     role: "blank",
     firstCode: null,
@@ -392,6 +393,7 @@ function analyzeLines(source) {
 
   const tokens = scanLexTokens(source);
   let depth = 0;
+  let pendingProvide = false;
   const depthRecorded = new Array(infos.length).fill(false);
   const sigTokens = Array.from({ length: infos.length }, () => []);
   const firstNonWs = new Array(infos.length).fill(null);
@@ -426,6 +428,14 @@ function analyzeLines(source) {
 
     if (tok.kind !== "ws" && tok.kind !== "newline" && tok.kind !== "comment" && tok.kind !== "doc") {
       if (depth === 0) {
+        // A provider list can end with its opening brace back at column zero.
+        const info = infos[startLine];
+        if (tok.start === info.start) {
+          info.startsProvideBody = pendingProvide && tok.text === "{";
+          pendingProvide = false;
+        }
+        if (tok.text === "{") pendingProvide = false;
+        if (tok.text === "provide" && sigTokens[startLine].at(-1)?.text !== ".") pendingProvide = true;
         if (tok.kind === "op" && tok.text === "=") {
           infos[startLine].hasTopLevelEq = true;
         }
@@ -490,7 +500,7 @@ function analyzeLines(source) {
 }
 
 function startsContinuation(info) {
-  return info.firstCode !== null && CONTINUATION_START_WORDS.has(info.firstCode.text);
+  return info.startsProvideBody || (info.firstCode !== null && CONTINUATION_START_WORDS.has(info.firstCode.text));
 }
 
 function endsWithOpenContinuation(info) {

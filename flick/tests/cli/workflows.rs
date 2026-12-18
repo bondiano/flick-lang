@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 const OWNED: &[&str] = &[
     "backends.yml",
     "ci.yml",
+    "ci-docs.yml",
+    "ci-go-macos.yml",
     "docs.yml",
     "nightly.yml",
     "packages.yml",

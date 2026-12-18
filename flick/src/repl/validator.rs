@@ -231,6 +231,17 @@ mod tests {
     }
 
     #[test]
+    fn a_provide_list_waits_for_its_body() {
+        assert!(is_incomplete("provide"));
+        assert!(is_incomplete("let run () = provide\n  log,"));
+        assert!(is_incomplete("provide\n  log,\n  File.node"));
+        assert!(is_complete("provide\n  log,\n  File.node,\n{ run () }"));
+        assert_eq!(continuation_indent("provide", 7), "  ");
+        assert_eq!(continuation_indent("  let f = provide", 17), "    ");
+        assert_eq!(continuation_indent("Layer.provide", 13), "");
+    }
+
+    #[test]
     fn continuation_indent_increases_after_block_openers() {
         assert_eq!(continuation_indent("let f x =", 9), "  ");
         assert_eq!(continuation_indent("  match x with", 14), "    ");

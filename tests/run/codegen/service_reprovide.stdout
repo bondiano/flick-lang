@@ -11,6 +11,7 @@ outer greets outer
 middle greets middle
 inner greets inner
 middle greets middle again
+middle greets inner greets body
 outer greets outer again
 aborted greets before the throw
 thrown

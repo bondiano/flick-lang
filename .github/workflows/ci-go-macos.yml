@@ -1,0 +1,68 @@
+name: Go on macOS
+
+on:
+  workflow_call:
+
+jobs:
+  # A cold compiler build can take 21 minutes. Build it once with the
+  # integration tests and leave the portable cases to the two fresh runners.
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Source mapping path roots
+        run: |
+          rustc --edition=2024 --test flick-core/src/build/paths.rs -o path-tests.exe
+          ./path-tests.exe
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: go
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.148
+      - run: cargo nextest archive --cargo-profile e2e -p flick --test e2e --archive-file go-cases.tar.zst
+      - run: just e2e-go-platform
+      - uses: actions/upload-artifact@v7
+        with:
+          name: go-macos-cases
+          path: go-cases.tar.zst
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  cases:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {shard: 1/2, checks: go-test}
+          - {shard: 2/2, checks: language-go}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.148
+      - uses: actions/download-artifact@v8
+        with:
+          name: go-macos-cases
+      # Keep the same checkout path as the build. The harness references
+      # target/e2e/flick, which language-go also uses after extraction.
+      - name: Portable cases on the Go target
+        env:
+          FLICK_E2E_SHARD: ${{ matrix.shard }}
+        run: just e2e-go-archived-cases go-cases.tar.zst
+      - run: just ${{ matrix.checks }}

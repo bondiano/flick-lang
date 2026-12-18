@@ -1,7 +1,7 @@
-//! Pattern arms of `match`, clause functions, `try … with` and postfix `catch`.
+//! Pattern arms of `match` and clause functions, `try … with`, `catch` and `provide`.
 
-use super::expr::{expr, stmt};
-use super::{Done, K, Parser, pattern};
+use super::expr::{expr, head_without_braces, stmt};
+use super::{Done, K, Parser, pattern, sections};
 use crate::diagnostics::codes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,4 +114,30 @@ pub(super) fn try_expr(p: &mut Parser) -> Done {
         arms(p, Arms::Handler, "a match arm `| pattern -> …`");
     }
     p.complete(m, K::TryExpr)
+}
+
+/// Each comma starts the next provider in the preceding one's scope.
+/// Only the innermost provider owns the braces and the shared block.
+pub(super) fn provide_expr(p: &mut Parser) {
+    let indent = p.raw().line_indent;
+    p.bump();
+    let mut nested = Vec::new();
+    loop {
+        head_without_braces(p, |p| {
+            expr(p);
+        });
+        if !p.eat(K::Comma) || p.raw().kind == K::LBrace || !p.enter() {
+            break;
+        }
+        nested.push(p.start());
+    }
+    // The opening brace can return to the indentation of the `provide` line.
+    if p.raw().kind == K::LBrace && p.col() >= indent {
+        p.sep_taken = Some(p.pos);
+    }
+    sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
+    for m in nested.into_iter().rev() {
+        p.complete(m, K::ProvideExpr);
+        p.leave();
+    }
 }

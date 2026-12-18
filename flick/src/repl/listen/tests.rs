@@ -273,6 +273,18 @@ double 21
 }
 
 #[test]
+fn phrase_extractor_keeps_a_provide_list_with_its_body() {
+    for comma in ["", ","] {
+        let declaration =
+            format!("let run () = provide\n  log,\n  S ({{ get = f }}){comma}\n{{ work () }}");
+        let src = format!("{declaration}\n{{ a = 1 }}\nLayer.provide x\n{{ b = 2 }}");
+        let phrases = extract_top_level_phrases(&src);
+        assert_eq!(phrases[0].text, declaration);
+        assert_eq!(phrases.len(), 4);
+    }
+}
+
+#[test]
 fn phrase_extractor_groups_docs_attrs_signatures_skips_module_and_keeps_bare_exprs() {
     let src = "\
 module App.Demo exposing (

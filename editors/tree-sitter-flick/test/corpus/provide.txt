@@ -1,0 +1,19 @@
+==================
+Inline and multiline providers
+==================
+
+provide fake_terminal, File.node { run () }
+provide
+  a,
+  S impl,
+{ run () }
+
+---
+
+(source_file
+  (keyword) (identifier) (operator) (constructor) (member)
+  (braces (identifier) (parens))
+  (keyword)
+  (identifier) (operator)
+  (constructor) (identifier) (operator)
+  (braces (identifier) (parens)))

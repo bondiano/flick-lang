@@ -372,9 +372,17 @@ impl Checker<'_> {
     }
 
     fn keyword_span(&self, node: &Node, keyword: K) -> Span {
-        node.child_tokens()
-            .find(|t| t.kind == keyword)
-            .map_or_else(|| self.span(node), |t| self.token_span(t))
+        if let Some(t) = node.child_tokens().find(|t| t.kind == keyword) {
+            return self.token_span(t);
+        }
+        // After a comma there is no repeated `provide`. Point to that
+        // provider alone, without the following providers or shared body.
+        if keyword == K::ProvideKw
+            && let Some(head) = node.nodes().next()
+        {
+            return self.span(head);
+        }
+        self.span(node)
     }
 }
 

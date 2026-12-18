@@ -41,6 +41,9 @@ let nested () =
     provide Greeter (named "inner") { say (greeting "inner") }
     say (greeting "middle again")
   }
+  // The second implementation reads the first provider before shadowing it.
+  let middle = Layer.succeed Greeter (named "middle")
+  provide middle, Greeter (named (greeting "inner")) { say (greeting "body") }
   say (greeting "outer again")
 
 /// A provider inside a handler that aborts, then the outer one again.
