@@ -7,6 +7,8 @@ test("footer links reach /snippet/ on English landing and /ru/snippet/ on Russia
   await expect(landingLink).toBeVisible();
   await landingLink.click();
   await expect(page).toHaveURL(/\/snippet\/$/);
+  // The URL changes before the snippet stylesheet hides Starlight's duplicate heading.
+  await page.waitForLoadState();
   await expect(page.getByRole("heading", { name: "Code image" })).toBeVisible();
 
   await page.goto("/ru/start/");
@@ -14,6 +16,7 @@ test("footer links reach /snippet/ on English landing and /ru/snippet/ on Russia
   await expect(docsFooterLink).toBeVisible();
   await docsFooterLink.click();
   await expect(page).toHaveURL(/\/ru\/snippet\/$/);
+  await page.waitForLoadState();
   await expect(page.getByRole("heading", { name: "Картинка с кодом" })).toBeVisible();
 });
 
