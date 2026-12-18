@@ -1,0 +1,41 @@
+// Constructors that hold a quantified constraint: the evidence is built
+// where a value is made and used where another module matches it.
+module Language.HeldEq exposing (
+  Rose(..),
+  Pair(..),
+  Packed(..),
+  same_pair,
+  same_packed,
+  rose_size,
+)
+
+import List
+
+/// A rose tree whose children sit in a list.
+type Rose a = Rose a (List (Rose a))
+
+instance Eq a => Eq (Rose a) =
+  let eq (Rose x xs) (Rose y ys) = x == y && xs == ys
+
+rose_size : Rose a -> Int
+let rec rose_size (Rose _ children) = List.fold_left (fun n child -> n + rose_size child) 1 children
+
+/// Two containers of one shape, with equality for every element type the
+/// container lifts.
+type Pair (f : Type -> Type) =
+  | (forall a. Eq a => Eq (f a)) => Pair (f Int) (f Int) : Pair f
+
+same_pair : Pair f -> Bool
+let same_pair p =
+  match p with
+  | Pair x y -> x == y
+
+/// The container is hidden; the held evidence still compares two element
+/// types, and the containers once more inside a list.
+type Packed =
+  | (forall a. Eq a => Eq (f a)) => Packed (f Int) (f Int) (f String) (f String) : Packed
+
+same_packed : Packed -> (Bool, Bool, Bool)
+let same_packed p =
+  match p with
+  | Packed a b c d -> (a == b, c == d, [a, b] == [b, a])

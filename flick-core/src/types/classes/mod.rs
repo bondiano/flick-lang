@@ -36,6 +36,7 @@ pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 use super::Checker;
 use super::env::{Form, Fundep};
 use super::ty::Type;
+use super::typing::Range;
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 use crate::types::regions;
@@ -126,7 +127,7 @@ fn assumes_bound(d: &Dict, bound: &[&str]) -> bool {
 pub(in crate::types) enum WantedSite {
     Plain,
     Await(Span),
-    ReturnResult(super::typing::Range),
+    ReturnResult(Range),
 }
 
 /// A constraint to solve, with what was assumed where it was required.
@@ -237,6 +238,9 @@ pub struct State {
     /// Constraints assumed at this point: of the signature being checked,
     /// of an instance, of an enclosing higher-rank `forall`.
     pub givens: Vec<Type>,
+    /// The dictionary names of assumptions that entered scope naming types
+    /// not solved yet: their uses keep the name their binder has.
+    pub(in crate::types) given_names: Vec<(Type, String)>,
     /// Named dictionaries supplied by static module parameters.
     pub local: Vec<(Type, Dict)>,
     pub evidence: Vec<(Span, Dict)>,
@@ -400,12 +404,7 @@ impl Checker<'_> {
         );
     }
 
-    pub(in crate::types) fn want_question(
-        &mut self,
-        constraint: Type,
-        span: Span,
-        node: super::typing::Range,
-    ) {
+    pub(in crate::types) fn want_question(&mut self, constraint: Type, span: Span, node: Range) {
         self.enqueue_wanted(
             constraint,
             span,

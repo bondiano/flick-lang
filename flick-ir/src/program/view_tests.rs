@@ -169,12 +169,22 @@ fn each_referenced_module_finds_every_ir_module_reference() {
     let span = Span::new(FileId::new(0), 0, 1);
     let mut interner = TypeInterner::new();
     let named_ty = interner.named("M.TypeNamed", "T", Vec::new());
+    let premise_ty = interner.named("M.PremiseType", "T", Vec::new());
     let forall_ty = interner.intern(IrType::Forall {
         vars: vec!["a".into()],
         constraints: vec![crate::Constraint {
             module: "M.ForallConstraint".into(),
             class: "Show".into(),
             args: vec![named_ty.clone()],
+            quantified: Some(Box::new(crate::Quantified {
+                vars: vec!["b".into()],
+                premises: vec![crate::Constraint {
+                    module: "M.Premise".into(),
+                    class: "Eq".into(),
+                    args: vec![premise_ty],
+                    quantified: None,
+                }],
+            })),
         }],
         body: named_ty.clone(),
     });
@@ -271,6 +281,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
                         module: "M.Constraint".into(),
                         class: "Eq".into(),
                         args: Vec::new(),
+                        quantified: None,
                     }],
                     ty: None,
                     body,
@@ -367,6 +378,8 @@ fn each_referenced_module_finds_every_ir_module_reference() {
         "M.Constraint",
         "M.TypeNamed",
         "M.ForallConstraint",
+        "M.Premise",
+        "M.PremiseType",
     ]
     .into_iter()
     .map(str::to_owned)

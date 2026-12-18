@@ -528,6 +528,7 @@ fn nested_visitor_instantiation_shares_its_outer_result() {
                 module: "App.Invoice".into(),
                 class: class.into(),
                 args: vec![field],
+                quantified: None,
             }],
             body,
         });

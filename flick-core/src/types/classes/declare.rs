@@ -57,6 +57,7 @@ impl<'n> Checker<'_> {
                 }
             }
         }
+        self.validate_held_quantified(decls);
         let edges: Vec<Vec<usize>> = classes
             .iter()
             .map(|(name, _)| {

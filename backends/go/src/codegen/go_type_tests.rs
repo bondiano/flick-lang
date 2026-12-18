@@ -71,6 +71,7 @@ fn unconstrained_forall_errors_and_service_impl_stay_erased() {
             module: "Prelude".into(),
             class: "Show".into(),
             args: vec![TypeRef::new(IrType::Var("a".into()))],
+            quantified: None,
         }],
         body: TypeRef::new(IrType::Var("a".into())),
     };

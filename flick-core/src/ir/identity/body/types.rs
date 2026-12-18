@@ -46,10 +46,23 @@ pub(super) fn lift(value: &Lift) -> CborValue {
 
 impl Encoder<'_> {
     pub(super) fn constraint(&mut self, constraint: &Constraint) -> Option<CborValue> {
-        Some(CborValue::Array(vec![
-            self.symbol(&constraint.module, &constraint.class)?,
-            list(&constraint.args, |t| self.ty(t))?,
-        ]))
+        let Some(q) = &constraint.quantified else {
+            return Some(CborValue::Array(vec![
+                self.symbol(&constraint.module, &constraint.class)?,
+                list(&constraint.args, |t| self.ty(t))?,
+            ]));
+        };
+        // a quantified constraint is the only three-element form
+        self.with_type_vars(&q.vars, |this| {
+            Some(CborValue::Array(vec![
+                count(q.vars.len())?,
+                list(&q.premises, |p| this.constraint(p))?,
+                this.constraint(&Constraint {
+                    quantified: None,
+                    ..constraint.clone()
+                })?,
+            ]))
+        })
     }
 
     pub(super) fn ty(&mut self, ty: &TypeRef) -> Option<CborValue> {

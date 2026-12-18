@@ -21,6 +21,7 @@ pub(super) use cache::SolverCache;
 use cache::{ContextSummary, EntailCacheBegin};
 #[cfg(test)]
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
+pub(super) use canon::is_held;
 pub use canon::{EvidenceTrust, QuantObligation};
 
 use super::matching::{Match, Subst};
@@ -43,8 +44,10 @@ pub enum Outcome {
     /// No instance for this part of the constraint asked for; with the
     /// reason when a primitive gives one.
     Missing(Type, Option<String>),
-    /// Two or more conflicting evidence paths match the same constraint (`FLICK-C003`).
-    Conflict(Type, Vec<String>),
+    /// Two or more conflicting evidence paths match the same constraint:
+    /// `FLICK-T115` when one of them is evidence a matched value holds (the
+    /// flag), `FLICK-C003` otherwise.
+    Conflict(Type, Vec<String>, bool),
     /// The budget ran out along this chain of constraints.
     Budget(Vec<Type>),
 }
@@ -480,7 +483,7 @@ impl Checker<'_> {
         let outcome = match self.improve_by_atomic_givens(c, (&module, &name), &args, givens, chain)
         {
             super::solve_support::AtomicFdResult::Conflict(paths) => {
-                Outcome::Conflict(c.clone(), paths)
+                Outcome::Conflict(c.clone(), paths, false)
             }
             super::solve_support::AtomicFdResult::Improved(outcome) => outcome,
             super::solve_support::AtomicFdResult::None => {

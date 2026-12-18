@@ -4,8 +4,11 @@
 //! value layout depends on them. Transparent type aliases are expanded to
 //! their bodies during lowering.
 
+mod constraint;
 mod visit;
 pub(crate) mod wire;
+
+pub use constraint::{Constraint, Quantified};
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -91,15 +94,6 @@ impl<'de> Deserialize<'de> for TypeRef {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         wire::deserialize_ref(deserializer)
     }
-}
-
-/// A class constraint whose dictionary is passed or stored at runtime.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct Constraint {
-    pub module: String,
-    pub class: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub args: Vec<TypeRef>,
 }
 
 /// A layout-relevant type in the IR.
@@ -238,9 +232,7 @@ impl IrType {
                 constraints, body, ..
             } => {
                 for c in constraints {
-                    for a in &c.args {
-                        f(a);
-                    }
+                    c.each_arg(f);
                 }
                 f(body);
             }
@@ -375,15 +367,7 @@ impl IrType {
                 }
                 let constraints = constraints
                     .iter()
-                    .map(|c| Constraint {
-                        module: c.module.clone(),
-                        class: c.class.clone(),
-                        args: c
-                            .args
-                            .iter()
-                            .map(|a| a.substitute(&filtered, interner))
-                            .collect(),
-                    })
+                    .map(|c| c.substitute(&filtered, interner))
                     .collect();
                 let body = body.substitute(&filtered, interner);
                 interner.intern(IrType::Forall {
@@ -461,17 +445,6 @@ impl TypeInterner {
     pub fn record(&mut self, mut fields: Vec<(String, TypeRef)>, tail: Option<String>) -> TypeRef {
         crate::sort_by_utf16(&mut fields, |(l, _)| l.as_str());
         self.intern(IrType::Record { fields, tail })
-    }
-}
-
-impl fmt::Display for Constraint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}", self.module, self.class)?;
-        for arg in &self.args {
-            write!(f, " ")?;
-            write_atom(f, arg)?;
-        }
-        Ok(())
     }
 }
 

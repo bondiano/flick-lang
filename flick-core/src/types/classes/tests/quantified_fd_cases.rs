@@ -52,10 +52,10 @@ instance Collection (T User) String =
             this.unify(&u_meta, &Type::con("Probe", "User"))
                 .expect("unify ?u := User");
             let out = this.entails(&open_q, slice::from_ref(&has_p));
-            assert!(matches!(out, Outcome::Conflict(_, _)), "{out:?}");
+            assert!(matches!(out, Outcome::Conflict(..)), "{out:?}");
             assert_eq!(this.canon(&elem_meta), elem_meta);
             let out_exp = this.entails(&explicit_q, slice::from_ref(&has_p));
-            assert!(matches!(out_exp, Outcome::Conflict(_, _)), "{out_exp:?}");
+            assert!(matches!(out_exp, Outcome::Conflict(..)), "{out_exp:?}");
             Err::<(), _>(())
         });
 

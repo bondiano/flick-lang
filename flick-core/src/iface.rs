@@ -456,3 +456,6 @@ mod variance_visibility_tests;
 
 #[cfg(test)]
 mod quantified_compat_tests;
+
+#[cfg(test)]
+mod quantified_gadt_compat_tests;

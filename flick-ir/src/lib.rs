@@ -65,7 +65,7 @@ pub use storage::{
     MemoryProperty, MemoryRange, PRIVATE_STORAGE_CAPABILITIES, STORAGE_CAPABILITY_VERSION,
     StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
-pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
+pub use ty::{Constraint, IrType, Quantified, TypeInterner, TypeRef};
 pub use validate::{validate, validate_view};
 
 pub(crate) mod sort {

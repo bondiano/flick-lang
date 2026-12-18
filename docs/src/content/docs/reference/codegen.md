@@ -967,8 +967,8 @@ assuming every official package is always loaded.
 
 IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified constraint dictionary constructors and their applications.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.26.0"`),
-checked against the `ir` version range (`[0.26.0, 0.27.0)`) in its descriptor.
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.27.0"`),
+checked against the `ir` version range (`[0.27.0, 0.28.0)`) in its descriptor.
 The program holds the project's modules and the built-in modules they reach
 (transitively through imports, IR references, entry runners, test roots,
 `Program.lang` owners, and root handlers for reached services), and every
@@ -977,7 +977,7 @@ Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
 adapter words and contract metadata (`Foreign.adapter.{words, owned, callbacks, retention}`), and fixed-width numeric types
-(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.26.0` carries the
+(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.27.0` carries the
 layout-relevant types the checker inferred so layout-aware and monomorphizing
 backends can lay out values by value without calling back into the checker:
 

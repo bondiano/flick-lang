@@ -306,16 +306,15 @@ instance R BoxA =
 #[test]
 fn quantified_constraints_validate_positions_nesting_and_paterson() {
     let in_gadt = r"
-module Trans.BadGadt exposing (Box(..))
+module Trans.Gadt exposing (Box(..))
 
 type Box (t : (Type -> Type) -> Type -> Type) =
   | (forall m. Monad m => Monad (t m)) => MkBox Int : Box t
 ";
-    assert!(
-        error_codes(&[("Trans.BadGadt", in_gadt)])
-            .iter()
-            .any(|(c, _)| *c == codes::T002),
-        "quantified constraint in GADT context must emit T002"
+    assert_eq!(
+        error_codes(&[("Trans.Gadt", in_gadt)]),
+        Vec::new(),
+        "a GADT constructor may hold a quantified constraint"
     );
 
     let non_terminating = r"
@@ -355,8 +354,8 @@ let bad _ = true
     assert!(
         error_codes(&[("Trans.NestedQuant", nested_in_sig)])
             .iter()
-            .any(|(c, _)| *c == codes::T002),
-        "nested quantified constraint in signature must emit T002"
+            .any(|(c, _)| *c == codes::C007),
+        "a rank-2 premise whose variable is not in the head must emit C007"
     );
 
     let forbidden_head = r"

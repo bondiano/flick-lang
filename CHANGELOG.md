@@ -28,6 +28,22 @@ break programs.
   that is no Flick function with a body `FLICK-T113`. A plugin can no longer
   declare an attribute named `inline`. The hint does not change generated code
   yet.
+- A GADT constructor context may hold a quantified constraint,
+  `| (forall a. Eq a => Eq (f a)) => K (f Int) : T f`: building the value
+  stores a dictionary function, and a branch on it assumes the constraint.
+  A premise of a quantified constraint may itself be quantified once;
+  deeper nesting is `FLICK-T116`. A nested `forall` in a quantified head
+  stays `FLICK-T002`, now with a safe fix to the flat form.
+- **Breaking**. Evidence a matched value holds is never merged with other
+  evidence: when it and an assumption or an instance both serve one
+  constraint, the branch reports `FLICK-T115`. A branch on a constructor
+  holding a plain constraint whose superclass is quantified, in a function
+  that also assumes that quantified constraint, reported nothing before;
+  drop the assumption.
+- **Breaking**. The portable IR is `0.27.0`: `Constraint` has an optional
+  quantified form (`quantified`, its binders and premises). Backend
+  components and plugins built for `0.26.0` are rejected by version;
+  rebuild them and their pins.
 - **Breaking**. VM plugins pass `Bytes` as buffers in the plugin's memory:
   `flick:vm-plugin` 0.1.0's `value` carries a `buffer` in `bytes` and in the
   new `owned-bytes`, and `runtime` exports `adopt`, `take` and `release`.
