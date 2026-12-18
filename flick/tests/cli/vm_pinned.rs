@@ -53,19 +53,30 @@ fn run(dir: &Path, store: &Path, root: &str, tier: &[&str]) -> (Option<i32>, Str
     (out.status.code(), stdout(&out), stderr(&out))
 }
 
+/// The start of the names of interface, artifact and manifest objects:
+/// protocol, algorithm, domain and schema.
+const INTERFACE: &str = "01010301";
+const ARTIFACT: &str = "01010e01";
+const MANIFEST_OBJECT: &str = "01010f01";
+
 /// The interface objects in `store`, sorted.
 fn interfaces(store: &Path) -> Vec<PathBuf> {
-    let mut interfaces: Vec<_> = fs::read_dir(store.join("cas/v1/objects"))
+    objects(store, INTERFACE)
+}
+
+/// The objects in `store` whose names start with `prefix`, sorted.
+fn objects(store: &Path, prefix: &str) -> Vec<PathBuf> {
+    let mut objects: Vec<_> = fs::read_dir(store.join("cas/v1/objects"))
         .expect("a store")
         .flat_map(|shard| fs::read_dir(shard.expect("a shard").path()).expect("objects"))
         .map(|object| object.expect("an object").path())
         .filter(|path| {
             path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("01010301"))
+                .is_some_and(|name| name.to_string_lossy().starts_with(prefix))
         })
         .collect();
-    interfaces.sort();
-    interfaces
+    objects.sort();
+    objects
 }
 
 #[test]
@@ -202,4 +213,45 @@ fn the_next_build_repairs_what_interrupted_ones_left() {
         run(&dir, &store, &root, &[]),
         (Some(0), "hello\n".into(), String::new())
     );
+}
+
+/// A flipped byte, a truncated object and the bytes of another object in
+/// place of an interface or of the image: the program misses, and the next
+/// build restores what a run without the store prints.
+#[test]
+fn a_damaged_object_misses_until_the_next_build_restores_the_clean_run() {
+    let dir = project(
+        "vm_pinned_damaged",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Main.fl", MAIN),
+            ("src/Greet.fl", &greet("hello")),
+        ],
+    );
+    let store = dir.with_file_name("vm_pinned_damaged_store");
+    let _ = fs::remove_dir_all(&store);
+    let root = pin(&dir, &store);
+    let clean = flick_no_path(&dir, &["run", "--target", "vm"]);
+    let clean = (clean.status.code(), stdout(&clean), stderr(&clean));
+    assert_eq!(clean, (Some(0), "hello\n".into(), String::new()));
+    let other = fs::read(&objects(&store, MANIFEST_OBJECT)[0]).expect("a manifest");
+    // the image is by far the largest artifact of the program
+    let image = (objects(&store, ARTIFACT).into_iter())
+        .max_by_key(|path| fs::metadata(path).map_or(0, |meta| meta.len()))
+        .expect("an image");
+    for target in [&interfaces(&store)[0], &image] {
+        let whole = fs::read(target).expect("an object");
+        let mut flipped = whole.clone();
+        *flipped.last_mut().expect("a byte") ^= 1;
+        let truncated = whole[..whole.len() / 2].to_vec();
+        for damaged in [flipped, truncated, other.clone()] {
+            fs::write(target, &damaged).expect("a damaged object");
+            let missed = run(&dir, &store, &root, &[]);
+            assert_eq!((missed.0, missed.1.as_str()), (Some(1), ""), "{}", missed.2);
+            assert!(missed.2.contains("FLICK-P012"), "{}", missed.2);
+            assert_eq!(pin(&dir, &store), root, "the same root");
+            assert_eq!(fs::read(target).expect("an object"), whole);
+            assert_eq!(run(&dir, &store, &root, &[]), clean);
+        }
+    }
 }
