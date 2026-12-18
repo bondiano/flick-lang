@@ -60,7 +60,8 @@ let run log clock () =
         fixed.replace_range(start..end, new);
     }
     assert!(
-        fixed.ends_with("let run log clock () =\n  provide Log log, Clock clock { Clock.now () }\n"),
+        fixed
+            .ends_with("let run log clock () =\n  provide Log log, Clock clock { Clock.now () }\n"),
         "{fixed}"
     );
     lsp.close();

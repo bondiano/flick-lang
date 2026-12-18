@@ -435,7 +435,11 @@ fn fmt_joins_nested_provide_blocks_into_one_list() {
     );
     fs::write(&main, &commented).expect("write");
     assert!(common::flick_in(&dir, &["fmt"]).status.success());
-    assert!(read().contains("{\n  // kept apart\n  provide Punctuation"), "{}", read());
+    assert!(
+        read().contains("{\n  // kept apart\n  provide Punctuation"),
+        "{}",
+        read()
+    );
 
     fs::write(&main, NESTED).expect("write");
     let off = manifest("\n[lint]\nprovider-lists = \"off\"\n");
