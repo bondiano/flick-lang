@@ -7,6 +7,8 @@
 mod call;
 mod config;
 mod handles;
+#[cfg(feature = "dist-mobile")]
+mod mobile;
 mod values;
 mod vm;
 
@@ -23,6 +25,11 @@ pub use config::{
     flick_config_set_heap_bytes, flick_config_set_max_stack_depth, flick_config_set_wall_time_ms,
 };
 pub use handles::{FlickConfig, FlickFn, FlickVal, FlickVm};
+#[cfg(feature = "dist-mobile")]
+pub use mobile::{
+    FlickMobile, flick_mobile_frame, flick_mobile_free, flick_mobile_new, flick_mobile_pointer,
+    flick_mobile_tap,
+};
 pub use values::{
     flick_val_as_bool, flick_val_as_bytes, flick_val_as_float, flick_val_as_int,
     flick_val_as_int64, flick_val_as_string, flick_val_bool, flick_val_bytes, flick_val_float,

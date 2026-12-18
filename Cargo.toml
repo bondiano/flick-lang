@@ -37,6 +37,14 @@ wasmtime = { version = "=48.0.8", default-features = false, features = ["runtime
 [profile.dev]
 debug = "line-tables-only"
 
+# Quickbin embeds the entire standalone runtime. With the Linux graphics
+# stack, linked DWARF alone can push a dev executable past the 256 MiB cap.
+# Keep symbol names on the runtime and line tables in test executables.
+[profile.dev.package.flick-vm]
+strip = "debuginfo"
+[profile.test.package.flick-vm]
+strip = "none"
+
 # Cranelift compiles a backend component when flick runs. Unoptimized it
 # takes half a minute for an official one, which every test with a fresh
 # cache would pay.

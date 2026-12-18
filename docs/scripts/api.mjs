@@ -39,7 +39,7 @@ export function generateApi(binary = process.env.FLICK_BIN ?? path.join(repo, "t
   try {
     const raw = path.join(stage, "raw");
     const projectManifest = path.join(stage, "flick.toml");
-    const packages = ["std", "stream", "process", "ui", "http", "rpc", "observability", "cli", "js"];
+    const packages = ["std", "stream", "process", "ui", "http", "rpc", "observability", "cli", "js", "vm-host"];
     const deps = packages
       .map((name) => `${name} = { path = ${JSON.stringify(path.join(repo, "packages", name))} }`)
       .join("\n");

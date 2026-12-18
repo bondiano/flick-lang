@@ -8,7 +8,10 @@ use std::{error, fmt};
 use flick_core::ir::memory::{
     CodeId, HostServiceIntrinsic as Host, Intrinsic, MemorySpan, Name, Operation, Program,
 };
-use flick_vm_core::sandbox::{is_embed_host_module, visit_reachable_operations};
+use flick_vm_core::sandbox::{
+    Capability, capabilities::graphics_host_binding, is_embed_host_module,
+    visit_reachable_operations, window_requires_graphics,
+};
 use serde::Serialize;
 
 use super::{Distribution, Runtime, Service};
@@ -48,6 +51,8 @@ impl fmt::Display for MissingService {
             Service::VmPlugins => ". Use the dev CLI with VM plugins and the matching package",
             Service::HostBridge => ". Use a native dev runtime with the `ffi` feature",
             Service::NativeHost => ". Use a native runtime built with `native-host`",
+            Service::Graphics => ". Use a client or dev runtime built with `graphics`",
+            Service::Window | Service::Input => ". Use a client or dev runtime built with `window`",
             Service::Sqlite => ". Use a runtime built with `sqlite`",
         })
     }
@@ -55,7 +60,22 @@ impl fmt::Display for MissingService {
 
 impl error::Error for MissingService {}
 
-fn required(op: &Operation, span: Option<MemorySpan>) -> Option<Requirement> {
+fn required(op: &Operation, span: Option<MemorySpan>) -> impl Iterator<Item = Requirement> {
+    let primary = primary_requirement(op, span);
+    let graphics = match op {
+        Operation::Intrinsic {
+            kind: Intrinsic::HostService(host),
+            ..
+        } if window_requires_graphics(*host) => primary.as_ref().map(|req| Requirement {
+            service: Service::Graphics,
+            ..req.clone()
+        }),
+        _ => None,
+    };
+    primary.into_iter().chain(graphics)
+}
+
+fn primary_requirement(op: &Operation, span: Option<MemorySpan>) -> Option<Requirement> {
     let (service, binding) = match op {
         Operation::Intrinsic {
             kind: Intrinsic::HostService(host),
@@ -69,7 +89,16 @@ fn required(op: &Operation, span: Option<MemorySpan>) -> Option<Requirement> {
             Host::HttpRouteMatch => (Service::HttpListener, "Http.Router".to_owned()),
             // Vm.Sqlite has a documented Unavailable result. The host can
             // also implement the other portable operations via callbacks.
-            _ => return None,
+            _ => {
+                let (cap, binding) = graphics_host_binding(*host)?;
+                let service = match cap {
+                    Capability::Graphics => Service::Graphics,
+                    Capability::Window => Service::Window,
+                    Capability::Input => Service::Input,
+                    _ => return None,
+                };
+                (service, binding.to_owned())
+            }
         },
         Operation::Global(name) if name.module == "Http.Server" && name.name == "serve" => {
             (Service::HttpListener, "Http.Server.serve".to_owned())
@@ -121,10 +150,10 @@ pub fn requirements_with_codes(
     // thousands of distinct calls through the same bridge.
     let mut found = Vec::new();
     let Ok(()) = visit_reachable_operations(program, None, roots, codes, |op, span| {
-        if let Some(req) = required(op, span)
-            && let Err(i) = found.binary_search_by_key(&req.service, |r: &Requirement| r.service)
-        {
-            found.insert(i, req);
+        for req in required(op, span) {
+            if let Err(i) = found.binary_search_by_key(&req.service, |r: &Requirement| r.service) {
+                found.insert(i, req);
+            }
         }
         Ok::<_, Infallible>(())
     });
@@ -172,9 +201,7 @@ impl Runtime {
         codes: &BTreeSet<CodeId>,
     ) -> Result<(), MissingService> {
         visit_reachable_operations(program, existing, roots, codes, |op, span| {
-            if let Some(req) = required(op, span)
-                && !self.has(req.service)
-            {
+            if let Some(req) = required(op, span).find(|req| !self.has(req.service)) {
                 return Err(MissingService {
                     service: req.service,
                     binding: req.binding,

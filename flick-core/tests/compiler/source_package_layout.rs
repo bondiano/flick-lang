@@ -22,7 +22,8 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
             "rpc",
             "observability",
             "cli",
-            "js"
+            "js",
+            "vm-host",
         ]
     );
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages");
@@ -49,6 +50,11 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
         ("js", "Js"),
         ("js", "Js.Array"),
         ("js", "JsError"),
+        ("vm-host", "Vm.Host"),
+        ("vm-host", "Vm.Sqlite"),
+        ("vm-host", "Vm.Graphics"),
+        ("vm-host", "Vm.Window"),
+        ("vm-host", "Vm.Input"),
     ];
     let mut all = BTreeSet::new();
     for name in IMPLICIT_PACKAGES {
@@ -93,7 +99,7 @@ fn standard_library_sources_have_one_dependency_ordered_package_owner() {
     }
     assert_eq!(
         all.len(),
-        262,
+        267,
         "the source split preserves every standard-library module outside the core"
     );
 }
@@ -138,6 +144,7 @@ fn each_official_package_declares_the_packages_its_modules_import() {
             ("observability", vec!["http".to_owned(), "std".to_owned()]),
             ("cli", vec!["rpc".to_owned(), "std".to_owned()]),
             ("js", vec![]),
+            ("vm-host", vec!["std".to_owned()]),
         ]
     );
 }

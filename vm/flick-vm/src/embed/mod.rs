@@ -12,6 +12,8 @@ mod error;
 mod host;
 mod marshal;
 pub mod memory;
+#[cfg(feature = "dist-mobile")]
+mod mobile;
 mod signature;
 mod value;
 mod vm;
@@ -21,6 +23,8 @@ pub use error::{
     CallHandle, CallOutcome, EmbedError, EmbedStepOutcome, ExportedFunction, HostCallContext,
     HostCallOutcome, HostTaskId,
 };
+#[cfg(feature = "dist-mobile")]
+pub use mobile::{MobileApp, PointerPhase, PointerResult};
 pub use signature::same_signature;
 pub use value::EmbedValue;
 pub use vm::EmbeddedVm;

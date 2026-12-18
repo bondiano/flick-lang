@@ -15,6 +15,7 @@ pub enum Distribution {
     Server = 1,
     Client = 2,
     Dev = 3,
+    Mobile = 4,
 }
 
 impl fmt::Display for Distribution {
@@ -24,6 +25,7 @@ impl fmt::Display for Distribution {
             Self::Server => "server",
             Self::Client => "client",
             Self::Dev => "dev",
+            Self::Mobile => "mobile",
         })
     }
 }
@@ -36,8 +38,9 @@ impl FromStr for Distribution {
             "server" => Ok(Self::Server),
             "client" => Ok(Self::Client),
             "dev" => Ok(Self::Dev),
+            "mobile" => Ok(Self::Mobile),
             _ => Err(format!(
-                "invalid VM runtime `{name}`; expected server, client or dev"
+                "invalid VM runtime `{name}`; expected server, client, mobile or dev"
             )),
         }
     }
@@ -55,20 +58,26 @@ pub enum Service {
     VmPlugins = 3,
     Sqlite = 4,
     HostBridge = 5,
+    Graphics = 6,
+    Window = 7,
+    Input = 8,
 }
 
 impl Service {
     #[cfg(not(target_arch = "wasm32"))]
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 9] = [
         Self::NativeHost,
         Self::HttpListener,
         Self::NativeFfi,
         Self::VmPlugins,
         Self::Sqlite,
         Self::HostBridge,
+        Self::Graphics,
+        Self::Window,
+        Self::Input,
     ];
 
-    const fn bit(self) -> u8 {
+    const fn bit(self) -> u16 {
         1 << (self as u8)
     }
 }
@@ -82,6 +91,9 @@ impl fmt::Display for Service {
             Self::VmPlugins => "vm-plugins",
             Self::Sqlite => "sqlite",
             Self::HostBridge => "host-bridge",
+            Self::Graphics => "graphics",
+            Self::Window => "window",
+            Self::Input => "input",
         })
     }
 }
@@ -89,32 +101,53 @@ impl fmt::Display for Service {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Runtime {
     pub distribution: Distribution,
-    services: u8,
+    services: u16,
     pub native_regions: bool,
 }
 
 impl Runtime {
+    // Touch and drawing arrive through the embedding API. The mobile app
+    // does not supply the desktop VM's built-in window or input services.
+    const MOBILE: Self = Self {
+        distribution: Distribution::Mobile,
+        services: 0,
+        native_regions: false,
+    };
+
     #[must_use]
     pub const fn compiled() -> Self {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-        let (native, http, sqlite, bridge) = (
+        let (native, http, sqlite, bridge, graphics, window) = (
             true,
             flick_vm_host::HTTP_ENABLED,
             flick_vm_host::SQLITE_ENABLED,
             flick_vm_host::BRIDGE_ENABLED,
+            flick_vm_host::GRAPHICS_ENABLED,
+            flick_vm_host::WINDOW_ENABLED,
         );
         #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
-        let (native, http, sqlite, bridge) = (false, false, false, false);
+        let (native, http, sqlite, bridge, graphics, window) =
+            (false, false, false, false, false, false);
 
         let plugins = cfg!(feature = "vm-plugins");
         let distribution = match (
             cfg!(feature = "dist-server"),
             cfg!(feature = "dist-client"),
             cfg!(feature = "dist-dev"),
+            cfg!(feature = "dist-mobile"),
         ) {
-            (true, false, false) if http && !plugins => Distribution::Server,
-            (false, true, false) if native && !http && !plugins => Distribution::Client,
-            (false, false, true) if http => Distribution::Dev,
+            (true, false, false, false) if http && !plugins && !graphics && !window => {
+                Distribution::Server
+            }
+            (false, true, false, false) if native && !http && !plugins && graphics && window => {
+                Distribution::Client
+            }
+            (false, false, true, false) if http && graphics && window => Distribution::Dev,
+            (false, false, false, true)
+                if !native && !plugins && !native::is_native_regions_enabled() =>
+            {
+                Distribution::Mobile
+            }
             _ => Distribution::Custom,
         };
         let mut services = 0;
@@ -132,6 +165,12 @@ impl Runtime {
         }
         if plugins {
             services |= Service::VmPlugins.bit();
+        }
+        if graphics {
+            services |= Service::Graphics.bit();
+        }
+        if window {
+            services |= Service::Window.bit() | Service::Input.bit();
         }
         if sqlite {
             services |= Service::Sqlite.bit();
@@ -151,6 +190,9 @@ impl Runtime {
     /// Restrict the embedded runtime to a production surface. Never grant a
     /// service that this process cannot supply.
     pub fn select(distribution: Distribution) -> Result<Self, String> {
+        if distribution == Distribution::Mobile {
+            return Ok(Self::MOBILE);
+        }
         let mut runtime = Self::compiled();
         if distribution == Distribution::Custom {
             return Ok(runtime);
@@ -163,6 +205,10 @@ impl Runtime {
             ));
         }
         runtime.distribution = distribution;
+        if distribution == Distribution::Server {
+            runtime.services &=
+                !(Service::Graphics.bit() | Service::Window.bit() | Service::Input.bit());
+        }
         if distribution == Distribution::Client {
             runtime.services &= !Service::HttpListener.bit();
         }
@@ -173,16 +219,17 @@ impl Runtime {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) const fn stamp(self) -> [u8; 3] {
-        [
-            self.distribution as u8,
-            self.services,
-            self.native_regions as u8,
-        ]
+    pub(crate) const fn stamp(self) -> [u8; 4] {
+        let [lo, hi] = self.services.to_le_bytes();
+        [self.distribution as u8, lo, hi, self.native_regions as u8]
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn from_stamp([id, services, native]: [u8; 3]) -> Option<Self> {
+    pub(crate) fn from_stamp([id, lo, hi, native]: [u8; 4]) -> Option<Self> {
+        if id == Distribution::Mobile as u8 {
+            return ([id, lo, hi, native] == Self::MOBILE.stamp()).then_some(Self::MOBILE);
+        }
+        let services = u16::from_le_bytes([lo, hi]);
         let distribution = [
             Distribution::Custom,
             Distribution::Server,
@@ -199,6 +246,13 @@ impl Runtime {
             services,
             native_regions: native == 1,
         };
+        if (runtime.has(Service::Window) && !runtime.has(Service::Graphics))
+            || runtime.has(Service::Input) != runtime.has(Service::Window)
+            || (runtime.has(Service::Graphics)
+                && (!runtime.has(Service::NativeHost) || distribution == Distribution::Server))
+        {
+            return None;
+        }
         if distribution != Distribution::Custom
             && (!runtime.has(Service::NativeHost)
                 || runtime.has(Service::HttpListener) != (distribution != Distribution::Client)
@@ -234,16 +288,41 @@ impl Runtime {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const HOST_ABI: &str = "flick-vm-host/1";
+pub(crate) const HOST_ABI: &str = "flick-vm-host/2";
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{Distribution, Runtime, Service};
 
     #[test]
+    fn mobile_has_no_builtin_services_or_native_regions() {
+        let mobile = Runtime::select("mobile".parse().expect("mobile name")).expect("mobile");
+        assert_eq!(mobile.distribution, Distribution::Mobile);
+        assert_eq!(mobile.distribution.to_string(), "mobile");
+        assert_eq!(mobile.inventory()["distribution"], "mobile");
+        assert_eq!(mobile.stamp(), [4, 0, 0, 0]);
+        #[cfg(all(
+            feature = "dist-mobile",
+            not(any(
+                feature = "native-host",
+                feature = "vm-plugins",
+                feature = "native-regions"
+            ))
+        ))]
+        assert_eq!(Runtime::compiled(), mobile);
+        assert_eq!(Runtime::from_stamp(mobile.stamp()), Some(mobile));
+        for invalid in [[4, 1, 0, 0], [4, 0, 1, 0], [4, 0, 0, 1]] {
+            assert_eq!(Runtime::from_stamp(invalid), None);
+        }
+    }
+
+    #[test]
     fn inventory_reports_compiled_services_and_select_never_adds_one() {
         let runtime = Runtime::compiled();
         assert_eq!(Runtime::from_stamp(runtime.stamp()), Some(runtime));
+        let mut invalid = runtime.stamp();
+        invalid[2] |= 0x02;
+        assert_eq!(Runtime::from_stamp(invalid), None);
         let inventory = runtime.inventory();
         assert_eq!(inventory["distribution"], runtime.distribution.to_string());
         for service in Service::ALL {
@@ -266,6 +345,13 @@ mod tests {
             );
             if let Ok(selected) = selected {
                 assert_eq!(selected.services & !runtime.services, 0);
+                assert_eq!(Runtime::from_stamp(selected.stamp()), Some(selected));
+                for service in [Service::Graphics, Service::Window, Service::Input] {
+                    assert_eq!(
+                        selected.has(service),
+                        dist != Distribution::Server && runtime.has(service)
+                    );
+                }
                 assert_eq!(selected.has(Service::HttpListener), needs_http);
                 assert_eq!(
                     selected.has(Service::HostBridge),
@@ -281,7 +367,11 @@ mod tests {
     }
 
     #[cfg(any(
+        all(feature = "dist-mobile", feature = "native-host"),
+        all(feature = "dist-mobile", feature = "native-regions"),
+        all(feature = "dist-mobile", feature = "vm-plugins"),
         all(feature = "dist-server", feature = "vm-plugins"),
+        all(feature = "dist-server", feature = "graphics"),
         all(feature = "dist-client", feature = "vm-plugins"),
         all(feature = "dist-server", feature = "dist-client"),
         all(feature = "dist-server", feature = "dist-dev"),

@@ -311,6 +311,10 @@ pub enum SnapObject {
 /// and must never be serialized into or forged by a VM image.
 pub fn host_resource_tag_kind(tag: &str) -> Option<&'static str> {
     match tag {
+        "$vm_gpu_device" => Some("GPU device"),
+        "$vm_gpu_queue" => Some("GPU queue"),
+        "$vm_window" => Some("window"),
+        "$vm_frame" => Some("frame"),
         "$vm_file" => Some("open file handle"),
         "$vm_fs_file" => Some("open filesystem file handle"),
         "$vm_process" => Some("live child process handle"),

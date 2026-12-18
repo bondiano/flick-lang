@@ -2,8 +2,8 @@
 
 use std::env;
 use std::fmt::{self, Write as _};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read as _, Write as _};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -37,12 +37,28 @@ impl fmt::Debug for AuthToken {
 impl AuthToken {
     /// Generates a 256-bit token from OS cryptographic entropy.
     pub(super) fn generate() -> io::Result<Self> {
-        let bytes = read_os_random_32()?;
+        Ok(Self::from_bytes(read_os_random_32()?))
+    }
+
+    fn from_bytes(bytes: [u8; 32]) -> Self {
         let mut hex = String::with_capacity(64);
         for b in bytes {
             let _ = write!(hex, "{b:02x}");
         }
-        Ok(Self(hex))
+        Self(hex)
+    }
+
+    // Distinct fixtures for concurrent loopback protocol tests only. Never
+    // substitute test data when the production entropy source fails.
+    #[cfg(all(test, not(unix)))]
+    pub(super) fn loopback_fixture() -> Self {
+        use std::hash::{BuildHasher as _, RandomState};
+        let state = RandomState::new();
+        let mut bytes = [0; 32];
+        for (index, word) in bytes.chunks_exact_mut(8).enumerate() {
+            word.copy_from_slice(&state.hash_one(index).to_le_bytes());
+        }
+        Self::from_bytes(bytes)
     }
 
     /// Verifies `candidate` in constant time without early exit on byte mismatches.
@@ -81,7 +97,8 @@ impl AuthToken {
 
 #[cfg(unix)]
 fn read_os_random_32() -> io::Result<[u8; 32]> {
-    let mut file = File::open("/dev/urandom")?;
+    use std::io::Read as _;
+    let mut file = fs::File::open("/dev/urandom")?;
     let mut buf = [0_u8; 32];
     file.read_exact(&mut buf)?;
     if buf.iter().all(|&b| b == 0) {
@@ -132,6 +149,7 @@ pub fn default_attach_runtime_dir() -> io::Result<PathBuf> {
     Ok(base)
 }
 
+#[cfg(unix)]
 pub(super) fn allocate_auto_unix_path() -> io::Result<PathBuf> {
     let dir = default_attach_runtime_dir()?;
     let seq = ENDPOINT_COUNTER.fetch_add(1, Ordering::Relaxed);

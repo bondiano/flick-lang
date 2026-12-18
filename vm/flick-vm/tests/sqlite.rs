@@ -18,7 +18,6 @@ use flick_vm::reference::{Heap, HostMode, ProgramOutcome};
 use flick_vm::stdlib::ConsoleSink;
 
 const APP: &str = include_str!("fixtures/sqlite_app.fl");
-const SQLITE: &str = include_str!("../../../packages/vm-host/src/Vm/Sqlite.fl");
 const TYPED: &str = include_str!("fixtures/sqlite_typed_app.fl");
 #[cfg(feature = "sqlite")]
 const MANIFEST: &str = "[sql]\ndialect = \"sqlite\"\n";
@@ -27,16 +26,11 @@ struct MemHost;
 
 impl project::Host for MemHost {
     fn read(&self, p: &Path) -> io::Result<Vec<u8>> {
-        [
-            ("App/Main.fl", APP),
-            ("Vm/Sqlite.fl", SQLITE),
-            ("src/App/Main.fl", TYPED),
-            ("src/Vm/Sqlite.fl", SQLITE),
-        ]
-        .iter()
-        .find(|(path, _)| p == Path::new(path))
-        .map(|(_, source)| source.as_bytes().to_vec())
-        .ok_or_else(|| io::ErrorKind::NotFound.into())
+        [("App/Main.fl", APP), ("src/App/Main.fl", TYPED)]
+            .iter()
+            .find(|(path, _)| p == Path::new(path))
+            .map(|(_, source)| source.as_bytes().to_vec())
+            .ok_or_else(|| io::ErrorKind::NotFound.into())
     }
 
     fn display(&self, p: &Path) -> String {
@@ -44,7 +38,7 @@ impl project::Host for MemHost {
     }
 
     fn packages(&self) -> Option<&'static [&'static str]> {
-        Some(&["std"])
+        Some(&["std", "vm-host"])
     }
 }
 
@@ -55,7 +49,7 @@ fn main_name() -> Name {
 /// The fixture lowered for its `main`, with the root layer it runs under.
 fn lower() -> (Program, Name) {
     let mut sources = SourceMap::default();
-    let roots = [PathBuf::from("App/Main.fl"), PathBuf::from("Vm/Sqlite.fl")];
+    let roots = [PathBuf::from("App/Main.fl")];
     lowered(&mut sources, None, &roots)
 }
 
@@ -74,10 +68,7 @@ fn lower_typed() -> (Program, Name) {
         config_file: sources.add("flick.toml", MANIFEST),
         workspace: None,
     };
-    let roots = [
-        PathBuf::from("src/App/Main.fl"),
-        PathBuf::from("src/Vm/Sqlite.fl"),
-    ];
+    let roots = [PathBuf::from("src/App/Main.fl")];
     lowered(&mut sources, Some(&project), &roots)
 }
 

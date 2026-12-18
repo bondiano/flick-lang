@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -55,7 +55,7 @@ async function probeListener(runtime, args) {
 
 async function probeImages(command, args, distribution, { pure, listener }) {
   assert.equal(run(command, [...args, pure]), "");
-  if (distribution !== "client") {
+  if (distribution === "server" || distribution === "dev") {
     await probeListener(command, [...args, listener]);
     return;
   }
@@ -63,7 +63,16 @@ async function probeImages(command, args, distribution, { pure, listener }) {
   assert.equal(denied.status, 1, denied.stderr);
   assert.equal(denied.stdout, "");
   assert.match(denied.stderr, /http-listener/);
-  assert.match(denied.stderr, /client/);
+  assert(denied.stderr.includes(distribution), denied.stderr);
+}
+
+// These probes stop at service or permission checks and need no display.
+function checkRefusal(command, args, expected, cwd = stage) {
+  const timeout = args[0] === "build" ? 180_000 : 30_000;
+  const result = spawnSync(command, args, { cwd, env, encoding: "utf8", timeout });
+  assert.equal(result.status, 1, result.stderr);
+  assert.equal(result.stdout, "");
+  for (const part of expected) assert(result.stderr.includes(part), result.stderr);
 }
 
 function inspect(runtime, distribution, features) {
@@ -74,11 +83,20 @@ function inspect(runtime, distribution, features) {
   assert.deepEqual(info.tiers, ["reference", "engine"]);
   assert.equal(info.platform.os, { darwin: "macos", win32: "windows" }[process.platform] ?? process.platform);
   assert.equal(info.platform.arch, { arm64: "aarch64", x64: "x86_64" }[process.arch] ?? process.arch);
-  assert.equal(features.includes("http"), distribution !== "client");
+  const listener = distribution === "server" || distribution === "dev";
+  const window = distribution === "client" || distribution === "dev";
+  const mobile = distribution === "mobile";
+  assert.equal(features.includes("http"), listener);
+  assert.equal(features.includes("native-regions"), !mobile);
+  assert.equal(features.includes("native-host"), !mobile);
+  assert.equal(features.includes("ffi"), !mobile);
   assert.deepEqual(features.filter(f => f.startsWith("dist-")), ["dist-" + distribution]);
-  const services = ["native-host", "host-bridge"];
-  if (distribution !== "client") services.push("http-listener");
-  if (process.platform !== "win32") services.push("native-ffi");
+  const services = mobile ? [] : ["native-host", "host-bridge", "native-ffi"];
+  for (const feature of ["graphics", "window"]) {
+    assert.equal(features.includes(feature), window);
+  }
+  if (window) services.push("graphics", "window", "input");
+  if (listener) services.push("http-listener");
   assert.deepEqual(info.services.sort(), services.sort());
   console.log(distribution, info.services.join(", "));
   return [info.host_abi, info.compiler_hash, info.image_format, info.memory_ir_hash];
@@ -94,6 +112,13 @@ try {
   cpSync(join(root, "vm/tests/http/src"), join(fixture, "src"), { recursive: true });
   copyFileSync(join(root, "vm/tests/http/flick.toml"), join(fixture, "flick.toml"));
   writeFileSync(join(stage, "Pure.fl"), "module Pure exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n");
+  const demo = join(stage, "window");
+  cpSync(join(root, "examples/vm-window/src"), join(demo, "src"), { recursive: true });
+  const manifest = readFileSync(join(root, "examples/vm-window/flick.toml"), "utf8")
+    .replace("../../packages/vm-host", join(root, "packages/vm-host").replaceAll("\\", "/"));
+  writeFileSync(join(demo, "flick.toml"), manifest);
+  run(flick, ["build", "--offline", "--runtime", "client", "--out-dir", "out"], demo);
+  const windowImage = join(demo, "out/main.fvm");
   const fixtures = ["debug", "release"].map(profile => {
     const build = ["build", "--offline", "--target", "vm", "--profile", profile, "--out-dir", profile];
     run(flick, [...build, "Pure.fl"]);
@@ -114,10 +139,27 @@ try {
     assert(result.stderr.includes(dist));
   }
   let contract;
-  for (const dist of ["server", "client", "dev"]) {
+  for (const dist of ["server", "client", "mobile", "dev"]) {
     const { staged: runtime, features } = build("flick-vm", join(stage, "runtimes", dist),
       ["--no-default-features", "--features", "dist-" + dist]);
     const current = inspect(runtime, dist, features);
+    if (dist === "mobile") {
+      checkRefusal(runtime, ["run", "--native", "on", pure], [dist, "--native on"]);
+    }
+    if (dist === "server" || dist === "mobile") {
+      checkRefusal(runtime, ["run", windowImage], [dist, "does not provide service", "Vm."]);
+      checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], [dist, "Vm."], demo);
+    } else {
+      for (const cap of ["graphics", "window", "input"]) {
+        checkRefusal(runtime, ["run", "--deny", cap, windowImage], ["denied", cap]);
+      }
+      // Building an executable replaces the output directory. Keep the
+      // original .fvm for the next distribution's denial checks.
+      const bin = "bin-" + dist;
+      run(flick, ["build", "--offline", "--runtime", dist, "--exe", "--out-dir", bin,
+        "--deny-capability", "input"], demo);
+      checkRefusal(join(demo, bin, "flick-main" + suffix), [], ["denied", "input"]);
+    }
     contract ??= current;
     assert.deepEqual(current, contract);
     if (dist === "client") await probeOutbound(stage, flick, runtime, env);

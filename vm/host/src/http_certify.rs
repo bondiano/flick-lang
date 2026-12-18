@@ -135,3 +135,49 @@ fn certify_conditional(image: &Prepared, instruction: &Instr) -> Result<(), &'st
         _ => Err("an operation not audited for workers"),
     }
 }
+
+#[test]
+fn graphics_window_and_input_never_run_on_http_workers() {
+    use flick_core::ir::Lit;
+    use flick_core::ir::memory::{
+        Block, Exit, Function, Global, Instruction, Name, Operation, Program,
+    };
+    use flick_vm_engine::prepare;
+
+    for host in [
+        HostServiceIntrinsic::GraphicsOpen,
+        HostServiceIntrinsic::WindowAcquire,
+        HostServiceIntrinsic::InputPoll,
+    ] {
+        let entry = Name::new("Handler", "run");
+        let mut program = Program::default();
+        program.globals.push(Global {
+            name: entry.clone(),
+            initializer: 0,
+        });
+        program.functions.insert(
+            0,
+            Function {
+                params: vec![],
+                body: Block {
+                    instructions: vec![
+                        Instruction::Let {
+                            binding: 0,
+                            value: Operation::Literal(Lit::Unit),
+                        },
+                        Instruction::Let {
+                            binding: 1,
+                            value: Operation::Intrinsic {
+                                kind: Intrinsic::HostService(host),
+                                args: vec![0],
+                            },
+                        },
+                    ],
+                    exit: Exit::Return(1),
+                },
+            },
+        );
+        let image = prepare(&program, &entry).expect("handler");
+        assert_eq!(certify(&image, [image.entry]), Err("a host service"));
+    }
+}

@@ -63,8 +63,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
       - run: just emacs
 
-  # Split the optimized CLI tests in half. Run flick-core and the other
-  # workspace crates separately in dev, including doc-tests and scaling.
+  # Split the optimized CLI tests in half. Run flick-core, flick-vm and the
+  # remaining workspace crates separately in dev, including doc-tests and scaling.
   test:
     name: test (${{ matrix.part.name }})
     runs-on: ubuntu-26.04
@@ -79,13 +79,16 @@ jobs:
           - name: flick 2/2
             cache-key: e2e
             run: just unit-flick 2/2
-          # Keep the features the two groups used to enable on each other.
+          # Keep the features these groups enable on each other.
           - name: core
             cache-key: core
             run: just unit -p flick-core --features embedded-std,flick-backend-js/component
           - name: crates
             cache-key: crates
-            run: just unit-crates --exclude flick-core --features flick-ir/json
+            run: just unit-crates --exclude flick-core --exclude flick-vm --features flick-ir/json,flick-vm/default
+          - name: flick-vm
+            cache-key: flick-vm
+            run: just unit -p flick-vm --features flick-core/default
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install

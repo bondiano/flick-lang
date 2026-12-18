@@ -1,5 +1,5 @@
 //! Native Rust VM lowering for std host services (`File`, `FileSystem`,
-//! `ChildProcess`, and `Host.Process.spawn`) and `Vm.Sqlite` of
+//! `ChildProcess`, and `Host.Process.spawn`) and the VM-specific bindings of
 //! `packages/vm-host`.
 //!
 //! Only active in closed-world VM lowering (`!self.allow_foreign_bridge`);
@@ -114,10 +114,40 @@ impl Lower<'_> {
                 fallible_1(&b, "HostService.ProcessOutputLines")
             }
             ("flick:vm/Sqlite", _, _, _) => sqlite_foreign(&b, bind, value.mode, stages)?,
+            (_, _, ForeignMode::Effect, _) => graphics_foreign(&b, from, bind, stages)?,
             _ => return None,
         };
         Some(self.expr(&expr, &Env::new(), block))
     }
+}
+
+/// Graphics finalizers return Unit directly. Other graphics operations
+/// can raise `GraphicsError`.
+fn graphics_foreign(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> Option<Expr> {
+    Some(match (from, bind, stages) {
+        ("flick:vm/Graphics", "ready", 1) => fallible_1(b, "HostService.GraphicsReady"),
+        ("flick:vm/Graphics", "open", 1) => fallible_1(b, "HostService.GraphicsOpen"),
+        ("flick:vm/Graphics", "close", 1) => b.lam(
+            &["h"],
+            b.app(rt(b, "HostService.GraphicsClose"), b.loc("h")),
+        ),
+        ("flick:vm/Graphics", "info", 1) => fallible_1(b, "HostService.GraphicsInfo"),
+        ("flick:vm/Graphics", "queue", 1) => fallible_1(b, "HostService.GraphicsQueue"),
+        ("flick:vm/Graphics", "clear", 2) => fallible_2(b, "HostService.GraphicsClear"),
+        ("flick:vm/Window", "ready", 1) => fallible_1(b, "HostService.WindowReady"),
+        ("flick:vm/Window", "open", 2) => fallible_2(b, "HostService.WindowOpen"),
+        ("flick:vm/Window", "close", 1) => {
+            b.lam(&["h"], b.app(rt(b, "HostService.WindowClose"), b.loc("h")))
+        }
+        ("flick:vm/Window", "acquire", 1) => fallible_1(b, "HostService.WindowAcquire"),
+        ("flick:vm/Window", "finish", 2) => fallible_2(b, "HostService.WindowFinish"),
+        ("flick:vm/Window", "abandon", 1) => b.lam(
+            &["h"],
+            b.app(rt(b, "HostService.WindowAbandon"), b.loc("h")),
+        ),
+        ("flick:vm/Input", "poll", 1) => fallible_1(b, "HostService.InputPoll"),
+        _ => return None,
+    })
 }
 
 /// The bindings of `Vm.Sqlite` (`packages/vm-host`): the connection's
@@ -329,6 +359,19 @@ pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIn
         "HttpRespond" => H::HttpRespond,
         "HttpRouteMatch" => H::HttpRouteMatch,
         "HttpHandler" => H::HttpHandler,
+        "GraphicsReady" => H::GraphicsReady,
+        "GraphicsOpen" => H::GraphicsOpen,
+        "GraphicsClose" => H::GraphicsClose,
+        "GraphicsInfo" => H::GraphicsInfo,
+        "GraphicsQueue" => H::GraphicsQueue,
+        "GraphicsClear" => H::GraphicsClear,
+        "WindowOpen" => H::WindowOpen,
+        "WindowReady" => H::WindowReady,
+        "WindowClose" => H::WindowClose,
+        "WindowAcquire" => H::WindowAcquire,
+        "WindowFinish" => H::WindowFinish,
+        "WindowAbandon" => H::WindowAbandon,
+        "InputPoll" => H::InputPoll,
         "SqliteOpen" => H::SqliteOpen,
         "SqliteClose" => H::SqliteClose,
         "SqliteQuery" => H::SqliteQuery,

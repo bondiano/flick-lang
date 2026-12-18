@@ -324,7 +324,7 @@ pub(super) fn unknown_cli_option(
     );
     if flag == "runtime" && matches!(verb, Verb::Build | Verb::Run | Verb::Test) {
         return diag.with_fix(|| (
-            "select `--target vm` for `server`, `client` or `dev`, or `--target js` for `rt` or `effect`".to_owned(),
+            "select `--target vm` for `server`, `client`, `mobile` or `dev`, or `--target js` for `rt` or `effect`".to_owned(),
             Vec::new(),
         ));
     }
