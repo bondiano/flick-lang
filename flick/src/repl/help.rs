@@ -72,6 +72,9 @@ Files and session settings
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :watch <expr>          Pin a pure project expression, refreshed on reload
+  :watches / :unwatch <n>
+                         List pinned expressions or unpin one
   :test [--list] [--filter TEXT] [--seed N] [PATHS]
                          Run the project's tests of the accepted revision
   :module [M|-]          Focus a module or reset focus

@@ -95,7 +95,10 @@ mod vm_redef;
 mod vm_reload;
 #[cfg(feature = "vm")]
 mod vm_test;
+#[cfg(feature = "vm")]
+mod vm_watch;
 pub mod watch;
+pub mod watches;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
 #[cfg(any(feature = "vm", test))]

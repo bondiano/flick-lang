@@ -162,16 +162,23 @@ impl LinkedFfiBackend for LinkedFfiInner {
         };
         let trap = Arc::new(Mutex::new(None));
         let mut arena = marshal::CallArena::new();
+        let lent: Vec<Option<usize>> = (0..linked.abi.params.len())
+            .map(|idx| invoker.lent_bytes(idx))
+            .collect();
         let arg_bufs = match marshal::marshal_call_args(
             invoker.heap_mut(),
             &linked.abi.params,
             &spec.adapter.owned,
             call_args,
+            &lent,
             &linked.finalizers,
             &trap,
             &mut arena,
         ) {
-            Ok(bufs) => bufs,
+            Ok(bufs) => {
+                invoker.record_copies((arena.cstrings.len() + arena.byte_views.len()) as u64);
+                bufs
+            }
             Err(CallbackTrap::Defect(d)) => {
                 let _ = arena.release_closures(invoker.heap_mut());
                 return Ok(FfiCallOutcome::Defect(d));
@@ -202,6 +209,9 @@ impl LinkedFfiBackend for LinkedFfiInner {
         let drop_res = arena.release_closures(invoker.heap_mut());
         let outcome = res?;
         drop_res?;
+        if matches!(outcome, FfiCallOutcome::Value(_)) && marshal::read_copies(&linked.abi.ret) {
+            invoker.record_copies(1);
+        }
         Ok(outcome)
     }
 

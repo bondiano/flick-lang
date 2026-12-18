@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use super::analysis::inspect_task;
+use super::deps::each_reference;
 use super::let_bang::{has_top_let_bang, is_internal_binding};
 use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
@@ -15,6 +16,7 @@ use crate::iface::Namespace;
 use crate::project::{Compilation, ModuleCache, TargetOverride};
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
+use crate::types::lang::Lang;
 use crate::types::{Type, show_signature};
 
 /// Synthetic module name used for all REPL code-view compilations.
@@ -189,6 +191,79 @@ impl Session {
             input: file,
         })
     }
+}
+
+impl Session {
+    /// Why `:watch` refuses `view`, decided before anything runs: a watch is
+    /// a pure value of project code, so a fresh process on the same sources
+    /// computes the same result.
+    #[must_use]
+    pub fn watch_refusal(&self, view: &CheckedView) -> Option<String> {
+        if !view.expression {
+            return Some("`:watch` takes an expression, not a declaration".to_owned());
+        }
+        if let Some((module, name)) = session_reference(&view.compilation) {
+            let mutable = Self::binding_scheme(&view.compilation, &module, &name)
+                .is_some_and(|ty| holds(&ty, Lang::Ref));
+            let what = if mutable {
+                "is a live mutable value of this session"
+            } else {
+                "is a value of this session"
+            };
+            return Some(format!(
+                "`{name}` ({module}) {what}: a watch sees only project code"
+            ));
+        }
+        let ty = view.value_type.as_ref()?;
+        let shown = view.signature.clone().unwrap_or_default();
+        if ty
+            .contains(&mut |t| matches!(t, Type::Con { module, .. } if module.starts_with("Repl.")))
+        {
+            return Some(format!(
+                "its type `{shown}` is declared in this session: a watch sees only project code"
+            ));
+        }
+        let reason = if view.is_task || holds(ty, Lang::Eff) {
+            "runs or holds effects"
+        } else if ty.contains(&mut |t| {
+            matches!(
+                t,
+                Type::Fun {
+                    effects: Some(_),
+                    ..
+                }
+            )
+        }) {
+            "has an effect row (`->{…}`)"
+        } else if holds(ty, Lang::Ref) {
+            "holds a mutable `Ref`"
+        } else {
+            return None;
+        };
+        Some(format!(
+            "its type `{shown}` {reason}: a watch must be a pure value"
+        ))
+    }
+}
+
+/// Whether `ty` mentions the type constructor `item` anywhere inside.
+fn holds(ty: &Type, item: Lang) -> bool {
+    ty.contains(&mut |t| t.is_lang(item))
+}
+
+/// The first session value (a phrase binding, `it` or an instance) the view
+/// module names, as module and name.
+fn session_reference(compilation: &Compilation) -> Option<(String, String)> {
+    let module = compilation.modules.iter().find(|m| m.name == VIEW_MODULE)?;
+    let mut found = None;
+    for item in &module.ir.items {
+        each_reference(item, &mut |_, module, name| {
+            if found.is_none() && module.starts_with("Repl.") && module != VIEW_MODULE {
+                found = Some((module.to_owned(), name.to_owned()));
+            }
+        });
+    }
+    found
 }
 
 fn view_value_entries(compilation: &Compilation) -> Vec<String> {

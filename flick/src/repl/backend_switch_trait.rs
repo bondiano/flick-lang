@@ -24,6 +24,7 @@ use super::engine::{
     ReplEngine, StructuredDiag, WatchReloadHandle,
 };
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 
 impl ReplEngine for SwitchingReplEngine {
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
@@ -298,6 +299,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn tracked_watch_paths(&self) -> Vec<PathBuf> {
         self.active_ref().tracked_watch_paths()
+    }
+
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        self.active_mut().watch(op, interrupt)
     }
 
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {

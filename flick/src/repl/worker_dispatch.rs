@@ -183,6 +183,7 @@ pub(super) fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerReq
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
         | WorkerRequest::ProjectRevision { .. }
+        | WorkerRequest::Watch { .. }
         | WorkerRequest::CheckBuffer { .. }
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::DebugLocation { .. }

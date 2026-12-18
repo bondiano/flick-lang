@@ -32,6 +32,8 @@ use super::vm_breakpoints::{PAUSED, PausedPhrase};
 use super::vm_engine_compare::VmPhrasePlan;
 use super::vm_errors;
 use super::vm_project::VmProjectState;
+use super::vm_watch::WATCH_BUDGET_MS;
+use super::watches::{WatchOp, WatchReply, WatchSet};
 use crate::vm::lower;
 
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
@@ -47,6 +49,12 @@ pub struct VmReplEngine {
     pub(super) last_diagnostics: Vec<StructuredDiag>,
     pub(super) debug_task: Option<super::vm_debug::DebugTask>,
     pub(super) paused_phrase: Option<PausedPhrase>,
+    pub(super) watches: WatchSet,
+    /// Wall-clock budget of one watch calculation, in milliseconds.
+    pub(super) watch_budget_ms: u64,
+    /// The session's Ctrl-C flag, which `:watch` hands over: it also stops
+    /// the refresh after a reload.
+    pub(super) watch_interrupt: Arc<AtomicBool>,
 }
 
 impl Default for VmReplEngine {
@@ -77,6 +85,9 @@ impl VmReplEngine {
             last_diagnostics: Vec::new(),
             debug_task: None,
             paused_phrase: None,
+            watches: WatchSet::default(),
+            watch_budget_ms: WATCH_BUDGET_MS,
+            watch_interrupt: Arc::default(),
         }
     }
 
@@ -382,7 +393,15 @@ impl ReplEngine for VmReplEngine {
             };
         }
         let outcome = self.reload_impl(mode);
-        self.rearm_after_reload(outcome)
+        let outcome = self.rearm_after_reload(outcome);
+        self.refresh_watches(outcome)
+    }
+
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        if self.host.is_paused() {
+            return WatchReply::Refused(PAUSED.to_owned());
+        }
+        self.watch_impl(op, &interrupt)
     }
 
     fn project_revision(&self) -> ProjectRevision {

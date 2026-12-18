@@ -21,6 +21,7 @@ use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
 use super::session_io::{self, TranscriptEntry};
 use super::terminal;
+use super::watches::dispatch_watch_command;
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
 #[derive(Clone, Copy)]
@@ -242,6 +243,9 @@ where
             stderr,
             interrupt,
         ),
+        ":watch" | ":watches" | ":unwatch" => {
+            dispatch_watch_command(engine, cmd, rest, state, stdout, stderr, interrupt)
+        }
         ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" => {
             dispatch_project_command(engine, cmd, rest, confirm_reader, state, stdout, stderr)
         }

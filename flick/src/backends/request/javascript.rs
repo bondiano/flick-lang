@@ -146,20 +146,25 @@ impl Prepared {
         binding_abi: &Abi,
         assets: &[String],
     ) {
-        self.request.foreign.extend(resolved.into_iter().map(|r| {
-            let inputs = if compilation.library_of(&r.module).is_some() {
-                assets.to_vec()
-            } else {
-                vec![]
-            };
-            ForeignBinding {
-                module: r.module,
-                specifier: r.spec,
-                resolved: r.specifier,
-                abi: binding_abi.clone(),
-                inputs,
-            }
-        }));
+        self.request.foreign.extend(
+            resolved
+                .into_iter()
+                .filter(|r| self.program.contains(&r.module))
+                .map(|r| {
+                    let inputs = if compilation.library_of(&r.module).is_some() {
+                        assets.to_vec()
+                    } else {
+                        vec![]
+                    };
+                    ForeignBinding {
+                        module: r.module,
+                        specifier: r.spec,
+                        resolved: r.specifier,
+                        abi: binding_abi.clone(),
+                        inputs,
+                    }
+                }),
+        );
     }
     fn frontend_files(
         &self,
@@ -228,7 +233,7 @@ impl Prepared {
             if !seen.insert(module.name.clone()) {
                 continue;
             }
-            if settings.typescript {
+            if settings.typescript && self.program.contains(&module.name) {
                 projected
                     .typescript
                     .push((module.name.clone(), typescript(module, &typing)));

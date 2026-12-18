@@ -82,6 +82,14 @@ impl NativeAlternative {
     }
 }
 
+/// Whether `env` changes any `@native` clause selection from what was already
+/// lowered into the module's default IR.
+pub fn needs_native_selection(alternatives: &[NativeAlternative], env: &NativeOverrideEnv) -> bool {
+    alternatives
+        .iter()
+        .any(|alternative| alternative.selected(env) != alternative.lowered)
+}
+
 /// `module`, lowered with the default environment's clauses, as `env`
 /// selects among the clauses of `alternatives`: each `let` whose selection
 /// differs gets the items of the clause or of the body in place of those it

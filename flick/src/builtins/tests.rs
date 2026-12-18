@@ -1,14 +1,21 @@
 use super::*;
 
+fn first_chunk(bundle: &BuiltinModules) -> (CachedChunk, usize) {
+    let bytes = encode_modules(bundle).expect("cache encodes");
+    let archive: CachedArchiveIn<'_> = flick_ir::from_cbor_slice(&bytes).expect("archive decodes");
+    let stride = archive.chunks.len();
+    let chunk: CachedChunk =
+        flick_ir::from_cbor_slice(archive.chunks[0].as_ref()).expect("chunk decodes");
+    (chunk, stride)
+}
+
 #[test]
 fn the_builtin_ir_cache_keeps_source_text_and_identities() {
     let bundle = build::builtin_bundle_of(false);
-    let cached = CachedModules::new(bundle);
-    let mut bytes = Vec::new();
-    ciborium::into_writer(&cached, &mut bytes).expect("cache writes");
-    let read: CachedModules = ciborium::from_reader(&bytes[..]).expect("cache reads");
-    let restored = read.checked().expect("all spans retain their source text");
+    let bytes = encode_modules(bundle).expect("cache writes");
+    let restored = decode_modules(&bytes).expect("cache reads via cbor4ii slice decoder");
     assert_eq!(restored.modules, bundle.modules);
+    assert_eq!(restored.alternatives, bundle.alternatives);
     assert_eq!(restored.declarations, bundle.declarations);
     assert_eq!(restored.sources.len(), bundle.sources.len());
     for (a, b) in restored.sources.iter().zip(&bundle.sources) {
@@ -19,30 +26,39 @@ fn the_builtin_ir_cache_keeps_source_text_and_identities() {
 
 #[test]
 fn a_legacy_ir_only_builtin_cache_must_be_regenerated() {
-    let cached = CachedModules::new(build::builtin_bundle_of(false));
-    let old = cached.program.to_cbor();
-    assert!(ciborium::from_reader::<CachedModules, _>(&old[..]).is_err());
+    let bundle = build::builtin_bundle_of(false);
+    let legacy = Program {
+        ir_version: flick_ir::VERSION.into(),
+        compiler: toolchain::COMPILER.into(),
+        files: bundle.sources.iter().map(|s| s.name.clone()).collect(),
+        modules: bundle.modules.clone(),
+        lang: ir::lang_items(),
+    };
+    let old = legacy.to_cbor();
+    assert!(decode_modules(&old).is_none());
 }
 
 #[test]
 fn a_builtin_cache_cannot_drop_its_lowering_source() {
-    let mut cached = CachedModules::new(build::builtin_bundle_of(false));
-    cached.sources.clear();
-    assert!(cached.checked().is_none());
+    let bundle = build::builtin_bundle_of(false);
 
-    let mut cached = CachedModules::new(build::builtin_bundle_of(false));
-    for text in &mut cached.sources {
+    let (mut chunk, stride) = first_chunk(bundle);
+    chunk.sources.clear();
+    assert!(chunk.checked(stride, 0).is_none());
+
+    let (mut chunk, stride) = first_chunk(bundle);
+    for text in &mut chunk.sources {
         text.clear();
     }
     assert!(
-        cached.checked().is_none(),
+        chunk.checked(stride, 0).is_none(),
         "out-of-bounds spans invalidate cached lowering"
     );
 
-    let mut cached = CachedModules::new(build::builtin_bundle_of(false));
-    cached.declarations.pop();
+    let (mut chunk, stride) = first_chunk(bundle);
+    chunk.declarations.pop();
     assert!(
-        cached.checked().is_none(),
+        chunk.checked(stride, 0).is_none(),
         "every module keeps its declarations"
     );
 }

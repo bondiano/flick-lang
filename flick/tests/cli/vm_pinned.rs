@@ -4,8 +4,9 @@
 //! printed when it was built.
 #![cfg(feature = "vm")]
 
-use std::fs;
-use std::path::Path;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use crate::common::project;
 use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
@@ -50,6 +51,21 @@ fn run(dir: &Path, store: &Path, root: &str, tier: &[&str]) -> (Option<i32>, Str
     args.extend(tier);
     let out = flick_no_path(dir, &args);
     (out.status.code(), stdout(&out), stderr(&out))
+}
+
+/// The interface objects in `store`, sorted.
+fn interfaces(store: &Path) -> Vec<PathBuf> {
+    let mut interfaces: Vec<_> = fs::read_dir(store.join("cas/v1/objects"))
+        .expect("a store")
+        .flat_map(|shard| fs::read_dir(shard.expect("a shard").path()).expect("objects"))
+        .map(|object| object.expect("an object").path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("01010301"))
+        })
+        .collect();
+    interfaces.sort();
+    interfaces
 }
 
 #[test]
@@ -112,16 +128,7 @@ fn a_store_missing_part_of_a_closure_runs_nothing() {
     let root = pin(&dir, &store);
     // an interface, which only module manifests reach: removing one breaks
     // the program's closure, not the image's action record
-    let mut interfaces: Vec<_> = fs::read_dir(store.join("cas/v1/objects"))
-        .expect("a store")
-        .flat_map(|shard| fs::read_dir(shard.expect("a shard").path()).expect("objects"))
-        .map(|object| object.expect("an object").path())
-        .filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("01010301"))
-        })
-        .collect();
-    interfaces.sort();
+    let interfaces = interfaces(&store);
     let first = run(&dir, &store, &root, &[]);
     assert_eq!(first, (Some(0), "hello\n".into(), String::new()));
     fs::remove_file(&interfaces[0]).expect("an interface removed");
@@ -156,4 +163,43 @@ fn a_store_missing_part_of_a_closure_runs_nothing() {
     let unknown = run(&dir, &store, &wrong, &[]);
     assert_eq!(unknown.0, Some(1), "{}", unknown.2);
     assert!(unknown.2.contains("which the store lacks"), "{}", unknown.2);
+}
+
+/// A build killed before it recorded the image, an object torn by a power
+/// loss and a staging file a killed build left long ago: the program misses,
+/// and the next build repairs the store and removes the staging file.
+#[test]
+fn the_next_build_repairs_what_interrupted_ones_left() {
+    let dir = project(
+        "vm_pinned_debris",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Main.fl", MAIN),
+            ("src/Greet.fl", &greet("hello")),
+        ],
+    );
+    let store = dir.with_file_name("vm_pinned_debris_store");
+    let _ = fs::remove_dir_all(&store);
+    let root = pin(&dir, &store);
+    fs::remove_dir_all(store.join("actions")).expect("the records removed");
+    let torn = &interfaces(&store)[0];
+    let whole = fs::read(torn).expect("an interface");
+    fs::write(torn, &whole[..whole.len() / 2]).expect("a torn interface");
+    let orphan = torn.with_file_name(".staging-1-0");
+    fs::write(&orphan, b"part").expect("a staging file");
+    let long_ago = SystemTime::now() - Duration::from_hours(2);
+    (File::options().write(true).open(&orphan))
+        .and_then(|file| file.set_modified(long_ago))
+        .expect("an old staging file");
+
+    let missed = run(&dir, &store, &root, &[]);
+    assert_eq!((missed.0, missed.1.as_str()), (Some(1), ""), "{}", missed.2);
+    assert!(missed.2.contains("FLICK-P012"), "{}", missed.2);
+    assert_eq!(pin(&dir, &store), root, "the same root");
+    assert!(!orphan.exists(), "the build swept the staging file");
+    assert_eq!(fs::read(torn).expect("an interface"), whole);
+    assert_eq!(
+        run(&dir, &store, &root, &[]),
+        (Some(0), "hello\n".into(), String::new())
+    );
 }

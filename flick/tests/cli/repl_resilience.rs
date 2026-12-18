@@ -1,7 +1,8 @@
 //! CLI integration tests for `#1025` REPL resilience:
 //! 1. Panic recovery in the printer prints a report, restarts the worker,
 //!    restores earlier declarations, and keeps the session alive (`:t` works).
-//! 2. `List.range 0 10000000` prints a truncated value within 1 second;
+//! 2. `List.range 0 10000000` prints a truncated value within 1 second of
+//!    the REPL's CPU time;
 //!    `:set print-depth` and `:set print-width` take effect live;
 //!    `Console.log` in a 10,500-line loop caps at 10,000 lines and `:output`
 //!    retrieves the full buffer.
@@ -10,10 +11,23 @@
 //! 4. Piped multi-line input uses `#1006`'s validator with zero ANSI escapes;
 //!    errors exit 1; repeatable `--eval` and `--keep-going` follow contract.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Write as _};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::Instant;
+
+/// The CPU seconds process `pid` has used, all its threads together; `None`
+/// off Linux. Unlike wall-clock time it does not grow while a loaded runner
+/// gives the CPU to other processes.
+fn cpu_seconds(pid: u32) -> Option<f64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // after the parenthesized name: field 3 (state) first, utime and stime are 14 and 15
+    let fields: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let ticks = fields.get(11)?.parse::<u32>().ok()? + fields.get(12)?.parse::<u32>().ok()?;
+    // USER_HZ, the unit of both, is 100 on every architecture Linux CI runs on
+    Some(f64::from(ticks) / 100.0)
+}
 
 fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -111,6 +125,7 @@ fn huge_list_truncates_within_one_second_and_respects_print_depth_and_width() {
     assert_eq!(line.trim(), "[0, 1, 2] : List Int");
 
     let start = Instant::now();
+    let cpu_start = cpu_seconds(child.id());
     writeln!(stdin, "List.range 0 10000000").expect("write huge range");
     stdin.flush().expect("flush huge range");
     let mut huge_out = String::new();
@@ -123,22 +138,30 @@ fn huge_list_truncates_within_one_second_and_respects_print_depth_and_width() {
             break;
         }
     }
-    let elapsed = start.elapsed();
+    let wall = start.elapsed().as_secs_f64();
+    let cpu = cpu_start.zip(cpu_seconds(child.id())).map(|(a, b)| b - a);
     assert!(
         huge_out.contains("… (9999900 more)"),
         "expected truncated list output:\n{huge_out}"
     );
     // Optimized binaries (`e2e`/`release`) must finish well within 1s; unoptimized
-    // `opt-level = 0` debug builds still finish quickly without OOM or hang.
+    // `opt-level = 0` debug builds still finish quickly without OOM or hang. The
+    // budget is for the REPL's work: on Linux its CPU time, since a CI runner
+    // shared with the other tests stretched the wall-clock time of every test.
     let budget_secs = if env!("CARGO_BIN_EXE_flick").contains("/debug/") {
         5.0
     } else {
         1.0
     };
+    let spent = cpu.unwrap_or(wall);
     assert!(
-        elapsed.as_secs_f64() < budget_secs,
-        "List.range 0 10000000 took {:.3}s (expected < {budget_secs:.1}s)",
-        elapsed.as_secs_f64()
+        spent < budget_secs,
+        "List.range 0 10000000 took {spent:.3}s of {} (expected < {budget_secs:.1}s; {wall:.3}s wall-clock)",
+        if cpu.is_some() {
+            "CPU time"
+        } else {
+            "wall-clock time"
+        }
     );
 
     // Verify `:set print-depth` and `:set print-width`.
