@@ -284,3 +284,68 @@ pub(crate) fn is_cleanup_or_async_global(module: &str, name: &str) -> bool {
 pub(crate) fn root_path() -> SubobjectPath {
     SubobjectPath::root()
 }
+
+/// Reconciles `module.exports.values[*].ownership` and
+/// `module.exports.ownership_evidence` against the current `ItemKind::Value`
+/// items in `module.items` after `@native` selection, target pruning, or
+/// release optimization so stale summaries and claims are dropped fail-closed.
+pub fn reconcile_module_ownership(module: &mut Module) {
+    let mut value_arities: BTreeMap<String, usize> = BTreeMap::new();
+    for item in &module.items {
+        if let ItemKind::Value { name, body, .. } = &item.kind {
+            let mut arity = 0usize;
+            let mut cur = peel_dicts(body);
+            while let ExprKind::Lambda {
+                params,
+                body: inner,
+            } = &cur.kind
+            {
+                arity += params.len();
+                cur = peel_dicts(inner);
+            }
+            value_arities.insert(name.clone(), arity);
+        }
+    }
+    for exported in &mut module.exports.values {
+        let Some(summary) = &exported.ownership else {
+            continue;
+        };
+        let keep = value_arities
+            .get(&exported.name)
+            .is_some_and(|&arity| arity == summary.params.len());
+        if !keep {
+            exported.ownership = None;
+        }
+    }
+    let plan = ModuleOwnershipPlan::for_module(module, &|_, _| None);
+    let mut refreshed = plan.evidence;
+    for ev in &module.exports.ownership_evidence {
+        if let flick_ir::OwnershipSite::Storage { op, .. } = &ev.site
+            && module.items.iter().any(|item| {
+                matches!(&item.kind, ItemKind::Value { name, body, .. } if name == &ev.item && expr_has_storage_op(body, op))
+            })
+            && !refreshed.contains(ev)
+        {
+            refreshed.push(ev.clone());
+        }
+    }
+    module.exports.ownership_evidence = refreshed;
+}
+
+fn expr_has_storage_op(expr: &Expr, target: &flick_ir::StorageOp) -> bool {
+    fn visit(expr: &Expr, target: &flick_ir::StorageOp, found: &mut bool) {
+        if *found {
+            return;
+        }
+        if let ExprKind::Storage(s) = &expr.kind
+            && &s.op == target
+        {
+            *found = true;
+            return;
+        }
+        expr.each_child(&mut |child| visit(child, target, found));
+    }
+    let mut found = false;
+    visit(expr, target, &mut found);
+    found
+}

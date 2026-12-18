@@ -54,6 +54,7 @@ impl Lower<'_> {
                 .op_evidence
                 .insert((code, emits[*emit]), evidence.clone());
         }
+        #[cfg(not(target_arch = "wasm32"))]
         for (emit, claim) in &spanned.body.ownership {
             self.program
                 .op_ownership

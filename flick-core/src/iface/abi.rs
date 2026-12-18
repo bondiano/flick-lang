@@ -75,6 +75,7 @@ pub struct Summary {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<flick_ir::MemoryEvidence>,
     /// Checked move, loan, and exclusivity summary of this value (`#1678`).
+    #[cfg(not(target_arch = "wasm32"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ownership: Option<flick_ir::OwnershipSummary>,
     pub name: String,

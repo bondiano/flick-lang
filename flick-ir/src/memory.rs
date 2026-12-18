@@ -14,7 +14,9 @@ use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BinOp, Lit, MemoryEvidence, Num, OwnershipEvidence, Pat};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::OwnershipEvidence;
+use crate::{BinOp, Lit, MemoryEvidence, Num, Pat};
 
 mod pattern;
 pub use pattern::pattern_bindings;
@@ -121,6 +123,7 @@ pub struct Program {
     )]
     pub op_evidence: BTreeMap<(CodeId, usize), MemoryEvidence>,
     /// Validated ownership/exclusivity/loan claims keyed like `op_spans`.
+    #[cfg(not(target_arch = "wasm32"))]
     #[serde(
         default,
         skip_serializing_if = "BTreeMap::is_empty",

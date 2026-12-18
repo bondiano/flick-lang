@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 
 use crate::codegen::{instance_export, qualified_id, tag};
@@ -216,6 +217,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 let summary = Summary {
                     name: name.clone(),
                     memory: memory_contracts(body),
+                    #[cfg(not(target_arch = "wasm32"))]
                     ownership: None,
                     stages,
                     dicts: dicts.len(),
@@ -227,6 +229,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                 let summary = Summary {
                     name: f.name.clone(),
                     memory: vec![],
+                    #[cfg(not(target_arch = "wasm32"))]
                     ownership: None,
                     stages: f
                         .stages
@@ -271,15 +274,18 @@ fn summaries(
         }
     }
     propagate_memory(&module.name, &mut all, &imported);
-    let ownership_plan = ModuleOwnershipPlan::for_module(module, &|m, name| {
-        imported
-            .iter()
-            .find(|(n, _)| n == m)
-            .and_then(|(_, values)| values.iter().find(|v| v.name == name))
-            .and_then(|v| v.ownership.clone())
-    });
-    for (summary, _) in &mut all {
-        summary.ownership = ownership_plan.summaries.get(&summary.name).cloned();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ownership_plan = ModuleOwnershipPlan::for_module(module, &|m, name| {
+            imported
+                .iter()
+                .find(|(n, _)| n == m)
+                .and_then(|(_, values)| values.iter().find(|v| v.name == name))
+                .and_then(|v| v.ownership.clone())
+        });
+        for (summary, _) in &mut all {
+            summary.ownership = ownership_plan.summaries.get(&summary.name).cloned();
+        }
     }
     loop {
         let mut changed = false;

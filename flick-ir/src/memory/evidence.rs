@@ -5,7 +5,9 @@
 use super::{
     Error, Exit, Instruction, Intrinsic, LocalArrayIntrinsic as Array, Operation, Program,
 };
-use crate::{MemoryProperty, OwnershipEvidence, OwnershipFact, OwnershipSite, StorageOp};
+use crate::{MemoryProperty, StorageOp};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{OwnershipEvidence, OwnershipFact, OwnershipSite};
 
 impl Program {
     /// Check all sites, including unselected branches and image fragments
@@ -48,36 +50,40 @@ impl Program {
                 return Err(invalid(capability));
             }
         }
-        current = None;
-        instructions.clear();
-        for (&(code, index), claim) in &self.op_ownership {
-            let invalid = |reason| Error::InvalidEvidence {
-                code,
-                index,
-                reason,
-            };
-            if current != Some(code) {
-                let function = self.functions.get(&code).ok_or(Error::UnknownCode(code))?;
-                current = Some(code);
-                instructions.clear();
-                let mut blocks = vec![&function.body];
-                while let Some(block) = blocks.pop() {
-                    instructions.extend(&block.instructions);
-                    if let Exit::Branch { then_, else_, .. } = &block.exit {
-                        blocks.push(else_);
-                        blocks.push(then_);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            current = None;
+            instructions.clear();
+            for (&(code, index), claim) in &self.op_ownership {
+                let invalid = |reason| Error::InvalidEvidence {
+                    code,
+                    index,
+                    reason,
+                };
+                if current != Some(code) {
+                    let function = self.functions.get(&code).ok_or(Error::UnknownCode(code))?;
+                    current = Some(code);
+                    instructions.clear();
+                    let mut blocks = vec![&function.body];
+                    while let Some(block) = blocks.pop() {
+                        instructions.extend(&block.instructions);
+                        if let Exit::Branch { then_, else_, .. } = &block.exit {
+                            blocks.push(else_);
+                            blocks.push(then_);
+                        }
                     }
                 }
+                let Some(instruction) = instructions.get(index) else {
+                    return Err(invalid("ownership site index out of range"));
+                };
+                validate_memory_ownership(instruction, claim).map_err(invalid)?;
             }
-            let Some(instruction) = instructions.get(index) else {
-                return Err(invalid("ownership site index out of range"));
-            };
-            validate_memory_ownership(instruction, claim).map_err(invalid)?;
         }
         Ok(())
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn validate_memory_ownership(
     instruction: &Instruction,
     claim: &OwnershipEvidence,
