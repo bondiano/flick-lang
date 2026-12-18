@@ -556,6 +556,7 @@ mod listen;
 mod listen_check;
 mod listen_connect;
 mod listen_deps;
+mod listen_test;
 mod measure;
 mod replay;
 mod search;
