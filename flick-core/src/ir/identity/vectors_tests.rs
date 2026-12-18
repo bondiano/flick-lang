@@ -106,7 +106,7 @@ fn assert_corpus_header(label: &str, version: &str, protocol: u8, algorithm: &Al
 }
 
 pub(super) fn load_corpus() -> CorpusV1 {
-    let slices: [(&str, &str); 8] = [
+    let slices: [(&str, &str); 9] = [
         (
             "corpus-v1-primitives.json",
             include_str!("../../../../tests/semantic-identity/corpus-v1-primitives.json"),
@@ -138,6 +138,10 @@ pub(super) fn load_corpus() -> CorpusV1 {
         (
             "corpus-v1-manifests.json",
             include_str!("../../../../tests/semantic-identity/corpus-v1-manifests.json"),
+        ),
+        (
+            "corpus-v1-packages.json",
+            include_str!("../../../../tests/semantic-identity/corpus-v1-packages.json"),
         ),
     ];
 

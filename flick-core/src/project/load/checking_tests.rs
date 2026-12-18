@@ -340,3 +340,6 @@ mod std_prelude;
 #[cfg(all(feature = "ide", feature = "native-project"))]
 #[path = "checking_tests_declared.rs"]
 mod declared;
+
+#[cfg(feature = "ide")]
+include!("checking_tests_quantified_compat.rs");

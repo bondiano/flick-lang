@@ -100,3 +100,22 @@ pub(super) fn publish(build: &ManifestBuild) -> ContentStore<MemoryHost> {
         .expect("a put");
     store
 }
+
+/// `Host` appears only in the effect row of `say`, which the IR's types
+/// erase, so only the contract keeps its provenance.
+#[test]
+fn a_module_named_only_in_an_effect_row_keeps_its_provenance() {
+    let source = "\
+module Fixture.Say exposing (say)
+
+import Host
+import Platform
+
+say : Unit ->{Host.Console} Unit
+let say () = Platform.stdout_line \"hi\"
+";
+    let build = manifest_of(&[("src/Fixture/Say.fl", source)], "Fixture.Say")
+        .expect("a manifest of an effectful module");
+    let store = publish(&build);
+    build.manifest.materialize(&store).expect("every object");
+}

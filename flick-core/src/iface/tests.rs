@@ -222,6 +222,54 @@ fn rejects_other_versions_and_modules() {
 }
 
 #[test]
+fn rejects_schema_incompatible_future_and_legacy_versions_by_version() {
+    let future_unknown_form = format!(
+        r#"{{
+  "iface-version": {},
+  "compiler": "{}",
+  "module": "A",
+  "exports": [{{
+    "module": "A",
+    "namespace": "type",
+    "name": "FutureClass",
+    "decl": "class",
+    "definition": {{
+      "kind": "constraint",
+      "form": "future-quantified-form"
+    }}
+  }}]
+}}"#,
+        IFACE_VERSION + 1,
+        crate::VERSION
+    );
+    let err = read(future_unknown_form.as_bytes(), "A")
+        .expect_err("future schema with unknown form must fail by version");
+    assert!(
+        err.contains(&format!("`iface-version` {}", IFACE_VERSION + 1)),
+        "expected version mismatch error, got: {err}"
+    );
+
+    let legacy_missing_fields = r#"{
+  "iface-version": 51,
+  "compiler": "0.2.0",
+  "module": "A",
+  "exports": [{
+    "module": "A",
+    "namespace": "type",
+    "name": "Legacy",
+    "decl": "class",
+    "definition": { "legacy-removed-shape": true }
+  }]
+}"#;
+    let legacy_err = read(legacy_missing_fields.as_bytes(), "A")
+        .expect_err("legacy v51 with incompatible body must fail by version");
+    assert!(
+        legacy_err.contains("`iface-version` 51"),
+        "expected version mismatch error, got: {legacy_err}"
+    );
+}
+
+#[test]
 fn ownership_metadata_round_trips_in_iface_v47() {
     use crate::types::{Form, ModuleRequirement, Ownership};
     let interface = interface_of(

@@ -106,22 +106,52 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
     let kinds = kind_witnesses(&requirements, actual, &mut errors);
     let subst = contract_subst(&requirements, actual, &mut errors, &kinds);
     let normalizer = super::Store::default();
-    let canonicalize_expected = |expected: &Type| {
-        api_diff::canonical_type(&normalizer.zonk(&expand_actual(
-            &substitute_type_kinds(
-                &super::module_signature::substitute_contract_type(expected, &subst),
-                &kinds,
-            ),
-            actual,
-            32,
-        )))
+    let canonicalize_expected_in = |params: &[String], expected: &Type| {
+        let names: Vec<_> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.clone(), format!("'p{i}")))
+            .collect();
+        let scoped_subst: Vec<_> = subst
+            .iter()
+            .filter(|(n, _)| !params.contains(n))
+            .cloned()
+            .collect();
+        api_diff::canonical_type_in(
+            &normalizer.zonk(&expand_actual(
+                &substitute_type_kinds(
+                    &super::module_signature::substitute_contract_type(expected, &scoped_subst),
+                    &kinds,
+                ),
+                actual,
+                32,
+            )),
+            &names,
+            &mut 0,
+        )
     };
-    let canonicalize_found = |found: &Type| {
-        api_diff::canonical_type(&normalizer.zonk(&expand_actual(found, actual, 32)))
+    let canonicalize_found_in = |params: &[String], found: &Type| {
+        let names: Vec<_> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (p.clone(), format!("'p{i}")))
+            .collect();
+        api_diff::canonical_type_in(
+            &normalizer.zonk(&expand_actual(found, actual, 32)),
+            &names,
+            &mut 0,
+        )
     };
+    let canonicalize_expected = |expected: &Type| canonicalize_expected_in(&[], expected);
+    let canonicalize_found = |found: &Type| canonicalize_found_in(&[], found);
     let same = |expected: &Type, found: &Type| {
         canonicalize_expected(expected) == canonicalize_found(found)
     };
+    let same_in =
+        |expected_params: &[String], expected: &Type, found_params: &[String], found: &Type| {
+            canonicalize_expected_in(expected_params, expected)
+                == canonicalize_found_in(found_params, found)
+        };
     let value_satisfies = |expected: &Type, found: &Type| {
         scheme_satisfies(&canonicalize_expected(expected), &canonicalize_found(found))
     };
@@ -193,7 +223,7 @@ pub(crate) fn check(contract: &TypeDef, actual: &Interface) -> Vec<Mismatch> {
                     }
                 } else if let (Some(expected), Some(found)) = (definition, &export.definition) {
                     if substitute_kind(&expected.kind, &kinds) != found.kind
-                        || !shape_matches(expected, found, methods, actual, name, &same)
+                        || !shape_matches(expected, found, methods, actual, name, &same, &same_in)
                     {
                         errors.push(Mismatch::Shape(name.clone()));
                     }
@@ -433,87 +463,7 @@ pub(crate) fn project(contract: &TypeDef, actual: &Interface) -> Interface {
     projected
 }
 
-fn shape_matches(
-    expected: &TypeDef,
-    found: &TypeDef,
-    methods: &[(String, Type)],
-    actual: &Interface,
-    class_name: &str,
-    same: &impl Fn(&Type, &Type) -> bool,
-) -> bool {
-    match (&expected.form, &found.form) {
-        (
-            Form::Class {
-                supers: required_supers,
-                fundeps: required_fundeps,
-                ..
-            },
-            Form::Class {
-                supers, fundeps, ..
-            },
-        ) => {
-            required_fundeps == fundeps
-                && required_supers
-                    .iter()
-                    .all(|required| supers.iter().any(|provided| same(required, provided)))
-                && methods.iter().all(|(name, ty)| {
-                    actual.exports.iter().any(|e| {
-                        e.parent.as_deref() == Some(class_name)
-                            && e.entity.name == *name
-                            && e.scheme.as_ref().is_some_and(|found| same(ty, found))
-                    })
-                })
-        }
-        (
-            Form::Service {
-                operations: required,
-                ..
-            },
-            Form::Service { operations, .. },
-        ) => required.iter().all(|op| {
-            operations
-                .iter()
-                .any(|provided| op.name == provided.name && same(&op.ty, &provided.ty))
-        }),
-        _ => false,
-    }
-}
-
-pub(super) fn expand_actual(ty: &Type, actual: &Interface, fuel: usize) -> Type {
-    if fuel == 0 {
-        return ty.clone();
-    }
-    let (head, args) = ty.spine();
-    if let Type::Con { module, name } = head
-        && let Some(export) = find_type(actual, module, name)
-        && export.entity.module == *module
-        && let Some(TypeDef {
-            form: Form::Alias { params, body, .. },
-            ..
-        }) = &export.definition
-        && params.len() == args.len()
-    {
-        let replacements: Vec<_> = params
-            .iter()
-            .cloned()
-            .zip(args.into_iter().cloned())
-            .collect();
-        return expand_actual(&body.substitute(&replacements), actual, fuel - 1);
-    }
-    ty.map_children(&mut |child| expand_actual(child, actual, fuel - 1))
-}
-
-fn find_type<'a>(actual: &'a Interface, module: &str, name: &str) -> Option<&'a Export> {
-    actual
-        .find(Namespace::Type, name)
-        .filter(|e| e.entity.module == module)
-        .or_else(|| {
-            actual
-                .modules
-                .values()
-                .find_map(|child| find_type(child, module, name))
-        })
-}
+include!("module_contract/shape.rs");
 
 #[cfg(test)]
 mod tests;

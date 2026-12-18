@@ -10,12 +10,12 @@ use crate::source::SourceMap;
 use crate::types::show_signature;
 
 #[derive(Clone, Default)]
-struct MemHost {
+pub(super) struct MemHost {
     files: Arc<Mutex<BTreeMap<PathBuf, String>>>,
 }
 
 impl MemHost {
-    fn set(&self, path: impl AsRef<Path>, text: impl Into<String>) {
+    pub(super) fn set(&self, path: impl AsRef<Path>, text: impl Into<String>) {
         self.files
             .lock()
             .expect("lock mem host")

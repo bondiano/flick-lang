@@ -280,17 +280,17 @@ fn decode_resource(value: &CborValue) -> Result<Resource, ManifestError> {
     }
 }
 
-fn reference(id: impl Into<SemanticRef>) -> CborValue {
+pub(in crate::ir::identity) fn reference(id: impl Into<SemanticRef>) -> CborValue {
     CborValue::semantic_ref(id)
 }
 
-fn typed<T: TryFrom<SemanticRef, Error = AddressError>>(
+pub(in crate::ir::identity) fn typed<T: TryFrom<SemanticRef, Error = AddressError>>(
     value: &CborValue,
 ) -> Result<T, ManifestError> {
     Ok(T::try_from(value.decode_semantic_ref()?)?)
 }
 
-fn items<'a>(
+pub(in crate::ir::identity) fn items<'a>(
     value: &'a CborValue,
     message: &'static str,
 ) -> Result<&'a [CborValue], ManifestError> {
@@ -299,13 +299,13 @@ fn items<'a>(
         .ok_or(ManifestError::InvalidStructure(message))
 }
 
-fn array(
+pub(in crate::ir::identity) fn array(
     values: impl Iterator<Item = Result<CborValue, ManifestError>>,
 ) -> Result<CborValue, ManifestError> {
     Ok(CborValue::Array(values.collect::<Result<_, _>>()?))
 }
 
-fn decode_list<T>(
+pub(in crate::ir::identity) fn decode_list<T>(
     value: &CborValue,
     decode: impl Fn(&CborValue) -> Result<T, ManifestError>,
 ) -> Result<Vec<T>, ManifestError> {
@@ -315,7 +315,7 @@ fn decode_list<T>(
         .collect()
 }
 
-fn ensure_sorted<T>(
+pub(in crate::ir::identity) fn ensure_sorted<T>(
     entries: &[T],
     less: impl Fn(&T, &T) -> bool,
     field: &'static str,

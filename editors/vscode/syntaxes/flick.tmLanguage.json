@@ -119,6 +119,13 @@
           }
         },
         {
+          "match": "(@inline)[ \\t]+(always|never)\\b",
+          "captures": {
+            "1": { "name": "entity.other.attribute-name.flick" },
+            "2": { "name": "keyword.other.flick" }
+          }
+        },
+        {
           "comment": "`@lang int` or `@pkg.rename \"x\"`: an attribute of a declaration, variant, or record field",
           "name": "entity.other.attribute-name.flick",
           "match": "@[a-z_][A-Za-z0-9_]*(?:\\.[a-z_][A-Za-z0-9_]*)?"

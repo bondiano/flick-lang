@@ -46,7 +46,7 @@ mod encoder;
 mod index;
 mod row;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 
@@ -294,9 +294,23 @@ pub fn canonical_export_with_provenance(
     export: &Export,
     provenance: &BTreeMap<String, ModuleIdentity>,
 ) -> Result<CanonicalInterface, NonCanonical> {
+    canonical_export_reading(export, provenance).map(|(contract, _)| contract)
+}
+
+/// [`canonical_export_with_provenance`] and the modules whose provenance it
+/// read, so a sidecar keeps every module its contracts name.
+///
+/// # Errors
+///
+/// As [`canonical_export_with_provenance`].
+pub(in crate::ir::identity) fn canonical_export_reading(
+    export: &Export,
+    provenance: &BTreeMap<String, ModuleIdentity>,
+) -> Result<(CanonicalInterface, BTreeSet<String>), NonCanonical> {
     let mut encoder = Encoder::new(Some(provenance));
     let value = encoder.encode_export(export)?;
-    Ok(CanonicalInterface::from_cbor(INTERFACE_TAG_EXPORT, value))
+    let contract = CanonicalInterface::from_cbor(INTERFACE_TAG_EXPORT, value);
+    Ok((contract, encoder.into_read()))
 }
 
 /// Canonicalizes a checked class [`Instance`] contract, excluding its diagnostic display `name`.

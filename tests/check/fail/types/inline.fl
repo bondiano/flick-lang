@@ -1,0 +1,69 @@
+module App.InlineTargets exposing (..)
+
+@inline
+@inline
+twice : Int -> Int
+let twice x = x * 2
+//~ FLICK-T112 @4:1-4:8 `twice` already has `@inline`: a function takes one hint
+
+@inline always
+thrice : Int -> Int
+@inline never
+let thrice x = x * 3
+//~ FLICK-T112 @11:1-11:14 `thrice` has conflicting hints `@inline always` and `@inline never`: keep one
+
+@inline
+limit : Int
+let limit = 10
+//~ FLICK-T113 @15:1-15:8 `@inline` belongs before a Flick function with a body: `limit` is no function
+
+@inline
+let (left, right) = (1, 2)
+//~ FLICK-T113 @20:1-20:8 `@inline` belongs before a Flick function with a body, not a destructuring `let`
+
+@inline
+type Color = Red | Green
+//~ FLICK-T113 @24:1-24:8 `@inline` belongs before a Flick function with a body, not a type
+
+type Shape = @inline always Circle | Square
+//~ FLICK-T113 @28:14-28:28 `@inline` belongs before a Flick function with a body, not a constructor
+
+type Point = Point {
+  @inline
+  x : Int
+}
+//~ FLICK-T113 @32:3-32:10 `@inline` belongs before a Flick function with a body, not a record field
+
+@inline
+class Sized a =
+  size : a -> Int
+//~ FLICK-T113 @37:1-37:8 `@inline` belongs before a Flick function with a body, not a class
+
+@inline never
+instance Sized Int =
+  let size n = n
+//~ FLICK-T113 @42:1-42:14 `@inline` belongs before a Flick function with a body, not an instance
+
+@inline
+service Clock =
+  now : Unit ->{} Int
+//~ FLICK-T113 @47:1-47:8 `@inline` belongs before a Flick function with a body, not a service
+
+@inline
+now_ms : Unit ->{} Float
+foreign now_ms from "./clock.js" "now"
+//~ FLICK-T113 @52:1-52:8 `@inline` belongs before a Flick function with a body, not a `foreign` declaration
+
+@inline
+rec {
+  even : Int -> Bool
+  let even n = if n == 0 then true else odd (n - 1)
+
+  odd : Int -> Bool
+  let odd n = if n == 0 then false else even (n - 1)
+}
+//~ FLICK-T113 @57:1-57:8 `@inline` belongs before a Flick function with a body: put it before one function of the `rec` group
+
+@inline always
+type error Oops = Oops
+//~ FLICK-T113 @67:1-67:15 `@inline` belongs before a Flick function with a body, not an error type

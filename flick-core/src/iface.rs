@@ -376,22 +376,43 @@ fn publication_error(interface: &Interface, error: &serde_json::Error) -> String
     )
 }
 
-/// Reads the interface of `module`; `Err` explains why the file is unusable.
-pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
-    let file: File<Interface> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if file.iface_version != IFACE_VERSION {
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct FileHeader {
+    iface_version: u32,
+    #[serde(default)]
+    compiler: Option<String>,
+}
+
+fn check_header(iface_version: u32, compiler: Option<&str>) -> Result<(), String> {
+    if iface_version != IFACE_VERSION {
         return Err(format!(
-            "`iface-version` {} is not supported; this compiler reads {IFACE_VERSION}",
-            file.iface_version
+            "`iface-version` {iface_version} is not supported; this compiler reads {IFACE_VERSION}"
         ));
     }
-    if file.compiler != crate::VERSION {
+    if let Some(compiler) = compiler
+        && compiler != crate::VERSION
+    {
         return Err(format!(
-            "it was written by flick {}, this is flick {}",
-            file.compiler,
+            "it was written by flick {compiler}, this is flick {}",
             crate::VERSION
         ));
     }
+    Ok(())
+}
+
+/// Reads the interface of `module`; `Err` explains why the file is unusable.
+pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
+    let file: File<Interface> = match serde_json::from_slice(bytes) {
+        Ok(file) => file,
+        Err(error) => {
+            if let Ok(header) = serde_json::from_slice::<FileHeader>(bytes) {
+                check_header(header.iface_version, header.compiler.as_deref())?;
+            }
+            return Err(error.to_string());
+        }
+    };
+    check_header(file.iface_version, Some(file.compiler.as_str()))?;
     if file.interface.module != module {
         return Err(format!(
             "it describes `{}`, not `{module}`",
@@ -425,3 +446,6 @@ mod variance_tests;
 
 #[cfg(test)]
 mod variance_visibility_tests;
+
+#[cfg(test)]
+mod quantified_compat_tests;

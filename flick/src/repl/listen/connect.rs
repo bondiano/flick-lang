@@ -337,7 +337,7 @@ pub(super) fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
     };
     match cmd {
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":doc"
-        | ":search" => Some((cmd, rest)),
+        | ":search" | ":deps" | ":dependents" | ":impact" => Some((cmd, rest)),
         _ => None,
     }
 }
