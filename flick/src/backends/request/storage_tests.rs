@@ -1,9 +1,11 @@
 //! Call the component directly, without driver validation or a CLI handshake.
 
-use super::{Backend, BackendPin, DeclaredInputs, Program, fixture_at};
+use super::{Backend, BackendPin, DeclaredInputs, fixture_at};
 use crate::component;
 use flick_backend::host::{Budget, WasmBackend};
-use flick_ir::{Expr, ExprKind, ItemKind, MemoryEvidence, MemoryProperty, Span, StorageOp};
+use flick_ir::{
+    Expr, ExprKind, ItemKind, MemoryEvidence, MemoryProperty, Program, Span, StorageOp,
+};
 
 fn require_alignment(expr: &mut Expr, site: &mut Option<Span>) {
     if let ExprKind::Storage(storage) = &mut expr.kind

@@ -152,6 +152,7 @@ pub struct LocalScheme {
 pub(crate) mod closed;
 pub(crate) mod equations;
 pub(crate) mod support;
+pub use support::dependencies as referenced_entities;
 
 /// What a module exposes to its importers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

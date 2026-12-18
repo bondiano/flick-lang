@@ -969,6 +969,10 @@ IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified constraint
 
 Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.26.0"`),
 checked against the `ir` version range (`[0.26.0, 0.27.0)`) in its descriptor.
+The program holds the project's modules and the built-in modules they reach
+(transitively through imports, IR references, entry runners, test roots,
+`Program.lang` owners, and root handlers for reached services), and every
+built-in module under `--declarations`.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign

@@ -4,12 +4,15 @@
 use std::collections::BTreeMap;
 
 use crate::{BuildRequest, Diagnostic, ModuleRole, Severity, Span};
-use flick_ir::{Module, Program, STORAGE_CAPABILITY_VERSION, Span as Site};
+use flick_ir::{
+    Module, ModuleView, Program, ProgramView, STORAGE_CAPABILITY_VERSION, Span as Site,
+};
 
-fn reached<'a>(request: &BuildRequest, program: &'a Program) -> Vec<&'a Module> {
-    let roots = program
-        .lang
-        .iter()
+fn roots<'a>(
+    request: &'a BuildRequest,
+    lang: &'a [flick_ir::LangItem],
+) -> impl Iterator<Item = &'a str> {
+    lang.iter()
         .map(|lang| lang.module.as_str())
         .chain(
             request
@@ -26,14 +29,24 @@ fn reached<'a>(request: &BuildRequest, program: &'a Program) -> Vec<&'a Module> 
                 .root_handlers
                 .iter()
                 .flat_map(|root| [root.handler.module.as_str(), root.service.module.as_str()]),
-        );
+        )
+}
+
+fn reached<'a>(request: &BuildRequest, program: &'a Program) -> Vec<&'a Module> {
     let modules: Vec<_> = program.modules.iter().collect();
-    let used = Program::reached_from(&modules, roots);
+    let used = Program::reached_from(&modules, roots(request, &program.lang));
     modules
         .into_iter()
         .zip(used)
         .filter_map(|(module, live)| live.then_some(module))
         .collect()
+}
+
+fn reached_views<'a>(
+    request: &BuildRequest,
+    program: &'a ProgramView<'a>,
+) -> Vec<&'a ModuleView<'a>> {
+    program.reached_views(roots(request, &program.lang))
 }
 
 /// Like `Program::storage_requirements`, including the explicit entry points
@@ -42,10 +55,21 @@ pub fn storage_requirements(
     request: &BuildRequest,
     program: &Program,
 ) -> BTreeMap<&'static str, Site> {
+    storage_requirements_view(request, &program.as_view())
+}
+
+/// Same storage requirement scan as [`storage_requirements`], directly over a
+/// borrowed [`ProgramView`] with per-module span remapping.
+pub fn storage_requirements_view(
+    request: &BuildRequest,
+    program: &ProgramView<'_>,
+) -> BTreeMap<&'static str, Site> {
     let mut requirements = BTreeMap::new();
-    for module in reached(request, program) {
-        module.each_storage_requirement(|name, site| {
-            requirements.entry(name).or_insert(site);
+    for view in reached_views(request, program) {
+        view.module.each_storage_requirement(|name, site| {
+            requirements
+                .entry(name)
+                .or_insert_with(|| view.files.map_span(site));
         });
     }
     requirements
@@ -59,8 +83,8 @@ fn declared(request: &BuildRequest, name: &str) -> bool {
         .any(|cap| cap.name == name && cap.version == STORAGE_CAPABILITY_VERSION)
 }
 
-pub(crate) fn undeclared(request: &BuildRequest, program: &Program) -> Option<String> {
-    for (name, span) in storage_requirements(request, program) {
+pub(crate) fn undeclared_view(request: &BuildRequest, program: &ProgramView<'_>) -> Option<String> {
+    for (name, span) in storage_requirements_view(request, program) {
         if !declared(request, name) {
             return Some(format!(
                 "IR uses undeclared storage capability `{name}` at {}:{}..{}",

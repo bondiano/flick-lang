@@ -388,7 +388,7 @@ fn build_compiled_module_types(compiled: &Compiled) -> (Interface, Vec<(MemoryNa
     (view, schemes)
 }
 
-fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
+pub(super) fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
     let (view, schemes) = build_compiled_module_types(compiled);
     for (name, scheme) in schemes {
         host.register_binding_scheme(name, scheme);

@@ -17,7 +17,7 @@ use crate::syntax::{parse_expr_at, parse_repl_phrase};
 /// Commands whose trailing argument is a Flick phrase or expression that may
 /// span multiple lines.
 const EXPR_COMMANDS: &[&str] = &[
-    ":t", ":type", ":k", ":kind", ":handle", ":provide", ":bg", ":redef",
+    ":t", ":type", ":k", ":kind", ":handle", ":provide", ":bg", ":redef", ":watch",
 ];
 
 /// Whether a pending REPL buffer is ready to submit or expects continuation lines.

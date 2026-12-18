@@ -512,7 +512,8 @@ mod storage;
 #[test]
 fn nested_visitor_instantiation_shares_its_outer_result() {
     let program = program(at(ExprKind::Lit(Lit::Unit)));
-    let index = super::decls::TypeIndex::build(&program);
+    let view = program.as_view();
+    let index = super::decls::TypeIndex::build_view(&view);
     let mut types = TypeInterner::new();
     let outer = types.var("out");
     let text = types.named("Prelude", "String", vec![]);

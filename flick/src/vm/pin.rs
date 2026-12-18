@@ -71,6 +71,8 @@ pub(super) fn pin(
         .materialize_program_with_sidecar(&compiler, sources, &origins, &options)
         .map_err(|error| failed(format!("cannot pin the program: {error}")))?;
     let store = ContentStore::new(DirectoryHost::new(dir));
+    // the staging files that interrupted builds left
+    store.host().sweep();
     let mut pinned = Vec::with_capacity(entries.len());
     for (name, module) in entries {
         let main = [(module.clone(), "main".to_owned())];

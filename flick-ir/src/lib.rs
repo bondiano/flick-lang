@@ -54,9 +54,11 @@ pub use ownership::{
     OwnershipSite, OwnershipSummary, ParamOwnership, ParamRetention, ResultOwnership,
     SubobjectPath, SubobjectStep,
 };
-pub use program::{Error, Program, VERSION};
+pub use program::{Error, ModuleView, Program, ProgramView, VERSION};
+#[cfg(feature = "cbor")]
+pub use program::{from_cbor, from_cbor_slice};
 pub use projection::{PROJECTION_DEPTH, PROJECTION_VERSION, Projection, projection_path};
-pub use span::{FileId, Span};
+pub use span::{FileId, FileMap, Span};
 pub use stage::{Lift, Stage};
 pub use storage::{
     AtomicAccess, ByteOrder, DeviceDirection, MEMORY_EVIDENCE_VERSION, MemoryEvidence, MemoryPlace,
@@ -64,7 +66,7 @@ pub use storage::{
     StorageExpr, StorageFieldMode, StorageLayout, StorageOp, StorageOrder, StorageOwner,
 };
 pub use ty::{Constraint, IrType, TypeInterner, TypeRef};
-pub use validate::validate;
+pub use validate::{validate, validate_view};
 
 pub(crate) mod sort {
     use std::cmp::Ordering;

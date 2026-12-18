@@ -28,6 +28,8 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 `flick run --target vm --store <dir> --program <root>` runs that program from the store alone, whatever the checkout holds now or after it is gone. It first checks the whole closure of the root; a missing object or an object of another kind is a `FLICK-P012` error that names it, and nothing runs. A root pinned by another VM build or profile has no image for this one; build it again with `--store`.
 
+A build cut short by a crash or a power loss leaves a miss, never another program: the next build with `--store` writes what is missing and removes the staging files that killed builds left more than an hour ago.
+
 ```sh
 flick build --target vm --store ../pins      # main 01010f01…
 flick run --target vm --store ../pins --program 01010f01…

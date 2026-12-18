@@ -23,6 +23,7 @@ use super::engine::{
 };
 use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 use super::worker_helpers::panic_message;
 
 pub(super) type WorkerTxSlot = Arc<Mutex<Option<Sender<WorkerRequest>>>>;
@@ -145,6 +146,11 @@ pub(super) enum WorkerRequest {
     },
     ProjectRevision {
         reply: Sender<Result<ProjectRevision, String>>,
+    },
+    Watch {
+        op: WatchOp,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<WatchReply, String>>,
     },
     CheckBuffer {
         path: PathBuf,
@@ -339,6 +345,15 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::ProjectRevision { reply } => {
                 if send_guarded(&reply, || engine.project_revision()) {
+                    return;
+                }
+            }
+            WorkerRequest::Watch {
+                op,
+                interrupt,
+                reply,
+            } => {
+                if send_guarded(&reply, || engine.watch(op, interrupt)) {
                     return;
                 }
             }
@@ -626,6 +641,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
         | WorkerRequest::ProjectRevision { .. }
+        | WorkerRequest::Watch { .. }
         | WorkerRequest::CheckBuffer { .. }
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::DebugLocation { .. }
