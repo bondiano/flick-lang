@@ -17,7 +17,7 @@
 //! No checkout path enters either: modules are named by their module names,
 //! foreign libraries by the specifier their binding writes, and a package
 //! from a path or from the local filesystem has the lineage `local`.
-mod codec;
+pub(super) mod codec;
 mod foreign;
 mod reconstruct;
 
