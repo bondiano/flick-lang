@@ -6,6 +6,15 @@ break programs.
 
 ## Unreleased
 
+### Language and libraries
+
+- **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
+  default) reports a `provide` block whose body is only another `provide`
+  block. Its safe fix writes the providers as one list,
+  `provide a, b { body }`, which runs the same; `flick fmt` and
+  `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
+  nested blocks.
+
 ## 0.4.0 — 2026-12-19
 
 To upgrade a 0.3 project, update existing official package and runtime pins

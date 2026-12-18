@@ -70,7 +70,7 @@ impl Server {
     /// document has changed.
     ///
     /// `source.fixAll.flick.canonical`, asked for by name or with `source`,
-    /// makes the shorter function forms of `FLICK-T097` alone.
+    /// makes the canonical forms of `FLICK-T097` and `FLICK-T141` alone.
     pub(super) fn fix_all(&mut self, path: &Path, text: &str, params: &Value) -> Vec<Value> {
         let only: Vec<&str> = (params["context"]["only"].as_array().into_iter().flatten())
             .filter_map(Value::as_str)

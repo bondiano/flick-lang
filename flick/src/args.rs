@@ -317,8 +317,9 @@ pub struct FmtArguments {
     #[arg(long)]
     pub check: bool,
 
-    /// Lay files out only: keep each function in the form it is written,
-    /// even where `[lint] short-functions` asks for a shorter one.
+    /// Lay files out only: keep each function and `provide` block in the
+    /// form it is written, even where `[lint] short-functions` asks for a
+    /// shorter one or `[lint] provider-lists` for one list.
     #[arg(long)]
     pub layout_only: bool,
 

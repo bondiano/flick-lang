@@ -270,24 +270,20 @@ defer_to_eff : (Unit ->{Greeter | r} a) ->{} Eff {Greeter | r} none a
 let defer_to_eff f = task { f () }
 
 non_provider_wrap_thunk : Unit ->{} Unit
-let non_provider_wrap_thunk () = provide greeter {
-  provide log_layer {
-    scope outer {
-      let wrapped =
-        wrap_cb (fun () -> ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "ok") })))
-      wrapped ()
-    }
+let non_provider_wrap_thunk () = provide greeter, log_layer {
+  scope outer {
+    let wrapped =
+      wrap_cb (fun () -> ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "ok") })))
+    wrapped ()
   }
 }
 
 non_provider_wrap_prebound : Unit ->{} Unit
-let non_provider_wrap_prebound () = provide greeter {
-  provide log_layer {
-    scope outer {
-      let g () = ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "ok") }))
-      let wrapped = wrap_cb g
-      wrapped ()
-    }
+let non_provider_wrap_prebound () = provide greeter, log_layer {
+  scope outer {
+    let g () = ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "ok") }))
+    let wrapped = wrap_cb g
+    wrapped ()
   }
 }
 

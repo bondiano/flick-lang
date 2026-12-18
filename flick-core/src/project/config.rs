@@ -26,6 +26,8 @@ mod dependency;
 #[cfg(feature = "native-project")]
 mod deps;
 #[cfg(feature = "native-project")]
+mod lint;
+#[cfg(feature = "native-project")]
 mod parse;
 #[cfg(feature = "native-project")]
 mod parse_targets;

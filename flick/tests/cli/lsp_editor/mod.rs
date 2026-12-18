@@ -18,6 +18,7 @@ mod proof_hover;
 mod proof_lints;
 mod proof_search;
 mod proofs;
+mod provider_lists;
 mod quick_fix;
 mod sections;
 mod sql_table;

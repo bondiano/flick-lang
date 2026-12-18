@@ -87,46 +87,44 @@ let main () =
   let collector = "http://127.0.0.1:" ++ show (start ())
   let layers =
     Layer.merge Server.node (Layer.merge Http.FetchClient.layer Http.Server.layer_services)
-  provide (Otlp.traces { url = collector ++ "/v1/traces"; service_name = "shop" }) {
-    provide layers {
-      try
-        scope s {
-          functions : (ServerRequest ->{Async} ServerResponse)^{s}
-          let functions = Server.handler [server stock, server price]
-          app :
-            (ServerRequest ->{Async, Server.Server; Http.ServerError.HttpServerError} ServerResponse)^{s}
-          let app =
-            Http.Router.router Http.Router.config [
-              Http.Router.route (Some Http.Method.POST) Server.path functions,
-              Http.Router.route (Some Http.Method.GET) "/page" page,
-            ]
-          let server_options : Http.Server.ServeOptions = {
-            host = "127.0.0.1"
-            port = 0
-            gracefulShutdownTimeout = None
-          }
-          let server = Http.Server.serve server_options app
-          let base = Http.Server.format_address (Http.Server.address server)
-          Tracer.with_span
-            "visit"
-            options
-            (task {
-              let html = Http.ClientResponse.text (Http.Client.get (base ++ "/page"))
-              Platform.stdout_line ("priced: " ++ show (String.contains "3 at 6" html))
-            })
-          Tracer.with_span
-            "call"
-            options
-            (task {
-              let _ = Server.with_origin base (task { stock "cake" })
-              ()
-            })
+  provide (Otlp.traces { url = collector ++ "/v1/traces"; service_name = "shop" }), layers {
+    try
+      scope s {
+        functions : (ServerRequest ->{Async} ServerResponse)^{s}
+        let functions = Server.handler [server stock, server price]
+        app :
+          (ServerRequest ->{Async, Server.Server; Http.ServerError.HttpServerError} ServerResponse)^{s}
+        let app =
+          Http.Router.router Http.Router.config [
+            Http.Router.route (Some Http.Method.POST) Server.path functions,
+            Http.Router.route (Some Http.Method.GET) "/page" page,
+          ]
+        let server_options : Http.Server.ServeOptions = {
+          host = "127.0.0.1"
+          port = 0
+          gracefulShutdownTimeout = None
         }
-      with
-      | Http.ServerError.ServeError _ -> Platform.stdout_line "serve failed"
-      | Http.ClientError.HttpClientError _ -> Platform.stdout_line "client failed"
-      | Rpc.ClientError message -> Platform.stdout_line ("rpc: " ++ message)
-    }
+        let server = Http.Server.serve server_options app
+        let base = Http.Server.format_address (Http.Server.address server)
+        Tracer.with_span
+          "visit"
+          options
+          (task {
+            let html = Http.ClientResponse.text (Http.Client.get (base ++ "/page"))
+            Platform.stdout_line ("priced: " ++ show (String.contains "3 at 6" html))
+          })
+        Tracer.with_span
+          "call"
+          options
+          (task {
+            let _ = Server.with_origin base (task { stock "cake" })
+            ()
+          })
+      }
+    with
+    | Http.ServerError.ServeError _ -> Platform.stdout_line "serve failed"
+    | Http.ClientError.HttpClientError _ -> Platform.stdout_line "client failed"
+    | Rpc.ClientError message -> Platform.stdout_line ("rpc: " ++ message)
   }
   Platform.stdout_line (names ())
   Platform.stdout_line (same "visit" "flick.render")

@@ -371,3 +371,75 @@ fn fmt_shortens_a_crlf_unicode_file_with_an_error_elsewhere() {
     );
     assert_eq!(written, expected);
 }
+
+const NESTED: &str = "module App.Main exposing (main)
+
+import Host
+
+service Greeter =
+  greet : String ->{} String
+
+service Punctuation =
+  mark : Unit ->{} String
+
+hello : Greeter.Impl
+let hello = { greet = (\"hello \" ++) }
+
+bang : Punctuation.Impl
+let bang = { mark = fun () -> \"!\" }
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  provide Greeter hello {
+    provide Punctuation bang { Host.Console.print_line (Greeter.greet \"you\" ++ Punctuation.mark ()) }
+  }
+";
+
+/// Ordinary `flick fmt` joins the `provide` blocks `[lint] provider-lists`
+/// reports into one list and lays it out; `--check` reports them and writes
+/// nothing, `--layout-only`, `provider-lists = "off"` and a comment between
+/// the blocks keep them nested, and a second run changes nothing.
+#[test]
+fn fmt_joins_nested_provide_blocks_into_one_list() {
+    let dir = common::project(
+        "fmt_provider_lists",
+        &[("flick.toml", &manifest("")), ("src/App/Main.fl", NESTED)],
+    );
+    let main = dir.join("src/App/Main.fl");
+    let read = || fs::read_to_string(&main).expect("read");
+    let (head, _) = NESTED.split_once("let main () =").expect("main");
+    let nested = format!(
+        "{head}let main () = provide Greeter hello {{\n  provide Punctuation bang {{ Host.Console.print_line (Greeter.greet \"you\" ++ Punctuation.mark ()) }}\n}}\n"
+    );
+    let list = format!(
+        "{head}let main () = provide Greeter hello, Punctuation bang {{\n  Host.Console.print_line (Greeter.greet \"you\" ++ Punctuation.mark ())\n}}\n"
+    );
+
+    let check = common::flick_in(&dir, &["fmt", "--check", "--color", "never"]);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&check.stderr).contains("FLICK-P002"));
+    assert_eq!(read(), NESTED, "--check writes nothing");
+
+    assert!((common::flick_in(&dir, &["fmt", "--layout-only"]).status).success());
+    assert_eq!(read(), nested, "--layout-only keeps the blocks");
+
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(read(), list);
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(read(), list, "a second run changes nothing");
+    assert!(common::flick_in(&dir, &["fmt", "--check"]).status.success());
+
+    let commented = NESTED.replace(
+        "  provide Greeter hello {\n",
+        "  provide Greeter hello {\n    // kept apart\n",
+    );
+    fs::write(&main, &commented).expect("write");
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert!(read().contains("{\n  // kept apart\n  provide Punctuation"), "{}", read());
+
+    fs::write(&main, NESTED).expect("write");
+    let off = manifest("\n[lint]\nprovider-lists = \"off\"\n");
+    fs::write(dir.join("flick.toml"), off).expect("write");
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    assert_eq!(read(), nested, "provider-lists = \"off\" keeps the blocks");
+}
