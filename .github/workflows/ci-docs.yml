@@ -1,0 +1,87 @@
+name: Docs checks
+
+on:
+  workflow_call:
+
+jobs:
+  # Build once with fresh WASM. The workspace checks and site build can take
+  # over 40 minutes, leaving too little of an hour for the browser suite.
+  build:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      # the e2e jobs build the same compiler, in the `e2e` profile
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      # version comes from `packageManager` in package.json
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      # the wasm-bindgen CLI `just docs-wasm` installs
+      - uses: actions/cache@v6
+        with:
+          path: target/tools
+          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
+      - name: Resolve latest release tag
+        id: release-tag
+        run: |
+          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      # the latest tagged release's browser compiler, shared with docs.yml
+      - if: steps.release-tag.outputs.tag != ''
+        uses: actions/cache@v6
+        with:
+          path: docs/public/compiler/release
+          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
+      - run: pnpm install --frozen-lockfile
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Install the pinned WASM optimizer
+        run: |
+          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
+          echo "$binaryen/bin" >> "$GITHUB_PATH"
+      - run: just e2e-docs-build
+      - run: tar -cf docs-site.tar docs/dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: docs-site
+          path: docs-site.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  browser:
+    needs: build
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      # the browser the docs' Playwright tests drive
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.64.1
+      - run: pnpm install --frozen-lockfile && pnpm -C docs exec playwright install chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: docs-site
+      - run: tar -xf docs-site.tar
+      - run: pnpm -C docs e2e
