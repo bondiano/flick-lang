@@ -76,6 +76,7 @@ pub fn build_sidecar(
             input.interface,
             input.declarations,
             provenance,
+            &mut referenced_modules,
         )?;
         module_contracts.push(mc);
 
