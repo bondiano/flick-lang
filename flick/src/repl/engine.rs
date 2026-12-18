@@ -27,6 +27,7 @@ pub use super::engine_types::{
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 
 /// Shared interface for REPL execution backends.
 pub trait ReplEngine {
@@ -283,6 +284,15 @@ pub trait ReplEngine {
             message: "`:reload` is not supported by this REPL engine".to_owned(),
             already_reported: false,
         }
+    }
+
+    /// Pins, lists or unpins pure project expressions (`:watch`,
+    /// `:watches`, `:unwatch`); accepted reloads refresh them.
+    fn watch(&mut self, _op: WatchOp, _interrupt: Arc<AtomicBool>) -> WatchReply {
+        WatchReply::Refused(format!(
+            "`:watch` is not supported by the {} REPL engine",
+            self.backend_name()
+        ))
     }
 
     /// Returns the currently accepted project/`:load` revision (`0` when no
