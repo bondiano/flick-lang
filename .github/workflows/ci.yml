@@ -430,6 +430,10 @@ jobs:
           rustc --edition=2024 --test flick-core/src/build/paths.rs -o path-tests.exe
           ./path-tests.exe
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Only the shorter main run seeds Windows. A full portable suite
+          # can finish with too little of its 45 minutes left to upload target/.
+          save-if: ${{ runner.os != 'Windows' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod
