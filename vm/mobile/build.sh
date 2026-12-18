@@ -111,9 +111,10 @@ case "$1" in
       "$flick" test --project "$project" --target vm --runtime mobile --forbid-only
     fi
     compile_image "$sdk_root/tests/probe" "$work/probe.fvm"
+    compile_image "$sdk_root/tests/impure" "$work/impure.fvm"
     "${vm[@]}"
     cc "${common[@]}" "$sdk_root/tests/host.c" "$target/debug/libflick_vm_c.a" \
       -lpthread -ldl -lm -o "$work/host"
-    "$work/host" "$image" "$work/probe.fvm"
+    "$work/host" "$image" "$work/probe.fvm" "$work/impure.fvm"
     ;;
 esac

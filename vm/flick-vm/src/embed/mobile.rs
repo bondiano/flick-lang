@@ -72,15 +72,30 @@ impl MobileApp {
 
         // Validate even the functions we won't call until the first tap.
         let model_type = init.return_type();
-        let normalize = |ty| normalize_type(ty, &vm.session.modules);
+        let normalize = |ty: &Type| normalize_type(ty, &vm.session.modules);
         let commands = Type::app(
             Type::con("Prelude", "List"),
             Type::con("Vm.Canvas", "Command"),
         );
-        if [&viewport, &init, &update, &view]
-            .iter()
-            .any(|f| f.returns_eff())
-            || !matches!(update.param_types(), [event, model]
+        // A curried export may perform effects even if its result isn't an Eff.
+        for export in [&viewport, &init, &update, &view] {
+            let mut ty = normalize(&export.scheme);
+            while let Type::Fun {
+                effects: None,
+                result,
+                ..
+            } = ty
+            {
+                ty = normalize(&result);
+            }
+            if matches!(ty, Type::Fun { .. }) || export.returns_eff() {
+                return Err(EmbedError::HostError(format!(
+                    "{module}.{} must be a pure function",
+                    export.name
+                )));
+            }
+        }
+        if !matches!(update.param_types(), [event, model]
                 if normalize(event) == Type::con("Vm.Touch", "Touch") && &normalize(model) == model_type)
             || update.return_type() != model_type
             || !matches!(view.param_types(), [model] if &normalize(model) == model_type)

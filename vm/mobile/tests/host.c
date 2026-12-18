@@ -17,7 +17,6 @@ static flick_mobile_t *load(const char *path) {
     fclose(file);
     flick_mobile_t *game = flick_mobile_new(bytes, (size_t)size);
     free(bytes);
-    assert(game);
     return game;
 }
 
@@ -93,7 +92,7 @@ static void check_pointer(flick_mobile_t *app) {
 }
 
 int main(int argc, char **argv) {
-    assert(argc == 3);
+    assert(argc == 4);
     size_t length = 123;
     assert(!flick_mobile_new(NULL, 0));
     assert(!flick_mobile_frame(NULL, &length) && length == 0);
@@ -101,7 +100,11 @@ int main(int argc, char **argv) {
     assert(flick_mobile_pointer(NULL, FLICK_MOBILE_DOWN, 10, 10) == FLICK_MOBILE_ERROR);
     flick_mobile_free(NULL);
 
+    // Reject the effectful update during load, before creating any live handle.
+    assert(!load(argv[3]));
+    assert(flick_vm_global_live_handles() == 0);
     flick_mobile_t *game = load(argv[1]);
+    assert(game);
     const uint8_t *frame = flick_mobile_frame(game, &length);
     assert(frame && length >= 8 && word(frame) && word(frame + 4));
     assert(!flick_mobile_frame(game, NULL));
@@ -110,6 +113,7 @@ int main(int argc, char **argv) {
     assert(frame && length >= 8);
 
     flick_mobile_t *probe = load(argv[2]);
+    assert(probe);
     assert(flick_vm_global_live_handles() == 2);
     assert(flick_mobile_tap(probe, 240, 1) && flick_mobile_tap(probe, -1, 0));
     check_counter(probe, "Tap 0");
