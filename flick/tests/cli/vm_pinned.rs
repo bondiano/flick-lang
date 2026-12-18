@@ -216,8 +216,9 @@ fn the_next_build_repairs_what_interrupted_ones_left() {
 }
 
 /// A flipped byte, a truncated object and the bytes of another object in
-/// place of an interface or of the image: the program misses, and the next
-/// build restores what a run without the store prints.
+/// place of an interface or of the image: the program misses, the bad bytes
+/// are set aside, and the next build restores what a run without the store
+/// prints.
 #[test]
 fn a_damaged_object_misses_until_the_next_build_restores_the_clean_run() {
     let dir = project(
@@ -246,9 +247,22 @@ fn a_damaged_object_misses_until_the_next_build_restores_the_clean_run() {
         let truncated = whole[..whole.len() / 2].to_vec();
         for damaged in [flipped, truncated, other.clone()] {
             fs::write(target, &damaged).expect("a damaged object");
-            let missed = run(&dir, &store, &root, &[]);
+            let missed = run(&dir, &store, &root, &["--timings"]);
             assert_eq!((missed.0, missed.1.as_str()), (Some(1), ""), "{}", missed.2);
-            assert!(missed.2.contains("FLICK-P012"), "{}", missed.2);
+            for said in [
+                "FLICK-P012",
+                "the store is corrupt",
+                "build it again with `--store`",
+                "Rejected as damaged: store object ",
+            ] {
+                assert!(missed.2.contains(said), "{said}: {}", missed.2);
+            }
+            assert!(!target.exists(), "set aside");
+            let held = fs::read_dir(store.join("cas/v1/quarantine")).expect("a quarantine");
+            let held: Vec<_> = held.map(|e| fs::read(e.expect("held").path())).collect();
+            assert!(held.iter().flatten().any(|bytes| *bytes == damaged));
+            let again = run(&dir, &store, &root, &[]);
+            assert_eq!((again.0, again.1.as_str()), (Some(1), ""), "{}", again.2);
             assert_eq!(pin(&dir, &store), root, "the same root");
             assert_eq!(fs::read(target).expect("an object"), whole);
             assert_eq!(run(&dir, &store, &root, &[]), clean);

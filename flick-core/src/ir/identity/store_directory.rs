@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! <root>/cas/v1/objects/<first digest byte>/<wire address>
+//! <root>/cas/v1/quarantine/<wire address>-<process>-<n>
 //! <root>/actions/v1/<first digest byte>/<action key>
 //! ```
 //!
@@ -23,6 +24,10 @@
 //! that the next put repairs. A root the process cannot write still serves
 //! its objects, and every put fails, so the caller computes without the
 //! store.
+//!
+//! A read that finds other bytes than the object moves the file into
+//! `quarantine`, where it stays a week for inspection, so later reads miss
+//! until a put keeps the object again.
 
 #[cfg(test)]
 use std::cell::RefCell;
@@ -44,6 +49,9 @@ const STAGING: &str = ".staging-";
 /// also covers the moment between creating the file and locking it.
 const ABANDONED: Duration = Duration::from_hours(1);
 
+/// How long a sweep keeps the bad bytes a read set aside.
+const QUARANTINED: Duration = Duration::from_hours(7 * 24);
+
 /// The size past which a file is no action record: a record holds two
 /// addresses.
 const RECORD_LIMIT: u64 = 1024;
@@ -54,6 +62,7 @@ static NEXT_STAGING: AtomicU64 = AtomicU64::new(0);
 #[derive(Clone, Debug)]
 pub struct DirectoryHost {
     objects: PathBuf,
+    quarantine: PathBuf,
     actions: PathBuf,
 }
 
@@ -65,16 +74,19 @@ impl DirectoryHost {
 
     /// The store under `root`. Nothing is created until the first put.
     pub fn new(root: &Path) -> Self {
+        // `cas` keeps the objects apart from other caches under the root
+        let cas = root.join("cas").join(Self::LAYOUT);
         Self {
-            // `cas` keeps the objects apart from other caches under the root
-            objects: root.join("cas").join(Self::LAYOUT).join("objects"),
+            objects: cas.join("objects"),
+            quarantine: cas.join("quarantine"),
             actions: root.join("actions").join(Self::ACTION_LAYOUT),
         }
     }
 
-    /// Removes the staging files that killed writers left. Puts never wait
-    /// on it; call it from time to time, for example when collecting garbage.
-    /// Any failure leaves the file to the next sweep.
+    /// Removes the staging files that killed writers left and what reads
+    /// set aside a week ago. Puts never wait on it; call it from time to
+    /// time, for example when collecting garbage. Any failure leaves the
+    /// file to the next sweep.
     pub fn sweep(&self) {
         let shards = [&self.objects, &self.actions].into_iter();
         for shard in shards.flat_map(fs::read_dir).flatten().flatten() {
@@ -85,6 +97,23 @@ impl DirectoryHost {
                 }
             }
         }
+        for entry in fs::read_dir(&self.quarantine)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if older(
+                entry.metadata().and_then(|meta| meta.modified()),
+                QUARANTINED,
+            ) {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+
+    /// Where reads set aside bad bytes.
+    pub fn quarantine_dir(&self) -> &Path {
+        &self.quarantine
     }
 
     /// Where the object `id` names is kept.
@@ -125,12 +154,15 @@ fn holds(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     Ok(kept == bytes)
 }
 
+/// Whether a file last changed at `modified` is at least `age` old.
+fn older(modified: io::Result<SystemTime>, age: Duration) -> bool {
+    modified.is_ok_and(|at| at.elapsed().is_ok_and(|elapsed| elapsed >= age))
+}
+
 /// Removes the staging file at `path` if it is old and no writer holds its
 /// lock; the age is read again under the lock in case a writer reused the name.
 fn remove_abandoned(path: &Path) {
-    let old = |modified: io::Result<SystemTime>| {
-        modified.is_ok_and(|at| at.elapsed().is_ok_and(|age| age >= ABANDONED))
-    };
+    let old = |modified| older(modified, ABANDONED);
     if let Ok(file) = File::options().write(true).open(path)
         && old(file.metadata().and_then(|meta| meta.modified()))
         && file.try_lock().is_ok()
@@ -169,6 +201,33 @@ impl StoreHost for DirectoryHost {
 
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
         publish(&self.path(id), bytes)
+    }
+
+    /// Moves the file into `quarantine`, then compares: a peer's
+    /// replacement caught between the read and the move goes back, so a
+    /// valid object never stays there, and nothing is tried twice.
+    fn quarantine(&self, id: ContentId, bad: &[u8]) -> io::Result<()> {
+        let path = self.path(id);
+        let name = path.file_name().expect("an object has a name");
+        let n = NEXT_STAGING.fetch_add(1, Ordering::Relaxed);
+        let held = (self.quarantine).join(format!("{}-{}-{n}", name.display(), process::id()));
+        fs::create_dir_all(&self.quarantine)?;
+        match fs::rename(&path, &held) {
+            // another reader set it aside first
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            moved => moved?,
+        }
+        if holds(&held, bad)? {
+            // the stay counts from now, not from when the bytes were written
+            let now = SystemTime::now();
+            let _ = File::options()
+                .write(true)
+                .open(&held)
+                .and_then(|f| f.set_modified(now));
+            return Ok(());
+        }
+        publish(&path, &fs::read(&held)?)?;
+        fs::remove_file(&held)
     }
 }
 
