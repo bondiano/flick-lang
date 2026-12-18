@@ -11,6 +11,7 @@ use flick_core::diagnostics::Severity;
 use flick_core::project::normalize;
 use flick_vm::stdlib::with_host_interrupt;
 
+use super::engine::notify_execution_start;
 use super::engine_types::EngineResponse;
 use super::vm_breakpoints::error;
 use super::vm_engine::VmReplEngine;
@@ -100,6 +101,7 @@ impl VmReplEngine {
         }
         let color = self.print_options.color;
         let sources = self.session.sources();
+        notify_execution_start();
         let run = with_host_interrupt(Arc::clone(interrupt), || {
             run_compiled(&setup, &compilation, &options, color, sources)
         });

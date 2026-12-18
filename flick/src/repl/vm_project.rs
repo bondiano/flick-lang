@@ -22,7 +22,7 @@ use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
-use crate::sources::FsHost;
+use crate::sources::{self, FsHost};
 use crate::vm::lower;
 
 /// Project, reload, and `let!` replay state owned by [`VmReplEngine`].

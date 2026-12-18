@@ -27,6 +27,7 @@ mod conformance_tests;
 pub(crate) use flick_core::repl::debug_command;
 mod dispatch;
 mod dispatch_inspect;
+mod dispatch_runtime;
 pub mod editor;
 pub mod engine;
 mod engine_types;
@@ -97,6 +98,8 @@ mod vm_test;
 pub mod watch;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
+#[cfg(any(feature = "vm", test))]
+mod worker_dispatch;
 #[cfg(any(feature = "vm", test))]
 mod worker_engine;
 #[cfg(any(feature = "vm", test))]
