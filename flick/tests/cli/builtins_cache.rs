@@ -5,6 +5,8 @@ use crate::common;
 
 #[path = "builtins_cache/backend.rs"]
 mod backend;
+#[path = "builtins_cache/damaged.rs"]
+mod damaged;
 #[path = "builtins_cache/go.rs"]
 mod go;
 

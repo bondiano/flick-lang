@@ -116,8 +116,11 @@ pub(super) fn restore(dir: &Path, root: &str, release: bool) -> Result<VmImage, 
         )
     })?;
     let store = ContentStore::new(DirectoryHost::new(dir));
+    // a missing or damaged object is set aside; building the program again
+    // with `--store` keeps it anew
+    let again = "; build it again with `--store`";
     resolve_program(&store, address, DecodeLimits::DEFAULT)
-        .map_err(|error| failed(format!("cannot restore program {root}: {error}")))?;
+        .map_err(|error| failed(format!("cannot restore program {root}: {error}{again}")))?;
     let hit = match store.resolve_action(image_key(root, release)) {
         Ok(hit) => hit,
         Err(ActionError::Unrecorded) => {
@@ -127,7 +130,7 @@ pub(super) fn restore(dir: &Path, root: &str, release: bool) -> Result<VmImage, 
                 format_hash(&compiler_hash()),
             )));
         }
-        Err(error) => return Err(failed(format!("program {root}: {error}"))),
+        Err(error) => return Err(failed(format!("program {root}: {error}{again}"))),
     };
     let bytes = (hit.outputs.get(IMAGE))
         .and_then(VerifiedObject::payload)

@@ -30,7 +30,7 @@ mod cleanup;
 #[cfg(feature = "wasm-backends")]
 pub(crate) mod go_templates;
 mod signed;
-mod verified;
+pub(crate) mod verified;
 pub use cleanup::{remove_recorded, validate_record};
 
 pub use signed::{Signed, missed, path as inputs_path};

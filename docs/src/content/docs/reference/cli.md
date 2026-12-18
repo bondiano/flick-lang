@@ -391,6 +391,14 @@ twenty; with `--diagnostics json` the event has `module-cache`, each entry a
 its value. `cache-misses` explains why a whole build was not taken from the
 build cache; these reasons explain the checking of each module.
 
+Every saved build, module and file of the built-in modules carries a
+checksum over its kind, its key and its bytes. An entry with a changed
+byte, one cut short and one saved under another key are never used: the
+command checks or builds again and its next save replaces the entry.
+`Rejected as damaged:` in the human report, and `rejected` in the event,
+names each such entry and why, as it does an object of a `--store` that a
+run of the VM [set aside](../vm/).
+
 Explicit `build` and `build --watch` show one updating line with the current
 phase and elapsed time when stderr is a TTY, `TERM` is not `dumb`, and `CI` is
 unset. Pipes, CI and dumb terminals get one line per phase, without animation.
