@@ -94,6 +94,14 @@ pub struct HotSwapTarget {
 pub enum ReloadPlan {
     /// No loaded module changed; all tracked modules were reused from cache.
     Unchanged { reused_modules: Vec<String> },
+    /// Only test files changed. Nothing in the session runs them, so the plan
+    /// already accepted them as `revision`.
+    TestsAccepted {
+        revision: ProjectRevision,
+        /// The changed test files, as the host shows them.
+        files: Vec<String>,
+        reused_modules: Vec<String>,
+    },
     /// Re-checking failed; the previous loaded versions remain active.
     CompileError {
         diagnostics: Vec<Diagnostic>,
@@ -232,7 +240,16 @@ impl Session {
         }
 
         if changed_modules.is_empty() {
-            return ReloadPlan::Unchanged { reused_modules };
+            let files = self.changed_tests();
+            if files.is_empty() {
+                return ReloadPlan::Unchanged { reused_modules };
+            }
+            let revision = self.commit_loaded_compilation(&compilation);
+            return ReloadPlan::TestsAccepted {
+                revision,
+                files,
+                reused_modules,
+            };
         }
         if !incompatible.is_empty() {
             let dependent_phrases =

@@ -72,6 +72,8 @@ Files and session settings
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :test [--list] [--filter TEXT] [--seed N] [PATHS]
+                         Run the project's tests of the accepted revision
   :module [M|-]          Focus a module or reset focus
   :redef <decl>          Hot-swap an existing definition
   :migrate <cell> <fn>   Atomically migrate the contents of a live cell

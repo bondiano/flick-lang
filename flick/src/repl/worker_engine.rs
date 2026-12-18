@@ -443,6 +443,16 @@ where
         })
     }
 
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.call_response(&format!(":test {args}"), Some(&interrupt), |reply| {
+            WorkerRequest::RunTests {
+                args: args.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                reply,
+            }
+        })
+    }
+
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.call_response(&format!(":alloc {args}"), Some(&interrupt), |reply| {
             WorkerRequest::MeasureAlloc {

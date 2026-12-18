@@ -222,7 +222,7 @@ where
             dispatch_project_command(engine, cmd, rest, confirm_reader, state, stdout, stderr)
         }
         ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":restart" | ":rerun"
-        | ":compare" | ":time" | ":alloc" | ":profile" => {
+        | ":compare" | ":time" | ":test" | ":alloc" | ":profile" => {
             dispatch_runtime_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
         other => dispatch_debug_command(engine, other, rest, state, stdout, stderr, interrupt),
@@ -403,6 +403,12 @@ where
             let outcome = engine.measure_time(rest, Arc::clone(interrupt));
             interrupt.store(false, Ordering::Release);
             write_notices(engine.replay_notices(), stderr)?;
+            finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
+        }
+        ":test" => {
+            interrupt.store(false, Ordering::Release);
+            let outcome = engine.run_tests(rest, Arc::clone(interrupt));
+            interrupt.store(false, Ordering::Release);
             finish_response(outcome, engine.interrupt_note(), state, stdout, stderr)
         }
         ":alloc" => {

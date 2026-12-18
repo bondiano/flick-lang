@@ -344,6 +344,14 @@ pub trait ReplEngine {
         }
     }
 
+    /// Runs the project's tests as the accepted revision has them (`:test`).
+    fn run_tests(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!("not available on {}", self.backend_name()),
+        }
+    }
+
     /// Measures exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
     fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
         EngineResponse::Error {

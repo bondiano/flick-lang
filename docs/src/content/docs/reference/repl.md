@@ -401,6 +401,17 @@ backends:
   cleanly so the previously accepted revision, loaded interfaces, and live VM
   bindings remain usable. `:reload!` confirms a full reload and `--watch`
   auto-reloads saved edits.
+- **Project tests**: `:test` runs the project's tests on the VM with the
+  runner of `flick test --target vm`, and takes its options: `--list`,
+  `--filter <text>`, `--seed <n>`, `--timeout <duration>`, `--forbid-only`,
+  `--reporter human|json`, `--vm-tier`, `--native on|off`,
+  `--no-native-overrides` and test file paths. It tests the accepted revision
+  (`tests of rev N`): a test file edited after it runs as accepted until a
+  `:reload` accepts the change, and `:test` notes when the files differ from
+  it. The tests run in VMs of their own, so a run leaves `it`, the session's
+  bindings and its `:bg` jobs as they were; `--list` and `--filter` start no
+  other test. `Ctrl-C` interrupts the running test, which the report marks
+  `interrupted`; a failed or interrupted run is an error of the phrase.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
   tasks when the replacement scheme subsumes the old one); `:set redef-mode
@@ -736,6 +747,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
 | `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
 | `:reload!` | — | Confirm a full reload, replay session declarations, and advance the project revision (`rev N`). |
+| `:test [options] [paths]` | — | Run the project's tests of the accepted revision as `flick test --target vm` does. |
 | `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
 | `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
 | `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |

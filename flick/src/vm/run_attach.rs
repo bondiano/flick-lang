@@ -80,16 +80,20 @@ pub(super) fn render_ffi_link_error(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let diagnostic = match err.decl_span {
+    report::render(global, sources, &[ffi_link_diagnostic(err, sources)]);
+    ExitCode::from(1)
+}
+
+/// `err` placed at the foreign declaration it names, when that is in `sources`.
+pub(super) fn ffi_link_diagnostic(err: &FfiLinkError, sources: &SourceMap) -> Diagnostic {
+    match err.decl_span {
         Some(s) if (s.file as usize) < sources.files().count() => Diagnostic::error(
             codes::P012,
             err.to_string(),
             Span::new(FileId::new(s.file), s.start, s.end),
         ),
         _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
-    };
-    report::render(global, sources, &[diagnostic]);
-    ExitCode::from(1)
+    }
 }
 
 #[expect(clippy::too_many_arguments, reason = "CLI attach execution inputs")]

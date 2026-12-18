@@ -88,8 +88,10 @@ impl VmReplEngine {
         match discovered {
             Ok(Some(project)) => {
                 let roots = discover_project_roots(&project);
+                let tests = sources::test_files(&project);
                 let host_arc = Arc::new(host);
                 engine.session = Session::with_project(project, sources, host_arc, "vm");
+                engine.session.set_test_roots(&tests);
                 match engine.session.prepare_project_files(&roots) {
                     Ok(prepared) => {
                         if let Err(err) =

@@ -25,19 +25,31 @@ use super::vm_errors;
 use super::vm_project::{
     collect_compilation_value_entries, discover_project_roots, format_module_list,
 };
+use crate::sources;
 use crate::vm::lower;
 
 impl VmReplEngine {
     pub(super) fn reload_impl(&mut self, mode: ReloadMode) -> ReloadOutcome {
-        let fresh_roots = self
-            .session
-            .has_external_project()
-            .then(|| discover_project_roots(self.session.project()));
+        let fresh_roots = self.session.has_external_project().then(|| {
+            let tests = sources::test_files(self.session.project());
+            self.session.set_test_roots(&tests);
+            discover_project_roots(self.session.project())
+        });
         if mode == ReloadMode::ForceFull {
             return self.execute_full_reload(fresh_roots.as_deref());
         }
         match self.session.plan_reload_with_roots(fresh_roots.as_deref()) {
             ReloadPlan::Unchanged { .. } => ReloadOutcome::Unchanged,
+            ReloadPlan::TestsAccepted {
+                revision,
+                files,
+                reused_modules,
+            } => ReloadOutcome::HotSwapped {
+                summary: format!("accepted test files {} ({revision})", files.join(", ")),
+                revision,
+                changed_modules: Vec::new(),
+                reused_modules,
+            },
             ReloadPlan::CompileError {
                 diagnostics,
                 already_reported,

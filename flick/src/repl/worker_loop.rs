@@ -104,6 +104,11 @@ pub(super) enum WorkerRequest {
         interrupt: Arc<AtomicBool>,
         reply: Sender<Result<EngineResponse, String>>,
     },
+    RunTests {
+        args: String,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
     MeasureAlloc {
         args: String,
         interrupt: Arc<AtomicBool>,
@@ -524,6 +529,14 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.measure_time(&args, interrupt))),
+        ),
+        WorkerRequest::RunTests {
+            args,
+            interrupt,
+            reply,
+        } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.run_tests(&args, interrupt))),
         ),
         WorkerRequest::MeasureAlloc {
             args,
