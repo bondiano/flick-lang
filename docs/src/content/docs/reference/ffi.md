@@ -539,7 +539,7 @@ the compiler it is built with.
 
 ## The vm target
 
-On [`--target vm`](../vm/) (with the `ffi` Cargo feature on Unix), `foreign` bindings with
+On [`--target vm`](../vm/) (with the `ffi` Cargo feature, on Linux, macOS and Windows), `foreign` bindings with
 `from "<library>" "<symbol>"` call native C shared libraries in-process through
 `libffi` and the [`flick/vm` value ABI table](#flickvm-value-abi) (`flick.c-ffi@0.1.0`),
 while `from "plugin:<id>" "<name>"` continues to bind sandboxed
@@ -550,27 +550,37 @@ while `from "plugin:<id>" "<name>"` continues to bind sandboxed
 @c "struct"
 type Vec2 = Vec2 Float Float
 
-@c from "./libgeom" "geom_ctx_free"
+@c from "./geom" "geom_ctx_free"
 type GeomCtx
 
 geom_ctx_new : Int ->{} GeomCtx
-foreign geom_ctx_new from "./libgeom" "geom_ctx_new"
+foreign geom_ctx_new from "./geom" "geom_ctx_new"
 
 geom_ctx_take : GeomCtx ->{} Int
-foreign geom_ctx_take from "./libgeom" "geom_ctx_take"
+foreign geom_ctx_take from "./geom" "geom_ctx_take"
   owned 0
 
 geom_scale : Vec2 -> Float -> Vec2
-foreign pure geom_scale from "./libgeom" "geom_scale"
+foreign pure geom_scale from "./geom" "geom_scale"
 
 geom_fold : Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
-foreign geom_fold from "./libgeom" "geom_fold"
+foreign geom_fold from "./geom" "geom_fold"
 ```
 
 - **Load-time symbol resolution:** every referenced shared library and C function
-  or finalizer symbol is opened via `dlopen` and resolved via `dlsym` when the
-  program loads, before `main` or any test runs. A missing library or symbol
-  fails at load time with `FLICK-P012` at the binding's span, never mid-run.
+  or finalizer symbol is opened and resolved (`dlopen`/`dlsym` on Unix,
+  `LoadLibraryExW`/`GetProcAddress` on Windows) when the program loads, before
+  `main` or any test runs. A missing library or symbol fails at load time with
+  `FLICK-P012` at the binding's span, never mid-run.
+- **Library paths:** a library starting with `./` or `../` is relative to the
+  directory of the declaring source file. Without an extension, the platform's
+  file name is tried too: `./geom` loads `geom`, else `geom.so` (`.dylib`,
+  `.dll`), else `libgeom.so` (`libgeom.dylib`), so one declaration finds
+  `libgeom.so` on Linux, `libgeom.dylib` on macOS and `geom.dll` on Windows.
+  Any other library name goes to the system loader's search (`libm.so.6`,
+  `kernel32`). A library written in Rust is an ordinary `cdylib` crate of
+  `#[unsafe(no_mangle)] extern "C"` functions, with no Flick-specific SDK
+  ([`vm/tests/ffi-sample`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/ffi-sample)).
 - **`@c "struct"` by value:** a non-parameterized single-constructor product
   `type` (positional or closed-record variant) marked `@c "struct"` passes and
   returns by value using natural C alignment and written declaration field order.
@@ -587,7 +597,7 @@ foreign geom_fold from "./libgeom" "geom_fold"
   zeroed storage to C and raises a defect on the owning VM when the call returns.
   Bare closures (`a -> b`) and `catch` are refused (`FLICK-F013`, `FLICK-F001`).
 - **Sandbox and non-`ffi` builds:** revoking `Capability::Ffi` (`flick-vm run --deny ffi`
-  or `--deny-capability ffi`) blocks native C bindings before `dlopen`. On
+  or `--deny-capability ffi`) blocks native C bindings before any library is loaded. On
   `wasm32` (`flick-vm-wasm`) and builds without the `ffi` feature, native C
   bindings are rejected during target checking with `FLICK-P012` at the binding span.
 

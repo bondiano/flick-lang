@@ -44,7 +44,7 @@ impl fmt::Display for MissingService {
         }
         f.write_str(match self.service {
             Service::HttpListener => ". Use the server or dev runtime with the `http` feature",
-            Service::NativeFfi => ". Use a Unix runtime built with `ffi` for native C FFI",
+            Service::NativeFfi => ". Use a native runtime built with `ffi` for native C FFI",
             Service::VmPlugins => ". Use the dev CLI with VM plugins and the matching package",
             Service::HostBridge => ". Use a native dev runtime with the `ffi` feature",
             Service::NativeHost => ". Use a native runtime built with `native-host`",
