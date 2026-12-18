@@ -28,7 +28,7 @@ use super::address::{
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
     SourceHash, SpecializationKey, TypeHash, domain_name,
 };
-use super::cbor::{CborValue, DecodeLimits, FrameError, encode_frame, verify_frame};
+use super::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame, verify_frame};
 
 /// The address of an immutable object: a typed address of any domain except
 /// the keys of computations.
@@ -135,6 +135,16 @@ impl VerifiedObject {
     /// The framed canonical CBOR `[domain, schema, payload]`.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// The octets a [`from_payload`](Self::from_payload) object wraps, or
+    /// `None` for an object whose payload is not a byte string.
+    #[must_use]
+    pub fn payload(&self) -> Option<Vec<u8>> {
+        let address = self.id.0;
+        let domain = domain_name(address.domain()).expect("an address has a known domain");
+        let frame = decode_frame(&self.bytes, domain, address.schema(), VERIFY).ok()?;
+        frame.payload.as_bytes().map(<[u8]>::to_vec)
     }
 }
 

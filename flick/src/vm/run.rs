@@ -162,6 +162,9 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
         report::render(global, &SourceMap::default(), &[diag]);
         return ExitCode::from(2);
     }
+    if options.backend_options.contains_key("program") {
+        return super::run_image::run_pinned(options, global);
+    }
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let run_source = match resolve_source(&host, &mut sources, options, global) {

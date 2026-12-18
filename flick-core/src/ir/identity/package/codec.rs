@@ -43,11 +43,7 @@ pub(super) fn encode(
     };
     let payload = CborValue::Array(vec![
         identity,
-        CborValue::Array(vec![
-            CborValue::Unsigned(SemanticProfile::VERSION),
-            CborValue::from(manifest.semantics.ir.as_str()),
-            CborValue::Unsigned(u64::from(manifest.semantics.interface)),
-        ]),
+        encode_semantics(&manifest.semantics),
         encode_map(&manifest.modules),
         encode_map(&manifest.dependencies),
         CborValue::Array(manifest.plugins.iter().map(encode_plugin).collect()),
@@ -128,7 +124,17 @@ fn is_valid_version(version: &str) -> bool {
     !version.is_empty() && !version.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
-fn decode_semantics(value: &CborValue) -> Result<SemanticProfile, ManifestError> {
+pub(in crate::ir::identity) fn encode_semantics(semantics: &SemanticProfile) -> CborValue {
+    CborValue::Array(vec![
+        CborValue::Unsigned(SemanticProfile::VERSION),
+        CborValue::from(semantics.ir.as_str()),
+        CborValue::Unsigned(u64::from(semantics.interface)),
+    ])
+}
+
+pub(in crate::ir::identity) fn decode_semantics(
+    value: &CborValue,
+) -> Result<SemanticProfile, ManifestError> {
     match items(value, "expected a semantic profile")? {
         [CborValue::Unsigned(SemanticProfile::VERSION), ir, interface] => {
             let (Some(ir), Some(interface)) = (
@@ -150,7 +156,7 @@ fn decode_semantics(value: &CborValue) -> Result<SemanticProfile, ManifestError>
     }
 }
 
-fn encode_map(entries: &BTreeMap<String, ManifestHash>) -> CborValue {
+pub(in crate::ir::identity) fn encode_map(entries: &BTreeMap<String, ManifestHash>) -> CborValue {
     CborValue::Array(
         entries
             .iter()
@@ -161,7 +167,7 @@ fn encode_map(entries: &BTreeMap<String, ManifestHash>) -> CborValue {
     )
 }
 
-fn decode_map(
+pub(in crate::ir::identity) fn decode_map(
     value: &CborValue,
     field: &'static str,
 ) -> Result<BTreeMap<String, ManifestHash>, ManifestError> {

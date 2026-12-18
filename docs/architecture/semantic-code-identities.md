@@ -1659,8 +1659,8 @@ compilation checked of it. `reconstruct_package` reads a snapshot back from a
 reference, the present libraries and, the same way, every dependency. A
 missing object is `PackageError::Dangling` with the package and its place,
 such as `modules[Lib]`, and a module manifest named as a package is a frame
-error. No CLI command reads package manifests yet; program closures from
-pinned entry points (CACI-08.3) are its first consumer.
+error. Program manifests (CACI-08.3) are their first consumer, through
+`flick build --target vm --store`.
 [Package tests](../../flick-core/src/ir/identity/package_tests.rs)
 
 The golden fixture [`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)
@@ -1672,4 +1672,137 @@ derives the root from the manifest bytes alone; both packages share it.
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::package_tests -- --nocapture
 python3 tools/semantic-identity/verify_vectors.py
+```
+
+## Program manifests (CACI-08.3, v1)
+
+A program manifest pins a whole program from its entry points: the snapshot
+of each package it loads, the manifest of each of its modules in the order
+they initialize and each entry point. It is a store object under a
+`ManifestHash` (tag 15) whose bytes are the frame
+`["flick:program-manifest:v1", 1, payload]`; its address is the program's
+root.
+[Program API](../../flick-core/src/ir/identity/program.rs)
+
+```text
+payload = [semantics, packages, modules, entrypoints]
+semantics = [1, ir_version, interface_version]   // as in a package manifest
+package = [name, package_snapshot]               // sorted by name
+module = [module_name, module_manifest]          // initialization order
+entry = [module, name, def_id, [code_group, member] | null]  // sorted by module, name
+```
+
+- **Entry points.** An entry is its module, its exported value and that
+  value's `DefId`, plus its `CodeRef` when the closed code has one. The RFC's
+  `entrypoints: Vec<CodeRef>` cannot pin a `main` that calls a builtin such as
+  `Platform.stdout_line`: a definition reaching code without a canonical body
+  is withheld from closed code (D08), so its entry has no `CodeRef`. The
+  module manifest of the entry's module pins its body either way.
+- **Initialization order.** Each module comes after the modules it imports,
+  starting from the entries' modules, then the rest in compilation order.
+  The order is part of the root.
+- **One snapshot per module.** A module listed under one address and pinned
+  by its package under another is `ProgramError::Mixed`, so a root never
+  mixes two versions of a package.
+- **What the root leaves out.** Builtins and standard library natives have no
+  store object; the semantic profile and, for an image, the VM toolchain in
+  the image's action key pin them. Build options belong to the build manifest
+  (CACI-08.4).
+
+`project::program_manifest` builds the manifest from one materialized
+compilation, on top of `project::package_manifests` (CACI-08.2) for the
+packages and `build_module_manifest` (CACI-08.1) for a module no package
+pins. `publish_program` stores the objects, checks the whole closure and
+only then stores the root. `resolve_program` reads a root back from a
+`ContentStore` alone: every package through `reconstruct_package`, every
+module manifest with every object it references, the entry exports and the
+code groups each entry's code reaches. The first failure in that fixed order
+is the result, so a broken closure gives the same error for any store
+contents and fill order:
+
+| Failure | Error |
+| --- | --- |
+| A package snapshot, or something it reaches, is missing | `Package { name, error: PackageError::Dangling { package, location, id } }`, naming the package that lacks it, such as `lib`'s `dependencies[base]` |
+| A module manifest or one of its objects is missing | `Dangling { place: Module(..), id }` or `Module { module, error }` |
+| A code group is missing | `Dangling { place: Code(group), id }` |
+| An object of another kind: a module manifest named as a package, a package snapshot named as a module, a package snapshot named as a root | `Package { error: Manifest(..) }`, `Module { .. }` or `Manifest(..)`, the frame's domain error |
+| A module pinned apart from its package | `Mixed { module, program, package }` |
+| An entry its module does not export | `Entry { module, name }` |
+
+Errors print an address as the 72 hexadecimal digits of its wire form, the
+name of its object file in a directory store.
+
+### Restoring and running an old program
+
+`flick build --target vm --store DIR` pins each entry's program into the
+directory store `DIR` and publishes its `.fvm` image as an action result
+(CACI-02.4) under the provider `flick:vm-image:v1`, keyed on the root, the
+VM's `compiler_hash` and `memory_ir_hash` and the profile. It prints
+`<entry> <root>`. `flick run --target vm --store DIR --program ROOT` resolves
+the root, then the image's action, then verifies the image the way every
+`.fvm` load does and runs it on the selected tier. The checkout is not read.
+[CLI](../../flick/src/vm/pin.rs)
+
+Pinning needs `[package]`: package origins need a root package name. A
+build with `--store` bypasses the build cache, which returns before
+emission. The image stays a cached result, not part of the root: a later VM
+build that cannot read an old image misses and asks for a rebuild with
+`--store`, and the root still names the same program.
+
+The identity layer had a gap this closed: a sidecar pruned its provenance to
+the modules the IR names, and IR types erase effect rows, so a module whose
+export names `Host.Console` only in its signature had no module manifest.
+Contract building now records every module whose provenance it reads,
+re-exported entities and modules included.
+
+### State of modules that share code
+
+Two modules with the same source share their body objects in the store, but
+each has its own module manifest, its own `DefId`s and its own initialization
+entry. The VM keys a global by its name, not by its initializer's code, so
+two globals whose initializers are the same `CodeId` each run that code and
+hold their own value; a fresh run of the same image bytes starts from fresh
+state. No VM change was needed, so the reference model and Lean are
+unaffected; restoring a program is equality of bytes, which the store
+already checks.
+
+### Evidence
+
+| Acceptance | Test |
+| --- | --- |
+| Restore an old program after repointing and deleting its sources, and observe its original output | `program_tests::a_program_restores_from_its_root_and_store_after_its_sources_change_and_go`, `cli::vm_pinned::an_old_pinned_program_runs_from_its_store_after_its_sources_go` (every tier) |
+| A missing transitive dependency or an object of another kind is one reproducible error | `program_tests::broken::*`, `cli::vm_pinned::a_store_missing_part_of_a_closure_runs_nothing` |
+| Two modules from the same code initialize apart and keep their own state | `program_tests::shared::modules_with_the_same_code_share_its_objects_and_initialize_apart`, `flick-vm` test `shared_code_instances` (every tier, `Ref` cells) |
+
+The restore test prints the closure it reached, by kind, for the base → lib →
+app fixture, the root aside: 6 manifests (3 package, 3 module), 6
+interfaces, 3 bodies, 3 code groups and 3 artifacts.
+
+Measured with a debug `flick` on the two-module `[package]` app of the CLI
+test, std 0.3.0, three runs each:
+
+| Path | Time |
+| --- | --- |
+| Clean: `flick run --target vm` from source | 570 ms |
+| Clean: `flick build --target vm`, build cache warm | 22 ms |
+| Pin, empty store (cold) | 600 ms |
+| Pin, store already holding the closure (warm) | 580 ms |
+| Restore and run: `flick run --store --program` | 78 ms |
+
+The store held 55 objects, 49,080 bytes. Edits and their roots:
+
+| Edit | Root |
+| --- | --- |
+| Rebuild, README added | same |
+| `greeting`'s body | new |
+| `main`'s body | new |
+| A comment line in a module | new: module manifests pin source spans |
+| `[package] version` | new |
+| `--profile release` | same root; the image action misses until built with that profile |
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test -p flick-core --lib ir::identity::program_tests -- --nocapture
+cargo test -p flick --test cli vm_pinned
+cargo test -p flick-vm --test shared_code_instances
 ```

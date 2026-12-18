@@ -22,6 +22,19 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 `flick dev --target vm` and `flick inspect --emit output --target vm` are not supported and exit with `FLICK-P012`.
 
+### Pinned programs
+
+`flick build --target vm --store <dir>` also pins each entry's program in the content store `<dir>` and prints one `<entry> <root>` line per entry. The root, 72 hexadecimal digits, names the program's manifest: the snapshot of every package it loads, the manifest of every module in initialization order and the entry point. The `.fvm` image is stored beside it as the result of that root built by this VM and profile. Pinning needs a project with a `[package]` name and version; a build with `--store` always compiles, without the build cache.
+
+`flick run --target vm --store <dir> --program <root>` runs that program from the store alone, whatever the checkout holds now or after it is gone. It first checks the whole closure of the root; a missing object or an object of another kind is a `FLICK-P012` error that names it, and nothing runs. A root pinned by another VM build or profile has no image for this one; build it again with `--store`.
+
+```sh
+flick build --target vm --store ../pins      # main 01010f01…
+flick run --target vm --store ../pins --program 01010f01…
+```
+
+The same edit always gives the same root, and an edit outside the sources (a README) keeps it. Any source edit, comments included, a changed dependency or a new `[package]` version gives a new root.
+
 ### Choosing a runtime
 
 The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. Choose the build profile, execution tier, native acceleration and sandbox grants independently.
