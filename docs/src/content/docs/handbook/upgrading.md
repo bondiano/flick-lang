@@ -1,15 +1,18 @@
 ---
-title: Upgrading to 0.2
+title: Upgrading to 0.4
 description: What changed since Flick 0.1.0, and how to update a project.
 ---
 
-Before 1.0 a minor release may break programs, and 0.2 does: `std` is a
-package the project fetches, the `cli`, `codec` and `server fn` blocks and
-the derives of `Schema`, `Url`, `Form`, `HttpApi` and `Cli.Value` moved from
-the compiler into the plugin of `std`, and libraries are compiled from their
-sources. This page lists each change since 0.1.0 and how to update a project.
+For a 0.3 project, first update any existing official package pins in
+`flick.toml` and the Flick runtime dependencies in `package.json` to
+`0.4.0`. Run `flick migrate explicit-std` to preview the
+[missing dependencies and imports](#explicit-std-dependencies-and-imports).
+Apply the changes with `flick migrate explicit-std --write`, then run
+`flick install` and `flick check --fix`. The migration preserves existing pins.
 
-## Source builds after 0.3
+This guide also covers earlier releases back to 0.1.0.
+
+## Changes in 0.4
 
 Flick now rejects `let assert` by default, including in standalone files
 ([`FLICK-T027`](../../reference/errors/flick-t027/)). Use `let … else` or
@@ -39,9 +42,11 @@ holds a plain constraint with a quantified superclass, in a function whose
 signature assumes the same quantified constraint, now reports
 [`FLICK-T115`](../../reference/errors/flick-t115/); drop the assumption from
 the signature. `flick check --fix` rewrites a nested
-`forall a. P => forall b. Q => H` to `forall a b. (P, Q) => H`. The portable
-IR is now `0.27.0`, and backend components and plugins built for `0.26.0`
-are rejected by version: rebuild them with this compiler.
+`forall a. P => forall b. Q => H` to `forall a b. (P, Q) => H`.
+
+Flick 0.4 uses portable IR `0.28.0` and `.iface` schema 53. Both carry
+`@inline` hints on functions. Rebuild backend components, IR plugins and
+published libraries with this compiler, then update their pins.
 
 ## How to upgrade
 
@@ -1446,7 +1451,7 @@ entry = "App.Main"
 source-dir = "src"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 
 [build]
 target = "vm"

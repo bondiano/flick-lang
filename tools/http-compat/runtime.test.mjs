@@ -182,8 +182,8 @@ kind = "app"
 entry = "Main"
 
 [dependencies]
-std = "0.3.0"
-http = "0.3.0"
+std = "0.4.0"
+http = "0.4.0"
 
 [target.js]
 runtime = "effect"

@@ -110,7 +110,7 @@ fn assert_p033_for_incompatible_flick(
     let seed = build_seed_dir(&format!("{label}-seed"), packages, ver, |name, text| {
         let mut updated = rewrite_official_version(ver, &text);
         if name == bad_package {
-            updated = updated.replace("flick = \">=0.3, <0.4\"", "flick = \">=99.0, <100.0\"");
+            updated = updated.replace("flick = \">=0.4, <0.5\"", "flick = \">=99.0, <100.0\"");
         }
         updated
     });
@@ -152,7 +152,7 @@ fn decoupled_std_version_and_flick_range_are_enforced_for_all_official_packages(
     assert_ne!(decoupled_ver, env!("CARGO_PKG_VERSION"));
 
     // 1. Seed `std`, `stream`, `http` at version `0.9.1` (different from the compiler's
-    // version) while keeping `[package] flick = ">=0.3, <0.4"` and `roles = 1`.
+    // version) while keeping `[package] flick = ">=0.4, <0.5"` and `roles = 1`.
     let good_seed = build_seed_dir(
         "decoupled-good-seed",
         &["std", "stream", "http"],

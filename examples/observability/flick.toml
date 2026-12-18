@@ -14,6 +14,6 @@ target = "js"
 runtime = "effect"
 
 [dependencies]
-std = "0.3.0"
-rpc = "0.3.0"
-observability = "0.3.0"
+std = "0.4.0"
+rpc = "0.4.0"
+observability = "0.4.0"

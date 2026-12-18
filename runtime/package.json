@@ -1,6 +1,6 @@
 {
   "name": "@flick-lang/runtime",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Flick-owned runtime, independent of Effect",
   "license": "MIT",
   "repository": {

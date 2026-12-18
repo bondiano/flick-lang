@@ -202,7 +202,7 @@ fn std_project(tag: &str) -> TempProject {
     let proj = TempProject::new(tag);
     proj.write(
         "flick.toml",
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n\n[dependencies]\nstd = \"0.3.0\"\n",
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n\n[dependencies]\nstd = \"0.4.0\"\n",
     );
     proj.write("src/App/Noisy.fl", NOISY);
     proj.write("src/App/Spread.fl", SPREAD);

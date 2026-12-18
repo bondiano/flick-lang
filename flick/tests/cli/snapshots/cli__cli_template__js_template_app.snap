@@ -79,7 +79,7 @@ source-dir = "src"
 test-dir = "test"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 
 [build]
 out-dir = "dist"
@@ -100,10 +100,10 @@ short-functions = "require"
 === package.json ===
 {
   "dependencies": {
-    "@flick-lang/runtime": "0.3.0"
+    "@flick-lang/runtime": "0.4.0"
   },
   "flick": {
-    "compiler": "0.3.0"
+    "compiler": "0.4.0"
   },
   "name": "demo",
   "packageManager": "pnpm@12.16.1",

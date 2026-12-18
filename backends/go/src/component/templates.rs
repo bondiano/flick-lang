@@ -302,7 +302,7 @@ mod tests {
             let request = TemplateRequest {
                 name: "demo".into(),
                 template: template.into(),
-                compiler: "0.3.0".into(),
+                compiler: "0.4.0".into(),
                 init: false,
             };
             let plan = scaffold(&request).expect("plan");

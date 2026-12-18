@@ -1,21 +1,8 @@
 // The playground's editor features: the semantic tokens, the signature of the
 // call under the cursor and the rewrites of the checker, all over the module
 // the reader types, including its non-ASCII text. It shows no inlay types.
-import { expect, test, type Page } from "@playwright/test";
-
-/** The compiler has loaded and checked the first example, and the editor has opened. */
-const ready = async (page: Page): Promise<void> => {
-  await expect(page.locator(".fp-status")).toContainText("0.3.0", { timeout: 60_000 });
-  await expect(page.locator(".fp-cm .cm-content")).toBeVisible();
-};
-
-/** Replace the native editor contents through CodeMirror's normal input path. */
-const replaceSource = async (page: Page, source: string): Promise<void> => {
-  await page.locator(".cm-content").click();
-  await page.keyboard.press("ControlOrMeta+End");
-  await page.keyboard.press("ControlOrMeta+a");
-  await page.keyboard.insertText(source);
-};
+import { expect, test } from "@playwright/test";
+import { ready, replaceSource } from "./helpers.ts";
 
 const SOURCE = `module Main exposing (main, double)
 

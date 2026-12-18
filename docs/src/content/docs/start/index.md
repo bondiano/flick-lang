@@ -23,5 +23,5 @@ links to the relevant language rules and guides.
    [Kinds and types](../reference/types/) and
    [Effects and errors](../reference/effects/), then [services](../reference/services/).
 
-Moving a project from 0.1 to `main`? [Upgrading to 0.2](../handbook/upgrading/)
+Moving a project to Flick 0.4? [Upgrading to 0.4](../handbook/upgrading/)
 lists what changed and how to update it.

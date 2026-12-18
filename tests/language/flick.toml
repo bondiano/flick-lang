@@ -22,6 +22,6 @@ runtime = "effect"
 "flick/go" = ["go"]
 
 [dependencies]
-std = "0.3.0"
-stream = "0.3.0"
-rpc = "0.3.0"
+std = "0.4.0"
+stream = "0.4.0"
+rpc = "0.4.0"

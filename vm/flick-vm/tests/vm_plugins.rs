@@ -318,11 +318,11 @@ fn the_value_abi_is_a_valid_table() {
     let descriptor = BackendDescriptor {
         identity: BackendId {
             id: "flick/vm".to_owned(),
-            version: "0.3.0".to_owned(),
+            version: "0.4.0".to_owned(),
         },
         backend_api: range("0.1.0", "0.2.0"),
         ir: range("0.28.0", "0.29.0"),
-        language: range("0.3.0", "0.4.0"),
+        language: range("0.4.0", "0.5.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
             backend: "vm".to_owned(),

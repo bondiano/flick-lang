@@ -7,4 +7,4 @@ kind = "lib"
 no-let-assert = false
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"

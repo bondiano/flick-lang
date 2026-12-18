@@ -251,7 +251,7 @@ target = "go"
 "flick/go" = ["go"]
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 `
       : `schema-version = 1
 
@@ -269,7 +269,7 @@ target = "js"
 runtime = "${runtime}"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 `;
   writeFileSync(path.join(dir, "flick.toml"), toml);
   if (target === "js") {
@@ -281,8 +281,8 @@ std = "0.3.0"
           private: true,
           type: "module",
           dependencies: {
-            "@flick-lang/runtime": "0.3.0",
-            "@flick-lang/effect-ts": "0.3.0",
+            "@flick-lang/runtime": "0.4.0",
+            "@flick-lang/effect-ts": "0.4.0",
           },
         },
         null,

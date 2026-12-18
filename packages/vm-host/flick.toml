@@ -2,8 +2,8 @@ schema-version = 1
 
 [package]
 name = "vm-host"
-version = "0.3.0"
-flick = ">=0.3, <0.4"
+version = "0.4.0"
+flick = ">=0.4, <0.5"
 when = "vm"
 
 [project]
@@ -14,4 +14,4 @@ name = "native"
 backend = "flick/vm"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"

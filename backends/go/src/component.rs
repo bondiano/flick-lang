@@ -147,15 +147,15 @@ impl Backend for Go {
         Descriptor {
             identity: BackendId {
                 id: "flick/go".into(),
-                version: "0.3.0".into(),
+                version: env!("CARGO_PKG_VERSION").into(),
             },
             backend_api: range("0.1.0", "0.2.0"),
             ir: range("0.28.0", "0.29.0"),
-            language: range("0.3.0", "0.4.0"),
+            language: range("0.4.0", "0.5.0"),
             runtime_abis: vec![
                 NamedRange {
                     name: "flickrt".into(),
-                    versions: range("0.3.0", "0.4.0"),
+                    versions: range("0.4.0", "0.5.0"),
                 },
                 NamedRange {
                     name: "flick.kernel".into(),

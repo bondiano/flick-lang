@@ -2,11 +2,11 @@ schema-version = 1
 
 [package]
 name = "vm-mobile"
-version = "0.3.0"
+version = "0.4.0"
 when = "vm"
 
 [project]
 kind = "lib"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"

@@ -9,5 +9,5 @@ source-dir = "src"
 "flick/go" = ["go"]
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 traverse-a = { path = "../library" }

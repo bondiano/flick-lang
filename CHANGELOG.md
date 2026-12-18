@@ -6,89 +6,92 @@ break programs.
 
 ## Unreleased
 
-- A hot intrinsic of a VM plugin may take records of `Int`s: a native
-  region passes each record's fields, in the order of their labels, as
-  `i32` parameters of the plugin's core wasm function, without crossing into
-  the component.
-- A VM plugin function may take a record whose fields are `Unit`, `Bool`,
-  integers or floats: the plugin declares it as the compiler shows it and
-  gets its fields one by one, sorted by label, on both tiers. The sample
-  `vm/tests/plugin-bytes` binds `mix : Mix -> Bytes -> Bytes` directly.
-- `flick build --target vm --store <dir>` pins each entry's program and its
-  image in a content store and prints its root; `flick run --target vm
-  --store <dir> --program <root>` runs that program from the store alone,
-  after its sources change or go. A build that a crash or power loss cut
-  short leaves a miss, never another program: the next build with `--store`
-  writes what is missing and removes the staging files that killed builds
-  left more than an hour ago.
-- **Breaking** for backends, plugins and published packages. The checked
-  `@inline` hint travels with its function: the portable IR carries it as
-  the optional `inline` of a value (`prefer`, `always` or `never`), every
-  copy specialization makes of a function keeps it, and a published
-  `.iface` (schema 53) records it in the summary of each exported value. A
-  private function's hint stays out of the interface, and a selected
-  `@native` binding has none. An IR or interface without the field reads as
-  unannotated; an unknown value is malformed. No optimizer reads the hint
-  yet, so generated code does not change. Rebuild backend components and
-  packages built for the previous IR and interface versions.
-- `@inline`, `@inline always` and `@inline never` before the signature or the
-  `let` of a top-level Flick function are checked hints, no longer unknown
-  attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
-  second hint of one function `FLICK-T112`, and a hint before a declaration
-  that is no Flick function with a body `FLICK-T113`. A plugin can no longer
-  declare an attribute named `inline`. The hint does not change generated code
-  yet.
-- A GADT constructor context may hold a quantified constraint,
-  `| (forall a. Eq a => Eq (f a)) => K (f Int) : T f`: building the value
-  stores a dictionary function, and a branch on it assumes the constraint.
-  A premise of a quantified constraint may itself be quantified once;
-  deeper nesting is `FLICK-T116`. A nested `forall` in a quantified head
-  stays `FLICK-T002`, now with a safe fix to the flat form.
-- **Breaking**. Evidence a matched value holds is never merged with other
-  evidence: when it and an assumption or an instance both serve one
-  constraint, the branch reports `FLICK-T115`. A branch on a constructor
-  holding a plain constraint whose superclass is quantified, in a function
-  that also assumes that quantified constraint, reported nothing before;
-  drop the assumption.
-- **Breaking**. The portable IR is `0.27.0`: `Constraint` has an optional
-  quantified form (`quantified`, its binders and premises). Backend
-  components and plugins built for `0.26.0` are rejected by version;
-  rebuild them and their pins.
-- **Breaking**. VM plugins pass `Bytes` as buffers in the plugin's memory:
-  `flick:vm-plugin` 0.1.0's `value` carries a `buffer` in `bytes` and in the
-  new `owned-bytes`, and `runtime` exports `adopt`, `take` and `release`.
-  The Engine lends a buffer, or moves it when nothing else holds its bytes,
-  so a call copies no bytes; Reference copies them into each call. A
-  `vm-guest` plugin implements `flick_plugin::vm_guest::Plugin` and exports
-  it with `flick_plugin::export_vm_plugin!`; `PluginHost` adds `adopt`,
-  `take` and `release`. Rebuild plugin components and their pins.
-- `Plugins::copies` of `flick_vm::plugins` counts the copies of `Bytes` and
-  `String` payloads that calls into VM plugins make, and the bytes copied,
-  beside `Plugins::boundary_calls`. `vm/tests/plugin-bytes` is a VM plugin
-  package over byte buffers, the baseline of the plugin call path.
-- `flick run --target vm` links the VM plugins that packages ship.
-  `[package] vm-plugin = "<dir>"` names a directory with `component.wasm`
-  and its pin `vm-plugin.json`. Before `main` starts, each plugin is checked
-  against its pin, its exported world, its imports and the program's
-  bindings; a failed check is `FLICK-P035` naming the package. `run` also
-  applies `capabilities`, `allow-capability` and `deny-capability`, as flags
-  or in `[target.vm]`, which only `--exe` builds applied before.
-- **Breaking**. A VM plugin component that imports anything but the types
-  of `flick:vm-plugin` is refused when it loads, rather than trapping when
-  it calls the import. `execute_main_with_plugins` of `flick_vm::reference`,
-  `flick_vm::engine` and `flick_vm::engine::native` takes the program's
-  arguments and an optional console sink.
-- `FLICK-T039` warns above four parameters by default, including on foreign
-  bindings, anonymous functions, class methods and service operations.
-  Set `[lint] max-params` or name an individual function under
-  `[lint.max-params-by-function]` for fixed external signatures.
-- **Breaking**. `Cli.flag`, `Http.ClientRequest.make_with`, `Crypto.pbkdf2`
-  and `Route.path` group related arguments into records. Rebuild with the
-  matching runtime adapters.
-- **Breaking**. The Flick plugin SDK groups arguments to `Quote.binding`,
-  `Ir.fold_bodies` and the `complete`, `hover` and `derive` class methods.
-  Standalone `derive` hooks take a request record. Regenerate the entry
-  module after migrating. WIT exports keep their positional arguments.
+## 0.4.0 — 2026-12-19
+
+To upgrade a 0.3 project, update existing official package and runtime pins
+to `0.4.0`. Run `flick migrate explicit-std` to preview new dependencies and
+imports. Apply them with `flick migrate explicit-std --write`, then run
+`flick install` and `flick check --fix`. Review the
+[breaking changes](#breaking) below before rebuilding.
+
+### Language and libraries
+
+- **Ownership.** The checker tracks moves and borrows on each control-flow
+  path. An `affine` value can be used at most once and a `linear` value
+  must be consumed. `Dup` and `Discard` express those permissions in generic
+  code. Mutable records support checked writes and fresh shallow updates.
+- **Local state.** Local code can fail with typed errors and call functions
+  that pass through its service row. `Local.Array` checks reads and writes.
+  The standard library adds bounded buffers and checked indices.
+- **Conversions.** `TryInto` supports fallible conversions. A `From`
+  instance supplies the corresponding `Into` conversion, and `?` can
+  convert a propagated `Result` error with a single `From` step.
+- **Classes.** Superclasses and GADT constructors can carry quantified
+  constraints. A premise may itself be quantified once (`FLICK-T116`
+  for deeper nesting). `flick check --fix` flattens nested `forall`
+  binders in a constraint head. Instances can derive via a named strategy.
+- **Type-level programming.** Core adds logic, lists, grids, sets and text
+  parsing. The editor shows type-level definitions and reduction steps.
+- **Function hints.** `@inline`, `@inline always` and `@inline never` on
+  top-level functions survive specialization and publication. The compiler
+  checks placement and duplicates but does not yet optimize based on them.
+- **Networking and data.** JS and Go servers support WebSockets. The SQL
+  plugin checks SQLite queries, and VM builds with SQLite enabled can run
+  them through `Vm.Sqlite.fetch` and `Vm.Sqlite.apply`.
+
+### VM and tooling
+
+- **REPL.** Debug VM phrases in the terminal and browser. In a project,
+  inspect dependencies with `:deps`, `:dependents` and `:impact`, refresh
+  pure expressions on reload with `:watch`, and run tests against the
+  accepted revision with `:test`. VS Code, Zed and Emacs can connect to
+  the project REPL.
+- **Embedding.** Rust and C hosts can embed the VM and supply callbacks.
+  The VM can call C libraries on Linux, macOS and Windows. New hosts
+  support native graphics, input and mobile apps.
+- **Reproducible runs.** `flick build --target vm --store <dir>` pins each
+  program and its image and prints its root. Run the saved program after
+  its sources change with `flick run --target vm --store <dir> --program <root>`.
+- **VM plugins.** In the default `dev` runtime, `flick run --target vm`
+  links plugins declared by source dependencies with `[package] vm-plugin`.
+  It checks pins, imports, bindings and capabilities before `main`. Plugin
+  functions accept records of scalars in label order. Hot intrinsics can
+  take records of `Int`s directly. See `vm/tests/plugin-bytes` for an
+  example and `Plugins::copies` for payload copy counts.
+
+### Breaking
+
+- **Dependencies.** Projects must declare `std` and the official packages
+  they use in `[dependencies]`. Import modules outside the prelude
+  explicitly. The migration above updates manifests and imports together.
+- **Assertions.** Replace `let assert` (`FLICK-T027`) with `let … else` or
+  `match`, or set `no-let-assert = false` under `[lint]` for internal
+  invariants. Use `flick inspect <module> --emit defects` to trace potential
+  defects.
+- **Instances.** Remove same-type `Into` and `From` instances. Use a named
+  function or a distinct nominal target to change a value. If matched
+  evidence overlaps a quantified assumption (`FLICK-T115`), remove the
+  redundant assumption from the signature.
+- **Record arguments.** Update calls to `Cli.flag`, `Http.ClientRequest.make_with`,
+  `Crypto.pbkdf2` and `Route.path` and rebuild with matching runtime adapters.
+  `FLICK-T039` now warns above four parameters by default. Set `[lint] max-params`
+  or use `[lint.max-params-by-function]` for fixed external signatures.
+- **Plugin SDK.** Pass records to `Quote.binding`, `Ir.fold_bodies` and the
+  `complete`, `hover` and `derive` methods. Standalone `derive` hooks take
+  a request record. Regenerate the entry module. WIT exports keep their
+  positional arguments. Rename any plugin attribute called `inline`.
+- **VM tiers.** Replace tiers 0, 1 and 2 with `--vm-tier reference`,
+  `--vm-tier engine --native off` and `--vm-tier engine` respectively.
+  Use `--tier` for VM builds. Rust embedders should use `reference`,
+  `engine` and `engine::native`. Their `execute_main_with_plugins` functions
+  now take program arguments and an optional console sink.
+- **VM plugin ABI.** Only type imports from `flick:vm-plugin` are allowed.
+  `bytes` and `owned-bytes` carry buffers in plugin memory. Implement
+  `adopt`, `take` and `release` on `PluginHost`. Guest plugins implement
+  `flick_plugin::vm_guest::Plugin` and use `flick_plugin::export_vm_plugin!`.
+- **Build artifacts.** Portable IR `0.28.0` carries quantified constraints
+  and inline hints. Published interfaces use schema 53. Rebuild packages,
+  backend components and plugins with 0.4 and refresh their pins.
 
 ## 0.3.0 — 2026-12-05
 

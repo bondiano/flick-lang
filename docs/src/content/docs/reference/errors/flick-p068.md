@@ -8,8 +8,8 @@ An official package names the version of the roles its modules declare with
 ```toml
 [package]
 name = "std"
-version = "0.3.0"
-flick = ">=0.3, <0.4"
+version = "0.4.0"
+flick = ">=0.4, <0.5"
 roles = 1
 ```
 

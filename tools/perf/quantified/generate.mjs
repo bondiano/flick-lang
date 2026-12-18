@@ -120,7 +120,7 @@ out-dir = "dist"
 environment = "wasm/node"
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 `
     : `schema-version = 1
 
@@ -136,7 +136,7 @@ out-dir = "dist"
 "flick/go" = ["go"]
 
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 `;
 
   const includeExplicit = variant === "A" || variant === "C";

@@ -55,7 +55,7 @@ function project(name, config, entry) {
   mkdirSync(join(cwd, "src"), { recursive: true });
   copyFileSync(join(import.meta.dirname, "Memory.fl"), join(cwd, "src/Memory.fl"));
   writeFileSync(join(cwd, "src/Entry.fl"), entry);
-  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.3.0"\n`);
+  writeFileSync(join(cwd, "flick.toml"), `schema-version = 1\n[project]\n${config}\n[dependencies]\nstd = "0.4.0"\n`);
   return cwd;
 }
 
@@ -177,7 +177,7 @@ entry = "RequiresExternal"
 [tools]
 "flick/go" = ["go"]
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 `);
 
 function rejectManaged(profile, target) {

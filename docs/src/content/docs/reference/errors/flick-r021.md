@@ -11,7 +11,7 @@ matches this compiler:
 
 ```toml
 [dependencies]
-std = "0.3.0"
+std = "0.4.0"
 ```
 
 Then import `Monoids` as any module of a package,
