@@ -1,7 +1,4 @@
 /* Code snippet image generator (`/snippet/` and `/ru/snippet/`). */
-/* Snippet SSR renders the page's visible `<h1>`, so omit Starlight's duplicate title heading. */
-main:has(#flick-snippet) h1#_top { display: none; }
-main:has(#flick-snippet) .doc-section { display: none; }
 main:has(#flick-snippet) .content-panel:first-of-type { padding: 0; border: 0; }
 main:has(#flick-snippet) .sl-container { max-width: 90rem; margin: 0 auto; }
 
