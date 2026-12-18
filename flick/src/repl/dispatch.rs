@@ -103,7 +103,9 @@ where
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
         let outcome = dispatch_command(engine, trimmed, origin, state, stdout, stderr, interrupt)?;
         let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q" | ":tui" | ":debug")
-            && (!matches!(cmd, ":load" | ":edit") || state.last_failed);
+            && (state.last_failed
+                || (!matches!(cmd, ":load" | ":edit")
+                    && session_io::is_replayable_command(trimmed)));
         if record_cmd {
             state.transcript.push(TranscriptEntry {
                 input: trimmed.to_owned(),

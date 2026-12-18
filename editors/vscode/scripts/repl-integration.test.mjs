@@ -25,7 +25,10 @@ test(
     fs.mkdirSync(srcDir, { recursive: true });
     t.after(() => fs.rmSync(tmpDir, { recursive: true, force: true }));
 
-    fs.writeFileSync(path.join(tmpDir, "flick.toml"), '[project]\nname = "demo"\nversion = "0.1.0"\n');
+    fs.writeFileSync(
+      path.join(tmpDir, "flick.toml"),
+      'schema-version = 1\n\n[project]\nkind = "lib"\nsource-dir = "src"\n',
+    );
     const mainFl = path.join(srcDir, "Main.fl");
     // 0-based lines:
     // 0: module App.Main exposing (..)

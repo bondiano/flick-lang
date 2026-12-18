@@ -443,6 +443,10 @@ impl ReplEngine for VmReplEngine {
         self.session.tracked_file_paths()
     }
 
+    fn supports_redef(&self) -> bool {
+        true
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
         if let Some(refused) = self.refuse_while_paused() {
             return refused;
@@ -457,8 +461,19 @@ impl ReplEngine for VmReplEngine {
         self.migrate_impl(cell, expr)
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.resolve_load_path_buf(path)
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.project_state.startup_notice.take()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        let msg = self.project_state.startup_error.take()?;
+        let fatal = self.project_state.startup_fatal;
+        self.project_state.startup_fatal = false;
+        Some((msg, fatal))
     }
 
     fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {
@@ -558,6 +573,10 @@ impl ReplEngine for VmReplEngine {
             .iter()
             .map(|p| (p.id, p.source.clone()))
             .collect()
+    }
+
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.vm_session_log_snapshot())
     }
 
     fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {

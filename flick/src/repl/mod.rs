@@ -250,6 +250,14 @@ where
         writeln!(stderr, "{warning}")?;
     }
     state.sync_engine(engine);
+    if let Some((startup_err, fatal)) = engine.take_startup_error() {
+        writeln!(stderr, "{startup_err}")?;
+        stderr.flush()?;
+        if fatal {
+            let _ = engine.shutdown();
+            return Ok(RunSummary { had_error: true });
+        }
+    }
 
     for phrase in phrases {
         match dispatch_input(engine, phrase, None, &mut state, stdout, stderr, interrupt)? {
@@ -296,6 +304,14 @@ where
         writeln!(stderr, "{warning}")?;
     }
     state.sync_engine(engine);
+    if let Some((startup_err, fatal)) = engine.take_startup_error() {
+        writeln!(stderr, "{startup_err}")?;
+        stderr.flush()?;
+        if fatal {
+            let _ = engine.shutdown();
+            return Ok(RunSummary { had_error: true });
+        }
+    }
 
     let mut buffer = String::new();
     let mut consecutive_ctrl_c: u8 = 0;

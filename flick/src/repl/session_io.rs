@@ -33,19 +33,74 @@ pub enum ImageCommand {
     Load(PathBuf),
 }
 
+/// Splits command arguments supporting `'...'` and `"..."` quoting while
+/// preserving backslashes verbatim (for Windows paths).
+fn split_quoted_args(spec: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    for ch in spec.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_token {
+                    parts.push(mem::take(&mut cur));
+                    in_token = false;
+                }
+            }
+            (_, c) => {
+                cur.push(c);
+                in_token = true;
+            }
+        }
+    }
+    if let Some(q) = quote {
+        return Err(format!("unterminated `{q}` quote in arguments"));
+    }
+    if in_token {
+        parts.push(cur);
+    }
+    Ok(parts)
+}
+
+/// Parses a single path argument for `:stash <path>` / `:load <path>`,
+/// unquoting `"..."` or `'...'` paths while preserving unquoted paths with
+/// spaces and Windows backslashes.
+pub(crate) fn parse_path_arg(rest: &str, usage: &str) -> Result<PathBuf, String> {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        return Err(usage.to_owned());
+    }
+    if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+        let parts = split_quoted_args(trimmed)?;
+        if parts.len() != 1 || parts[0].is_empty() {
+            return Err(usage.to_owned());
+        }
+        Ok(PathBuf::from(&parts[0]))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
 /// Parses `:save <path.fl> [Module.Name]`.
 pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
-    let mut parts = rest.split_whitespace();
-    let Some(path_str) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(path_str) = iter.next().filter(|s| !s.is_empty()) else {
         return Err("usage: :save <path.fl> [Module.Name]".to_owned());
     };
     let path = PathBuf::from(path_str);
-    let module_name = match parts.next() {
+    let module_name = match iter.next() {
         Some(explicit) => {
-            if parts.next().is_some() {
+            if iter.next().is_some() {
                 return Err("usage: :save <path.fl> [Module.Name]".to_owned());
             }
-            explicit.to_owned()
+            explicit
         }
         None => derive_module_name(&path),
     };
@@ -54,23 +109,37 @@ pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
 
 /// Parses `:image save <path.fvm>` or `:image load <path.fvm>`.
 pub fn parse_image_args(rest: &str) -> Result<ImageCommand, String> {
-    let mut parts = rest.split_whitespace();
-    let Some(sub) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(sub) = iter.next() else {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     };
-    let Some(path) = parts.next() else {
+    let Some(path) = iter.next().filter(|s| !s.is_empty()) else {
         return Err(format!("usage: :image {sub} <path.fvm>"));
     };
-    if parts.next().is_some() {
+    if iter.next().is_some() {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     }
-    match sub {
+    match sub.as_str() {
         "save" => Ok(ImageCommand::Save(PathBuf::from(path))),
         "load" => Ok(ImageCommand::Load(PathBuf::from(path))),
         other => Err(format!(
             "unknown `:image` subcommand `{other}` (expected `save` or `load`)"
         )),
     }
+}
+
+fn is_valid_module_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('.').all(|seg| {
+            seg.starts_with(|c: char| c.is_ascii_uppercase())
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+fn extract_loaded_module_name(msg: &str) -> Option<&str> {
+    let candidate = msg.strip_prefix("loaded ")?.split_whitespace().next()?;
+    is_valid_module_name(candidate).then_some(candidate)
 }
 
 /// Derives a valid `UpperCamel` Flick module name from a file path stem.
@@ -107,7 +176,14 @@ pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
     let mut phrase_num = 0usize;
     for entry in entries {
         out.push('\n');
-        let lines: Vec<&str> = entry.input.trim_end().lines().collect();
+        let body = entry.input.trim_end_matches(['\r', '\n']);
+        let lines: Vec<&str> = if body.is_empty() {
+            Vec::new()
+        } else {
+            body.split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l))
+                .collect()
+        };
         let (prefix, counted) = if entry.succeeded {
             if entry.is_command {
                 out.push_str("-- command:");
@@ -136,6 +212,39 @@ pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
     out
 }
 
+/// Parses a `:stash` transcript into state-restoring phrases and commands for
+/// `:load`, skipping failed entries and non-state commands. Returns `None`
+/// when `text` is not a stash transcript or fails to parse.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn parse_stash(text: &str) -> Option<Vec<String>> {
+    let transcript = parse_transcript(text)?.ok()?;
+    Some(
+        transcript
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
+/// Returns `true` when a `:` REPL command mutates session state and should be
+/// replayed when `:load`ing a stashed transcript.
+#[must_use]
+pub(crate) fn is_replayable_command(input: &str) -> bool {
+    let mut parts = input.split_whitespace();
+    let Some(cmd) = parts.next() else {
+        return false;
+    };
+    let has_arg = parts.next().is_some();
+    match cmd {
+        ":handle" | ":provide" | ":redef" | ":migrate" | ":reload" | ":reload!" | ":restart" => {
+            true
+        }
+        ":set" | ":backend" | ":module" => has_arg,
+        _ => false,
+    }
+}
 /// Opens `initial` in a temp `.fl` file using `$VISUAL` then `$EDITOR`
 /// (defaulting to `vi`), returning `Ok(Some(edited))` only when the editor
 /// exits cleanly and the file content changed and is non-empty.
@@ -291,12 +400,13 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :stash <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let path = match parse_path_arg(rest, "usage: :stash <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && let Err(err) = fs::create_dir_all(parent)
@@ -334,12 +444,15 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :load <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let raw_path = match parse_path_arg(rest, "usage: :load <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
+    let path = engine.resolve_load_path(&raw_path);
+    let path_str = path.to_string_lossy().into_owned();
     let content = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) => {
@@ -365,7 +478,10 @@ where
             }
         };
         let mut loaded = 0usize;
-        for entry in stashed.inputs() {
+        for entry in stashed
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+        {
             let reader = confirm_reader
                 .as_mut()
                 .map(|r| &mut **r as &mut dyn BufRead);
@@ -381,7 +497,7 @@ where
         return Ok(DispatchOutcome::Continue);
     }
 
-    let response = engine.load_file(path_str);
+    let response = engine.load_file(&path_str);
     let unsupported = matches!(
         &response,
         EngineResponse::Error { message, .. } if message.contains("is not supported by this REPL engine")
@@ -391,8 +507,7 @@ where
             result: Some(ref msg),
             ..
         } = response
-            && let Some(mod_name) = msg.strip_prefix("loaded ").map(str::trim)
-            && !mod_name.is_empty()
+            && let Some(mod_name) = extract_loaded_module_name(msg)
         {
             let _ = engine.eval(
                 &format!("import {mod_name} exposing (..)"),

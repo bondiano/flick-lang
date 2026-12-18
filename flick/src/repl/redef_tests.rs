@@ -1,15 +1,24 @@
+use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
 use flick_core::ir::memory::Name as MemoryName;
+use flick_core::repl::PrintOptions;
+use flick_test_backend::session::LiteralSession;
 use reedline::Prompt;
 
+use crate::repl::backend_session::TempSessionDir;
+use crate::repl::backend_switch::SwitchingReplEngine;
+use crate::repl::compare::PreambleStep;
 use crate::repl::config::RedefMode;
 use crate::repl::editor::FlickPrompt;
 use crate::repl::engine::{EngineResponse, ReplEngine};
+use crate::repl::recovery::flatten_redef_preamble;
+use crate::repl::recovery_tests::open_killable_literal;
 use crate::repl::vm_engine::VmReplEngine;
+use crate::repl::{LoopOptions, run_eval_phrases};
 
 fn no_interrupt() -> Arc<AtomicBool> {
     Arc::new(AtomicBool::new(false))
@@ -335,5 +344,170 @@ fn typed_state_migration_succeeds_once_and_rolls_back_atomically_on_failure() {
     assert_eq!(
         eval_ok(&mut engine, "Ref.get counter").as_deref(),
         Some("\"6\" : String")
+    );
+}
+
+#[test]
+fn redef_and_hotswap_survive_save_compare_restart_and_backend_switch() {
+    let dir = TempSessionDir::create("redef_save").expect("tempdir");
+    let redef_save_path = dir.path().join("SavedRedef.fl");
+    let hotswap_save_path = dir.path().join("SavedHotswap.fl");
+
+    let mut host = SwitchingReplEngine::new_vm(
+        PrintOptions::plain(),
+        Box::new(|name, _| Err(format!("unexpected resolver call for `{name}`"))),
+    );
+    let interrupt = no_interrupt();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let summary = run_eval_phrases(
+        &mut host,
+        &[
+            "let f x = x + 1".to_owned(),
+            "let g y = f y".to_owned(),
+            ":redef let f x = x + 100".to_owned(),
+            "g 1".to_owned(),
+            format!(":save {}", redef_save_path.display()),
+            ":compare --backends vm g 1".to_owned(),
+            ":restart".to_owned(),
+            "g 1".to_owned(),
+            ":set redef-mode hotswap".to_owned(),
+            "let f x = x + 200".to_owned(),
+            "g 1".to_owned(),
+            format!(":save {}", hotswap_save_path.display()),
+            ":compare --backends vm g 1".to_owned(),
+            ":restart".to_owned(),
+            "g 1".to_owned(),
+        ],
+        &mut out,
+        &mut err,
+        &LoopOptions::default(),
+        &interrupt,
+    )
+    .expect("eval :redef + hotswap phrases");
+    let stdout = String::from_utf8(out).expect("utf8 stdout");
+    let stderr = String::from_utf8(err).expect("utf8 stderr");
+    assert!(
+        !summary.had_error,
+        "unexpected error.\nstdout:\n{stdout}\nstderr:\n{stderr}"
+    );
+    assert!(
+        stdout.matches("101 : Int").count() >= 3,
+        "expected `101 : Int` from live eval, :compare, and post-:restart eval, got:\n{stdout}"
+    );
+    assert!(
+        stdout.matches("201 : Int").count() >= 3,
+        "expected `201 : Int` from hotswap live eval, :compare, and post-:restart eval, got:\n{stdout}"
+    );
+    assert_eq!(host.redef_mode(), RedefMode::Hotswap);
+
+    let saved = fs::read_to_string(&redef_save_path).expect("read SavedRedef.fl");
+    assert!(
+        saved.contains("let f x = x + 100"),
+        "expected :save to contain redefined f, got:\n{saved}"
+    );
+    assert!(
+        !saved.contains("let f x = x + 1\n"),
+        "expected :save to drop old f definition, got:\n{saved}"
+    );
+
+    let saved2 = fs::read_to_string(&hotswap_save_path).expect("read SavedHotswap.fl");
+    assert!(
+        saved2.contains("let f x = x + 200"),
+        "expected :save to contain hotswapped f, got:\n{saved2}"
+    );
+
+    // Shadow-replay flattening (used by `:backend js`/`go` and non-VM `:compare` rows):
+    // (a) in-place replacement when redefined body doesn't reference later bindings
+    let flattened_simple = flatten_redef_preamble(&[
+        PreambleStep::Decl("let f x = x + 1".to_owned()),
+        PreambleStep::Decl("let g y = f y".to_owned()),
+        PreambleStep::Redef("let f x = x + 100".to_owned()),
+    ]);
+    assert_eq!(
+        flattened_simple,
+        vec![
+            PreambleStep::Decl("let f x = x + 100".to_owned()),
+            PreambleStep::Decl("let g y = f y".to_owned()),
+        ]
+    );
+    // (b) dependent re-emission when redefined body references a later binding `k`
+    let flattened_dep = flatten_redef_preamble(&[
+        PreambleStep::Decl("let f x = x + 1".to_owned()),
+        PreambleStep::Decl("let g y = f y".to_owned()),
+        PreambleStep::Decl("let k = 100".to_owned()),
+        PreambleStep::Redef("let f x = x + k".to_owned()),
+    ]);
+    assert_eq!(
+        flattened_dep,
+        vec![
+            PreambleStep::Decl("let f x = x + 1".to_owned()),
+            PreambleStep::Decl("let g y = f y".to_owned()),
+            PreambleStep::Decl("let k = 100".to_owned()),
+            PreambleStep::Decl("let f x = x + k".to_owned()),
+            PreambleStep::Decl("let g y = f y".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn redef_replays_updated_body_onto_mock_non_vm_backend_on_switch() {
+    let mut host = SwitchingReplEngine::new_vm(
+        PrintOptions::plain(),
+        Box::new(|name, _opts| {
+            if name != "lit" {
+                return Err(format!("unknown backend {name}"));
+            }
+            let (engine, _killed) = open_killable_literal(
+                "lit",
+                LiteralSession::live(),
+                false,
+                Duration::from_secs(1),
+            )?;
+            Ok(Box::new(engine))
+        }),
+    );
+
+    assert!(matches!(
+        host.eval("let f x = x + 1", no_interrupt()),
+        EngineResponse::Output { .. }
+    ));
+    assert!(matches!(
+        host.eval("let g y = f y", no_interrupt()),
+        EngineResponse::Output { .. }
+    ));
+    assert!(matches!(
+        host.redef("let f x = x + 100"),
+        EngineResponse::Output { .. }
+    ));
+    // Verify switching onto a non-VM backend replays the flattened redef without error/warnings.
+    match host.switch_backend("lit") {
+        EngineResponse::Output {
+            result: Some(summary),
+            ..
+        } => {
+            assert!(
+                summary.contains("switched backend to lit")
+                    && summary.contains("restored 2 declarations, 0 values"),
+                "unexpected switch summary: {summary}"
+            );
+        }
+        other => panic!("expected clean backend switch after :redef, got {other:?}"),
+    }
+    assert!(
+        host.replay_notices().is_empty(),
+        "expected no restore warnings after :redef switch, got: {:?}",
+        host.replay_notices()
+    );
+    let saved = host
+        .render_saved_module("AfterSwitch")
+        .expect("render_saved_module on non-VM backend");
+    assert!(
+        saved.contains("let f x = x + 100"),
+        "expected non-VM backend to have received redefined f, got:\n{saved}"
+    );
+    assert!(
+        !saved.contains("let f x = x + 1\n"),
+        "expected non-VM backend not to keep old f, got:\n{saved}"
     );
 }

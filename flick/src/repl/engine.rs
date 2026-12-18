@@ -315,6 +315,11 @@ pub trait ReplEngine {
         None
     }
 
+    /// Returns `true` when this engine natively supports live `:redef` swaps.
+    fn supports_redef(&self) -> bool {
+        false
+    }
+
     /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
     fn redef(&mut self, decl: &str) -> EngineResponse {
         EngineResponse::Error {
@@ -331,8 +336,20 @@ pub trait ReplEngine {
         }
     }
 
+    /// Resolves a user-supplied `:load <path>` against the active project root
+    /// and launch working directory.
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+
     /// Optional one-line startup banner or warning produced when auto-loading a project.
     fn take_startup_notice(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Optional startup error diagnostic `(rendered, fatal)` produced when
+    /// project manifest discovery or initial project compilation failed.
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
         None
     }
 
@@ -414,6 +431,12 @@ pub trait ReplEngine {
     /// Returns committed session phrases `(id, source)` in chronological order.
     fn session_history(&self) -> Vec<(usize, String)> {
         Vec::new()
+    }
+
+    /// Returns a full replayable [`super::recovery::SessionLog`] snapshot of
+    /// the active engine (used to resync host/worker journals after `:image load`).
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        None
     }
 
     /// Performs one bounded operation on the interactive bytecode debugger.

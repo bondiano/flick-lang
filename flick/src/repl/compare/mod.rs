@@ -24,6 +24,7 @@ use super::backend_engine::BackendReplEngine;
 #[cfg(feature = "vm")]
 use super::backend_prepare::attach_graph;
 use super::backend_switch::BackendResolver;
+use super::config::ProjectContext;
 use super::engine::{EngineResponse, ReplEngine};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
@@ -37,6 +38,7 @@ pub enum PreambleStep {
     Decl(String),
     Handle(String),
     Provide(String),
+    Redef(String),
 }
 
 /// Checked execution plan built from the active session before spawning
@@ -82,6 +84,8 @@ pub struct CompareConfig {
     pub print_options: PrintOptions,
     pub max_value_bytes: usize,
     pub timeout: Option<Duration>,
+    #[cfg_attr(not(feature = "vm"), allow(dead_code))]
+    pub project_context: Option<ProjectContext>,
 }
 
 enum TargetBackend {
@@ -239,13 +243,19 @@ fn open_one_target(
 #[cfg(feature = "vm")]
 fn open_vm_target(config: &CompareConfig) -> Result<TargetBackend, String> {
     let runtime = config.runtime.clone()?;
-    let mut vm = VmReplEngine::with_print_options(config.print_options);
-    vm.host.session_mut().set_runtime(runtime);
-    // phrases see what the project declares, or outside one `std` with its
-    // prelude, as the other backends' sessions do
-    if let Ok(dir) = env::current_dir() {
-        attach_graph(&mut vm.session, &dir);
-    }
+    let mut vm = if let Some(mut ctx) = config.project_context.clone() {
+        ctx.runtime = runtime;
+        VmReplEngine::with_project(config.print_options, ctx)
+    } else {
+        let mut vm = VmReplEngine::with_print_options(config.print_options);
+        vm.host.session_mut().set_runtime(runtime);
+        // phrases see what the project declares, or outside one `std` with its
+        // prelude, as the other backends' sessions do
+        if let Ok(dir) = env::current_dir() {
+            attach_graph(&mut vm.session, &dir);
+        }
+        vm
+    };
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);
     Ok(TargetBackend::Vm(Box::new(vm)))
@@ -283,11 +293,25 @@ fn run_plan_on_engine(
     plan: &ComparePlan,
     interrupt: &Arc<AtomicBool>,
 ) -> CompareRow {
-    for step in &plan.preamble {
+    let owned_steps;
+    let steps: &[PreambleStep] = if !engine.supports_redef()
+        && plan
+            .preamble
+            .iter()
+            .any(|s| matches!(s, PreambleStep::Redef(_)))
+    {
+        owned_steps = super::recovery::flatten_redef_preamble(&plan.preamble);
+        &owned_steps
+    } else {
+        &plan.preamble
+    };
+
+    for step in steps {
         let resp = match step {
             PreambleStep::Decl(src) => engine.eval(src, Arc::clone(interrupt)),
             PreambleStep::Handle(src) => engine.handle(src, Arc::clone(interrupt)),
             PreambleStep::Provide(src) => engine.provide(src, Arc::clone(interrupt)),
+            PreambleStep::Redef(src) => engine.redef(src),
         };
         if let Some(err_row) = preamble_failure_row(backend_name, resp) {
             return err_row;
