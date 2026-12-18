@@ -448,6 +448,7 @@ mod modules;
 mod phrase_log;
 mod pretty_and_inspect;
 mod project_reload;
+mod watch_cover;
 
 /// Where no package loads, as in the browser, a session outside a project
 /// makes up a manifest that declares `std`, so it has its prelude: the

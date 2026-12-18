@@ -256,6 +256,7 @@ impl VmReplEngine {
         fresh
             .host
             .set_breakpoints(self.host.take_carried_breakpoints());
+        fresh.watch = mem::take(&mut self.watch);
         *self = fresh;
         ReloadOutcome::FullReloaded {
             revision,

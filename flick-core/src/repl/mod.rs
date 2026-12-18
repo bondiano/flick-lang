@@ -49,6 +49,7 @@ mod tests;
 pub mod validate;
 mod value;
 mod view;
+mod watch_cover;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -100,6 +101,7 @@ pub use search::{
 pub use validate::{PhraseCompleteness, classify_phrase, continuation_indent};
 pub use value::{PrintLimits, PrintOptions, PrintableValue, TypePrintContext};
 pub use view::{CheckedView, VIEW_MODULE};
+pub use watch_cover::{RevisionPrints, WatchCover, WatchRefresh};
 
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::{Export, Interface};

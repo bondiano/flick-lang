@@ -3,12 +3,15 @@
 //! not a pure value of project code, and runs it in a fresh VM host that
 //! shares nothing with the live session, as a fresh process would.
 
+use std::collections::HashMap;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::{TypePrintContext, VIEW_MODULE, format_value_with_type};
+use flick_core::repl::{
+    RevisionPrints, TypePrintContext, VIEW_MODULE, WatchCover, WatchRefresh, format_value_with_type,
+};
 use flick_vm::repl_host::{ExpressionRequest, ReplHost};
 use flick_vm::sandbox::{LimitKind, SandboxConfig};
 use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
@@ -18,7 +21,7 @@ use super::output::{accelerate_list_range, truncate_value_output};
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
 use super::vm_project::register_compiled_module_types;
-use super::watches::{Attempt, WatchOp, WatchReply};
+use super::watches::{Attempt, WatchOp, WatchReply, WatchSet, WatchStatus};
 use crate::vm::lower;
 
 /// Default wall-clock budget of one watch calculation. A refresh after a
@@ -26,32 +29,66 @@ use crate::vm::lower;
 /// the line, so a watch that never finishes must not hold the session.
 pub(super) const WATCH_BUDGET_MS: u64 = 10_000;
 
+/// The watches of a VM session and what refreshing them needs.
+pub(super) struct WatchState {
+    pub(super) set: WatchSet,
+    /// Wall-clock budget of one watch calculation, in milliseconds.
+    pub(super) budget_ms: u64,
+    /// The session's Ctrl-C flag, which `:watch` hands over: it also stops
+    /// the refresh after a reload.
+    pub(super) interrupt: Arc<AtomicBool>,
+    /// What the last value of each watch was computed from.
+    covers: HashMap<u32, WatchCover>,
+    /// How many calculations ran.
+    pub(super) runs: u64,
+}
+
+impl Default for WatchState {
+    fn default() -> Self {
+        Self {
+            set: WatchSet::default(),
+            budget_ms: WATCH_BUDGET_MS,
+            interrupt: Arc::default(),
+            covers: HashMap::new(),
+            runs: 0,
+        }
+    }
+}
+
 impl VmReplEngine {
     pub(super) fn watch_impl(&mut self, op: WatchOp, interrupt: &Arc<AtomicBool>) -> WatchReply {
-        self.watch_interrupt = Arc::clone(interrupt);
+        self.watch.interrupt = Arc::clone(interrupt);
         match op {
             WatchOp::Add(expr) => {
                 let revision = self.session.project_revision();
-                let calculated = self.calculate_watch(&expr, interrupt);
+                let mut prints = self.session.revision_prints();
+                let calculated = self.calculate_watch(&expr, interrupt, &mut prints);
                 interrupt.store(false, Ordering::Release);
                 match calculated {
-                    Ok(attempt) => {
-                        WatchReply::Watches(vec![self.watches.add(&expr, revision, attempt)])
+                    Ok((attempt, cover)) => {
+                        let watch = self.watch.set.add(&expr, revision, attempt);
+                        if let Some(cover) = cover {
+                            self.watch.covers.insert(watch.id, cover);
+                        }
+                        WatchReply::Watches(vec![watch])
                     }
                     Err(refusal) => WatchReply::Refused(refusal),
                 }
             }
-            WatchOp::List => WatchReply::Watches(self.watches.list().to_vec()),
-            WatchOp::Remove(id) if self.watches.remove(id) => WatchReply::Removed(id),
+            WatchOp::List => WatchReply::Watches(self.watch.set.list().to_vec()),
+            WatchOp::Remove(id) if self.watch.set.remove(id) => {
+                self.watch.covers.remove(&id);
+                WatchReply::Removed(id)
+            }
             WatchOp::Remove(id) => WatchReply::Refused(format!("no watch #{id}")),
         }
     }
 
-    /// Recalculates every watch after an accepted reload and appends the
-    /// results to its summary; after a save that was not accepted, keeps
-    /// each watch's last value and says so.
+    /// Refreshes the watches after an accepted reload and appends them to
+    /// its summary; after a save that was not accepted, keeps each watch's
+    /// last value and says so.
     pub(super) fn refresh_watches(&mut self, outcome: ReloadOutcome) -> ReloadOutcome {
-        if self.watches.is_empty() {
+        if self.watch.set.is_empty() {
             return outcome;
         }
         match outcome {
@@ -60,82 +97,105 @@ impl VmReplEngine {
                 changed_modules,
                 reused_modules,
                 summary,
-            } => {
-                self.recalculate_watches();
-                ReloadOutcome::HotSwapped {
-                    revision,
-                    changed_modules,
-                    reused_modules,
-                    summary: self.watches.append_to(summary),
-                }
-            }
+            } => ReloadOutcome::HotSwapped {
+                revision,
+                changed_modules,
+                reused_modules,
+                summary: self.recalculate_watches(summary),
+            },
             ReloadOutcome::FullReloaded {
                 revision,
                 changed_modules,
                 reused_modules,
                 summary,
                 notices,
-            } => {
-                self.recalculate_watches();
-                ReloadOutcome::FullReloaded {
-                    revision,
-                    changed_modules,
-                    reused_modules,
-                    summary: self.watches.append_to(summary),
-                    notices,
-                }
-            }
+            } => ReloadOutcome::FullReloaded {
+                revision,
+                changed_modules,
+                reused_modules,
+                summary: self.recalculate_watches(summary),
+                notices,
+            },
             ReloadOutcome::Error {
                 diagnostics,
                 message,
                 already_reported,
             } => {
-                self.watches.keep_all("save rejected");
+                self.watch.set.keep_all("save rejected");
                 ReloadOutcome::Error {
                     diagnostics,
-                    message: self.watches.append_to(message),
+                    message: self.watch.set.append_to(message),
                     already_reported,
                 }
             }
             ReloadOutcome::NeedsConfirmation { .. } => {
-                self.watches
-                    .keep_all("an incompatible change waits for `:reload!`");
+                (self.watch.set).keep_all("an incompatible change waits for `:reload!`");
                 outcome
             }
             ReloadOutcome::Unchanged => outcome,
         }
     }
 
-    /// Ctrl-C cancels the whole refresh: the watch it stops and those after
-    /// it keep their last values, and the flag is cleared for the session.
-    fn recalculate_watches(&mut self) {
+    /// Recalculates each watch whose value the accepted revision may have
+    /// changed and carries the others forward; recalculates every watch,
+    /// and says why, when the coverage of one is not complete. A watch whose
+    /// last calculation gave no value always runs. Ctrl-C cancels the whole
+    /// refresh: the watch it stops and those after it keep their last
+    /// values, and the flag is cleared for the session.
+    fn recalculate_watches(&mut self, summary: String) -> String {
         let revision = self.session.project_revision();
-        let interrupt = Arc::clone(&self.watch_interrupt);
-        let pinned: Vec<(u32, String)> = self
-            .watches
-            .list()
-            .iter()
-            .map(|w| (w.id, w.expr.clone()))
-            .collect();
-        for (id, expr) in pinned {
-            let attempt = if interrupt.load(Ordering::Acquire) {
+        let interrupt = Arc::clone(&self.watch.interrupt);
+        let mut prints = self.session.revision_prints();
+        let mut uncertain = None;
+        let mut plan = Vec::new();
+        for watch in self.watch.set.list() {
+            let held = matches!(
+                watch.status,
+                WatchStatus::Current | WatchStatus::Carried { .. }
+            );
+            let refresh = match self.watch.covers.get(&watch.id) {
+                Some(cover) if held => self.session.watch_refresh(cover, &mut prints),
+                _ => WatchRefresh::Rerun,
+            };
+            if let WatchRefresh::Uncertain(reason) = &refresh {
+                uncertain.get_or_insert_with(|| reason.clone());
+            }
+            plan.push((watch.id, watch.expr.clone(), refresh == WatchRefresh::Carry));
+        }
+        for (id, expr, carry) in plan {
+            let attempt = if carry && uncertain.is_none() {
+                Attempt::Carried
+            } else if interrupt.load(Ordering::Acquire) {
                 Attempt::Interrupted
             } else {
-                self.calculate_watch(&expr, &interrupt)
-                    .unwrap_or_else(Attempt::Failed)
+                match self.calculate_watch(&expr, &interrupt, &mut prints) {
+                    Ok((attempt, cover)) => {
+                        if let Some(cover) = cover {
+                            self.watch.covers.insert(id, cover);
+                        }
+                        attempt
+                    }
+                    Err(refusal) => Attempt::Failed(refusal),
+                }
             };
-            self.watches.record(id, revision, attempt);
+            self.watch.set.record(id, revision, attempt);
         }
         interrupt.store(false, Ordering::Release);
+        let summary = match uncertain {
+            Some(reason) => format!("{summary}\nevery watch recalculated: {reason}"),
+            None => summary,
+        };
+        self.watch.set.append_to(summary)
     }
 
-    /// One calculation of `expr`. `Err` is a refusal or a check error,
-    /// found before anything runs.
+    /// One calculation of `expr`, with what a value was computed from.
+    /// `Err` is a refusal or a check error, found before anything runs.
     fn calculate_watch(
         &mut self,
         expr: &str,
         interrupt: &Arc<AtomicBool>,
-    ) -> Result<Attempt, String> {
+        prints: &mut RevisionPrints,
+    ) -> Result<(Attempt, Option<WatchCover>), String> {
         let color = self.print_options.color;
         let view = self
             .session
@@ -151,7 +211,7 @@ impl VmReplEngine {
 
         let mut config = self.host.config().clone();
         config.sandbox = SandboxConfig::untrusted();
-        config.sandbox.limits.wall_time_ms = Some(self.watch_budget_ms);
+        config.sandbox.limits.wall_time_ms = Some(self.watch.budget_ms);
         let mut host = ReplHost::with_config(config);
         host.session_mut()
             .set_runtime(self.host.session().runtime());
@@ -160,6 +220,7 @@ impl VmReplEngine {
                 register_compiled_module_types(&mut host, module);
             }
         }
+        self.watch.runs += 1;
         let outcome = host.eval_expression(
             &ExpressionRequest {
                 program: &lowered.program,
@@ -174,6 +235,8 @@ impl VmReplEngine {
             Some(Arc::clone(interrupt)),
         );
         let leaked = host.shutdown().err();
+        let cover = matches!(outcome, PrintableEvalOutcome::Value { .. })
+            .then(|| self.session.watch_cover(&view, prints));
         let ty = view.signature.unwrap_or_default();
         let attempt = match outcome {
             PrintableEvalOutcome::Value { value, .. } => {
@@ -201,13 +264,13 @@ impl VmReplEngine {
                 ..
             }) => Attempt::Failed(format!(
                 "stopped after {} ms, the time a watch calculation gets",
-                self.watch_budget_ms
+                self.watch.budget_ms
             )),
             PrintableEvalOutcome::Other(other) => Attempt::Failed(describe(other)),
         };
         Ok(match (attempt, leaked) {
-            (Attempt::Value { .. }, Some(leak)) => Attempt::Failed(leak),
-            (attempt, _) => attempt,
+            (Attempt::Value { .. }, Some(leak)) => (Attempt::Failed(leak), None),
+            (attempt, _) => (attempt, cover),
         })
     }
 }
