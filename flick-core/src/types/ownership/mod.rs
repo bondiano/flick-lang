@@ -169,6 +169,8 @@ pub(in crate::types) struct State {
     pub in_borrow_callback: bool,
     /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
+    /// `Owned` payloads instantiated from schemes, checked at settlement.
+    pub owned_forms: Vec<(Type, Span)>,
     /// True while checking a binding body so unsigned generalization may relax
     /// unconstrained type variables to `Linear` / `Affine`.
     pub in_body: bool,

@@ -253,6 +253,7 @@ impl Checker<'_> {
         rec: Option<(&Name, &Scheme)>,
         bind_tyvars: bool,
     ) -> Check<()> {
+        self.exclusive_written(&s.body)?;
         let (facts, givens, tyvars) = (self.regions.facts.len(), self.givens(), self.tyvars.len());
         let (mut body, rigid) = self.skolemize(s, bind_tyvars);
         if let Some((f, own)) = rec {
