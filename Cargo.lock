@@ -1263,6 +1263,7 @@ version = "0.1.0"
 dependencies = [
  "ciborium",
  "flick-ir",
+ "flick-scalar",
  "fln-literals",
  "proptest",
  "serde_json",

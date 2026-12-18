@@ -117,8 +117,9 @@ idiomatic native representation:
   `+`, `-`, `*`, `/` and `%`. Anneal (alpha) proves all five against
   `formal/Formal/NumericPolicy.lean`, the module that defines `wrap`, `safeDiv`
   and `safeRem` for `FixedWidth.lean` too (`just anneal`, receipt in the
-  optional `Anneal` CI job). Neither the compiler nor the VM calls the crate's
-  arithmetic yet (`docs/formal/anneal.md`).
+  optional `Anneal` CI job). The compiler, the backend optimizer and the VM
+  use these functions through `flick_backend_support::numeric::int_arith`
+  (see [the Anneal proofs](../formal/anneal.md)).
 - Independent tests:
   - Type-checker pass/fail: `tests/check/pass/types/fixed_width.fl`,
     `tests/check/fail/types/fixed_width.fl`,

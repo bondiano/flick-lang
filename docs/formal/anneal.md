@@ -14,8 +14,8 @@ and its default Profile v1 admits scalar code only.
 
 | Code | Specification | Callers |
 | - | - | - |
-| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | None yet (see below) |
-| `numeric::int_div`, `int_rem` | `safeDiv 32 true` and `safeRem 32 true` from the same module: `a / 0 = 0`, `MIN / -1 = MIN`, `a % 0 = a % -1 = 0` | None yet (see below) |
+| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | `flick_backend_support::numeric::int_arith` in the compiler's constant folding, the backend optimizer and the VM (Reference, Engine and native region helpers) |
+| `numeric::int_div`, `int_rem` | `safeDiv 32 true` and `safeRem 32 true` from the same module: `a / 0 = 0`, `MIN / -1 = MIN`, `a % 0 = a % -1 = 0` | `flick_backend_support::numeric::int_arith` in the compiler's constant folding, the backend optimizer and the VM (Reference, Engine and native region helpers) |
 | `value::make_tagged_bits`, `val_*`, `is_tagged*`, `tag_of_bits`, `payload*`, `subtag_of_bits`, `nominal_*` | The 64-bit word as arithmetic (`Spec.tagged`, `Spec.nominal`) and the facts that make the encoding reversible (`Spec.Reversible`) | The Engine's flat heap (`flick-vm-core::flat`) and native regions (`flick-vm-engine::native::region`) through `flat::layout` |
 
 Every verified function returns the specified value for every argument its
@@ -38,10 +38,6 @@ so `int_div` negates in `i64` for `b == -1` instead of calling `wrapping_sub`.
 - The crate's `const` items: their values enter the verified bodies as
   literals, but whole-crate (`CrateTheorem`) verification also checks each
   `const` body and needs every function proved first.
-- Callers of the numeric policy: the compiler and the VM still call
-  `flick_backend_support::numeric::int_arith`. Switching it to `flick-scalar`
-  changes the official backend components (their optimizer folds constants
-  with it), so it waits for a pinned-component rebuild.
 - Other widths (`Int8` … `UInt64`) follow the same proof pattern; they are not
   in the crate yet.
 - The flat heap's header words (`flick-vm-core::flat::layout::pack_word0`,
