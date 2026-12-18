@@ -447,3 +447,166 @@ fn repl_listen_tcp_enforces_bearer_token_and_owner_only_discovery_file() {
     assert!(status.success(), "tcp server exited non-zero: {status:?}");
     let _ = fs::remove_dir_all(&cache_dir);
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn repl_listen_tcp_blocks_unauthenticated_eavesdropping_on_broadcasts() {
+    use std::io::{ErrorKind, Read as _};
+
+    let cache_dir = unique_tmp("tcp-eavesdrop-cache");
+    fs::create_dir_all(&cache_dir).expect("mkdir cache");
+
+    let mut server = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--listen", "tcp"])
+        .current_dir(repo_root())
+        .env("XDG_CACHE_HOME", &cache_dir)
+        .env("PATH", "")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn flick repl --listen tcp");
+
+    let mut srv_stdout = BufReader::new(server.stdout.take().expect("server stdout"));
+    let mut ready_line = String::new();
+    srv_stdout.read_line(&mut ready_line).expect("read ready");
+    let ready: Value = serde_json::from_str(ready_line.trim()).expect("parse ready");
+    let addr = ready["addr"].as_str().expect("addr");
+    let disc_path = PathBuf::from(ready["discovery"].as_str().expect("discovery"));
+    let disc: Value =
+        serde_json::from_str(&fs::read_to_string(&disc_path).expect("read discovery"))
+            .expect("parse discovery");
+    let token = disc["token"].as_str().expect("token");
+
+    // Passive unauthenticated client connects first and sends zero bytes.
+    let mut passive_write = TcpStream::connect(addr).expect("connect passive tcp");
+    let mut passive_raw = passive_write.try_clone().expect("clone passive");
+    passive_raw
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .expect("timeout passive");
+
+    // Authenticated client connects, authenticates, and runs an eval with stdout + result.
+    let mut auth_write = TcpStream::connect(addr).expect("connect auth tcp");
+    let mut auth_read = BufReader::new(auth_write.try_clone().expect("clone auth"));
+
+    write_rpc(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "auth", "params": {"token": token}}),
+    );
+    let (auth_resp, _) = recv_response_for(&mut auth_read, 1);
+    assert_eq!(auth_resp["result"]["authenticated"].as_bool(), Some(true));
+
+    write_rpc(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "eval", "params": {"text": "import Console"}}),
+    );
+    let (imp_resp, _) = recv_response_for(&mut auth_read, 2);
+    assert_eq!(imp_resp["result"]["ok"].as_bool(), Some(true), "{imp_resp}");
+
+    write_rpc(
+        &mut auth_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "eval",
+            "params": {"text": "task {\n  Console.log \"classified-secret\"\n  21 * 2\n}"}
+        }),
+    );
+    let (eval_resp, _) = recv_response_for(&mut auth_read, 3);
+    assert_eq!(eval_resp["result"]["display"].as_str(), Some("42 : Int"));
+
+    // Passive unauthenticated client must receive ZERO bytes.
+    let mut buf = [0u8; 64];
+    match passive_raw.read(&mut buf) {
+        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => panic!("unauthenticated TCP client eavesdropped bytes: {other:?}"),
+    }
+
+    // Invalid token gets -32001 and still receives zero broadcasts.
+    let mut passive_read = BufReader::new(passive_raw);
+    write_rpc(
+        &mut passive_write,
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "auth", "params": {"token": "bad"}}),
+    );
+    let (bad_resp, notes) = recv_response_for(&mut passive_read, 10);
+    assert_eq!(bad_resp["error"]["code"].as_i64(), Some(-32001));
+    assert!(notes.is_empty(), "unexpected pre-auth notes: {notes:?}");
+
+    write_rpc(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "eval", "params": {"text": "10 + 5"}}),
+    );
+    let (eval2, _) = recv_response_for(&mut auth_read, 4);
+    assert_eq!(eval2["result"]["display"].as_str(), Some("15 : Int"));
+
+    match passive_read.get_mut().read(&mut buf) {
+        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => panic!("invalid-token TCP client received broadcast bytes: {other:?}"),
+    }
+
+    // After authenticating, the client DOES receive subsequent broadcasts.
+    passive_read
+        .get_mut()
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("restore timeout");
+    write_rpc(
+        &mut passive_write,
+        &json!({"jsonrpc": "2.0", "id": 11, "method": "auth", "params": {"token": token}}),
+    );
+    let (good_resp, pre_notes) = recv_response_for(&mut passive_read, 11);
+    assert_eq!(good_resp["result"]["authenticated"].as_bool(), Some(true));
+    assert!(
+        pre_notes.is_empty(),
+        "unexpected pre-auth notes: {pre_notes:?}"
+    );
+
+    write_rpc(
+        &mut auth_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "eval",
+            "params": {"text": "task {\n  Console.log \"now-visible\"\n  99 + 1\n}"}
+        }),
+    );
+    let (eval3, _) = recv_response_for(&mut auth_read, 5);
+    assert_eq!(eval3["result"]["display"].as_str(), Some("100 : Int"));
+
+    let mut saw_output = false;
+    let mut saw_result = false;
+    for _ in 0..8 {
+        let Some(frame) = read_rpc(&mut passive_read) else {
+            break;
+        };
+        if frame["method"].as_str() == Some("output")
+            && frame["params"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("now-visible")
+        {
+            saw_output = true;
+        }
+        if frame["method"].as_str() == Some("result")
+            && frame["params"]["display"].as_str() == Some("100 : Int")
+        {
+            saw_result = true;
+        }
+        if saw_output && saw_result {
+            break;
+        }
+    }
+    assert!(
+        saw_output && saw_result,
+        "expected authenticated TCP client to receive output ({saw_output}) and result ({saw_result}) broadcasts"
+    );
+
+    write_rpc(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 6, "method": "shutdown"}),
+    );
+    let _ = recv_response_for(&mut auth_read, 6);
+
+    let status = server.wait().expect("wait tcp server");
+    assert!(status.success(), "tcp server exited non-zero: {status:?}");
+    let _ = fs::remove_dir_all(&cache_dir);
+}

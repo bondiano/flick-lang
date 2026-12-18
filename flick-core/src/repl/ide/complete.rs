@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::command_catalog::complete_commands;
-use super::{CommandSlice, split_command_at};
+use super::{CommandSlice, clamp_char_boundary, split_command_at};
 use crate::doc;
 use crate::ide::{CompletionKind, Ide};
 use crate::iface::Decl;
@@ -34,7 +34,7 @@ impl Session {
     /// REPL `:` commands at UTF-8 byte offset `at` in the pending `input`.
     #[must_use]
     pub fn complete_pending(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
-        let cursor = (at as usize).min(input.len());
+        let cursor = clamp_char_boundary(input, at as usize);
         if let Some(cmd_slice) = split_command_at(input, cursor) {
             return match cmd_slice {
                 CommandSlice::Command { prefix } => complete_commands(prefix),
@@ -46,7 +46,8 @@ impl Session {
             };
         }
 
-        let mut items = self.complete_flick_phrase(input, at, dotted, false);
+        let clamped_at = u32::try_from(cursor).unwrap_or(u32::MAX);
+        let mut items = self.complete_flick_phrase(input, clamped_at, dotted, false);
         if !dotted && at_phrase_start(input, cursor) {
             items.push(ReplCompletion {
                 label: "let!".to_owned(),
@@ -215,11 +216,13 @@ fn at_phrase_start(input: &str, cursor: usize) -> bool {
 }
 
 pub(super) fn word_prefix(text: &str, cursor: usize) -> &str {
-    let clamped = cursor.min(text.len());
+    let clamped = clamp_char_boundary(text, cursor);
     let before = &text[..clamped];
     let start = before
-        .rfind(|c: char| !c.is_alphanumeric() && c != '_' && c != '.' && c != '-')
-        .map_or(0, |i| i + 1);
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| !c.is_alphanumeric() && c != '_' && c != '.' && c != '-')
+        .map_or(0, |(i, c)| i + c.len_utf8());
     &before[start..]
 }
 

@@ -71,7 +71,7 @@ impl Session {
     /// pending `input` at UTF-8 byte offset `at`.
     #[must_use]
     pub fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
-        let cursor = (at as usize).min(input.len());
+        let cursor = clamp_char_boundary(input, at as usize);
         if let Some(cmd_slice) = split_command_at(input, cursor) {
             return match cmd_slice {
                 CommandSlice::Command { .. } => None,
@@ -94,14 +94,15 @@ impl Session {
                 }
             };
         }
-        self.hover_flick(input, at, false)
+        let clamped_at = u32::try_from(cursor).unwrap_or(u32::MAX);
+        self.hover_flick(input, clamped_at, false)
     }
 
     /// Returns signature help for the function call at UTF-8 byte offset `at`
     /// inside the pending `input`.
     #[must_use]
     pub fn signature_help_pending(&self, input: &str, at: u32) -> Option<Help> {
-        let cursor = (at as usize).min(input.len());
+        let cursor = clamp_char_boundary(input, at as usize);
         if let Some(cmd_slice) = split_command_at(input, cursor) {
             return match cmd_slice {
                 CommandSlice::Argument {
@@ -115,7 +116,8 @@ impl Session {
                 CommandSlice::Command { .. } | CommandSlice::Argument { .. } => None,
             };
         }
-        self.signature_help_flick(input, at, false)
+        let clamped_at = u32::try_from(cursor).unwrap_or(u32::MAX);
+        self.signature_help_flick(input, clamped_at, false)
     }
 
     /// Returns sorted, non-overlapping semantic tokens `(byte_start, byte_end,
@@ -383,7 +385,16 @@ fn normalize_let_bang(input: &str) -> String {
     out
 }
 
+pub(super) fn clamp_char_boundary(s: &str, pos: usize) -> usize {
+    let mut idx = pos.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
 pub(super) fn split_command_at(input: &str, cursor: usize) -> Option<CommandSlice<'_>> {
+    let cursor = clamp_char_boundary(input, cursor);
     let lead = input.len() - input.trim_start().len();
     if !input[lead..].starts_with(':') {
         return None;

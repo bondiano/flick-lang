@@ -1,6 +1,7 @@
 //! Static catalogs and argument-table completions for REPL `:` commands
 //! (`:set`, `:backend`, and command `--flags`).
 
+use super::clamp_char_boundary;
 use super::complete::{ReplCompletion, word_prefix};
 
 /// Complete catalog of REPL `:` commands for completion.
@@ -271,7 +272,7 @@ pub(super) fn complete_backend_names(arg: &str, rel_cursor: usize) -> Vec<ReplCo
 }
 
 pub(super) fn complete_set_args(arg: &str, rel_cursor: usize) -> Vec<ReplCompletion> {
-    let before = &arg[..rel_cursor.min(arg.len())];
+    let before = &arg[..clamp_char_boundary(arg, rel_cursor)];
     let trimmed = before.trim_start();
     let trailing_ws = before.ends_with(char::is_whitespace);
     let tokens: Vec<&str> = trimmed.split_whitespace().collect();
@@ -353,8 +354,12 @@ pub(super) fn maybe_complete_flags(
     rel_cursor: usize,
     flags: &[(&str, &str)],
 ) -> Option<Vec<ReplCompletion>> {
-    let before = &arg[..rel_cursor.min(arg.len())];
-    let start = before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let before = &arg[..clamp_char_boundary(arg, rel_cursor)];
+    let start = before
+        .char_indices()
+        .rev()
+        .find(|&(_, c)| c.is_whitespace())
+        .map_or(0, |(i, c)| i + c.len_utf8());
     let token = &before[start..];
     if !token.starts_with('-') {
         return None;
@@ -374,7 +379,7 @@ pub(super) fn maybe_complete_flags(
 }
 
 pub(super) fn skip_leading_flags(arg: &str, limit: usize, value_flags: &[&str]) -> usize {
-    let slice = &arg[..limit.min(arg.len())];
+    let slice = &arg[..clamp_char_boundary(arg, limit)];
     let mut pos = 0;
     while pos < slice.len() {
         let rest = &slice[pos..];
