@@ -2,20 +2,43 @@
 //! for [`super::backend_engine`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use flick_backend::{Descriptor, Diagnostic as BackendDiagnostic, Environment, OptionValue};
 use flick_core::build;
 use flick_core::ir;
-use flick_core::project::{self, Compilation, TargetOverride};
+use flick_core::project::{self, Compilation, Project, TargetOverride, normalize};
 use flick_core::repl::Session;
 use flick_core::source::{FileId, SourceMap};
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Pat, Program, Stmt};
 
 use crate::backends::options;
-use crate::sources::FsHost;
+use crate::sources::{self, FsHost};
 use crate::toolchain;
+
+/// Discovers all non-companion `.fl` source files under `project.source_root()`.
+pub fn discover_project_roots(project: &Project) -> Vec<PathBuf> {
+    let source_root = project.source_root();
+    if !source_root.is_dir() {
+        return Vec::new();
+    }
+    let skip = sources::skip_dirs(Some(project));
+    let mut found = Vec::new();
+    sources::source_files_skipping(&source_root.to_string_lossy(), &skip, &mut found);
+    let mut paths: Vec<PathBuf> = found
+        .into_iter()
+        .map(PathBuf::from)
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("fl"))
+        })
+        .map(|p| normalize(&p))
+        .collect();
+    paths.sort();
+    paths.dedup();
+    paths
+}
 
 /// Backs `session` with the package graph of `dir`: the manifest of the
 /// project there, as a VM session's inside one; else the host's graph, the
@@ -24,7 +47,15 @@ pub(super) fn attach_graph(session: &mut Session, dir: &Path) {
     let host = FsHost::without_backends_in(dir.to_path_buf());
     let mut sources = SourceMap::default();
     match project::discover(&host, &mut sources, dir, None) {
-        Ok(Some(project)) => session.attach_project(project, sources, Arc::new(host)),
+        Ok(Some(project)) => {
+            let roots = discover_project_roots(&project);
+            session.attach_project(project, sources, Arc::new(host));
+            if !roots.is_empty()
+                && let Ok(prepared) = session.prepare_project_files(&roots)
+            {
+                let _ = session.commit_prepared_project(prepared);
+            }
+        }
         Ok(None) | Err(_) => session.attach_host(Arc::new(host)),
     }
 }

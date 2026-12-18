@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: fcaf03f66efc8342
+source_hash: "6cc33c3202b2667c"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -28,7 +28,7 @@ let load_name id =
 
 The arrow annotation is `a ->{r; e} b`, where `r` is the service requirements and `e` is the expected errors. The kind of arrow denotes a runtime call; a plain `a -> b` denotes a pure call. Empty `r` and `e` do not make a runtime call pure.
 
-The annotation is written together with the arrow: `->{r; e}`, `->{}`. An arrow with a space before the curly brace, `a -> { name : String }`, is an ordinary pure arrow whose result is a record type. This way a runtime arrow and a record are told apart by tokens alone, without context.
+The annotation touches the arrow. Given `type alias Reads = {Users, Log; NotFound}`, `a ->Reads b` means `a ->{...Reads} b`. The name may be qualified, as in `a ->Sets.Reads b`. With a space after the arrow, the next type is the result of a pure function, as in `a -> List b` or `a -> { name : String }`.
 
 ```text
 normalize_name : String -> String

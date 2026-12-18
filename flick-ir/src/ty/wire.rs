@@ -130,7 +130,9 @@ thread_local! {
 
 /// Builds the deterministic bottom-up wire table and lookup map for all
 /// [`TypeRef`]s reachable from `modules`.
-pub(crate) fn collect_table(modules: &[Module]) -> (Vec<WireIrType>, BTreeMap<TypeRef, u32>) {
+pub(crate) fn collect_table<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+) -> (Vec<WireIrType>, BTreeMap<TypeRef, u32>) {
     let mut table = Vec::new();
     let mut ids = BTreeMap::new();
     for module in modules {

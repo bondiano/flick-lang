@@ -5,21 +5,20 @@
 //! - `checksum : Bytes -> Int`, the 32-bit FNV-1a hash of the bytes;
 //! - `filled : Int -> Int -> Bytes`, `size` bytes each `byte` modulo 256,
 //!   made in the plugin's memory, where they stay;
-//! - `mix_fields : Bytes -> Int -> Int -> Int -> Bytes`, the bytes with
-//!   every `stride`-th one, from the first, replaced by
+//! - `mix : { offset : Int; scale : Int; stride : Int } -> Bytes -> Bytes`,
+//!   the bytes with every `stride`-th one, from the first, replaced by
 //!   `byte * scale + offset` modulo 256, changed in place in the buffer
-//!   the call moves to it (a lent one is copied first). Its Flick wrapper
-//!   `mix` takes the three numbers as one record, whose fields cross one
-//!   by one.
+//!   the call moves to it (a lent one is copied first). The record crosses
+//!   as its fields, in the order of their labels.
 
 pub const ID: &str = "vm_bytes";
 pub const CHECKSUM: &str = "checksum";
-pub const MIX_FIELDS: &str = "mix_fields";
+pub const MIX: &str = "mix";
 pub const FILLED: &str = "filled";
 
 /// The signatures the program's bindings must have.
 pub const CHECKSUM_SIGNATURE: &str = "Bytes -> Int";
-pub const MIX_FIELDS_SIGNATURE: &str = "Bytes -> Int -> Int -> Int -> Bytes";
+pub const MIX_SIGNATURE: &str = "{ offset : Int; scale : Int; stride : Int } -> Bytes -> Bytes";
 pub const FILLED_SIGNATURE: &str = "Int -> Int -> Bytes";
 
 /// The 32-bit FNV-1a hash of `bytes`, its bits as an `Int`.
@@ -79,7 +78,7 @@ mod guest {
                 version: env!("CARGO_PKG_VERSION").to_owned(),
                 intrinsics: vec![
                     function(super::CHECKSUM, super::CHECKSUM_SIGNATURE),
-                    function(super::MIX_FIELDS, super::MIX_FIELDS_SIGNATURE),
+                    function(super::MIX, super::MIX_SIGNATURE),
                     function(super::FILLED, super::FILLED_SIGNATURE),
                 ],
                 host_functions: Vec::new(),
@@ -94,13 +93,13 @@ mod guest {
                     [Value::Bytes(bytes)] => Ok(Value::Int(super::checksum(bytes))),
                     _ => Err(refused()),
                 },
-                super::MIX_FIELDS => match <[_; 4]>::try_from(args) {
+                super::MIX => match <[_; 4]>::try_from(args) {
                     Ok(
                         [
-                            Value::Bytes(bytes),
-                            Value::Int(scale),
                             Value::Int(offset),
+                            Value::Int(scale),
                             Value::Int(stride),
+                            Value::Bytes(bytes),
                         ],
                     ) => {
                         // moved bytes change where they are; lent ones are

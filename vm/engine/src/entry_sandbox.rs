@@ -452,7 +452,7 @@ fn finish_measured(
         .take()
         .map_or_default(|inst| inst.metrics);
     machine.record_reads.snapshot(&mut vm_metrics);
-    let t2_counters: ExecutionCounters = machine.native.take().map_or_default(|t2| t2.counters);
+    let t2_counters = machine.take_counters();
     (
         k_outcome,
         vm_metrics,

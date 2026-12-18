@@ -45,7 +45,7 @@ pub enum Outcome {
     /// reason when a primitive gives one.
     Missing(Type, Option<String>),
     /// Two or more conflicting evidence paths match the same constraint:
-    /// `FLICK-T114` when one of them is evidence a matched value holds (the
+    /// `FLICK-T115` when one of them is evidence a matched value holds (the
     /// flag), `FLICK-C003` otherwise.
     Conflict(Type, Vec<String>, bool),
     /// The budget ran out along this chain of constraints.

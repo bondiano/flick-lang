@@ -522,7 +522,7 @@ logical obligation identity from executable evidence identity:
   `FLICK-C003` regardless of traversal, declaration, or `unpack` order (including
   for transitive superclasses). Dictionaries a matched constructor holds are
   outside it as well: a held path is never merged with another path, and the
-  two together fail with `FLICK-T114`.
+  two together fail with `FLICK-T115`.
 - **Semantic identity**: `flick:type:v1` erases `forall` binder spellings while
   preserving declared constraint/ABI order, binder kinds, ownership, captures,
   and unused binders; `flick:evidence:v1` erases `Dict::Lambda` parameter names
@@ -531,7 +531,7 @@ logical obligation identity from executable evidence identity:
 
 Two distinct matching quantified assumptions (or distinct explicit-dictionary
 paths) — or a quantified assumption that overlaps a matching global or
-structural instance — are rejected with `FLICK-C003`, or with `FLICK-T114` when
+structural instance — are rejected with `FLICK-C003`, or with `FLICK-T115` when
 one of them is held by a matched constructor. A wanted
 quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
 assuming `P̄`, and solving `H`. A quantified premise is a quantified wanted
@@ -941,7 +941,7 @@ let agree = same (Pair [1, 2] [1, 2])
 A held dictionary was built where the branch cannot see, so it is never
 merged with other evidence, nor is a quantified superclass of a held plain
 constraint. When it and an assumption or an instance both serve one
-constraint, the branch reports `FLICK-T114`; keep only one of them, for
+constraint, the branch reports `FLICK-T115`; keep only one of them, for
 example by dropping the assumption from the function's signature.
 
 The formal model proves that the choice of evidence cannot change what a
@@ -956,5 +956,5 @@ dictionary functions are equal outright. The proof assumes that every
 dictionary evaluates to an instance, structural or primitive dictionary;
 superclass acyclicity (`FLICK-C008`) and the termination rules
 (`FLICK-C007`) are meant to ensure that, but it is not proved. The model
-has no explicit dictionaries, which `FLICK-T114` guards against. These are
+has no explicit dictionaries, which `FLICK-T115` guards against. These are
 proofs about the model, not about the checker.

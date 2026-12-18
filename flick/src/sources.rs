@@ -294,6 +294,25 @@ pub fn companions_skipping(path: &str, skip: &[String], out: &mut Vec<String>) {
     walk(path, skip, out, &is_companion);
 }
 
+/// The files `flick test` reads besides a project's sources: the modules of
+/// its test root and the test companions under its source root.
+#[cfg(feature = "vm")]
+pub fn test_files(project: &Project) -> Vec<PathBuf> {
+    let skip = skip_dirs(Some(project));
+    let mut found = Vec::new();
+    let (tests, sources) = (project.test_root(), project.source_root());
+    if tests.is_dir() {
+        source_files_skipping(&tests.to_string_lossy(), &skip, &mut found);
+    }
+    if sources.is_dir() {
+        companions_skipping(&sources.to_string_lossy(), &skip, &mut found);
+    }
+    found
+        .iter()
+        .map(|f| project::normalize(Path::new(f)))
+        .collect()
+}
+
 fn walk(path: &str, skip: &[String], out: &mut Vec<String>, keep: &dyn Fn(&Path) -> bool) {
     let Ok(entries) = fs::read_dir(path) else {
         out.push(path.to_owned());

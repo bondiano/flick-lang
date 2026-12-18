@@ -969,6 +969,10 @@ IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified constraint
 
 Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.27.0"`),
 checked against the `ir` version range (`[0.27.0, 0.28.0)`) in its descriptor.
+The program holds the project's modules and the built-in modules they reach
+(transitively through imports, IR references, entry runners, test roots,
+`Program.lang` owners, and root handlers for reached services), and every
+built-in module under `--declarations`.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
@@ -1138,6 +1142,51 @@ uniform boxed cells (`DefMode::Fallback(FallbackReason)`):
   and the `test/literal` WebAssembly fixture backend exercises whole-program
   `layout-specialize` end-to-end across layouts, zero-boxing paths, fallback
   forms, budget diagnostics, and cross-target parity with JS and Go.
+
+## Checked moves, loans and storage exclusivity
+
+Release lowering carries three validated, target-independent ownership facts
+(`flick-ir/src/ownership.rs`, `flick-backend-support/src/ownership/`) across
+`.iface` summaries (`Summary.ownership`), specialization (`SpecializedDef.ownership`),
+portable IR (`Exported.ownership`, `Exports.ownership_evidence`), and VM memory
+IR (`Program.op_ownership`):
+
+- **Non-duplicable moves (`NonDuplicableMove`):** preserves move semantics for
+  checked non-duplicable handles through polymorphic helpers without introducing
+  a runtime ownership box; never authorizes destructive writes by itself.
+- **Exclusive writable allocations (`ExclusiveAllocation`):** proves that a
+  specific record, subobject path, or private `let mut` loop scratch slot is
+  unaliased and dead after update. Any retained slice, captured closure or
+  pending cleanup, unknown callback, retaining foreign call, or live old version
+  invalidates exclusivity and keeps ordinary persistent value semantics.
+- **Bounded read-only loans (`ReadOnlyLoan`):** permits bounded field reads
+  (including `borrow_read`) even when the parent is shared, without authorizing
+  writes.
+
+Each backend consumes only validated claims and preserves exact source
+evaluation order, exceptions, cleanup, and ABI rules:
+
+- **JS and Go (release):** proven-exclusive closed record updates mutate the
+  dead local in place (spilling multi-field right-hand sides before the first
+  write) instead of allocating a shallow copy or struct copy; unescaped private
+  aggregate `let mut` scratch slots across loops scalarize into per-field local
+  variables and materialize the destination record once on return. Shared twins
+  keep persistent copies with zero writes to shared storage.
+- **Direct Wasm:** consumes preserved `OwnershipSummary` facts alongside its
+  Perceus `OwnershipPlan` so bounded read-only loan projections borrow without
+  retaining the parent and eligible record updates reuse cells in place.
+- **VM (Reference and Engine):** lowers proven-exclusive closed record updates
+  into explicit field reads and `Operation::Record` paired with validated
+  `op_ownership` evidence so FBIP emits `DropReuse` + `ReuseRecord` frame cell
+  reuse, while shared twins stay on persistent `Operation::Update`.
+
+Corrupt or stale claims fail closed in `.iface` import, IR validation, Wasm
+codegen, and VM validation before enabling destructive reuse. Changing a
+helper's retention signature changes `Summary.ownership` and its `.iface`
+fingerprint, invalidating cached downstream builds. A backend may decline an
+optional optimization and keep persistent storage, whereas a mandatory
+`ownership.*` capability that a backend does not support fails capability
+preflight (`P012`).
 
 ## Official component delivery (CLI and browser)
 

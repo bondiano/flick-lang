@@ -187,6 +187,8 @@ pub struct SpecializedDef {
     /// Representation of the definition's value (`Unboxed` for specialized,
     /// `Boxed` for fallback).
     pub rep: ValueRep,
+    /// Checked cross-module ownership/retention summary preserved across specialization (`#1678`).
+    pub ownership: Option<flick_ir::OwnershipSummary>,
     /// Lowered expression body with explicit `Box`/`Unbox` and field offsets.
     pub body: SpecExpr,
     pub span: Span,

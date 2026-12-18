@@ -293,7 +293,7 @@ impl fmt::Display for ManifestError {
             Self::Dangling { location, id } => {
                 write!(
                     f,
-                    "{location} names {:?}, which the store lacks",
+                    "{location} names {}, which the store lacks",
                     SemanticRef::from(*id)
                 )
             }

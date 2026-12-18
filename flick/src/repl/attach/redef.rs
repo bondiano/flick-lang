@@ -58,12 +58,14 @@ impl AttachReplEngine {
                 ),
             },
             RedefPlan::ValueSwap {
+                new_decl_source,
                 compilation,
                 check_module,
                 targets,
                 dependents,
                 project_dependents,
             } => self.execute_attached_value_redef(
+                &new_decl_source,
                 &compilation,
                 &check_module,
                 &targets,
@@ -107,6 +109,7 @@ impl AttachReplEngine {
 
     fn execute_attached_value_redef(
         &mut self,
+        new_decl_source: &str,
         compilation: &Compilation,
         check_module: &str,
         targets: &[ValueRedefTarget],
@@ -182,7 +185,7 @@ impl AttachReplEngine {
         match self.client.hot_swap(&req) {
             Ok(resp) => {
                 self.known_globals = resp.known_globals.into_iter().collect();
-                self.session.commit_redef_value(targets);
+                self.session.commit_redef_value(targets, new_decl_source);
                 EngineResponse::Output {
                     stdout: String::new(),
                     result: Some(format_value_swap_summary(

@@ -22,6 +22,7 @@ codegen/eval_order
 codegen/local_functions
 codegen/local_generic
 codegen/bounded_buffer
+codegen/implicit_regions
 codegen/local_array
 codegen/local_row_spread
 codegen/local_state_counter

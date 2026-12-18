@@ -137,7 +137,7 @@ theorem held_exact_sem {lt : Cn → Cn → Prop} {slotLt : Cn × Cn → Cn × Cn
   | nil => exact .nil
   | cons e _ ih => exact .cons (qeqv_sem hR e) ih
 
-/-- **`held_exact` under the strict relation with `FLICK-T114`.** -/
+/-- **`held_exact` under the strict relation with `FLICK-T115`.** -/
 theorem held_exact_strict {lt : Cn → Cn → Prop} {slotLt : Cn × Cn → Cn × Cn → Prop}
     {clsLt instLt : Nat → Nat → Prop} (hQ : QCoherent P.plainPart lt slotLt clsLt instLt)
     {Fs : List HF} {ds₁ ds₂ : List QDict} (h₁ : StrictHEnt P [] Fs ds₁)

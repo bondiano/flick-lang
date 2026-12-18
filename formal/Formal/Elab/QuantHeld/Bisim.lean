@@ -247,7 +247,7 @@ theorem T6b_held (hC : HCoherent P) (hE : Evaluates P) {X : QExprs} (hsim : HSim
   have r := held_coherent hC hE h₁ h₂ hρ
   exact ⟨r, hsim s _ _ _ r o₁ o₂⟩
 
-/-- **`T6b_held` under the strict relation with `FLICK-T114` (`T6b_held_strict`).** -/
+/-- **`T6b_held` under the strict relation with `FLICK-T115` (`T6b_held_strict`).** -/
 theorem T6b_held_strict (hC : HCoherent P) (hE : Evaluates P) {X : QExprs} (hsim : HSim P X)
     (s : X.Skel) {Δ : List HG} {Fs : List HF} {ds₁ ds₂ : List QDict} {θ : Nat → Ty}
     {ρ : Nat → QDict} (hρ : SVClose P Δ θ ρ) (h₁ : StrictHEnt P Δ Fs ds₁)

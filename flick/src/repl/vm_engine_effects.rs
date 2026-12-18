@@ -8,7 +8,7 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{HandlerStyle, SessionPhraseKind};
 use flick_vm::session::{EvalOutcome, HandlerKind};
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::map_vm_outcome;
 use super::vm_engine::VmReplEngine;
 use crate::vm::lower;
@@ -20,14 +20,10 @@ impl VmReplEngine {
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
         self.last_committed = None;
+        self.last_diagnostics.clear();
         let accepted = match self.session.enter_handle(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
@@ -50,6 +46,7 @@ impl VmReplEngine {
                 };
             }
         };
+        notify_execution_start();
         let outcome = self.host.install_handler(
             &lowered.program,
             &entry,
@@ -77,8 +74,9 @@ impl VmReplEngine {
                 }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -89,14 +87,10 @@ impl VmReplEngine {
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
         self.last_committed = None;
+        self.last_diagnostics.clear();
         let accepted = match self.session.enter_provide(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
@@ -115,6 +109,7 @@ impl VmReplEngine {
                 };
             }
         };
+        notify_execution_start();
         let outcome = self.host.install_layer(
             &lowered.program,
             &entry,
@@ -141,8 +136,9 @@ impl VmReplEngine {
                 }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }

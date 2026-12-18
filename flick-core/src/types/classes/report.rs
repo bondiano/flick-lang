@@ -67,7 +67,7 @@ impl Checker<'_> {
         }
     }
 
-    /// Two evidence paths for `part`: `FLICK-T114` when one is evidence a
+    /// Two evidence paths for `part`: `FLICK-T115` when one is evidence a
     /// matched value holds, which is never merged with another path.
     pub(in crate::types) fn conflicting_evidence(
         &mut self,
@@ -80,7 +80,7 @@ impl Checker<'_> {
         let matched = paths.join(" and ");
         if held {
             self.error(
-                codes::T114,
+                codes::T115,
                 span,
                 format!(
                     "conflicting evidence for `{shown}`: matched by {matched}; evidence a matched constructor holds was built where this code cannot see, so it is not merged with other evidence"

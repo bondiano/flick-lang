@@ -152,6 +152,7 @@ pub struct LocalScheme {
 pub(crate) mod closed;
 pub(crate) mod equations;
 pub(crate) mod support;
+pub use support::dependencies as referenced_entities;
 
 /// What a module exposes to its importers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -424,6 +425,12 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
             for evidence in &value.memory {
                 evidence.validate(&evidence.operation).map_err(|why| {
                     format!("invalid memory requirement on '{}': {why}", value.name)
+                })?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(ownership) = &value.ownership {
+                ownership.validate_shape().map_err(|why| {
+                    format!("invalid ownership summary on '{}': {why}", value.name)
                 })?;
             }
         }

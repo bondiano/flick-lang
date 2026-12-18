@@ -6,17 +6,17 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::SessionPhraseKind;
+use flick_core::repl::{LetBang, SessionPhraseKind};
 use flick_core::types::Type;
 use flick_vm::repl_host::{
     DEFAULT_DEBUG_SLICE, DebugSourceInfo, DebugSourceInput, FrameEvalRequest, ReplHostStep,
-    StartExpression,
+    StartDeclarations, StartExpression, StartLetBang,
 };
 use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
-use super::vm_breakpoints::{PausedPhrase, error};
+use super::vm_breakpoints::{PausedKind, PausedPhrase, error};
 use super::vm_engine::VmReplEngine;
 use super::vm_engine_compare::VmPhrasePlan;
 use crate::vm::lower;
@@ -65,6 +65,7 @@ impl VmReplEngine {
         };
         accelerate_list_range(&mut lowered.program);
         self.sync_debug_sources();
+        notify_execution_start();
         let started = self.host.start_expression(StartExpression {
             program: &lowered.program,
             entry: &entry,
@@ -81,14 +82,128 @@ impl VmReplEngine {
         }
         self.paused_phrase = Some(PausedPhrase {
             input: input.to_owned(),
-            display_ty: plan.display_ty,
-            err_type: plan.err_type,
             type_ctx: plan.type_ctx,
+            kind: PausedKind::Expression {
+                display_ty: plan.display_ty,
+                err_type: plan.err_type,
+            },
+        });
+        self.drive_active_phrase(interrupt)
+    }
+
+    /// Runs a declaration phrase through [`flick_vm::repl_host::ReplHost`]'s
+    /// cooperative stepper so breakpoints and `:break error` pause inside `let`
+    /// initializers.
+    pub(super) fn eval_debugged_declarations(
+        &mut self,
+        plan: VmPhrasePlan,
+        decl_kind: SessionPhraseKind,
+        input: &str,
+        interrupt: &AtomicBool,
+    ) -> EngineResponse {
+        let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
+            Ok(lowered) => lowered,
+            Err(err) => {
+                self.session.rollback_last();
+                return error(format!("VM lowering failed: {err}"));
+            }
+        };
+        accelerate_list_range(&mut lowered.program);
+        self.sync_debug_sources();
+        notify_execution_start();
+        let started = self.host.start_declarations(StartDeclarations {
+            program: &lowered.program,
+            module: plan.module.clone(),
+            entries: &plan.decl_entries,
+            root: lowered.root.as_ref(),
+        });
+        match started {
+            Err(outcome) => self.finish_declaration_outcome(outcome),
+            Ok(false) => {
+                self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
+                self.compare_history
+                    .record_decl(plan.module, input.to_owned());
+                self.record_vm_committed(decl_kind, input);
+                EngineResponse::Output {
+                    stdout: String::new(),
+                    result: None,
+                }
+            }
+            Ok(true) => {
+                self.paused_phrase = Some(PausedPhrase {
+                    input: input.to_owned(),
+                    type_ctx: plan.type_ctx,
+                    kind: PausedKind::Declarations {
+                        module: plan.module,
+                        decl_kind,
+                        phrase_names: plan.phrase_names,
+                        phrase_iface: plan.phrase_iface,
+                    },
+                });
+                self.drive_active_phrase(interrupt)
+            }
+        }
+    }
+
+    /// Runs a `let!` binding through [`flick_vm::repl_host::ReplHost`]'s
+    /// cooperative stepper so breakpoints and `:break error` pause inside the
+    /// RHS evaluation/task.
+    pub(super) fn eval_debugged_let_bang(
+        &mut self,
+        plan: VmPhrasePlan,
+        lb: &LetBang,
+        input: &str,
+        interrupt: &AtomicBool,
+    ) -> EngineResponse {
+        let rhs_entry = MemoryName::new(&plan.module, &lb.rhs_binding);
+        let val_entry = MemoryName::new(&plan.module, &lb.val_binding);
+        let binder_entries: Vec<MemoryName> = lb
+            .binders
+            .iter()
+            .map(|name| MemoryName::new(&plan.module, name))
+            .collect();
+        let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
+        lower_entries.push(rhs_entry.clone());
+        lower_entries.extend(binder_entries.iter().cloned());
+        let mut lowered = match lower::lower(&plan.compilation, &lower_entries, false) {
+            Ok(lowered) => lowered,
+            Err(err) => {
+                self.session.rollback_last();
+                return error(format!("VM lowering failed: {err}"));
+            }
+        };
+        accelerate_list_range(&mut lowered.program);
+        self.sync_debug_sources();
+        notify_execution_start();
+        let started = self.host.start_let_bang(StartLetBang {
+            program: &lowered.program,
+            module: plan.module.clone(),
+            rhs_entry: &rhs_entry,
+            val_entry,
+            binders: binder_entries,
+            root: lowered.root.as_ref(),
+            await_task: plan.is_task,
+            limits: self.print_options.limits,
+        });
+        if let Err(outcome) = started {
+            return self.finish_let_bang_outcome(outcome, plan.err_type);
+        }
+        self.paused_phrase = Some(PausedPhrase {
+            input: input.to_owned(),
+            type_ctx: plan.type_ctx,
+            kind: PausedKind::LetBang {
+                module: plan.module,
+                err_type: plan.err_type,
+                phrase_names: plan.phrase_names,
+                phrase_iface: plan.phrase_iface,
+                binders: plan.let_bang_binders,
+            },
         });
         self.drive_active_phrase(interrupt)
     }
 
     pub(super) fn drive_active_phrase(&mut self, interrupt: &AtomicBool) -> EngineResponse {
+        notify_execution_start();
         match self
             .host
             .run_active_until_stop(DEFAULT_DEBUG_SLICE, interrupt)
@@ -119,12 +234,63 @@ impl VmReplEngine {
         let Some(paused) = self.paused_phrase.take() else {
             return error("no phrase is paused");
         };
-        let response =
-            self.finish_printable_outcome(outcome, paused.display_ty.as_ref(), paused.err_type);
-        if matches!(response, EngineResponse::Output { .. }) {
-            self.record_vm_committed(SessionPhraseKind::Expression, &paused.input);
+        match paused.kind {
+            PausedKind::Expression {
+                display_ty,
+                err_type,
+            } => {
+                let response =
+                    self.finish_printable_outcome(outcome, display_ty.as_ref(), err_type);
+                if matches!(response, EngineResponse::Output { .. }) {
+                    self.record_vm_committed(SessionPhraseKind::Expression, &paused.input);
+                }
+                response
+            }
+            PausedKind::Declarations {
+                module,
+                decl_kind,
+                phrase_names,
+                phrase_iface,
+            } => {
+                let eval_outcome = match outcome {
+                    PrintableEvalOutcome::Other(other) => other,
+                    PrintableEvalOutcome::Value { stdout, .. } => {
+                        EvalOutcome::Declaration { stdout }
+                    }
+                };
+                let response = self.finish_declaration_outcome(eval_outcome);
+                if matches!(response, EngineResponse::Output { .. }) {
+                    self.register_repl_exports(&module, &phrase_names, &phrase_iface);
+                    self.compare_history
+                        .record_decl(module, paused.input.clone());
+                    self.record_vm_committed(decl_kind, &paused.input);
+                }
+                response
+            }
+            PausedKind::LetBang {
+                module,
+                err_type,
+                phrase_names,
+                phrase_iface,
+                binders,
+            } => {
+                let eval_outcome = match outcome {
+                    PrintableEvalOutcome::Other(other) => other,
+                    PrintableEvalOutcome::Value { stdout, .. } => {
+                        EvalOutcome::Declaration { stdout }
+                    }
+                };
+                let response = self.finish_let_bang_outcome(eval_outcome, err_type);
+                if matches!(response, EngineResponse::Output { .. }) {
+                    self.register_repl_exports(&module, &phrase_names, &phrase_iface);
+                    self.project_state
+                        .let_bang_sources
+                        .insert(module.clone(), paused.input.clone());
+                    self.record_vm_let_bang(module, &paused.input, &paused.type_ctx, binders);
+                }
+                response
+            }
         }
-        response
     }
 
     /// `:abort`: the phrase ends, its scopes finalized once.
@@ -133,8 +299,9 @@ impl VmReplEngine {
             return error("no phrase is paused");
         }
         let outcome = self.host.abandon();
+        let resp = map_vm_outcome(outcome, &self.session);
         self.session.rollback_last();
-        map_vm_outcome(outcome)
+        resp
     }
 
     /// A phrase at a stop, given the selected frame's values as read-only
@@ -144,22 +311,30 @@ impl VmReplEngine {
         input: &str,
         interrupt: Arc<AtomicBool>,
     ) -> EngineResponse {
+        self.last_diagnostics.clear();
         // The types a frame shows may name a type out of scope at the prompt,
         // such as a loaded module's: then the phrase checks with inferred ones.
-        let (source, names) = match self.host.debug_frame_function(input, true) {
-            Ok(pair) => pair,
+        let (prefix, suffix, names) = match self.host.debug_frame_wrapper(true) {
+            Ok(triple) => triple,
             Err(message) => return error(message),
         };
-        let checked = match self.session.check_view(&source, None) {
+        let checked = match self.session.check_frame_expression(&prefix, input, &suffix) {
             Ok(checked) => checked,
             Err(diagnostics) => {
-                let (plain, _) = match self.host.debug_frame_function(input, false) {
-                    Ok(pair) => pair,
+                let (plain_prefix, plain_suffix, _) = match self.host.debug_frame_wrapper(false) {
+                    Ok(triple) => triple,
                     Err(message) => return error(message),
                 };
-                match self.session.check_view(&plain, None) {
-                    Ok(checked) if plain != source => checked,
-                    _ => return error(self.render_diagnostics(&diagnostics)),
+                if plain_prefix != prefix || plain_suffix != suffix {
+                    match self
+                        .session
+                        .check_frame_expression(&plain_prefix, input, &plain_suffix)
+                    {
+                        Ok(checked) => checked,
+                        Err(_) => return self.diagnostics_error(&diagnostics),
+                    }
+                } else {
+                    return self.diagnostics_error(&diagnostics);
                 }
             }
         };
@@ -173,6 +348,7 @@ impl VmReplEngine {
             .paused_phrase
             .as_ref()
             .map_or_default(|p| p.type_ctx.clone());
+        notify_execution_start();
         let outcome = self.host.eval_in_active_frame(
             &FrameEvalRequest {
                 program: &lowered.program,
@@ -194,7 +370,7 @@ impl VmReplEngine {
                     self.max_value_bytes_val(),
                 )),
             },
-            PrintableEvalOutcome::Other(outcome) => map_vm_outcome(outcome),
+            PrintableEvalOutcome::Other(outcome) => map_vm_outcome(outcome, &self.session),
         }
     }
 }

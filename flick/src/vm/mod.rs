@@ -11,6 +11,8 @@ mod extensions;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
 #[cfg(feature = "vm")]
+mod pin;
+#[cfg(feature = "vm")]
 mod run;
 #[cfg(feature = "vm")]
 mod run_attach;
@@ -19,7 +21,7 @@ mod run_image;
 #[cfg(feature = "vm")]
 mod signals;
 #[cfg(feature = "vm")]
-mod test;
+pub(crate) mod test;
 #[cfg(feature = "vm")]
 mod test_report;
 
@@ -37,7 +39,6 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 #[cfg(feature = "vm")]
 use flick_core::project::TargetOverride;
 use flick_core::project::{Compilation, Project};
-#[cfg(not(feature = "vm"))]
 use flick_core::source::SourceMap;
 #[cfg(any(test, feature = "vm"))]
 use flick_core::source::Span;
@@ -53,6 +54,7 @@ use crate::backends::options;
 use crate::commands::build::{BuildPlan, Emission};
 #[cfg(not(feature = "vm"))]
 use crate::report;
+use crate::sources::FsHost;
 
 /// Supported VM execution tiers: Reference, and the Engine with or without
 /// native code.
@@ -294,19 +296,46 @@ pub(super) fn target_override(
     }
 }
 
-/// Emits standalone `.fvm` VM image artifacts for `flick build --target vm`.
+/// Emits standalone `.fvm` VM image artifacts for `flick build --target vm`
+/// and, with `--store`, pins each entry's program and image in that store,
+/// printing each entry's name and root on stdout.
 pub(crate) fn build_artifacts(
+    host: &FsHost,
+    sources: &mut SourceMap,
     project: Option<&Project>,
     compilation: &Compilation,
     output: &BuildPlan,
 ) -> Emission {
     #[cfg(feature = "vm")]
     {
-        build::artifacts(project, compilation, output)
+        let mut emission = build::artifacts(project, compilation, output);
+        if let Some(dir) = output.options.get("store")
+            && emission.diagnostics.is_empty()
+        {
+            let pinned = pin::pin(
+                host,
+                sources,
+                project,
+                compilation,
+                &output.entries,
+                output.release,
+                &emission.artifacts,
+                &host.cwd.join(dir),
+            );
+            match pinned {
+                Ok(pinned) => {
+                    for (name, root) in pinned {
+                        println!("{name} {root}");
+                    }
+                }
+                Err(diagnostic) => emission.diagnostics.push(diagnostic),
+            }
+        }
+        emission
     }
     #[cfg(not(feature = "vm"))]
     {
-        let _ = (project, compilation, output);
+        let _ = (host, sources, project, compilation, output);
         Emission {
             artifacts: Vec::new(),
             diagnostics: vec![disabled_diagnostic()],

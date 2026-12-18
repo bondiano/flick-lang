@@ -2,40 +2,19 @@
 title: "FLICK-T114"
 ---
 
-A constructor of a GADT may hold class evidence: `| (forall a. Eq a => Eq (f a)) => K … : T f`
-stores a dictionary in each value it builds, and a `match` arm on `K` uses
-it. The arm cannot see where the value was built, so that evidence may
-differ from other evidence for the same constraint, such as an assumption
-of the signature or an instance. When both serve one constraint, the
-compiler does not choose between them and reports this error.
+When a named set supplies all the services and errors of a call, write
+its name directly after the arrow. `->Reads` means `->{...Reads}`.
 
 ```flick fail T114
-module App.HeldConflict exposing (..)
+# type error Missing = Missing
+# service Users =
+#   get : Int ->{; Missing} String
+type alias Reads = {Users; Missing}
 
-type Carrier (f : Type -> Type) =
-  | (forall a. Eq a => Eq (f a)) => Carrier (f Int) : Carrier f
-
-both : (forall a. Eq a => Eq (f a)) => Carrier f -> f Int -> Bool
-let both c y =
-  match c with
-  | Carrier x -> x == y
+load : Int ->{...Reads} String
+let load = Users.get
 ```
 
-Keep one source of the evidence: drop the assumption from the signature and
-use what the matched value holds, or drop the evidence from the constructor.
-
-```flick
-module App.HeldOnly exposing (..)
-
-type Carrier (f : Type -> Type) =
-  | (forall a. Eq a => Eq (f a)) => Carrier (f Int) : Carrier f
-
-held : Carrier f -> f Int -> Bool
-let held c y =
-  match c with
-  | Carrier x -> x == y
-```
-
-A held dictionary that is the only evidence in scope, or an ordinary held
-constraint such as `Eq a` next to the same assumption, is used as before:
-the innermost assumption serves.
+`flick check --fix --only T114` changes the signature to
+`load : Int ->Reads String`. Keep the braces for a single service
+(`->{Users}`) or when adding to the set (`->{...Reads, Async}`).

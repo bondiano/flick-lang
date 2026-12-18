@@ -206,6 +206,14 @@ fn breaks_signatures_after_their_colon() {
     "#);
 }
 
+#[test]
+fn a_named_effect_set_stays_on_its_arrow() {
+    assert_eq!(
+        fmt("f: (A ->Sets.Held   B) -> List A ->Held   List B\n"),
+        "f : (A ->Sets.Held B) -> List A ->Held List B\n"
+    );
+}
+
 /// Empty rows of an arrow are dropped; elsewhere `none` stays.
 #[test]
 fn drops_empty_arrow_rows() {

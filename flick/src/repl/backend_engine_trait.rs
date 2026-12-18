@@ -1,7 +1,7 @@
 //! [`ReplEngine`] trait implementation and recovery helpers for [`BackendReplEngine`].
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -265,6 +265,10 @@ impl ReplEngine for BackendReplEngine {
         self.replay.policy = policy;
     }
 
+    fn defers_timeout_until_execution(&self) -> bool {
+        true
+    }
+
     fn replay_notices(&self) -> &[String] {
         &self.last_replay_notices
     }
@@ -440,6 +444,19 @@ impl ReplEngine for BackendReplEngine {
         }
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() {
+            return path.to_path_buf();
+        }
+        if let Some(root) = self.project_root.as_deref() {
+            let candidate = root.join(path);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        path.to_path_buf()
+    }
+
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
         self.last_diagnostics.clone()
     }
@@ -449,12 +466,22 @@ impl ReplEngine for BackendReplEngine {
     }
 
     fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let dotted = input[..(at as usize).min(input.len())].ends_with('.');
-        self.session_lock().complete_pending(input, at, dotted)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        let dotted = input[..idx].ends_with('.');
+        self.session_lock()
+            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
-        self.session_lock().hover_pending(input, at)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        self.session_lock()
+            .hover_pending(input, u32::try_from(idx).unwrap_or(u32::MAX))
     }
 
     fn session_history(&self) -> Vec<(usize, String)> {

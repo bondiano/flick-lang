@@ -86,10 +86,11 @@ impl Prepared {
                 }
                 // a release build specializes and inlines from them as from the build's
                 for interface in types::builtins_of(false) {
-                    if !compilation
-                        .modules
-                        .iter()
-                        .any(|m| m.name == interface.module)
+                    if self.program.contains(&interface.module)
+                        && !compilation
+                            .modules
+                            .iter()
+                            .any(|m| m.name == interface.module)
                     {
                         let facts = GoProjection {
                             exports: exports(interface),

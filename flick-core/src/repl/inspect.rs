@@ -312,6 +312,47 @@ impl Session {
             })
     }
 
+    /// Returns `true` when `capability` (qualified such as `"Repl.P1.Clock"` or
+    /// unqualified `"Clock"`) names a `service` declaration rather than an
+    /// `effect` declaration.
+    #[must_use]
+    pub fn is_service(&self, capability: &str) -> bool {
+        let is_non_effect_service = |iface: &Interface, name: &str| {
+            iface
+                .find(Namespace::Type, name)
+                .and_then(|e| e.definition.as_ref())
+                .is_some_and(|def| matches!(def.form, Form::Service { effect: false, .. }))
+        };
+        if let Some((module, name)) = capability.rsplit_once('.')
+            && let Some(iface) = self.find_module_interface(module)
+        {
+            return is_non_effect_service(iface, name);
+        }
+        let short = capability.rsplit('.').next().unwrap_or(capability);
+        if let Some((_, source_mod)) = self.scope.names.get(&(Space::Con, short.to_owned()))
+            && let Some(iface) = self.find_module_interface(source_mod)
+        {
+            return is_non_effect_service(iface, short);
+        }
+        if let Some(phrase) = self
+            .phrases
+            .iter()
+            .rev()
+            .find(|p| p.interface.find(Namespace::Type, short).is_some())
+        {
+            return is_non_effect_service(&phrase.interface, short);
+        }
+        for (iface, _) in &self.extra_interfaces {
+            if iface.find(Namespace::Type, short).is_some() {
+                return is_non_effect_service(iface, short);
+            }
+        }
+        builtins()
+            .iter()
+            .find(|i| i.find(Namespace::Type, short).is_some())
+            .is_some_and(|iface| is_non_effect_service(iface, short))
+    }
+
     pub(super) fn resolve_module_name(&self, name: &str) -> String {
         let (head, rest) = name.split_once('.').unwrap_or((name, ""));
         for (module, alias) in &self.scope.modules {

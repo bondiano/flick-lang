@@ -15,6 +15,7 @@ use std::time::Duration;
 use flick_core::build;
 use flick_core::repl::PrintOptions;
 
+use super::compare::ComparePlan;
 use super::config::format_duration;
 use super::engine::{EngineResponse, ReplEngine};
 use super::recovery::{CommittedPhrase, SessionLog};
@@ -149,11 +150,64 @@ where
     pub(super) fn call_response(
         &mut self,
         label: &str,
-        interrupt: Option<&Arc<AtomicBool>>,
         build: impl FnOnce(Sender<Result<EngineResponse, String>>) -> WorkerRequest,
     ) -> EngineResponse {
         let (reply_tx, reply_rx) = mpsc::channel();
-        self.send_with_timeout(label, build(reply_tx), &reply_rx, interrupt)
+        self.send_with_timeout(label, build(reply_tx), &reply_rx, None, None)
+    }
+
+    pub(super) fn call_timed_response(
+        &mut self,
+        label: &str,
+        interrupt: &Arc<AtomicBool>,
+        build: impl FnOnce(Option<Sender<()>>, Sender<Result<EngineResponse, String>>) -> WorkerRequest,
+    ) -> EngineResponse {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let (exec_tx, exec_rx) = if self.timeout.is_some() {
+            let (tx, rx) = mpsc::channel();
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        self.send_with_timeout(
+            label,
+            build(exec_tx, reply_tx),
+            &reply_rx,
+            Some(interrupt),
+            exec_rx.as_ref(),
+        )
+    }
+
+    /// Asks the worker for a `:compare` plan; a dead or panicking worker is
+    /// restarted and its declarations replayed.
+    pub(super) fn call_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        let Some(tx) = self.current_tx() else {
+            self.restart_and_replay();
+            return Err("REPL worker was unavailable and has been restarted".to_owned());
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::PrepareCompare {
+            expr: expr.to_owned(),
+            reply: reply_tx,
+        };
+        if tx.send(req).is_err() {
+            self.restart_and_replay();
+            return Err(format_panic_report(
+                expr,
+                "worker thread exited unexpectedly",
+            ));
+        }
+        match reply_rx.recv() {
+            Ok(Ok(plan)) => plan,
+            Ok(Err(panic_msg)) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, &panic_msg))
+            }
+            Err(_) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, "worker thread panicked"))
+            }
+        }
     }
 
     pub(super) fn pull_committed(&self) -> Option<CommittedPhrase> {
@@ -167,6 +221,7 @@ where
         req: WorkerRequest,
         reply_rx: &Receiver<Result<EngineResponse, String>>,
         interrupt: Option<&Arc<AtomicBool>>,
+        exec_started_rx: Option<&Receiver<()>>,
     ) -> EngineResponse {
         let Some(tx) = self.current_tx() else {
             self.restart_and_replay();
@@ -184,14 +239,28 @@ where
         }
 
         let outcome = match (self.timeout, interrupt) {
-            (Some(limit), Some(flag)) => match reply_rx.recv_timeout(limit) {
-                Ok(res) => res,
-                Err(RecvTimeoutError::Timeout) => {
-                    flag.store(true, Ordering::Release);
-                    return self.finish_timeout(limit, reply_rx);
+            (Some(limit), Some(flag)) => {
+                // Only start the timeout clock once runtime execution begins;
+                // if `exec_started_rx` closes first, compilation finished or
+                // failed without running any VM/backend code.
+                let started = exec_started_rx.is_none_or(|rx| rx.recv().is_ok());
+                if started {
+                    match reply_rx.recv_timeout(limit) {
+                        Ok(res) => res,
+                        Err(RecvTimeoutError::Timeout) => {
+                            flag.store(true, Ordering::Release);
+                            return self.finish_timeout(limit, reply_rx);
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
+                            Err("worker thread panicked".to_owned())
+                        }
+                    }
+                } else {
+                    reply_rx
+                        .recv()
+                        .unwrap_or_else(|_| Err("worker thread panicked".to_owned()))
                 }
-                Err(RecvTimeoutError::Disconnected) => Err("worker thread panicked".to_owned()),
-            },
+            }
             _ => reply_rx
                 .recv()
                 .unwrap_or_else(|_| Err("worker thread panicked".to_owned())),

@@ -87,7 +87,8 @@ impl Transcript {
 #[derive(Clone, Copy)]
 enum Section {
     None,
-    Input(usize),
+    Phrase(usize),
+    Command(usize),
     Failed,
     File { line: usize, edit: bool },
 }
@@ -110,6 +111,7 @@ pub(crate) fn parse_transcript(text: &str) -> Option<Result<Transcript, ParseErr
         path: PathBuf::new(),
         body: String::new(),
         verbatim: 0,
+        in_triple_string: false,
         expect_target: None,
     };
     let parsed = lines.try_for_each(|(number, line)| parser.line(number, line));
@@ -128,6 +130,9 @@ struct Parser<'a> {
     body: String,
     /// Lines of a `(lines: N)` section still to take as text.
     verbatim: usize,
+    /// Tracks `""" ... """` strings in uncounted phrase sections so legacy `v1`
+    /// transcripts never split on stash markers inside multiline string literals.
+    in_triple_string: bool,
     /// The step that `-- expect` lines attach to.
     expect_target: Option<usize>,
 }
@@ -140,9 +145,9 @@ fn section_header(number: usize, trimmed: &str) -> Option<(Section, Option<usize
         // The phrase number is only a label.
         let rest = rest.trim_start();
         let after_number = rest.find(char::is_whitespace).map_or("", |i| &rest[i..]);
-        (Section::Input(number), after_number)
+        (Section::Phrase(number), after_number)
     } else if let Some(rest) = trimmed.strip_prefix("-- command:") {
-        (Section::Input(number), rest)
+        (Section::Command(number), rest)
     } else {
         (Section::Failed, trimmed.strip_prefix("-- failed:")?)
     };
@@ -166,6 +171,69 @@ pub(crate) fn is_directive(line: &str) -> bool {
         || trimmed.starts_with("-- expect ")
 }
 
+/// Updates triple-quoted string state across one Flick source line so legacy
+/// `v1` transcripts without `(lines: N)` never split inside `""" ... """`.
+fn scan_triple_quote_state(line: &str, in_triple: &mut bool) {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if *in_triple {
+            if bytes[i] == b'\\' {
+                i += 2;
+                continue;
+            }
+            if i + 2 < bytes.len()
+                && bytes[i] == b'"'
+                && bytes[i + 1] == b'"'
+                && bytes[i + 2] == b'"'
+            {
+                *in_triple = false;
+                i += 3;
+                continue;
+            }
+            i += 1;
+        } else {
+            if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
+                break;
+            }
+            if i + 2 < bytes.len()
+                && bytes[i] == b'"'
+                && bytes[i + 1] == b'"'
+                && bytes[i + 2] == b'"'
+            {
+                *in_triple = true;
+                i += 3;
+                continue;
+            }
+            if bytes[i] == b'"' {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+            if bytes[i] == b'\'' {
+                if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
+                    i += 4;
+                    continue;
+                }
+                if i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
+                    i += 3;
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+}
+
 impl Parser<'_> {
     fn line(&mut self, number: usize, line: &str) -> Result<(), ParseError> {
         if self.verbatim > 0 {
@@ -178,34 +246,37 @@ impl Parser<'_> {
             return Ok(());
         }
         let trimmed = line.trim();
-        if trimmed == self.header {
-            return Ok(());
-        }
-        if let Some((section, count)) = section_header(number, trimmed) {
-            self.start(section);
-            match count {
-                Some(0) => self.flush(),
-                Some(count) => self.verbatim = count,
-                None => {}
-            }
-            return Ok(());
-        }
-        if self.v2 {
-            if let Some(rest) = trimmed.strip_prefix("-- file:") {
-                return self.start_file(number, rest, false);
-            }
-            if let Some(rest) = trimmed.strip_prefix("-- edit:") {
-                return self.start_file(number, rest, true);
-            }
-            if trimmed == "-- expect" || trimmed.starts_with("-- expect ") {
-                self.flush();
-                let kind = parse_expect(number, &trimmed["-- expect".len()..])?;
-                let Some(Step::Input(input)) = self.expect_target.map(|i| &mut self.out.steps[i])
-                else {
-                    return Err(error(number, "`-- expect` must follow a phrase or command"));
-                };
-                input.expects.push(Expect { line: number, kind });
+        if !self.in_triple_string {
+            if trimmed == self.header {
                 return Ok(());
+            }
+            if let Some((section, count)) = section_header(number, trimmed) {
+                self.start(section);
+                match count {
+                    Some(0) => self.flush(),
+                    Some(count) => self.verbatim = count,
+                    None => {}
+                }
+                return Ok(());
+            }
+            if self.v2 {
+                if let Some(rest) = trimmed.strip_prefix("-- file:") {
+                    return self.start_file(number, rest, false);
+                }
+                if let Some(rest) = trimmed.strip_prefix("-- edit:") {
+                    return self.start_file(number, rest, true);
+                }
+                if trimmed == "-- expect" || trimmed.starts_with("-- expect ") {
+                    self.flush();
+                    let kind = parse_expect(number, &trimmed["-- expect".len()..])?;
+                    let Some(Step::Input(input)) =
+                        self.expect_target.map(|i| &mut self.out.steps[i])
+                    else {
+                        return Err(error(number, "`-- expect` must follow a phrase or command"));
+                    };
+                    input.expects.push(Expect { line: number, kind });
+                    return Ok(());
+                }
             }
         }
         match self.section {
@@ -218,12 +289,15 @@ impl Parser<'_> {
                     ));
                 }
             }
-            Section::Input(_) | Section::File { .. } => {
+            Section::Phrase(_) | Section::Command(_) | Section::File { .. } => {
                 if !self.body.is_empty() {
                     self.body.push('\n');
                 }
                 if !self.body.is_empty() || !trimmed.is_empty() {
                     self.body.push_str(line);
+                }
+                if matches!(self.section, Section::Phrase(_)) {
+                    scan_triple_quote_state(line, &mut self.in_triple_string);
                 }
             }
         }
@@ -260,9 +334,10 @@ impl Parser<'_> {
 
     fn flush(&mut self) {
         let body = mem::take(&mut self.body);
+        self.in_triple_string = false;
         match self.section {
             Section::None | Section::Failed => {}
-            Section::Input(line) => {
+            Section::Phrase(line) | Section::Command(line) => {
                 let text = body.trim();
                 if !text.is_empty() && !is_non_replayable_command(text) {
                     self.expect_target = Some(self.out.steps.len());

@@ -12,6 +12,7 @@ mod lang;
 pub mod loops;
 pub mod names;
 pub mod order;
+pub mod ownership;
 pub mod reach;
 pub mod sourcemap;
 pub mod suites;

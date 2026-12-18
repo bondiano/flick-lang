@@ -37,7 +37,7 @@ quantified constraint may itself be quantified once
 holds is never merged with other evidence: a branch on a constructor that
 holds a plain constraint with a quantified superclass, in a function whose
 signature assumes the same quantified constraint, now reports
-[`FLICK-T114`](../../reference/errors/flick-t114/); drop the assumption from
+[`FLICK-T115`](../../reference/errors/flick-t115/); drop the assumption from
 the signature. `flick check --fix` rewrites a nested
 `forall a. P => forall b. Q => H` to `forall a b. (P, Q) => H`. The portable
 IR is now `0.27.0`, and backend components and plugins built for `0.26.0`

@@ -22,11 +22,13 @@ use flick_vm::sandbox::verify_image_bytes;
 use super::client::AttachClient;
 use crate::builtins;
 use crate::repl::config::RedefMode;
+use crate::repl::debug_command::DebugCommand;
 use crate::repl::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
-    extract_structured_diags,
+    extract_structured_diags_with_sources,
 };
 use crate::repl::output::DEFAULT_MAX_VALUE_BYTES;
+use crate::repl::tui::{DebugAction, DebugReply};
 use crate::repl::view::{CodeViewKind, CodeViewOptions, render_code_view};
 use crate::repl::vm_engine_compare::VmPhrasePlan;
 use crate::repl::vm_errors;
@@ -131,7 +133,8 @@ impl ReplEngine for AttachReplEngine {
         let plan = match self.session.enter(input) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
             Err(diagnostics) => {
-                self.last_diagnostics = extract_structured_diags(&diagnostics);
+                self.last_diagnostics =
+                    extract_structured_diags_with_sources(self.session.sources(), &diagnostics);
                 return EngineResponse::Error {
                     stdout: String::new(),
                     message: self.render_diagnostics(&diagnostics),
@@ -481,6 +484,19 @@ impl ReplEngine for AttachReplEngine {
         self.last_diagnostics.clone()
     }
 
+    fn debug_action(&mut self, _action: DebugAction) -> DebugReply {
+        Err("stepping is unavailable on an attached REPL".to_owned())
+    }
+
+    fn debugger(&mut self, _command: DebugCommand, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message:
+                "debugging commands (`:break`, `:step`, ...) are unavailable on an attached REPL"
+                    .to_owned(),
+        }
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         Ok(())
     }
@@ -521,4 +537,95 @@ fn format_attached_listing(
         }
     }
     out.trim_end().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    use flick_core::repl::PrintOptions;
+    use flick_vm::attach::{AttachConfig, AttachServer};
+    use flick_vm::session::VmSession;
+
+    use super::AttachReplEngine;
+    use crate::repl::debug_command::{BreakTarget, DebugCommand, NEEDS_VM};
+    use crate::repl::engine::{EngineResponse, ReplEngine};
+
+    struct StopOnDrop(Arc<AtomicBool>);
+
+    impl Drop for StopOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn attach_engine_debugger_reports_attached_repl_unavailability_and_accepts_tcp_uris() {
+        let server = AttachServer::bind(AttachConfig::tcp("127.0.0.1:0", None)).expect("bind tcp");
+        let (addr, token_path) = server.endpoint().tcp_info().expect("tcp info");
+        let token_path = token_path.to_path_buf();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_bg = Arc::clone(&stop);
+        let srv_thread = thread::spawn(move || {
+            let mut session = VmSession::new();
+            while !stop_bg.load(Ordering::Acquire) {
+                if session.service_attach_pending(&server, None) == 0 {
+                    thread::sleep(Duration::from_millis(2));
+                }
+            }
+            let _ = session.shutdown();
+        });
+        let guard = StopOnDrop(Arc::clone(&stop));
+
+        // Connect using `tcp:host:port` (without `//`) and verify `:break` / `:breaks` error message.
+        let mut engine = AttachReplEngine::connect(
+            &format!("tcp:{addr}"),
+            Some(&token_path),
+            PrintOptions::plain(),
+        )
+        .expect("attach via tcp:host:port");
+
+        let interrupt = Arc::new(AtomicBool::new(false));
+        for cmd in [
+            DebugCommand::Break(BreakTarget::Error),
+            DebugCommand::Breaks,
+        ] {
+            match engine.debugger(cmd, Arc::clone(&interrupt)) {
+                EngineResponse::Error { message, .. } => {
+                    assert!(
+                        message.contains("unavailable on an attached REPL"),
+                        "unexpected debugger error: {message}"
+                    );
+                    assert!(
+                        !message.contains(NEEDS_VM),
+                        "attached VM must not claim `{NEEDS_VM}`: {message}"
+                    );
+                }
+                other => panic!("expected Error from attached debugger, got {other:?}"),
+            }
+        }
+
+        // Disconnect first client, then verify `tcp://host:port` connects cleanly too.
+        drop(engine);
+        let mut connected_v2 = Err("not attempted".to_owned());
+        for _ in 0..50 {
+            connected_v2 = AttachReplEngine::connect(
+                &format!("tcp://{addr}"),
+                Some(&token_path),
+                PrintOptions::plain(),
+            );
+            if connected_v2.is_ok() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _engine2 = connected_v2.expect("attach via tcp://host:port");
+
+        drop(guard);
+        srv_thread.join().expect("server thread");
+    }
 }

@@ -178,7 +178,7 @@ impl PluginHost for Recorder {
             version: "0.1.0".to_owned(),
             intrinsics: vec![
                 function(sample::CHECKSUM, sample::CHECKSUM_SIGNATURE),
-                function(sample::MIX_FIELDS, sample::MIX_FIELDS_SIGNATURE),
+                function(sample::MIX, sample::MIX_SIGNATURE),
                 function(sample::FILLED, sample::FILLED_SIGNATURE),
             ],
             host_functions: Vec::new(),
@@ -192,18 +192,19 @@ impl PluginHost for Recorder {
                 self.put(sample::filled(*size, *byte)?),
             ));
         }
-        let mut bytes = self.bytes(&args[0])?;
+        let mut bytes = self.bytes(args.last().ok_or("no arguments")?)?;
         if name == sample::CHECKSUM {
             return Ok(PluginValue::Int(sample::checksum(&bytes)));
         }
+        // the record's fields, by label, then the bytes
         let [
-            _,
-            PluginValue::Int(scale),
             PluginValue::Int(offset),
+            PluginValue::Int(scale),
             PluginValue::Int(stride),
+            _,
         ] = args
         else {
-            return Err("mix_fields takes bytes and three Ints".to_owned());
+            return Err("mix takes three Ints and bytes".to_owned());
         };
         sample::mix(&mut bytes, *scale, *offset, *stride)?;
         Ok(PluginValue::OwnedBytes(self.put(bytes)))
@@ -293,11 +294,12 @@ fn host_call(size: usize, calls: u32, function: &str) -> Duration {
                 let args = [PluginValue::Bytes(buffer)];
                 black_box(direct.invoke_intrinsic(sample::CHECKSUM, &args)).expect("sums");
             } else {
-                let mut args = vec![PluginValue::OwnedBytes(buffer)];
-                args.extend([3, 1, 2].map(PluginValue::Int));
-                match direct.invoke_intrinsic(sample::MIX_FIELDS, &args) {
+                // offset, scale and stride, then the bytes
+                let mut args = [1, 3, 2].map(PluginValue::Int).to_vec();
+                args.push(PluginValue::OwnedBytes(buffer));
+                match direct.invoke_intrinsic(sample::MIX, &args) {
                     Ok(PluginValue::OwnedBytes(next)) => buffer = next,
-                    other => panic!("mix_fields gave {other:?}"),
+                    other => panic!("mix gave {other:?}"),
                 }
             }
         }

@@ -83,13 +83,13 @@ let both c y =
     let errs = errors(&check_all(&[("App.Both", text)]).0);
     assert!(
         matches!(&errs[..], [(code, message)]
-            if *code == codes::T114 && message.contains("the matched value")),
+            if *code == codes::T115 && message.contains("the matched value")),
         "{errs:?}"
     );
 }
 
 #[test]
-fn held_evidence_overlapping_an_instance_is_t114() {
+fn held_evidence_overlapping_an_instance_is_t115() {
     let text = r"
 module App.Overlap exposing (..)
 
@@ -103,7 +103,7 @@ let same l =
 ";
     let errs = errors(&check_all(&[("App.Overlap", text)]).0);
     assert!(
-        matches!(&errs[..], [(code, _)] if *code == codes::T114),
+        matches!(&errs[..], [(code, _)] if *code == codes::T115),
         "{errs:?}"
     );
 }

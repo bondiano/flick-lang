@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "80b604624b701a4b"
+source_hash: "fe616e06b7f9af3b"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -734,6 +734,7 @@ type        = "forall" name { name } "." type
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [services] [";" [row]] "}"   // пишется `->{` без пробела
+            | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // строка сервисов
 element     = "mut" name | union               // `mut s`: локальное состояние области `s`
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
@@ -759,6 +760,9 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   к стрелке, `->{ x : Int }`, — это `FLICK-S007`, а строка с пробелом,
   применённая к результату, `-> {r; e} b`, — `FLICK-T002`; исправление
   каждой добавляет или убирает пробел.
+- Если всю строку задаёт один [набор сервисов и ошибок](../services/#наборы-сервисов-и-ошибок)
+  без аргументов, `A ->Orders B` означает `A ->{...Orders} B`. Пробел после
+  стрелки в `A -> List B` означает, что чистая функция возвращает `List B`.
 - `none` — литерал пустой строки. Пропущенная сторона стрелки тоже пуста:
   `->{; E}` — это `->{none; E}`, `->{R}` — это `->{R; none}`
   (см. [эффекты](../effects/#пустые-строки-none)). `{Users, Log}` —

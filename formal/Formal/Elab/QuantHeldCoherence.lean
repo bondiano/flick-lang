@@ -20,7 +20,7 @@ quantified constraints").
 
 - `Syntax`, `Ent`: rank-2 quantified constraints (`QSpec2`), forms (`HF`), assumptions with
   provenance (`HG`), instances with quantified contexts (`HInst`, `HProg`), closure (`HClo`,
-  `HCloQ`), entailment (`HEnt`) and the strict relation with `FLICK-T114` (`StrictHEnt`).
+  `HCloQ`), entailment (`HEnt`) and the strict relation with `FLICK-T115` (`StrictHEnt`).
 - `Subst`: type substitution on forms.
 - `Value`, `Inv`: dictionary values (`SV`) and their inversion; the fundamental lemma `HEnt.sv`
   (a derivation closed by values is a value).
@@ -37,7 +37,7 @@ quantified constraints").
 - `held_value`: a held dictionary, built at its construction site by a derivation closed by
   values, is a value of the held form.
 - `StrictHEnt.held_alone`: the strict relation uses evidence from a held dictionary only when no
-  other plain evidence serves the constraint (`FLICK-T114`).
+  other plain evidence serves the constraint (`FLICK-T115`).
 - `held_coherent`: under `HCoherent` and `Evaluates`, two derivations of the same forms, closed
   by values, give pointwise related dictionaries.
 - `T6b_held`, `T6b_held_strict`: with an observer that respects relatedness (`HSim`), the two
@@ -51,6 +51,6 @@ quantified constraints").
   to a head form. Superclass and slot acyclicity (`FLICK-C008`) and the Paterson conditions are
   meant to ensure it; termination is not mechanized.
 - Held dictionaries are construction-site values (`SVClose`): the model has no explicit
-  dictionaries, which `FLICK-T114`'s distrust guards against in the checker.
+  dictionaries, which `FLICK-T115`'s distrust guards against in the checker.
 - These are proofs about the model, not about the Rust checker.
 -/

@@ -393,26 +393,9 @@ impl Lower<'_> {
         let gathered = self.typing.gathered.get(&(start, end)).copied();
         let alone = gathered.map_or(args.len(), |at| at.min(args.len()));
         let (mut func, skip) = if alone >= 2
-            && let Some(region) = self
-                .typing
-                .storage_borrows
-                .get(&(start, args[1].range().1))
-                .cloned()
+            && let Some(borrow) = self.lower_storage_borrow(start, &args)
         {
-            let key = (start, args[1].range().1);
-            let span = Span::new(self.file, key.0, key.1);
-            let owner = self.argument(args[0]);
-            let callback = self.argument(args[1]);
-            let borrow = Expr::with_ty(
-                ExprKind::Storage(Box::new(flick_ir::StorageExpr {
-                    evidence: None,
-                    op: flick_ir::StorageOp::Borrow { region },
-                    operands: vec![owner, callback],
-                })),
-                span,
-                self.ir_type(key),
-            );
-            (self.within(key, borrow), 2)
+            (borrow, 2)
         } else {
             (self.expr(head), 0)
         };

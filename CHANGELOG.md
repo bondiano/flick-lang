@@ -6,6 +6,21 @@ break programs.
 
 ## Unreleased
 
+- A hot intrinsic of a VM plugin may take records of `Int`s: a native
+  region passes each record's fields, in the order of their labels, as
+  `i32` parameters of the plugin's core wasm function, without crossing into
+  the component.
+- A VM plugin function may take a record whose fields are `Unit`, `Bool`,
+  integers or floats: the plugin declares it as the compiler shows it and
+  gets its fields one by one, sorted by label, on both tiers. The sample
+  `vm/tests/plugin-bytes` binds `mix : Mix -> Bytes -> Bytes` directly.
+- `flick build --target vm --store <dir>` pins each entry's program and its
+  image in a content store and prints its root; `flick run --target vm
+  --store <dir> --program <root>` runs that program from the store alone,
+  after its sources change or go. A build that a crash or power loss cut
+  short leaves a miss, never another program: the next build with `--store`
+  writes what is missing and removes the staging files that killed builds
+  left more than an hour ago.
 - `@inline`, `@inline always` and `@inline never` before the signature or the
   `let` of a top-level Flick function are checked hints, no longer unknown
   attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
@@ -21,7 +36,7 @@ break programs.
   stays `FLICK-T002`, now with a safe fix to the flat form.
 - **Breaking**. Evidence a matched value holds is never merged with other
   evidence: when it and an assumption or an instance both serve one
-  constraint, the branch reports `FLICK-T114`. A branch on a constructor
+  constraint, the branch reports `FLICK-T115`. A branch on a constructor
   holding a plain constraint whose superclass is quantified, in a function
   that also assumes that quantified constraint, reported nothing before;
   drop the assumption.

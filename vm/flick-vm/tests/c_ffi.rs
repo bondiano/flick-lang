@@ -188,7 +188,7 @@ let main () =
     );
     let prepared_t2 = native::prepare(&lowered.program, &lowered.entry).expect("native prepare");
     assert!(
-        prepared_t2.compiled_regions() > 0,
+        !cfg!(feature = "native-regions") || prepared_t2.compiled_regions() > 0,
         "pure helper alongside native C FFI should compile to a native region"
     );
     assert_int_on_all_tiers(&lowered, 42);

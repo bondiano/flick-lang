@@ -12,7 +12,7 @@ import Formal.Elab.QuantHeld.Syntax
   over its premises (`lam`) or by a quantified assumption of the same form (`qdirect`); instance
   contexts may hold quantified entries.
 - `StrictHEnt`: the strict relation: precedence and overlap rejection as `StrictQEnt`, plus
-  `FLICK-T114`: evidence from a held dictionary is used only when it is the only candidate.
+  `FLICK-T115`: evidence from a held dictionary is used only when it is the only candidate.
 -/
 
 namespace Flick.Elab
@@ -72,14 +72,14 @@ def InstServes (P : HProg) (Q : Cn) : Prop :=
 def StructServes (P : HProg) (Q : Cn) : Prop :=
   ∃ C τ ts, Q = ⟨C, [τ]⟩ ∧ P.base.structC C = true ∧ P.base.fields τ = some ts
 
-/-- `FLICK-T114` for plain evidence `d`: if it starts from a held dictionary, no other plain or
+/-- `FLICK-T115` for plain evidence `d`: if it starts from a held dictionary, no other plain or
 quantified evidence, instance or structural instance serves `Q`. -/
 def HeldAlone (P : HProg) (Δ : List HG) (Q : Cn) (d : QDict) : Prop :=
   HeldRoot Δ d.root →
     (∀ d' H', HClo P Δ d' H' → HServes P Q H' → d' = d) ∧ ¬ QuantServes P Δ Q ∧
       ¬ InstServes P Q ∧ ¬ StructServes P Q
 
-/-- `FLICK-T114` for quantified evidence `p`: if it starts from a held dictionary, no other
+/-- `FLICK-T115` for quantified evidence `p`: if it starts from a held dictionary, no other
 evidence, instance or structural instance serves `Q`. -/
 def HeldAloneQ (P : HProg) (Δ : List HG) (Q : Cn) (p : HPath) : Prop :=
   HeldRoot Δ p.root →
@@ -92,7 +92,7 @@ def StrictQuantOkH (P : HProg) (Δ : List HG) (Q : Cn) : Prop :=
 
 /-- Entailment under the strict policy: plain assumptions and primitives take precedence,
 quantified evidence may not overlap instances, and evidence from a held dictionary is used only
-when nothing else serves (`FLICK-T114`). -/
+when nothing else serves (`FLICK-T115`). -/
 inductive StrictHEnt (P : HProg) : List HG → List HF → List QDict → Prop
   | nil {Δ} : StrictHEnt P Δ [] []
   | cons {Δ F d Fs ds} : StrictHEnt P Δ [F] [d] → StrictHEnt P Δ Fs ds →
@@ -130,7 +130,7 @@ theorem StrictHEnt.toHEnt {P : HProg} {Δ : List HG} {Fs : List HF} {ds : List Q
   | lam _ ih => exact .lam ih
   | qdirect hk hf _ => exact .qdirect hk hf
 
-/-- **`FLICK-T114` in the strict relation**: when a strict derivation solves `Q` with plain
+/-- **`FLICK-T115` in the strict relation**: when a strict derivation solves `Q` with plain
 evidence `d` that serves `Q` and starts from a held dictionary, no other plain evidence serves
 `Q`. -/
 theorem StrictHEnt.held_alone {P : HProg} {Δ : List HG} {Q H : Cn} {d : QDict}

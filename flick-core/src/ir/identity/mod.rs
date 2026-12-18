@@ -44,6 +44,8 @@ mod metadata;
 #[cfg(feature = "native-project")]
 mod package;
 #[cfg(feature = "native-project")]
+mod program;
+#[cfg(feature = "native-project")]
 mod provenance;
 #[cfg(feature = "native-project")]
 mod sidecar;
@@ -106,6 +108,12 @@ pub use package::{
     ForeignResource, Lineage, PACKAGE_MANIFEST_DOMAIN, PACKAGE_MANIFEST_SCHEMA, PackageBuild,
     PackageClosure, PackageError, PackageIdentity, PackageLocation, PackageManifest, PluginPin,
     SemanticProfile, reconstruct_package,
+};
+#[cfg(feature = "native-project")]
+pub use program::{
+    Entrypoint, PROGRAM_MANIFEST_DOMAIN, PROGRAM_MANIFEST_SCHEMA, ProgramBuild, ProgramClosure,
+    ProgramError, ProgramManifest, ProgramPlace, parse_root, publish_program, resolve_program,
+    root_text,
 };
 #[cfg(feature = "native-project")]
 pub use provenance::{
@@ -255,3 +263,6 @@ mod package_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod action_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod program_tests;

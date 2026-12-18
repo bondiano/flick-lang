@@ -1,0 +1,175 @@
+// The inferred forms of the implicit-region study (README.md): each one
+// omits the `mut` block that codegen/implicit_regions.fl or elaborated.fl
+// writes out. Without a rule every one is rejected.
+module App.ImplicitInferred exposing (..)
+
+import Ref
+
+type alias Counter = { mut value : Int }
+
+type error Full = Full Int
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+answer : Unit -> Int
+let answer () =
+  let c = counter 41
+  increment c
+  c.value
+//~ FLICK-E001 @23:11-23:21
+//~ FLICK-E001 @24:3-24:14
+//~ FLICK-E001 @25:3-25:10
+
+bumped : List Int -> List Int
+let bumped xs =
+  List.map
+    (fun x ->
+      let c = counter x
+      increment c
+      c.value
+    )
+    xs
+//~ FLICK-E001 @34:15-34:24
+//~ FLICK-E001 @35:7-35:18
+//~ FLICK-E001 @36:7-36:14
+
+offsets : List Int -> List Int
+let offsets xs =
+  let base = counter 100
+  increment base
+  List.map
+    (fun x ->
+      let c = counter x
+      increment c
+      c.value
+    )
+    xs
+    ++ [base.value]
+//~ FLICK-E001 @45:14-45:25
+//~ FLICK-E001 @46:3-46:17
+//~ FLICK-E001 @49:15-49:24
+//~ FLICK-E001 @50:7-50:18
+//~ FLICK-E001 @51:7-51:14
+//~ FLICK-E001 @54:9-54:19
+
+record_into : Ref Int ->{} Int
+let record_into r =
+  let c = counter 0
+  increment c
+  Ref.set r c.value
+  c.value
+//~ FLICK-E001 @64:11-64:20
+//~ FLICK-E001 @65:3-65:14
+//~ FLICK-E001 @66:13-66:20
+//~ FLICK-E001 @67:3-67:10
+
+local_total : Int -> Int
+let local_total n =
+  let fresh () =
+    let c = counter n
+    increment c
+    c.value
+  fresh () + fresh ()
+//~ FLICK-E001 @79:3-79:11
+//~ FLICK-E001 @79:14-79:22
+
+nested : Unit -> Int
+let nested () =
+  let o = counter 1
+  let inner_total =
+    let i = counter 10
+    increment i
+    i.value
+  increment o
+  o.value + inner_total
+//~ FLICK-E001 @85:11-85:20
+//~ FLICK-E001 @87:13-87:23
+//~ FLICK-E001 @88:5-88:16
+//~ FLICK-E001 @89:5-89:12
+//~ FLICK-E001 @90:3-90:14
+//~ FLICK-E001 @91:3-91:10
+
+merged : Unit -> Int
+let merged () =
+  let cells = Local.Array.make 2 (counter 0)
+  let fresh = counter 5
+  try
+    Local.Array.set cells 1 fresh
+    increment fresh
+    let got = Local.Array.get cells 1
+    got.value
+  with
+  | Local.Array.IndexError _ -> -1
+//~ FLICK-E001 @101:15-101:45
+//~ FLICK-E001 @101:35-101:44
+//~ FLICK-E001 @102:15-102:24
+//~ FLICK-E001 @104:5-104:34
+//~ FLICK-E001 @105:5-105:20
+//~ FLICK-E001 @106:15-106:38
+//~ FLICK-E001 @107:5-107:14
+
+capped : Int -> Int
+let capped start =
+  let c = counter start
+  try bump c with
+  | Full n -> c.value = n * 10
+  c.value
+//~ FLICK-E001 @120:11-120:24
+//~ FLICK-E001 @121:7-121:13
+//~ FLICK-E001 @122:15-122:31
+//~ FLICK-E001 @123:3-123:10
+
+snapshot_reader : Int -> (Unit -> Int)
+let snapshot_reader n =
+  let c = counter n
+  increment c
+  let v = c.value
+  fun () -> v
+//~ FLICK-E001 @131:11-131:20
+//~ FLICK-E001 @132:3-132:14
+//~ FLICK-E001 @133:11-133:18
+
+// Counterexamples: every rule elaborates these to a rejected program
+// (elaborated.fl).
+make_reader : Unit -> (Unit -> Int)
+let make_reader () =
+  let c = counter 0
+  fun () -> c.value
+//~ FLICK-E001 @143:11-143:20
+//~ FLICK-E001 @144:13-144:20
+
+capped_uncaught : Int -> Int
+let capped_uncaught start =
+  let c = counter start
+  bump c
+  c.value
+//~ FLICK-E001 @150:11-150:24
+//~ FLICK-E001 @151:3-151:9
+//~ FLICK-E002 @151:3-151:9
+//~ FLICK-E001 @152:3-152:10
+
+peek : Ref Int -> Int
+let peek r =
+  let c = counter 0
+  c.value = Ref.get r
+  c.value
+//~ FLICK-E001 @160:11-160:20
+//~ FLICK-E001 @161:3-161:22
+//~ FLICK-E001 @161:13-161:22
+//~ FLICK-E001 @162:3-162:10
+
+// A top-level function needs a signature, so no rule changes what a
+// top-level `let` generalizes to.
+let fresh_top () =
+  let c = counter 1
+  increment c
+  c.value
+//~ FLICK-T004 @170:1-173:10
+//~ FLICK-T013 @170:1-173:10

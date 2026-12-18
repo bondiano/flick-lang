@@ -6,6 +6,8 @@
 use std::collections::BTreeMap;
 use std::mem;
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::ownership::reconcile_module_ownership;
 use flick_ir::{Exports, Initialization, Item, ItemKind, Module};
 #[cfg(not(target_arch = "wasm32"))]
 use serde::{Deserialize, Serialize};
@@ -82,6 +84,14 @@ impl NativeAlternative {
     }
 }
 
+/// Whether `env` changes any `@native` clause selection from what was already
+/// lowered into the module's default IR.
+pub fn needs_native_selection(alternatives: &[NativeAlternative], env: &NativeOverrideEnv) -> bool {
+    alternatives
+        .iter()
+        .any(|alternative| alternative.selected(env) != alternative.lowered)
+}
+
 /// `module`, lowered with the default environment's clauses, as `env`
 /// selects among the clauses of `alternatives`: each `let` whose selection
 /// differs gets the items of the clause or of the body in place of those it
@@ -91,6 +101,7 @@ pub fn select_native(
     alternatives: &[NativeAlternative],
     env: &NativeOverrideEnv,
 ) {
+    let mut changed_names: Vec<String> = Vec::new();
     for alternative in alternatives {
         let selected = alternative.selected(env);
         if selected == alternative.lowered {
@@ -113,8 +124,27 @@ pub fn select_native(
         } else {
             continue;
         };
+        for name in &names {
+            changed_names.push((*name).to_owned());
+        }
+        for name in items(selected).iter().filter_map(defined) {
+            changed_names.push(name.to_owned());
+        }
         module.items.retain(|item| !replaced(item));
         module.items.splice(at..at, items(selected).iter().cloned());
+    }
+    if !changed_names.is_empty() {
+        for exported in &mut module.exports.values {
+            if changed_names.iter().any(|n| n == &exported.name) {
+                exported.ownership = None;
+            }
+        }
+        module
+            .exports
+            .ownership_evidence
+            .retain(|ev| !changed_names.iter().any(|n| n == &ev.item));
+        #[cfg(not(target_arch = "wasm32"))]
+        reconcile_module_ownership(module);
     }
 }
 
@@ -275,5 +305,56 @@ mod tests {
             ..NativeOverrideEnv::official_js()
         };
         assert_eq!(map_in(&disabled), "body", "as `--no-native-overrides` does");
+    }
+
+    #[test]
+    fn select_native_reconciles_ownership_metadata_for_all_builtin_modules() {
+        let bundle = builtin_bundle_of(false);
+        let go = NativeOverrideEnv {
+            active_tags: Some(BTreeSet::from(["go".to_owned(), "native".to_owned()])),
+            active_backend_id: Some("flick/go".to_owned()),
+            ..NativeOverrideEnv::official_js()
+        };
+        let disabled = NativeOverrideEnv {
+            disable_native_overrides: true,
+            ..NativeOverrideEnv::official_js()
+        };
+        for env in [NativeOverrideEnv::official_js(), go.clone(), disabled] {
+            let modules: Vec<_> = (0..bundle.modules.len())
+                .map(|i| bundle.module_for(i, Some(&env)))
+                .collect();
+            let program =
+                flick_ir::Program::new("test", modules, Vec::new(), &|f| format!("f{}", f.index()));
+            let files: BTreeSet<_> = (0..program.files.len())
+                .map(|i| flick_ir::FileId::new(u32::try_from(i).expect("file id")))
+                .collect();
+            let problems = flick_ir::validate(&program, &|_| false, &files);
+            let ownership_problems: Vec<_> = problems
+                .into_iter()
+                .filter(|p| p.contains("ownership"))
+                .collect();
+            assert!(
+                ownership_problems.is_empty(),
+                "unexpected ownership validation errors after select_native: {ownership_problems:?}"
+            );
+        }
+        let ring_idx = bundle
+            .modules
+            .iter()
+            .position(|m| m.name == "HashRing")
+            .expect("HashRing");
+        let go_ring = bundle.module_for(ring_idx, Some(&go));
+        for name in ["make", "add", "add_many"] {
+            let exported = go_ring
+                .exports
+                .values
+                .iter()
+                .find(|v| v.name == name)
+                .expect("HashRing export");
+            assert!(
+                exported.ownership.is_none(),
+                "Go @native foreign `HashRing.{name}` must not keep Flick-body ownership summary"
+            );
+        }
     }
 }

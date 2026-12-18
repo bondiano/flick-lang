@@ -1469,9 +1469,9 @@ is a miss, and running the action again repairs it:
 Objects that no record reaches stay until a collector removes them.
 Reachability, budgets and leases that keep a collector from removing what a
 reader is resolving come with CACI-02.7 and CACI-02.8, and quarantine of
-corrupt bytes with CACI-02.6. No CLI or project path reads the action cache
-yet. The build cache would be its first consumer but needs three things
-first: a store shared across projects (CACI-02.9, which separates
+corrupt bytes with CACI-02.6. Only the VM's `--store` builds and
+`--program` runs use the action cache (CACI-08.3). The build cache would be
+its next consumer but needs three things first: a store shared across projects (CACI-02.9, which separates
 path-dependent actions from machine-independent ones), a collector to take
 the place of keeping the newest 16 entries, and objects above the 16 MiB
 read ceiling, since an executable may be up to 512 MiB.
@@ -1498,6 +1498,119 @@ in `tools/semantic-identity` produces.
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::action_tests -- --nocapture
 cargo test --locked -p flick-core --lib ir::identity::store
+```
+
+### Atomic publication (CACI-02.5)
+
+`DirectoryHost` publishes every object and record the same way:
+
+1. Skip the write if the file already holds these exact bytes.
+2. Create a staging file in the destination's own shard directory and lock
+   it.
+3. Write the bytes, close the file, and rename it over the destination.
+
+`publish_action` puts the outputs, then the result manifest, and renames
+the record last. So the file under any name is either absent or the
+complete bytes of some publication. A reader verifies whatever it finds.
+[Directory host](../../flick-core/src/ir/identity/store_directory.rs)
+
+**Process crash versus machine failure.** Nothing is synced to the disk
+(RFC Q5), so the guarantee depends on what fails:
+
+| Platform, filesystem | Process killed (`kill -9`, abort, OOM, `TerminateProcess`) | Machine fails (power loss, kernel panic, OS crash) |
+| --- | --- | --- |
+| Linux, ext4 | `rename(2)` replaces the name in one step. Every write and rename the process finished stays visible. | Files renamed in during roughly the last 30 s may be missing, empty or short: ext4 commits its journal every 5 s and writes delayed data within about 30 s by default. |
+| macOS, APFS | `rename(2)` replaces the name in one step. Every write and rename the process finished stays visible. | Recent files may be missing or hold incomplete data. |
+| Windows, NTFS | `fs::rename` replaces the name in one step (`MoveFileExW`, falling back to POSIX semantics through `FileRenameInfoEx`). Every write and rename the process finished stays visible. | NTFS journals only metadata, so recent files may be missing or hold zeros. |
+
+**On every platform:**
+- **After a process crash** the reader sees the earlier complete result,
+  the new one, or a miss. The killed writer's staging file stays behind. Its
+  lock (`flock` on Linux and macOS, `LockFileEx` on Windows) ends with the
+  process.
+- **After a machine failure** every damaged file is still a miss, never a
+  wrong hit:
+
+  | Damage | Reads as |
+  | --- | --- |
+  | A missing object or record | `Ok(None)`, `Unrecorded` or `Missing` |
+  | A short or zeroed object | `Corrupt`: its digest no longer matches its name |
+  | A short or zeroed record | `Invalid(Record)` |
+  | A record whose objects were lost | `Missing` |
+
+  The next put of the same bytes repairs the file, because step 1 compares
+  bytes, not names.
+- **Supported filesystems** are the local ones the tests run on in CI:
+  ext4, APFS and NTFS. Network filesystems give no rename or lock guarantee
+  that the store relies on.
+
+**Peer writers.** Two writers of one address each stage their own file and
+both rename. The later rename replaces an identical file, so a reader opens
+one whole copy or the other.
+
+Windows refuses to replace a file another process has open without sharing
+its deletion, for example a scanner or an indexer. A rename that fails while
+the destination already holds these bytes counts as published: a peer
+published them. A destination with other bytes fails the put. That happens
+for a record that another publication replaced, or for an object damaged by
+a machine failure. The caller then computes without the store, and a later
+put repairs the file once nothing holds it.
+
+**Restart.** A killed writer can leave two kinds of debris:
+- a staging file, torn or whole;
+- objects that no record names yet.
+
+`DirectoryHost::sweep` removes a staging file only once it is older than an
+hour and no writer holds its lock. It never removes an object. An unnamed
+object is a valid object: the next publication of the same result finds its
+bytes in place and does not write it again. `flick build --target vm --store`
+sweeps the store before it pins, and is the CLI path that restores from it.
+
+**Evidence.** A test-only hook in the store stops a writer at a named point.
+Writers run as child processes of the test program, so a kill is a real
+process exit:
+
+| Point | Where the writer stops |
+| --- | --- |
+| `Torn` | Half its bytes are in the locked staging file |
+| `Staged` | The staging file is whole and closed but not yet renamed |
+
+Each case runs on Linux, macOS and Windows in the Semantic Identity Vectors
+workflow:
+
+| Case | Test |
+| --- | --- |
+| A writer killed at each point of each of the five files of a publication (three outputs, manifest, record). The store starts with no earlier result or with one. After a restart the action answers the earlier result or `Unrecorded`, and every object reads whole or missing. The next publication answers the new result. | `a_writer_killed_at_each_point_leaves_the_earlier_result_or_a_miss` |
+| Two writer processes stage every file of one result and rename each onto the same name together. A reader loops over `get` and `resolve_action` the whole time, and every read it completes is the whole object or result. | `two_writer_processes_race_on_each_address_while_a_reader_loops` |
+| A killed writer leaves one whole unnamed object and one torn staging file. A live writer is paused while it holds its staging file's lock, and every staging file is made two hours old. The sweep removes only the killed writer's file. The next publication leaves the whole object unwritten, and the live writer then finishes. | `a_restart_collects_orphans_and_keeps_whole_objects_and_live_writers` |
+| A peer's copy is held open at the destination: on Windows without delete sharing, so the rename fails. The put still succeeds. | `a_peer_copy_held_open_at_the_destination_counts_as_published` |
+| `flick build --store` after a lost image record, a torn interface and an old staging file: `--program` misses (`FLICK-P012`), and the next build prints the same root, repairs the interface, removes the staging file and runs the program. | `cli::vm_pinned::the_next_build_repairs_what_interrupted_ones_left` |
+
+Temporary mutations show each test catches the fault it guards:
+- writing objects in place fails the kill, race and restart tests (the
+  reader sees a torn object);
+- writing the record before its objects fails all three;
+- dropping the staging lock lets the sweep remove the live writer's file;
+- dropping the sweep from `flick build --store` leaves the old staging
+  file.
+
+**Measurements.** The bytes are now written in two halves so the hook can
+stop a writer between them, and the Windows fallback runs only after a
+failed rename. Measured in a release build on the Q5 machine, seven rounds
+each, against `main` at the same snapshot. Both are within noise:
+
+| Mix | Cold ingest, median | Putting the same objects again |
+| --- | --- | --- |
+| Small: 5,310 objects of 1.2 KiB | 164–179 ms before, 161–189 ms after | 22 ms both |
+| Large: seven artifacts, 27 MiB | 10–11 ms both | 3–4 ms both |
+
+Formats, keys and diagnostics are unchanged, so no compatibility impact.
+The model and Lean describe no store, so they are unaffected.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::action_tests::atomic
+cargo test --locked -p flick --test cli -- vm_pinned
 ```
 
 ## Module manifests (CACI-08.1, v1)
@@ -1659,8 +1772,8 @@ compilation checked of it. `reconstruct_package` reads a snapshot back from a
 reference, the present libraries and, the same way, every dependency. A
 missing object is `PackageError::Dangling` with the package and its place,
 such as `modules[Lib]`, and a module manifest named as a package is a frame
-error. No CLI command reads package manifests yet; program closures from
-pinned entry points (CACI-08.3) are its first consumer.
+error. Program manifests (CACI-08.3) are their first consumer, through
+`flick build --target vm --store`.
 [Package tests](../../flick-core/src/ir/identity/package_tests.rs)
 
 The golden fixture [`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)
@@ -1672,4 +1785,137 @@ derives the root from the manifest bytes alone; both packages share it.
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::package_tests -- --nocapture
 python3 tools/semantic-identity/verify_vectors.py
+```
+
+## Program manifests (CACI-08.3, v1)
+
+A program manifest pins a whole program from its entry points: the snapshot
+of each package it loads, the manifest of each of its modules in the order
+they initialize and each entry point. It is a store object under a
+`ManifestHash` (tag 15) whose bytes are the frame
+`["flick:program-manifest:v1", 1, payload]`; its address is the program's
+root.
+[Program API](../../flick-core/src/ir/identity/program.rs)
+
+```text
+payload = [semantics, packages, modules, entrypoints]
+semantics = [1, ir_version, interface_version]   // as in a package manifest
+package = [name, package_snapshot]               // sorted by name
+module = [module_name, module_manifest]          // initialization order
+entry = [module, name, def_id, [code_group, member] | null]  // sorted by module, name
+```
+
+- **Entry points.** An entry is its module, its exported value and that
+  value's `DefId`, plus its `CodeRef` when the closed code has one. The RFC's
+  `entrypoints: Vec<CodeRef>` cannot pin a `main` that calls a builtin such as
+  `Platform.stdout_line`: a definition reaching code without a canonical body
+  is withheld from closed code (D08), so its entry has no `CodeRef`. The
+  module manifest of the entry's module pins its body either way.
+- **Initialization order.** Each module comes after the modules it imports,
+  starting from the entries' modules, then the rest in compilation order.
+  The order is part of the root.
+- **One snapshot per module.** A module listed under one address and pinned
+  by its package under another is `ProgramError::Mixed`, so a root never
+  mixes two versions of a package.
+- **What the root leaves out.** Builtins and standard library natives have no
+  store object; the semantic profile and, for an image, the VM toolchain in
+  the image's action key pin them. Build options belong to the build manifest
+  (CACI-08.4).
+
+`project::program_manifest` builds the manifest from one materialized
+compilation, on top of `project::package_manifests` (CACI-08.2) for the
+packages and `build_module_manifest` (CACI-08.1) for a module no package
+pins. `publish_program` stores the objects, checks the whole closure and
+only then stores the root. `resolve_program` reads a root back from a
+`ContentStore` alone: every package through `reconstruct_package`, every
+module manifest with every object it references, the entry exports and the
+code groups each entry's code reaches. The first failure in that fixed order
+is the result, so a broken closure gives the same error for any store
+contents and fill order:
+
+| Failure | Error |
+| --- | --- |
+| A package snapshot, or something it reaches, is missing | `Package { name, error: PackageError::Dangling { package, location, id } }`, naming the package that lacks it, such as `lib`'s `dependencies[base]` |
+| A module manifest or one of its objects is missing | `Dangling { place: Module(..), id }` or `Module { module, error }` |
+| A code group is missing | `Dangling { place: Code(group), id }` |
+| An object of another kind: a module manifest named as a package, a package snapshot named as a module, a package snapshot named as a root | `Package { error: Manifest(..) }`, `Module { .. }` or `Manifest(..)`, the frame's domain error |
+| A module pinned apart from its package | `Mixed { module, program, package }` |
+| An entry its module does not export | `Entry { module, name }` |
+
+Errors print an address as the 72 hexadecimal digits of its wire form, the
+name of its object file in a directory store.
+
+### Restoring and running an old program
+
+`flick build --target vm --store DIR` pins each entry's program into the
+directory store `DIR` and publishes its `.fvm` image as an action result
+(CACI-02.4) under the provider `flick:vm-image:v1`, keyed on the root, the
+VM's `compiler_hash` and `memory_ir_hash` and the profile. It prints
+`<entry> <root>`. `flick run --target vm --store DIR --program ROOT` resolves
+the root, then the image's action, then verifies the image the way every
+`.fvm` load does and runs it on the selected tier. The checkout is not read.
+[CLI](../../flick/src/vm/pin.rs)
+
+Pinning needs `[package]`: package origins need a root package name. A
+build with `--store` bypasses the build cache, which returns before
+emission. The image stays a cached result, not part of the root: a later VM
+build that cannot read an old image misses and asks for a rebuild with
+`--store`, and the root still names the same program.
+
+The identity layer had a gap this closed: a sidecar pruned its provenance to
+the modules the IR names, and IR types erase effect rows, so a module whose
+export names `Host.Console` only in its signature had no module manifest.
+Contract building now records every module whose provenance it reads,
+re-exported entities and modules included.
+
+### State of modules that share code
+
+Two modules with the same source share their body objects in the store, but
+each has its own module manifest, its own `DefId`s and its own initialization
+entry. The VM keys a global by its name, not by its initializer's code, so
+two globals whose initializers are the same `CodeId` each run that code and
+hold their own value; a fresh run of the same image bytes starts from fresh
+state. No VM change was needed, so the reference model and Lean are
+unaffected; restoring a program is equality of bytes, which the store
+already checks.
+
+### Evidence
+
+| Acceptance | Test |
+| --- | --- |
+| Restore an old program after repointing and deleting its sources, and observe its original output | `program_tests::a_program_restores_from_its_root_and_store_after_its_sources_change_and_go`, `cli::vm_pinned::an_old_pinned_program_runs_from_its_store_after_its_sources_go` (every tier) |
+| A missing transitive dependency or an object of another kind is one reproducible error | `program_tests::broken::*`, `cli::vm_pinned::a_store_missing_part_of_a_closure_runs_nothing` |
+| Two modules from the same code initialize apart and keep their own state | `program_tests::shared::modules_with_the_same_code_share_its_objects_and_initialize_apart`, `flick-vm` test `shared_code_instances` (every tier, `Ref` cells) |
+
+The restore test prints the closure it reached, by kind, for the base → lib →
+app fixture, the root aside: 6 manifests (3 package, 3 module), 6
+interfaces, 3 bodies, 3 code groups and 3 artifacts.
+
+Measured with a debug `flick` on the two-module `[package]` app of the CLI
+test, std 0.3.0, three runs each:
+
+| Path | Time |
+| --- | --- |
+| Clean: `flick run --target vm` from source | 570 ms |
+| Clean: `flick build --target vm`, build cache warm | 22 ms |
+| Pin, empty store (cold) | 600 ms |
+| Pin, store already holding the closure (warm) | 580 ms |
+| Restore and run: `flick run --store --program` | 78 ms |
+
+The store held 55 objects, 49,080 bytes. Edits and their roots:
+
+| Edit | Root |
+| --- | --- |
+| Rebuild, README added | same |
+| `greeting`'s body | new |
+| `main`'s body | new |
+| A comment line in a module | new: module manifests pin source spans |
+| `[package] version` | new |
+| `--profile release` | same root; the image action misses until built with that profile |
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test -p flick-core --lib ir::identity::program_tests -- --nocapture
+cargo test -p flick --test cli vm_pinned
+cargo test -p flick-vm --test shared_code_instances
 ```

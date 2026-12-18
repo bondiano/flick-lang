@@ -98,7 +98,7 @@ A `BuildRequest` carries these independent facts:
 | Backend selection | Project pin: id, version and SHA-256 of component bytes |
 | Environment | Backend plus host/platform (`js/browser`, `js/node`, `go/native`, or a `[host]` package), resolved active `tags`, and optional `host-package` |
 | Runtime ABI and toolchain pins | Host/project; independent of backend API and IR |
-| Portable program | Versioned CBOR `flick_ir::Program`, including declared lang items |
+| Portable program | Versioned CBOR `flick_ir::Program`, holding the project's modules and the built-in modules they reach (and every built-in module under `--declarations`), including declared lang items |
 | Compilation mode | Whole program, or explicit module root with the surrounding graph and external interfaces |
 | Module layout and package ownership | Plain module metadata; external modules always carry declared interface side inputs; own and built-in modules carry interface side inputs (`InputKind::Interface`) only when the descriptor declares `flick.interface@0.1.0` in `projections` (and `interface: None` otherwise, while compiler-owned `.iface` build artifacts are still emitted) |
 | Sources | Same order as `Program.files`; UTF-8 content input and byte line index |
@@ -114,8 +114,11 @@ A `BuildRequest` carries these independent facts:
 The driver requires every declared input to be available and snapshots and
 verifies its size and digest once per generation before preflight, including
 inputs the backend never reads. It bounds the complete serialized request once
-per generation before loading those inputs, including the inline program,
-options and zero-byte input declarations. Own and built-in module interfaces
+per generation before calling the guest, including the inline program,
+options and zero-byte input declarations; for a host-built `ProgramView`
+(`generate_program`), the driver validates the program before encoding
+`request.program` so the host does not decode its own CBOR bytes, then checks
+the serialized request bound immediately after encoding. Own and built-in module interfaces
 are included in the request only when the backend's descriptor declares
 `flick.interface@0.1.0` in `projections`; `flick/js`, `flick/go`, and
 `flick/wasm` omit it and receive `interface: None` for own and built-in modules

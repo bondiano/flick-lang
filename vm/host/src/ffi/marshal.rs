@@ -389,11 +389,17 @@ fn extract_struct_fields(
 }
 
 /// Marshals all non-void parameters of `abi` into `AlignedBuf`s ready for `invoke_raw_call`.
+/// A `Bytes` parameter with a `lent` address passes that address as is.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one C call's arguments and their state"
+)]
 pub(super) fn marshal_call_args(
     heap: &mut Heap,
     abi_params: &[CType],
     owned_indices: &[usize],
     args: &[Value],
+    lent: &[Option<usize>],
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
     trap: &Arc<Mutex<Option<CallbackTrap>>>,
     arena: &mut CallArena,
@@ -406,6 +412,13 @@ pub(super) fn marshal_call_args(
         }
         let size = type_layout(param_ty).size.max(8);
         let mut buf = AlignedBuf::zeroed(size);
+        if let Some(addr) = lent.get(idx).copied().flatten()
+            && *param_ty == CType::Bytes
+        {
+            write_usize(buf.as_bytes_mut(), addr);
+            bufs.push(buf);
+            continue;
+        }
         let is_owned = owned_indices.contains(&idx);
         write_flick_to_c(
             heap,
@@ -421,6 +434,16 @@ pub(super) fn marshal_call_args(
         bufs.push(buf);
     }
     Ok(bufs)
+}
+
+/// Whether reading a C value of `ty` copies it into a new VM value: strings
+/// and structs do, scalars and addresses do not.
+pub(super) fn read_copies(ty: &CType) -> bool {
+    match ty {
+        CType::CString | CType::Struct { .. } => true,
+        CType::Nullable(inner) => read_copies(inner),
+        _ => false,
+    }
 }
 
 fn contains_func_ref(ty: &CType) -> bool {

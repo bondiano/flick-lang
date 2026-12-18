@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, process, thread};
 
-use flick_core::repl::{PrintOptions, ReplCompletion};
+use flick_core::repl::{PrintOptions, ReplCompletion, Session};
 use reedline::{
     Completer, CompletionResult, CompletionStatus, KeyCode, KeyModifiers, Menu, ReedlineEvent,
     Span, default_emacs_keybindings, default_vi_insert_keybindings,
@@ -245,7 +245,7 @@ fn slow_completion_returns_stale_or_pending_without_blocking_and_refreshes_on_po
     );
 
     // Seed cache with a fast completion.
-    let fast = completer.complete("fast", 4);
+    let fast = complete_fresh(&mut completer, "fast", 4);
     assert!(matches!(fast, CompletionResult::Fresh { .. }));
 
     // Trigger slow completion: must return within bounded wait budget as Stale (never blocking 80ms).
@@ -324,5 +324,45 @@ fn suggestion_formatting_badges_menu_and_tab_bindings() {
             kb.find_binding(KeyModifiers::SHIFT, KeyCode::BackTab),
             Some(ReedlineEvent::MenuPrevious)
         );
+    }
+}
+
+#[test]
+fn measure_and_stack_flag_completions_replace_leading_dashes() {
+    let mut session = Session::new();
+    let _ = session.enter("let x = 1");
+    let session = Arc::new(session);
+    let handle: CompletionHandle =
+        Arc::new(move |input, at, dotted| session.complete_pending(input, at, dotted));
+    let epoch = Arc::new(AtomicU64::new(0));
+    let mut completer =
+        FlickCompleter::with_wait_budget(Some(handle), None, epoch, Duration::from_secs(2));
+
+    for (line, expected_flags) in [
+        (":time --", &["--runs"][..]),
+        (":alloc --", &["--check-leaks"][..]),
+        (":profile --", &["--folded", "--interval"][..]),
+        (":stack --", &["--handlers"][..]),
+    ] {
+        let res = complete_fresh(&mut completer, line, line.len());
+        let values: Vec<&str> = res.suggestions().iter().map(|s| s.value.as_str()).collect();
+        for flag in expected_flags {
+            let sug = res
+                .suggestions()
+                .iter()
+                .find(|s| s.value == *flag)
+                .unwrap_or_else(|| panic!("expected `{flag}` for `{line}`, got {values:?}"));
+            let dash_start = line.rfind("--").expect("has --");
+            assert_eq!(
+                sug.span,
+                Span::new(dash_start, line.len()),
+                "span for `{line}` must replace `--`, not append after it"
+            );
+            let replaced = format!("{}{}", &line[..sug.span.start], sug.value);
+            assert!(
+                !replaced.contains("----"),
+                "corrupted flag replacement for `{line}`: {replaced}"
+            );
+        }
     }
 }

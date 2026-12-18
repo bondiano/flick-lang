@@ -19,8 +19,10 @@ pub use exports::{exports, fill_exports};
 pub use flick_ir::{
     Adapter, AdapterArg, Arm, BackendAdapter, BinOp, Binding, Constraint, ConstructorDecl, Copies,
     EnumLit, Expr, ExprKind, Foreign, ForeignMode, Handled, Handler, IrType, Item, ItemKind,
-    JsClass, Label, LangItem, Lit, Module, OpArm, Param, Pat, Rep, ResultAdapter, Shape, Stage,
-    Stmt, TypeDecl, TypeInterner, TypeName, TypeRef, memory, operation_arity,
+    JsClass, Label, LangItem, Lit, Module, OWNERSHIP_EVIDENCE_VERSION, OpArm, OwnershipCapability,
+    OwnershipEvidence, OwnershipFact, OwnershipSite, OwnershipSummary, Param, ParamOwnership,
+    ParamRetention, Pat, Rep, ResultAdapter, ResultOwnership, Shape, Stage, Stmt, SubobjectPath,
+    SubobjectStep, TypeDecl, TypeInterner, TypeName, TypeRef, memory, operation_arity,
 };
 #[cfg(feature = "contracts")]
 pub use lower::contracts::{LoweredContract, lower_contracts};
@@ -28,7 +30,9 @@ pub use lower::contracts::{ProvenContract, check_contracts};
 pub use lower::lower;
 #[cfg(not(target_arch = "wasm32"))]
 pub use lower::lower_with_local_schemes;
-pub use lower::native::{NativeAlternative, native_alternatives, select_native};
+pub use lower::native::{
+    NativeAlternative, native_alternatives, needs_native_selection, select_native,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use lower::proofs::observe_proofs;
 pub use lower::proofs::{

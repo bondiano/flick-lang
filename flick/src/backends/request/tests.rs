@@ -11,6 +11,7 @@ use flick_core::diagnostics::Severity;
 use flick_core::iface::{self, Target};
 use flick_core::project;
 use flick_core::source::SourceMap;
+use flick_core::types;
 use std::path::{Path, PathBuf};
 
 use super::Prepared;
@@ -80,7 +81,7 @@ fn go_dependency_fingerprints_describe_the_published_go_interfaces() {
     .expect("helper");
     fs::write(
         root.join("Main.fl"),
-        "module Main exposing (answer)\nimport Helper\nlet answer = Helper.n\n",
+        "module Main exposing (answer, db)\nimport Database\nimport Helper\nlet answer = Helper.n\nlet db = Database.config \"postgres://localhost/test\"\n",
     )
     .expect("main");
     let host = FsHost::new();
@@ -200,6 +201,7 @@ fn assert_interfaces(prepared: &Prepared, expected: Target) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn a_backend_receives_a_closed_graph_with_real_source_provenance() {
     let host = FsHost::new();
     let mut sources = SourceMap::default();
@@ -247,7 +249,62 @@ fn a_backend_receives_a_closed_graph_with_real_source_provenance() {
     .expect("all side inputs have their declared bytes");
     let program = validate_request(&prepared.request, &mut inputs, Limits::default())
         .expect("the combined IR, source table and module metadata agree");
-    assert!(program.modules.len() > 100);
+    let total_builtins = types::builtin_sources().len();
+    assert!(
+        program.modules.len() > compilation.modules.len() && program.modules.len() < total_builtins,
+        "only reached built-ins are sent (got {}, own {}, total builtins {total_builtins})",
+        program.modules.len(),
+        compilation.modules.len(),
+    );
+    assert!(
+        program
+            .modules
+            .iter()
+            .any(|m| m.name == "Main" && !m.builtin)
+    );
+    assert!(
+        program
+            .modules
+            .iter()
+            .any(|m| m.name == "Prelude" && m.builtin)
+    );
+    let with_declarations = BuildPlan {
+        purpose: Purpose::Build,
+        backend: Selected::Native,
+        target: "js".into(),
+        target_overridden: false,
+        options: ResolvedOptions::js(false, false, false, false, false),
+        inspect_module: None,
+        out_dir: "unused-provenance-output".into(),
+        entries: vec![("main".into(), "Main".into())],
+        typescript: false,
+        stages_by_class: false,
+        suites: vec![],
+        extras: build::Extras {
+            dts: true,
+            ..build::Extras::default()
+        },
+        release: false,
+        cacheable: false,
+    };
+    let all = Prepared::new(
+        &host,
+        &mut sources,
+        None,
+        &compilation,
+        &with_declarations,
+        prepared.request.backend.clone(),
+        &js_desc,
+    );
+    let mut all_inputs = DeclaredInputs::new(&all.request.inputs, |id| all.bytes.get(id).cloned())
+        .expect("all declaration side inputs");
+    let all_program = validate_request(&all.request, &mut all_inputs, Limits::default())
+        .expect("request with --declarations validates");
+    assert_eq!(
+        all_program.modules.len(),
+        compilation.modules.len() + total_builtins,
+        "--declarations sends every built-in module"
+    );
     let count = sources.files().count();
     let again = Prepared::new(
         &host,

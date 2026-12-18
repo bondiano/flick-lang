@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::{fs, path};
 
 use flick_core::diagnostics::Severity;
-use flick_core::repl::{BufferDiagnostic, DependencyQuery, SearchLimit};
+use flick_core::repl::BufferDiagnostic;
 use serde_json::{Value, json};
 
 use super::PROTOCOL_VERSION;
+use super::commands::{eval_phrase_or_command, try_inspect_command};
 use super::handlers_spans::{
     OriginSpan, collect_diagnostics, emit_output, extract_eval_source, format_eval_response,
     resolve_cursor_offset, split_value_and_type,
@@ -66,21 +67,6 @@ pub(super) fn handle_eval<E: ReplEngine>(
     let payload = format_eval_response(engine, &phrase, origin.as_ref(), response, clients);
     broadcast_idle_state(clients, engine.backend_name(), interrupted);
     Ok(payload)
-}
-
-fn eval_phrase_or_command<E: ReplEngine>(
-    engine: &mut E,
-    phrase: &str,
-    interrupt: Arc<AtomicBool>,
-) -> EngineResponse {
-    let trimmed = phrase.trim();
-    if let Some(rest) = trimmed.strip_prefix(":handle ") {
-        engine.handle(rest.trim(), interrupt)
-    } else if let Some(rest) = trimmed.strip_prefix(":provide ") {
-        engine.provide(rest.trim(), interrupt)
-    } else {
-        engine.eval(trimmed, interrupt)
-    }
 }
 
 pub(super) fn handle_eval_buffer<E: ReplEngine>(
@@ -359,29 +345,9 @@ pub(super) fn handle_inspect<E: ReplEngine>(
         .and_then(Value::as_str)
         .ok_or_else(|| (ERR_INVALID_PARAMS, "`inspect` requires `kind`".to_owned()))?;
     let target = params.get("target").and_then(Value::as_str).unwrap_or("");
-    let resp = match kind {
-        "type" | ":t" | ":type" => engine.type_of(target),
-        "kind" | ":k" | ":kind" => engine.kind_of(target),
-        "info" | ":i" | ":info" => engine.info_of(target),
-        "browse" | ":browse" | ":b" => engine.browse(target),
-        "doc" | ":doc" => engine.doc_of(target),
-        "deps" | ":deps" => engine.dependencies(DependencyQuery::Uses, target),
-        "dependents" | ":dependents" => engine.dependencies(DependencyQuery::UsedBy, target),
-        "impact" | ":impact" => engine.dependencies(DependencyQuery::Impact, target),
-        "search" | ":search" => {
-            let limit = if params.get("all").and_then(Value::as_bool).unwrap_or(false) {
-                SearchLimit::All
-            } else {
-                SearchLimit::Default
-            };
-            engine.search(target, limit)
-        }
-        other => {
-            return Err((
-                ERR_INVALID_PARAMS,
-                format!("unknown inspect kind `{other}`"),
-            ));
-        }
+    let all_param = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let Some(resp) = try_inspect_command(engine, kind, target, all_param) else {
+        return Err((ERR_INVALID_PARAMS, format!("unknown inspect kind `{kind}`")));
     };
     Ok(match resp {
         EngineResponse::Output { stdout, result } => json!({

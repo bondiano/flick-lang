@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::Validator;
 use crate::storage::malformed_storage_type;
 use crate::{
-    Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, Program, TypeDecl, TypeRef,
+    Constraint, ConstructorDecl, IrType, ItemKind, Lang, Module, ProgramView, TypeDecl, TypeRef,
     cmp_utf16,
 };
 
@@ -21,11 +21,12 @@ pub(super) struct TypeIndex<'p> {
 }
 
 impl<'p> TypeIndex<'p> {
-    pub(super) fn build(program: &'p Program) -> TypeIndex<'p> {
+    pub(super) fn build_view(program: &'p ProgramView<'p>) -> TypeIndex<'p> {
         let mut type_decls = BTreeMap::new();
         let mut ctor_decls = BTreeMap::new();
         let mut globals = BTreeMap::new();
-        for module in &program.modules {
+        for view in &program.modules {
+            let module = view.module;
             for decl in &module.types {
                 type_decls.insert((module.name.as_str(), decl.name.as_str()), decl);
                 for ctor in &decl.constructors {

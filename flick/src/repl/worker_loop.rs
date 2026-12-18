@@ -19,8 +19,10 @@ use super::debug_command::DebugCommand;
 use super::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
+use super::worker_dispatch::dispatch_guarded;
 use super::worker_helpers::panic_message;
 
 pub(super) type WorkerTxSlot = Arc<Mutex<Option<Sender<WorkerRequest>>>>;
@@ -30,16 +32,19 @@ pub(super) enum WorkerRequest {
     Eval {
         input: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     Handle {
         expr: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     Provide {
         expr: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     SpawnBg {
@@ -102,16 +107,25 @@ pub(super) enum WorkerRequest {
     MeasureTime {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    RunTests {
+        args: String,
+        interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     MeasureAlloc {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     MeasureProfile {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     PrepareFix {
@@ -138,6 +152,11 @@ pub(super) enum WorkerRequest {
     ProjectRevision {
         reply: Sender<Result<ProjectRevision, String>>,
     },
+    Watch {
+        op: WatchOp,
+        interrupt: Arc<AtomicBool>,
+        reply: Sender<Result<WatchReply, String>>,
+    },
     CheckBuffer {
         path: PathBuf,
         text: String,
@@ -153,6 +172,7 @@ pub(super) enum WorkerRequest {
     Debugger {
         command: DebugCommand,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     DebugLocation {
@@ -164,6 +184,16 @@ pub(super) enum WorkerRequest {
     TakeStartupNotice {
         reply: Sender<Result<Option<String>, String>>,
     },
+    TakeStartupError {
+        reply: Sender<Result<Option<(String, bool)>, String>>,
+    },
+    ResolveLoadPath {
+        path: PathBuf,
+        reply: Sender<Result<PathBuf, String>>,
+    },
+    SupportsRedef {
+        reply: Sender<Result<bool, String>>,
+    },
     Redef {
         decl: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -174,6 +204,9 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     SetRedefMode(RedefMode),
+    RedefMode {
+        reply: Sender<Result<RedefMode, String>>,
+    },
     SetReplayEffects(ReplayEffectsPolicy),
     TakeLastCommitted {
         reply: Sender<Result<Option<CommittedPhrase>, String>>,
@@ -224,6 +257,9 @@ pub(super) enum WorkerRequest {
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
     },
+    SessionLogSnapshot {
+        reply: Sender<Result<Option<SessionLog>, String>>,
+    },
     #[cfg(feature = "vm")]
     Debug {
         action: super::tui::DebugAction,
@@ -256,6 +292,16 @@ pub(super) fn worker_main<E, F>(
             WorkerRequest::SetMaxValueBytes(max_bytes) => engine.set_max_value_bytes(max_bytes),
             WorkerRequest::SetReplayEffects(policy) => engine.set_replay_effects(policy),
             WorkerRequest::SetRedefMode(mode) => engine.set_redef_mode(mode),
+            WorkerRequest::RedefMode { reply } => {
+                if send_guarded(&reply, || engine.redef_mode()) {
+                    return;
+                }
+            }
+            WorkerRequest::SupportsRedef { reply } => {
+                if send_guarded(&reply, || engine.supports_redef()) {
+                    return;
+                }
+            }
             WorkerRequest::Shutdown { reply } => {
                 let res = catch_unwind(AssertUnwindSafe(|| engine.shutdown()))
                     .unwrap_or_else(|p| Err(panic_message(&p)));
@@ -307,6 +353,15 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::Watch {
+                op,
+                interrupt,
+                reply,
+            } => {
+                if send_guarded(&reply, || engine.watch(op, interrupt)) {
+                    return;
+                }
+            }
             WorkerRequest::CheckBuffer { path, text, reply } => {
                 if send_guarded(&reply, || engine.check_buffer(&path, &text)) {
                     return;
@@ -329,6 +384,16 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::TakeStartupNotice { reply } => {
                 if send_guarded(&reply, || engine.take_startup_notice()) {
+                    return;
+                }
+            }
+            WorkerRequest::TakeStartupError { reply } => {
+                if send_guarded(&reply, || engine.take_startup_error()) {
+                    return;
+                }
+            }
+            WorkerRequest::ResolveLoadPath { path, reply } => {
+                if send_guarded(&reply, || engine.resolve_load_path(&path)) {
                     return;
                 }
             }
@@ -395,6 +460,11 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::SessionLogSnapshot { reply } => {
+                if send_guarded(&reply, || engine.session_log_snapshot()) {
+                    return;
+                }
+            }
             #[cfg(feature = "vm")]
             WorkerRequest::Debug { action, reply } => {
                 if send_guarded(&reply, || engine.debug_action(action)) {
@@ -409,180 +479,6 @@ pub(super) fn worker_main<E, F>(
             }
         }
     }
-}
-
-#[allow(clippy::too_many_lines)]
-fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bool {
-    let (reply, result) = match request {
-        #[cfg(feature = "vm")]
-        WorkerRequest::Debug { .. } => return false,
-        WorkerRequest::Eval {
-            input,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.eval(&input, interrupt))),
-        ),
-        WorkerRequest::Debugger {
-            command,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.debugger(command, interrupt))),
-        ),
-        WorkerRequest::Handle {
-            expr,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.handle(&expr, interrupt))),
-        ),
-        WorkerRequest::Provide {
-            expr,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.provide(&expr, interrupt))),
-        ),
-        WorkerRequest::SpawnBg { expr, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.spawn_bg(&expr))),
-        ),
-        WorkerRequest::KillJob { id, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.kill_job(id))),
-        ),
-        WorkerRequest::TypeOf { expr, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.type_of(&expr))),
-        ),
-        WorkerRequest::KindOf { ty, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.kind_of(&ty))),
-        ),
-        WorkerRequest::InfoOf { name, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.info_of(&name))),
-        ),
-        WorkerRequest::Dependencies { query, name, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.dependencies(query, &name))),
-        ),
-        WorkerRequest::Browse { module, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.browse(&module))),
-        ),
-        WorkerRequest::ListScope { query, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.list_scope(&query))),
-        ),
-        WorkerRequest::DocOf { name, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.doc_of(&name))),
-        ),
-        WorkerRequest::Search {
-            query,
-            limit,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.search(&query, limit))),
-        ),
-        WorkerRequest::CodeView {
-            kind,
-            expr,
-            options,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.code_view(kind, &expr, options))),
-        ),
-        WorkerRequest::LoadFile { path, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.load_file(&path))),
-        ),
-        WorkerRequest::SetModule { module, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.set_module(&module))),
-        ),
-        WorkerRequest::Redef { decl, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.redef(&decl))),
-        ),
-        WorkerRequest::Migrate { cell, expr, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.migrate(&cell, &expr))),
-        ),
-        WorkerRequest::MeasureTime {
-            args,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.measure_time(&args, interrupt))),
-        ),
-        WorkerRequest::MeasureAlloc {
-            args,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.measure_alloc(&args, interrupt))),
-        ),
-        WorkerRequest::MeasureProfile {
-            args,
-            interrupt,
-            reply,
-        } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| {
-                engine.measure_profile(&args, interrupt)
-            })),
-        ),
-        WorkerRequest::SaveImage { path, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.save_image(&path))),
-        ),
-        WorkerRequest::LoadImage { path, reply } => (
-            reply,
-            catch_unwind(AssertUnwindSafe(|| engine.load_image(&path))),
-        ),
-        #[cfg(feature = "vm")]
-        WorkerRequest::InspectBytecode { .. } => return false,
-        WorkerRequest::SetPrintOptions(_)
-        | WorkerRequest::SetMaxValueBytes(_)
-        | WorkerRequest::SetReplayEffects(_)
-        | WorkerRequest::SetRedefMode(_)
-        | WorkerRequest::ListJobs { .. }
-        | WorkerRequest::PrepareFix { .. }
-        | WorkerRequest::PrepareCompare { .. }
-        | WorkerRequest::Complete { .. }
-        | WorkerRequest::Reload { .. }
-        | WorkerRequest::ProjectRevision { .. }
-        | WorkerRequest::CheckBuffer { .. }
-        | WorkerRequest::ActiveModule { .. }
-        | WorkerRequest::DebugLocation { .. }
-        | WorkerRequest::TrackedWatchPaths { .. }
-        | WorkerRequest::TakeStartupNotice { .. }
-        | WorkerRequest::TakeLastCommitted { .. }
-        | WorkerRequest::ReplayDeclaration { .. }
-        | WorkerRequest::RestoreLostLetBang { .. }
-        | WorkerRequest::LostBindingNames { .. }
-        | WorkerRequest::RenderSavedModule { .. }
-        | WorkerRequest::PhraseSource { .. }
-        | WorkerRequest::LastDiagnostics { .. }
-        | WorkerRequest::CompletePending { .. }
-        | WorkerRequest::HoverPending { .. }
-        | WorkerRequest::SessionHistory { .. }
-        | WorkerRequest::Shutdown { .. } => return false,
-    };
-    let failed = result.is_err();
-    let _ = reply.send(result.map_err(|p| panic_message(&p)));
-    failed
 }
 
 fn send_guarded<T>(reply: &Sender<Result<T, String>>, f: impl FnOnce() -> T) -> bool {

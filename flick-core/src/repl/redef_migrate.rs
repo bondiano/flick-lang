@@ -246,7 +246,14 @@ impl Session {
                 }
             }
         }
-        self.commit_synthetic_migration_phrase(&body, decl_source)
+        let (module, compilation) = self.commit_synthetic_migration_phrase(&body, decl_source)?;
+        self.push_phrase_log(
+            module.clone(),
+            super::phrase_log::SessionPhraseKind::Declaration,
+            decl_source.to_owned(),
+            Vec::new(),
+        );
+        Ok((module, compilation))
     }
 
     /// Commits a migrated single cell under its new static type in a fresh phrase
@@ -440,7 +447,8 @@ fn extract_pure_migration_result(scheme: &Type) -> Option<Type> {
 
 /// Splits `<decl> with <mig_expr>` or `<decl> migrate <mig_expr>` at top-level
 /// delimiter depth (ignoring `match ... with` and string/comment literals).
-pub(super) fn split_redef_migration(input: &str) -> (&str, Option<&str>) {
+#[must_use]
+pub fn split_redef_migration(input: &str) -> (&str, Option<&str>) {
     let bytes = input.as_bytes();
     let mut depth: usize = 0;
     let mut in_string = false;

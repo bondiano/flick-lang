@@ -109,7 +109,7 @@
     (unwind-protect
         (progn
           (with-temp-file manifest
-            (insert "[project]\nname = \"demo\"\n"))
+            (insert "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n"))
           (with-temp-file main-fl
             (insert "let π = \"𝄞\"\n1 + \"bad\"\n"))
           (let ((buf (find-file-noselect main-fl)))
@@ -618,7 +618,7 @@ Returns `(SERVER-PROC . PORT)'."
         (progn
           (make-directory src-dir t)
           (with-temp-file manifest
-            (insert "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n"))
+            (insert "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n"))
           ;; 1-based lines:
           ;; 1: module App.Main exposing (..)
           ;; 2: (blank)

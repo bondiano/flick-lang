@@ -159,7 +159,7 @@ impl ReplHistory {
     }
 
     fn push_dedup(&mut self, entry: String) -> Option<HistoryItemId> {
-        if self.capacity == 0 || entry.trim().is_empty() {
+        if self.capacity == 0 || matches!(entry.trim(), "" | ":q" | ":quit") {
             return None;
         }
         if let Some(pos) = self.entries.iter().position(|existing| existing == &entry) {
@@ -517,6 +517,28 @@ mod tests {
         let (reloaded, warn2) = ReplHistory::open(&path, 100);
         assert!(warn2.is_none());
         assert_eq!(reloaded.entries(), ["42"]);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_persisting_quit_commands() {
+        let dir = temp_dir("skip-quit");
+        let path = dir.join("history.jsonl");
+
+        {
+            let (mut hist, warn) = ReplHistory::open(&path, 100);
+            assert!(warn.is_none());
+            hist.save(item("let x = 1")).expect("save let");
+            hist.save(item(":q")).expect("skip :q");
+            hist.save(item(":quit")).expect("skip :quit");
+            hist.save(item("  :q  ")).expect("skip padded :q");
+            assert_eq!(hist.entries(), ["let x = 1"]);
+        }
+
+        let (reloaded, warn) = ReplHistory::open(&path, 100);
+        assert!(warn.is_none());
+        assert_eq!(reloaded.entries(), ["let x = 1"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

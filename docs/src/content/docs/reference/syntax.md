@@ -705,6 +705,7 @@ type        = "forall" name { name } "." type
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
+            | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // a row of services
 element     = "mut" name | union               // `mut s`: the local state of region `s`
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
@@ -727,6 +728,9 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   type. A record touching its arrow, `->{ x : Int }`, is `FLICK-S007` and a
   spaced row applied to the result, `-> {r; e} b`, is `FLICK-T002`; the fix of
   each adds or removes the space.
+- When a single [set of services and errors](../services/#sets-of-services-and-errors)
+  without arguments supplies the whole row, `A ->Orders B` means `A ->{...Orders} B`.
+  With a space after the arrow, `A -> List B` is a pure function returning `List B`.
 - `none` is the empty row literal. An arrow side left out is empty too:
   `->{; E}` is `->{none; E}`, `->{R}` is `->{R; none}` (see
   [effects.md](../effects/#empty-rows-none)). `{Users, Log}` is a closed row, a

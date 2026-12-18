@@ -141,8 +141,12 @@ fn is_identifier(name: &str) -> bool {
 /// the source and the names of the values, in order. With `annotate`, the
 /// parameter is annotated when every value's type is known; otherwise its
 /// types are inferred.
+/// Returns `(prefix, suffix, local_names)` wrapping an expression in a function
+/// whose parameters are the frame's read-only values, in order. With
+/// `annotate`, the parameter is annotated when every value's type is known;
+/// otherwise its types are inferred.
 #[must_use]
-pub fn frame_function(frame: &DebugFrame, input: &str, annotate: bool) -> (String, Vec<String>) {
+pub fn frame_wrapper(frame: &DebugFrame, annotate: bool) -> (String, String, Vec<String>) {
     let values: Vec<_> = (frame.locals.iter())
         .filter(|v| is_identifier(&v.name))
         .collect();
@@ -157,7 +161,13 @@ pub fn frame_function(frame: &DebugFrame, input: &str, annotate: bool) -> (Strin
         (many, Some(types)) => format!("(({}) : ({}))", many.join(", "), types.join(", ")),
         (many, None) => format!("(({}))", many.join(", ")),
     };
-    (format!("fun {parameter} -> ({input})"), names)
+    (format!("fun {parameter} -> ("), ")".to_owned(), names)
+}
+
+#[must_use]
+pub fn frame_function(frame: &DebugFrame, input: &str, annotate: bool) -> (String, Vec<String>) {
+    let (prefix, suffix, names) = frame_wrapper(frame, annotate);
+    (format!("{prefix}{input}{suffix}"), names)
 }
 
 #[cfg(test)]

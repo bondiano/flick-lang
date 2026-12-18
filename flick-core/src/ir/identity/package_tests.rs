@@ -13,13 +13,17 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{env, fs, io, process};
 
+use flick_ir::Program;
+
 use super::{
     ContentStore, FactHash, ManifestHash, PackageBuild, PackageError, PackageIdentity,
-    PackageOrigins, StoreHost,
+    PackageOrigins, SemanticSidecar, StoreHost,
 };
 use crate::diagnostics::Severity;
 use crate::project::lock::{LOCK_FILE, Lock};
-use crate::project::{Compilation, Host, SidecarOptions, compile, discover, package_manifests};
+use crate::project::{
+    Compilation, Host, Project, SidecarOptions, compile, discover, package_manifests,
+};
 use crate::source::SourceMap;
 
 pub(super) struct TempDir(pub(super) PathBuf);
@@ -41,7 +45,7 @@ impl Drop for TempDir {
     }
 }
 
-struct DiskHost;
+pub(super) struct DiskHost;
 
 impl Host for DiskHost {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
@@ -126,6 +130,28 @@ pub(super) fn build_project(app: &Path) -> Vec<PackageBuild> {
 }
 
 pub(super) fn try_build_project(app: &Path) -> Result<Vec<PackageBuild>, PackageError> {
+    let mut compiled = compile_project(app);
+    package_manifests(
+        &DiskHost,
+        &mut compiled.sources,
+        &compiled.project,
+        &compiled.compilation,
+        &compiled.program,
+        &compiled.sidecar,
+    )
+}
+
+/// A project compiled and materialized, as a manifest builder reads it.
+pub(super) struct CompiledProject {
+    pub(super) sources: SourceMap,
+    pub(super) project: Project,
+    pub(super) compilation: Compilation,
+    pub(super) program: Program,
+    pub(super) sidecar: SemanticSidecar,
+}
+
+/// The project in `app`, its `src/App.fl` compiled with every module it reaches.
+pub(super) fn compile_project(app: &Path) -> CompiledProject {
     let host = DiskHost;
     let mut sources = SourceMap::default();
     let project = discover(&host, &mut sources, app, None)
@@ -148,14 +174,13 @@ pub(super) fn try_build_project(app: &Path) -> Result<Vec<PackageBuild>, Package
     let (program, sidecar) = compilation
         .materialize_program_with_sidecar("flick test", &sources, &origins, &options)
         .expect("a sidecar");
-    package_manifests(
-        &host,
-        &mut sources,
-        &project,
-        &compilation,
-        &program,
-        &sidecar,
-    )
+    CompiledProject {
+        sources,
+        project,
+        compilation,
+        program,
+        sidecar,
+    }
 }
 
 /// Each package's identity, snapshot and root, by name.

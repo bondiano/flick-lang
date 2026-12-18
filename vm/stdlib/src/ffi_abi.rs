@@ -84,7 +84,7 @@ impl fmt::Display for FfiLinkError {
             ),
             FfiLinkErrorKind::UnsupportedTarget => write!(
                 f,
-                "native C binding `{}` requires the `ffi` feature on a Unix `flick-vm` target",
+                "native C binding `{}` requires the `ffi` feature on a native `flick-vm` target",
                 self.binding
             ),
             FfiLinkErrorKind::MissingLibrary {
@@ -141,6 +141,16 @@ pub enum FfiCallOutcome {
 pub trait CallbackInvoker {
     fn heap_mut(&mut self) -> &mut Heap;
     fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome;
+
+    /// The address of the bytes the caller lends in place of the `index`-th
+    /// C argument (a `Bytes` parameter), valid until the call returns; the
+    /// argument value is then a placeholder.
+    fn lent_bytes(&self, _index: usize) -> Option<usize> {
+        None
+    }
+
+    /// Counts `n` values copied to cross the C boundary.
+    fn record_copies(&mut self, _n: u64) {}
 }
 
 /// Concrete linked native-library backend implemented by `flick-vm-host`.
@@ -254,7 +264,7 @@ impl LinkedFfi {
         };
         let Some(inner) = self.inner.as_ref() else {
             return Err(Error::NativeFfi(format!(
-                "native C binding `{}.{}` requires the `ffi` feature on a Unix `flick-vm` target",
+                "native C binding `{}.{}` requires the `ffi` feature on a native `flick-vm` target",
                 spec.module, spec.name
             )));
         };

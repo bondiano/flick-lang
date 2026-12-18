@@ -1,7 +1,7 @@
 //! Incremental `:reload` hot-swap commit and confirmed full-reload replay on
 //! [`VmReplEngine`].
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -25,19 +25,31 @@ use super::vm_errors;
 use super::vm_project::{
     collect_compilation_value_entries, discover_project_roots, format_module_list,
 };
+use crate::sources;
 use crate::vm::lower;
 
 impl VmReplEngine {
     pub(super) fn reload_impl(&mut self, mode: ReloadMode) -> ReloadOutcome {
-        let fresh_roots = self
-            .session
-            .has_external_project()
-            .then(|| discover_project_roots(self.session.project()));
+        let fresh_roots = self.session.has_external_project().then(|| {
+            let tests = sources::test_files(self.session.project());
+            self.session.set_test_roots(&tests);
+            discover_project_roots(self.session.project())
+        });
         if mode == ReloadMode::ForceFull {
             return self.execute_full_reload(fresh_roots.as_deref());
         }
         match self.session.plan_reload_with_roots(fresh_roots.as_deref()) {
             ReloadPlan::Unchanged { .. } => ReloadOutcome::Unchanged,
+            ReloadPlan::TestsAccepted {
+                revision,
+                files,
+                reused_modules,
+            } => ReloadOutcome::HotSwapped {
+                summary: format!("accepted test files {} ({revision})", files.join(", ")),
+                revision,
+                changed_modules: Vec::new(),
+                reused_modules,
+            },
             ReloadPlan::CompileError {
                 diagnostics,
                 already_reported,
@@ -225,49 +237,15 @@ impl VmReplEngine {
         let interrupt = Arc::new(AtomicBool::new(false));
         let empty_ctx = TypePrintContext::default();
         for entry in self.compare_history.entries().to_vec() {
-            match entry {
-                HistoryEntry::Decl { module, source } => {
-                    if let EngineResponse::Error { message, .. } =
-                        fresh.eval(&source, Arc::clone(&interrupt))
-                    {
-                        let first = message.lines().next().unwrap_or("check error");
-                        notices.push(format!("[reload] skipped {module}: {first}"));
-                    }
-                }
-                HistoryEntry::Handle { module, source } => {
-                    if let EngineResponse::Error { message, .. } =
-                        fresh.handle(&source, Arc::clone(&interrupt))
-                    {
-                        let first = message.lines().next().unwrap_or("handle error");
-                        notices.push(format!("[reload] skipped handler {module}: {first}"));
-                    }
-                }
-                HistoryEntry::Provide { module, source } => {
-                    if let EngineResponse::Error { message, .. } =
-                        fresh.provide(&source, Arc::clone(&interrupt))
-                    {
-                        let first = message.lines().next().unwrap_or("provide error");
-                        notices.push(format!("[reload] skipped layer {module}: {first}"));
-                    }
-                }
-                HistoryEntry::LetBang {
-                    phrase_num,
-                    module,
-                    binders,
-                } => {
-                    replay_let_bang_on_reload(
-                        &mut fresh,
-                        phrase_num,
-                        &module,
-                        &binders,
-                        self.project_state.let_bang_sources.get(&module),
-                        self.project_state.replay_effects,
-                        &empty_ctx,
-                        &interrupt,
-                        &mut notices,
-                    );
-                }
-            }
+            replay_history_entry_on_reload(
+                &mut fresh,
+                entry,
+                &self.project_state.let_bang_sources,
+                self.project_state.replay_effects,
+                &empty_ctx,
+                &interrupt,
+                &mut notices,
+            );
         }
 
         let revision = self.session.project_revision().next();
@@ -285,6 +263,66 @@ impl VmReplEngine {
             reused_modules: Vec::new(),
             summary: format!("full reload complete ({revision}, {count} module(s) loaded)"),
             notices,
+        }
+    }
+}
+
+fn replay_history_entry_on_reload(
+    fresh: &mut VmReplEngine,
+    entry: HistoryEntry,
+    let_bang_sources: &BTreeMap<String, String>,
+    policy: ReplayEffectsPolicy,
+    empty_ctx: &TypePrintContext,
+    interrupt: &Arc<AtomicBool>,
+    notices: &mut Vec<String>,
+) {
+    match entry {
+        HistoryEntry::Decl { module, source } => {
+            if let EngineResponse::Error { message, .. } =
+                fresh.eval(&source, Arc::clone(interrupt))
+            {
+                let first = message.lines().next().unwrap_or("check error");
+                notices.push(format!("[reload] skipped {module}: {first}"));
+            }
+        }
+        HistoryEntry::Handle { module, source } => {
+            if let EngineResponse::Error { message, .. } =
+                fresh.handle(&source, Arc::clone(interrupt))
+            {
+                let first = message.lines().next().unwrap_or("handle error");
+                notices.push(format!("[reload] skipped handler {module}: {first}"));
+            }
+        }
+        HistoryEntry::Provide { module, source } => {
+            if let EngineResponse::Error { message, .. } =
+                fresh.provide(&source, Arc::clone(interrupt))
+            {
+                let first = message.lines().next().unwrap_or("provide error");
+                notices.push(format!("[reload] skipped layer {module}: {first}"));
+            }
+        }
+        HistoryEntry::Redef { module, source } => {
+            if let EngineResponse::Error { message, .. } = fresh.redef(&source) {
+                let first = message.lines().next().unwrap_or("redef error");
+                notices.push(format!("[reload] skipped redef {module}: {first}"));
+            }
+        }
+        HistoryEntry::LetBang {
+            phrase_num,
+            module,
+            binders,
+        } => {
+            replay_let_bang_on_reload(
+                fresh,
+                phrase_num,
+                &module,
+                &binders,
+                let_bang_sources.get(&module),
+                policy,
+                empty_ctx,
+                interrupt,
+                notices,
+            );
         }
     }
 }

@@ -8,6 +8,8 @@ use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
 use flick_vm_core::record_shapes::sort_strings_utf16;
 
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+use super::hot::HotParam;
 use super::select::RegionPlan;
 use crate::opcode::{Instr, Prepared as EnginePrepared};
 
@@ -90,6 +92,20 @@ pub struct RegionTables {
     pub(crate) tag_ids: BTreeMap<String, usize>,
     pub(crate) record_fields: Vec<String>,
     pub(crate) record_field_ids: BTreeMap<String, usize>,
+    /// The field ids of each record argument of a hot intrinsic, `None`
+    /// for an `Int`, by plugin and intrinsic.
+    #[cfg_attr(
+        not(all(
+            feature = "vm-plugins",
+            feature = "native-regions",
+            not(target_arch = "wasm32")
+        )),
+        allow(
+            dead_code,
+            reason = "only native builds with VM plugins link hot intrinsics"
+        )
+    )]
+    pub(crate) hot_fields: BTreeMap<(String, String), Vec<Option<Vec<usize>>>>,
     pub(crate) dict_fields: Vec<String>,
     pub(crate) bin_ops: Vec<BinOp>,
     pub(crate) intrinsics: Vec<RegionIntrinsic>,
@@ -171,12 +187,35 @@ impl RegionTables {
                 }
             }
         }
+        // a hot intrinsic reads the fields of its record arguments
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        for (_, _, function) in &plan.hot {
+            for param in &function.params {
+                if let HotParam::Record(labels) = param {
+                    rec_field_set.extend(labels.iter().cloned());
+                }
+            }
+        }
         let mut sorted_fields: Vec<String> = rec_field_set.into_iter().collect();
         sort_strings_utf16(&mut sorted_fields);
         for field in sorted_fields {
             let id = tables.record_fields.len();
             tables.record_field_ids.insert(field.clone(), id);
             tables.record_fields.push(field);
+        }
+        #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+        for (plugin, name, function) in &plan.hot {
+            let fields = (function.params.iter())
+                .map(|param| match param {
+                    HotParam::Int => None,
+                    HotParam::Record(labels) => {
+                        Some(labels.iter().map(|l| tables.record_field_ids[l]).collect())
+                    }
+                })
+                .collect();
+            tables
+                .hot_fields
+                .insert((plugin.clone(), name.clone()), fields);
         }
         tables.strings = string_set.into_iter().collect();
         tables
