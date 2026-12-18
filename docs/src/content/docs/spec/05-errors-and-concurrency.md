@@ -1,6 +1,6 @@
 ---
 title: "Errors, services, resources and concurrency"
-source_hash: dc157a53b4991c54
+source_hash: "d655ad7fc0e041b9"
 ---
 
 ## Expected errors
@@ -111,6 +111,8 @@ let application id =
 ```
 
 If `load_name` requires `{Users, Log}` and allows `{NotFound}`, then after providing `users_live` the requirements `{Config, Log}`, the errors `{NotFound, ConnectError}` and the same result `String` remain.
+
+A `provide` takes a comma-separated list of one or more layers or service implementations of the form `S impl`. The expression `provide a, b { body }` means `provide a { provide b { body } }`. Each item is evaluated in the environment established by the preceding items.
 
 Providing a layer removes the services it supplies, but adds the dependencies and errors of its construction. For an ordinary function, the argument must be `task { ... }` instead of a special block, so that strict evaluation order does not start the body before the environment is established. [Effect Layers](https://effect.website/docs/v4/requirements-management/layers).
 

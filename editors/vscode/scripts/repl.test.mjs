@@ -71,6 +71,14 @@ test("Content-Length framing handles chunk splits, multi-frame buffers, and mult
   assert.deepEqual(received, [msg1, msg2]);
 });
 
+test("a column-zero provide body belongs to its head, a subsequent record stands alone", () => {
+  for (const comma of ["", ","]) {
+    const phrase = `let go () = provide\n  a,\n  S ({ op = f })${comma}\n{ run () }`;
+    const expected = [phrase, "{ x = 1 }", "Layer.provide", "{ y = 2 }"];
+    assert.deepEqual(extractTopLevelPhrases(expected.join("\n")).map((p) => p.text), expected);
+  }
+});
+
 test("phrase extractor handles docs, attributes, signatures, multiline bodies, comments, strings, and UTF-16 ranges", () => {
   const source = [
     "module App.Demo exposing (",

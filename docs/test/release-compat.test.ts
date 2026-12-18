@@ -28,6 +28,7 @@ interface ReleaseManifest {
 }
 
 interface ReleaseSession {
+  select_packages?(names: string[]): string[];
   update(source: string): string;
   prepare_emit(profile: string, include_declarations: boolean): string;
   take_prepared_blob?(): Uint8Array;
@@ -60,6 +61,11 @@ test("release browser compiler checks tour lessons and runs emitted JS on bundle
   const backend = await BackendComponent.load(backendBytes, pin);
 
   const session = new mod.Session();
+  const updateLesson = (source: string, packages: ReadonlyArray<string> = ["std"]) => {
+    // Older releases predate the package picker and make all packages visible.
+    session.select_packages?.([...packages]);
+    return session.update(source);
+  };
 
   // 1. Every tour lesson not pinned to `"main"` must check with the expected status on the release compiler.
   const tourLessons = lessons().filter((entry) => entry.compiler !== "main" && entry.file !== undefined && entry.expect !== "local");
@@ -67,7 +73,7 @@ test("release browser compiler checks tour lessons and runs emitted JS on bundle
 
   for (const entry of tourLessons) {
     const source = readFileSync(entry.file!, "utf8");
-    const events = JSON.parse(session.update(source)) as Array<{ code: string; severity: string; message: string }>;
+    const events = JSON.parse(updateLesson(source, entry.packages)) as Array<{ code: string; severity: string; message: string }>;
     const errors = events.filter((ev) => ev.severity === "error");
     if (entry.expect.startsWith("fail ")) {
       const expectedCode = entry.expect.slice("fail ".length);
@@ -85,7 +91,7 @@ test("release browser compiler checks tour lessons and runs emitted JS on bundle
   }
 
   // 2. Compile representative `run` lessons with the release compiler + release JS backend and execute on current runtime.
-  const runnableSample = ["hello", "numbers", "records", "services", "handlers", "concurrency", "schema"];
+  const runnableSample = ["hello", "numbers", "records", "services", "handlers", "concurrency", "schema", "config"];
   const tmpBase = path.join(repoRoot, "target/tmp/release-compat");
   rmSync(tmpBase, { recursive: true, force: true });
 
@@ -93,7 +99,7 @@ test("release browser compiler checks tour lessons and runs emitted JS on bundle
     const entry = tourLessons.find((l) => l.id === id);
     assert.ok(entry?.file && entry.stdout, `expected runnable lesson ${id}`);
     const source = readFileSync(entry.file, "utf8");
-    session.update(source);
+    updateLesson(source, entry.packages);
     const prepared = JSON.parse(session.prepare_emit("debug", false)) as {
       status: string;
       emitted?: { files: Record<string, string> | null; entry: string | null };

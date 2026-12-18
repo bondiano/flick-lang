@@ -264,7 +264,7 @@ pub fn continuation_indent(buffer: &str, cursor: usize) -> String {
 
 fn opens_indented_block(trimmed_line: &str) -> bool {
     const SUFFIXES: &[&str] = &[
-        "=", "with", "->", "=>", "then", "else", "do", "where", "{", "(", "[",
+        "=", "with", "->", "=>", "then", "else", "do", "where", "provide", "{", "(", "[",
     ];
     SUFFIXES.iter().any(|suffix| {
         trimmed_line.ends_with(suffix)
@@ -274,6 +274,6 @@ fn opens_indented_block(trimmed_line: &str) -> bool {
                 || trimmed_line[..trimmed_line.len() - suffix.len()]
                     .chars()
                     .next_back()
-                    .is_some_and(|c| !c.is_alphanumeric() && c != '_'))
+                    .is_some_and(|c| !c.is_alphanumeric() && !matches!(c, '_' | '.')))
     })
 }

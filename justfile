@@ -192,6 +192,10 @@ e2e-go: e2e-go-cases e2e-go-platform
 e2e-go-cases:
     FLICK_E2E_GO_ONLY=1 cargo test --profile e2e -p flick --test e2e -- --ignored --exact run_cases
 
+# The same cases using the compiler and test binary from a nextest archive.
+e2e-go-archived-cases archive:
+    FLICK_E2E_GO_ONLY=1 cargo nextest run --archive-file "{{archive}}" --extract-to . --run-ignored only -E 'binary_id(flick::e2e) & test(=run_cases)'
+
 # Go checks that apply once to the whole platform.
 e2e-go-platform:
     FLICK_E2E_GO_ONLY=1 cargo test --profile e2e -p flick --test go_main --test unicode_path -- --ignored exit_codes_follow_the_outcome_and_signals run_and_test_use_the_go_executable a_project_builds_runs_and_tests_under_a_non_ascii_path

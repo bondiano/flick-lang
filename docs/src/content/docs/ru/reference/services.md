@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: "bd0156373b6b16bc"
+source_hash: "facd379531e13351"
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -215,12 +215,26 @@ let application id =
   provide users_live {
     load_name id
   }
+
+configured : Config.Impl -> UserId ->{Log; NotFound, ConnectError} String
+let configured config id =
+  provide
+    Config config,
+    users_live,
+  {
+    load_name id
+  }
 ```
 
 Если `users_live` имеет тип `Layer {Config} {ConnectError} {Users}`,
 а `load_name` требует `{Users, Log}` и допускает `{NotFound}`, то блоку
 нужны сервисы `{Config, Log}`, а его строка ошибок —
 `{NotFound, ConnectError}`.
+
+Запись `provide a, b { body }` равнозначна `provide a { provide b { body } }`.
+Каждый слой может использовать сервисы, указанные до него. В `configured`
+запись `config` реализует `Config` уже при построении слоя `users_live`,
+поэтому вызывающему коду достаточно предоставить `Log`.
 
 `Layer.merge a b` создаёт сервисы обоих слоёв. Если оба слоя создают
 один и тот же сервис, возникает `FLICK-E004`. `Layer.override a b`

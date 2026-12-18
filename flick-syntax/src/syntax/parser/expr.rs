@@ -2,7 +2,7 @@
 
 use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
-use super::handlers::{catch_expr, match_expr, try_expr};
+use super::handlers::{catch_expr, match_expr, provide_expr, try_expr};
 use super::use_stmt::{at_use, use_in_do, use_stmt};
 use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, sections};
 use crate::diagnostics::codes;
@@ -437,11 +437,7 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             }
         }
         K::ProvideKw => {
-            p.bump();
-            head_without_braces(p, |p| {
-                expr(p);
-            });
-            sections::barrier(p, |p| p.braces(K::Block, stmt, |_| false));
+            provide_expr(p);
             K::ProvideExpr
         }
         _ => {
