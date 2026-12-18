@@ -21,6 +21,11 @@ impl MemHost {
             .expect("lock mem host")
             .insert(normalize(path.as_ref()), text.into());
     }
+
+    pub(super) fn get(&self, path: impl AsRef<Path>) -> String {
+        let files = self.files.lock().expect("lock mem host");
+        files[&normalize(path.as_ref())].clone()
+    }
 }
 
 impl Host for MemHost {

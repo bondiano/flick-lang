@@ -8,6 +8,8 @@
 //! fails leaves the session as it was.
 
 mod accepted_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod affected_tests;
 mod analysis;
 mod buffer_check;
 mod check;
@@ -54,6 +56,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use affected_tests::AffectedTests;
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
 pub use buffer_check::{BufferDiagnostic, CheckedBuffer};
@@ -212,6 +216,9 @@ pub struct Session {
     test_roots: Vec<PathBuf>,
     /// The test files of the accepted revision, their text in `pinned_modules`.
     accepted_tests: Vec<PathBuf>,
+    /// What the accepted revision changed from the one before it.
+    #[cfg(not(target_arch = "wasm32"))]
+    last_change: Option<affected_tests::RevisionChange>,
     /// Active focused module set by `:module <M>` (exposes its privates read-only).
     active_module: Option<String>,
     /// Per-committed-phrase private-view grants (`Repl.P<n> -> focused_module`)
@@ -276,6 +283,8 @@ impl Session {
             pinned_modules: BTreeMap::new(),
             test_roots: Vec::new(),
             accepted_tests: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            last_change: None,
             active_module: None,
             focused_phrases: BTreeMap::new(),
             last_failed_reload_fingerprint: None,
