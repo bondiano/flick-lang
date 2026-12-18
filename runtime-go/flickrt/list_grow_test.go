@@ -1,6 +1,7 @@
 package flickrt
 
 import (
+	"cmp"
 	"runtime/debug"
 	"slices"
 	"sync"
@@ -53,12 +54,29 @@ func minDurationPairWith(measure func(func()) time.Duration, runs int, fn1, fn2 
 	return best1, best2, float64(best2) / float64(best1), true
 }
 
-// minDurationPair warms up fn1 and fn2 inside the locked thread timer to reach
-// steady-state GC pacing and warm timer state, then runs `runs` alternating
-// pairs using per-thread CPU time (Linux), per-thread CPU cycles (Windows), or
-// monotonic wall time (other platforms) and returns the fastest positive
-// reading for each along with their ratio so single-sample GC or OS scheduler
-// stalls do not distort steady-state scaling.
+// Within a batch the minima avoid GC and scheduling stalls. Take the median
+// of five batch ratios so a single unusually fast reading of either size
+// cannot determine the result. Keep the timings from the selected batch.
+func medianBatchRatio(measure func(func()) time.Duration, runs int, fn1, fn2 func()) (time.Duration, time.Duration, float64, bool) {
+	type batch struct {
+		small, large time.Duration
+		ratio        float64
+	}
+	var batches [5]batch
+	for i := range batches {
+		small, large, ratio, ok := minDurationPairWith(measure, runs, fn1, fn2)
+		if !ok {
+			return small, large, 0, false
+		}
+		batches[i] = batch{small, large, ratio}
+	}
+	slices.SortFunc(batches[:], func(a, b batch) int { return cmp.Compare(a.ratio, b.ratio) })
+	mid := batches[len(batches)/2]
+	return mid.small, mid.large, mid.ratio, true
+}
+
+// Use per-thread CPU time on Linux, per-thread CPU cycles on Windows, and
+// monotonic wall time elsewhere.
 func minDurationPair(t *testing.T, runs int, fn1, fn2 func()) (time.Duration, time.Duration, float64) {
 	t.Helper()
 	var (
@@ -67,7 +85,7 @@ func minDurationPair(t *testing.T, runs int, fn1, fn2 func()) (time.Duration, ti
 		ok           bool
 	)
 	withThreadTimer(func(measure func(func()) time.Duration) {
-		best1, best2, ratio, ok = minDurationPairWith(measure, runs, fn1, fn2)
+		best1, best2, ratio, ok = medianBatchRatio(measure, runs, fn1, fn2)
 	})
 	if !ok {
 		t.Fatalf("minDurationPair: no positive duration samples (best1=%v, best2=%v)", best1, best2)
@@ -125,6 +143,35 @@ func TestMinDurationPairGuards(t *testing.T) {
 	})
 	if got <= 0 {
 		t.Fatalf("withThreadTimer returned non-positive reading: %v", got)
+	}
+}
+
+func TestDurationPairOutliers(t *testing.T) {
+	// Inject one fast reading immediately after the first warmup pair.
+	// It must neither manufacture a regression nor hide a real one.
+	for _, tc := range []struct {
+		name          string
+		first, steady [2]time.Duration
+		want          float64
+	}{
+		{"linear", [2]time.Duration{50, 200}, [2]time.Duration{100, 200}, 2},
+		{"superlinear", [2]time.Duration{100, 100}, [2]time.Duration{100, 300}, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			measure := func(func()) time.Duration {
+				pair, side := calls/2, calls%2
+				calls++
+				if pair == 1 {
+					return tc.first[side]
+				}
+				return tc.steady[side]
+			}
+			small, large, ratio, ok := medianBatchRatio(measure, 15, func() {}, func() {})
+			if !ok || ratio != tc.want || small != tc.steady[0] || large != tc.steady[1] {
+				t.Fatalf("got (%v, %v, %.2f, %v), want a %.2fx batch", small, large, ratio, ok, tc.want)
+			}
+		})
 	}
 }
 
