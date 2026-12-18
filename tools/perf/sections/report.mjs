@@ -31,8 +31,9 @@ export const tables = (report) => {
   out.push("`flick fmt --check`, warm cache: least CPU ms");
   out.push(pivot(report.fmt, (r) => ms(r.cpuMinMs), (r) => r.cpuMinMs));
   out.push(`\`flick check\` of ${short(report.cold[0].source)}, empty cache each run: least CPU ms, least and median wall ms, and the stages of one more cold run`);
-  out.push(["| Configuration | CPU | Wall min | Wall median | Preparing compiler | Built-in modules checked | Checking Flick modules |", "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ...report.cold.map((r) => `| ${r.config} | ${ms(r.cpuMinMs)} | ${ms(r.wallMinMs)} | ${ms(r.wallMedianMs)} | ${ms(r.stages["Preparing compiler"])} | ${ms(r.stages["built-in modules checked"])} | ${ms(r.stages["Checking Flick modules"])} |`)].join("\n"));
+  const stages = ["Resolving project", "Preparing compiler", "Checking Flick modules"];
+  out.push([`| Configuration | CPU | Wall min | Wall median | ${stages.join(" | ")} |`, `| --- |${" ---: |".repeat(3 + stages.length)}`,
+    ...report.cold.map((r) => `| ${r.config} | ${ms(r.cpuMinMs)} | ${ms(r.wallMinMs)} | ${ms(r.wallMedianMs)} | ${stages.map((s) => ms(r.stages[s])).join(" | ")} |`)].join("\n"));
   for (const [k, title] of [["hover", "hover"], ["hoverAfterEdit", "hover after an edit"], ["completion", "completion after a dot typed in a section or its `fun`"], ["interfaceEdit", "hover after an interface edit"]]) {
     out.push(`Language server, ${title}: least p50 / p95 ms`);
     out.push(pivot(report.lsp, latency(k)));
