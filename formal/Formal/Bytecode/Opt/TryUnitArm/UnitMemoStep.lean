@@ -258,6 +258,7 @@ theorem stepInstr_optimizeUnitMemo_same {bp : BProgram}
   | returnMulti _ => nomatch hpre
   | listGetBranch _ _ _ _ _ => nomatch hpre
   | stringCharCodeAtBranch _ _ _ _ _ => nomatch hpre
+  | seqNextBranch _ _ _ _ _ => nomatch hpre
   | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first

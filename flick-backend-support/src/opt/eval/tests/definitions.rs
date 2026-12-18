@@ -6,6 +6,7 @@ use flick_ir::{Arith, BinOp, ExprKind, ItemKind, Lit, Module, Num};
 use super::super::{EvalConfig, NoPrimitives};
 use super::{app, bin, empty_module, global, int, lam, local, val_item};
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::{Generic, Generics, NoInlineCost, OptimizeContext, optimize_with_cost};
 
 /// `Ext.shown n = Ext.helper n` and `Ext.helper n = n + 1` of a module that
@@ -25,6 +26,7 @@ fn kept(owner: &str, name: &str) -> Option<Generic> {
         dict_constraints: Vec::new(),
         body,
         projection: None,
+        inline: None,
     })
 }
 
@@ -44,6 +46,7 @@ fn optimized(definitions: Generics) -> Module {
         eval_config: &config,
         primitives: &NoPrimitives,
         inline_cost: &NoInlineCost,
+        instances: &NoInstanceLookup,
     };
     let _ = optimize_with_cost(&mut module, &ctx);
     module

@@ -5,7 +5,7 @@ use flick_backend_support::layout::{
     LayoutEngine, Primitive, PrimitiveTable, TypeLayout, TypeRepr,
 };
 use flick_backend_support::specialize::{
-    SpecExpr, SpecExprKind as E, SpecializedProgram, SymbolId, ValueRep,
+    SpecExpr, SpecExprKind as E, SpecializedProgram, SymbolId,
 };
 use flick_ir::{IrType, ItemKind, Program, Span, TypeRef};
 use wasm_encoder::{
@@ -61,6 +61,7 @@ pub(super) struct Generator<'p> {
 
 impl<'p> Generator<'p> {
     pub fn build(program: &'p Program, spec: &'p SpecializedProgram) -> Result<Self> {
+        super::ownership::validate_program_ownership(program)?;
         let engine = LayoutEngine::new(program, PrimitiveTable::target_32())
             .map_err(|error| CodegenError::program(error.to_string()))?;
         let mut genr = Self {
@@ -120,16 +121,13 @@ impl<'p> Generator<'p> {
                     .as_ref()
                     .ok_or_else(|| CodegenError::at(def.span, "missing Wasm function type"))?;
                 let (kinds, result_kind) = genr.signature_kinds(ty, arity, def.span)?;
-                for (i, p) in params.iter().enumerate() {
-                    let ty = match &p.rep {
-                        ValueRep::Unboxed(ty) => Some(ty),
-                        ValueRep::Boxed => None,
-                    };
-                    let local = u32::try_from(i).expect("wasm32 function arity");
-                    function.own(local, kinds[i]);
-                    function.bind(&mut genr, &p.pat, local, ty, result.span)?;
-                }
-                function.prepare_plan(&genr, result)?;
+                function.bind_lambda_params(
+                    &mut genr,
+                    params,
+                    &kinds,
+                    result,
+                    def.ownership.as_ref(),
+                )?;
                 function.expr(&mut genr, result, true)?;
                 function.clean(&genr, 0);
                 genr.set(direct, function);

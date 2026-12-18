@@ -244,7 +244,7 @@ fn completes_repl_commands_and_typed_arguments() {
     for expected in [
         ":t", ":k", ":i", ":browse", ":doc", ":search", ":load", ":set", ":backend", ":compare",
         ":js", ":go", ":ir", ":bc", ":fix", ":fix!", ":handle", ":provide", ":bg", ":jobs",
-        ":kill", ":output", ":paste", ":help", ":quit",
+        ":kill", ":output", ":paste", ":help", ":quit", ":watch", ":watches", ":unwatch",
     ] {
         assert!(
             cmds.iter()
@@ -392,4 +392,35 @@ fn completion_in_200_phrase_session_rechecks_zero_phrases_within_budget() {
         elapsed <= DEBUG_COMPLETION_BUDGET,
         "200-phrase completion took {elapsed:?}, exceeding budget {DEBUG_COMPLETION_BUDGET:?}"
     );
+}
+
+#[test]
+fn non_char_boundary_and_out_of_bounds_offsets_do_not_panic() {
+    let mut session = Session::with_target("vm");
+    accept(&mut session, "let counter = 1");
+
+    let cyrillic = "привет";
+    for at in [0, 1, 2, 3, 5, 11, 12, 999] {
+        let _ = session.complete_pending(cyrillic, at, false);
+        let _ = session.complete_pending(cyrillic, at, true);
+        let _ = session.hover_pending(cyrillic, at);
+        let _ = session.signature_help_pending(cyrillic, at);
+    }
+
+    // Command arguments with multi-byte characters and multi-byte separators/whitespace.
+    for input in [
+        ":t привет",
+        ":k привет",
+        ":doc 👍cou",
+        ":ls 👍cou",
+        ":set привет",
+        ":ir \u{00a0}--opt",
+        ":привет",
+    ] {
+        for at in [0, 1, 2, 4, 5, 7, 9, 999] {
+            let _ = session.complete_pending(input, at, false);
+            let _ = session.hover_pending(input, at);
+            let _ = session.signature_help_pending(input, at);
+        }
+    }
 }

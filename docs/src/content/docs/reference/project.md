@@ -116,9 +116,9 @@ virtual workspace root (`FLICK-P005`).
 | `target.vm.tier` | `"reference"` or `"engine"`; execution tier for the VM (`"engine"` runs verified register bytecode and is the default of `flick run`, `flick test`, and `flick build --target vm --exe`; `"reference"` selects the Reference oracle, the executable specification, which `flick repl` always uses); a value from before the rename (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`) fails with `FLICK-P058` naming its replacement; overridden by `--vm-tier` / `--tier` | `"engine"` |
 | `target.vm.native` | boolean; whether the Engine also runs native code (Cranelift-compiled loops and pure regions); Reference ignores it; overridden by `--native on\|off` | `true` with `native-regions`, else `false` |
 | `target.vm.exe` | boolean; pack each `flick build --target vm` entry onto the matching `flick-vm` runtime as a standalone Quickbin executable (`flick-<entry>`) | `false` |
-| `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset embedded into `--exe` executables | `"all"` |
-| `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `--exe` | `[]` |
-| `target.vm.deny-capability` | list of capability names revoked in `--exe` | `[]` |
+| `target.vm.capabilities` | `"all"`, `"pure"`, or `"untrusted"`; base host capability preset of `flick run` and of `--exe` executables | `"all"` |
+| `target.vm.allow-capability` | list of capability names (`"fs"`, `"net"`, `"process"`, `"env"`, `"clock"`, `"random"`, `"ffi"`, `"plugins"`) granted in `flick run` and `--exe` | `[]` |
+| `target.vm.deny-capability` | list of capability names revoked in `flick run` and `--exe` | `[]` |
 | `target.vm.fuel` | positive integer string; maximum VM instruction/step fuel embedded into `--exe` | none |
 | `target.vm.heap-bytes` | positive integer string; maximum live VM heap byte budget embedded into `--exe` | none |
 | `target.vm.wall-time` | positive duration string (`"500ms"`, `"5s"`, `"2m"`, or milliseconds); wall-clock limit embedded into `--exe` | none |
@@ -169,7 +169,7 @@ Each backend component declares its base environment tags, selectable tag axes, 
 
 - `flick/js` publishes tag `js`, exclusive axis `runtime` (`rt` default, `effect`), additive axis `adapter` (`effect-adapter`, active when `@flick-lang/effect-ts` is in project dependencies), and built-in hosts `node`, `browser`, `bun`, and `cloudflare`.
 - `flick/go` publishes tag `go`, additive axis `cgo` (`cgo`, active with `[target.go] cgo = true`), and built-in host `native`.
-- `flick/vm` publishes tag `vm` and built-in host `native` (`vm/native`, also packaged in `packages/vm-host`), providing native Rust `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, and `Process` host services (and the `Sqlite` service of `Vm.Sqlite` in a VM built with the `sqlite` feature) and allowing packages and modules to gate code with `when = "vm"` / `@when "vm"`. Embedded VM sessions also support capability sandboxing (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`), bounded resource budgets (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`), and pre-load image/bytecode verification shared across native and `wasm32` hosts (see [Virtual machine](../vm/)).
+- `flick/vm` publishes tag `vm` and built-in host `native` (`vm/native`, also packaged in `packages/vm-host`), providing native Rust `Console`, `Clock`, `Random`, `Environment`, `Arguments`, `File`, `FileSystem`, and `Process` host services (and the `Sqlite` service of `Vm.Sqlite` in a VM built with the `sqlite` feature) and allowing packages and modules to gate code with `when = "vm"` / `@when "vm"`. Embedded VM sessions also support capability sandboxing (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`), bounded resource budgets (`fuel`, `heap_bytes`, `wall_time_ms`, `max_stack_depth`), and pre-load image/bytecode verification shared across native and `wasm32` hosts (see [Virtual machine](../vm/)).
 - Third-party backends can publish their own tags, axes, and hosts through the same descriptor schema (see [Backends](../backends/)).
 
 A library (`kind = "lib"`) may also declare `[host]` to define a named host environment `<backend>/<name>` and contribute extra tags when selected:
@@ -350,7 +350,7 @@ Outside a project (standalone `.fl` files and the REPL without a `flick.toml`),
 the host graph provides the language Prelude plus `std` alone (at the compiler's
 default `std` version, read from `packages/std/flick.toml` independently of the
 compiler version). Optional official packages (`stream`, `process`, `ui`,
-`http`, `rpc`, `observability`, `cli`, `js`) require a project manifest
+`http`, `rpc`, `observability`, `cli`, `js`, `vm-host`) require a project manifest
 declaring them; using one without a manifest is `FLICK-R021`.
 
 ```toml
@@ -373,6 +373,7 @@ packages its template uses.
 | `observability` | `Otlp`, `Prometheus`, `DevTools` | `std`, `http` |
 | `cli` | `Cli.Prompt`, `Cli` | `std`, `rpc` |
 | `js` | `Js`, `Js.Array`, `JsError` | compiler core |
+| `vm-host` | `Vm.Host`, `Vm.Sqlite`, `Vm.Graphics`, `Vm.Window`, `Vm.Input` | `std` |
 
 `Config` belongs with `Server` because secret configuration needs its
 server-only capability. Source ownership does not select a runtime: a program
@@ -484,6 +485,19 @@ one extension are `FLICK-P045`. `hooks = ["emit"]` lets its plugin rewrite the
 files `flick build` writes (see
 [plugins.md](../plugins/#rewriting-what-a-build-writes)), and `hooks = ["ir"]`
 the IR a build compiles (see [plugins.md](../plugins/#rewriting-the-ir)).
+
+A library that ships a plugin of the VM, which `flick run --target vm` links
+before the program starts, names the directory inside the library that holds
+its `component.wasm` and pin `vm-plugin.json` (see
+[plugins.md](../plugins/#a-package-that-ships-one)); a directory outside the
+library is `FLICK-P032`. It is apart from `plugin`, and a library may have both:
+
+```toml
+[package]
+name = "vm-fixture"
+version = "0.1.0"
+vm-plugin = "package"
+```
 
 `flick install` fetches each git or url library the manifests name, directly
 or through a library, into the package store (`FLICK_STORE`, else

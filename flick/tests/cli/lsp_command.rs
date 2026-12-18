@@ -308,7 +308,7 @@ fn hover_definition_completion_rename_and_formatting() {
     );
     assert_eq!(
         hover["result"]["contents"]["value"],
-        "```flick\ngreet : User -> String\n```\n\nThe greeting of a user.\n\nfrom `App.Domain`"
+        "```flick\ngreet : User -> String\n```\n\nThe greeting of a user.\n\nfrom `App.Domain` · **exposed**"
     );
     let local = lsp.request(
         "textDocument/hover",

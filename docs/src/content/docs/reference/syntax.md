@@ -153,6 +153,7 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints));
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -648,6 +649,7 @@ type Gauge = Gauge Float
 | `@ts` (and backend type-form attributes such as `@go`) | a type or a service | backend-declared foreign type form, `none`, or `import` of a type of a package | [the form of a type](../codegen/#the-form-of-a-type) |
 | `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
+| `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
@@ -655,7 +657,45 @@ type Gauge = Gauge Float
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
 
 An unknown attribute, a misplaced one, or one with arguments it does not take
-is `FLICK-S014`. Hovering an attribute in the editor shows what it says.
+is `FLICK-S014`; `@inline` has [codes of its own](#inline-hints). Hovering an
+attribute in the editor shows what it says.
+
+### Inline hints
+
+`@inline`, `@inline always` and `@inline never` stand before the signature or
+the `let` of a top-level Flick function, including a `let rec`, a function of a
+`rec { … }` group and a function written as clauses. A function takes one hint.
+
+```flick
+/// Squares a number.
+@inline always
+square : Int -> Int
+let square x = x * x
+
+@inline never
+describe : Int -> String
+let describe = fun
+  | 0 -> "none"
+  | _ -> "some"
+```
+
+| Hint | In release builds, by the contract of [#2088](https://github.com/bondiano/flick-lang/issues/2088) |
+| - | - |
+| `@inline` | the body is considered across module boundaries, and profitable expansion is favoured |
+| `@inline always` | expansion is preferred even where the size heuristic declines; safety, visibility, recursion and resource limits still apply |
+| `@inline never` | calls of the body stay calls; a closed call can still fold |
+
+The compiler checks the hint and carries it with the function: on its value in
+the IR, on every copy specialization makes of it and in the summary of an
+exported function in its published `.iface`. No optimizer pass reads it yet, so
+it does not change generated code; that is the rest of
+[#2088](https://github.com/bondiano/flick-lang/issues/2088). A selected
+`@native` override still takes precedence over the Flick body, and the hint
+promises nothing about purity, termination, allocation or a host compiler. A
+malformed or misplaced hint is `FLICK-S032`, a second hint of one function
+`FLICK-T112`, and a hint before a declaration that is no Flick function with a
+body, such as a value, a type, a record field or a `foreign` declaration,
+`FLICK-T113`.
 
 ## Types, rows and kinds
 
@@ -668,6 +708,7 @@ type        = "forall" name { name } "." type
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
 effects     = "{" [services] [";" [row]] "}"   // written `->{` with no space
+            | Con { "." Con }                  // `->Orders`, `->Sets.Orders`
 services    = element { "," element } ["|" union]  // a row of services
 element     = "mut" name | union               // `mut s`: the local state of region `s`
 row         = union { "," union } ["|" union]  // `none`, `r`, `Users, Log | r`
@@ -690,6 +731,9 @@ slot        = { attr } ["mut" | "atomic"] field ":" type
   type. A record touching its arrow, `->{ x : Int }`, is `FLICK-S007` and a
   spaced row applied to the result, `-> {r; e} b`, is `FLICK-T002`; the fix of
   each adds or removes the space.
+- When a single [set of services and errors](../services/#sets-of-services-and-errors)
+  without arguments supplies the whole row, `A ->Orders B` means `A ->{...Orders} B`.
+  With a space after the arrow, `A -> List B` is a pure function returning `List B`.
 - `none` is the empty row literal. An arrow side left out is empty too:
   `->{; E}` is `->{none; E}`, `->{R}` is `->{R; none}` (see
   [effects.md](../effects/#empty-rows-none)). `{Users, Log}` is a closed row, a
@@ -951,13 +995,53 @@ pair_written_out : Unit -> String
 let pair_written_out () = bracket "a" (fun a -> bracket "b" (fun b -> show (a, b)))
 ```
 
-Postfix `e?`, written right after its operand, unwraps it. On a
-`Result (Errors e) a` in a runtime function it is `from_result e`: the value,
-or a failure with the error, which joins the function's errors. On an
-`Option a` in a function returning an `Option` it is the value of `Some`, and
-a `None` returns `None` from the function at once. Elsewhere it is an error
-(inside `task`, `scope`, `provide`, `try` and `for`, which run on their own,
-too). `f x?` is `f (x?)`; write `(f x)?`.
+Postfix `e?` evaluates `e` once. Write `(f x)?` to unwrap the result of a
+call. In `f x?`, only `x` is unwrapped.
+
+- On an `Option`, `Some x` gives `x` and `None` returns `None` from the
+  nearest function, which must return an `Option`.
+- In a runtime stage, a `Result (Errors e) a` (including a single declared
+  error) keeps the meaning of `from_result`. A failure joins the stage's
+  error row, even when the function returns a `Result`. A `result { … }`
+  block catches these failures as usual.
+- Otherwise, if the nearest function is known to return `Result target b`,
+  `Ok x` gives `x` unchanged. The first `Err e` skips the rest of the
+  function and returns `Err e` for the same error type, even without `std`.
+  For a different error type `source`, `?` calls `from_value` once through
+  the unique `From target source` instance. The `From` class comes from
+  `std`, and you can define the instance yourself. `?` never chains
+  conversions or uses `Into` or `TryInto` to convert the error.
+
+An early return cannot cross a `task`, `scope`, `provide`, `try`, `catch` or
+a separately executed `for` clause. It must leave no live linear value behind.
+Returning an `Err` is ordinary completion for cleanup purposes. In this example,
+`increment (Ok 41)` gives `Ok 42` and `increment (Err Offline)` gives
+`Err (Database Offline)`.
+
+```flick
+type DbError = Offline
+type AppError = Database DbError
+
+instance From AppError DbError =
+  let from_value = Database
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+```
+
+Here the expected `Int` fixes the destination of `try_into`. Together with
+`String` this determines `Int.ParseError`. Only then does `?` select
+`From InputError Int.ParseError`. Calling `read_next "12"` gives `Ok 13`.
+
+```flick
+type InputError = BadNumber Int.ParseError
+
+instance From InputError Int.ParseError =
+  let from_value = BadNumber
+
+read_next : String -> Result InputError Int
+let read_next s = Ok ((try_into s)? + 1)
+```
 
 `todo` (optionally followed by a string) is an expression of any type, and
 `echo` without an operand is a function, as in `x |> echo`. So is `not`,

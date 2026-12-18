@@ -1,6 +1,8 @@
-//! Hot intrinsics: an intrinsic of a VM plugin over `Int`s as a core wasm
-//! module, whose functions a native region takes in as its own and calls
-//! instead of crossing into the component. Such a module may define types,
+//! Hot intrinsics: an intrinsic of a VM plugin over `Int`s and records of
+//! them as a core wasm module, whose functions a native region takes in as
+//! its own and calls instead of crossing into the component. A record
+//! argument is as many `i32` parameters as it has fields, in the order of
+//! their labels. Such a module may define types,
 //! functions and exports only: with no memory, table, global or import, its
 //! code can compute and nothing else. Each call gets a budget, charged at
 //! every function entry and loop header, so it cannot hang the region: an
@@ -20,6 +22,8 @@ use super::emit_calls::FnEmitter;
 #[cfg(feature = "vm-plugins")]
 use super::emit_ops_arith::emit_box_i32;
 #[cfg(feature = "vm-plugins")]
+use super::emit_ops_data::emit_record_field_into;
+#[cfg(feature = "vm-plugins")]
 use super::layout::{BAILOUT_GUARD, TAG_INT};
 
 /// The hot intrinsics of a run: `(plugin, intrinsic, function)`.
@@ -29,6 +33,25 @@ pub type HotSet = [(String, String, Arc<HotFunction>)];
 /// and loop iterations as a component call has fuel.
 #[cfg(feature = "vm-plugins")]
 const BUDGET: i64 = 1_000_000_000;
+
+/// An argument of a hot intrinsic: an `Int`, or a record of `Int`s whose
+/// fields, in the order of these labels, are as many `i32` parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HotParam {
+    Int,
+    Record(Vec<String>),
+}
+
+impl HotParam {
+    /// How many `i32` parameters the argument is.
+    #[must_use]
+    pub const fn width(&self) -> usize {
+        match self {
+            Self::Int => 1,
+            Self::Record(labels) => labels.len(),
+        }
+    }
+}
 
 /// A validated module and the function computing the intrinsic.
 #[derive(Debug, Clone)]
@@ -43,16 +66,18 @@ pub struct HotFunction {
         allow(dead_code, reason = "a build without VM plugins links none")
     )]
     pub arity: usize,
+    pub params: Vec<HotParam>,
 }
 
 impl HotFunction {
-    /// Validates `module`, whose export `name` takes `arity` `i32` values
-    /// and returns one.
+    /// Validates `module`, whose export `name` takes the `i32` values of
+    /// `params` and returns one.
     #[cfg_attr(
         not(feature = "vm-plugins"),
         allow(dead_code, reason = "only VM plugins ship hot intrinsics")
     )]
-    pub fn validate(module: Vec<u8>, name: &str, arity: usize) -> Result<Self, String> {
+    pub fn validate(module: Vec<u8>, name: &str, params: Vec<HotParam>) -> Result<Self, String> {
+        let width: usize = params.iter().map(HotParam::width).sum();
         Validator::new()
             .validate_all(&module)
             .map_err(|e| e.to_string())?;
@@ -97,9 +122,9 @@ impl HotFunction {
             .get(export as usize)
             .and_then(|&ty| signatures.get(ty as usize))
             .ok_or("an export of an unknown function")?;
-        if ty.0 != vec![ValType::I32; arity] || ty.1 != [ValType::I32] {
+        if ty.0 != vec![ValType::I32; width] || ty.1 != [ValType::I32] {
             return Err(format!(
-                "`{name}` must take {arity} i32 values and return one i32"
+                "`{name}` must take {width} i32 values and return one i32"
             ));
         }
         Ok(Self {
@@ -107,7 +132,8 @@ impl HotFunction {
             types: u32::try_from(signatures.len()).map_err(|e| e.to_string())?,
             functions,
             export,
-            arity,
+            arity: params.len(),
+            params,
         })
     }
 
@@ -208,8 +234,9 @@ impl Reencode for Shift {
     }
 }
 
-/// A call of a hot intrinsic on `Int` arguments; another value bails out
-/// to the Engine, which calls the component.
+/// A call of a hot intrinsic on `Int` arguments and records of them, each
+/// record as its fields in the order of their labels; another value bails
+/// out to the Engine, which calls the component.
 #[cfg(feature = "vm-plugins")]
 pub(crate) fn emit_call(
     em: &mut FnEmitter<'_, '_>,
@@ -223,26 +250,45 @@ pub(crate) fn emit_call(
         em.emit_bail(BAILOUT_GUARD);
         return;
     };
+    let fields = (em.ctx.tables.hot_fields)
+        .get(&(plugin.to_owned(), name.to_owned()))
+        .cloned()
+        .unwrap_or_default();
     em.f.instruction(&Instruction::I64Const(BUDGET));
     em.f.instruction(&Instruction::GlobalSet(em.ctx.hot_budget));
-    for &arg in args {
+    for (at, &arg) in args.iter().enumerate() {
         let slot = em.slot(arg);
-        em.f.instruction(&Instruction::LocalGet(slot));
-        em.f.instruction(&Instruction::LocalTee(em.s_i64_2));
-        em.f.instruction(&Instruction::I64Const(46));
-        em.f.instruction(&Instruction::I64ShrU);
-        em.f.instruction(&Instruction::I64Const(((0x3FFF << 4) | TAG_INT) as i64));
-        em.f.instruction(&Instruction::I64Ne);
-        em.push_if(BlockType::Empty);
-        em.emit_bail(BAILOUT_GUARD);
-        em.pop_end();
-        em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
-        em.f.instruction(&Instruction::I32WrapI64);
+        if let Some(Some(ids)) = fields.get(at) {
+            let value = em.s_i64_2;
+            for &fid in ids {
+                emit_record_field_into(em, slot, fid, value);
+                em.f.instruction(&Instruction::LocalGet(value));
+                emit_int_arg(em);
+            }
+        } else {
+            em.f.instruction(&Instruction::LocalGet(slot));
+            emit_int_arg(em);
+        }
     }
     em.f.instruction(&Instruction::Call(function));
     emit_box_i32(em);
     let dst = em.slot(dst);
     em.f.instruction(&Instruction::LocalSet(dst));
+}
+
+/// Leaves the `i32` of the `Int` on the stack, bailing out on another value.
+#[cfg(feature = "vm-plugins")]
+fn emit_int_arg(em: &mut FnEmitter<'_, '_>) {
+    em.f.instruction(&Instruction::LocalTee(em.s_i64_2));
+    em.f.instruction(&Instruction::I64Const(46));
+    em.f.instruction(&Instruction::I64ShrU);
+    em.f.instruction(&Instruction::I64Const(((0x3FFF << 4) | TAG_INT) as i64));
+    em.f.instruction(&Instruction::I64Ne);
+    em.push_if(BlockType::Empty);
+    em.emit_bail(BAILOUT_GUARD);
+    em.pop_end();
+    em.f.instruction(&Instruction::LocalGet(em.s_i64_2));
+    em.f.instruction(&Instruction::I32WrapI64);
 }
 
 #[cfg(test)]
@@ -323,7 +369,7 @@ mod tests {
     #[test]
     fn a_module_with_a_memory_is_refused() {
         let bytes = module(&[Instruction::LocalGet(0), Instruction::End], true);
-        let refused = HotFunction::validate(bytes, "f", 1).expect_err("a memory");
+        let refused = HotFunction::validate(bytes, "f", vec![HotParam::Int]).expect_err("a memory");
         assert!(
             refused.contains("types, functions and exports only"),
             "{refused}"
@@ -338,8 +384,21 @@ mod tests {
             Instruction::I32Mul,
             Instruction::End,
         ];
-        let hot = HotFunction::validate(module(&double, false), "f", 1).expect("valid");
+        let hot =
+            HotFunction::validate(module(&double, false), "f", vec![HotParam::Int]).expect("valid");
         assert_eq!(call_spliced(&hot, 10, 21).expect("computes"), 42);
+    }
+
+    #[test]
+    fn a_record_argument_is_as_many_i32_values_as_it_has_fields() {
+        let first = [Instruction::LocalGet(0), Instruction::End];
+        let one = module(&first, false);
+        let record = HotParam::Record(vec!["a".to_owned(), "b".to_owned()]);
+        let refused = HotFunction::validate(one, "f", vec![record]).expect_err("one i32");
+        assert!(refused.contains("must take 2 i32 values"), "{refused}");
+        let single = HotParam::Record(vec!["a".to_owned()]);
+        let hot = HotFunction::validate(module(&first, false), "f", vec![single]).expect("valid");
+        assert_eq!(hot.arity, 1);
     }
 
     #[test]
@@ -351,7 +410,8 @@ mod tests {
             Instruction::LocalGet(0),
             Instruction::End,
         ];
-        let hot = HotFunction::validate(module(&spin, false), "f", 1).expect("valid");
+        let hot =
+            HotFunction::validate(module(&spin, false), "f", vec![HotParam::Int]).expect("valid");
         assert!(
             call_spliced(&hot, 1_000, 1).is_err(),
             "the budget stops the loop"

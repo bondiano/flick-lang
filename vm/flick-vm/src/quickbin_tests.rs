@@ -7,6 +7,7 @@ use flick_core::ir::memory::{
 
 use super::*;
 use crate::image::build_static_image;
+use crate::runtime::Runtime;
 use crate::sandbox::Capability;
 
 fn sample_image_bytes() -> Vec<u8> {
@@ -60,6 +61,9 @@ fn quickbin_round_trip_preserves_image_tier_and_sandbox() {
     let image_bytes = sample_image_bytes();
     let sandbox = SandboxConfig::untrusted()
         .allow(Capability::Env)
+        .allow(Capability::Graphics)
+        .allow(Capability::Window)
+        .allow(Capability::Input)
         .with_fuel(50_000)
         .with_heap_bytes(1024 * 1024)
         .with_wall_time_ms(2_500)
@@ -129,4 +133,43 @@ fn quickbin_tiers_keep_the_encoding_from_before_the_rename() {
         let decoded: VmExecTier = ciborium::from_reader(old.as_slice()).expect("decode tier");
         assert_eq!(decoded, tier);
     }
+}
+
+#[test]
+fn runtime_identity_rejects_bad_platform_or_conflicting_stamps() {
+    let rt = fake_runtime_bytes();
+    assert_eq!(
+        runtime_from_binary(&rt).expect("identity"),
+        Runtime::compiled()
+    );
+    let mut stamp = build_runtime_stamp();
+    stamp[114] ^= 1;
+    runtime_from_binary(&stamp).expect_err("tampered high service byte");
+    stamp[114] ^= 1;
+    stamp[80] ^= 0x80;
+    assert!(
+        runtime_from_binary(&stamp)
+            .expect_err("wrong platform")
+            .to_string()
+            .contains("platform")
+    );
+    let mut conflicting = rt;
+    conflicting.extend_from_slice(&stamp);
+    assert!(runtime_from_binary(&conflicting).is_err());
+}
+
+#[test]
+fn quickbin_rejects_unknown_capability_bits_and_old_runtime_stamps() {
+    let mut meta = QuickbinMeta::from_policy(VmExecTier::Reference, &SandboxConfig::untrusted())
+        .expect("pure metadata");
+    meta.capability_bits = 1 << 11;
+    assert!(
+        meta.into_policy()
+            .expect_err("unknown capability")
+            .to_string()
+            .contains("bitmask")
+    );
+    let mut legacy = build_runtime_stamp();
+    legacy[15] = b'2';
+    runtime_from_binary(&legacy).expect_err("legacy stamp");
 }

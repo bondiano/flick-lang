@@ -12,7 +12,16 @@ publish.workspace = true
 workspace = true
 
 [features]
-default = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
+default = ["dist-dev"]
+# Build a named distribution with -p flick-vm --no-default-features.
+# Keep these additive so custom combinations and --all-features still work.
+dist-server = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
+dist-client = ["native-host", "record-shapes", "ffi", "native-regions", "window"]
+# The embedding app owns the display, input and platform callbacks.
+dist-mobile = ["record-shapes"]
+dist-dev = ["native-host", "record-shapes", "http", "ffi", "native-regions", "window"]
+graphics = ["native-host", "flick-vm-host?/graphics"]
+window = ["graphics", "flick-vm-host?/window"]
 native-host = [
     "dep:base64",
     "dep:rustix",
@@ -80,6 +89,7 @@ rustix = { version = "1.1.6", features = ["fs", "net", "process"], optional = tr
 [dev-dependencies]
 flick-core = { path = "../../flick-core", default-features = false, features = ["embedded-std"] }
 flick-test-vm-fixture = { path = "../tests/plugin-fixture/plugin" }
+flick-test-vm-bytes = { path = "../tests/plugin-bytes/plugin" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 wasmparser = { version = "=0.262.0", default-features = false, features = ["validate", "std"] }

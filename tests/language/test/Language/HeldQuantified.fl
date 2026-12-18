@@ -1,0 +1,63 @@
+// Quantified constraints held by GADT constructors: built in this module,
+// matched in the module that declares the constructor. Each expectation is
+// checked against an equality written by hand, independently of the held
+// evidence.
+module Language.HeldQuantified exposing (tests)
+
+import Language.HeldEq exposing (..)
+import Test
+
+rec {
+  /// Structural equality of two rose trees of integers, without `Eq`.
+  by_hand : Rose Int -> Rose Int -> Bool
+  let by_hand (Rose x xs) (Rose y ys) = x == y && children_by_hand xs ys
+
+  children_by_hand : List (Rose Int) -> List (Rose Int) -> Bool
+  let children_by_hand xs ys =
+    match (xs, ys) with
+    | ([], []) -> true
+    | ([x, ...rest_x], [y, ...rest_y]) -> by_hand x y && children_by_hand rest_x rest_y
+    | _ -> false
+}
+
+leaf : Int -> Rose Int
+let leaf = Rose _ []
+
+deep : Int -> Rose Int
+let deep n = Rose 1 [leaf 2, Rose 3 [leaf 4, Rose 5 [leaf n]]]
+
+/// Wraps one integer tree in a list of trees, as the container `Rose`.
+rosy : Rose Int -> Rose Int -> Pair Rose
+let rosy = Pair
+
+tests : List Test.Test
+let tests = [
+  Test.group "quantified constraints held by constructors" [
+    Test.test "a recursive container agrees with equality written by hand" (fun () ->
+      let pairs = [(deep 6, deep 6), (deep 6, deep 7), (leaf 1, deep 1), (leaf 1, leaf 1)]
+      Test.all (List.map (fun (a, b) -> Test.equal (same_pair (rosy a b)) (by_hand a b)) pairs)
+    ),
+    Test.test "the recursive cases differ where expected" (fun () ->
+      Test.all [
+        Test.equal (same_pair (Pair (deep 6) (deep 6))) true,
+        Test.equal (same_pair (Pair (deep 6) (deep 7))) false,
+        Test.equal (rose_size (deep 6)) 6,
+      ]
+    ),
+    Test.test "the same constructor serves lists and options" (fun () ->
+      Test.all [
+        Test.equal (same_pair (Pair [1, 2] [1, 2])) true,
+        Test.equal (same_pair (Pair [1, 2] [2, 1])) false,
+        Test.equal (same_pair (Pair (Some 3) (Some 3))) true,
+        Test.equal (same_pair (Pair None (Some 3))) false,
+      ]
+    ),
+    Test.test "a hidden container compares two element types" (fun () ->
+      Test.all [
+        Test.equal (same_packed (Packed [1] [1] ["a"] ["a"])) (true, true, true),
+        Test.equal (same_packed (Packed [1] [2] ["a"] ["a"])) (false, true, false),
+        Test.equal (same_packed (Packed (Some 1) (Some 1) None (Some "b"))) (true, false, true),
+      ]
+    ),
+  ],
+]

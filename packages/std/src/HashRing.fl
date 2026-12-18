@@ -15,7 +15,7 @@ import Option
 type alias Point a = (Int, String, a, Float)
 
 /// A ring of nodes `a`.
-opaque type HashRing a =
+type HashRing a =
   | HashRing {
     key : a -> String
     base : Float
@@ -23,6 +23,7 @@ opaque type HashRing a =
     points : List (Point a)
     hashes : List Int
   }
+  @native when go
 
 /// The nodes with `node` under `name`, in the place of the node of that name.
 placed : String -> a -> Float -> List (String, a, Float) -> List (String, a, Float)
@@ -50,13 +51,9 @@ let total_of nodes =
     0
     (List.sort_by (fun (n, _, _) (m, _, _) -> compare n m) nodes)
 
-/// The ring of the nodes and their points, sorted, with a parallel hash table
-/// for contiguous binary search.
-ring : (a -> String) -> Float -> List (String, a, Float) -> List (Point a) -> HashRing a
-let ring key base nodes points =
-  let hashes = List.map (fun (h, _, _, _) -> h) points
-  let made = { key = key; base = base; nodes = nodes; points = points; hashes = hashes }
-  HashRing made
+/// The hashes of `points`, for contiguous binary search.
+hashes_of : List (Point a) -> List Int
+let hashes_of points = List.map (fun (h, _, _, _) -> h) points
 
 /// The hash of the point at `at`.
 hash_at : List Int -> Int -> Int
@@ -206,7 +203,14 @@ let with_node = List.filter_map (fun (shard, node) -> Option.map (shard, _) node
 /// the number of points a node of weight 1 takes on the ring.
 make : { baseWeight : Option Int } -> (a -> String) -> HashRing a
 let make options key =
-  ring key (fmax (Int.to_float (Option.with_default 128 options.baseWeight)) 1) [] []
+  HashRing {
+    key = key
+    base = fmax (Int.to_float (Option.with_default 128 options.baseWeight)) 1
+    nodes = []
+    points = []
+    hashes = []
+  }
+  @native "flick:rt" "hashRingMake" when go
 
 /// The ring with the node added, or its weight replaced (default 1).
 add : { weight : Option Float } -> a -> HashRing a -> HashRing a
@@ -223,13 +227,18 @@ let add options node (HashRing self) =
       List.concat [self.nodes, [(name, node, weight)]]
   let kept = if exists then List.filter (fun (_, n, _, _) -> n != name) self.points else self.points
   let fresh = points_of self.base (name, node, weight)
-  ring
-    self.key
-    self.base
-    next_nodes
-    (List.sort_by
+  let next_points =
+    List.sort_by
       (fun (h1, n1, _, _) (h2, n2, _, _) -> if h1 == h2 then compare n1 n2 else compare h1 h2)
-      (List.concat [kept, fresh]))
+      (List.concat [kept, fresh])
+  HashRing {
+    key = self.key
+    base = self.base
+    nodes = next_nodes
+    points = next_points
+    hashes = hashes_of next_points
+  }
+  @native "flick:rt" "hashRingAdd" when go
 
 /// `add` of each node, all with the same weight.
 add_many : { weight : Option Float } -> List a -> HashRing a -> HashRing a
@@ -241,29 +250,39 @@ let add_many options nodes (HashRing self) =
   // the points of the other nodes are not hashed again: the new ones are sorted into them
   let kept = List.filter (fun (_, n, _, _) -> not (List.contains n names)) self.points
   let fresh = List.flat_map (points_of self.base) added
-  ring
-    self.key
-    self.base
-    (List.fold_left (fun all (name, node, w) -> placed name node w all) self.nodes added)
-    (List.sort_by
+  let next_points =
+    List.sort_by
       (fun (h1, n1, _, _) (h2, n2, _, _) -> if h1 == h2 then compare n1 n2 else compare h1 h2)
-      (List.concat [kept, fresh]))
+      (List.concat [kept, fresh])
+  HashRing {
+    key = self.key
+    base = self.base
+    nodes = List.fold_left (fun all (name, node, w) -> placed name node w all) self.nodes added
+    points = next_points
+    hashes = hashes_of next_points
+  }
+  @native "flick:rt" "hashRingAddMany" when go
 
 /// The ring without the node of that key.
 remove : a -> HashRing a -> HashRing a
 let remove node (HashRing self) =
   let gone = self.key node
-  ring
-    self.key
-    self.base
-    (List.filter (fun (name, _, _) -> name != gone) self.nodes)
-    (List.filter (fun (_, name, _, _) -> name != gone) self.points)
+  let next_points = List.filter (fun (_, name, _, _) -> name != gone) self.points
+  HashRing {
+    key = self.key
+    base = self.base
+    nodes = List.filter (fun (name, _, _) -> name != gone) self.nodes
+    points = next_points
+    hashes = hashes_of next_points
+  }
+  @native "flick:rt" "hashRingRemove" when go
 
 /// Whether the ring has a node of that key.
 has : a -> HashRing a -> Bool
 let has node (HashRing self) =
   let wanted = self.key node
   List.any (fun (name, _, _) -> name == wanted) self.nodes
+  @native "flick:rt" "hashRingHas" when go
 
 /// The node the input hashes to; `None` for an empty ring.
 get : String -> HashRing a -> Option a
@@ -274,6 +293,7 @@ let get input (HashRing self) =
     match List.get (nearest_any self.hashes (hash input)) self.points with
     | Some (_, _, node, _) -> Some node
     | None -> None
+  @native "flick:rt" "hashRingGet" when go
 
 /// The node of each of `count` shards, spread by weight; `None` for an
 /// empty ring.
@@ -325,3 +345,4 @@ let get_shards requested (HashRing self) =
         (List.sort_by
           (fun (a, _) (b, _) -> compare a b)
           (List.concat [with_node near, with_node far])))
+  @native "flick:rt" "hashRingGetShards" when go

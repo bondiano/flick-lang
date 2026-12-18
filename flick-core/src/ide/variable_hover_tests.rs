@@ -3,6 +3,50 @@ use crate::diagnostics::Diagnostic;
 use crate::syntax::kind::SyntaxKind as K;
 
 #[test]
+fn value_hover_shows_module_visibility_at_declarations_and_uses() {
+    let source = "module App.Main exposing (start, run)
+
+module Child exposing (answer) =
+  let hidden = 21
+  answer : Int
+  let answer = hidden + hidden
+
+let seed = Child.answer
+helper : Int -> Int
+let helper n = n + n
+
+start : Int
+let start = helper seed
+run : Int -> Int
+let run n = helper n + start
+";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    assert!(
+        ide.analysis.diagnostics.iter().all(Diagnostic::unnecessary),
+        "{:?}",
+        ide.analysis.diagnostics
+    );
+    let file = f.file("App.Main");
+    for (name, module, visibility) in [
+        ("start", "App.Main", "exposed"),
+        ("run", "App.Main", "exposed"),
+        ("seed", "App.Main", "private"),
+        ("helper", "App.Main", "private"),
+        ("answer", "App.Main.Child", "exposed"),
+        ("hidden", "App.Main.Child", "private"),
+    ] {
+        let expected = format!("from `{module}` · **{visibility}**");
+        for (start, _) in source.match_indices(name) {
+            let at = u32::try_from(start).expect("small source");
+            let (markdown, range) = ide.hover(file, at + 1).expect(name);
+            assert_eq!(range, (at, at + u32::try_from(name.len()).expect("short")));
+            assert!(markdown.ends_with(&expected), "{name} at {at}: {markdown}");
+        }
+    }
+}
+
+#[test]
 fn declaration_type_variables_and_service_operations_have_hovers() {
     let source = "module App.Hovers exposing (..)
 

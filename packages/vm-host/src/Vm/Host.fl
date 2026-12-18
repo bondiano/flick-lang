@@ -17,7 +17,6 @@ module Vm.Host exposing (
 import File
 import FileSystem
 import Host
-import Layer
 
 /// All six live host services (`Console`, `Clock`, `Random`, `Environment`,
 /// `Arguments`, `Process`) backed by the VM's Rust host implementation.

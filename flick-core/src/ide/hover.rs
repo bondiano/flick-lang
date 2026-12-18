@@ -12,6 +12,7 @@ use crate::iface::Namespace;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::patterns;
 use crate::types::{
     EvalBudget, Form, Range, Ref, TypeDef, decl_param_names, format_markdown, show_signature,
 };
@@ -301,6 +302,38 @@ impl Ide<'_> {
         self.symbol_hover(file, offset, budget, cancelled)
     }
 
+    /// Inline modules share the file's references, but their declarations
+    /// belong to a separate analysis whose tree omits the module header.
+    fn inline_value_at(&self, file: FileId, offset: u32) -> Option<(Symbol, Range)> {
+        let mut owner = self.module(file)?;
+        let path = tree::path_to(&owner.tree, offset);
+        let node = path.last()?;
+        if !matches!(node.kind, K::Signature | K::ForeignDecl | K::ExposeItem)
+            && patterns::binder(node).is_none()
+        {
+            return None;
+        }
+        let text = self.text(file);
+        for decl in path.iter().filter(|n| n.kind == K::InlineModuleDecl) {
+            let name = decl.nodes().find(|n| n.kind == K::ModulePath)?;
+            let local: String = name.text(text).split_whitespace().collect();
+            owner = self.analysis.module(&format!("{}.{local}", owner.name))?;
+        }
+        if !owner.inline {
+            return None;
+        }
+        if node.kind == K::ExposeItem && !path.iter().any(|n| n.kind == K::ImportDecl) {
+            let token = tree::name_token_at(node, offset)?;
+            let export = owner.interface.find(Namespace::Value, token.text(text))?;
+            return Some((
+                Symbol::Entity(export.entity.clone()),
+                (token.start, token.end),
+            ));
+        }
+        self.declared_at(owner, file, offset)
+            .filter(|(s, _)| matches!(s, Symbol::Entity(e) if e.namespace == Namespace::Value))
+    }
+
     #[inline(never)]
     #[allow(clippy::too_many_lines)]
     fn symbol_hover(
@@ -310,7 +343,10 @@ impl Ide<'_> {
         budget: EvalBudget,
         cancelled: Option<&AtomicBool>,
     ) -> Option<(String, (u32, u32))> {
-        let Some((symbol, mut range)) = self.symbol_at(file, offset) else {
+        let Some((symbol, mut range)) = self
+            .inline_value_at(file, offset)
+            .or_else(|| self.symbol_at(file, offset))
+        else {
             return self.typed_hover(file, offset);
         };
         let (code, note) = match &symbol {
@@ -397,7 +433,14 @@ impl Ide<'_> {
                 let doc = source
                     .and_then(|source| documentation(&source, &e.name))
                     .or_else(|| kind_note(export.and_then(|item| item.definition.as_ref())));
-                let note = join_notes(doc, variance, &e.module);
+                let mut note = join_notes(doc, variance, &e.module);
+                if e.namespace == Namespace::Value {
+                    note.push_str(if interface.exports_value(&e.name) {
+                        " · **exposed**"
+                    } else {
+                        " · **private**"
+                    });
+                }
                 match self.derived(file, range, &e.module, &e.name) {
                     Some((instance, what)) => (instance, Some(format!("{what}\n\n{note}"))),
                     None => (code, Some(note)),

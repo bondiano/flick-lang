@@ -1,6 +1,6 @@
-//! In-process native C FFI for `flick-vm-host`: load-time `dlopen`/`dlsym`
-//! symbol resolution, `libffi` call & callback trampolines, and counted C
-//! handles with one-shot finalizers.
+//! In-process native C FFI for `flick-vm-host` on Linux, macOS and Windows:
+//! load-time library and symbol resolution (`libloading`), `libffi` call &
+//! callback trampolines, and counted C handles with one-shot finalizers.
 //!
 //! Only `raw.rs` permits `unsafe` code; every sibling submodule and public item
 //! here carries `#[forbid(unsafe_code)]`.
@@ -9,32 +9,32 @@
 #[cfg(not(target_arch = "wasm32"))]
 mod link;
 #[forbid(unsafe_code)]
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 mod marshal;
 #[forbid(unsafe_code)]
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 mod marshal_read;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 mod raw;
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::any::Any;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::collections::BTreeMap;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::sync::{Arc, Mutex};
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_core::ir::memory::CCallAbi;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
 #[cfg(not(target_arch = "wasm32"))]
 use flick_vm_core::sandbox::CapabilitySet;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_vm_core::{CauseToken, DefectSpec, Error, NativeFinalizer, Value};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_vm_stdlib::ffi_abi::FfiLinker;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::ffi_abi::LinkedFfiBackend;
 
 pub use flick_vm_core::NativeHandle;
@@ -65,7 +65,7 @@ impl FfiLinker for NativeFfiLinker {
     }
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct FfiCallKey {
     pub(super) module: String,
@@ -74,7 +74,7 @@ pub(super) struct FfiCallKey {
     pub(super) symbol: String,
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[derive(Debug, Clone)]
 struct LinkedCall {
     _lib: raw::LoadedLibrary,
@@ -83,13 +83,13 @@ struct LinkedCall {
     finalizers: BTreeMap<(String, String), raw::RawFinalizer>,
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 #[derive(Debug, Default)]
 struct LinkedFfiInner {
     calls: BTreeMap<FfiCallKey, LinkedCall>,
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub(super) enum CallbackTrap {
     Raised(Value),
     Failed(CauseToken),
@@ -98,7 +98,7 @@ pub(super) enum CallbackTrap {
 }
 
 #[forbid(unsafe_code)]
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 fn new_native_handle(
     addr: usize,
     type_module: &str,
@@ -111,13 +111,13 @@ fn new_native_handle(
 }
 
 #[forbid(unsafe_code)]
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 fn new_raw_pointer(addr: usize, type_module: &str, type_name: &str) -> NativeHandle {
     NativeHandle::from_raw(addr, type_module, type_name, None)
 }
 
 #[forbid(unsafe_code)]
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 impl LinkedFfiBackend for LinkedFfiInner {
     fn len(&self) -> usize {
         self.calls.len()
@@ -162,16 +162,23 @@ impl LinkedFfiBackend for LinkedFfiInner {
         };
         let trap = Arc::new(Mutex::new(None));
         let mut arena = marshal::CallArena::new();
+        let lent: Vec<Option<usize>> = (0..linked.abi.params.len())
+            .map(|idx| invoker.lent_bytes(idx))
+            .collect();
         let arg_bufs = match marshal::marshal_call_args(
             invoker.heap_mut(),
             &linked.abi.params,
             &spec.adapter.owned,
             call_args,
+            &lent,
             &linked.finalizers,
             &trap,
             &mut arena,
         ) {
-            Ok(bufs) => bufs,
+            Ok(bufs) => {
+                invoker.record_copies((arena.cstrings.len() + arena.byte_views.len()) as u64);
+                bufs
+            }
             Err(CallbackTrap::Defect(d)) => {
                 let _ = arena.release_closures(invoker.heap_mut());
                 return Ok(FfiCallOutcome::Defect(d));
@@ -202,6 +209,9 @@ impl LinkedFfiBackend for LinkedFfiInner {
         let drop_res = arena.release_closures(invoker.heap_mut());
         let outcome = res?;
         drop_res?;
+        if matches!(outcome, FfiCallOutcome::Value(_)) && marshal::read_copies(&linked.abi.ret) {
+            invoker.record_copies(1);
+        }
         Ok(outcome)
     }
 

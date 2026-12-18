@@ -221,8 +221,9 @@ const closeFileRun = (file: RtFile): unknown =>
 export const makeTempDirPromise = async (o: TempDirectoryOptions): Promise<string> => {
   const dir = o.directory._tag === "Some" ? o.directory.value : nodeOs().tmpdir();
   const prefix = o.prefix._tag === "Some" ? o.prefix.value : "";
-  const full = prefix === "" ? nodePath().join(dir, "") : nodePath().join(dir, prefix);
-  return nodeFsPromises().mkdtemp(full);
+  // mkdtemp appends directly to its argument. join(dir, "") drops the separator.
+  const path = nodePath();
+  return nodeFsPromises().mkdtemp(path.join(dir || ".", prefix || path.sep));
 };
 
 export const makeTempFilePromise = async (

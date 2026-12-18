@@ -21,6 +21,11 @@ use crate::repl::worker::SessionWorker;
 #[path = "watch_revision_tests.rs"]
 mod revision_tests;
 
+#[path = "vm_watch_tests.rs"]
+mod pinned_tests;
+
+static TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
+
 struct TempProject {
     dir: PathBuf,
 }
@@ -46,10 +51,21 @@ impl TempProject {
 
     fn write(&self, rel: &str, content: &str) -> PathBuf {
         let path = self.dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("create parent dirs");
-        }
-        fs::write(&path, content).expect("write project file");
+        let parent = path.parent().expect("relative project path has parent");
+        fs::create_dir_all(parent).expect("create parent dirs");
+        // Write via a dot-prefixed sibling and rename atomically so the
+        // background watcher never observes the transient 0-byte file left by
+        // `O_TRUNC` during `fs::write` (an empty `.fl` module compiles cleanly
+        // with all exports removed).
+        let file_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("valid UTF-8 file name");
+        let seq = TEMP_WRITE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let tmp = parent.join(format!(".{file_name}.{seq}.tmp"));
+        fs::write(&tmp, content)
+            .and_then(|()| fs::rename(&tmp, &path))
+            .expect("write project file");
         path
     }
 }
@@ -107,7 +123,7 @@ fn hot_swap_updates_preexisting_closure_and_incompatible_change_keeps_old_until_
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
     assert_eq!(engine.project_revision(), ProjectRevision::INITIAL);
@@ -208,7 +224,7 @@ let scale x = x * 2
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let factory_ctx = ctx.clone();
     let mut worker = SessionWorker::new(
@@ -327,7 +343,7 @@ let triple n = n * 3
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
     match engine.load_file(&extra.to_string_lossy()) {

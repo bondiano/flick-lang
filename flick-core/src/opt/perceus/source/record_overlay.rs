@@ -1,9 +1,43 @@
 #[cfg(not(target_arch = "wasm32"))]
 use flick_ir::IrType;
 
+#[cfg(not(target_arch = "wasm32"))]
+fn build_ownership_plans(
+    module_vec: &[&Module],
+    reached: &[bool],
+    enable_reuse: bool,
+) -> BTreeMap<String, ModuleOwnershipPlan> {
+    let mut plans = BTreeMap::new();
+    if !enable_reuse {
+        return plans;
+    }
+    let imported = |mod_name: &str, item_name: &str| {
+        module_vec
+            .iter()
+            .find(|m| m.name == mod_name)
+            .and_then(|m| {
+                m.exports
+                    .values
+                    .iter()
+                    .find(|v| v.name == item_name)
+                    .and_then(|v| v.ownership.clone())
+            })
+    };
+    for (&module, &needed) in module_vec.iter().zip(reached) {
+        if needed {
+            plans.insert(
+                module.name.clone(),
+                ModuleOwnershipPlan::for_module(module, &imported),
+            );
+        }
+    }
+    plans
+}
+
 impl Lower<'_> {
     fn record_overlay(
         &mut self,
+        expr: &Expr,
         left: &Expr,
         right: &Expr,
         env: &Env,
@@ -12,13 +46,9 @@ impl Lower<'_> {
     ) -> Result<Local, LowerError> {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(fields) = overlay_update_fields(left, right) {
-            let object = self.expr(left, env, block)?;
-            let fields = fields
-                .iter()
-                .map(|(label, value)| Ok((label.clone(), self.expr(value, env, block)?)))
-                .collect::<Result<_, LowerError>>()?;
-            return block.emit(Operation::Update { object, fields }, span);
+            return self.lower_record_update(expr, left, fields, env, block, span);
         }
+        let _ = expr;
         let left = self.expr(left, env, block)?;
         let right = self.expr(right, env, block)?;
         block.emit(
@@ -28,6 +58,78 @@ impl Lower<'_> {
             },
             span,
         )
+    }
+
+    fn lower_record_update(
+        &mut self,
+        expr: &Expr,
+        object: &Expr,
+        fields: &[(String, Expr)],
+        env: &Env,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Local, LowerError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.enable_reuse
+            && let Some(owner_name) = self.debug_owner.clone()
+            && let Some(plan) = self
+                .ownership_plans
+                .get(&owner_name.module)
+                .and_then(|p| p.exclusive_update(expr))
+                .cloned()
+            && let Some(IrType::Record {
+                fields: shape,
+                tail: None,
+            }) = object.ty.as_deref().or(expr.ty.as_deref())
+            && fields
+                .iter()
+                .all(|(label, _)| shape.iter().any(|(s, _)| s == label))
+        {
+            let base = self.expr(object, env, block)?;
+            let mut replacements: HashMap<&str, Local> = HashMap::with_capacity(fields.len());
+            for (label, value) in fields {
+                replacements.insert(label.as_str(), self.expr(value, env, block)?);
+            }
+            let mut rebuilt = Vec::with_capacity(shape.len());
+            for (label, _) in shape {
+                let val = if let Some(&v) = replacements.get(label.as_str()) {
+                    v
+                } else {
+                    block.emit(
+                        Operation::Field {
+                            object: base,
+                            field: label.clone(),
+                        },
+                        span,
+                    )?
+                };
+                rebuilt.push((label.clone(), val));
+            }
+            flick_ir::sort_by_utf16(&mut rebuilt, |(name, _)| name);
+            let res = block.emit(Operation::Record { fields: rebuilt }, span)?;
+            block.record_ownership(
+                res,
+                &flick_ir::OwnershipEvidence {
+                    version: flick_ir::OWNERSHIP_EVIDENCE_VERSION,
+                    item: owner_name.name,
+                    fact: plan.fact,
+                    site: flick_ir::OwnershipSite::RecordUpdate {
+                        binding: plan.binding,
+                        fields: plan.fields,
+                    },
+                    required_capability: None,
+                },
+            );
+            return Ok(res);
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = expr;
+        let object = self.expr(object, env, block)?;
+        let fields = fields
+            .iter()
+            .map(|(label, value)| Ok((label.clone(), self.expr(value, env, block)?)))
+            .collect::<Result<_, LowerError>>()?;
+        block.emit(Operation::Update { object, fields }, span)
     }
 }
 

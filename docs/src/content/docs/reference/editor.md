@@ -354,6 +354,18 @@ token authentication), or starts a project session automatically. See the
 `:paste`, `:fix`, and multi-backend `:compare` sessions, or try the
 [browser REPL](../../repl/).
 
+To check an unsaved project file without running it, a client sends
+`checkBuffer` (advertised by `describe` in `capabilities.checkBuffer`) with
+`{ "file": <path>, "version": <integer>, "text": <buffer> }`. The REPL checks
+the text as the module at that path, reading every other module as the last
+accepted reload left it, and changes neither the session, the files nor the
+VM. The reply holds `ok`, the same `file` and `version`, the accepted project
+`revision`, and `diagnostics` with 0-based lines and UTF-16 columns in
+`range`. A diagnostic of another module the edit breaks names that module in
+its `file`. Replies come in request order, so a client drops one whose
+`version` is older than the newest it sent. The `file` path is resolved
+against the REPL's working directory, as `--project` is.
+
 ### VS Code REPL
 
 The VS Code extension manages one REPL session per project root (attaching to a

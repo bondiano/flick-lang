@@ -484,5 +484,18 @@ fn info_browse_and_doc_cover_instances_shadowing_modules_markdown_and_suggestion
     );
 }
 
+#[test]
+fn is_service_distinguishes_services_from_effects() {
+    let mut session = Session::with_target("vm");
+    accept(&mut session, "service Clock =\n  now : Unit ->{} Int");
+    accept(&mut session, "effect Ask =\n  ask : Unit ->{} Int");
+
+    assert!(session.is_service("Clock"));
+    assert!(session.is_service("Repl.P1.Clock"));
+    assert!(!session.is_service("Ask"));
+    assert!(!session.is_service("Repl.P2.Ask"));
+    assert!(!session.is_service("Unknown"));
+}
+
 #[path = "pretty_and_inspect_type_let.rs"]
 mod type_let;

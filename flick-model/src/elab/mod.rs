@@ -24,6 +24,7 @@ mod meta;
 mod overlap;
 mod premises;
 mod quantified;
+mod quantified_canon;
 mod quantified_check;
 mod structural;
 mod sub;
@@ -36,6 +37,8 @@ mod tests_quantified;
 #[cfg(test)]
 mod tests_quantified_cache;
 #[cfg(test)]
+mod tests_quantified_canon;
+#[cfg(test)]
 mod tests_quantified_compose;
 #[cfg(test)]
 mod tests_quantified_core;
@@ -44,12 +47,15 @@ mod tests_quantified_fd;
 #[cfg(test)]
 mod tests_quantified_fd_cases;
 #[cfg(test)]
+mod tests_quantified_held;
+#[cfg(test)]
 mod tests_quantified_structural;
 
 pub use matching::match_instance;
 pub use meta::MetaEnv;
 pub use overlap::instances_overlap;
 pub use quantified::{ContextConstraint, QuantConstraint};
+pub use quantified_canon::{EvidenceTrust, QuantObligation};
 pub use quantified_check::{QuantCoherenceError, check_quant_coherence};
 pub use sub::{caps_sub, reach_of, subst_type, ty_le};
 
@@ -59,7 +65,7 @@ use crate::types::{Caps, Kind, Row, Scheme, Stage, Type};
 use crate::variance::Sign;
 use fundep::{FdAnalysis, analyze_fundeps, apply_fd_improvements};
 use fundep_atomic::{AtomicFdResult, improve_by_atomic_givens};
-use givens::{ClosedGivens, expand_givens};
+use givens::{ClosedGivens, expand_givens, expand_givens_with_trust};
 use matching::{HeadMatch, TriMatch, given_serves_tri, match_head_tri};
 use premises::{EntailCx, entail_inst_context, entail_quant, entail_quant_premises};
 use quantified::{QuantGiven, collapse_subsumed_quant_matches};
@@ -75,12 +81,39 @@ pub struct Constraint {
     pub args: Vec<Type>,
 }
 
+/// The class a rank-2 premise is carried under: the premise
+/// `forall b. P => H` of a quantified constraint is the constraint whose one
+/// argument is its own dictionary type, so renaming, substitution and
+/// canonical ordering treat it like any premise, and the solver alone opens
+/// it (`as_quantified_premise`).
+const QUANTIFIED_PREMISE: (&str, &str) = ("$", "forall");
+
 impl Constraint {
     pub fn new(class: Path, args: Vec<Type>) -> Self {
         Self { class, args }
     }
 
+    /// A rank-2 premise, carried as a constraint on its dictionary type.
+    pub fn quantified_premise(q: &QuantConstraint) -> Self {
+        let (module, name) = QUANTIFIED_PREMISE;
+        Self::new(Path::new(module, name), vec![q.to_dict_type()])
+    }
+
+    /// The quantified constraint this premise carries, if it is rank 2.
+    pub fn as_quantified_premise(&self) -> Option<QuantConstraint> {
+        let (module, name) = QUANTIFIED_PREMISE;
+        match &self.args[..] {
+            [t] if *self.class.module == *module && *self.class.name == *name => {
+                QuantConstraint::from_dict_type(t)
+            }
+            _ => None,
+        }
+    }
+
     pub fn to_dict_type(&self) -> Type {
+        if self.as_quantified_premise().is_some() {
+            return self.args[0].clone();
+        }
         Type::Dict(self.class.clone(), Rc::from(self.args.as_slice()))
     }
 
@@ -248,6 +281,23 @@ pub fn entail_context(
     query: &ContextConstraint,
 ) -> Result<Term, ElabError> {
     entail_context_with_metas(decls, givens, query).map(|(term, _)| term)
+}
+
+/// Generalized B1 dictionary entailment supporting explicit vs coherent
+/// dictionary provenance per assumption.
+pub fn entail_context_with_trust(
+    decls: &Decls,
+    givens: &[(Name, ContextConstraint, EvidenceTrust)],
+    query: &ContextConstraint,
+) -> Result<Term, ElabError> {
+    let closed_givens = expand_givens_with_trust(decls, givens);
+    let instances = instances_of(decls);
+    let plain: Vec<(Name, ContextConstraint)> = givens
+        .iter()
+        .map(|(n, c, _)| (n.clone(), c.clone()))
+        .collect();
+    let mut metas = MetaEnv::for_problem(&plain, query);
+    entail_goal(decls, &closed_givens, &instances, query, &mut metas, 0)
 }
 
 /// Like [`entail_context`], also returning the final metavariable environment

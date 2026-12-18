@@ -22,20 +22,55 @@ use vm_plugins_support::{
 #[test]
 fn the_fixture_changes_results_on_each_tier() {
     let lowered = lower_fixture();
-    let plugins = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+    // each run links its own instance, whose counter starts afresh
+    let session = || link(wasmtime_fixture(), &lowered).expect("the fixture links");
     // Reference prepares no bytecode, so the pass does not run there
     assert_eq!(
-        run(Tier::Reference, &lowered, &plugins).as_deref(),
+        run(Tier::Reference, &lowered, &session()).as_deref(),
         Ok(EXPECTED_REFERENCE)
     );
+    assert_eq!(
+        run(Tier::Engine, &lowered, &session()).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+    assert_eq!(
+        run(Tier::EngineNative, &lowered, &session()).as_deref(),
+        Ok(EXPECTED_PREPARED)
+    );
+}
+
+#[test]
+fn calls_in_one_session_reach_one_instance() {
+    let lowered = lower_fixture();
+    let plugins = link(wasmtime_fixture(), &lowered).expect("the fixture links");
     assert_eq!(
         run(Tier::Engine, &lowered, &plugins).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
+    // a second run on the same linked instance continues its count
     assert_eq!(
-        run(Tier::EngineNative, &lowered, &plugins).as_deref(),
-        Ok(EXPECTED_PREPARED)
+        run(Tier::Engine, &lowered, &plugins).as_deref(),
+        Ok("prepared: hello, vm, 159, calls 3 4\n")
     );
+}
+
+#[test]
+fn the_fixture_runs_with_native_c_ffi_denied() {
+    let lowered = lower_fixture();
+    let sandbox =
+        SandboxConfig::unrestricted().with_capabilities(CapabilitySet::all().deny(Capability::Ffi));
+    for (tier, expected) in [
+        (Tier::Reference, EXPECTED_REFERENCE),
+        (Tier::Engine, EXPECTED_PREPARED),
+        (Tier::EngineNative, EXPECTED_PREPARED),
+    ] {
+        let plugins = link(wasmtime_fixture(), &lowered).expect("the fixture links");
+        assert_eq!(
+            run_in(tier, &lowered, &plugins, &sandbox).as_deref(),
+            Ok(expected),
+            "{tier:?}"
+        );
+    }
 }
 
 #[test]
@@ -46,8 +81,9 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         run(Tier::Engine, &lowered, &engine).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
-    // two calls of hot_mix and one of host_greet cross into the component
-    assert_eq!(engine.plugins().boundary_calls(), 3);
+    // two calls of hot_mix, one of hot_area, one of host_greet and two of
+    // host_count cross into the component
+    assert_eq!(engine.plugins().boundary_calls(), 6);
 
     let native = link(wasmtime_fixture(), &lowered).expect("the fixture links");
     let prepared = native::prepare_with_plugins(
@@ -70,6 +106,10 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         "{listing}"
     );
     assert!(
+        listing.contains("intrinsic vm_fixture.hot_area("),
+        "{listing}"
+    );
+    assert!(
         listing.contains("host_fn vm_fixture.host_greet("),
         "{listing}"
     );
@@ -77,8 +117,9 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         run(Tier::EngineNative, &lowered, &native).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
-    // the region computes hot_mix itself: only host_greet crosses
-    assert_eq!(native.plugins().boundary_calls(), 1);
+    // the region computes hot_mix and hot_area, from the record's fields,
+    // itself: only the host functions cross
+    assert_eq!(native.plugins().boundary_calls(), 3);
 }
 
 #[test]
@@ -280,7 +321,7 @@ fn the_value_abi_is_a_valid_table() {
             version: "0.3.0".to_owned(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.26.0", "0.27.0"),
+        ir: range("0.28.0", "0.29.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

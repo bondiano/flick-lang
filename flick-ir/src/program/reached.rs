@@ -3,10 +3,11 @@
 //! no such module refers to is unused code, so its storage operations demand
 //! no capability of the backend.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ptr;
 
-use super::Program;
-use crate::{Expr, ExprKind, ItemKind, Module};
+use super::{ModuleView, Program, ProgramView};
+use crate::{Constraint, Expr, ExprKind, IrType, ItemKind, Module, Pat, Stmt};
 
 impl Program {
     /// Whether the program runs each of its modules, in order: one the host
@@ -24,29 +25,258 @@ impl Program {
         modules: &[&Module],
         roots: impl IntoIterator<Item = &'a str>,
     ) -> Vec<bool> {
-        let index: HashMap<&str, usize> = modules
+        let builtin: Vec<bool> = modules.iter().map(|m| m.builtin).collect();
+        reached_with_flags(modules, &builtin, roots)
+    }
+}
+
+impl ProgramView<'_> {
+    /// Same runtime module reachability closure as [`Program::reached_from`],
+    /// honoring each [`ModuleView`]'s `builtin` flag without cloning.
+    pub fn reached_from<'a>(&self, roots: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
+        let modules: Vec<&Module> = self.modules.iter().map(|m| m.module).collect();
+        let builtin: Vec<bool> = self.modules.iter().map(|m| m.builtin).collect();
+        reached_with_flags(&modules, &builtin, roots)
+    }
+
+    /// The module views reached by `roots`, in program order.
+    #[must_use]
+    pub fn reached_views<'a, 'r>(
+        &'a self,
+        roots: impl IntoIterator<Item = &'r str>,
+    ) -> Vec<&'a ModuleView<'a>> {
+        let used = self.reached_from(roots);
+        self.modules
             .iter()
-            .enumerate()
-            .map(|(i, m)| (m.name.as_str(), i))
-            .collect();
-        let mut reached: Vec<bool> = modules.iter().map(|m| !m.builtin).collect();
-        for name in roots {
-            if let Some(&i) = index.get(name) {
-                reached[i] = true;
+            .zip(used)
+            .filter_map(|(view, live)| live.then_some(view))
+            .collect()
+    }
+}
+
+fn reached_with_flags<'a>(
+    modules: &[&Module],
+    builtin: &[bool],
+    roots: impl IntoIterator<Item = &'a str>,
+) -> Vec<bool> {
+    let index: HashMap<&str, usize> = modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let mut reached: Vec<bool> = builtin.iter().map(|&b| !b).collect();
+    for name in roots {
+        if let Some(&i) = index.get(name) {
+            reached[i] = true;
+        }
+    }
+    let mut pending: Vec<usize> = (0..reached.len()).filter(|&i| reached[i]).collect();
+    while let Some(i) = pending.pop() {
+        referred(modules[i], &mut |name| {
+            if let Some(&j) = index.get(name)
+                && !reached[j]
+            {
+                reached[j] = true;
+                pending.push(j);
+            }
+        });
+    }
+    reached
+}
+
+impl Module {
+    /// Calls `f` with every module name referenced anywhere in this module's IR:
+    /// globals, dictionaries, constructors, services/effects, instances,
+    /// re-exports, class constraints, and layout-relevant types.
+    pub fn each_referenced_module(&self, f: &mut dyn FnMut(&str)) {
+        for reexport in &self.exports.reexports {
+            f(&reexport.module);
+        }
+        for decl in &self.types {
+            for ctor in &decl.constructors {
+                for constraint in &ctor.constraints {
+                    constraint_referenced(constraint, f);
+                }
             }
         }
-        let mut pending: Vec<usize> = (0..reached.len()).filter(|&i| reached[i]).collect();
-        while let Some(i) = pending.pop() {
-            referred(modules[i], &mut |name| {
-                if let Some(&j) = index.get(name)
-                    && !reached[j]
-                {
-                    reached[j] = true;
-                    pending.push(j);
+        for item in &self.items {
+            match &item.kind {
+                ItemKind::Value {
+                    dict_constraints,
+                    body,
+                    ..
+                } => {
+                    for constraint in dict_constraints {
+                        constraint_referenced(constraint, f);
+                    }
+                    expr_referenced(body, f);
                 }
-            });
+                ItemKind::Destructure { pattern, body, .. } => {
+                    pat_referenced(pattern, f);
+                    expr_referenced(body, f);
+                }
+                ItemKind::Foreign(foreign) => {
+                    if let Some(catch) = &foreign.catch {
+                        expr_referenced(catch, f);
+                    }
+                }
+                ItemKind::Constructor(c) => f(&c.module),
+                ItemKind::Service { key, .. } => {
+                    if let Some((module, _)) = key.rsplit_once('.') {
+                        f(module);
+                    }
+                }
+                ItemKind::Instance { info, methods } => {
+                    f(&info.class.0);
+                    let derived = info.derived.iter().flat_map(|(dicts, _)| dicts);
+                    let defaults = info.defaults.iter().flat_map(|(_, _, extra)| extra);
+                    for d in info
+                        .supers
+                        .iter()
+                        .map(|(_, d)| d)
+                        .chain(derived)
+                        .chain(defaults)
+                    {
+                        d.each_global(&mut |_, m, _| f(m));
+                    }
+                    if let Some((_, Some(ctors))) = &info.derived {
+                        for c in ctors {
+                            f(&c.module);
+                        }
+                    }
+                    if let Some(generic) = &info.generic {
+                        for (c, _) in &generic.cases {
+                            f(&c.module);
+                        }
+                        f(&generic.inl.module);
+                        f(&generic.inr.module);
+                        f(&generic.con.module);
+                        f(&generic.field.module);
+                    }
+                    for (_, body) in methods {
+                        expr_referenced(body, f);
+                    }
+                }
+            }
         }
-        reached
+        let mut seen_types: HashSet<usize> = HashSet::new();
+        let mut type_stack: Vec<&IrType> = Vec::new();
+        self.each_type_ref(&mut |ty| {
+            type_stack.push(ty);
+            while let Some(cur) = type_stack.pop() {
+                if !seen_types.insert(ptr::from_ref(cur) as usize) {
+                    continue;
+                }
+                match cur {
+                    IrType::Named { module, .. } => f(module),
+                    IrType::Forall { constraints, .. } => {
+                        for constraint in constraints {
+                            constraint_referenced(constraint, f);
+                        }
+                    }
+                    _ => {}
+                }
+                cur.each_child(&mut |child| type_stack.push(child));
+            }
+        });
+    }
+}
+
+fn constraint_referenced(constraint: &Constraint, f: &mut dyn FnMut(&str)) {
+    f(&constraint.module);
+    if let Some(quantified) = &constraint.quantified {
+        for premise in &quantified.premises {
+            constraint_referenced(premise, f);
+        }
+    }
+}
+
+fn expr_referenced(root: &Expr, f: &mut dyn FnMut(&str)) {
+    let mut stack = vec![root];
+    while let Some(e) = stack.pop() {
+        match &e.kind {
+            ExprKind::Global { module, .. } => f(module),
+            ExprKind::Method { dict, .. } => dict.each_global(&mut |_, m, _| f(m)),
+            ExprKind::Dicts(_, dicts) => {
+                for d in dicts {
+                    d.each_global(&mut |_, m, _| f(m));
+                }
+            }
+            ExprKind::Con(c) => f(&c.module),
+            ExprKind::Perform { effect: key, .. } | ExprKind::ServiceTag(key) => {
+                if let Some((module, _)) = key.rsplit_once('.') {
+                    f(module);
+                }
+            }
+            ExprKind::Handle(handler) => {
+                for handled in &handler.effects {
+                    if let Some((module, _)) = handled.effect.rsplit_once('.') {
+                        f(module);
+                    }
+                }
+                for arm in &handler.errors {
+                    pat_referenced(&arm.pat, f);
+                }
+            }
+            ExprKind::Match(_, arms) => {
+                for arm in arms {
+                    pat_referenced(&arm.pat, f);
+                }
+            }
+            ExprKind::Lambda { params, .. } => {
+                for param in params {
+                    pat_referenced(&param.pat, f);
+                }
+            }
+            ExprKind::Each { pat, .. } => pat_referenced(pat, f),
+            ExprKind::Block(stmts, _) => {
+                for stmt in stmts {
+                    match stmt {
+                        Stmt::Let { pat, .. } => pat_referenced(pat, f),
+                        Stmt::Fun {
+                            dict_constraints, ..
+                        } => {
+                            for constraint in dict_constraints {
+                                constraint_referenced(constraint, f);
+                            }
+                        }
+                        Stmt::Var { .. } | Stmt::Assign(..) | Stmt::Expr(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+        e.each_child(&mut |c| stack.push(c));
+    }
+}
+
+fn pat_referenced(pat: &Pat, f: &mut dyn FnMut(&str)) {
+    match pat {
+        Pat::Con(c, items) => {
+            f(&c.module);
+            for item in items {
+                pat_referenced(item, f);
+            }
+        }
+        Pat::Tuple(items) | Pat::Or(items) => {
+            for item in items {
+                pat_referenced(item, f);
+            }
+        }
+        Pat::List(items, rest) => {
+            for item in items {
+                pat_referenced(item, f);
+            }
+            if let Some(rest) = rest {
+                pat_referenced(rest, f);
+            }
+        }
+        Pat::Record(fields) => {
+            for (_, item) in fields {
+                pat_referenced(item, f);
+            }
+        }
+        Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }
 
@@ -119,6 +349,7 @@ mod tests {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: None,
+                inline: None,
                 body,
             },
             span: Span::new(FileId::new(0), 0, 0),

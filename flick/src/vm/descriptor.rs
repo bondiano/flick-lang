@@ -1,10 +1,4 @@
-//! Backend option descriptor, sandbox policy parsing, and prebuilt runtime
-//! binary resolution for the built-in `flick/vm` target (`--target vm`).
-
-use std::env;
-use std::fmt::Write as _;
-use std::fs;
-use std::path::PathBuf;
+//! Backend option descriptor and sandbox policy for the built-in VM target.
 
 use flick_backend::command::{Parameter, ValueKind};
 use flick_backend::{
@@ -20,7 +14,6 @@ use flick_core::types::{AbiConversion, AbiDirection, ForeignBackendSpec};
 use flick_vm::quickbin::VmExecTier;
 #[cfg(feature = "vm")]
 use flick_vm::sandbox::{Capability, CapabilitySet, SandboxConfig};
-use sha2::{Digest as _, Sha256};
 
 #[cfg(feature = "vm")]
 use super::VmTier;
@@ -28,7 +21,8 @@ use super::VmTier;
 use crate::backends::options::ResolvedOptions;
 
 const CAPABILITY_CHOICES: &[&str] = &[
-    "fs", "net", "process", "env", "clock", "random", "ffi", "plugins",
+    "fs", "net", "process", "env", "clock", "random", "ffi", "plugins", "graphics", "window",
+    "input",
 ];
 
 fn opt(
@@ -57,6 +51,15 @@ fn opt(
 
 fn vm_options() -> Vec<OptionDescriptor> {
     let mut opts = vec![
+        opt(
+            "runtime",
+            ValueKind::Text,
+            false,
+            Some("dev"),
+            &["server", "client", "mobile", "dev"],
+            &[Verb::Build, Verb::Run, Verb::Test],
+            "VM distribution to require: server, client, mobile or dev (default).",
+        ),
         opt(
             "exe",
             ValueKind::Flag,
@@ -92,8 +95,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             false,
             Some("all"),
             &["all", "pure", "untrusted"],
-            &[Verb::Build],
-            "Base host capability preset embedded into `--exe` (`all`, `pure`, or `untrusted`).",
+            &[Verb::Build, Verb::Run],
+            "Base host capability preset of `run` and of `--exe` (`all`, `pure`, or `untrusted`).",
         ),
         opt(
             "allow-capability",
@@ -101,8 +104,8 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build],
-            "Grant an additional host capability in `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            &[Verb::Build, Verb::Run],
+            "Grant an additional host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
         opt(
             "deny-capability",
@@ -110,8 +113,26 @@ fn vm_options() -> Vec<OptionDescriptor> {
             true,
             None,
             CAPABILITY_CHOICES,
-            &[Verb::Build],
-            "Revoke a host capability in `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`).",
+            &[Verb::Build, Verb::Run],
+            "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
+        ),
+        opt(
+            "store",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Build, Verb::Run],
+            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it.",
+        ),
+        opt(
+            "program",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Run the program pinned under this root in `--store`, without the sources.",
         ),
     ];
     opts.extend(vm_limit_options());
@@ -172,7 +193,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.26.0", "0.27.0"),
+        ir: range("0.28.0", "0.29.0"),
         language: range("0.3.0", "0.4.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {
@@ -249,90 +270,28 @@ pub(crate) fn descriptor() -> Descriptor {
     }
 }
 
-/// Resolves the path to the prebuilt `flick-vm` runtime binary.
-///
-/// Honors `FLICK_VM_BIN` when explicitly set to a non-empty path; otherwise
-/// inspects the directory containing the running `flick` executable. Never
-/// searches `PATH` or downloads from the network.
-pub(crate) fn locate_runtime_binary_path() -> (PathBuf, bool) {
-    if let Some(explicit) = env::var_os("FLICK_VM_BIN")
-        && !explicit.is_empty()
-    {
-        return (PathBuf::from(explicit), true);
-    }
-    let bin_name = format!("flick-vm{}", env::consts::EXE_SUFFIX);
-    let sibling = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join(&bin_name)))
-        .unwrap_or_else(|| PathBuf::from(bin_name));
-    (sibling, false)
-}
-
-/// Fingerprint of the prebuilt `flick-vm` runtime binary for `.flick/cache` keys.
-pub(crate) fn runtime_cache_fingerprint() -> String {
-    let (path, _) = locate_runtime_binary_path();
-    let Ok(bytes) = fs::read(&path) else {
-        return format!("missing:{}", path.display());
-    };
-    let digest = Sha256::digest(&bytes);
-    let mut hex = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(hex, "{byte:02x}");
-    }
-    hex
-}
-
 #[cfg(feature = "vm")]
-pub(super) fn read_runtime_binary() -> Result<(PathBuf, Vec<u8>), Diagnostic> {
-    let (path, from_env) = locate_runtime_binary_path();
-    fs::read(&path).map(|bytes| (path.clone(), bytes)).map_err(|err| {
-        let detail = if from_env {
-            format!(
-                "cannot read `flick-vm` runtime binary at `{}` (from `FLICK_VM_BIN`): {err}",
-                path.display()
-            )
-        } else {
-            format!(
-                "cannot read prebuilt `flick-vm` runtime binary beside `flick` at `{}` ({err}); \
-                 install `flick-vm` from the matching release beside `flick` or set `FLICK_VM_BIN`",
-                path.display()
-            )
-        };
-        Diagnostic::new(codes::P013, Severity::Error, detail)
+pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
+    Ok(match super::tier_from_options(options, None, None)? {
+        VmTier::Reference => VmExecTier::Reference,
+        VmTier::Engine => VmExecTier::Engine,
+        VmTier::EngineNative => VmExecTier::EngineNative,
     })
 }
 
 #[cfg(feature = "vm")]
-pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
-    Ok(
-        match super::tier_from_options(options.get("tier"), options.get("native"), None)? {
-            VmTier::Reference => VmExecTier::Reference,
-            VmTier::Engine => VmExecTier::Engine,
-            VmTier::EngineNative => VmExecTier::EngineNative,
-        },
-    )
-}
-
-#[cfg(feature = "vm")]
 fn parse_capability(name: &str, opt_name: &str) -> Result<Capability, Diagnostic> {
-    match name {
-        "fs" => Ok(Capability::Fs),
-        "net" => Ok(Capability::Net),
-        "process" => Ok(Capability::Process),
-        "env" => Ok(Capability::Env),
-        "clock" => Ok(Capability::Clock),
-        "random" => Ok(Capability::Random),
-        "ffi" => Ok(Capability::Ffi),
-        "plugins" => Ok(Capability::Plugins),
-        other => Err(Diagnostic::new(
+    name.parse().map_err(|_| {
+        Diagnostic::new(
             codes::P058,
             Severity::Error,
             format!(
-                "invalid capability `{other}` for `--{opt_name}` of `flick/vm`; \
-                 expected one of: `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`"
+                "invalid capability `{name}` for `--{opt_name}` of `flick/vm`; \
+                 expected one of: `{}`",
+                CAPABILITY_CHOICES.join("`, `")
             ),
-        )),
-    }
+        )
+    })
 }
 
 #[cfg(feature = "vm")]

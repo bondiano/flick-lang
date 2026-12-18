@@ -34,6 +34,7 @@ lint:
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
     cargo machete
+    node --test tools/style/*.test.mjs
     node tools/style/no-iife.mjs
 
 # Format everything
@@ -53,10 +54,10 @@ test: unit feature-test
 unit *packages="--workspace --exclude flick-model":
     cargo test {{packages}}
 
-# The non-`flick`, non-model workspace crates as CI runs them
-unit-crates:
+# CI runs flick-core separately. Without arguments, include it as before.
+unit-crates *args:
     rm -f target/tmp/effect-coverage.md
-    just unit --workspace --exclude flick-model --exclude flick
+    just unit --workspace --exclude flick-model --exclude flick {{args}}
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
@@ -83,8 +84,10 @@ model: model-vm model-reference
 model-vm:
     cargo test -p flick-vm -- --include-ignored
 
+# The full model corpus can take an hour unoptimized. The e2e profile
+# keeps debug assertions and overflow checks enabled.
 model-reference:
-    cargo test -p flick-model -- --include-ignored
+    cargo test --profile e2e -p flick-model -- --include-ignored
 
 # Regenerate the schemes of the language package and of std (formal/Formal/Elab/{Prelude,Std}Schemes.lean) and their elision (formal/Formal/Live/Elide{,Std}Schemes.lean) from the checker
 formal-schemes:
@@ -140,10 +143,10 @@ feature-check:
     cargo clippy -p flick-vm-engine --all-targets --no-default-features -- -D warnings
     for feature in native-host record-shapes wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm-engine --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-host --all-targets --no-default-features -- -D warnings
-    for feature in native-host http sqlite ffi; do cargo clippy -p flick-vm-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host http sqlite ffi graphics window; do cargo clippy -p flick-vm-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
-    for feature in native-host record-shapes http sqlite ffi wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host record-shapes http sqlite ffi graphics window wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
@@ -197,13 +200,18 @@ e2e-go-platform:
 # The compiler in the `e2e` profile, built as a dependency of its own tests:
 # their dev-dependencies turn on features of the compiler's crates, so a plain
 # `cargo build -p flick` is another build, which the suites would then redo
-e2e-compiler:
+e2e-cli:
     cargo build -p flick --profile e2e --test e2e
+
+e2e-compiler: e2e-cli
     cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
 # packages, the runtime and the `.d.ts` importer
-e2e-prepare: e2e-compiler
+e2e-prepare: e2e-compiler e2e-js-prepare
+
+# The docs exercise the browser VM and only need the native CLI.
+e2e-js-prepare: e2e-cli
     pnpm install --frozen-lockfile
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
@@ -216,10 +224,12 @@ e2e-js: e2e-js-packages e2e-docs
 
 # Test every workspace package outside docs, whose tests need the browser WASM builds.
 e2e-js-packages: e2e-prepare
-    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --workspace-concurrency=1 test
+    # Avoid competing test files during the runtime's wall-clock scheduler checks.
+    FLICK_BIN={{flick}} pnpm -C runtime test --test-concurrency=1
+    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
 
 # Check the full JS workspace, then test the docs package and built site.
-e2e-docs: docs-wasm e2e-prepare
+e2e-docs: docs-wasm e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
@@ -303,7 +313,7 @@ language-go seed="42":
 
 # The language tests of tests/language on the in-process VM compared against JS:
 # every language test that passes on js must pass on vm with zero gaps or skips
-language-vm seed="42": e2e-compiler
+language-vm seed="42": e2e-cli
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
     cd tests/language && {{flick}} test --target js --seed {{seed}} --reporter json > ../../target/language-js.txt || { cat ../../target/language-js.txt; exit 1; }
@@ -311,13 +321,21 @@ language-vm seed="42": e2e-compiler
     diff -u target/language-js.txt target/language-vm.txt
     cat target/language-vm.txt
 
+# Stage isolated native VM distributions and exercise shared images on both tiers
+vm-runtime-matrix:
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    cargo test --locked -p flick-vm --test wasm_deps
+    node vm/tools/runtime-matrix.mjs
+
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
-vm-cases: e2e-compiler
+vm-cases: e2e-cli
     node vm/tools/cases/index.mjs {{flick}}
 
 # Build and run the Rust and C VM embedding examples (#993, #1335) and C99 ABI tests
-vm-embed: e2e-compiler
+# Both hosts load .fvm images directly, without the standalone VM.
+vm-embed: e2e-cli
     mkdir -p target/embed-examples/rust target/embed-examples/c
     {{flick}} build --project examples/embed-rust --target vm --out-dir target/embed-examples/rust
     cargo run -p flick-vm --example embed_rust -- target/embed-examples/rust/Game.Rules.fvm
@@ -326,6 +344,12 @@ vm-embed: e2e-compiler
     cc -std=c99 -Wall -Wextra -Werror -I vm/c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
+    FLICK_BIN="{{flick}}" vm/mobile/build.sh test examples/vm-mobile Starloom
+
+# Build any Flick mobile library with the common iOS and Android hosts.
+vm-mobile platform="both" project="examples/vm-mobile" name="Starloom":
+    cargo build --locked -p flick --bin flick
+    vm/mobile/build.sh {{quote(platform)}} {{quote(project)}} {{quote(name)}}
 
 # Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Reference,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip
@@ -533,6 +557,7 @@ wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
 # The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
 wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     just check-component vm-fixture
+    just check-component vm-bytes
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings

@@ -1,0 +1,16 @@
+120
+120
+120
+3
+4
+5
+120
+7
+7
+8
+[120]
+[Err (OutOfRange -1), Ok 0, Ok 255, Err (OutOfRange 256)]
+[Ok 12, Err (InvalidInt "12x"), Ok 12, Ok -2147483648, Err (InvalidInt "2147483648")]
+[Err (InvalidPort 0), Ok (Port 80)]
+[Ok 13, Err (BadNumber (InvalidInt "12x"))]
+[Ok 13, Err (InvalidInt "12x")]

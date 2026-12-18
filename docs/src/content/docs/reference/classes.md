@@ -33,11 +33,16 @@ determine the types at `a`. A superclass may be a plain constraint `C τ̄`
 or a parenthesized quantified constraint `(forall ᾱ. P̄ => H)` (for example,
 `MonadTrans` guaranteeing `Monad (t m)` for every `Monad m`). Quantified
 constraints are allowed in class superclasses (`class` declarations and
-`type module` classes), `instance` contexts, and function or method
-signatures; writing one in a GADT constructor context, or nesting a
-`forall` inside a quantified constraint's head or premises, is `FLICK-T002`.
-A quantified constraint's head `H` must be a concrete non-sealed class
-application (`FLICK-C012` for compiler-owned heads), its premises must
+`type module` classes), `instance` contexts, function or method signatures
+and GADT constructor contexts ([dictionaries in values](#dictionaries-in-values)).
+A premise may itself be quantified once, as `forall b. Eq b => Eq (f b)` in
+`forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)`: the
+premise's own premises and head are plain constraints (`FLICK-T116` for a
+deeper `forall`). A `forall` nested in a quantified constraint's head is
+`FLICK-T002`; its safe fix writes `forall a. P => forall b. Q => H` as
+`forall a b. (P, Q) => H`. A quantified constraint's head `H` must be a
+concrete non-sealed class application: a constraint variable such as
+`c (f a)` is `FLICK-T002`, a compiler-owned class `FLICK-C012`. Its premises must
 shrink under the termination rules (`FLICK-C007`), and in a class superclass
 its head participates in superclass acyclicity (`FLICK-C008`). An instance
 or signature discharges a required quantified constraint by treating `ᾱ` as
@@ -75,6 +80,95 @@ hold is in [qualifiers](../regions/#qualifiers). The `std` module `Collections` 
 collection capability classes (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`)
 over concrete collection types; see [collection type classes](../collections/).
 
+## Explicit conversions
+
+`Std.Prelude` brings `Into`, `From` and `TryInto` and their methods into scope.
+You can also use `import Std.Base exposing (Into(..), From(..), TryInto(..))`.
+`From target source` puts the destination first. Declare it once to call
+the same implementation in two ways.
+
+```flick
+unboxed type Minutes = Minutes Int
+unboxed type Seconds = Seconds Int
+
+instance From Seconds Minutes =
+  let from_value (Minutes n) = Seconds (60 * n)
+
+timeout : Into a Seconds => a -> Int
+let timeout x =
+  let (Seconds n) = into x
+  n
+
+let direct : Seconds = from_value (Minutes 2)
+let converted = timeout (Minutes 2)   // 120
+let unchanged = timeout (Seconds 3)   // 3
+
+same : a -> a
+let same = into
+```
+
+Each `From b a` instance generates an `Into a b` instance with the same
+constraints. Importers see both. There is no reverse rule, chaining or
+automatic `@implicit` opt-in. When migrating to `From b a`, remove any
+existing `Into a b`. Even partial overlap with a generic head is `FLICK-C003`.
+
+When the checker selects a dictionary, it expands aliases first. If the
+types already agree, `Into t t` returns its argument unchanged. This includes type variables and `Box t`, even if a
+generic container method would change the value. The generic instance still
+works for different element types. A decision made inside a generic
+function stands when it is called. A direct `from_value` call always uses
+the declared `From` method. Remove manual `Into t t` or `From t t`
+instances (`FLICK-C003`). For a value-changing operation, name the function
+or introduce a distinct nominal target. Identity never selects an unknown
+destination (`FLICK-C002`).
+
+### Checked conversions
+
+`TryInto a b e | a b -> e` has one method, `try_into : a -> Result e b`.
+Source and target together determine the error. A second error for the
+same pair is `FLICK-C004`. Specify a destination even if only one instance
+looks applicable.
+
+```flick
+import UInt8
+
+checked : TryInto a b e => a -> Result e b
+let checked = try_into
+
+byte : Int -> Result UInt8.NarrowError UInt8
+let byte = checked
+
+decimal : String -> Result Int.ParseError Int
+let decimal = try_into
+
+type Port = Port Int
+type PortError = InvalidPort Int
+
+instance TryInto Int Port PortError =
+  let try_into n =
+    if n > 0 && n <= 65535 then Ok (Port n) else Err (InvalidPort n)
+
+let port : Result PortError Port = checked 80
+```
+
+`byte` returns `Ok` for 0 and 255. For −1 and 256 it returns
+`Err (UInt8.OutOfRange n)` with the original integer. `decimal "12"` gives
+`Ok 12`. Text rejected by `Int.parse`, such as `"12x"`, produces
+`Err (Int.InvalidInt "12x")`. These instances come from `UInt8` and `Int`.
+The default prelude already imports `Int`. Call `try_into` explicitly.
+Neither `into` nor implicit insertion bypasses the check.
+
+### Where an instance belongs
+
+For these three classes the package of the class, source or target may
+declare the instance. Only the outer nominal constructor counts. The
+package of `Local` can declare `Into a (Local a)`. Owning just a nested
+argument in `Into String (List Local)`, an alias of a foreign type, or the
+error of `TryInto` does not qualify (`FLICK-C006`). Other classes still
+consider only their first argument. If both endpoint packages provide
+overlapping instances, keep just one. The checker includes indirect
+imports and rejects conflicts in either import order.
+
 ## Implicit conversions
 
 `@implicit` before an instance opts it into automatic conversion: where a
@@ -98,11 +192,28 @@ let read (Feet n) = n
 let length = read (Meters 3.0)
 ```
 
-The class must have exactly two parameters and one method of type `a -> b`,
-without effects or additional constraints. The instance must have no context
-or type variables, and its two types must differ (`FLICK-C014`).
-`@implicit` takes no argument and belongs only before an instance (`FLICK-S014`).
-The class need not be `Into`.
+The class must have exactly two parameters and one pure method `a -> b`
+with no extra constraints. A context-free instance for two distinct ground
+types qualifies. One generic shape also qualifies, `C a b => C (F a) (F b)`,
+where `F` is the same unary nominal constructor and `a` and `b` are distinct
+variables. Other shapes give `FLICK-C014`. `@implicit` takes no argument
+and belongs only before an instance (`FLICK-S014`). The class need not be `Into`.
+
+```flick
+type Box a = Box a
+
+@implicit
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+let one : Box Float = Box (7 : Int)
+let two : Box (Box Float) = Box (Box (7 : Int))
+```
+
+Only the outer instance needs the annotation. The element constraint uses
+ordinary resolution, so even the explicit `Into Int Float` works here.
+Each step removes one layer on both sides, guaranteeing termination.
+Only instances with all constraints satisfied count as matches.
 
 Conversion takes one step, never a chain. It does not infer an unknown type,
 convert functions, records, tuples, rows or captured/bounded types, or change
@@ -178,7 +289,7 @@ Instances are canonical. The checker rejects an instance when:
 | its head can serve a common constraint with another instance under the class's parameter variances (after aliases are expanded), regardless of declaration order; the context does not choose | `FLICK-C003` |
 | determining arguments unify but the determined arguments disagree, or a non-overlapping pair needs further output bindings to agree | `FLICK-C004` |
 | a determined variable is not covered by the determining head arguments and the context's dependencies | `FLICK-C005` |
-| neither the class nor the nominal type at the head of its first type belongs to this package | `FLICK-C006` |
+| the package owns neither the class nor the outer nominal type of the first argument (either endpoint for standard conversions) | `FLICK-C006` |
 | a context variable is not in the head, or a context constraint is not smaller than the head or repeats a variable more often | `FLICK-C007` |
 | it is for a row primitive, for `Eq`, `Ord`, `Hash`, `Show` of a record or tuple, or for the closed `Numeric` or `Iterable` | `FLICK-C012` |
 | it has `@implicit`, but its class or instance head does not meet the conversion rules | `FLICK-C014` |
@@ -252,6 +363,25 @@ let same_nested = (==)
 
 trees_equal : Bool
 let trees_equal = Node 1 [Node 2 [], Node 3 []] == Node 1 [Node 2 [], Node 3 []]
+```
+
+A premise may itself be quantified once (rank 2). `same_lists` asks for
+equality on `t f Int` for every container `f` that preserves equality and
+uses it at `List`, whose instance discharges the premise; the caller proves
+the constraint for `Wrap` from the instance above:
+
+```flick
+type Wrap (f : Type -> Type) a = Wrap (f a)
+
+instance (forall b. Eq b => Eq (f b), Eq a) => Eq (Wrap f a) =
+  let eq (Wrap x) (Wrap y) = x == y
+
+same_lists :
+  (forall f. (forall b. Eq b => Eq (f b)) => Eq (t f Int)) => t List Int -> t List Int -> Bool
+let same_lists = (==)
+
+wrapped : Bool
+let wrapped = same_lists (Wrap [1]) (Wrap [1])
 ```
 
 Across `Prelude` and `std`, property-preserving instances support these
@@ -355,20 +485,58 @@ Inferred class signs are serialized in [`.iface`](../iface/#types-and-kinds)
 A constraint is solved, in order, by an assumption of the enclosing signature,
 instance or higher-rank `forall` (or one of their plain superclasses, compared in
 the class's variance direction), by a row primitive, or by a unique matching
-quantified assumption (from an enclosing signature, instance context, or
-superclass — including transitive superclasses of its head, such as
+quantified assumption (from an enclosing signature, instance context, matched
+constructor, or superclass — including transitive superclasses of its head, such as
 `Applicative (t m)` and `Functor (t m)` from `forall m. Monad m => Monad (t m)`),
 structural instance of a record or tuple, or global instance whose head serves it
-in the class's variance direction. Identical or alpha-equivalent quantified
-diamonds collapse into one assumption, and a direct quantified assumption (such
-as `forall a. Eq a => Eq (f a)`) subsumes derived superclass projections of
-another quantified assumption (such as `Eq (f a)` projected from
-`forall a. Ord a => Ord (f a)`) whenever the derived assumption's instantiated
-premises entail the direct assumption's premises. Two distinct matching direct
-quantified assumptions — or a quantified assumption that overlaps a matching
-global or structural instance — are rejected with `FLICK-C003`. A wanted
+in the class's variance direction. Coherent quantified diamonds with the same
+canonical logical obligation collapse into one assumption, and a coherent direct
+quantified assumption (such as `forall a. Eq a => Eq (f a)`) subsumes coherent
+derived superclass projections of another quantified assumption (such as
+`Eq (f a)` projected from `forall a. Ord a => Ord (f a)`) whenever the derived
+assumption's instantiated premises entail the direct assumption's premises.
+
+Canonicalization of quantified assumptions is capture-avoiding and separates
+logical obligation identity from executable evidence identity:
+
+- **Canonical form**: outer bound variables are alpha-normalized head-first
+  without ever capturing free variables (including variables in row or capture
+  qualifiers and nested `forall` types). Binder kinds, ownership and capture
+  qualifiers, distinct free variables, unused binders, and duplicate premise
+  multiplicity are all preserved.
+- **Premise order and runtime ABI**: premises are sorted canonically as a
+  multiset (so `forall a. (P a, Q a) => R (t a)` and
+  `forall b. (Q b, P b) => R (t b)` share one canonical obligation, whereas
+  duplicate-arity mismatches such as `(P a, P a)` vs `(P a)` remain distinct
+  and reject with `FLICK-C003`). Each quantified assumption keeps an explicit
+  permutation mapping between canonical premise positions and the callee's
+  declared dictionary slot order, so runtime applications and synthesized
+  cross-ABI lambdas always pass premise dictionaries in the callee's ABI order.
+- **Coherence precondition for merging**: distinct executable evidence paths
+  for the same logical obligation collapse only when every participating path is
+  governed by K1'/K7 coherence (compiler-checked givens, instances, and
+  superclasses). Explicit first-class dictionaries (`C.dictionary` values
+  exposed through `Module` contracts or static module arguments) are outside
+  global coherence: two distinct explicit dictionary paths — or an explicit
+  dictionary alongside a coherent given — are never merged and fail with
+  `FLICK-C003` regardless of traversal, declaration, or `unpack` order (including
+  for transitive superclasses). Dictionaries a matched constructor holds are
+  outside it as well: a held path is never merged with another path, and the
+  two together fail with `FLICK-T115`.
+- **Semantic identity**: `flick:type:v1` erases `forall` binder spellings while
+  preserving declared constraint/ABI order, binder kinds, ownership, captures,
+  and unused binders; `flick:evidence:v1` erases `Dict::Lambda` parameter names
+  via De Bruijn indices while remaining sensitive to argument ABI order,
+  superclass path selection, and explicit vs. coherent dictionary provenance.
+
+Two distinct matching quantified assumptions (or distinct explicit-dictionary
+paths) — or a quantified assumption that overlaps a matching global or
+structural instance — are rejected with `FLICK-C003`, or with `FLICK-T115` when
+one of them is held by a matched constructor. A wanted
 quantified constraint `forall ᾱ. P̄ => H` is discharged by skolemizing `ᾱ`,
-assuming `P̄`, and solving `H`. When unknown types leave another instance or
+assuming `P̄`, and solving `H`. A quantified premise is a quantified wanted
+where its assumption serves a constraint, and a quantified assumption where
+the constraint that has it as a premise is solved. When unknown types leave another instance or
 quantified assumption possibly matching — including when a structural record or
 tuple instance could otherwise solve the constraint — the solver waits rather
 than committing early, rechecking after refinement (`FLICK-C003` on confirmed
@@ -752,3 +920,41 @@ let shown = List.map describe [Showable 1, Showable "two", Showable [3.5]]
 A `match` arm or a function clause can use the stored dictionaries. The
 pattern of a `let` or an ordinary parameter produces `FLICK-T058` here. `==` compares the fields of such values, not their
 dictionaries; in a `.d.ts` file a held dictionary is no field.
+
+A constructor may also hold a quantified constraint. Building the value
+turns it into a dictionary function from the instances and assumptions in
+scope there, and a branch on the constructor assumes it, here for whatever
+container `f` hides:
+
+```flick
+type Pair (f : Type -> Type) =
+  | (forall a. Eq a => Eq (f a)) => Pair (f Int) (f Int) : Pair f
+
+same : Pair f -> Bool
+let same = fun
+  | Pair x y -> x == y
+
+agree : Bool
+let agree = same (Pair [1, 2] [1, 2])
+```
+
+A held dictionary was built where the branch cannot see, so it is never
+merged with other evidence, nor is a quantified superclass of a held plain
+constraint. When it and an assumption or an instance both serve one
+constraint, the branch reports `FLICK-T115`; keep only one of them, for
+example by dropping the assumption from the function's signature.
+
+The formal model proves that the choice of evidence cannot change what a
+program computes ([`docs/formal/elaboration.md`
+§4.3](https://github.com/bondiano/flick-lang/blob/main/docs/formal/elaboration.md#43-held-and-rank-2-quantified-constraints)).
+It takes a held dictionary to be the value its construction site built, and
+shows that two elaborations of the same constraints give related
+dictionaries: both evaluate to the same instance with related arguments,
+and dictionary functions agree on every argument. Code that treats related
+dictionaries alike gives the same result with either. Dictionaries without
+dictionary functions are equal outright. The proof assumes that every
+dictionary evaluates to an instance, structural or primitive dictionary;
+superclass acyclicity (`FLICK-C008`) and the termination rules
+(`FLICK-C007`) are meant to ensure that, but it is not proved. The model
+has no explicit dictionaries, which `FLICK-T115` guards against. These are
+proofs about the model, not about the checker.

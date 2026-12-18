@@ -28,6 +28,23 @@ type stringCache struct {
 	active uint8
 }
 
+func isASCIIFast(s string) bool {
+	b := 0
+	for b+8 <= len(s) {
+		if (s[b] | s[b+1] | s[b+2] | s[b+3] | s[b+4] | s[b+5] | s[b+6] | s[b+7]) >= 0x80 {
+			return false
+		}
+		b += 8
+	}
+	for b < len(s) {
+		if s[b] >= 0x80 {
+			return false
+		}
+		b++
+	}
+	return true
+}
+
 func (c *stringCache) bind(s string) *stringCursor {
 	p := unsafe.StringData(s)
 	a := c.active & 1
@@ -41,6 +58,10 @@ func (c *stringCache) bind(s string) *stringCursor {
 	}
 	c.active = other
 	cur := &c.slots[other]
+	if len(s) <= 64 && isASCIIFast(s) {
+		*cur = stringCursor{s: s, utf16Len: len(s), asciiKnown: true, isASCII: true}
+		return cur
+	}
 	*cur = stringCursor{s: s, utf16Len: -1}
 	return cur
 }
@@ -346,6 +367,18 @@ func indexUnits(s string, b int) int32 { return stringLength(s[:b]) }
 func Length(fb *Fiber, s string) int32 {
 	if len(s) == 0 {
 		return 0
+	}
+	if len(s) <= 32 {
+		asciiOnly := true
+		for i := 0; i < len(s); i++ {
+			if s[i] >= 0x80 {
+				asciiOnly = false
+				break
+			}
+		}
+		if asciiOnly {
+			return int32(len(s))
+		}
 	}
 	if fb != nil && fb.state != nil {
 		cur := &fb.state.str.slots[fb.state.str.active&1]

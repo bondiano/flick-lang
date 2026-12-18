@@ -119,6 +119,7 @@ fn mk_value(name: &str, type_params: Vec<String>, ty: Option<TypeRef>, body: Exp
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty,
+            inline: None,
             body,
         },
         span: span0(),

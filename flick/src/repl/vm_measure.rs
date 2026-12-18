@@ -7,14 +7,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::repl::PrintableValue;
+use flick_core::repl::{PrintableValue, Session};
 use flick_core::types::{Type, show_type};
 use flick_vm::repl_host::MeasureRequest;
 use flick_vm::session::{
     AllocStats, EngineMetrics, EvalOutcome, PrintableEvalOutcome, ProfileData,
 };
 
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::measure::{
     AllocSummary, TimeVmCounts, format_alloc_summary, format_time_summary, parse_alloc_args,
     parse_profile_args, parse_time_args, render_profile_output,
@@ -32,18 +32,10 @@ struct PreparedVmMeasure {
 
 impl VmReplEngine {
     fn prepare_vm_measure(&mut self, expr: &str) -> Result<PreparedVmMeasure, EngineResponse> {
+        self.last_diagnostics.clear();
         let plan = match self.session.enter(expr) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
-            Err(diagnostics) => {
-                return Err(EngineResponse::Error {
-                    stdout: String::new(),
-                    message: super::vm_errors::render_diagnostics(
-                        &self.session,
-                        &diagnostics,
-                        self.print_options.color,
-                    ),
-                });
-            }
+            Err(diagnostics) => return Err(self.diagnostics_error(&diagnostics)),
         };
         if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
             return Err(err_resp);
@@ -106,6 +98,7 @@ impl VmReplEngine {
             root: prep.lowered.root.as_ref(),
             await_task: prep.plan.is_task,
         };
+        notify_execution_start();
         for run_idx in 0..parsed.runs {
             if interrupt.load(Ordering::Acquire) {
                 self.session.rollback_last();
@@ -136,7 +129,7 @@ impl VmReplEngine {
                 }
                 PrintableEvalOutcome::Other(other) => {
                     self.session.rollback_last();
-                    return map_measured_failure(other, prep.plan.err_type);
+                    return map_measured_failure(other, prep.plan.err_type, &self.session);
                 }
             }
         }
@@ -184,6 +177,7 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
+        notify_execution_start();
         let report = match self.host.measure_alloc(
             &MeasureRequest {
                 program: &prep.lowered.program,
@@ -210,7 +204,7 @@ impl VmReplEngine {
         let (stdout, value) = match report.outcome {
             PrintableEvalOutcome::Value { value, stdout } => (stdout, value),
             PrintableEvalOutcome::Other(other) => {
-                return map_measured_failure(other, prep.plan.err_type);
+                return map_measured_failure(other, prep.plan.err_type, &self.session);
             }
         };
         let summary = format_alloc_summary(alloc_summary_of(report.stats), parsed.check_leaks);
@@ -261,6 +255,7 @@ impl VmReplEngine {
             Ok(p) => p,
             Err(resp) => return resp,
         };
+        notify_execution_start();
         let report = match self.host.measure_profile(
             &MeasureRequest {
                 program: &prep.lowered.program,
@@ -291,7 +286,7 @@ impl VmReplEngine {
         let (stdout, value) = match report.outcome {
             PrintableEvalOutcome::Value { value, stdout } => (stdout, value),
             PrintableEvalOutcome::Other(other) => {
-                return map_measured_failure(other, prep.plan.err_type);
+                return map_measured_failure(other, prep.plan.err_type, &self.session);
             }
         };
         let table = match render_profile_output(
@@ -352,7 +347,11 @@ impl VmReplEngine {
     }
 }
 
-fn map_measured_failure(outcome: EvalOutcome, err_type: Option<Type>) -> EngineResponse {
+fn map_measured_failure(
+    outcome: EvalOutcome,
+    err_type: Option<Type>,
+    session: &Session,
+) -> EngineResponse {
     match outcome {
         EvalOutcome::TypedError { rendered, stdout } => {
             let message = match err_type {
@@ -361,7 +360,7 @@ fn map_measured_failure(outcome: EvalOutcome, err_type: Option<Type>) -> EngineR
             };
             EngineResponse::TypedError { stdout, message }
         }
-        other => map_vm_outcome(other),
+        other => map_vm_outcome(other, session),
     }
 }
 

@@ -31,7 +31,7 @@ pub use debug::{
 };
 pub use eval::{
     ActivePhrase, DEFAULT_DEBUG_SLICE, ExpressionRequest, LetBangRequest, ReplHostStep,
-    StartExpression, StartLetBang,
+    StartDeclarations, StartExpression, StartLetBang,
 };
 pub use image::{LoadedImageInfo, LoadedReplImage, SaveSummary, SavedReplImage};
 pub use measure::MeasureRequest;
@@ -250,7 +250,9 @@ impl ReplHost {
     }
 
     pub(super) fn fresh_session(&self) -> VmSession {
-        build_session(&self.config)
+        let mut session = build_session(&self.config);
+        session.set_runtime(self.session.runtime());
+        session
     }
 }
 

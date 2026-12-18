@@ -254,7 +254,7 @@ impl Checker<'_> {
                     .nodes()
                     .filter(|n| n.kind == K::Context)
                     .flat_map(Node::nodes)
-                    .flat_map(|n| this.superclass_constraints(n, Free::Reject))
+                    .flat_map(|n| this.constraints(n, Free::Reject))
                     .collect();
                 let supers: Vec<Type> = supers.iter().map(|s| this.default_kinds(s)).collect();
                 let span = this.span(member);

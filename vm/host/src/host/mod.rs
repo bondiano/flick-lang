@@ -17,6 +17,10 @@ mod fs_handle;
 mod fs_ops;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 mod fs_stat;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+mod gpu;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+use flick_vm_stdlib::host::graphics_error;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 mod http;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
@@ -41,6 +45,8 @@ mod random;
 mod sqlite;
 #[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 mod sqlite_values;
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
+pub mod window;
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use std::any::Any;
@@ -58,13 +64,17 @@ use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::ClosureParts;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_core::sandbox::{
-    required_capability_for_host_primitive, required_capability_for_host_service,
-};
+use flick_vm_core::sandbox::required_capability_for_host_primitive;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::{Error, Heap, Value};
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::HostServices;
+#[cfg(all(
+    feature = "native-host",
+    not(feature = "window"),
+    not(target_arch = "wasm32")
+))]
+use flick_vm_stdlib::host::run_service_pure;
 #[cfg(all(
     feature = "native-host",
     not(feature = "sqlite"),
@@ -72,12 +82,14 @@ use flick_vm_stdlib::HostServices;
 ))]
 use flick_vm_stdlib::host::sqlite_error;
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
-use flick_vm_stdlib::host::{NativeHostOps, NativeHostState};
+use flick_vm_stdlib::host::{NativeHostOps, NativeHostState, validate_service};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_stdlib::{HostMode, VmHooks};
 
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use fs_handle::FsFileEntry;
+#[cfg(all(feature = "graphics", not(target_arch = "wasm32")))]
+use gpu::run as run_gpu;
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
 use http::{HttpConnEntry, HttpServerEntry};
 #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
@@ -86,6 +98,20 @@ use http_server::CallbackFactory;
 use process::ProcessEntry;
 #[cfg(all(feature = "sqlite", not(target_arch = "wasm32")))]
 use sqlite::SqliteEntry;
+#[cfg(all(
+    feature = "native-host",
+    not(feature = "graphics"),
+    not(target_arch = "wasm32")
+))]
+use unavailable as run_gpu;
+#[cfg(all(
+    feature = "native-host",
+    not(feature = "window"),
+    not(target_arch = "wasm32")
+))]
+use unavailable as run_window;
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
+use window::run as run_window;
 
 pub use flick_vm_stdlib::host::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
 
@@ -93,6 +119,10 @@ pub use flick_vm_stdlib::host::{DRAW, MILLIS, MONOTONIC_NANOS, NANOS};
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[derive(Debug)]
 pub(crate) struct NativeHostTable {
+    #[cfg(feature = "window")]
+    window: Option<window::SessionWindow>,
+    #[cfg(feature = "graphics")]
+    gpu: gpu::Devices,
     next_handle: i64,
     pub(crate) files: BTreeMap<i64, std_fs::File>,
     pub(crate) fs_files: BTreeMap<i64, FsFileEntry>,
@@ -113,6 +143,10 @@ pub(crate) struct NativeHostTable {
 impl NativeHostTable {
     pub(crate) fn new() -> Self {
         Self {
+            #[cfg(feature = "window")]
+            window: None,
+            #[cfg(feature = "graphics")]
+            gpu: gpu::Devices::default(),
             next_handle: 1,
             files: BTreeMap::new(),
             fs_files: BTreeMap::new(),
@@ -139,6 +173,8 @@ impl NativeHostTable {
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 impl Drop for NativeHostTable {
     fn drop(&mut self) {
+        #[cfg(feature = "window")]
+        drop(self.window.take());
         self.files.clear();
         self.fs_files.clear();
         #[cfg(feature = "sqlite")]
@@ -167,6 +203,14 @@ impl NativeHostState for NativeHostTable {
             self.files.len() + self.fs_files.len() + self.scoped_temps.len() + self.processes.len();
         #[cfg(feature = "sqlite")]
         let base = base + self.sqlite.len();
+        #[cfg(feature = "graphics")]
+        let base = base + self.gpu.live_handle_count();
+        #[cfg(feature = "window")]
+        let base = base
+            + self
+                .window
+                .as_ref()
+                .map_or(0, window::SessionWindow::live_handle_count);
         #[cfg(feature = "http")]
         {
             base + self.http_servers.len() + self.http_conns.len()
@@ -179,6 +223,12 @@ impl NativeHostState for NativeHostTable {
 
     fn active_resource_summaries(&self) -> Vec<(String, String, String)> {
         let mut out = Vec::new();
+        #[cfg(feature = "graphics")]
+        out.extend(self.gpu.active_resource_summaries());
+        #[cfg(feature = "window")]
+        if let Some(window) = &self.window {
+            window.summarize(&mut out);
+        }
         #[cfg(feature = "http")]
         for entry in self.http_servers.values() {
             out.push((
@@ -341,16 +391,21 @@ pub(crate) fn run_service_with_hooks(
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
     use HostServiceIntrinsic as H;
-    heap.admit_values(args)?;
-    if let Some((capability, binding)) = required_capability_for_host_service(op)
-        && !hooks.capabilities().contains(capability)
-    {
-        return Err(Error::CapabilityDenied {
-            capability,
-            binding,
-        });
-    }
+    validate_service(heap, op, args, hooks.capabilities())?;
     match op {
+        H::GraphicsOpen
+        | H::GraphicsReady
+        | H::GraphicsClose
+        | H::GraphicsInfo
+        | H::GraphicsQueue => run_gpu(heap, op, args, hooks),
+        H::GraphicsClear
+        | H::WindowOpen
+        | H::WindowReady
+        | H::WindowClose
+        | H::WindowAcquire
+        | H::WindowFinish
+        | H::WindowAbandon
+        | H::InputPoll => run_window(heap, op, args, hooks),
         H::ProcessMake
         | H::ProcessSetCwd
         | H::ProcessSetEnv
@@ -420,19 +475,7 @@ pub(crate) fn run_service_with_hooks(
         | H::HttpAccept
         | H::HttpRespond
         | H::HttpRouteMatch
-        | H::HttpHandler => {
-            #[cfg(feature = "http")]
-            {
-                http::run(heap, op, args, hooks)
-            }
-            #[cfg(not(feature = "http"))]
-            {
-                Err(Error::UnsupportedOperation(
-                    "HTTP server support requires building flick-vm with the `http` feature",
-                ))
-            }
-        }
-
+        | H::HttpHandler => run_http(heap, op, args, hooks),
         H::SqliteOpen | H::SqliteClose | H::SqliteQuery | H::SqliteExecute => {
             #[cfg(feature = "sqlite")]
             {
@@ -443,6 +486,40 @@ pub(crate) fn run_service_with_hooks(
                 sqlite_unavailable(heap, op)
             }
         }
+    }
+}
+
+#[cfg(all(
+    feature = "native-host",
+    not(feature = "window"),
+    not(target_arch = "wasm32")
+))]
+fn unavailable(
+    heap: &mut Heap,
+    op: HostServiceIntrinsic,
+    _: &[Value],
+    _: &mut dyn VmHooks,
+) -> Result<Value, Error> {
+    run_service_pure(heap, op)
+}
+
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+fn run_http(
+    heap: &mut Heap,
+    op: HostServiceIntrinsic,
+    args: &[Value],
+    hooks: &mut dyn VmHooks,
+) -> Result<Value, Error> {
+    #[cfg(feature = "http")]
+    {
+        http::run(heap, op, args, hooks)
+    }
+    #[cfg(not(feature = "http"))]
+    {
+        let _ = (heap, op, args, hooks);
+        Err(Error::UnsupportedOperation(
+            "HTTP server support requires building flick-vm with the `http` feature",
+        ))
     }
 }
 

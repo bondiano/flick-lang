@@ -1,0 +1,84 @@
+// Quantified constraints held by GADT constructors, and rank-2 premises:
+// built where a value is made, used where it is matched.
+module App.QuantifiedHeld exposing (..)
+
+/// Two containers compared with the equality their element type lifts to.
+type EqBox (f : Type -> Type) =
+  | (forall a. Eq a => Eq (f a)) => EqBox (f Int) (f Int) : EqBox f
+
+same : EqBox f -> Bool
+let same b =
+  match b with
+  | EqBox x y -> x == y
+
+/// The container is hidden and the evidence serves two element types.
+type Packed =
+  | (forall a. Eq a => Eq (f a)) => Packed (f Int) (f Int) (f String) (f String) : Packed
+
+both : Packed -> (Bool, Bool)
+let both p =
+  match p with
+  | Packed a b s t -> (a == b, [s] == [t])
+
+/// Held next to an ordinary held constraint and a refined index.
+type Shown (f : Type -> Type) a =
+  | (Show a, forall b. Show b => Show (f b)) => Shown (f a) : Shown f a
+  | Plain String : Shown f String
+
+render : Shown f a -> String
+let render s =
+  match s with
+  | Shown x -> show x
+  | Plain text -> text
+
+/// Re-packing moves the held evidence into a new value.
+swap : EqBox f -> EqBox f
+let swap b =
+  match b with
+  | EqBox x y -> EqBox y x
+
+lists : Bool
+let lists = same (EqBox [1] [1]) && same (swap (EqBox (Some 1) None))
+
+packed : Bool
+let packed = both (Packed [1] [2] ["a"] ["a"]) == (false, true)
+
+shown : String
+let shown = render (Shown (Some 1)) ++ render (Plain "x")
+
+/// A rank-2 premise: the evidence for `t f a` asks for equality on `f`.
+type Wrap (f : Type -> Type) a = Wrap (f a)
+
+instance (forall b. Eq b => Eq (f b), Eq a) => Eq (Wrap f a) =
+  let eq (Wrap x) (Wrap y) = x == y
+
+same_wrapped :
+  (forall f a. (forall b. Eq b => Eq (f b), Eq a) => Eq (t f a)) => t List Int -> t List Int -> Bool
+let same_wrapped = (==)
+
+wrapped : Bool
+let wrapped = same_wrapped (Wrap [1]) (Wrap [1])
+
+/// A constructor holding the rank-2 form.
+type Up (t : (Type -> Type) -> Type -> Type) =
+  | (forall f. (forall b. Eq b => Eq (f b)) => Eq (t f Int)) => Two (t List Int) (t List Int) : Up t
+
+lifted : Up t -> Bool
+let lifted l =
+  match l with
+  | Two x y -> x == y
+
+lifting : Bool
+let lifting = lifted (Two (Wrap [1]) (Wrap [2]))
+
+/// A held plain constraint brings its quantified superclass into the branch.
+class (forall m. Monad m => Monad (t m)) => Raise (t : (Type -> Type) -> Type -> Type) =
+  raise : forall m a. Monad m => m a -> t m a
+
+type Raised (t : (Type -> Type) -> Type -> Type) =
+  | Raise t => Raised : Raised t
+
+raised : Raised t -> t Option Int
+let raised r =
+  match r with
+  | Raised -> pure 1

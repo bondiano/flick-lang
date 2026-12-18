@@ -27,6 +27,7 @@
 //! - enforces explicit instantiation and output-size budgets, reporting the
 //!   offending definition when exceeded.
 
+mod canonical_dict;
 mod classify;
 mod engine;
 mod ir;

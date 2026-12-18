@@ -180,17 +180,25 @@ fn request_sizes_add_up(timings: &serde_json::Value) {
         "program_bytes",
         "inputs_bytes",
         "source_bytes",
-        "interface_bytes",
         "target_facts_bytes",
     ] {
         assert!(size(label) > 0, "expected non-zero {label} in {metrics:?}");
     }
-    let kinds = ["source_bytes", "interface_bytes", "target_facts_bytes"]
+    assert!(
+        !metrics.iter().any(|m| m["label"] == "interface_bytes"),
+        "flick/js does not declare interface inputs: {metrics:?}"
+    );
+    let kinds = ["source_bytes", "target_facts_bytes"]
         .into_iter()
         .chain(
-            ["foreign_bytes", "resource_bytes", "lockfile_bytes"]
-                .into_iter()
-                .filter(|label| metrics.iter().any(|m| m["label"] == *label)),
+            [
+                "foreign_bytes",
+                "interface_bytes",
+                "resource_bytes",
+                "lockfile_bytes",
+            ]
+            .into_iter()
+            .filter(|label| metrics.iter().any(|m| m["label"] == *label)),
         )
         .map(size)
         .sum::<u64>();

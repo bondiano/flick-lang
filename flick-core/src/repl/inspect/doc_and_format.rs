@@ -28,12 +28,12 @@ impl Session {
             let src = self.sources.get(*input_file);
             let line = layout
                 .place(Span::new(file_id, start, start), *input_file)
-                .map_or(1, |mapped| src.line_col(mapped.start).0);
+                .map_or(1, |mapped| src.line_col(mapped.start).0.saturating_add(1));
             return Some((src.path.clone(), line));
         }
         let src = self.sources.files().nth(file as usize)?;
         let (line, _) = src.line_col(start);
-        Some((src.path.clone(), line))
+        Some((src.path.clone(), line.saturating_add(1)))
     }
 
     /// Resolves a `Module.name` symbol to its source path and 1-based line number
@@ -183,7 +183,11 @@ impl Session {
             .map(|(_, text)| *text)
     }
 
-    pub(super) fn unknown_symbol_diagnostic(&self, file: FileId, query: &str) -> Diagnostic {
+    pub(in crate::repl) fn unknown_symbol_diagnostic(
+        &self,
+        file: FileId,
+        query: &str,
+    ) -> Diagnostic {
         let span = Span::new(file, 0, u32::try_from(query.len()).unwrap_or(0));
         let candidates = self.symbol_candidates(query);
         let suggestion = closest(query, candidates.iter().map(String::as_str)).map(str::to_owned);
@@ -345,7 +349,7 @@ pub(super) fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOp
     }
 }
 
-pub(super) fn phrase_number_of(module: &str) -> Option<usize> {
+pub(in crate::repl) fn phrase_number_of(module: &str) -> Option<usize> {
     module.strip_prefix("Repl.P")?.parse::<usize>().ok()
 }
 

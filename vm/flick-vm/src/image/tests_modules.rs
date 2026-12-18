@@ -275,3 +275,34 @@ fn per_module_linking_checks_interfaces_and_unload_frees_slots_after_last_closur
     );
     assert_eq!(s2.shutdown(), Ok(()));
 }
+
+#[test]
+fn graphics_handles_reject_strict_snapshots_and_mark_lossy_globals_lost() {
+    for (tag, kind) in [
+        ("$vm_gpu_device", "GPU device"),
+        ("$vm_gpu_queue", "GPU queue"),
+        ("$vm_window", "window"),
+        ("$vm_frame", "frame"),
+    ] {
+        let mut s = VmSession::with_host_mode(HostMode::Deterministic);
+        s.program.load(&adder_module_program("App"));
+        let root = Name::new("App", "tag");
+        let handle = s
+            .heap
+            .construct(tag, vec![Value::Int64(7)])
+            .expect("handle");
+        let record = s
+            .heap
+            .record(vec![("resource".into(), handle)])
+            .expect("record");
+        s.persistent.globals.insert(root.clone(), record);
+        let err = s.save_image(None).expect_err("live graphics resource");
+        assert!(err.to_string().contains("App.tag.resource"), "{err}");
+        let (image, lost) = super::save_session_image_lossy(&s, None).expect("lossy");
+        assert_eq!(lost[&root], kind);
+        let bytes = image.encode().expect("encode");
+        assert!(!bytes.windows(tag.len()).any(|w| w == tag.as_bytes()));
+        VmImage::decode(&bytes).expect("lossy reload");
+        s.shutdown().expect("shutdown");
+    }
+}

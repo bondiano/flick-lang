@@ -1,7 +1,24 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 
-import { findIife, stripComments } from "./no-iife.mjs";
+import { findIife, rustFiles, stripComments } from "./no-iife.mjs";
+
+test("the repository scan skips only the root docs/research tree", (t) => {
+  const repo = mkdtempSync(path.join(tmpdir(), "flick-style-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const kept = ["docs/tour", "examples/research", "examples/docs/research"];
+  for (const dir of [...kept, "docs/research/notes"]) {
+    mkdirSync(path.join(repo, dir), { recursive: true });
+    writeFileSync(path.join(repo, dir, "sample.rs"), "");
+  }
+  assert.deepEqual(
+    rustFiles(repo).sort(),
+    kept.map((dir) => path.join(repo, dir, "sample.rs")).sort(),
+  );
+});
 
 test("flags a block IIFE used as try/finally", () => {
   const src = `fn f() -> Result<i32, ()> {

@@ -1,7 +1,6 @@
 //! Project auto-loading, `:load <file>`, and `:module <M>` on [`VmReplEngine`].
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -9,13 +8,15 @@ use flick_core::diagnostics::Diagnostic;
 use flick_core::iface::{Interface, Namespace};
 use flick_core::ir::ItemKind;
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::project::{self, Compilation, Compiled, Project, normalize};
+use flick_core::project::{self, Compilation, Compiled, normalize};
 use flick_core::repl::{PrintOptions, Session, render_diagnostics};
 use flick_core::source::SourceMap;
 use flick_core::types::Type;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
 use flick_vm::session::{AddedBinding, EvalOutcome, SwapDefinitionsRequest};
 
+pub use super::backend_prepare::discover_project_roots;
+pub use super::config::ProjectContext;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
 use super::output::accelerate_list_range;
@@ -23,24 +24,6 @@ use super::vm_engine::VmReplEngine;
 use super::vm_errors;
 use crate::sources::{self, FsHost};
 use crate::vm::lower;
-
-/// Project discovery parameters captured when launching a VM REPL session.
-#[derive(Debug, Clone)]
-pub struct ProjectContext {
-    /// Working directory for discovering `flick.toml` and resolving relative `:load` paths.
-    pub start_dir: PathBuf,
-    /// Optional explicit `--project <path>` override.
-    pub explicit_project: Option<PathBuf>,
-}
-
-impl Default for ProjectContext {
-    fn default() -> Self {
-        Self {
-            start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
-            explicit_project: None,
-        }
-    }
-}
 
 /// Project, reload, and `let!` replay state owned by [`VmReplEngine`].
 #[derive(Default)]
@@ -51,6 +34,7 @@ pub(super) struct VmProjectState {
     pub(super) replay_notices: Vec<String>,
     pub(super) startup_notice: Option<String>,
     pub(super) startup_error: Option<String>,
+    pub(super) startup_fatal: bool,
     pub(super) startup_diagnostics: Vec<Diagnostic>,
     pub(super) loaded_files: Vec<PathBuf>,
     pub(super) let_bang_sources: BTreeMap<String, String>,
@@ -71,6 +55,7 @@ impl VmReplEngine {
         config: ReplHostConfig,
     ) -> Self {
         let mut engine = Self::with_host_config(print_options, config);
+        engine.host.session_mut().set_runtime(context.runtime);
         let host = FsHost::without_backends_in(context.start_dir.clone());
         let mut sources = SourceMap::default();
         let discovered = project::discover(
@@ -79,12 +64,15 @@ impl VmReplEngine {
             &context.start_dir,
             context.explicit_project.as_deref(),
         );
+        let explicit_requested = context.explicit_project.is_some();
         engine.project_state.context = Some(context);
         match discovered {
             Ok(Some(project)) => {
                 let roots = discover_project_roots(&project);
+                let tests = sources::test_files(&project);
                 let host_arc = Arc::new(host);
                 engine.session = Session::with_project(project, sources, host_arc, "vm");
+                engine.session.set_test_roots(&tests);
                 match engine.session.prepare_project_files(&roots) {
                     Ok(prepared) => {
                         if let Err(err) =
@@ -126,6 +114,7 @@ impl VmReplEngine {
             Err(diagnostic) => {
                 let rendered = render_diagnostics(&sources, &[diagnostic], print_options.color);
                 engine.project_state.startup_error = Some(rendered.clone());
+                engine.project_state.startup_fatal = explicit_requested;
                 engine.project_state.startup_notice = Some(rendered);
                 engine.session = Session::with_host(Arc::new(host), "vm");
             }
@@ -226,41 +215,31 @@ impl VmReplEngine {
         }
     }
 
-    fn resolve_load_path(&self, raw: &str) -> PathBuf {
-        let p = Path::new(raw);
+    pub(super) fn resolve_load_path_buf(&self, p: &Path) -> PathBuf {
         if p.is_absolute() {
             return normalize(p);
         }
-        let base = self
-            .project_state
-            .context
-            .as_ref()
-            .map_or_else(|| Path::new("."), |c| c.start_dir.as_path());
-        normalize(&base.join(p))
+        let discovered = self
+            .session
+            .has_external_project()
+            .then(|| self.session.project().root.as_path());
+        if let Some(ctx) = self.project_state.context.as_ref() {
+            ctx.resolve_relative_path(p, discovered)
+        } else if let Some(root) = discovered {
+            let candidate = normalize(&root.join(p));
+            if candidate.exists() {
+                candidate
+            } else {
+                normalize(p)
+            }
+        } else {
+            normalize(p)
+        }
     }
-}
 
-/// Discovers all non-companion `.fl` source files under `project.source_root()`.
-pub fn discover_project_roots(project: &Project) -> Vec<PathBuf> {
-    let source_root = project.source_root();
-    if !source_root.is_dir() {
-        return Vec::new();
+    fn resolve_load_path(&self, raw: &str) -> PathBuf {
+        self.resolve_load_path_buf(Path::new(raw))
     }
-    let skip = sources::skip_dirs(Some(project));
-    let mut found = Vec::new();
-    sources::source_files_skipping(&source_root.to_string_lossy(), &skip, &mut found);
-    let mut paths: Vec<PathBuf> = found
-        .into_iter()
-        .map(PathBuf::from)
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("fl"))
-        })
-        .map(|p| normalize(&p))
-        .collect();
-    paths.sort();
-    paths.dedup();
-    paths
 }
 
 pub(super) fn collect_compilation_value_entries(
@@ -411,7 +390,7 @@ fn build_compiled_module_types(compiled: &Compiled) -> (Interface, Vec<(MemoryNa
     (view, schemes)
 }
 
-fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
+pub(super) fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
     let (view, schemes) = build_compiled_module_types(compiled);
     for (name, scheme) in schemes {
         host.register_binding_scheme(name, scheme);

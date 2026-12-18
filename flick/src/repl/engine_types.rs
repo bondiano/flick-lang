@@ -1,9 +1,16 @@
 //! Shared response, reload, timing, and diagnostic types for [`super::engine::ReplEngine`].
 
+use std::slice;
 use std::sync::Arc;
 
-use flick_core::diagnostics::{Diagnostic, Severity};
+use flick_core::diagnostics::{Diagnostic, Severity, render as diag_render};
 use flick_core::repl::{DependentPhrase, IncompatibleDef, ProjectRevision, ReplCompletion};
+use flick_core::source::SourceMap;
+
+/// Standard refusal returned by commands that mutate or reset session state
+/// while a phrase is paused at a CLI debugger breakpoint.
+pub(super) const PAUSED_SESSION_REFUSAL: &str =
+    "a phrase is paused: `:continue` or `:abort` it first";
 
 /// Thread-safe handle querying live-session completions while the interactive
 /// editor is waiting for input.
@@ -65,11 +72,18 @@ pub struct StructuredDiag {
     pub message: String,
     pub start: u32,
     pub end: u32,
+    /// Pre-rendered NDJSON line matching `flick --diagnostics json` when a
+    /// [`SourceMap`] was available at capture time.
+    pub json: Option<String>,
 }
 
-/// Converts compiler [`Diagnostic`]s into phrase-relative [`StructuredDiag`]s.
+/// Converts compiler [`Diagnostic`]s into phrase-relative [`StructuredDiag`]s
+/// together with canonical `--diagnostics json` lines rendered against `sources`.
 #[must_use]
-pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDiag> {
+pub fn extract_structured_diags_with_sources(
+    sources: &SourceMap,
+    diagnostics: &[Diagnostic],
+) -> Vec<StructuredDiag> {
     diagnostics
         .iter()
         .map(|d| {
@@ -79,15 +93,49 @@ pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDia
                 Severity::Warning => "warning",
                 Severity::Note => "note",
             };
+            let json = diag_render::render_json(sources, slice::from_ref(d))
+                .trim_end_matches('\n')
+                .to_owned();
             StructuredDiag {
                 code: d.code.to_string(),
                 severity,
                 message: d.message.clone(),
                 start,
                 end,
+                json: Some(json),
             }
         })
         .collect()
+}
+
+/// Converts compiler [`Diagnostic`]s into phrase-relative [`StructuredDiag`]s.
+#[must_use]
+#[allow(dead_code)]
+pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDiag> {
+    diagnostics
+        .iter()
+        .map(|d| {
+            let (start, end) = d.span.map_or((0, 0), |s| (s.start, s.end));
+            StructuredDiag {
+                code: d.code.to_string(),
+                severity: severity_name(d.severity),
+                message: d.message.clone(),
+                start,
+                end,
+                json: None,
+            }
+        })
+        .collect()
+}
+
+/// The protocol name of a diagnostic severity.
+#[must_use]
+pub const fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    }
 }
 
 /// Wall-clock timing breakdown reported for the most recent evaluated phrase.

@@ -286,52 +286,21 @@ impl Checker<'_> {
         .then_some((entity.module, entity.name))
     }
 
+    /// The constraints of a context, quantified ones included.
     pub fn constraints(&mut self, node: &Node, free: Free) -> Vec<Type> {
-        self.constraints_in(node, free, true)
-    }
-
-    /// Class superclass constraints, where quantified `(forall ... => H)` forms
-    /// are permitted.
-    pub(in crate::types) fn superclass_constraints(
-        &mut self,
-        node: &Node,
-        free: Free,
-    ) -> Vec<Type> {
-        self.constraints_in(node, free, true)
-    }
-
-    /// GADT constructor held constraints, where quantified constraints are
-    /// rejected.
-    pub(in crate::types) fn gadt_constraints(&mut self, node: &Node, free: Free) -> Vec<Type> {
-        self.constraints_in(node, free, false)
-    }
-
-    fn constraints_in(&mut self, node: &Node, free: Free, allow_quantified: bool) -> Vec<Type> {
         match node.kind {
-            K::TupleType => node
-                .nodes()
-                .flat_map(|c| self.single_constraint(c, free, allow_quantified))
-                .collect(),
+            K::TupleType => node.nodes().map(|c| self.constraint(c, free)).collect(),
             K::ParenType => node
                 .nodes()
-                .flat_map(|c| self.constraints_in(c, free, allow_quantified))
+                .flat_map(|c| self.constraints(c, free))
                 .collect(),
-            _ => self.single_constraint(node, free, allow_quantified),
+            _ => vec![self.constraint(node, free)],
         }
     }
 
-    fn single_constraint(&mut self, node: &Node, free: Free, allow_quantified: bool) -> Vec<Type> {
-        let ty = self.ty(node, &Kind::Constraint, free);
-        if !allow_quantified && matches!(ty, Type::Forall { .. }) {
-            let shown = self.show_exact(&ty);
-            self.error(
-                codes::T002,
-                self.span(node),
-                format!("quantified constraint `{shown}` is not allowed on a GADT constructor"),
-            );
-            return vec![Type::Error];
-        }
-        vec![ty]
+    fn constraint(&mut self, node: &Node, free: Free) -> Type {
+        self.nested_quantified_head(node);
+        self.ty(node, &Kind::Constraint, free)
     }
 }
 

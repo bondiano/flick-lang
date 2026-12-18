@@ -22,6 +22,7 @@ codegen/eval_order
 codegen/local_functions
 codegen/local_generic
 codegen/bounded_buffer
+codegen/implicit_regions
 codegen/local_array
 codegen/local_row_spread
 codegen/local_state_counter
@@ -86,6 +87,7 @@ codegen/numbers
 codegen/do_notation
 codegen/applicative_do
 codegen/classes
+codegen/quantified_canonicalization
 codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_compose_t
@@ -113,6 +115,8 @@ codegen/category_classes
 codegen/effect_sets
 codegen/given_shadow
 codegen/implicit
+codegen/conversions
+codegen/result_from_question
 codegen/instance_names
 codegen/known_contexts
 codegen/known_defaults
@@ -152,3 +156,6 @@ codegen/known_projections
 codegen/record_spread
 codegen/use_callbacks
 codegen/operation_hoist_providers
+codegen/fusion
+codegen/transient_sessions
+stdlib/effect/trie

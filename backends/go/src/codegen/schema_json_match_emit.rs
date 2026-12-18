@@ -68,6 +68,7 @@ impl<'a> Gen<'a> {
                 self.emit(docvec![self.a, *r, " = ", v]);
             }
             ArmOut::Discard => self.discard(body),
+            ArmOut::Linear(..) => unreachable!("schema match never runs in linear mode"),
         }
     }
 
@@ -312,6 +313,7 @@ impl<'a> Gen<'a> {
                     g.emit(docvec![a, *r, " = ", v]);
                 }
                 ArmOut::Discard => g.emit(docvec![a, "_ = ", t_val]),
+                ArmOut::Linear(..) => unreachable!("schema match never runs in linear mode"),
             }
         });
         let (else_stmts, ()) = self.block(|g| {

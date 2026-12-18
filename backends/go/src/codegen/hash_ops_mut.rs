@@ -269,7 +269,7 @@ impl<'a> Gen<'a> {
         })
     }
 
-    fn compile_cb3(
+    pub(super) fn compile_cb3(
         &mut self,
         cb_expr: &Expr,
         p_tys: &[Option<GoType>; 3],

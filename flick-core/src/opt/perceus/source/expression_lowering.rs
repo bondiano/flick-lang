@@ -176,15 +176,10 @@ impl Lower<'_> {
                 block.emit(Operation::Dictionary { entries }, span)
             }
             ExprKind::RecordOverlay(left, right) => {
-                self.record_overlay(left, right, env, block, span)
+                self.record_overlay(expr, left, right, env, block, span)
             }
             ExprKind::Update(object, fields) => {
-                let object = self.expr(object, env, block)?;
-                let fields = fields
-                    .iter()
-                    .map(|(label, value)| Ok((label.clone(), self.expr(value, env, block)?)))
-                    .collect::<Result<_, LowerError>>()?;
-                block.emit(Operation::Update { object, fields }, span)
+                self.lower_record_update(expr, object, fields, env, block, span)
             }
             ExprKind::Field(object, field) => {
                 let slot = if self.aggregates.specialize_record_reads {
@@ -390,128 +385,5 @@ impl Lower<'_> {
         } else {
             self.expr(&value, env, block)
         }
-    }
-
-    fn try_saturated_queue_intrinsic(
-        &mut self,
-        expr: &Expr,
-        env: &Env,
-        block: &mut Code,
-        span: Span,
-    ) -> Result<Option<Local>, LowerError> {
-        let mut args = Vec::new();
-        let mut head = expr;
-        while let ExprKind::App {
-            func,
-            arg,
-            arg_first,
-            ..
-        } = &head.kind
-        {
-            if *arg_first {
-                return Ok(None);
-            }
-            args.push(arg.as_ref());
-            head = func;
-        }
-        let ExprKind::Global { module, name, .. } = &head.kind else {
-            return Ok(None);
-        };
-        if module != "$rt" {
-            return Ok(None);
-        }
-        let Some(op_name) = name.strip_prefix("Queue.") else {
-            return Ok(None);
-        };
-        let Some(op) = std_ext_rt::queue_intrinsic_by_name(op_name) else {
-            return Ok(None);
-        };
-        let kind = Intrinsic::Queue(op);
-        if args.len() != kind.arity() {
-            return Ok(None);
-        }
-        args.reverse();
-        let mut lowered = Vec::with_capacity(args.len());
-        for arg in args {
-            lowered.push(self.expr(arg, env, block)?);
-        }
-        let out = block.emit(
-            Operation::Intrinsic {
-                kind,
-                args: lowered,
-            },
-            span,
-        )?;
-        Ok(Some(out))
-    }
-
-    fn try_saturated_list_get(
-        &mut self,
-        expr: &Expr,
-        env: &Env,
-        block: &mut Code,
-        span: Span,
-    ) -> Result<Option<Local>, LowerError> {
-        use flick_ir::ForeignMode;
-        use lazy_scope::has_standard_shape;
-        use memory::{ListIntrinsic, StringIntrinsic};
-
-        let ExprKind::App {
-            func: inner,
-            arg: arg1,
-            arg_first: arg1_first,
-            ..
-        } = &expr.kind
-        else {
-            return Ok(None);
-        };
-        let ExprKind::App {
-            func: head,
-            arg: arg0,
-            ..
-        } = &inner.kind
-        else {
-            return Ok(None);
-        };
-        let ExprKind::Global { module, name, .. } = &head.kind else {
-            return Ok(None);
-        };
-        let Some(ItemKind::Foreign(value)) = self
-            .sources
-            .get(&Name::new(module, name))
-            .map(|item| &item.kind)
-        else {
-            return Ok(None);
-        };
-        if value.mode != ForeignMode::Pure
-            || value.dicts != 0
-            || value.stages.len() != 2
-            || !has_standard_shape(value)
-        {
-            return Ok(None);
-        }
-        let kind = match value.binding.module_export() {
-            Some(("flick:rt", "listGet")) => Intrinsic::List(ListIntrinsic::Get),
-            Some(("flick:String", "charCodeAt" | "flickCharCodeAt")) => {
-                Intrinsic::String(StringIntrinsic::CharCodeAt)
-            }
-            _ => return Ok(None),
-        };
-        let (l0, l1) = if *arg1_first {
-            let l1 = self.expr(arg1, env, block)?;
-            (self.expr(arg0, env, block)?, l1)
-        } else {
-            let l0 = self.expr(arg0, env, block)?;
-            (l0, self.expr(arg1, env, block)?)
-        };
-        block
-            .emit(
-                Operation::Intrinsic {
-                    kind,
-                    args: vec![l0, l1],
-                },
-                span,
-            )
-            .map(Some)
     }
 }

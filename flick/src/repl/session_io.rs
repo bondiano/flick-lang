@@ -13,9 +13,9 @@ use flick_core::repl::split_fl_declarations;
 
 use super::dispatch::{dispatch_input, finish_response};
 use super::engine::{EngineResponse, ReplEngine};
+use super::transcript::{STASH_HEADER, is_directive, parse_transcript};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
-const STASH_HEADER: &str = "-- flick-repl-stash v1";
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// One raw submitted phrase or command captured for `:stash <path>`.
@@ -33,19 +33,74 @@ pub enum ImageCommand {
     Load(PathBuf),
 }
 
+/// Splits command arguments supporting `'...'` and `"..."` quoting while
+/// preserving backslashes verbatim (for Windows paths).
+fn split_quoted_args(spec: &str) -> Result<Vec<String>, String> {
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut in_token = false;
+    let mut quote: Option<char> = None;
+    for ch in spec.chars() {
+        match (quote, ch) {
+            (Some(q), c) if c == q => quote = None,
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                in_token = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if in_token {
+                    parts.push(mem::take(&mut cur));
+                    in_token = false;
+                }
+            }
+            (_, c) => {
+                cur.push(c);
+                in_token = true;
+            }
+        }
+    }
+    if let Some(q) = quote {
+        return Err(format!("unterminated `{q}` quote in arguments"));
+    }
+    if in_token {
+        parts.push(cur);
+    }
+    Ok(parts)
+}
+
+/// Parses a single path argument for `:stash <path>` / `:load <path>`,
+/// unquoting `"..."` or `'...'` paths while preserving unquoted paths with
+/// spaces and Windows backslashes.
+pub(crate) fn parse_path_arg(rest: &str, usage: &str) -> Result<PathBuf, String> {
+    let trimmed = rest.trim();
+    if trimmed.is_empty() {
+        return Err(usage.to_owned());
+    }
+    if trimmed.starts_with('"') || trimmed.starts_with('\'') {
+        let parts = split_quoted_args(trimmed)?;
+        if parts.len() != 1 || parts[0].is_empty() {
+            return Err(usage.to_owned());
+        }
+        Ok(PathBuf::from(&parts[0]))
+    } else {
+        Ok(PathBuf::from(trimmed))
+    }
+}
+
 /// Parses `:save <path.fl> [Module.Name]`.
 pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
-    let mut parts = rest.split_whitespace();
-    let Some(path_str) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(path_str) = iter.next().filter(|s| !s.is_empty()) else {
         return Err("usage: :save <path.fl> [Module.Name]".to_owned());
     };
     let path = PathBuf::from(path_str);
-    let module_name = match parts.next() {
+    let module_name = match iter.next() {
         Some(explicit) => {
-            if parts.next().is_some() {
+            if iter.next().is_some() {
                 return Err("usage: :save <path.fl> [Module.Name]".to_owned());
             }
-            explicit.to_owned()
+            explicit
         }
         None => derive_module_name(&path),
     };
@@ -54,23 +109,37 @@ pub fn parse_save_args(rest: &str) -> Result<(PathBuf, String), String> {
 
 /// Parses `:image save <path.fvm>` or `:image load <path.fvm>`.
 pub fn parse_image_args(rest: &str) -> Result<ImageCommand, String> {
-    let mut parts = rest.split_whitespace();
-    let Some(sub) = parts.next() else {
+    let parts = split_quoted_args(rest)?;
+    let mut iter = parts.into_iter();
+    let Some(sub) = iter.next() else {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     };
-    let Some(path) = parts.next() else {
+    let Some(path) = iter.next().filter(|s| !s.is_empty()) else {
         return Err(format!("usage: :image {sub} <path.fvm>"));
     };
-    if parts.next().is_some() {
+    if iter.next().is_some() {
         return Err("usage: :image save <path.fvm> | :image load <path.fvm>".to_owned());
     }
-    match sub {
+    match sub.as_str() {
         "save" => Ok(ImageCommand::Save(PathBuf::from(path))),
         "load" => Ok(ImageCommand::Load(PathBuf::from(path))),
         other => Err(format!(
             "unknown `:image` subcommand `{other}` (expected `save` or `load`)"
         )),
     }
+}
+
+fn is_valid_module_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('.').all(|seg| {
+            seg.starts_with(|c: char| c.is_ascii_uppercase())
+                && seg.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
+}
+
+fn extract_loaded_module_name(msg: &str) -> Option<&str> {
+    let candidate = msg.strip_prefix("loaded ")?.split_whitespace().next()?;
+    is_valid_module_name(candidate).then_some(candidate)
 }
 
 /// Derives a valid `UpperCamel` Flick module name from a file path stem.
@@ -107,96 +176,75 @@ pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
     let mut phrase_num = 0usize;
     for entry in entries {
         out.push('\n');
-        if !entry.succeeded {
-            out.push_str("-- failed:\n");
-            for line in entry.input.lines() {
-                let _ = writeln!(out, "-- {line}");
-            }
-        } else if entry.is_command {
-            out.push_str("-- command:\n");
-            let _ = writeln!(out, "{}", entry.input.trim_end());
+        let body = entry.input.trim_end_matches(['\r', '\n']);
+        let lines: Vec<&str> = if body.is_empty() {
+            Vec::new()
         } else {
-            phrase_num += 1;
-            let _ = writeln!(out, "-- phrase {phrase_num}");
-            let _ = writeln!(out, "{}", entry.input.trim_end());
+            body.split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l))
+                .collect()
+        };
+        let (prefix, counted) = if entry.succeeded {
+            if entry.is_command {
+                out.push_str("-- command:");
+            } else {
+                phrase_num += 1;
+                let _ = write!(out, "-- phrase {phrase_num}");
+            }
+            ("", lines.len() > 1)
+        } else {
+            out.push_str("-- failed:");
+            ("-- ", false)
+        };
+        // A counted section is read as text, so lines that look like sections stay text.
+        if counted
+            || lines
+                .iter()
+                .any(|line| is_directive(&format!("{prefix}{line}")))
+        {
+            let _ = write!(out, " (lines: {})", lines.len());
+        }
+        out.push('\n');
+        for line in lines {
+            let _ = writeln!(out, "{prefix}{line}");
         }
     }
     out
 }
 
-/// Parses a `:stash` transcript into replayable phrases and commands, skipping
-/// failed entries and non-replayable meta-commands (`:stash`, `:save`, `:load`,
-/// `:edit`, `:quit`). Returns `None` when `text` is not a stash transcript.
+/// Parses a `:stash` transcript into state-restoring phrases and commands for
+/// `:load`, skipping failed entries and non-state commands. Returns `None`
+/// when `text` is not a stash transcript or fails to parse.
+#[cfg(test)]
 #[must_use]
-pub fn parse_stash(text: &str) -> Option<Vec<String>> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Section {
-        None,
-        Phrase,
-        Command,
-        Failed,
-    }
-
-    let first_non_empty = text.lines().find(|l| !l.trim().is_empty())?.trim();
-    if first_non_empty != STASH_HEADER {
-        return None;
-    }
-
-    let mut out = Vec::new();
-    let mut section = Section::None;
-    let mut buf = String::new();
-
-    let flush = |sec: Section, buf: &mut String, out: &mut Vec<String>| {
-        let trimmed = buf.trim();
-        if !trimmed.is_empty()
-            && matches!(sec, Section::Phrase | Section::Command)
-            && !is_non_replayable_command(trimmed)
-        {
-            out.push(trimmed.to_owned());
-        }
-        buf.clear();
-    };
-
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed == STASH_HEADER {
-            continue;
-        }
-        if trimmed.starts_with("-- phrase ") {
-            flush(section, &mut buf, &mut out);
-            section = Section::Phrase;
-            continue;
-        }
-        if trimmed == "-- command:" {
-            flush(section, &mut buf, &mut out);
-            section = Section::Command;
-            continue;
-        }
-        if trimmed == "-- failed:" {
-            flush(section, &mut buf, &mut out);
-            section = Section::Failed;
-            continue;
-        }
-        if section == Section::Failed {
-            continue;
-        }
-        if !buf.is_empty() {
-            buf.push('\n');
-        }
-        buf.push_str(line);
-    }
-    flush(section, &mut buf, &mut out);
-    Some(out)
-}
-
-fn is_non_replayable_command(input: &str) -> bool {
-    let cmd = input.split_whitespace().next().unwrap_or("");
-    matches!(
-        cmd,
-        ":stash" | ":save" | ":load" | ":edit" | ":quit" | ":q" | ":help" | ":h" | ":image"
+pub(crate) fn parse_stash(text: &str) -> Option<Vec<String>> {
+    let transcript = parse_transcript(text)?.ok()?;
+    Some(
+        transcript
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+            .map(str::to_owned)
+            .collect(),
     )
 }
 
+/// Returns `true` when a `:` REPL command mutates session state and should be
+/// replayed when `:load`ing a stashed transcript.
+#[must_use]
+pub(crate) fn is_replayable_command(input: &str) -> bool {
+    let mut parts = input.split_whitespace();
+    let Some(cmd) = parts.next() else {
+        return false;
+    };
+    let has_arg = parts.next().is_some();
+    match cmd {
+        ":handle" | ":provide" | ":redef" | ":migrate" | ":reload" | ":reload!" | ":restart" => {
+            true
+        }
+        ":set" | ":backend" | ":module" => has_arg,
+        _ => false,
+    }
+}
 /// Opens `initial` in a temp `.fl` file using `$VISUAL` then `$EDITOR`
 /// (defaulting to `vi`), returning `Ok(Some(edited))` only when the editor
 /// exits cleanly and the file content changed and is non-empty.
@@ -352,12 +400,13 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :stash <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let path = match parse_path_arg(rest, "usage: :stash <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
     if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
         && let Err(err) = fs::create_dir_all(parent)
@@ -395,12 +444,15 @@ where
     WOut: Write,
     WErr: Write,
 {
-    let path_str = rest.trim();
-    if path_str.is_empty() {
-        writeln!(stderr, "usage: :load <path>")?;
-        return Ok(record_err(state));
-    }
-    let path = PathBuf::from(path_str);
+    let raw_path = match parse_path_arg(rest, "usage: :load <path>") {
+        Ok(path) => path,
+        Err(msg) => {
+            writeln!(stderr, "{msg}")?;
+            return Ok(record_err(state));
+        }
+    };
+    let path = engine.resolve_load_path(&raw_path);
+    let path_str = path.to_string_lossy().into_owned();
     let content = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) => {
@@ -408,9 +460,28 @@ where
             return Ok(record_err(state));
         }
     };
-    if let Some(stashed) = parse_stash(&content) {
+    if let Some(parsed) = parse_transcript(&content) {
+        let stashed = match parsed {
+            Ok(transcript) if transcript.writes_files() => {
+                writeln!(
+                    stderr,
+                    "`{}` sets up project files, which `:load` does not write; run it with `flick repl --replay {}`",
+                    path.display(),
+                    path.display()
+                )?;
+                return Ok(record_err(state));
+            }
+            Ok(transcript) => transcript,
+            Err(err) => {
+                writeln!(stderr, "{}", err.describe(&path))?;
+                return Ok(record_err(state));
+            }
+        };
         let mut loaded = 0usize;
-        for entry in &stashed {
+        for entry in stashed
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+        {
             let reader = confirm_reader
                 .as_mut()
                 .map(|r| &mut **r as &mut dyn BufRead);
@@ -426,7 +497,7 @@ where
         return Ok(DispatchOutcome::Continue);
     }
 
-    let response = engine.load_file(path_str);
+    let response = engine.load_file(&path_str);
     let unsupported = matches!(
         &response,
         EngineResponse::Error { message, .. } if message.contains("is not supported by this REPL engine")
@@ -436,15 +507,14 @@ where
             result: Some(ref msg),
             ..
         } = response
-            && let Some(mod_name) = msg.strip_prefix("loaded ").map(str::trim)
-            && !mod_name.is_empty()
+            && let Some(mod_name) = extract_loaded_module_name(msg)
         {
             let _ = engine.eval(
                 &format!("import {mod_name} exposing (..)"),
                 Arc::clone(interrupt),
             );
         }
-        return finish_response(response, None, state, stdout, stderr);
+        return finish_response(engine, response, None, state, stdout, stderr);
     }
 
     let entries = match split_fl_declarations(&content) {

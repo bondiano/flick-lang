@@ -17,10 +17,13 @@ mod structural;
 
 pub(super) use block::{bind_poly_fun, bind_rec_group};
 
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::rc::Rc;
 
 use flick_ir::{Expr, ExprKind, Param, Stage, Stmt};
 
+use super::telemetry::{BodyKey, EvalTelemetry};
 use super::value::{
     CLOSURE_BYTES, Callable, DictEnv, DictValue, Env, SLOT_BYTES, Value, empty_dicts, empty_fields,
     empty_values, rc_str,
@@ -30,6 +33,8 @@ use crate::Known;
 use frame::{BlockKind, Control, Frame, FrameKind, RecordTarget, UnaryOp};
 use ops::fields_bytes;
 
+type BodyLabelMap = HashMap<*const Expr, BodyKey, BuildHasherDefault<DefaultHasher>>;
+
 pub(super) struct Machine<'a, 'b> {
     defs: &'a DefTable,
     lang: &'a Known<'a>,
@@ -38,6 +43,10 @@ pub(super) struct Machine<'a, 'b> {
     frames: Vec<Frame<'a>>,
     active_globals: Vec<&'a Expr>,
     export_safe: bool,
+    peak_depth: u32,
+    body_labels: Option<&'b BodyLabelMap>,
+    telemetry: Option<&'b mut EvalTelemetry>,
+    body_stack: Vec<(usize, BodyKey)>,
 }
 
 impl<'a, 'b> Machine<'a, 'b> {
@@ -47,6 +56,17 @@ impl<'a, 'b> Machine<'a, 'b> {
         primitives: &'b dyn PrimitiveEval,
         budget: &'b mut EvalBudget,
     ) -> Self {
+        Self::new_with_telemetry(defs, lang, primitives, budget, None, None)
+    }
+
+    pub(super) fn new_with_telemetry(
+        defs: &'a DefTable,
+        lang: &'a Known<'a>,
+        primitives: &'b dyn PrimitiveEval,
+        budget: &'b mut EvalBudget,
+        body_labels: Option<&'b BodyLabelMap>,
+        telemetry: Option<&'b mut EvalTelemetry>,
+    ) -> Self {
         Machine {
             defs,
             lang,
@@ -55,6 +75,10 @@ impl<'a, 'b> Machine<'a, 'b> {
             frames: Vec::new(),
             active_globals: Vec::new(),
             export_safe: true,
+            peak_depth: 0,
+            body_labels,
+            telemetry,
+            body_stack: Vec::new(),
         }
     }
 
@@ -62,7 +86,52 @@ impl<'a, 'b> Machine<'a, 'b> {
     fn push_frame(&mut self, kind: FrameKind<'a>, env: Env<'a>) -> Result<(), StopReason> {
         self.budget.check_depth(self.frames.len())?;
         self.frames.push(Frame { kind, env });
+        let depth = u32::try_from(self.frames.len()).unwrap_or(u32::MAX);
+        if depth > self.peak_depth {
+            self.peak_depth = depth;
+        }
         Ok(())
+    }
+
+    pub(super) fn record_body_enter(&mut self, body: &'a Expr) {
+        if self.telemetry.is_none() {
+            return;
+        }
+        self.record_body_enter_cold(body);
+    }
+
+    #[inline(never)]
+    fn record_body_enter_cold(&mut self, body: &'a Expr) {
+        let Some(telemetry) = self.telemetry.as_deref_mut() else {
+            return;
+        };
+        let key = self
+            .body_labels
+            .and_then(|labels| labels.get(&(&raw const *body)).cloned())
+            .unwrap_or_else(|| BodyKey::Closure {
+                file: body.span.file.index(),
+                start: body.span.start,
+                end: body.span.end,
+            });
+        telemetry.record_body_call(key.clone());
+        let depth = self.frames.len();
+        while self.body_stack.last().is_some_and(|(d, _)| *d >= depth) {
+            self.body_stack.pop();
+        }
+        self.body_stack.push((depth, key));
+    }
+
+    #[inline(never)]
+    fn record_active_body_step(&mut self) {
+        let depth = self.frames.len();
+        while self.body_stack.last().is_some_and(|(d, _)| *d > depth) {
+            self.body_stack.pop();
+        }
+        if let (Some(telemetry), Some((_, key))) =
+            (self.telemetry.as_deref_mut(), self.body_stack.last())
+        {
+            telemetry.record_body_step(key);
+        }
     }
 
     /// Reuses a top-of-stack `CallBoundary` for tail calls, or pushes a new one
@@ -164,11 +233,20 @@ impl<'a, 'b> Machine<'a, 'b> {
     }
 
     pub(super) fn run(
-        mut self,
+        self,
         expr: &'a Expr,
         env: Env<'a>,
         dict_env: &DictEnv<'a>,
     ) -> EvalOutcome<'a> {
+        self.run_with_peak(expr, env, dict_env).0
+    }
+
+    pub(super) fn run_with_peak(
+        mut self,
+        expr: &'a Expr,
+        env: Env<'a>,
+        dict_env: &DictEnv<'a>,
+    ) -> (EvalOutcome<'a>, u32) {
         let env = if dict_env.is_empty() {
             env
         } else {
@@ -177,18 +255,21 @@ impl<'a, 'b> Machine<'a, 'b> {
         let mut control = Control::Eval { expr, env };
         loop {
             if let Err(reason) = self.budget.charge_steps(1) {
-                return EvalOutcome::Stopped(reason);
+                return (EvalOutcome::Stopped(reason), self.peak_depth);
+            }
+            if self.telemetry.is_some() {
+                self.record_active_body_step();
             }
             let next = match control {
                 Control::Eval { expr, env } => self.step_eval(expr, env),
                 Control::Return(val) => match self.frames.pop() {
                     Some(frame) => self.step_return(frame, val),
-                    None => return EvalOutcome::Known(val),
+                    None => return (EvalOutcome::Known(val), self.peak_depth),
                 },
             };
             match next {
                 Ok(c) => control = c,
-                Err(reason) => return EvalOutcome::Stopped(reason),
+                Err(reason) => return (EvalOutcome::Stopped(reason), self.peak_depth),
             }
         }
     }

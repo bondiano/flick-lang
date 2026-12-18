@@ -22,6 +22,9 @@ Finding names and documentation
   :t <expr>              Show the type of an expression (:type)
   :k <type>              Show the kind of a type (:kind)
   :i <name>              Inspect a name, its definition, and instances (:info)
+  :deps <name>           List the definitions a value uses directly
+  :dependents <name>     List the definitions and phrases that use a value directly
+  :impact <name>         Trace an edit of a value to every definition and phrase it reaches
 
 Inspecting and debugging code
   :bc [flags] <phrase>   Browse VM bytecode (:bytecode)
@@ -69,6 +72,11 @@ Files and session settings
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :watch <expr>          Pin a pure project expression, refreshed on reload
+  :watches / :unwatch <n>
+                         List pinned expressions or unpin one
+  :test [--list] [--filter TEXT] [--seed N] [PATHS]
+                         Run the project's tests of the accepted revision
   :module [M|-]          Focus a module or reset focus
   :redef <decl>          Hot-swap an existing definition
   :migrate <cell> <fn>   Atomically migrate the contents of a live cell

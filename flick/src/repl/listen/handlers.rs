@@ -1,22 +1,24 @@
 //! JSON-RPC request handlers and file/region span mapping for `flick-repl/0.1` (`#1023`).
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
+use std::{fs, path};
 
-use flick_core::repl::SearchLimit;
+use flick_core::diagnostics::Severity;
+use flick_core::repl::BufferDiagnostic;
 use serde_json::{Value, json};
 
 use super::PROTOCOL_VERSION;
+use super::commands::{eval_phrase_or_command, try_inspect_command};
 use super::handlers_spans::{
     OriginSpan, collect_diagnostics, emit_output, extract_eval_source, format_eval_response,
     resolve_cursor_offset, split_value_and_type,
 };
-use super::hub::broadcast;
+use super::hub::{ERR_INTERNAL, broadcast};
 use super::phrase::{extract_top_level_phrases, phrase_at_line};
 use crate::lsp::protocol;
-use crate::repl::engine::{EngineResponse, ReplEngine};
+use crate::repl::engine::{EngineResponse, ReplEngine, severity_name};
 
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_METHOD_NOT_FOUND: i64 = -32601;
@@ -30,6 +32,7 @@ pub(super) fn handle_describe<E: ReplEngine>(engine: &E) -> Value {
         "capabilities": {
             "eval": true,
             "evalBuffer": true,
+            "checkBuffer": true,
             "phraseAt": true,
             "complete": true,
             "typeAt": true,
@@ -64,21 +67,6 @@ pub(super) fn handle_eval<E: ReplEngine>(
     let payload = format_eval_response(engine, &phrase, origin.as_ref(), response, clients);
     broadcast_idle_state(clients, engine.backend_name(), interrupted);
     Ok(payload)
-}
-
-fn eval_phrase_or_command<E: ReplEngine>(
-    engine: &mut E,
-    phrase: &str,
-    interrupt: Arc<AtomicBool>,
-) -> EngineResponse {
-    let trimmed = phrase.trim();
-    if let Some(rest) = trimmed.strip_prefix(":handle ") {
-        engine.handle(rest.trim(), interrupt)
-    } else if let Some(rest) = trimmed.strip_prefix(":provide ") {
-        engine.provide(rest.trim(), interrupt)
-    } else {
-        engine.eval(trimmed, interrupt)
-    }
 }
 
 pub(super) fn handle_eval_buffer<E: ReplEngine>(
@@ -165,6 +153,54 @@ pub(super) fn handle_eval_buffer<E: ReplEngine>(
         "results": all_results,
         "diagnostics": all_diags,
     }))
+}
+
+/// Checks an unsaved buffer against the accepted project revision without
+/// running it; the reply names the buffer version so a client can drop a
+/// reply to an older version.
+pub(super) fn handle_check_buffer<E: ReplEngine>(
+    engine: &mut E,
+    params: &Value,
+) -> Result<Value, (i64, String)> {
+    let file = params.get("file").and_then(Value::as_str);
+    let version = params.get("version").and_then(Value::as_i64);
+    let text = params.get("text").and_then(Value::as_str);
+    let (Some(file), Some(version), Some(text)) = (file, version, text) else {
+        return Err((
+            ERR_INVALID_PARAMS,
+            "`checkBuffer` requires `file`, an integer `version` and `text`".to_owned(),
+        ));
+    };
+    // spelled as project discovery spells its files, symlinks kept
+    let path = path::absolute(file)
+        .map_err(|err| (ERR_INVALID_PARAMS, format!("bad `file` `{file}`: {err}")))?;
+    let checked = engine
+        .check_buffer(&path, text)
+        .map_err(|err| (ERR_INTERNAL, err))?;
+    let ok = !(checked.diagnostics.iter()).any(|d| d.severity == Severity::Error);
+    let diagnostics: Vec<Value> = (checked.diagnostics.iter())
+        .map(|d| buffer_diagnostic(d, file))
+        .collect();
+    Ok(json!({
+        "ok": ok,
+        "file": file,
+        "version": version,
+        "revision": checked.revision.as_u64(),
+        "diagnostics": diagnostics,
+    }))
+}
+
+fn buffer_diagnostic(d: &BufferDiagnostic, buffer: &str) -> Value {
+    let position = |(line, character): (u32, u32)| json!({ "line": line, "character": character });
+    json!({
+        "code": d.code,
+        "severity": severity_name(d.severity),
+        "message": d.message,
+        "file": d.file.as_deref().unwrap_or(buffer),
+        "line": d.start.0 + 1,
+        "column": d.start.1 + 1,
+        "range": { "start": position(d.start), "end": position(d.end) },
+    })
 }
 
 fn read_buffer_source(params: &Value) -> Result<(Option<String>, String), (i64, String)> {
@@ -309,26 +345,9 @@ pub(super) fn handle_inspect<E: ReplEngine>(
         .and_then(Value::as_str)
         .ok_or_else(|| (ERR_INVALID_PARAMS, "`inspect` requires `kind`".to_owned()))?;
     let target = params.get("target").and_then(Value::as_str).unwrap_or("");
-    let resp = match kind {
-        "type" | ":t" | ":type" => engine.type_of(target),
-        "kind" | ":k" | ":kind" => engine.kind_of(target),
-        "info" | ":i" | ":info" => engine.info_of(target),
-        "browse" | ":browse" | ":b" => engine.browse(target),
-        "doc" | ":doc" => engine.doc_of(target),
-        "search" | ":search" => {
-            let limit = if params.get("all").and_then(Value::as_bool).unwrap_or(false) {
-                SearchLimit::All
-            } else {
-                SearchLimit::Default
-            };
-            engine.search(target, limit)
-        }
-        other => {
-            return Err((
-                ERR_INVALID_PARAMS,
-                format!("unknown inspect kind `{other}`"),
-            ));
-        }
+    let all_param = params.get("all").and_then(Value::as_bool).unwrap_or(false);
+    let Some(resp) = try_inspect_command(engine, kind, target, all_param) else {
+        return Err((ERR_INVALID_PARAMS, format!("unknown inspect kind `{kind}`")));
     };
     Ok(match resp {
         EngineResponse::Output { stdout, result } => json!({

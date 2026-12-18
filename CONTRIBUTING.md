@@ -48,7 +48,7 @@ errors and time-zone names differently.
 | [`flick-core`](./flick-core/) | Shared compiler, proof/contract solver and language-server core (`L0`–`L6` internal layer DAG) |
 | [`flick-diagnostics`](./flick-diagnostics/) | Source files, spans and diagnostics: codes, explanations, fixes and their renderings |
 | [`flick-syntax`](./flick-syntax/) | The lexer and parser: a lossless concrete tree and its AST view |
-| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.26.0`), ownership/memory IR, binary/JSON codecs and structural validator |
+| [`flick-ir`](./flick-ir/) | Portable typed IR (`0.28.0`), ownership/memory IR, binary/JSON codecs and structural validator |
 | [`flick-ffi`](./flick-ffi/) | Bindings generated from `.d.ts` declarations and the check of reviewed bindings |
 | [`flick-pretty`](./flick-pretty/) | Wadler-style layout pretty printer shared by the formatter and code generators |
 | [`flick-plugin`](./flick-plugin/) | Authoring SDK and `flick:plugin@0.6.0` WIT world for compiler and IDE plugins |
@@ -89,7 +89,9 @@ capabilities with `--no-default-features --features <names>`.
 
 Shared in-memory project/configuration types, `Host`-backed source loading,
 type checking, diagnostics with their fixes in both renderings, TypeScript
-output and both debug/release profiles are available without defaults.
+output, both debug/release profiles, typed content addresses with their
+canonical CBOR and the host-provided verified `ContentStore` with its
+in-memory `MemoryHost` are available without defaults.
 Without `native-project`, build-time lexing removes documentation comments
 from the built-in sources, not user-program documentation or string contents.
 

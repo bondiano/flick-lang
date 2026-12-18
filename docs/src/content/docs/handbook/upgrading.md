@@ -30,6 +30,19 @@ Four functions now group related parameters into records. Use the argument order
 
 In the SDK, pass a `BindingSpec` after the source span to `Plugin.Quote.binding` and a `BodyScope` before the fold function and initial value to `Plugin.Ir.fold_bodies`. Migrate [plugin hooks](../../reference/plugins/) to request records and regenerate the entry module. The WIT contract is unchanged. The linter now warns at the fifth parameter by default. Give the `derive` export a [limit by qualified name](../../reference/project/).
 
+A GADT constructor may now hold a quantified constraint, and a premise of a
+quantified constraint may itself be quantified once
+([classes](../../reference/classes/)), so a carrier class that only held
+`forall a. Eq a => Eq (f a)` is no longer needed. Evidence a matched value
+holds is never merged with other evidence: a branch on a constructor that
+holds a plain constraint with a quantified superclass, in a function whose
+signature assumes the same quantified constraint, now reports
+[`FLICK-T115`](../../reference/errors/flick-t115/); drop the assumption from
+the signature. `flick check --fix` rewrites a nested
+`forall a. P => forall b. Q => H` to `forall a b. (P, Q) => H`. The portable
+IR is now `0.27.0`, and backend components and plugins built for `0.26.0`
+are rejected by version: rebuild them with this compiler.
+
 ## How to upgrade
 
 Build the compiler from a checkout of `main` (see
@@ -1174,6 +1187,21 @@ and tier 1 refuses its call with `FLICK-P012` unless the plugin is linked.
 `flick run`, `flick test` and the REPL do not load VM plugins yet, so a
 program that calls one runs only where an embedder links it. Existing Flick
 sources require no edits; a binding with another `from` is unchanged.
+
+## Plugins of the VM pass `Bytes` as buffers
+
+`flick:vm-plugin` 0.1.0 passes `Bytes` as buffers in the plugin's memory:
+the case `bytes` of `value` carries a `buffer`, a new case `owned-bytes`
+moves one, and `runtime` exports `adopt`, `take` and `release` (see
+[Plugins of the VM](../../reference/plugins/#plugins-of-the-vm)). A plugin
+built with `flick-plugin`'s `vm-guest` implements
+`flick_plugin::vm_guest::Plugin` and exports it with
+`flick_plugin::export_vm_plugin!` in place of the bindings' `Guest` and
+`export_component!`; its functions take `&str` names and `Value<'_>`
+arguments, whose `Bytes` is a `Cow<[u8]>`. Rebuild the component and its pin
+`vm-plugin.json`. An embedder's `PluginHost` implements `adopt`, `take` and
+`release`, and a JS plugin of `flick-vm-wasm` adds the methods of the same
+names; `PluginValue::Bytes` carries a `Buffer`. Flick sources need no edits.
 
 ## The VM debugger stops on breakpoints and failures
 

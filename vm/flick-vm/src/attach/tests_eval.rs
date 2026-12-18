@@ -21,7 +21,9 @@ use crate::sandbox::{CapabilitySet, ResourceLimits, SandboxConfig, verify_image_
 use crate::session::VmSession;
 use crate::stdlib::ConsoleSink;
 
-use super::tests::{RecordingSink, make_env_program, make_infinite_loop_program, make_int_program};
+use super::tests::{
+    RecordingSink, bind_loopback, make_env_program, make_infinite_loop_program, make_int_program,
+};
 use super::*;
 
 struct StopOnDrop(Arc<AtomicBool>);
@@ -42,7 +44,7 @@ fn safe_point_eval_enforces_fuel_capabilities_and_secret_free_swap_logs() {
     let config = AttachConfig::tcp("127.0.0.1:0", None)
         .with_sandbox(attach_sandbox)
         .with_diagnostics(Arc::clone(&sink) as Arc<dyn AttachDiagnosticSink>);
-    let server = AttachServer::bind(config).expect("bind server");
+    let server = bind_loopback(config);
     let (addr, token_path) = server.endpoint().tcp_info().expect("tcp");
     let token = fs::read_to_string(token_path)
         .expect("token")
@@ -237,7 +239,7 @@ fn interrupt_method_cancels_inflight_attach_eval_without_stopping_vm_session() {
         limits: ResourceLimits::unlimited().with_fuel(u64::MAX / 2),
     };
     let config = AttachConfig::tcp("127.0.0.1:0", None).with_sandbox(attach_sandbox);
-    let server = AttachServer::bind(config).expect("bind server");
+    let server = bind_loopback(config);
     let (addr, token_path) = server.endpoint().tcp_info().expect("tcp");
     let token = fs::read_to_string(token_path)
         .expect("token")
@@ -352,7 +354,7 @@ impl ConsoleSink for NullSink {
 #[test]
 fn attach_save_image_returns_verified_warm_image_runnable_on_engine_and_native() {
     let config = AttachConfig::tcp("127.0.0.1:0", None);
-    let server = AttachServer::bind(config).expect("bind server");
+    let server = bind_loopback(config);
     let (addr, token_path) = server.endpoint().tcp_info().expect("tcp");
     let token = fs::read_to_string(token_path)
         .expect("token")

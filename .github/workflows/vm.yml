@@ -33,13 +33,79 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just language-vm
       - run: just vm-cases
-      # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks
-      - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins
+      # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks;
+      # the bytes sample: boundary calls and payload copies of each call
+      - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin
       # `Vm.Sqlite` with SQLite linked in: files across processes and a Quickbin,
       # transactions, interruption and the file policy
       - run: cargo test -p flick-vm --features sqlite --test sqlite
       # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
       - run: just vm-embed
+
+  # The distribution checks build two CLIs and four standalone runtimes in
+  # the dev profile. Run them in parallel with the e2e language corpus.
+  vm-runtime-matrix:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: just vm-runtime-matrix
+
+  vm-graphics:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: vm-graphics
+      - name: Install software Vulkan adapter
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers
+          echo "FLICK_TEST_GPU=1" >> "$GITHUB_ENV"
+          echo "XDG_RUNTIME_DIR=$(mktemp -d)" >> "$GITHUB_ENV"
+      - name: Host graphics, window and input tests
+        run: cargo test --locked -p flick-vm-host --features window --lib
+      - name: Client runtime and sandbox
+        run: cargo test --locked -p flick-vm --no-default-features --features dist-client --lib --test sandbox --test graphics
+      - name: Build standalone client
+        run: cargo build --locked -p flick-vm --no-default-features --features dist-client --bin flick-vm
+
+  # native C FFI on macOS and Windows: the C-ABI library written in Rust
+  # (vm/tests/ffi-sample) on every tier, and the C99 fixture on macOS; Linux
+  # runs the same tests in ci.yml's `test (flick-vm)`
+  c-ffi:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      # the Flick sources inside the tests keep their LF line ends on windows
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p flick-vm --no-default-features --features ffi --test c_ffi_sample --test c_ffi --test c_ffi_callbacks --test c_ffi_safety
 
   # wasm32 VM build, dependency gate, gzipped size budget, and Node corpus + cooperative stepping harness
   vm-wasm:

@@ -155,6 +155,28 @@ describe("rt Node services (#1084)", () => {
     assert.equal(groupSignals.length, 1);
   });
 
+  it("keeps prefixless temporary files and directories inside the requested directory", async () => {
+    const base = await fs.mkdtemp(path.join(os.tmpdir(), "flick-fs-"));
+    try {
+      // If the parent becomes the mkdtemp prefix, a trailing X also triggers a Node warning.
+      const parent = path.join(base, "parentX");
+      await fs.mkdir(parent);
+      const ops = makeNodeFileSystemOps();
+      const exit = await root(() =>
+        withOwner(function* (): Run {
+          const file = String(yield ops.make_temp_file_scoped({ directory: some(parent), prefix: none, suffix: none }));
+          const dir = String(yield ops.make_temp_directory_scoped({ directory: some(parent), prefix: some("") }));
+          return [path.dirname(path.dirname(file)), path.dirname(dir)];
+        }),
+      );
+      assert.equal(exit.cause, undefined);
+      assert.deepEqual(exit.value, [parent, parent]);
+      assert.deepEqual(await fs.readdir(parent), []);
+    } finally {
+      await fs.rm(base, { recursive: true, force: true });
+    }
+  });
+
   it("interrupting read_alloc on an open File closes the FileHandle exactly once with no leaked handle", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "flick-fs-interrupt-"));
     const filePath = path.join(dir, "sample.bin");

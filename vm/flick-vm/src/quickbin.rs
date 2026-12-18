@@ -33,7 +33,7 @@ use crate::sandbox::{
 
 pub use quickbin_stamp::{
     RUNTIME_STAMP_BYTES, build_runtime_stamp, build_runtime_stamp_with_hashes, const_compiler_hash,
-    const_memory_ir_hash, verify_runtime_binary_stamp,
+    const_memory_ir_hash, runtime_from_binary, verify_runtime_binary_stamp,
 };
 
 /// Trailing 4-byte magic marker identifying a Quickbin executable.
@@ -213,14 +213,22 @@ pub fn pack_quickbin(
             "runtime binary already contains an appended quickbin payload".into(),
         ));
     }
-    verify_runtime_binary_stamp(runtime_bytes)?;
+    let runtime = runtime_from_binary(runtime_bytes)?;
     let decoded = VmImage::decode(image_bytes)?;
-    if decoded.entry().is_none() {
+    let Some(entry) = decoded.entry() else {
         return Err(ImageError::Corrupt(
             "cannot build standalone executable from VM image without a `main` entry".into(),
         ));
-    }
+    };
+    decoded
+        .check_runtime(runtime, entry)
+        .map_err(|err| ImageError::Vm(err.to_string()))?;
 
+    if decoded.needs_bridge(entry) {
+        return Err(ImageError::Vm(
+            "a self-contained Quickbin cannot depend on the Node.js host bridge. Run the .fvm with `--tier reference` instead".into(),
+        ));
+    }
     let meta = QuickbinMeta::from_policy(tier, sandbox)?;
     let mut meta_bytes = Vec::new();
     ciborium::into_writer(&meta, &mut meta_bytes)

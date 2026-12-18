@@ -2,20 +2,22 @@
 //! foreign item bound to inline code, as a build request carries them.
 
 use flick_backend::{InlineForeign, Span};
-use flick_ir::Program;
+use flick_ir::ProgramView;
 
-pub(crate) fn collect_inline_foreign(program: &Program) -> Vec<InlineForeign> {
+pub(crate) fn collect_inline_foreign(program: &ProgramView<'_>) -> Vec<InlineForeign> {
     let mut out = Vec::new();
-    for module in &program.modules {
+    for view in &program.modules {
+        let module = view.module;
         for preamble in &module.preambles {
+            let mapped = view.files.map_span(preamble.span);
             out.push(InlineForeign {
                 module: module.name.clone(),
                 name: None,
                 code: preamble.code.clone(),
                 span: Span {
-                    file: preamble.span.file.index(),
-                    start: preamble.span.start,
-                    end: preamble.span.end,
+                    file: mapped.file.index(),
+                    start: mapped.start,
+                    end: mapped.end,
                 },
             });
         }
@@ -23,14 +25,15 @@ pub(crate) fn collect_inline_foreign(program: &Program) -> Vec<InlineForeign> {
             if let flick_ir::ItemKind::Foreign(foreign) = &item.kind
                 && let flick_ir::Binding::Inline(inline) = &foreign.binding
             {
+                let mapped = view.files.map_span(inline.span);
                 out.push(InlineForeign {
                     module: module.name.clone(),
                     name: Some(foreign.name.clone()),
                     code: inline.code.clone(),
                     span: Span {
-                        file: inline.span.file.index(),
-                        start: inline.span.start,
-                        end: inline.span.end,
+                        file: mapped.file.index(),
+                        start: mapped.start,
+                        end: mapped.end,
                     },
                 });
             }

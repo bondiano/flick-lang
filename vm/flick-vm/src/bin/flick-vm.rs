@@ -22,6 +22,7 @@ mod cli {
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
     use flick_vm::runner::{StatsTarget, run_standalone_image, run_standalone_image_with_stats};
+    use flick_vm::runtime::{Distribution, Runtime};
     use flick_vm::sandbox::{Capability, SandboxConfig};
 
     #[used]
@@ -32,6 +33,7 @@ The standalone Flick virtual machine runtime
 
 Usage:
   flick-vm run [OPTIONS] <IMAGE> [-- <ARGS>...]
+  flick-vm --runtime-info   Print the compiled runtime inventory as JSON
   flick-vm --version
   flick-vm --help
 
@@ -42,7 +44,7 @@ Options for `run`:
   --vm-tier <TIER>       Select the VM tier: `reference` or `engine` (the default)
   --native <on|off>      Run the Engine with or without native code (on by default where built)
   --entry <MODULE>       Override the module whose `main` runs
-  --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`)
+  --deny <CAP>           Revoke a host capability (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`)
   --stats-json <PATH|->  Write deterministic execution counter JSON to `<PATH>` or stderr (`-`)
   -h, --help             Print help
   -V, --version          Print version";
@@ -81,6 +83,10 @@ Options for `run`:
             }
             Some("-V" | "--version") => {
                 println!("flick-vm {}", env!("CARGO_PKG_VERSION"));
+                ExitCode::SUCCESS
+            }
+            Some("--runtime-info") => {
+                println!("{}", Runtime::compiled().inventory());
                 ExitCode::SUCCESS
             }
             Some("run") => run_command(&raw_args[1..]),
@@ -243,6 +249,12 @@ Options for `run`:
             Some("reference") => VmExecTier::Reference,
             _ => native.map_or_else(VmExecTier::default_tier, VmExecTier::engine),
         };
+        if tier.native() && Runtime::compiled().distribution == Distribution::Mobile {
+            eprintln!(
+                "error: VM runtime `mobile` does not support `--native on`; use `--native off`"
+            );
+            return ExitCode::from(1);
+        }
         let Some(path) = image_path else {
             eprintln!("error: missing `<IMAGE>` path for `flick-vm run`\n\n{HELP}");
             return ExitCode::from(2);
@@ -286,5 +298,10 @@ use std::process::ExitCode;
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> ExitCode {
+    #[cfg(feature = "window")]
+    {
+        flick_vm::run_with_windows(cli::entry)
+    }
+    #[cfg(not(feature = "window"))]
     cli::entry()
 }

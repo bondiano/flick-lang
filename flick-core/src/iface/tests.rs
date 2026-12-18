@@ -222,6 +222,54 @@ fn rejects_other_versions_and_modules() {
 }
 
 #[test]
+fn rejects_schema_incompatible_future_and_legacy_versions_by_version() {
+    let future_unknown_form = format!(
+        r#"{{
+  "iface-version": {},
+  "compiler": "{}",
+  "module": "A",
+  "exports": [{{
+    "module": "A",
+    "namespace": "type",
+    "name": "FutureClass",
+    "decl": "class",
+    "definition": {{
+      "kind": "constraint",
+      "form": "future-quantified-form"
+    }}
+  }}]
+}}"#,
+        IFACE_VERSION + 1,
+        crate::VERSION
+    );
+    let err = read(future_unknown_form.as_bytes(), "A")
+        .expect_err("future schema with unknown form must fail by version");
+    assert!(
+        err.contains(&format!("`iface-version` {}", IFACE_VERSION + 1)),
+        "expected version mismatch error, got: {err}"
+    );
+
+    let legacy_missing_fields = r#"{
+  "iface-version": 51,
+  "compiler": "0.2.0",
+  "module": "A",
+  "exports": [{
+    "module": "A",
+    "namespace": "type",
+    "name": "Legacy",
+    "decl": "class",
+    "definition": { "legacy-removed-shape": true }
+  }]
+}"#;
+    let legacy_err = read(legacy_missing_fields.as_bytes(), "A")
+        .expect_err("legacy v51 with incompatible body must fail by version");
+    assert!(
+        legacy_err.contains("`iface-version` 51"),
+        "expected version mismatch error, got: {legacy_err}"
+    );
+}
+
+#[test]
 fn ownership_metadata_round_trips_in_iface_v47() {
     use crate::types::{Form, ModuleRequirement, Ownership};
     let interface = interface_of(
@@ -330,9 +378,11 @@ fn published_memory_requirements_round_trip_and_change_the_fingerprint() {
         values: vec![Summary {
             name: "answer".into(),
             memory: vec![request],
+            ownership: None,
             stages: String::new(),
             dicts: 0,
             partial: false,
+            inline: None,
         }],
         ..Abi::default()
     });
@@ -349,5 +399,64 @@ fn published_memory_requirements_round_trip_and_change_the_fingerprint() {
         read(stale.as_bytes(), "App.Shapes")
             .expect_err("unknown evidence version")
             .contains("invalid memory requirement")
+    );
+}
+
+#[test]
+fn published_ownership_summary_round_trips_changes_fingerprint_and_rejects_stale_version() {
+    use flick_ir::{
+        OWNERSHIP_EVIDENCE_VERSION, OwnershipSummary, ParamOwnership, ParamRetention,
+        ResultOwnership,
+    };
+    let mut interface =
+        interface_of("module App.Shapes exposing (id)\nid : a -> a\nlet id x = x\n");
+    let before = fingerprint(&interface).expect("initial fingerprint");
+    let summary = OwnershipSummary {
+        version: OWNERSHIP_EVIDENCE_VERSION,
+        params: vec![ParamOwnership {
+            non_duplicable: false,
+            retention: ParamRetention::ConsumedNoRetain,
+            exclusive_subobjects: Vec::new(),
+            read_loan_fields: Vec::new(),
+        }],
+        result: ResultOwnership::PassthroughParam(0),
+        required_capabilities: Vec::new(),
+    };
+    interface.abi = Some(Abi {
+        values: vec![Summary {
+            name: "id".into(),
+            memory: Vec::new(),
+            ownership: Some(summary),
+            stages: ".".into(),
+            dicts: 0,
+            partial: false,
+            inline: None,
+        }],
+        ..Abi::default()
+    });
+    let with_move = fingerprint(&interface).expect("fingerprint with ownership");
+    assert_ne!(before, with_move);
+    let wire = write(&interface).expect("publish");
+    assert_eq!(read(wire.as_bytes(), "App.Shapes"), Ok(interface.clone()));
+
+    interface.abi.as_mut().expect("ABI").values[0]
+        .ownership
+        .as_mut()
+        .expect("ownership")
+        .params[0]
+        .retention = ParamRetention::RetainedOrShared;
+    let with_retain = fingerprint(&interface).expect("fingerprint after retention edit");
+    assert_ne!(with_move, with_retain);
+
+    interface.abi.as_mut().expect("ABI").values[0]
+        .ownership
+        .as_mut()
+        .expect("ownership")
+        .version += 1;
+    let stale = write(&interface).expect("serialize stale fixture");
+    assert!(
+        read(stale.as_bytes(), "App.Shapes")
+            .expect_err("stale ownership version")
+            .contains("invalid ownership summary")
     );
 }

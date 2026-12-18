@@ -12,9 +12,10 @@ use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operatio
 use flick_core::types::show_type;
 
 use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_buffers::BufferHost;
 
 use super::value_abi::{from_plugin, to_plugin};
-use super::{PluginError, Plugins, plugin_of};
+use super::{Loaded, PluginError, PluginValue, Plugins, plugin_of};
 use crate::reference::{Error, Heap, Value};
 
 /// Plugins linked to one program; the tiers run it with them.
@@ -38,7 +39,9 @@ impl Linked {
     }
 
     /// Calls a function of `plugin` across the component boundary with
-    /// copies of `args`, which stay the caller's.
+    /// copies of `args`, which stay the caller's: their bytes are copied
+    /// into buffers moved to the call, and the result's out of the plugin,
+    /// into `heap`.
     pub(crate) fn call(
         &self,
         heap: &mut Heap,
@@ -47,32 +50,61 @@ impl Linked {
         intrinsic: bool,
         args: &[Value],
     ) -> Result<Value, Error> {
+        let loaded = self.loaded(plugin, name, intrinsic)?;
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            if let Err(err) = to_plugin(heap, arg, &*loaded.buffers, &mut values) {
+                // the buffers adopted for the call end with it
+                for value in values {
+                    if let PluginValue::OwnedBytes(buffer) = value {
+                        loaded.buffers.discard(buffer.handle);
+                    }
+                }
+                return Err(err);
+            }
+        }
+        for len in values.iter().filter_map(PluginValue::payload_len) {
+            self.0.copies.add(1, len);
+        }
+        let result = self.invoke_loaded(loaded, plugin, name, intrinsic, &values)?;
+        from_plugin(heap, result, &*loaded.buffers)
+    }
+
+    /// The loaded `plugin`, which must declare `name`: a pass may write
+    /// calls the link never saw, and only declared ones cross.
+    fn loaded(&self, plugin: &str, name: &str, intrinsic: bool) -> Result<&Loaded, Error> {
         let loaded = self
             .0
             .find(plugin)
             .ok_or_else(|| Error::Plugin(format!("`{plugin}` is not loaded")))?;
-        // a pass may write calls the link never saw: only declared ones cross
         let declared = if intrinsic {
             &loaded.descriptor.intrinsics
         } else {
             &loaded.descriptor.host_functions
         };
-        if !declared.iter().any(|f| f.name == name) {
-            return Err(Error::Plugin(format!("`{plugin}` declares no `{name}`")));
+        if declared.iter().any(|f| f.name == name) {
+            Ok(loaded)
+        } else {
+            Err(Error::Plugin(format!("`{plugin}` declares no `{name}`")))
         }
-        let args = args
-            .iter()
-            .map(|arg| to_plugin(heap, arg))
-            .collect::<Result<Vec<_>, _>>()?;
+    }
+
+    fn invoke_loaded(
+        &self,
+        loaded: &Loaded,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, Error> {
+        loaded.buffers.release_discarded()?;
         self.0.boundary_calls.fetch_add(1, Ordering::Relaxed);
         let result = if intrinsic {
-            loaded.host.invoke_intrinsic(name, &args)
+            loaded.host.invoke_intrinsic(name, args)
         } else {
-            loaded.host.invoke_host_function(name, &args)
+            loaded.host.invoke_host_function(name, args)
         };
-        let value = result
-            .map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))?;
-        from_plugin(heap, value)
+        result.map_err(|reason| Error::Plugin(format!("`{plugin}`: `{name}` failed: {reason}")))
     }
 }
 
@@ -86,6 +118,31 @@ impl PluginInvoker for Linked {
         args: &[Value],
     ) -> Result<Value, Error> {
         Self::call(self, heap, plugin, name, intrinsic, args)
+    }
+
+    fn buffers(
+        &self,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+    ) -> Result<Arc<dyn BufferHost>, Error> {
+        let loaded = self.loaded(plugin, name, intrinsic)?;
+        Ok(Arc::clone(&loaded.buffers) as Arc<dyn BufferHost>)
+    }
+
+    fn invoke(
+        &self,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, Error> {
+        let loaded = self.loaded(plugin, name, intrinsic)?;
+        self.invoke_loaded(loaded, plugin, name, intrinsic, args)
+    }
+
+    fn copied(&self, len: usize) {
+        self.0.copies.add(1, len);
     }
 }
 

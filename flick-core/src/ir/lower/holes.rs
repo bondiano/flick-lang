@@ -29,7 +29,10 @@ impl Lower<'_> {
         self.register_owner_entry(entry);
         let param_name = self.hidden("$hole");
         let prev = self.hole_params.insert(hole.range(), param_name.clone());
-        let body = self.apply_inner(children[0], &children[1..], false);
+        let body = self.result_boundary(|lower| {
+            let value = lower.apply_inner(children[0], &children[1..], false);
+            lower.adapt_hole_body(key, value)
+        });
         match prev {
             Some(old) => {
                 self.hole_params.insert(hole.range(), old);
@@ -38,7 +41,6 @@ impl Lower<'_> {
                 self.hole_params.remove(&hole.range());
             }
         }
-        let body = self.adapt_hole_body(key, body);
         let body = self.owner_entry(entry, body);
         let stage = self
             .typing

@@ -198,6 +198,7 @@ fn main_calling(module: &str, name: &str) -> Item {
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params: vec![Param {
@@ -342,6 +343,7 @@ fn whole_program_two_module_request() -> flick_backend::BuildRequest {
                 dicts: vec![],
                 dict_constraints: vec![],
                 ty: None,
+                inline: None,
                 body: Expr::new(ExprKind::Lit(Lit::Unit), span),
             },
             span,

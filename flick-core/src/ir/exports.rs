@@ -5,6 +5,8 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::mem;
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_ir::{
     Exported, Exports, Item, ItemKind, Module, Namespace as IrNamespace, Projection, Reexport,
 };
@@ -16,6 +18,8 @@ use crate::types::{Type, Typing};
 /// its values are projections.
 pub fn exports(module: &Module, interface: &Interface) -> Exports {
     let mut out = Exports::default();
+    #[cfg(not(target_arch = "wasm32"))]
+    let plan = ModuleOwnershipPlan::for_module(module, &|_, _| None);
     for export in &interface.exports {
         let entity = &export.entity;
         if entity.module == module.name {
@@ -23,10 +27,30 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
                 let sync = export.scheme.as_ref().and_then(sync_stages);
                 let name = entity.name.clone();
                 let projection = projection(module, &name);
+                #[cfg(not(target_arch = "wasm32"))]
+                let ownership = {
+                    let has_value = module.items.iter().any(
+                        |item| matches!(&item.kind, ItemKind::Value { name: n, .. } if n == &name),
+                    );
+                    has_value
+                        .then(|| {
+                            plan.summaries.get(&name).cloned().or_else(|| {
+                                interface
+                                    .abi
+                                    .as_ref()
+                                    .and_then(|abi| abi.values.iter().find(|v| v.name == name))
+                                    .and_then(|v| v.ownership.clone())
+                            })
+                        })
+                        .flatten()
+                };
+                #[cfg(target_arch = "wasm32")]
+                let ownership = None;
                 out.values.push(Exported {
                     name,
                     sync,
                     projection,
+                    ownership,
                 });
             }
             continue;
@@ -43,6 +67,10 @@ pub fn exports(module: &Module, interface: &Interface) -> Exports {
             name: entity.name.clone(),
         });
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        out.ownership_evidence = plan.evidence;
+    }
     out
 }
 
@@ -58,6 +86,15 @@ pub fn fill_exports(module: &mut Module, interface: &Interface) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         out.host = mem::take(&mut module.exports.host);
+        for ev in mem::take(&mut module.exports.ownership_evidence) {
+            let exists = module
+                .items
+                .iter()
+                .any(|item| matches!(&item.kind, ItemKind::Value { name, .. } if name == &ev.item));
+            if exists && !out.ownership_evidence.contains(&ev) {
+                out.ownership_evidence.push(ev);
+            }
+        }
     }
     module.exports = out;
 }
@@ -162,6 +199,7 @@ mod tests {
             name: name.to_owned(),
             sync,
             projection: None,
+            ownership: None,
         };
         // only a function whose last stage is Sync counts its arrows; what
         // the module keeps to itself is not listed

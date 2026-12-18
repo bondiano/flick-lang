@@ -111,7 +111,7 @@ func (ids identities) edgeMap(g *Graph, byIndex map[int]Value) *eqMap {
 
 // build is a graph of the nodes, then of the edges whose ends are among
 // them, under new indexes.
-func build(kind string, nodes *eqMap, edges []Value, data []Value) *Graph {
+func buildGraph(kind string, nodes *eqMap, edges []Value, data []Value) *Graph {
 	out := newGraph(kind)
 	indexes := newEqMap(Equals, identityHash)
 	for i, id := range nodes.keys {
@@ -149,7 +149,7 @@ func GraphCompose(fb *Fiber, options, that, self Value) Value {
 	for i, k := range more.keys {
 		edges.set(k, more.vals[i])
 	}
-	return build(a.kind, nodes, edges.keys, edges.vals)
+	return buildGraph(a.kind, nodes, edges.keys, edges.vals)
 }
 
 func GraphIntersection(fb *Fiber, options, that, self Value) Value {
@@ -176,7 +176,7 @@ func GraphIntersection(fb *Fiber, options, that, self Value) Value {
 			keys, data = append(keys, k), append(data, thatEdges.vals[i])
 		}
 	}
-	return build(a.kind, nodes, keys, data)
+	return buildGraph(a.kind, nodes, keys, data)
 }
 
 func GraphDifference(fb *Fiber, options, that, self Value) Value {
@@ -191,7 +191,7 @@ func GraphDifference(fb *Fiber, options, that, self Value) Value {
 			keys, data = append(keys, id), append(data, e.data)
 		}
 	}
-	return build(a.kind, selfNodes, keys, data)
+	return buildGraph(a.kind, selfNodes, keys, data)
 }
 
 func GraphSymmetricDifference(fb *Fiber, options, that, self Value) Value {
@@ -213,5 +213,5 @@ func GraphSymmetricDifference(fb *Fiber, options, that, self Value) Value {
 			}
 		}
 	}
-	return build(a.kind, nodes, keys, data)
+	return buildGraph(a.kind, nodes, keys, data)
 }

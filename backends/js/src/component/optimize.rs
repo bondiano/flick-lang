@@ -4,6 +4,7 @@ use super::data::Data;
 use crate::codegen::{self, Known, Worker};
 use crate::effects::runtime_specifier;
 use flick_backend::{BuildRequest, ModuleRole, Profile};
+use flick_backend_support::dict_norm::ModuleSliceLookup;
 use flick_backend_support::opt;
 use flick_ir::Module;
 use std::collections::{HashMap, HashSet};
@@ -131,6 +132,11 @@ pub(super) fn module(
                 .iter()
                 .any(|m| m.name == owner && m.role == ModuleRole::Builtin)
     };
+    let instances = ModuleSliceLookup::new(&data.program.modules, &module.name, |owner, name| {
+        data.facts
+            .get(owner)
+            .is_some_and(|f| f.exports.iter().any(|e| e == name))
+    });
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
         exported: &exported,
@@ -142,6 +148,7 @@ pub(super) fn module(
         eval_config: &config,
         primitives,
         inline_cost: &opt::NoInlineCost,
+        instances: &instances,
     };
     let _ = opt::optimize_with_cost(&mut result, &ctx);
     result

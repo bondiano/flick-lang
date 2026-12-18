@@ -106,7 +106,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   (`host/http*.rs`, plus worker VM certification and execution in
   `http_certify.rs` and `http_worker.rs`), SQLite (`host/sqlite*.rs` under
   `sqlite`), persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`),
-  and in-process Unix C FFI (`ffi/`, with `unsafe` isolated exclusively to
+  and in-process C FFI on Linux, macOS and Windows (`ffi/`, with `unsafe` isolated exclusively to
   `ffi/raw.rs` under `ffi`). Gated off on `wasm32` and non-`native-host`
   builds; wired into `flick-vm-stdlib` and `flick-vm-engine` via `install()`.
 - `flick-vm/` (`flick-vm`) — facade library re-exporting the exact public API
@@ -129,7 +129,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
     `http_server.rs`, `http_limits.rs`, `engine_numeric.rs`, `native_loops.rs`,
-    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
+    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_sample.rs`, `c_ffi_copies.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
     `lean_rules_coverage.rs`, `debugger.rs`, `sqlite.rs`, `fuzz_vm.rs`).
 - `c/` (`flick-vm-c`) — thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`)
   around `flick_vm::embed` (`include/flick_vm.h`, `src/{lib,handles,config,vm,call,values}.rs`,
@@ -140,9 +140,20 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `WebAssembly` native regions (`src/regions.rs`), and JS host callback bridges.
 - `tests/http/` — loopback HTTP server project that VM, JS, and Go must answer
   alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
-- `tests/plugin-fixture/` — Flick app and pinned `flick-test-vm-fixture`
-  component (`plugin/package/{component.wasm,vm-plugin.json}`) exercised by
-  `flick-vm/tests/vm_plugins.rs` and `tools/wasm/plugins_check.mjs`.
+- `tests/ffi-sample/` — `flick-test-ffi-sample`, a C-ABI library written in
+  Rust (`cdylib`, `extern "C"`) that `flick-vm/tests/c_ffi_sample.rs` builds
+  with cargo and calls on every tier; VM CI runs it on macOS and Windows,
+  `test (crates)` on Linux. Keep it free of dependencies.
+- `tests/plugin-fixture/` — Flick app and its path package `vm-fixture`
+  (`plugin/`: `[package] vm-plugin`, bindings in `plugin/flick/`, pinned
+  `flick-test-vm-fixture` component `plugin/package/{component.wasm,vm-plugin.json}`)
+  exercised by `flick-vm/tests/vm_plugins.rs`, `tools/wasm/plugins_check.mjs`
+  and `flick run --target vm` in `flick/tests/cli/vm_extensions.rs`.
+- `tests/plugin-bytes/` — the same layout for the package `vm-bytes`
+  (`flick-test-vm-bytes`: `checksum` and an in-place `mix` over `Bytes`,
+  with a record wrapper), the baseline of the plugin call path:
+  `flick-vm/tests/vm_bytes_plugin.rs` asserts the boundary calls and payload
+  copies of each call on every tier, and its ignored test measures a call.
 - `tools/cases/` — `tests/run/model.txt` corpus runner (`just vm-cases`).
 - `tools/wasm/` — Node verification harnesses for `flick-vm-wasm`
   (`just vm-wasm`, `just vm-wasm-plugins`).
@@ -210,8 +221,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
 - `cargo test -p flick-vm -- --include-ignored`
 - `cargo test -p flick-vm --all-features`
 - `cargo test -p flick-vm-core -p flick-vm-stdlib -p flick-vm-kernel -p flick-vm-reference -p flick-vm-engine -p flick-vm-host`
-- `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins`, and
-  `just check-component vm-fixture` after changing `tests/plugin-fixture/plugin`
+- `cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin`,
+  and `just check-component vm-fixture` (`vm-bytes`) after changing
+  `tests/plugin-fixture/plugin` (`tests/plugin-bytes/plugin`)
 - `cargo test -p flick-vm-c`, `cargo clippy -p flick-vm-c --all-targets -- -D warnings`,
   and `just vm-embed`
 - `cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings`,

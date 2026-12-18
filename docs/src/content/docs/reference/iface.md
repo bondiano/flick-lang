@@ -194,7 +194,7 @@ declaration and `{ "arrow": [K1, K2] }`.
 | `error` | — | `type error E …`; its constructor is `E` |
 | `alias` | `params`, `body` | transparent alias |
 | `service` | `params`, `operations` (`name`, `type`) | `service`; `operations` hold the types as declared, without the service itself, and an importer derives `S.Impl` from them |
-| `class` | `params`, `supers`, `fundeps` (`from`, `to`: parameter positions), `methods` | `class`; methods are `value` exports, their type starting with the class constraint |
+| `class` | `params`, optional `param_ownership`, `supers`, `fundeps` (`from`, `to`: parameter positions), `methods` | `class`; `supers` holds plain constraints and quantified superclasses (`forall`), methods are `value` exports whose type starts with the class constraint |
 | `kind` | `params`, `members`, optional `member` | declared kind parameters with their positivity flags, constructor names and the kind of a constructor sharing the declaration's name |
 | `kind-member` | — | a member of a `kind` |
 | `type-let` | `params`, optional `recursive` and `body` | a type-level function |
@@ -224,6 +224,14 @@ versions and malformed requests. A mandatory property affects the dependency
 fingerprint. The backend still checks reached instructions, and the host
 checks the actual address and permissions at use time. Rebuild packages that
 supply version 51 or earlier interfaces.
+
+Schema 53 adds the optional `inline` of a value summary: `prefer`, `always` or
+`never` when the definition carries `@inline`, `@inline always` or
+`@inline never`, omitted when it carries none. Only exported values have a
+summary, so the hint of a private function is never written, and a selected
+`@native` binding has none. An importer that has only the interface has no body
+to expand and keeps the call. Rebuild packages that supply version 52 or earlier
+interfaces.
 
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every
@@ -286,7 +294,7 @@ one-step conversion between ground nominal types.
 | - | - |
 | `data` | each type and error the module declares, with its constructors: `id` is the qualified id (package, module, type, constructor), `tag` the `_tag` of their values, the name and a hash of the id (none for an `unboxed` or `untagged` type, whose values are their field), `arity` the fields `_0` … |
 | `dictionaries` | each instance the module declares: the JS `export` of its dictionary, how many context dictionaries it takes, its `methods` and the superclasses it has a `$Class` getter for |
-| `values` | each exported value: `stages` has one character per parameter of its definition, `.` for a pure and `!` for a runtime arrow; `dicts` counts the dictionaries it takes first; `partial` is `false` only when applying it to all its parameters certainly neither throws nor diverges |
+| `values` | each exported value: `stages` has one character per parameter of its definition, `.` for a pure and `!` for a runtime arrow; `dicts` counts the dictionaries it takes first; `partial` is `false` only when applying it to all its parameters certainly neither throws nor diverges; `inline` is the hint of its definition, if any |
 
 [codegen.md](../codegen/) describes the representation these fields name.
 
@@ -297,6 +305,49 @@ of its JSON without `dependencies`, `source`, `docs` and the `at` of exports:
 moving or documenting a declaration changes nothing for importers. Equal fingerprints mean that code
 compiled against one interface is valid against the other. `dependencies`
 records the fingerprint of every imported module's interface at build time.
+
+### Quantified superclass compatibility and caching
+
+Quantified superclasses (`forall ᾱ. P̄ => H`) are stored as `forall` entries
+in a `class` definition's `supers` list, preserving binder kinds, ownership
+qualifiers, and capture qualifiers (`captured`/`bounded`). Class instances
+record their superclass slots in `abi.dictionaries[].supers`, and `type module`
+class contracts match quantified superclasses up to class-parameter and binder
+alpha-renaming while checking exact class-parameter ownership.
+
+Persistent `.iface` files, `ModuleCache`/`ModuleStore`, and `PackageCache` are
+keyed by compiler and schema versions (`IFACE_VERSION = 53`, IR `0.28.0`) and
+are independent of per-run local solver memoization:
+
+- Comment or documentation edits preserve `iface::fingerprint` and reuse
+  downstream modules across incremental checks and fresh-process store hits.
+- Alpha-renaming a quantified superclass binder (`m` -> `n`) is a `PATCH` API
+  change and preserves canonical semantic identity (`TypeHash`, `InterfaceHash`,
+  `EvidenceHash`, `SemanticSidecar`), while changing the exact `.iface`
+  fingerprint because source binder spellings stay in `.iface` for diagnostics
+  and re-exports; warm rechecks match clean builds.
+- Changing a quantified premise, head, kind, ownership, or capture contract, or
+  adding a competing instance (`FLICK-C003`), invalidates affected consumers
+  and produces the same diagnostics and IR as a clean build. Editing an
+  instance method body re-lowers the defining module and propagates into both
+  debug and release outputs.
+
+The verified cross-version compatibility matrix (pinned under
+`tests/compat/quantified/`) is:
+
+| Artifact | Producer revision / version | Current reader (`v53` / IR `0.28.0`) |
+| - | - | - |
+| `.iface` v51 (plain pre-quantified or initial quantified) | Pre-v52 compilers (`iface-version: 51`) | Rejected by version (`FLICK-P010`); rebuild package |
+| `.iface` v52 (value summaries without inline hints) | Pre-v53 compilers (`iface-version: 52`) | Rejected by version (`FLICK-P010`); rebuild package |
+| `.iface` v53 (quantified superclasses + ABI with inline hints + `type module`) | Current compiler (`iface-version: 53`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
+| `.iface` v54+ (future unknown `form`) | Future compilers (`iface-version > 53`) | Rejected by `iface-version` before full payload decode |
+| Portable IR `0.24.0` to `0.27.0` / `0.29.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
+| Portable IR `0.28.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints) | Current compiler (`0.28.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.28.0` fail with `Error::Format` |
+| Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
+
+Compatibility outside this matrix (for example mixing pre-v53 `.iface` files or
+pre-`0.28.0` backend components without rebuilding) is unsupported and fails
+closed at version gates rather than silently reusing stale evidence.
 
 ## Location in a package
 

@@ -124,6 +124,7 @@ fn settling_data_does_not_expand_a_recursive_method_function() {
             dict_constraints: Vec::new(),
             body: method.clone(),
             projection: None,
+            inline: None,
         })
     };
     let table = ir::lang_items();
@@ -158,5 +159,205 @@ fn a_default_of_another_module_takes_the_spans_of_this_one() {
     assert!(
         files.iter().all(|f| *f == own),
         "spans of {files:?}, all of {own:?} expected"
+    );
+}
+
+const QUANTIFIED_STACK_JS_SRC: &str = r"module App exposing (run_static, run_dyn_primary, run_dyn_bias)
+
+class (forall m. Monad m => Monad (t m)) => QuantTrans (t : (Type -> Type) -> Type -> Type) =
+  quant_lift : forall c m a. Monad m => (m a)^c -> (t m a)^c
+
+type Identity a = Identity a
+run_id : Identity a -> a
+let run_id (Identity x) = x
+
+instance Functor Identity =
+  let map f (Identity x) = Identity (f x)
+
+instance Applicative Identity =
+  let pure x = Identity x
+  let map2 f (Identity a) (Identity b) = Identity (f a b)
+
+instance Monad Identity =
+  let flat_map f (Identity x) = f x
+
+type ReaderT r (m : Type -> Type) a = ReaderT (r -> m a)
+run_reader : (ReaderT r m a)^c -> r^d -> (m a)^(c + d)
+let run_reader (ReaderT f) r = f r
+
+instance Functor m => Functor (ReaderT r m) =
+  let map f (ReaderT g) = ReaderT (fun r -> map f (g r))
+
+instance Applicative m => Applicative (ReaderT r m) =
+  let pure x = ReaderT (fun _ -> pure x)
+  let map2 f left right = ReaderT (fun r -> map2 f (run_reader left r) (run_reader right r))
+
+instance Monad m => Monad (ReaderT r m) =
+  let flat_map f action =
+    ReaderT (fun r -> do {
+      x <- run_reader action r
+      run_reader (f x) r
+    })
+
+instance QuantTrans (ReaderT r) =
+  let quant_lift ma = ReaderT (fun _ -> ma)
+
+type Outcome e a = Failure e | Success a
+
+type ExceptT e (m : Type -> Type) a = ExceptT (m (Outcome e a))
+run_except : (ExceptT e m a)^c -> (m (Outcome e a))^c
+let run_except (ExceptT ma) = ma
+
+instance Functor m => Functor (ExceptT e m) =
+  let map f (ExceptT ma) =
+    ExceptT (map (match _ with | Failure e -> Failure e | Success x -> Success (f x)) ma)
+
+instance Monad m => Applicative (ExceptT e m) =
+  let pure x = ExceptT (pure (Success x))
+  let map2 f left right =
+    ExceptT
+      (do {
+        first <- run_except left
+        match first with
+        | Failure e -> pure (Failure e)
+        | Success a -> do {
+          second <- run_except right
+          pure (match second with | Failure e -> Failure e | Success b -> Success (f a b))
+        }
+      })
+
+instance Monad m => Monad (ExceptT e m) =
+  let flat_map f action =
+    ExceptT
+      (do {
+        res <- run_except action
+        match res with
+        | Failure e -> pure (Failure e)
+        | Success x -> run_except (f x)
+      })
+
+instance QuantTrans (ExceptT e) =
+  let quant_lift ma = ExceptT (map Success ma)
+
+type TallyT (m : Type -> Type) a = TallyT (m (a, Int))
+run_tally : (TallyT m a)^c -> (m (a, Int))^c
+let run_tally (TallyT ma) = ma
+
+instance Functor m => Functor (TallyT m) =
+  let map f (TallyT ma) = TallyT (map (fun (a, n) -> (f a, n)) ma)
+
+instance Applicative m => Applicative (TallyT m) =
+  let pure x = TallyT (pure (x, 0))
+  let map2 f (TallyT l) (TallyT r) =
+    TallyT (map2 (fun (a, n1) (b, n2) -> (f a b, n1 + n2)) l r)
+
+instance Monad m => Monad (TallyT m) =
+  let flat_map f (TallyT ma) =
+    TallyT
+      (do {
+        (a, n1) <- ma
+        (b, n2) <- run_tally (f a)
+        pure (b, n1 + n2)
+      })
+
+instance QuantTrans TallyT =
+  let quant_lift ma = TallyT (map (_, 1) ma)
+
+type DynStack =
+  | (QuantTrans t0, QuantTrans t1) => DynStack (t0 (t1 Identity) Int -> Int) : DynStack
+
+add_shipping : (QuantTrans t0, QuantTrans t1, Monad m) => Int -> (m Int)^c -> (t0 (t1 m) Int)^c
+let add_shipping fee action = do {
+  subtotal <- quant_lift (quant_lift action)
+  pure (subtotal + fee)
+}
+
+unwrap_primary : ReaderT Int (ExceptT String Identity) Int -> Int
+let unwrap_primary action =
+  match run_id (run_except (run_reader action 1)) with
+  | Failure _ -> 0
+  | Success ok0 -> ok0
+
+unwrap_bias : ReaderT Int (TallyT Identity) Int -> Int
+let unwrap_bias action =
+  let (inner, cnt) = run_id (run_tally (run_reader action 1))
+  inner + cnt
+
+run_static : Int -> Int -> Int
+let run_static base fee =
+  unwrap_primary (add_shipping fee (pure base))
+
+run_dyn : DynStack -> Int -> Int -> Int
+let run_dyn stack base fee =
+  match stack with
+  | DynStack unwrap -> unwrap (add_shipping fee (pure base))
+
+run_dyn_primary : Int -> Int -> Int
+let run_dyn_primary base fee = run_dyn (DynStack unwrap_primary) base fee
+
+run_dyn_bias : Int -> Int -> Int
+let run_dyn_bias base fee = run_dyn (DynStack unwrap_bias) base fee
+";
+
+#[test]
+fn quantified_transformer_stack_specializes_in_js_while_dynamic_gadt_stays_distinct() {
+    use std::env;
+    use std::process::Command;
+
+    let js = release(QUANTIFIED_STACK_JS_SRC);
+    // Static call site must specialize `add_shipping$q_*` with zero `.$Monad` projections inside it.
+    let spec_start = js
+        .find("const add_shipping$q_")
+        .unwrap_or_else(|| panic!("expected specialized add_shipping$q_* in release JS:\n{js}"));
+    let spec_line = js[spec_start..]
+        .lines()
+        .next()
+        .expect("specialized function line");
+    assert!(
+        !spec_line.contains(".$Monad") && !spec_line.contains(".$Applicative"),
+        "specialized add_shipping$q_* must eliminate quantified .$Monad / .$Applicative calls:\n{spec_line}"
+    );
+    // Dynamic GADT consumer keeps polymorphic add_shipping$5 with dynamic .$Monad dispatch.
+    let dyn_start = js
+        .find("const add_shipping$5")
+        .unwrap_or_else(|| panic!("expected dynamic add_shipping$5 for DynStack in:\n{js}"));
+    let dyn_line = js[dyn_start..]
+        .lines()
+        .next()
+        .expect("dynamic function line");
+    assert!(
+        dyn_line.contains(".$Monad("),
+        "dynamic add_shipping$5 must preserve runtime .$Monad dispatch:\n{dyn_line}"
+    );
+
+    // Execute in Node as an independent runtime oracle (stubbing the single runtime import
+    // so this crate unit test never depends on workspace `node_modules`).
+    let runnable = js.replace(
+        "import * as $rt from \"@flick-lang/effect-ts\";",
+        "const $rt = { gadt: (v) => v, match_fail: () => { throw new Error(\"match_fail\"); } };",
+    );
+    assert!(
+        !runnable.contains("import "),
+        "oracle script must be self-contained without package imports:\n{runnable}"
+    );
+    let probe = format!(
+        "{runnable}\n\
+         const s = run_static(2500)(200);\n\
+         const p = run_dyn_primary(2500)(200);\n\
+         const b = run_dyn_bias(2500)(200);\n\
+         if (s !== 2700 || p !== 2700 || b !== 2701) {{\n\
+           throw new Error(`oracle mismatch: static=${{s}} primary=${{p}} bias=${{b}}`);\n\
+         }}\n"
+    );
+    let out = Command::new("node")
+        .current_dir(env::temp_dir())
+        .args(["--input-type=module", "-e", &probe])
+        .output()
+        .expect("run node");
+    assert!(
+        out.status.success(),
+        "node oracle failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
     );
 }

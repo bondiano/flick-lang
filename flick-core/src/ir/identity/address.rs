@@ -132,6 +132,15 @@ impl SemanticRef {
     }
 }
 
+/// The wire envelope in lowercase hexadecimal, as a store names the object.
+impl fmt::Display for SemanticRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.to_wire()
+            .iter()
+            .try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
 fn split_wire(wire: &[u8]) -> Result<([u8; 4], [u8; 32]), AddressError> {
     let Some((header, rest)) = wire.split_first_chunk::<4>() else {
         return Err(AddressError::Length(wire.len()));
@@ -170,6 +179,7 @@ macro_rules! constructor {
     };
     (structured) => {
         // The body and group encoders own their original structured CBOR payload.
+        #[cfg(feature = "native-project")]
         pub(super) fn from_frame(bytes: &[u8]) -> Self {
             Self(*blake3::hash(bytes).as_bytes())
         }
@@ -181,6 +191,14 @@ macro_rules! addresses {
         fn domain_schema(domain: u8) -> Option<u8> {
             match domain {
                 $( $tag => Some($schema), )+
+                _ => None,
+            }
+        }
+
+        /// The frame domain string of a domain tag.
+        pub(super) fn domain_name(domain: u8) -> Option<&'static str> {
+            match domain {
+                $( $tag => Some($name::DOMAIN), )+
                 _ => None,
             }
         }

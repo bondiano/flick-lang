@@ -151,6 +151,7 @@ import Formal.Equiv.EtaSuper
 import Formal.Equiv.Init
 import Formal.Equiv.EtaInit
 import Formal.Equiv.ListFuse
+import Formal.Equiv.Transient
 import Formal.RT.T5
 import Formal.Decomp
 import Formal.Closed
@@ -191,6 +192,7 @@ import Formal.Elab.QuantSuper
 import Formal.Elab.CoreDictRun
 import Formal.Elab.CoreDictSem
 import Formal.Elab.QuantCoherence
+import Formal.Elab.QuantHeldCoherence
 import Formal.Elab.CoreCg
 import Formal.Elab.CoreCgOps
 import Formal.Elab.CoreCgFrames

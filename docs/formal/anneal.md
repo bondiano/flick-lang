@@ -14,7 +14,8 @@ and its default Profile v1 admits scalar code only.
 
 | Code | Specification | Callers |
 | - | - | - |
-| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | `flick_backend_support::numeric::int_arith`: the compiler's constant folding, the optimizer in the backend components, and the VM (Reference, Engine and native region helpers) |
+| `numeric::int_add`, `int_sub`, `int_mul` | The `Int` result is `wrap 32 true` of the exact result, `wrap` imported from `formal/Formal/NumericPolicy.lean` | `flick_backend_support::numeric::int_arith` in the compiler's constant folding, the backend optimizer and the VM (Reference, Engine and native region helpers) |
+| `numeric::int_div`, `int_rem` | `safeDiv 32 true` and `safeRem 32 true` from the same module: `a / 0 = 0`, `MIN / -1 = MIN`, `a % 0 = a % -1 = 0` | `flick_backend_support::numeric::int_arith` in the compiler's constant folding, the backend optimizer and the VM (Reference, Engine and native region helpers) |
 | `value::make_tagged_bits`, `val_*`, `is_tagged*`, `tag_of_bits`, `payload*`, `subtag_of_bits`, `nominal_*` | The 64-bit word as arithmetic (`Spec.tagged`, `Spec.nominal`) and the facts that make the encoding reversible (`Spec.Reversible`) | The Engine's flat heap (`flick-vm-core::flat`) and native regions (`flick-vm-engine::native::region`) through `flat::layout` |
 
 Every verified function returns the specified value for every argument its
@@ -25,13 +26,15 @@ foundation, an intact build host, and the Landlock + seccomp sandbox of the
 elaborator. The capture uses `-Coverflow-checks=no` like a release build; the
 verified functions contain no operation whose result depends on that flag.
 
+Anneal's symbolic runs stop at `Div` and `Rem`, which can fault, and at
+branches on symbolic conditions. `proof/Proof/Step.lean` continues such a run
+by hand: it replaces each guard by the value the path gives it, takes the
+compiler's `assert`s and the division as single concrete steps, and runs the
+rest symbolically (`proof/Proof/DivRem.lean`). This needs a body without calls,
+so `int_div` negates in `i64` for `b == -1` instead of calling `wrapping_sub`.
+
 ## Not verified yet
 
-- `int_div` and `int_rem`: Anneal's symbolic executors do not evaluate
-  `Div` and `Rem` statements, which can fault, and its abstract interpreter
-  cannot prove the guarded division safe. Their proof needs either Anneal
-  support for division in symbolic runs or a proof that steps the MIR by hand.
-  The receipt lists them as unverified.
 - The crate's `const` items: their values enter the verified bodies as
   literals, but whole-crate (`CrateTheorem`) verification also checks each
   `const` body and needs every function proved first.
@@ -53,9 +56,8 @@ verified functions contain no operation whose result depends on that flag.
 
 Revisit on an Anneal release that does any of the following:
 
-- evaluates `Div` and `Rem` symbolically (or bounds them with a provable
-  assertion) in Profile v1: then prove `int_div` and `int_rem` and move to
-  whole-crate verification;
+- evaluates `Div` and `Rem` symbolically in Profile v1: then the runs
+  stepped by hand in `proof/Proof/DivRem.lean` can become symbolic runs;
 - removes the "experimental Profile v2 MIR semantics" assumption, that is,
   bridges Profile v2 (references, slices, `Vec`, structs, enums with payloads)
   to its reference semantics universally: then start on the flat heap

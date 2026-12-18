@@ -22,7 +22,7 @@ use flick_core::project::config::BackendPackage;
 use flick_core::project::{Compilation, Project};
 use flick_core::source::{FileId, SourceMap, Span};
 
-use super::request::Prepared;
+use super::request::{Prepared, record_sizes};
 use super::tools::{self, Tool};
 use super::{failure, launch, runtimes};
 use crate::artifact::Artifact;
@@ -170,7 +170,7 @@ impl Package {
             timings::phase("backend preflight & descriptor", d);
         }
         let t_prepare = timing.then(Instant::now);
-        let mut prepared = Prepared::new(
+        let mut prepared = Prepared::prepare(
             host,
             sources,
             project,
@@ -235,34 +235,43 @@ impl Package {
                 .backend
                 .generator(output.options.backend_fuel)
                 .map_err(Failure::Rejected)?;
+            let toolchains = prepared.request.toolchains.clone();
             let policy = Policy {
-                toolchains: &prepared.request.toolchains,
+                toolchains: &toolchains,
                 environment: &environment,
                 reserved_paths: &reserved,
                 limits: Limits::default(),
                 authorize_step: &tools::authorize,
                 authorize_launch: &tools::authorize_launch,
             };
+            let view = prepared.program.as_view();
+            let bytes = &prepared.bytes;
             if timing {
-                match flick_backend::generate_with_timings(
+                match flick_backend::generate_program_with_timings(
                     &*backend,
-                    &prepared.request,
+                    &mut prepared.request,
+                    &view,
                     &policy,
-                    |id| prepared.bytes.get(id).cloned(),
+                    |id| bytes.get(id).cloned(),
                     output.cacheable,
                 ) {
                     Ok((generated, stages)) => {
                         attributed = attributed.saturating_add(record_stage_timings(&stages));
+                        record_sizes(
+                            u64::try_from(prepared.request.program.len()).unwrap_or(u64::MAX),
+                            &prepared.request.inputs,
+                        );
                         Ok(generated)
                     }
                     Err(err) => Err(err),
                 }
             } else {
-                flick_backend::generate(
+                flick_backend::generate_program(
                     &*backend,
-                    &prepared.request,
+                    &mut prepared.request,
+                    &view,
                     &policy,
-                    |id| prepared.bytes.get(id).cloned(),
+                    |id| bytes.get(id).cloned(),
                     output.cacheable,
                 )
             }

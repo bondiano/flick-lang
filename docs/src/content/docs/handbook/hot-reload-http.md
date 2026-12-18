@@ -384,7 +384,7 @@ kernel process table and cannot be copied into a portable image file.
     refused.
 - **Capabilities and bounded execution**: Every `eval` and `hotSwap` payload
   passes CBOR depth/size budgets, memory-IR validation, sandbox capability
-  checks (`net`, `env`, `fs`, `process`, `clock`, `random`, `ffi`, `plugins`),
+  checks (`net`, `env`, `fs`, `process`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`),
   and Engine register-bytecode verification before executing at a VM safe point.
   This example requires `net` (for `Http.Server.serve`) and `env` (for
   `Platform.env "PORT"`); denying either capability on a standalone run (for

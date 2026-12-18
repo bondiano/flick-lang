@@ -2,6 +2,8 @@
 // flick-vm-wasm) over the `runtime` export of a component jco transpiled.
 // Values cross as JSON in the form jco gives the WIT variant `value`; a
 // 64-bit integer keeps every digit (`JSON.rawJSON`, the reviver's source).
+// `Bytes` cross as the handle and length of a buffer in the component's
+// memory; only `adopt` and `take` move bytes, as a Uint8Array.
 // shortcut: NaN and the infinities do not cross, as JSON has none; carry
 // them as strings when a plugin needs them.
 
@@ -15,17 +17,12 @@ function fromJson(text) {
   return values.map(({ tag, val }) => {
     if (WIDE.has(tag)) return { tag, val: BigInt(val) };
     if (NUMERIC.has(tag)) return { tag, val: Number(val) };
-    if (tag === "bytes") return { tag, val: Uint8Array.from(val) };
     return val === undefined ? { tag } : { tag, val };
   });
 }
 
 function toJson(value) {
-  return JSON.stringify(value, (_, v) => {
-    if (typeof v === "bigint") return JSON.rawJSON(v.toString());
-    if (v instanceof Uint8Array) return Array.from(v);
-    return v;
-  });
+  return JSON.stringify(value, (_, v) => (typeof v === "bigint" ? JSON.rawJSON(v.toString()) : v));
 }
 
 export function vmPlugin(runtime) {
@@ -36,5 +33,8 @@ export function vmPlugin(runtime) {
       return toJson(call(name, fromJson(args)));
     },
     runPass: (name, bytecode) => runtime.runPass(name, bytecode),
+    adopt: (bytes) => JSON.stringify(runtime.adopt(bytes)),
+    take: (handle) => runtime.take(handle),
+    release: (handles) => runtime.release(handles),
   };
 }

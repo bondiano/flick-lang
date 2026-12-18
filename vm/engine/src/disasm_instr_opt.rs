@@ -166,6 +166,18 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "{mn} r{left}, r{right}, lt -> {lt_pc:04}, eq -> {eq_pc:04}, gt -> {gt_pc:04} ; [fused: compare-ord]"
             )
         }
+        Instr::SeqNextBranch {
+            dst,
+            iterator,
+            some_pc,
+            none_pc,
+            fallback_pc,
+        } => {
+            let d = dst.map_or_else(|| "_".to_owned(), |r| format!("r{r}"));
+            format!(
+                "{mn} {d}, r{iterator}, -> {some_pc:04}, else {none_pc:04}, fb {fallback_pc:04} ; [fused: seq-next]"
+            )
+        }
         _ => return None,
     };
     Some(text)

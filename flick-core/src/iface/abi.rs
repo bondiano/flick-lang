@@ -1,6 +1,7 @@
 //! The data and dictionary ABI of a compiled module, and summaries of its
 //! values, as a build records them in its interface.
 
+use flick_ir::InlineHint;
 use serde::{Deserialize, Serialize};
 
 use crate::types::EnumLit;
@@ -74,6 +75,10 @@ pub struct Summary {
     /// Direct requests in source order, followed by those of referenced helpers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub memory: Vec<flick_ir::MemoryEvidence>,
+    /// Checked move, loan, and exclusivity summary of this value (`#1678`).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<flick_ir::OwnershipSummary>,
     pub name: String,
     /// One character per parameter of its definition: `.` pure, `!` runtime.
     pub stages: String,
@@ -82,6 +87,10 @@ pub struct Summary {
     /// Whether applying it to all its parameters may throw or not end;
     /// `false` only when that is certain.
     pub partial: bool,
+    /// The `@inline` hint of its definition. An importer reading the
+    /// interface alone has no body to expand and keeps the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline: Option<InlineHint>,
 }
 
 /// Whether a count is left out of the interface file.

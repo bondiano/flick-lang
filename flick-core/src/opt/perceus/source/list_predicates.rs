@@ -59,7 +59,7 @@ fn matches_observer(value: &Foreign, observer: Observer) -> bool {
                 && kept_for_call(&value.adapter) == adapter(observer, false)))
 }
 
-pub(super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
+pub(in super::super) fn intrinsic(value: &Foreign) -> Option<Intrinsic> {
     if matches_observer(value, Observer::Length) {
         Some(Intrinsic::List(ListIntrinsic::Length))
     } else if matches_observer(value, Observer::Any) {

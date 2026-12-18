@@ -13,6 +13,7 @@ const KEYWORDS = [
 // A clause bar and an or-pattern bar are both operators. A comma can separate
 // curried pattern columns at the row level or tuple components inside parens.
 // Ellipsis covers record spreads, type-row spreads, and list rest patterns.
+// In `->Sets.Held`, keep the arrow separate from the constructor path.
 const OPERATORS = [
   '...', '..<', '..', '->', '<-', '=>', '==', '|>', '<|', '>>', '<<', '||', '&&', '!=', '!', '<=', '>=', '++', '**',
   ',', ';', ':', '.', '=', '|', '<', '>', '+', '-', '*', '/', '%', '^', '?', '~',
@@ -56,6 +57,7 @@ module.exports = grammar({
       $._use,
       alias($._proof, $.keyword),
       $._native,
+      $._inline,
       $.attribute,
       $.char,
       $.label,
@@ -149,6 +151,8 @@ module.exports = grammar({
     ),
     _from: $ => seq(alias('from', $.keyword), optional(alias(choice('global', 'inline'), $.keyword))),
     _native: $ => seq(alias('@native', $.attribute), optional(alias(choice('global', 'inline'), $.keyword))),
+    // `always`/`never` after `@inline` are keywords only there
+    _inline: $ => seq(alias('@inline', $.attribute), optional(alias(choice('always', 'never'), $.keyword))),
     // `component name` declares a component; elsewhere the word is a name
     _component: $ => seq(alias('component', $.keyword), $.identifier),
     // `plugin head` in an import's `exposing`, and `server fn`

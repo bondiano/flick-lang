@@ -117,6 +117,8 @@ fn module_dictionaries_are_checked_and_run_in_the_model() {
     assert_eq!(ran.stdout, "ok\n", "{:?}", ran.outcome);
 }
 
+#[path = "run/implicit_regions.rs"]
+mod implicit_regions;
 #[path = "run/local_storage.rs"]
 mod local_storage;
 

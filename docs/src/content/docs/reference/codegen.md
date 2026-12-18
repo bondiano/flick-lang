@@ -528,6 +528,7 @@ into `_flick/`.
 | foreign | a pure `foreign` that passes its arguments and result as they are is the import itself: `export const div$2 = $f_div`, and a full application in the module calls `$f_div`; functions carrying a selected `@native` override lower as `foreign` bindings and are treated as opaque by the release optimizer (never inlined or constant-folded away); a pure-stage Flick lambda of the callback's arity (not computing between stages) given to such a call arrives at its JS arity |
 | lone effects | a runtime body that only returns one effect, `Effect.gen(function* () { return yield* x; })`, is `Effect.suspend(() => x)`: built as late, without a generator |
 | matches and constructors | a `match` goes through the decision graph the go target uses too (see below), each test an `if`; the last test before a failure is not made, since the match is exhaustive; a tagged constructor applied to all its fields is the object it builds, `{ _tag: "Rect#…", _0: 3, _1: 4 }` |
+| automatic transients | on targets declaring transient capabilities (`TransientCaps`, enabled on Go for `HashMap`, `HashSet`, `Trie`, and `HashRing`; disabled on JS/Wasm), dead-version update chains in `List.fold_left`, `List.fold_right`, self tail-recursive accumulator loops, uncaptured `let mut` loops, nested pipelines, and single-use `let` chains execute inside one edit-token transient session (`docs/formal/transients.md`, `formal/Formal/Equiv/Transient.lean`). Intermediate versions read after the next update, captured by a closure, stored in data, sent across a fiber, passed to unknown code, or crossing a handler stay persistent; `Finish` closes the token in O(1) and `Abort` preserves every still-reachable version on unwind or `try`-recovered failure |
 
 A function whose first stage computes or runs something gets no worker:
 joining the stages would move that work after the next argument. The loop
@@ -597,7 +598,7 @@ Values have the representation of the JS target, in Go terms:
 | a constructor declared over a record, `Node { left : Tree; key : Int }` | `*T_Module__Name` holding the closed record shape's Go struct `R_…` directly by value (`struct { rec R_… }`): one constructor allocation with unboxed scalar fields and direct `.rec.f…` access in `match`, no `*flickrt.Record` header. Labels lie in canonical sorted order (field expressions still evaluate in source order); an erased record passed whole (`Node r`) is converted via `As_R_…` |
 | a function | `func(*flickrt.Fiber, flickrt.Value) flickrt.Value` per stage; one of two or three arguments whose stages before the last are pure is `flickrt.Fn2` or `flickrt.Fn3`, which takes them at once. In release Go code, a concrete function value uses a curried typed Go signature `func(*flickrt.Fiber, T) R` per stage (taking `*flickrt.Fiber` and its parameter unboxed when `T` has a typed Go representation, and returning the next stage's typed function or typed result `R`), called directly without `flickrt.Apply` or boxing while polymorphic, higher-rank (`forall`), existential, and aggregate-field function values remain erased `flickrt.Value`. Bidirectional adapters convert between typed Go functions and erased `flickrt.Fn` / `DirectOp1` values at `flickrt.Value` boundaries, and typed `List` and `HashMap` callbacks adapt typed function values directly without `flickrt.Apply`, preserving strict left-to-right stage evaluation order, defects, captured `let mut` state, and invocation fiber |
 | a dictionary | `*flickrt.Dict`; superclasses and default methods made on first use |
-| `Ref T` | `*flickrt.Ref`, lock-free with no mutex or `defer`: `Ref.get` and `Ref.set` use atomic loads/stores (`atomic.Uint64` unboxed for `Int`, `Int64`, `Float`, `Bool`, and `atomic.Pointer[flickrt.Value]` for other types) and `Ref.modify` uses a linearizable CAS loop. In release programs where reachability proves no second goroutine can run, `Ref.make`, `Ref.get`, and `Ref.set` use plain non-atomic slots on `*flickrt.Ref` |
+| `Ref T` | `*flickrt.Ref`, lock-free with no mutex or `defer`: `Ref.get` and `Ref.set` use atomic loads/stores (`atomic.Uint64` unboxed for `Int`, `Int64`, `Float`, `Bool`, and `atomic.Pointer[flickrt.Value]` for other types) and `Ref.modify` uses a linearizable CAS loop. In release programs where reachability proves no second goroutine can run, `Ref.make`, `Ref.get`, and `Ref.set` use plain non-atomic slots on `*flickrt.Ref`; additionally, any block-local non-escaping scalar `Ref` (`Int`, `Int64`, `Float`, `Bool`) accessed solely via `Ref.get` and `Ref.set` (including inside synchronously fused `Stream` stages) lowers to a plain Go local variable with no heap allocation or atomics |
 
 Numbers and strings keep the semantics of the JS target: `Int` wraps
 around in 32 bits and divides by zero to `0`, `**` truncates a negative
@@ -654,12 +655,22 @@ walks them, by `Hash.hash` five bits at a time from the lowest,
 so an unsorted `to_list` prints the same on both targets.
 Bulk `HashMap` and `HashSet` operations (`from_list`, `from_seq`, `rehash`,
 `insert_many`, `remove_many`, `union`, `map`, `flat_map`, `filter`,
-`compact`, `filter_map`, `intersection`, `difference`) run inside a
-transient session keyed by a single edit token on both dynamic and typed
-tries: nodes created by the active session mutate in place, shared nodes
-from any existing map or set are copied at most once, and ending the
-session marks the token done in constant time so earlier versions stay
-immutable and Flick exposes no transient API.
+`compact`, `filter_map`, `intersection`, `difference`) — and, in release mode,
+compiler-recognized dead-version update chains (`List.fold_left`,
+`List.fold_right`, self tail loops, uncaptured `let mut` loops, nested
+pipelines, and single-use `let` chains) over `HashMap`, `HashSet`, `Trie`, and
+`HashRing` — run inside a transient session keyed by a single edit token with
+session-local slab allocation (`hamt_typed_slab.go`, `trie_transient.go`):
+nodes created by the active session mutate in place, shared nodes from any
+existing version are copied at most once, `Finish` closes the token in constant
+time, and `Abort` preserves every still-reachable version on unwind or
+`try`-recovered failure so Flick exposes no transient API. On the Go target,
+`Trie` and `HashRing` use typed Go runtime representations
+(`flickrt.typedTrie[V]` with exact UTF-16 code-unit order and
+`flickrt.typedHashRing[V]` with deferred point rebuild/sort in sessions via
+`@native ... when go`), while the pure Flick implementations in `Trie.fl` and
+`HashRing.fl` remain the portable implementation for JS, VM, Wasm, and
+`flick-model`.
 List concatenation `xs ++ ys` and `List.append` (`flickrt.ListConcat`,
 `flickrt.ListConcatSlice`, `flickrt.ListAppendSlice`) track the claimed
 length of each growing backing array in a bounded atomic table (256
@@ -668,7 +679,14 @@ length claims the spare room with an atomic compare-and-swap and writes
 in amortized constant time, while appending to any earlier, branched, or
 concurrently contested list copies into a fresh array; every returned
 slice caps its capacity (`len == cap`) so shared prefixes and concurrent
-fibers never alias.
+fibers never alias. In release mode, a self-tail loop accumulator `acc : List T`
+updated solely by `acc ++ [x]`, `List.append x acc`, or `acc ++ ys` and read
+only on loop exit clones its input slice once on the first append, grows in
+place with Go's `append`, and caps capacity (`xs[:len(xs):len(xs)]`) on exit
+without per-element atomic bookkeeping.
+Integer range batches offered to an empty `Queue` (`QueueOfferAllRange` /
+`QueueTakeAllChunkInt`) stay in an unboxed `[]int32` fast mode until any
+dynamic queue operation promotes the queue transparently to `[]flickrt.Value`.
 
 A top-level function is a Go function of its execution fiber, dictionaries
 and all its parameters; a full application calls it, and a partial one or a
@@ -774,7 +792,11 @@ keys, and exact `SchemaError` issue ordering (unknown key, missing key, then
 per-field in canonical UTF-16 label order) remain identical to debug. Recursive
 schemas, `Schema.unknown`, `Schema.redacted`, refined schemas, enums, and
 `codec` blocks stay on the runtime codec, and programs that reach no compiled
-`Schema` JSON codec omit `schema_json.go`.
+`Schema` JSON codec omit `schema_json.go`. On Go, `Fln.Codec.encode` streams
+canonical single-line FLN text directly from the `Schema` witness via
+`flickrt.SchemaFlnEncodeText` (`@native ... when go`), bypassing intermediate
+`Fln.Value` AST nodes while keeping the pure Flick implementation for JS, VM,
+Wasm, and `flick-model`.
 
 On both targets a `match` is compiled through a decision graph
 (`flick-backend-support/src/decision.rs`). Each test the arms make of the
@@ -945,13 +967,21 @@ assuming every official package is always loaded.
 
 IR 0.25 adds `Dict::Lambda` and `Dict::Apply` to represent quantified constraint dictionary constructors and their applications.
 
-Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.26.0"`),
-checked against the `ir` version range (`[0.26.0, 0.27.0)`) in its descriptor.
+IR 0.28 adds the optional `inline` of `ItemKind::Value`: the `@inline` hint of
+the function, `prefer`, `always` or `never`, kept by every copy specialization
+makes of it. A value without a hint omits the field. A backend may ignore it.
+
+Every backend component receives a versioned `flick_ir::Program` (`ir_version = "0.28.0"`),
+checked against the `ir` version range (`[0.28.0, 0.29.0)`) in its descriptor.
+The program holds the project's modules and the built-in modules they reach
+(transitively through imports, IR references, entry runners, test roots,
+`Program.lang` owners, and root handlers for reached services), and every
+built-in module under `--declarations`.
 Alongside values, stages, dictionaries, lang items, host-named exports
 (`Module.exports.host`), inline foreign preambles and
 bindings (`Module.preambles`, `Binding::Inline`), backend-declared foreign
 adapter words and contract metadata (`Foreign.adapter.{words, owned, callbacks, retention}`), and fixed-width numeric types
-(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.26.0` carries the
+(`Int8`, `Int16`, `Int64`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float32`), IR `0.28.0` carries the
 layout-relevant types the checker inferred so layout-aware and monomorphizing
 backends can lay out values by value without calling back into the checker:
 
@@ -1116,6 +1146,51 @@ uniform boxed cells (`DefMode::Fallback(FallbackReason)`):
   and the `test/literal` WebAssembly fixture backend exercises whole-program
   `layout-specialize` end-to-end across layouts, zero-boxing paths, fallback
   forms, budget diagnostics, and cross-target parity with JS and Go.
+
+## Checked moves, loans and storage exclusivity
+
+Release lowering carries three validated, target-independent ownership facts
+(`flick-ir/src/ownership.rs`, `flick-backend-support/src/ownership/`) across
+`.iface` summaries (`Summary.ownership`), specialization (`SpecializedDef.ownership`),
+portable IR (`Exported.ownership`, `Exports.ownership_evidence`), and VM memory
+IR (`Program.op_ownership`):
+
+- **Non-duplicable moves (`NonDuplicableMove`):** preserves move semantics for
+  checked non-duplicable handles through polymorphic helpers without introducing
+  a runtime ownership box; never authorizes destructive writes by itself.
+- **Exclusive writable allocations (`ExclusiveAllocation`):** proves that a
+  specific record, subobject path, or private `let mut` loop scratch slot is
+  unaliased and dead after update. Any retained slice, captured closure or
+  pending cleanup, unknown callback, retaining foreign call, or live old version
+  invalidates exclusivity and keeps ordinary persistent value semantics.
+- **Bounded read-only loans (`ReadOnlyLoan`):** permits bounded field reads
+  (including `borrow_read`) even when the parent is shared, without authorizing
+  writes.
+
+Each backend consumes only validated claims and preserves exact source
+evaluation order, exceptions, cleanup, and ABI rules:
+
+- **JS and Go (release):** proven-exclusive closed record updates mutate the
+  dead local in place (spilling multi-field right-hand sides before the first
+  write) instead of allocating a shallow copy or struct copy; unescaped private
+  aggregate `let mut` scratch slots across loops scalarize into per-field local
+  variables and materialize the destination record once on return. Shared twins
+  keep persistent copies with zero writes to shared storage.
+- **Direct Wasm:** consumes preserved `OwnershipSummary` facts alongside its
+  Perceus `OwnershipPlan` so bounded read-only loan projections borrow without
+  retaining the parent and eligible record updates reuse cells in place.
+- **VM (Reference and Engine):** lowers proven-exclusive closed record updates
+  into explicit field reads and `Operation::Record` paired with validated
+  `op_ownership` evidence so FBIP emits `DropReuse` + `ReuseRecord` frame cell
+  reuse, while shared twins stay on persistent `Operation::Update`.
+
+Corrupt or stale claims fail closed in `.iface` import, IR validation, Wasm
+codegen, and VM validation before enabling destructive reuse. Changing a
+helper's retention signature changes `Summary.ownership` and its `.iface`
+fingerprint, invalidating cached downstream builds. A backend may decline an
+optional optimization and keep persistent storage, whereas a mandatory
+`ownership.*` capability that a backend does not support fails capability
+preflight (`P012`).
 
 ## Official component delivery (CLI and browser)
 

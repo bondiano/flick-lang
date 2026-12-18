@@ -449,6 +449,8 @@ mod eq_tests;
 mod layout_tests;
 #[path = "owner_tests.rs"]
 mod owner_tests;
+#[path = "quantified_gadt_tests.rs"]
+mod quantified_gadt_tests;
 #[path = "typed_ir_more_tests.rs"]
 mod typed_ir_more_tests;
 #[path = "typed_ir_tests.rs"]

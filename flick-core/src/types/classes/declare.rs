@@ -57,6 +57,7 @@ impl<'n> Checker<'_> {
                 }
             }
         }
+        self.validate_held_quantified(decls);
         let edges: Vec<Vec<usize>> = classes
             .iter()
             .map(|(name, _)| {
@@ -184,13 +185,6 @@ impl<'n> Checker<'_> {
         {
             super::ownership::apply_class_param_ownership(&mut vars, param_ownership, &args);
         }
-        // the name keys the dictionary: types of one name from two modules
-        // must not share it
-        let shown = self.show(&head);
-        let taken = self
-            .env
-            .own_instances()
-            .any(|i| i.module == self.env.module && i.name == shown);
         let context: Vec<Type> = context
             .iter()
             .map(|c| self.default_kinds(&self.canon(c)))
@@ -198,67 +192,26 @@ impl<'n> Checker<'_> {
         Some(Instance {
             implicit: false,
             module: self.env.module.clone(),
-            name: if taken {
-                self.show_qualified(&head)
-            } else {
-                shown
-            },
+            name: self.instance_name(&head),
             vars,
             context,
             head,
         })
     }
 
-    /// The sole method of a class that can convert its first type to its second.
-    pub(in crate::types) fn conversion_method(&self, module: &str, name: &str) -> Option<String> {
-        let info = self.class_info(module, name)?;
-        let [first, second] = &info.params[..] else {
-            return None;
-        };
-        let [method] = &info.methods[..] else {
-            return None;
-        };
-        let args = [Type::Var(first.clone()), Type::Var(second.clone())];
-        let ty = self.method_type(module, method, &info.params, &args)?;
-        let Type::Fun {
-            param,
-            effects: None,
-            result,
-        } = self.conversion_type(&ty)
-        else {
-            return None;
-        };
-        (param.as_ref() == &args[0] && result.as_ref() == &args[1]).then(|| method.clone())
-    }
-
-    fn admit_implicit(&mut self, instance: &Instance, span: Span) -> bool {
-        let valid = split(&instance.head).is_some_and(|((module, name), args)| {
-            args.len() == 2
-                && self.conversion_method(module, name).is_some()
-                && instance.context.is_empty()
-                && instance.vars.is_empty()
-                && !instance.head.contains(&mut |t| {
-                    matches!(
-                        t,
-                        Type::Var(_) | Type::Meta(_) | Type::Skolem(_) | Type::Error
-                    )
-                })
-                && args[0] != args[1]
-        });
-        if !valid {
-            self.error(
-                codes::C014,
-                span,
-                "`@implicit` needs two different ground types, no context, and a two-parameter class with exactly one pure method `a -> b`".to_owned(),
-            );
+    /// The name keys the dictionary. Types of one name from two modules
+    /// must not share it, including when one instance was generated.
+    pub(super) fn instance_name(&self, head: &Type) -> String {
+        let shown = self.show(head);
+        if self
+            .env
+            .own_instances()
+            .any(|i| i.module == self.env.module && i.name == shown)
+        {
+            self.show_qualified(head)
+        } else {
+            shown
         }
-        valid
-    }
-
-    /// Aliases expanded and qualifiers dropped only where they hold nothing,
-    /// so a value that may capture never matches.
-    pub(in crate::types) fn conversion_type(&self, ty: &Type) -> Type {
-        self.expand_all(ty, &|t| self.bound_head(&self.zonk(t)), &mut Vec::new())
     }
 
     /// Checks the coherence rules and makes the instance known; `false`
@@ -325,7 +278,11 @@ impl<'n> Checker<'_> {
             );
             return false;
         }
-        self.ownership(instance, &cm, &cn, args.first(), span);
+        let conversion = which(&[Lang::Into, Lang::From, Lang::TryInto], &cm, &cn);
+        if self.reserved_identity(conversion, instance, &args, span) {
+            return false;
+        }
+        self.ownership(instance, &cm, &cn, &args, conversion.is_some(), span);
         self.terminates(instance, span);
         let rules = if info.fundeps.is_empty() {
             Vec::new()
@@ -368,6 +325,11 @@ impl<'n> Checker<'_> {
         }
         if self.conflicts(instance, &info, &args, span) {
             return false;
+        }
+        if conversion == Some(Lang::From)
+            && let [target, source] = args.as_slice()
+        {
+            self.declare_into_companion(instance, source, target, span);
         }
         self.env.add_instance(instance.clone());
         true
@@ -426,23 +388,38 @@ impl<'n> Checker<'_> {
         rules
     }
 
-    /// Only the package of the class or of the nominal type at the head of
-    /// the first argument may declare an instance.
+    /// Standard conversions designate both endpoints. Error types, nested
+    /// arguments and transparent aliases confer no additional ownership.
     fn ownership(
         &mut self,
         instance: &Instance,
         cm: &str,
         cn: &str,
-        first: Option<&Type>,
+        args: &[Type],
+        conversion: bool,
         span: Span,
     ) {
         let local = self.options.local;
-        let first = first.map(|t| t.spine().0);
+        let owns_head = |t: &Type| matches!(t.spine().0, Type::Con { module, .. } if local(module));
         if local(cm)
-            || first.is_some_and(|h| matches!(h, Type::Con { module, .. } if local(module)))
+            || args
+                .iter()
+                .take(if conversion { 2 } else { 1 })
+                .any(owns_head)
         {
             return;
         }
+        if conversion {
+            let message = format!(
+                "orphan instance `{}`: only the package of class `{cn}` or of the outer nominal source or target type may declare it",
+                instance.name
+            );
+            self.diagnostics.push(Diagnostic::error(codes::C006, message, span).with_fix(|| {
+                ("move this instance to the source or target package, or wrap either endpoint in a local nominal type", Vec::new())
+            }));
+            return;
+        }
+        let first = args.first().map(|t| t.spine().0);
         let message = match first {
             Some(Type::Con { name, .. }) => format!(
                 "orphan instance `{}`: only the package of class `{cn}` or of type `{name}`, its first type, may declare it",

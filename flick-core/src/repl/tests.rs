@@ -439,6 +439,8 @@ fn let_bang_checks_tasks_effects_patterns_shadowing_and_errors() {
     );
 }
 
+mod accepted_tests;
+mod deps;
 mod errors_holes_fix;
 #[cfg(feature = "ide")]
 mod ide_completion;

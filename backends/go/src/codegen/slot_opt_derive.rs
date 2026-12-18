@@ -6,7 +6,7 @@ use super::list_typed::{list_cmp_expr, list_hash_expr, list_show_expr};
 pub(super) fn opt_cmp_expr(lhs: &str, rhs: &str, repr: &OptRepr) -> String {
     match repr {
         OptRepr::BoolSentinel => format!("flickrt.OrdOptBool({lhs}, {rhs})"),
-        OptRepr::Flag(OptPayload::Int) => format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdInt)"),
+        OptRepr::Flag(OptPayload::Int) => format!("flickrt.OrdOptInt({lhs}, {rhs})"),
         OptRepr::Flag(OptPayload::Float) => {
             format!("flickrt.OrdOpt({lhs}, {rhs}, flickrt.OrdFloat)")
         }

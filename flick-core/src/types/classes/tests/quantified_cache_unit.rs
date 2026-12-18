@@ -218,7 +218,7 @@ class (forall a. P a => Unrelated a) => HasQuantUnrel m =
         let has_baz = Type::app(Type::con("Probe", "HasQuantBaz"), Type::lang(Lang::Unit));
         let conflict = checker.entails(&foo_bar_int, slice::from_ref(&has_baz));
         assert!(
-            matches!(conflict, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+            matches!(conflict, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
             "sub-goal quantified overlap must bypass GroundCache and report Conflict: {conflict:?}"
         );
     });
@@ -281,7 +281,7 @@ type BoxT (m : Type -> Type) a = BoxT (m a)
             "adding an instance must invalidate solver caches via env.generation"
         );
         assert!(
-            matches!(after_add, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+            matches!(after_add, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
             "newly added global instance must cause Conflict rather than stale hit: {after_add:?}"
         );
 
@@ -294,7 +294,7 @@ type BoxT (m : Type -> Type) a = BoxT (m a)
         checker.classes.excluding = None;
         let after_excl = checker.entails(&monad_box_id, slice::from_ref(&qt_box));
         assert!(
-            matches!(after_excl, Outcome::Conflict(_, _)),
+            matches!(after_excl, Outcome::Conflict(..)),
             "clearing excluding must NOT reuse entry cached under excluding: {after_excl:?}"
         );
     });

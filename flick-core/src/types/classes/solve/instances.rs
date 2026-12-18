@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use super::{ClosedGivens, Outcome, QuantGiven, QuantStep};
+use super::canon::is_held;
+use super::{ClosedGivens, EvidenceTrust, Outcome, QuantGiven, QuantStep};
 use crate::diagnostics::codes;
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst};
@@ -24,6 +25,7 @@ impl Checker<'_> {
         }
         let signs = self.class_variances(class.0, class.1, args.len());
         let mut paths = Vec::new();
+        let mut held = false;
         let mut unknown = false;
         for q in &givens.quant {
             if split(&q.head).is_none_or(|(k, _)| k != class) {
@@ -32,6 +34,7 @@ impl Checker<'_> {
             let mut subst = Subst::new();
             match self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst) {
                 Match::Yes => {
+                    held |= is_held(&q.base);
                     paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
                 }
                 Match::Unknown => unknown = true,
@@ -50,7 +53,7 @@ impl Checker<'_> {
                 return Some(Outcome::Stuck);
             }
             paths.push(format!("built-in structural instance `{}`", self.show(c)));
-            return Some(Outcome::Conflict(c.clone(), paths));
+            return Some(Outcome::Conflict(c.clone(), paths, held));
         }
         if unknown {
             return Some(Outcome::Stuck);
@@ -113,22 +116,11 @@ impl Checker<'_> {
         // constraint subsumes any derived projection whose instantiated
         // premises entail the direct constraint's premises.
         self.collapse_subsumed_quant_matches(&mut quant_matched);
-        // Strict coherence: reject (a) >=2 distinct non-alpha-equivalent
-        // quantified givens matching the same head AND (b) a quantified given
-        // overlapping a matching global instance (`FLICK-C003`).
+        // Strict coherence: reject (a) >=2 distinct non-equivalent or
+        // explicit-dictionary quantified givens matching the same head AND
+        // (b) a quantified given overlapping a matching global instance (`FLICK-C003`).
         if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
-            let mut paths: Vec<String> = quant_matched
-                .iter()
-                .map(|(q, _)| format!("quantified constraint `{}`", self.show_quant(q)))
-                .collect();
-            paths.extend(
-                inst_matched
-                    .iter()
-                    .map(|(i, _)| format!("instance `{}`", i.name)),
-            );
-            paths.sort();
-            paths.dedup();
-            return Outcome::Conflict(c.clone(), paths);
+            return self.quant_conflict_outcome(c, &quant_matched, &inst_matched);
         }
         // Equality-based functional-dependency coherence across all quantified
         // givens and global instances together before committing any match or
@@ -138,7 +130,8 @@ impl Checker<'_> {
                 paths,
                 globals_only,
                 global_names,
-            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names),
+                held,
+            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names, held),
             FdAnalysis::Ok {
                 improvements,
                 unknown: fd_unknown,
@@ -180,12 +173,49 @@ impl Checker<'_> {
         }
     }
 
+    fn quant_conflict_outcome(
+        &self,
+        c: &Type,
+        quant_matched: &[(&QuantGiven, Subst)],
+        inst_matched: &[(&Instance, Subst)],
+    ) -> Outcome {
+        let show_origin = quant_matched
+            .iter()
+            .any(|(q, _)| q.trust != EvidenceTrust::Coherent)
+            || {
+                let mut seen = HashSet::new();
+                quant_matched
+                    .iter()
+                    .any(|(q, _)| !seen.insert(self.show_quant(q)))
+            };
+        let mut paths: Vec<String> = quant_matched
+            .iter()
+            .map(|(q, _)| {
+                if show_origin {
+                    self.show_quant_conflict_path(q)
+                } else {
+                    format!("quantified constraint `{}`", self.show_quant(q))
+                }
+            })
+            .collect();
+        paths.extend(
+            inst_matched
+                .iter()
+                .map(|(i, _)| format!("instance `{}`", i.name)),
+        );
+        paths.sort();
+        paths.dedup();
+        let held = quant_matched.iter().any(|(q, _)| is_held(&q.base));
+        Outcome::Conflict(c.clone(), paths, held)
+    }
+
     fn fd_conflict_outcome(
         &self,
         c: &Type,
         paths: Vec<String>,
         globals_only: bool,
         global_names: &[String],
+        held: bool,
     ) -> Outcome {
         if globals_only
             && global_names.iter().any(|name| {
@@ -196,7 +226,7 @@ impl Checker<'_> {
         {
             return Outcome::Solved(Dict::Error);
         }
-        Outcome::Conflict(c.clone(), paths)
+        Outcome::Conflict(c.clone(), paths, held)
     }
 
     fn already_reported_overlap(&self, inst_matched: &[(&Instance, Subst)]) -> bool {
@@ -212,6 +242,13 @@ impl Checker<'_> {
 
     fn collapse_subsumed_quant_matches(&mut self, quant_matched: &mut Vec<(&QuantGiven, Subst)>) {
         if quant_matched.len() <= 1 {
+            return;
+        }
+        // Only coherent quantified evidence may collapse by subsumption (#1976 QCoherent).
+        if quant_matched
+            .iter()
+            .any(|(q, _)| q.trust != EvidenceTrust::Coherent)
+        {
             return;
         }
         let direct_indices: Vec<usize> = quant_matched

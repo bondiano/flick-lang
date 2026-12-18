@@ -27,9 +27,12 @@ use crate::ty::wire::{
 use crate::{FileId, LangItem, Module};
 
 mod reached;
+mod view;
+
+pub use view::{ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.
-pub const VERSION: &str = "0.26.0";
+pub const VERSION: &str = "0.28.0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -239,8 +242,17 @@ impl Program {
 
     #[cfg(feature = "json")]
     pub fn from_json(text: &str) -> Result<Program, Error> {
-        let program: Program =
-            serde_json::from_str(text).map_err(|e| Error::Format(e.to_string()))?;
+        let program: Program = match serde_json::from_str(text) {
+            Ok(program) => program,
+            Err(error) => {
+                if let Some(found) = peek_json_version(text)
+                    && !compatible(&found)
+                {
+                    return Err(Error::Version { found });
+                }
+                return Err(Error::Format(error.to_string()));
+            }
+        };
         program.checked()
     }
 
@@ -253,13 +265,16 @@ impl Program {
 
     #[cfg(feature = "cbor")]
     pub fn from_cbor(bytes: &[u8]) -> Result<Program, Error> {
-        // Borrow map keys directly from the input instead of copying them
-        // through a streaming decoder. Keep the existing reader for CBOR forms
-        // outside the slice decoder's Serde representation.
-        let program: Program = match from_slice(bytes) {
+        let program = match from_cbor::<Program>(bytes) {
             Ok(program) => program,
-            Err(_) => from_reader_with_recursion_limit(bytes, DEPTH)
-                .map_err(|e| Error::Format(e.to_string()))?,
+            Err(error) => {
+                if let Some(found) = peek_cbor_version(bytes)
+                    && !compatible(&found)
+                {
+                    return Err(Error::Version { found });
+                }
+                return Err(error);
+            }
         };
         program.checked()
     }
@@ -274,6 +289,27 @@ impl Program {
             })
         }
     }
+}
+
+#[cfg(any(feature = "json", feature = "cbor"))]
+#[derive(Deserialize)]
+struct VersionHeader {
+    ir_version: String,
+}
+
+#[cfg(feature = "json")]
+fn peek_json_version(text: &str) -> Option<String> {
+    serde_json::from_str::<VersionHeader>(text)
+        .ok()
+        .map(|header| header.ir_version)
+}
+
+#[cfg(feature = "cbor")]
+fn peek_cbor_version(bytes: &[u8]) -> Option<String> {
+    from_slice::<VersionHeader>(bytes)
+        .ok()
+        .or_else(|| from_reader_with_recursion_limit::<VersionHeader, _>(bytes, DEPTH).ok())
+        .map(|header| header.ir_version)
 }
 
 /// Whether a reader of [`VERSION`] reads the IR of version `found`.
@@ -352,6 +388,26 @@ impl<'de> dec::Read<'de> for DeepSlice<'de> {
     }
 }
 
+/// Decodes CBOR from `bytes` using `cbor4ii`'s slice decoder so map keys are
+/// borrowed directly from `bytes`, falling back to `ciborium` for CBOR forms
+/// outside `cbor4ii`'s Serde representation.
+#[cfg(feature = "cbor")]
+pub fn from_cbor<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
+    match from_slice(bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            from_reader_with_recursion_limit(bytes, DEPTH).map_err(|e| Error::Format(e.to_string()))
+        }
+    }
+}
+
+/// Decodes CBOR from `bytes` strictly through `cbor4ii`'s slice decoder,
+/// without falling back to `ciborium`.
+#[cfg(feature = "cbor")]
+pub fn from_cbor_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
+    from_slice(bytes).map_err(|e| Error::Format(e.to_string()))
+}
+
 #[cfg(feature = "cbor")]
 fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError<Never>> {
     let reader = DeepSlice {
@@ -363,3 +419,5 @@ fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError<
 
 #[cfg(all(test, feature = "json"))]
 mod tests;
+#[cfg(all(test, feature = "json"))]
+mod view_tests;

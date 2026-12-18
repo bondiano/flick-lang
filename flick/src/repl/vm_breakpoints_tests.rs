@@ -1,8 +1,12 @@
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
+use flick_core::repl::PrintOptions;
+
+use crate::repl::backend_switch::SwitchingReplEngine;
 use crate::repl::debug_command::{BreakTarget, DebugCommand, Resume, parse};
 use crate::repl::engine::{EngineResponse, ReplEngine};
+use crate::repl::tui::DebugAction;
 use crate::repl::vm_engine::VmReplEngine;
 
 fn no_interrupt() -> Arc<AtomicBool> {
@@ -210,7 +214,7 @@ fn breakpoints_survive_a_reload_or_are_reported_dropped() {
     fs::write(&file, source).expect("write Calc.fl");
     let project = ProjectContext {
         start_dir: dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), project);
     let loaded = engine.load_file(&file.to_string_lossy());
@@ -279,4 +283,223 @@ fn breakpoints_survive_a_reload_or_are_reported_dropped() {
     assert_eq!(ok(&mut engine, ":breaks"), "no breakpoints");
     engine.shutdown().expect("no leaked VM roots");
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn breakpoint_pauses_inside_let_declaration_and_commits_or_rolls_back() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+
+    let stop = ok(&mut engine, "let y = f 5");
+    assert!(
+        stop.contains("stopped at breakpoint 1") && stop.contains(".f"),
+        "expected breakpoint stop inside let declaration: {stop}"
+    );
+    assert!(engine.debug_location().is_some());
+    assert_eq!(ok(&mut engine, "x"), "5 : Int");
+
+    let resumed = engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt());
+    assert!(
+        matches!(
+            resumed,
+            EngineResponse::Output {
+                ref stdout,
+                result: None
+            } if stdout.is_empty()
+        ),
+        "expected declaration completion on :continue, got {resumed:?}"
+    );
+    assert!(engine.debug_location().is_none());
+    assert_eq!(ok(&mut engine, "y"), "15 : Int");
+
+    // Aborting a paused `let` declaration must roll back its binding cleanly.
+    let stop2 = ok(&mut engine, "let y2 = f 6");
+    assert!(stop2.contains("stopped at breakpoint 1"), "{stop2}");
+    let aborted = engine.debugger(DebugCommand::Abort, no_interrupt());
+    assert!(matches!(aborted, EngineResponse::Interrupted { .. }));
+    assert!(engine.debug_location().is_none());
+    assert!(
+        matches!(
+            engine.eval("y2", no_interrupt()),
+            EngineResponse::Error { .. }
+        ),
+        "aborted let binding `y2` must not remain in scope"
+    );
+
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn breakpoint_pauses_inside_let_bang_and_commits_or_rolls_back() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+
+    let stop = ok(&mut engine, "let! z = task { f 5 }");
+    assert!(
+        stop.contains("stopped at breakpoint 1") && stop.contains(".f"),
+        "expected breakpoint stop inside let! task: {stop}"
+    );
+    assert!(engine.debug_location().is_some());
+    assert_eq!(ok(&mut engine, "x"), "5 : Int");
+
+    let resumed = engine.debugger(DebugCommand::Resume(Resume::Continue), no_interrupt());
+    assert!(
+        matches!(
+            resumed,
+            EngineResponse::Output {
+                ref stdout,
+                result: None
+            } if stdout.is_empty()
+        ),
+        "expected let! completion on :continue, got {resumed:?}"
+    );
+    assert!(engine.debug_location().is_none());
+    assert_eq!(ok(&mut engine, "z"), "15 : Int");
+
+    // Aborting a paused `let!` binding must roll back its binding cleanly.
+    let stop2 = ok(&mut engine, "let! z2 = task { f 6 }");
+    assert!(stop2.contains("stopped at breakpoint 1"), "{stop2}");
+    let aborted = engine.debugger(DebugCommand::Abort, no_interrupt());
+    assert!(matches!(aborted, EngineResponse::Interrupted { .. }));
+    assert!(engine.debug_location().is_none());
+    assert!(
+        matches!(
+            engine.eval("z2", no_interrupt()),
+            EngineResponse::Error { .. }
+        ),
+        "aborted let! binding `z2` must not remain in scope"
+    );
+
+    engine.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn paused_session_refuses_debug_save_compare_restart_and_backend() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+    let _ = ok(&mut engine, "f 5");
+    assert!(engine.debug_location().is_some());
+
+    let debug_err = engine
+        .debug_action(DebugAction::Start("1 + 1".to_owned()))
+        .expect_err(":debug <expr> must be refused while paused");
+    assert!(debug_err.starts_with("a phrase is paused"), "{debug_err}");
+
+    let save_err = engine
+        .render_saved_module("Saved")
+        .expect_err(":save must be refused while paused");
+    assert!(save_err.starts_with("a phrase is paused"), "{save_err}");
+
+    let cmp_err = engine
+        .prepare_compare("1 + 1")
+        .expect_err(":compare prepare must be refused while paused");
+    assert!(cmp_err.starts_with("a phrase is paused"), "{cmp_err}");
+
+    let _ = engine.debugger(DebugCommand::Abort, no_interrupt());
+    engine.shutdown().expect("no leaked VM roots");
+
+    let mut switching = SwitchingReplEngine::new_vm(
+        PrintOptions::plain(),
+        Box::new(|_, _| Err("no external backend".to_owned())),
+    );
+    let _ = switching.eval("let f x = x + 10", no_interrupt());
+    let _ = switching.debugger(
+        DebugCommand::Break(BreakTarget::Function("f".to_owned())),
+        no_interrupt(),
+    );
+    let _ = switching.eval("f 5", no_interrupt());
+    assert!(switching.debug_location().is_some());
+
+    let restart = switching.restart();
+    assert!(
+        matches!(&restart, EngineResponse::Error { message, .. } if message.starts_with("a phrase is paused")),
+        ":restart must be refused while paused: {restart:?}"
+    );
+    assert!(
+        switching.debug_location().is_some(),
+        ":restart refusal must keep the paused phrase intact"
+    );
+
+    let backend = switching.switch_backend("vm");
+    assert!(
+        matches!(&backend, EngineResponse::Error { message, .. } if message.starts_with("a phrase is paused")),
+        ":backend must be refused while paused: {backend:?}"
+    );
+    assert!(
+        switching.debug_location().is_some(),
+        ":backend refusal must keep the paused phrase intact"
+    );
+
+    let compare = switching.compare("1 + 1", no_interrupt());
+    assert!(
+        matches!(&compare, EngineResponse::Error { message, .. } if message.starts_with("a phrase is paused")),
+        ":compare must be refused while paused: {compare:?}"
+    );
+
+    let _ = switching.debugger(DebugCommand::Abort, no_interrupt());
+    switching.shutdown().expect("no leaked VM roots");
+}
+
+#[test]
+fn paused_frame_eval_rejects_declarations_and_hides_synthetic_wrapper() {
+    let mut engine = VmReplEngine::new();
+    ok(&mut engine, "let f x = x + 10");
+    assert!(ok(&mut engine, ":break f").starts_with("breakpoint 1 at "));
+    let _ = ok(&mut engine, "f 5");
+
+    let decl_resp = engine.eval("let z_in_frame = 99", no_interrupt());
+    let EngineResponse::Error { message, .. } = decl_resp else {
+        panic!("expected declaration error while paused, got {decl_resp:?}");
+    };
+    assert!(
+        message.contains("cannot evaluate declarations while paused at a breakpoint"),
+        "{message}"
+    );
+    assert!(
+        !message.contains("fun (") && !message.contains("-> ("),
+        "synthetic wrapper must not leak: {message}"
+    );
+    assert!(
+        !message.contains("FLICK-R013") && !message.contains("never used"),
+        "synthetic unused frame-binder warning must not leak: {message}"
+    );
+
+    let lb_resp = engine.eval("let! z_in_frame = task { 99 }", no_interrupt());
+    let EngineResponse::Error {
+        message: lb_msg, ..
+    } = lb_resp
+    else {
+        panic!("expected let! error while paused, got {lb_resp:?}");
+    };
+    assert!(
+        lb_msg.contains("cannot evaluate declarations while paused at a breakpoint"),
+        "{lb_msg}"
+    );
+    assert!(
+        !lb_msg.contains("fun (") && !lb_msg.contains("FLICK-R013"),
+        "{lb_msg}"
+    );
+
+    let expr_err = engine.eval(r#"1 + "a""#, no_interrupt());
+    let EngineResponse::Error {
+        message: expr_msg, ..
+    } = expr_err
+    else {
+        panic!("expected type error while paused, got {expr_err:?}");
+    };
+    assert!(
+        !expr_msg.contains("fun (") && !expr_msg.contains("-> ("),
+        "synthetic wrapper must not leak in expression diagnostics: {expr_msg}"
+    );
+    assert!(
+        !expr_msg.contains("FLICK-R013") && !expr_msg.contains("never used"),
+        "unused synthetic frame parameter warning must be suppressed: {expr_msg}"
+    );
+
+    assert_eq!(ok(&mut engine, "x + 1"), "6 : Int");
+    assert_eq!(ok(&mut engine, ":continue"), "15 : Int");
+    engine.shutdown().expect("no leaked VM roots");
 }

@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::sync::atomic::Ordering;
 
 use crossterm::terminal::size;
-use flick_core::repl::SearchLimit;
+use flick_core::repl::{DependencyQuery, SearchLimit};
 
 #[cfg(feature = "vm")]
 use super::bytecode;
@@ -43,6 +43,17 @@ pub(super) fn inspect_command(
                 return usage(":i <name>");
             }
             engine.info_of(rest)
+        }
+        ":deps" | ":dependents" | ":impact" => {
+            let query = match cmd {
+                ":deps" => DependencyQuery::Uses,
+                ":dependents" => DependencyQuery::UsedBy,
+                _ => DependencyQuery::Impact,
+            };
+            if rest.is_empty() {
+                return usage(&format!("{cmd} <name>"));
+            }
+            engine.dependencies(query, rest)
         }
         ":browse" | ":b" => engine.browse(rest),
         ":ls" => engine.list_scope(rest),
@@ -111,6 +122,7 @@ pub(super) fn open_inspector(
     match result {
         Ok(edit) => Ok(edit.map_or(DispatchOutcome::Continue, DispatchOutcome::EditInput)),
         Err(message) => finish_response(
+            engine,
             EngineResponse::Error {
                 stdout: String::new(),
                 message,
@@ -138,6 +150,7 @@ pub(super) fn browse_bytecode(
         Ok(view) => view,
         Err(message) => {
             return finish_response(
+                engine,
                 EngineResponse::Error {
                     stdout: String::new(),
                     message,

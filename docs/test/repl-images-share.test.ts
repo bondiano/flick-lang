@@ -44,14 +44,23 @@ const makeFlkmHeader = (compilerHashHex: string, memoryIrHashHex: string): Uint8
   bytes[1] = 0x4c;
   bytes[2] = 0x4b;
   bytes[3] = 0x4d;
-  // format_version = 1 (LE)
-  new DataView(bytes.buffer).setUint32(4, 1, true);
+  // format_version = 2 (LE)
+  new DataView(bytes.buffer).setUint32(4, 2, true);
   for (let i = 0; i < 32; i++) {
     bytes[8 + i] = Number.parseInt(compilerHashHex.slice(i * 2, i * 2 + 2), 16);
     bytes[40 + i] = Number.parseInt(memoryIrHashHex.slice(i * 2, i * 2 + 2), 16);
   }
   return bytes;
 };
+
+test("the web REPL accepts only v2 headers even when a v1 image has the same hashes", () => {
+  const compilerHash = "ab".repeat(32);
+  const memoryIrHash = "cd".repeat(32);
+  const bytes = makeFlkmHeader(compilerHash, memoryIrHash);
+  assert.deepEqual(readImageHeaderHashes(bytes), { compilerHash, memoryIrHash });
+  new DataView(bytes.buffer).setUint32(4, 1, true);
+  assert.equal(readImageHeaderHashes(bytes), null);
+});
 
 test("share link codec round-trips compressed phrases + backend and rejects binary images or invalid hashes", async () => {
   const phrases = [

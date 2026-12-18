@@ -13,7 +13,7 @@ use flick_ir::{Dict, Expr, InstanceInfo, Item, ItemKind, Module, Program, defaul
 use super::free_vars::{collect_free_type_vars_for_instance, collect_free_type_vars_for_value};
 use super::{CodeMemberId, LocalCodeDigest};
 use crate::ir::identity::address::{BodyHash, InstanceHash};
-use crate::ir::identity::body::canonical_scoped_body;
+use crate::ir::identity::body::{canonical_instance_method_body, canonical_scoped_body};
 use crate::ir::identity::evidence::{
     InstanceItemInput, canonical_instance_item, origins_from_provenance,
 };
@@ -303,6 +303,7 @@ fn extract_item(
             dicts,
             dict_constraints,
             ty,
+            inline: _,
             body,
         } => {
             let Some(id) = resolver.value_id(module_name, name) else {
@@ -378,10 +379,9 @@ fn extract_instance_def(
 
     let mut reads = BTreeSet::new();
     for (_, method_body) in methods {
-        let local = canonical_scoped_body(
+        let local = canonical_instance_method_body(
             type_params,
             &info.context,
-            method_body.ty.as_ref(),
             method_body,
             resolver.origins,
         )?;

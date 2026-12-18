@@ -2,7 +2,7 @@
 
 use flick_core::build;
 use flick_core::ir::lang_items_of;
-use flick_core::project::Compilation;
+use flick_core::project::{Compilation, Project};
 use flick_core::source::SourceMap;
 use flick_ir::Program;
 
@@ -15,19 +15,22 @@ use flick_backend::ArtifactKind;
 /// `--emit-ir`: the IR of the build's modules, as the backend gets it, in
 /// `program.ir.json` or `program.ir.cbor` of the output directory.
 pub(super) fn artifact(
+    project: Option<&Project>,
     compilation: &Compilation,
     sources: &mut SourceMap,
     output: &BuildPlan,
     format: IrFormat,
 ) -> Artifact {
-    let program = output
+    let (name, bytes) = output
         .backend
-        .reference_ir(sources, compilation, output.stages_by_class)
-        .unwrap_or_else(|| native_program(compilation, sources, output));
-    let (name, bytes) = match format {
-        IrFormat::Json => ("program.ir.json", program.to_json().into_bytes()),
-        IrFormat::Cbor => ("program.ir.cbor", program.to_cbor()),
-    };
+        .emit_reference_ir(sources, project, compilation, output, format)
+        .unwrap_or_else(|| {
+            let program = native_program(compilation, sources, output);
+            match format {
+                IrFormat::Json => ("program.ir.json", program.to_json().into_bytes()),
+                IrFormat::Cbor => ("program.ir.cbor", program.to_cbor()),
+            }
+        });
     Artifact {
         path: name.into(),
         contents: bytes,

@@ -6,11 +6,94 @@ use std::str::FromStr;
 use std::time::Duration;
 use std::{env, fs, io};
 
+use flick_core::project::normalize;
 use flick_core::repl::{PrintLimits, PrintOptions};
+#[cfg(feature = "vm")]
+use flick_vm::runtime::Runtime;
 use serde::{Deserialize, Serialize};
 
 use super::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
 use crate::saved;
+
+/// Project discovery parameters captured when launching a REPL session.
+#[derive(Debug, Clone)]
+pub struct ProjectContext {
+    /// Working directory for discovering `flick.toml` and resolving relative `:load` paths.
+    pub start_dir: PathBuf,
+    /// Optional explicit `--project <path>` override.
+    pub explicit_project: Option<PathBuf>,
+    /// Fixed at launch so restart, replay and full reload keep the same services.
+    #[cfg(feature = "vm")]
+    pub runtime: Runtime,
+}
+
+impl ProjectContext {
+    /// Creates a launch context with the default VM runtime (when VM support is enabled).
+    #[must_use]
+    pub fn new(start_dir: PathBuf, explicit_project: Option<PathBuf>) -> Self {
+        Self {
+            start_dir,
+            explicit_project,
+            #[cfg(feature = "vm")]
+            runtime: Runtime::compiled(),
+        }
+    }
+
+    /// Resolves a relative `:load` path against this launch context and an
+    /// optional discovered project root.
+    ///
+    /// When `--project <path>` is explicitly set, checks the project root
+    /// before `start_dir`; otherwise checks `start_dir` before the discovered
+    /// project root.
+    #[must_use]
+    pub fn resolve_relative_path(&self, path: &Path, discovered_root: Option<&Path>) -> PathBuf {
+        if path.is_absolute() {
+            return normalize(path);
+        }
+        let explicit_dir = self.explicit_project.as_deref().map(|raw| {
+            let full = if raw.is_absolute() {
+                raw.to_path_buf()
+            } else {
+                self.start_dir.join(raw)
+            };
+            if full.is_file() {
+                full.parent()
+                    .map_or_else(|| full.clone(), Path::to_path_buf)
+            } else {
+                full
+            }
+        });
+        let project_root = discovered_root.map(Path::to_path_buf).or(explicit_dir);
+        let candidates: [Option<&Path>; 2] = if self.explicit_project.is_some() {
+            [project_root.as_deref(), Some(self.start_dir.as_path())]
+        } else {
+            [Some(self.start_dir.as_path()), project_root.as_deref()]
+        };
+        for base in candidates.into_iter().flatten() {
+            let candidate = normalize(&base.join(path));
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        let fallback = candidates
+            .into_iter()
+            .flatten()
+            .next()
+            .unwrap_or(self.start_dir.as_path());
+        normalize(&fallback.join(path))
+    }
+}
+
+impl Default for ProjectContext {
+    fn default() -> Self {
+        Self {
+            start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            explicit_project: None,
+            #[cfg(feature = "vm")]
+            runtime: Runtime::compiled(),
+        }
+    }
+}
 
 /// Active line-editing keymap mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]

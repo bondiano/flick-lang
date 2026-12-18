@@ -6,16 +6,16 @@ use std::time::Duration;
 
 use flick_core::repl::PrintOptions;
 
+#[cfg(test)]
 pub use super::backend_catalog::resolve_cli_backend;
+pub use super::backend_catalog::resolve_cli_backend_with_project;
 use super::backend_engine::{BackendReplEngine, capability_label};
-use super::config::ReplayEffectsPolicy;
+use super::config::{ProjectContext, RedefMode, ReplayEffectsPolicy};
 use super::engine::{CompletionHandle, EngineResponse, ReplEngine, WatchReloadHandle};
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::{SessionLog, restore_session};
 #[cfg(feature = "vm")]
 use super::vm_engine::VmReplEngine;
-#[cfg(feature = "vm")]
-use super::vm_project::ProjectContext;
 #[cfg(feature = "vm")]
 use super::worker::SessionWorker;
 #[cfg(feature = "vm")]
@@ -44,11 +44,13 @@ pub struct SwitchingReplEngine {
     pub(super) max_value_bytes: usize,
     pub(super) timeout: Option<Duration>,
     pub(super) replay_effects: ReplayEffectsPolicy,
+    pub(super) redef_mode: RedefMode,
     pub(super) resolver: BackendResolver,
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
+    pub(super) project_context: Option<ProjectContext>,
     #[cfg(feature = "vm")]
-    project_context: Option<ProjectContext>,
+    pub(super) vm_context_error: Option<String>,
     pub(super) log: SessionLog,
     pub(super) combined_notices: Vec<String>,
     pub(super) last_interrupt_note: Option<String>,
@@ -91,20 +93,41 @@ impl SwitchingReplEngine {
             max_value_bytes,
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
+            redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
             project_context,
+            vm_context_error: None,
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
         }
     }
 
+    #[allow(dead_code)]
     pub fn new_backend(
+        engine: Box<BackendReplEngine>,
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+    ) -> Self {
+        Self::new_backend_inner(engine, print_options, resolver, None)
+    }
+
+    pub fn new_backend_with_project(
+        engine: Box<BackendReplEngine>,
+        print_options: PrintOptions,
+        resolver: BackendResolver,
+        project_context: ProjectContext,
+    ) -> Self {
+        Self::new_backend_inner(engine, print_options, resolver, Some(project_context))
+    }
+
+    fn new_backend_inner(
         mut engine: Box<BackendReplEngine>,
         print_options: PrintOptions,
         resolver: BackendResolver,
+        project_context: Option<ProjectContext>,
     ) -> Self {
         let max_value_bytes = DEFAULT_MAX_VALUE_BYTES;
         let active_name = engine.backend_name().to_owned();
@@ -118,15 +141,32 @@ impl SwitchingReplEngine {
             max_value_bytes,
             timeout: None,
             replay_effects: ReplayEffectsPolicy::Warn,
+            redef_mode: RedefMode::Shadow,
             resolver,
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(None)),
+            project_context,
             #[cfg(feature = "vm")]
-            project_context: None,
+            vm_context_error: None,
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
         }
+    }
+
+    #[cfg(feature = "vm")]
+    #[must_use]
+    pub fn with_vm_context(mut self, context: Result<ProjectContext, String>) -> Self {
+        match context {
+            Ok(ctx) => {
+                self.project_context = Some(ctx);
+                self.vm_context_error = None;
+            }
+            Err(err) => {
+                self.vm_context_error = Some(err);
+            }
+        }
+        self
     }
 
     pub(super) fn sync_handles(&self) {
@@ -184,6 +224,9 @@ impl SwitchingReplEngine {
         if name == "vm" {
             #[cfg(feature = "vm")]
             {
+                if let Some(err) = &self.vm_context_error {
+                    return Err(err.clone());
+                }
                 let mut worker = spawn_vm_worker(
                     self.print_options,
                     self.max_value_bytes,
@@ -191,6 +234,7 @@ impl SwitchingReplEngine {
                     self.project_context.clone(),
                 );
                 let report = restore_session(&mut worker, &self.log);
+                worker.set_redef_mode(self.redef_mode);
                 worker.sync_journal(self.log.clone());
                 let summary = report.format_summary(&format!("{verb} vm"));
                 return Ok((ActiveEngine::Vm(Box::new(worker)), summary, report.warnings));

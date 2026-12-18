@@ -114,7 +114,7 @@ fn direct_solver_defers_tuple_and_record_on_unknown_quant() {
                     .expect("unify ?b := Int");
                 let after = this.entails(&tuple_wanted, &givens);
                 assert!(
-                    matches!(after, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+                    matches!(after, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
                     "matching refinement ?b := Int must emit Conflict: {after:?}"
                 );
                 Err::<(), _>(())
@@ -156,7 +156,7 @@ fn direct_solver_defers_tuple_and_record_on_unknown_quant() {
                 .expect("unify record ?b := Int");
             assert!(matches!(
                 this.entails(&rec_wanted, &rec_givens),
-                Outcome::Conflict(_, ref paths) if paths.len() == 2
+                Outcome::Conflict(_, ref paths, _) if paths.len() == 2
             ));
             Err::<(), _>(())
         });
@@ -239,7 +239,7 @@ fn direct_solver_preserves_ordinary_given_precedence_repeated_var_and_transitive
                 this.unify(&b_meta, &match_ty).expect("unify matching ty");
                 assert!(matches!(
                     this.entails(&tuple_wanted, &givens),
-                    Outcome::Conflict(_, _)
+                    Outcome::Conflict(..)
                 ));
                 Err::<(), _>(())
             });

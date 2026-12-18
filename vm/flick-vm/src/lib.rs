@@ -30,9 +30,13 @@ pub mod reference;
 pub mod repl_host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
+pub mod runtime;
 pub mod sandbox;
 pub mod session;
 pub mod stdlib;
+
+#[cfg(all(feature = "window", not(target_arch = "wasm32")))]
+pub use flick_vm_host::host::window::run_with_windows;
 
 /// Installs process-wide native OS host services, C FFI linker, and HTTP
 /// worker certification hooks supplied by `flick-vm-host` (idempotent no-op
@@ -44,8 +48,8 @@ pub(crate) fn ensure_host_installed() {
 }
 
 /// Returns `true` when this `flick-vm` build supports in-process native C FFI
-/// (`dlopen` + `libffi` on Unix targets).
+/// (`libloading` + `libffi` on Linux, macOS and Windows).
 #[must_use]
 pub const fn is_ffi_enabled() -> bool {
-    cfg!(all(feature = "ffi", unix, not(target_arch = "wasm32")))
+    cfg!(all(feature = "ffi", not(target_arch = "wasm32")))
 }

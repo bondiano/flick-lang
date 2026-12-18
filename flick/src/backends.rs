@@ -46,7 +46,9 @@ pub(crate) use request::path_option_files;
 #[cfg(feature = "wasm-backends")]
 pub(crate) use tools::Tool;
 
+use crate::args::IrFormat;
 use crate::artifact::Artifact;
+use crate::commands::build::BuildPlan;
 use std::env;
 #[cfg(feature = "wasm-backends")]
 use std::path::Path;
@@ -75,7 +77,6 @@ use flick_core::project::{Compilation, Project};
 use flick_core::source::SourceMap;
 #[cfg(feature = "wasm-backends")]
 use flick_ir::FileId;
-use flick_ir::Program;
 #[cfg(feature = "wasm-backends")]
 use std::collections::BTreeMap;
 #[cfg(feature = "wasm-backends")]
@@ -118,19 +119,30 @@ impl Selected {
         }
     }
 
-    pub(crate) fn reference_ir(
+    pub(crate) fn emit_reference_ir(
         &self,
         sources: &mut SourceMap,
+        project: Option<&Project>,
         compilation: &Compilation,
-        stages_by_class: bool,
-    ) -> Option<Program> {
+        output: &BuildPlan,
+        format: IrFormat,
+    ) -> Option<(&'static str, Vec<u8>)> {
         match self {
             Self::Native | Self::Vm => {
-                let _ = (sources, compilation, stages_by_class);
+                let _ = (sources, project, compilation, output, format);
                 None
             }
             #[cfg(feature = "wasm-backends")]
-            Self::Component(_) => Some(request::program(sources, compilation, stages_by_class).0),
+            Self::Component(package) => {
+                let descriptor = package.descriptor();
+                let program =
+                    request::reference_program(sources, project, compilation, output, &descriptor);
+                let view = program.as_view();
+                Some(match format {
+                    IrFormat::Json => ("program.ir.json", view.to_json().into_bytes()),
+                    IrFormat::Cbor => ("program.ir.cbor", view.to_cbor()),
+                })
+            }
         }
     }
 
@@ -300,13 +312,10 @@ impl Selected {
                 let _ = resolved;
                 "native-baseline".into()
             }
-            Self::Vm => {
-                if resolved.flag("exe") {
-                    format!("flick/vm:exe:{}", vm::runtime_cache_fingerprint())
-                } else {
-                    "flick/vm".into()
-                }
-            }
+            #[cfg(feature = "vm")]
+            Self::Vm => vm::cache_identity(resolved),
+            #[cfg(not(feature = "vm"))]
+            Self::Vm => "flick/vm:disabled".into(),
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => package.cache_identity(&resolved.to_wire()),
         };

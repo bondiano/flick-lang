@@ -7,11 +7,15 @@
 //! keeps the binding it saw. An expression is the value `it`. A phrase that
 //! fails leaves the session as it was.
 
+mod accepted_tests;
 mod analysis;
+mod buffer_check;
 mod check;
 mod commands;
 pub mod debug_command;
 mod debug_lookup;
+mod deps;
+mod deps_report;
 mod doc_render;
 mod errors;
 mod fix;
@@ -52,9 +56,12 @@ use std::sync::Arc;
 
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
+pub use buffer_check::{BufferDiagnostic, CheckedBuffer};
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use debug_lookup::DebugSource;
+pub use deps::{Via, each_reference, item_names};
+pub use deps_report::DependencyQuery;
 pub use doc_render::render_doc_markdown;
 use errors::collect_def_spans;
 pub use errors::{collapse_repeated_notes, render_diagnostics};
@@ -79,6 +86,7 @@ pub use redef::{
     MigrateCellPlan, MigratedCellTarget, RedefPlan, ValueRedefTarget,
     format_redef_incompatible_report,
 };
+pub use redef_migrate::split_redef_migration;
 pub use reload::{
     DependentPhrase, HotSwapTarget, IncompatibleDef, ProjectRevision, ReloadPlan,
     format_incompatible_report,
@@ -118,6 +126,8 @@ pub struct Phrase {
     def_spans: BTreeMap<Name, Span>,
     /// External `(module, name)` global dependencies referenced by this phrase's IR.
     deps: BTreeSet<(String, String)>,
+    /// The instances of other modules the checker chose for its constraints.
+    evidence: BTreeSet<(String, String)>,
 }
 
 /// What entering a phrase gave.
@@ -198,6 +208,10 @@ pub struct Session {
     /// normal phrase checks so unsaved/unreloaded/broken disk edits never leak
     /// into the live session before `:reload` commits.
     pinned_modules: BTreeMap<PathBuf, String>,
+    /// Where the host found the project's test files, which `:test` runs.
+    test_roots: Vec<PathBuf>,
+    /// The test files of the accepted revision, their text in `pinned_modules`.
+    accepted_tests: Vec<PathBuf>,
     /// Active focused module set by `:module <M>` (exposes its privates read-only).
     active_module: Option<String>,
     /// Per-committed-phrase private-view grants (`Repl.P<n> -> focused_module`)
@@ -260,6 +274,8 @@ impl Session {
             loaded_modules: BTreeMap::new(),
             project_revision: ProjectRevision::NONE,
             pinned_modules: BTreeMap::new(),
+            test_roots: Vec::new(),
+            accepted_tests: Vec::new(),
             active_module: None,
             focused_phrases: BTreeMap::new(),
             last_failed_reload_fingerprint: None,

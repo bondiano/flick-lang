@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use flick_backend_support::ownership::reconcile_module_ownership;
 use flick_ir::Namespace as IrNamespace;
 
 use super::facades::{FacadeUse, build_iface_map, item_facade_uses, module_facade_uses};
@@ -334,6 +335,7 @@ fn prune_module(
     ir.exports
         .values
         .retain(|e| !tainted_keys.contains(&(mod_name.clone(), e.name.clone())));
+    reconcile_module_ownership(ir);
     ir.exports.reexports.retain(|re| {
         if unavailable.contains(&re.module) {
             return false;

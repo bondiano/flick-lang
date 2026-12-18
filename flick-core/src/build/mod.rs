@@ -15,6 +15,8 @@ pub use crate::project::target_preflight::BuiltinPreflight;
 mod capability_tests;
 #[cfg(feature = "native-project")]
 pub mod go;
+#[cfg(test)]
+mod inline_tests;
 mod interfaces;
 mod javascript;
 mod paths;
@@ -56,6 +58,8 @@ use crate::project::config::{BackendEnvironment, MAIN_ENTRY};
 use crate::source::FileId;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{ir, opt, types};
+#[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, instance_summary};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::opt::eval::{PrimitiveEval, ReviewedPrimitives};
 
@@ -253,7 +257,12 @@ pub(super) fn optimized_builtin_with_primitives(
     let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
     let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
-    let _ = opt::optimize_builtin_with_cost(
+    let instances = CompiledInstanceLookup {
+        modules,
+        current_module: &module.name,
+        by_class,
+    };
+    let _ = opt::optimize_builtin_with_cost_and_instances(
         &mut ir,
         &own,
         &exported,
@@ -262,6 +271,7 @@ pub(super) fn optimized_builtin_with_primitives(
         &arity,
         primitives,
         &opt::NoInlineCost,
+        &instances,
     );
     ir
 }
@@ -303,7 +313,12 @@ pub(super) fn optimized_with_cost(
     let definitions = |m: &str, name: &str| generic_of(modules, m, name, by_class, true);
     let arity = |m: &str, name: &str| arity_of(modules, m, name, by_class);
     let own: Vec<&str> = modules.iter().map(|m| m.name.as_str()).collect();
-    let report = opt::optimize_with_cost(
+    let instances = CompiledInstanceLookup {
+        modules,
+        current_module: &module.name,
+        by_class,
+    };
+    let report = opt::optimize_with_cost_and_instances(
         &mut ir,
         &own,
         &exported,
@@ -312,8 +327,42 @@ pub(super) fn optimized_with_cost(
         &arity,
         primitives,
         inline_cost,
+        &instances,
     );
     (ir, report.inline)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct CompiledInstanceLookup<'a> {
+    modules: &'a [Compiled],
+    current_module: &'a str,
+    by_class: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl InstanceLookup for CompiledInstanceLookup<'_> {
+    fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
+        if let Some(found) = self.modules.iter().find(|m| m.name == module) {
+            return instance_summary(&found.ir, name);
+        }
+        let builtin = builtin_modules_of(self.by_class)
+            .iter()
+            .find(|m| m.name == module)?;
+        instance_summary(builtin, name)
+    }
+
+    fn is_value_reachable(&self, module: &str, name: &str) -> bool {
+        if module == self.current_module {
+            return true;
+        }
+        if let Some(found) = self.modules.iter().find(|m| m.name == module) {
+            return found.interface.exports_value(name);
+        }
+        builtin_modules_of(self.by_class)
+            .iter()
+            .find(|m| m.name == module)
+            .is_some_and(|b| b.exports.values.iter().any(|v| v.name == name))
+    }
 }
 
 #[cfg(test)]

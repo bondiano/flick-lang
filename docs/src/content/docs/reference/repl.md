@@ -19,6 +19,7 @@ flick repl --project path/to/project
 flick repl --target js
 flick repl --eval '1 + 2' --eval 'it * 10'
 printf '1 + 2\nit * 10\n' | flick repl
+flick repl --replay bug.flrepl
 ```
 
 In a terminal, the prompt appears at once and the standard library loads
@@ -40,6 +41,7 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--keep-going` | Continues evaluating remaining `--eval` or piped phrases after an error instead of stopping on the first failure; still exits with code `1` when any phrase failed. |
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. |
+| `--replay <file>` | Runs a [transcript](#replaying-transcripts) in a fresh temporary project and checks its expectations; exits `1` naming the first step that misses one. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
 | `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
@@ -233,6 +235,38 @@ List.map : (a -> b)^c -> List a -> List b
   - `:search [--all] <query>`: searches functions across the standard library
     and session by type signature (with instantiation, argument permutation, and
     constraint/effect subsumption) or by fuzzy name fallback.
+- **Dependencies of a value**, read from the accepted revision of the project
+  and the committed phrases. Asking runs nothing and leaves the files, the VM,
+  `it` and the history as they were.
+  - `:deps <name>`: the definitions the value uses directly.
+  - `:dependents <name>`: the definitions and phrases that use it directly.
+  - `:impact <name>`: every definition and numbered phrase an edit of the
+    value reaches transitively, each with a shortest path back to it.
+
+  A name resolves as a phrase would see it: the newest session binding, then
+  the focused module, then the one loaded module that exposes it. A name that
+  several modules expose is refused with its qualified choices. A local or a
+  shadowed declaration of the same spelling is never a use; an instance the
+  checker chose is one. A definition made by a phrase stands for the whole
+  phrase. What cannot be attributed is printed as `unknown:` with its scope:
+  evidence a caller passes for class constraints, calls of a class method,
+  modules attached without source and users inside packages that are not
+  loaded. `:dependents` and `:impact` end with `searched:`, the modules and
+  phrases they looked in, so an answer with no users means none there.
+
+  ```text
+  flick> :dependents App.Calc.price
+  App.Calc.price is used directly by:
+    App.Cart.quote  src/App/Cart.fl:6
+  searched: 2 project modules, 1 package module and 3 committed phrases
+  flick> :impact App.Calc.price
+  An edit of App.Calc.price reaches 1 definition and 3 session phrases:
+    App.Cart.quote ← App.Calc.price
+    <repl:1> ← App.Cart.quote ← App.Calc.price
+    <repl:2> ← App.Cart.quote ← App.Calc.price
+    <repl:3> ← total <repl:2> ← App.Cart.quote ← App.Calc.price
+  searched: 2 project modules, 1 package module and 3 committed phrases
+  ```
 - **Code views**:
   - `:js`, `:go` (`[--all] [--debug|--release]`): shows the code emitted
     by that backend for a phrase, folding session boilerplate by default.
@@ -355,7 +389,8 @@ project's canonical root, and resolves project configuration and target
 backends:
 
 - **Project loading and live reload**: `:load <file>` loads a `.fl` module (or
-  replays a `:stash` transcript); `:module <M>` (or `-` to reset) focuses a
+  replays a [`:stash` transcript](#replaying-transcripts));
+  `:module <M>` (or `-` to reset) focuses a
   loaded module's non-exported names read-only with a `flick[M]> ` prompt
   marker; `:reload` incrementally re-checks changed files via `ModuleCache` and
   atomically stages both hot-swapped definitions and newly added initializers
@@ -366,6 +401,17 @@ backends:
   cleanly so the previously accepted revision, loaded interfaces, and live VM
   bindings remain usable. `:reload!` confirms a full reload and `--watch`
   auto-reloads saved edits.
+- **Project tests**: `:test` runs the project's tests on the VM with the
+  runner of `flick test --target vm`, and takes its options: `--list`,
+  `--filter <text>`, `--seed <n>`, `--timeout <duration>`, `--forbid-only`,
+  `--reporter human|json`, `--vm-tier`, `--native on|off`,
+  `--no-native-overrides` and test file paths. It tests the accepted revision
+  (`tests of rev N`): a test file edited after it runs as accepted until a
+  `:reload` accepts the change, and `:test` notes when the files differ from
+  it. The tests run in VMs of their own, so a run leaves `it`, the session's
+  bindings and its `:bg` jobs as they were; `--list` and `--filter` start no
+  other test. `Ctrl-C` interrupts the running test, which the report marks
+  `interrupted`; a failed or interrupted run is an error of the phrase.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
   tasks when the replacement scheme subsumes the old one); `:set redef-mode
@@ -388,9 +434,12 @@ backends:
   flamegraph folded output.
 - **Editor protocol (`--listen` / `--connect`) and clients**: serves one shared
   project session over `flick-repl/0.1` Content-Length JSON-RPC (`describe`,
-  `eval`, `evalBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`, `inspect`,
-  `interrupt`, `restart`, `setBackend`, `history`, `shutdown`), evaluating both
-  declarations and bare expressions in order with exact file spans. First-party
+  `eval`, `evalBuffer`, `checkBuffer`, `phraseAt`, `complete`, `typeAt`/`hover`,
+  `inspect`, `interrupt`, `restart`, `setBackend`, `history`, `shutdown`;
+  `inspect` also answers the kinds `deps`, `dependents` and `impact`),
+  evaluating both declarations and bare expressions in order with exact file
+  spans; `checkBuffer` checks an unsaved project file against the accepted
+  revision without running it. First-party
   clients ship for VS Code (`editors/vscode/`), Zed (`editors/zed/` slash
   command `/flick-repl` and `tasks.json`), and Emacs
   (`editors/emacs/flick-repl.el`); see [Editors — Interactive
@@ -413,6 +462,169 @@ backends:
   symbol names without tokens or values. For a step-by-step walkthrough on a
   live HTTP server, see [Hot-reloading an HTTP server on the
   VM](../../handbook/hot-reload-http/).
+
+### Watching project expressions
+
+`:watch <expr>` pins an expression over project code and prints its value at
+the accepted project revision. After every accepted `:reload`, `:reload!` or
+`--watch` save, the REPL computes each watch again and prints it under the
+reload summary:
+
+```text
+flick> :watch (App.Cart.total, App.Cart.quote 21)
+#1 (App.Cart.total, App.Cart.quote 21) = (42, 42) : (Int, Int) (rev 1)
+[watch] reloaded App.Calc (rev 2, 1 definition hot-swapped)
+#1 (App.Cart.total, App.Cart.quote 21) = (63, 63) : (Int, Int) (rev 2)
+flick> (App.Cart.total, App.Cart.quote 21)
+(42, 63) : (Int, Int)
+```
+
+A watch is computed in a fresh VM from the accepted sources, so it gives
+the answer a new process would. Ordinary phrases still see the live session:
+above, `App.Cart.total` keeps the value it had when the session initialized it.
+A watch leaves the previous phrase, `it`, history, handlers, jobs and
+bindings as they were. `:watches` lists the watches with their values and
+revisions, and `:unwatch <n>` removes watch `n`.
+
+Each line shows the watch's number, expression, value, type and the revision
+that value came from. When a calculation does not give a value, the watch
+keeps its last value and says why:
+
+| Line | Meaning |
+| - | - |
+| `= v : T (rev 2)` | The value at revision 2, the accepted one. |
+| `= v : T (rev 1; rev 2 failed)` | Revision 2 raised an error, shown on the next lines; `v` is from revision 1. |
+| `= v : T (rev 1; rev 2 interrupted)` | `Ctrl-C` stopped the calculation at revision 2. |
+| `= v : T (rev 1; kept: save rejected)` | The save did not check, so revision 1 is still the accepted one. |
+
+`Ctrl-C` during `:watch`, or while `:reload` or `:reload!` recomputes the
+watches, cancels the calculation: the watch it stops and the ones after it
+keep their values and revisions, and the session, its bindings and jobs stay
+as they were. After a `--watch` save the watches are recomputed while the
+prompt waits for input, where `Ctrl-C` edits the line instead. A calculation
+that runs longer than 10 seconds stops and counts as failed. A calculation
+that is superseded or cancelled never replaces a result of a newer revision.
+
+A watch must be a pure value. Before it runs anything, `:watch` refuses:
+
+- an expression whose type runs or holds effects, such as a task or a call
+  to a function that prints, even through another function;
+- a value whose type contains an effect row (`->{…}`), such as a record of
+  handlers, or a mutable `Ref`, also inside a record or an `Option`;
+- a call that reaches a foreign function, the file system, the network or a
+  process, which needs a capability;
+- a name defined in this session, such as `it`, a `let` binding or a live
+  `let!` cell: a watch sees only project code.
+
+A refused expression runs nothing and prints nothing of its own. Watches
+belong to the session's VM: `:restart`, crash recovery and `:backend`
+drop them, and `:load` does not recompute them.
+
+## Replaying transcripts
+
+`flick repl --replay <file>` runs a transcript without a terminal and checks
+its results, for a bug report or a CI test. It creates a fresh temporary
+directory holding exactly the transcript's files, runs the session there on
+the selected `--target`, and deletes the directory afterwards. The run shows
+no prompts or ANSI escapes and reads no history, `repl.json` or earlier run,
+so repeating it gives the same verdict; `--project` does not apply. Results
+print on one line, and each step has the 60-second `--eval` timeout.
+
+A transcript is the file `:stash` writes, completed by hand. Its first line
+is `-- flick-repl-stash v2`. Each section below runs until the next one:
+
+| Line | Meaning |
+| - | - |
+| `-- file: <path>` | A file of the temporary project, relative to its root, written before the session starts. Without a `flick.toml` file the session has no project. |
+| `-- phrase N`, `-- command:` | A phrase or `:` command, run as the next step. `:stash`, `:save`, `:load`, `:edit`, `:image`, `:help` and `:quit` are skipped. |
+| `-- edit: <path>` | Replaces a file as the next step; a `:reload` after it picks the change up. |
+| `-- failed:` | A failed entry that `:stash` kept as comments; it is skipped. |
+| `(lines: N)` after a `phrase`, `command` or `failed` header | `:stash` adds it when the entry's own lines could read as sections; the next N lines are then the entry's text. |
+| `-- expect value: <v>` | The step printed `<v> : <type>`, or exactly `<v>`, such as the output of `:reload`. |
+| `-- expect type: <t>` | The step printed `<value> : <t>`, or exactly `<t>`, such as the output of `:t`. |
+| `-- expect diagnostic: <code>` | The step reported the diagnostic `<code>`; `T003` means `FLICK-T003`. |
+| `-- expect failure` | The step failed. |
+
+`-- expect` lines follow the phrase or command they check. Values and types
+are compared as the printed text, so write them as the REPL prints them. A
+step without `-- expect failure` or `-- expect diagnostic` must succeed.
+Outside a section, a line must be blank or start with `--`. An unknown
+`-- expect` line, a `-- file:` after the first step, or a path that is
+absolute or contains `..` makes the transcript invalid.
+
+The run prints each step's output and exits `0` when every step meets its
+expectations. At the first step that misses one, it exits `1` and names the
+line, the step and the difference. An unreadable or invalid transcript
+exits `2`.
+
+A bug report can carry the project and the session in one file. This one
+replays the two-module edit from the [project reload](#projects-live-reload-hot-swap-persistence-and-profiling)
+rules: `total` keeps the value it was initialized with, while `quote` calls
+the edited `price`:
+
+```text
+-- flick-repl-stash v2
+
+-- file: flick.toml
+schema-version = 1
+
+[project]
+kind = "lib"
+source-dir = "src"
+
+-- file: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 2
+
+-- file: src/App/Cart.fl
+module App.Cart exposing (total, quote)
+
+import App.Calc
+
+total : Int
+let total = App.Calc.price 21
+
+quote : Int -> Int
+let quote x = App.Calc.price x
+
+-- phrase 1
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 42)
+-- expect type: (Int, Int)
+
+-- edit: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 3
+
+-- command:
+:reload
+-- expect value: reloaded App.Calc (rev 2, 1 definition hot-swapped)
+
+-- phrase 2
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 63)
+
+-- phrase 3
+App.Cart.quote "21"
+-- expect diagnostic: T003
+```
+
+Had line 44 expected `(63, 63)`, the run would stop with:
+
+```text
+replay failed at bug.flrepl:44, step 4 `(App.Cart.total, App.Cart.quote 21)`: expected value `(63, 63)`, got `(42, 63) : (Int, Int)`
+```
+
+`:load <file>` replays a transcript's phrases and commands into the current
+session without checking its expectations. It refuses a transcript with
+`-- file:` or `-- edit:` sections, which would overwrite the project's files,
+and points to `--replay`. `:stash` writes version 2; `:load` and `--replay`
+still read version 1 files, whose lines starting with `-- file:`, `-- edit:`
+or `-- expect` are ordinary phrase text.
 
 ## Backends and the browser REPL
 
@@ -553,6 +765,9 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:browse [Mod]` | `:b` | List exports of a module or the current session. |
 | `:doc <name>` | — | Render documentation for a name or module. |
 | `:search [--all] <query>` | — | Search functions by type signature or name. |
+| `:deps <name>` | — | List the definitions a value uses directly. |
+| `:dependents <name>` | — | List the definitions and phrases that use a value directly. |
+| `:impact <name>` | — | Trace an edit of a value to every definition and phrase it reaches. |
 | `:js [flags] <phrase>` | — | Show emitted JavaScript (`--all`, `--debug`, `--release`). |
 | `:go [flags] <phrase>` | — | Show emitted Go (`--all`, `--debug`, `--release`). |
 | `:ir [flags] <phrase>` | — | Show portable IR (`--opt`, `--all`). |
@@ -589,6 +804,10 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
 | `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
 | `:reload!` | — | Confirm a full reload, replay session declarations, and advance the project revision (`rev N`). |
+| `:watch <expr>` | — | Pin a pure project expression and recompute it after each accepted reload ([details](#watching-project-expressions)). |
+| `:watches` | — | List watches with their values, types and revisions. |
+| `:unwatch <n>` | — | Remove watch `n`. |
+| `:test [options] [paths]` | — | Run the project's tests of the accepted revision as `flick test --target vm` does. |
 | `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
 | `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
 | `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |

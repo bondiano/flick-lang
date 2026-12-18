@@ -21,13 +21,27 @@ test("hovers render Markdown and highlight signatures and documented code", asyn
   const hover = page.locator(".fp-hover");
   await expect(hover.locator("pre code").first()).toHaveText("greet : String -> String");
   await expect(hover.locator("pre .fp-token-keyword").filter({ hasText: /^String$/ }).first()).toBeVisible();
-  await expect(hover.locator("strong")).toHaveText("friendly");
+  await expect(hover.locator("strong")).toHaveText(["friendly", "exposed"]);
   await expect(hover.locator("p code").first()).toHaveText("name");
   await expect(hover.locator("li")).toHaveCount(2);
   await expect(hover.locator("pre .fp-token-string")).toHaveText('"Flick"');
   await expect(hover.locator("p code").last()).toHaveText("Main");
   await expect(hover.getByRole("link", { name: "Reference" })).toHaveAttribute("href", "https://example.com/reference");
   await expect(hover).not.toContainText("```");
+});
+
+test("value hovers follow edits to the module exposing list", async ({ page }) => {
+  await page.goto("/play/");
+  await ready(page);
+  const source = 'module Main exposing (main)\n\nimport Host\nimport Platform\n\nmessage : String\nlet message = "hello"\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line ("👋 " ++ message)\n';
+  for (const [text, status] of [[source, "private"], [source.replace("(main)", "(..)"), "exposed"]] as const) {
+    await replaceSource(page, text);
+    await expect(page.locator(".fp-status")).toContainText("Type-checked", { timeout: 30_000 });
+    await hoverWord(page, "Platform.stdout_line", "message");
+    await expect(page.locator(".cm-tooltip-hover .fp-hover")).toContainText(`from Main · ${status}`);
+    await page.mouse.move(0, 0);
+    await expect(page.locator(".cm-tooltip-hover")).toHaveCount(0);
+  }
 });
 
 test("mutable local hovers update after an edit", async ({ page }) => {

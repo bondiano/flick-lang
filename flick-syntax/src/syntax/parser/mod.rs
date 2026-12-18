@@ -147,6 +147,13 @@ pub(super) enum EntryMode {
     ReplPhrase,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TypeContext {
+    Type,
+    /// Kind arrows are always pure, including `k->List k`.
+    Kind,
+}
+
 const MAX_DEPTH: u32 = 200;
 
 /// The list of items the current one belongs to: a `use` statement takes
@@ -178,6 +185,7 @@ pub(crate) struct Parser<'t> {
     failed: bool,
     /// `provide e { … }` and `codec e { … }`: `{` ends the head expression.
     no_brace: bool,
+    type_context: TypeContext,
     /// The heads of plugin blocks the imports so far exposed.
     plugin_heads: Vec<&'t str>,
     /// Data-driven plugin head classification catalog.
@@ -231,6 +239,7 @@ impl<'t> Parser<'t> {
             last_error_at: None,
             failed: false,
             no_brace: false,
+            type_context: TypeContext::Type,
             plugin_heads: Vec::new(),
             catalog,
             line_children: false,

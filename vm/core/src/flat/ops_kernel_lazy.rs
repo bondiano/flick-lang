@@ -32,6 +32,13 @@ pub enum FlatSeqNext {
     DriveGenerator(usize),
 }
 
+#[derive(Clone, Debug)]
+pub enum FlatListIterBranch {
+    Element(Option<FlatVal>),
+    Exhausted,
+    Fallback,
+}
+
 enum RawLazyTransition {
     DupVal(FlatVal),
     DupCause(FlatVal),
@@ -336,6 +343,52 @@ impl FlatHeap {
             Step::Gen(id) => FlatSeqNext::DriveGenerator(id),
             Step::Done => FlatSeqNext::Exhausted,
         })
+    }
+
+    /// Fast-path list-iterator step for `Instr::SeqNextBranch` (`#2112`):
+    /// advances in place without allocating an `Option` (and without touching
+    /// element refcounts when `!need_elem`), returning `Fallback` untouched for
+    /// generators, foreign executions, or non-iterators.
+    pub fn advance_list_iter_branch(
+        &mut self,
+        execution: usize,
+        iter_val: FlatVal,
+        need_elem: bool,
+    ) -> Result<FlatListIterBranch, Error> {
+        let Ok(ptr) = self.check_ptr(iter_val) else {
+            return Ok(FlatListIterBranch::Fallback);
+        };
+        if word0_kind(self.word0(ptr)) != OBJ_LIST_ITER {
+            return Ok(FlatListIterBranch::Fallback);
+        }
+        let cold_idx = word1_aux_id(self.word1(ptr));
+        let proj = match self.cold_get_mut(cold_idx) {
+            Some(ColdObject::Iterator {
+                execution: ex,
+                state,
+            }) if *ex == execution => match state {
+                FlatIteratorState::List { backing, next, end } => {
+                    if *next < *end {
+                        let idx = *next;
+                        *next += 1;
+                        if need_elem {
+                            Some((*backing, idx))
+                        } else {
+                            return Ok(FlatListIterBranch::Element(None));
+                        }
+                    } else {
+                        return Ok(FlatListIterBranch::Exhausted);
+                    }
+                }
+                FlatIteratorState::Exhausted => return Ok(FlatListIterBranch::Exhausted),
+                FlatIteratorState::Generator { .. } => return Ok(FlatListIterBranch::Fallback),
+            },
+            _ => return Ok(FlatListIterBranch::Fallback),
+        };
+        let (backing, idx) = proj.expect("checked project");
+        Ok(FlatListIterBranch::Element(Some(
+            self.project(backing, idx)?,
+        )))
     }
 
     pub fn close_iter(&mut self, execution: usize, iter_val: FlatVal) -> Result<(), Error> {

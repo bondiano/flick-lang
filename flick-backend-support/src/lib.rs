@@ -12,6 +12,7 @@ mod lang;
 pub mod loops;
 pub mod names;
 pub mod order;
+pub mod ownership;
 pub mod reach;
 pub mod sourcemap;
 pub mod suites;
@@ -23,6 +24,7 @@ pub use lang::Known;
 pub use flick_ir as ir;
 pub mod consteval;
 pub mod decision;
+pub mod dict_norm;
 pub mod layout;
 pub mod numeric;
 #[cfg(any(feature = "opt", test))]

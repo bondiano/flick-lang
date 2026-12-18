@@ -279,6 +279,7 @@ impl<'a> Gen<'a> {
                 Pat::Bind(n) => {
                     self.local_funcs.remove(n);
                     self.raw_origins.remove(n);
+                    self.scalar_refs.remove(n);
                     if let Some(gt) = types.param(i) {
                         self.go_types.insert(n.clone(), gt.clone());
                         self.a.alloc_str(&names::local(n))

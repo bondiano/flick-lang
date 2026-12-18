@@ -37,6 +37,7 @@ pub struct PrepareOpts {
     pub scalarize_calls: bool,
     pub join_calls: bool,
     pub list_get_fuse: bool,
+    pub seq_next_fuse: bool,
     pub dict_spec: bool,
     pub match_unpack: bool,
 }
@@ -63,6 +64,7 @@ impl PrepareOpts {
             scalarize_calls: true,
             join_calls: true,
             list_get_fuse: true,
+            seq_next_fuse: true,
             dict_spec: true,
             match_unpack: true,
         }
@@ -83,6 +85,7 @@ impl PrepareOpts {
             scalarize_calls: false,
             join_calls: false,
             list_get_fuse: false,
+            seq_next_fuse: false,
             dict_spec: false,
             match_unpack: false,
         }
@@ -123,6 +126,7 @@ pub struct PreparedStats {
     pub list_get_branch: usize,
     pub string_char_code_at_branch: usize,
     pub compare_ord_branch: usize,
+    pub seq_next_branch: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -288,6 +292,7 @@ impl Prepared {
                     Instr::ListGetBranch { .. } => stats.list_get_branch += 1,
                     Instr::StringCharCodeAtBranch { .. } => stats.string_char_code_at_branch += 1,
                     Instr::CompareOrdBranch { .. } => stats.compare_ord_branch += 1,
+                    Instr::SeqNextBranch { .. } => stats.seq_next_branch += 1,
                     _ => {}
                 }
             }

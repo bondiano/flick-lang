@@ -17,3 +17,26 @@ constructor takes as many arguments as its kind allows.
 # type error NotFound = NotFound String
 load : UserId -> Eff {Users} {NotFound} User   // not `Eff Unit Unit User`
 ```
+
+A quantified constraint is a constraint too, so its head must be a class
+applied to types, never another quantified constraint. Quantify all the
+variables in one `forall` and gather the premises in front of the head:
+
+```flick fail T002
+module App.Nested exposing (..)
+
+nested : (forall a. Eq a => forall b. Show b => Eq (f a b)) => f Int Int -> Bool
+let nested _ = true
+```
+
+The error has a safe fix that writes the flat form, `forall a b. (Eq a, Show b) => Eq (f a b)`.
+It is offered only when no inner variable shares the name of an outer
+variable or of a type an outer premise names, so the flat form means the
+same:
+
+```flick
+module App.Flat exposing (..)
+
+flat : (forall a b. (Eq a, Show b) => Eq (f a b)) => f Int Int -> Bool
+let flat _ = true
+```

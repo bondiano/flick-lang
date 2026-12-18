@@ -8,7 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 
 use flick_core::diagnostics::Severity;
 use flick_core::iface::Interface;
@@ -19,17 +19,21 @@ use flick_core::source::SourceMap;
 use flick_test_vm_fixture as fixture;
 use flick_vm::engine::{self, native};
 use flick_vm::plugins::{
-    ComponentPin, Descriptor, Function, Linked, PluginError, PluginHost, PluginValue, Plugins,
-    WasmtimePlugin,
+    Buffer, ComponentPin, Descriptor, Function, Linked, PluginError, PluginHost, PluginValue,
+    Plugins, WasmtimePlugin,
 };
 use flick_vm::reference::{self, ExecutionReport, Heap, HostMode, ProgramOutcome};
 use flick_vm::sandbox::{CapabilitySet, SandboxConfig};
 
-pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159\n";
-pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159\n";
+pub const EXPECTED_REFERENCE: &str = "unprepared: hello, vm, 159, calls 1 2\n";
+pub const EXPECTED_PREPARED: &str = "prepared: hello, vm, 159, calls 1 2\n";
 
-fn fixture_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/plugin-fixture")
+/// A sample project of `vm/tests`: an app and, in `plugin`, the package
+/// of its VM plugin.
+fn project_dir(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests")
+        .join(name)
 }
 
 struct Disk;
@@ -54,17 +58,26 @@ pub struct Lowered {
 }
 
 pub fn lower_fixture() -> Lowered {
-    let src = fixture_dir().join("src");
-    let roots = [src.join("VmFixture.fl"), src.join("App/Main.fl")];
+    lower_project("plugin-fixture", "VmFixture.fl")
+}
+
+/// The project `name` of `vm/tests`, whose plugin package binds the
+/// plugin in `bindings`, lowered with `main` of `App.Main` as its entry.
+pub fn lower_project(name: &str, bindings: &str) -> Lowered {
+    let fixture = project_dir(name);
+    let roots = [
+        fixture.join("plugin/flick").join(bindings),
+        fixture.join("src/App/Main.fl"),
+    ];
     let mut sources = SourceMap::default();
     let (diagnostics, compilation) = project::compile(&Disk, &mut sources, None, &roots);
     assert!(
         diagnostics.iter().all(|d| d.severity != Severity::Error),
-        "the fixture compiles: {diagnostics:?}"
+        "{name} compiles: {diagnostics:?}"
     );
     let entry = Name::new("App.Main", "main");
     let lowered = lower_compilation(&compilation, slice::from_ref(&entry), false)
-        .expect("the fixture lowers for the VM");
+        .expect("the project lowers for the VM");
     Lowered {
         program: lowered.program,
         entry,
@@ -77,9 +90,14 @@ pub fn lower_fixture() -> Lowered {
     }
 }
 
-/// The pinned component and its pin.
+/// The pinned component of the fixture and its pin.
 pub fn component() -> (ComponentPin, Vec<u8>) {
-    let package = fixture_dir().join("plugin/package");
+    component_of("plugin-fixture")
+}
+
+/// The pinned component of the project `name` and its pin.
+pub fn component_of(name: &str) -> (ComponentPin, Vec<u8>) {
+    let package = project_dir(name).join("plugin/package");
     let pin = fs::read_to_string(package.join("vm-plugin.json")).expect("the pin");
     let bytes = fs::read(package.join("component.wasm")).expect("the component");
     (ComponentPin::from_json(&pin).expect("a pin"), bytes)
@@ -113,18 +131,60 @@ pub fn run_in(
     plugins: &Linked,
     sandbox: &SandboxConfig,
 ) -> Result<String, String> {
+    run_with_args(tier, lowered, plugins, sandbox, &[])
+}
+
+/// Runs the program with the arguments `args`, on the live host when
+/// there are any.
+pub fn run_with_args(
+    tier: Tier,
+    lowered: &Lowered,
+    plugins: &Linked,
+    sandbox: &SandboxConfig,
+    args: &[&str],
+) -> Result<String, String> {
     let mut heap = Heap::new();
+    // a deterministic run reads no arguments
+    let mode = if args.is_empty() {
+        HostMode::Deterministic
+    } else {
+        HostMode::LiveOs
+    };
+    let args = || args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
     let (program, entry, root) = (&lowered.program, &lowered.entry, lowered.root.as_ref());
-    let mode = HostMode::Deterministic;
     let report = match tier {
         Tier::Reference => Ok(reference::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            args(),
+            None,
         )),
         Tier::Engine => engine::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            args(),
+            None,
         ),
         Tier::EngineNative => native::execute_main_with_plugins(
-            &mut heap, program, entry, root, mode, sandbox, plugins,
+            &mut heap,
+            program,
+            entry,
+            root,
+            mode,
+            sandbox,
+            plugins,
+            args(),
+            None,
         ),
     }
     .map_err(|e| e.to_string())?;
@@ -158,6 +218,7 @@ pub struct Native {
     /// Whether `host_greet` fails, as a trap or the plugin's error does.
     pub host_fails: bool,
     runs: AtomicU32,
+    counted: AtomicI32,
 }
 
 impl Native {
@@ -167,6 +228,7 @@ impl Native {
             pass,
             host_fails: false,
             runs: AtomicU32::new(0),
+            counted: AtomicI32::new(0),
         }
     }
 }
@@ -187,26 +249,44 @@ impl PluginHost for Native {
         Ok(Descriptor {
             id: fixture::ID.to_owned(),
             version: "0.1.0".to_owned(),
-            intrinsics: vec![function(fixture::HOT_MIX, fixture::HOT_MIX_SIGNATURE)],
-            host_functions: vec![function(fixture::HOST_GREET, self.host_greet_signature)],
+            intrinsics: vec![
+                function(fixture::HOT_MIX, fixture::HOT_MIX_SIGNATURE),
+                function(fixture::HOT_AREA, fixture::HOT_AREA_SIGNATURE),
+            ],
+            host_functions: vec![
+                function(fixture::HOST_GREET, self.host_greet_signature),
+                function(fixture::HOST_COUNT, fixture::HOST_COUNT_SIGNATURE),
+            ],
             passes: vec![fixture::MARK_PREPARED.to_owned()],
         })
     }
 
-    fn invoke_intrinsic(&self, _: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        match args {
-            [PluginValue::Int(a), PluginValue::Int(b)] => {
+    fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
+        match (name, args) {
+            (fixture::HOT_MIX, [PluginValue::Int(a), PluginValue::Int(b)]) => {
                 Ok(PluginValue::Int(fixture::hot_mix(*a, *b)))
             }
-            _ => Err("hot_mix takes two Ints".to_owned()),
+            (fixture::HOT_AREA, [PluginValue::Int(height), PluginValue::Int(width)]) => {
+                Ok(PluginValue::Int(fixture::hot_area(*height, *width)))
+            }
+            _ => Err(format!("no intrinsic `{name}` of these arguments")),
         }
     }
 
-    fn invoke_host_function(&self, _: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        match args {
+    fn invoke_host_function(
+        &self,
+        name: &str,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, String> {
+        match (name, args) {
             _ if self.host_fails => Err("the host is down".to_owned()),
-            [PluginValue::String(name)] => Ok(PluginValue::String(fixture::host_greet(name))),
-            _ => Err("host_greet takes a String".to_owned()),
+            (fixture::HOST_GREET, [PluginValue::String(name)]) => {
+                Ok(PluginValue::String(fixture::host_greet(name)))
+            }
+            (fixture::HOST_COUNT, [PluginValue::Unit]) => Ok(PluginValue::Int(
+                self.counted.fetch_add(1, Ordering::Relaxed) + 1,
+            )),
+            _ => Err(format!("no host function `{name}` of these arguments")),
         }
     }
 
@@ -215,7 +295,23 @@ impl PluginHost for Native {
         Ok((self.pass)(bytecode, run))
     }
 
-    fn hot_intrinsic_wasm(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(Some(fixture::HOT_MIX_WASM.to_vec()))
+    fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(match name {
+            fixture::HOT_MIX => Some(fixture::HOT_MIX_WASM.to_vec()),
+            fixture::HOT_AREA => Some(fixture::HOT_AREA_WASM.to_vec()),
+            _ => None,
+        })
+    }
+
+    fn adopt(&self, _: &[u8]) -> Result<Buffer, String> {
+        Err("the fixture takes no Bytes".to_owned())
+    }
+
+    fn take(&self, _: u32) -> Result<Vec<u8>, String> {
+        Err("the fixture gives no Bytes".to_owned())
+    }
+
+    fn release(&self, _: &[u32]) -> Result<(), String> {
+        Ok(())
     }
 }

@@ -11,9 +11,11 @@ use flick_core::ir::memory::MemorySpan;
 
 pub use capabilities::{
     Capability, CapabilitySet, ParseCapabilityError, check_program_capabilities,
-    is_embed_host_module, required_capability_for_effect, required_capability_for_foreign_call,
-    required_capability_for_host_primitive, required_capability_for_host_service,
+    is_embed_host_module, missing_host_service_capability, required_capability_for_effect,
+    required_capability_for_foreign_call, required_capability_for_host_primitive,
+    required_capability_for_host_service, window_requires_graphics,
 };
+pub use capabilities_scan::visit_reachable_operations;
 #[cfg(not(target_arch = "wasm32"))]
 pub use limits::SystemWallClock;
 pub use limits::{

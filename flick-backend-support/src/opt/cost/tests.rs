@@ -10,6 +10,7 @@ use super::{
     CostScope, InlineBudget, InlineCost, ModuleInlineStats, NoInlineCost, OptimizeContext,
 };
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{EvalConfig, NoPrimitives};
 use crate::opt::optimize_with_cost;
 
@@ -112,6 +113,7 @@ fn value_item(name: &str, type_params: Vec<String>, params: Vec<Param>, body: Ex
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: lam,
         },
         span: at(),
@@ -167,6 +169,7 @@ fn run_opt(module: &mut Module, cost: &dyn InlineCost) -> ModuleInlineStats {
         eval_config: &eval_config,
         primitives: &NoPrimitives,
         inline_cost: cost,
+        instances: &NoInstanceLookup,
     };
     optimize_with_cost(module, &ctx).inline
 }

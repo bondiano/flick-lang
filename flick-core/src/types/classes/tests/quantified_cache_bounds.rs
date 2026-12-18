@@ -137,7 +137,7 @@ class (forall a. Eq a => Eq (a, Int)) => PairIntEq m =
                 .expect("unify ?b := Int");
             assert!(matches!(
                 this.entails(&tuple_goal, &givens),
-                Outcome::Conflict(_, _)
+                Outcome::Conflict(..)
             ));
             Err::<(), _>(())
         });

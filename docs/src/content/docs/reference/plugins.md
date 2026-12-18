@@ -586,7 +586,7 @@ modules but with where they declare each lang item, after the checks of
 effects pass it and before the build optimizes
 it, in `flick build`, `run` and `test`, never in `flick check` or the editor.
 Its `transform` gives the program the build compiles instead. The compiler
-checks it for form and type consistency (`0.26.0`): the version of the IR,
+checks it for form and type consistency (`0.28.0`): the version of the IR,
 every module of the build and no other, the lang items as it got them, every
 local bound where it is used, every global of a module there is, every span of
 a file the build read, well-formed IR types and type argument counts, and
@@ -716,9 +716,12 @@ A plugin of the VM extends [`--target vm`](../vm/#vm-plugins) rather than the co
 intrinsics, host functions and preparation passes. It is a component of the
 world `flick:vm-plugin/vm-plugin@0.1.0`
 ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)),
-which imports nothing and exports `describe`, `invoke-intrinsic`,
-`invoke-host-function`, `run-pass` and `hot-intrinsic-wasm`. A Rust crate
-builds one with the feature `vm-guest` of `flick-plugin`, as the fixture
+which imports nothing but its own types and exports `describe`, `invoke-intrinsic`,
+`invoke-host-function`, `run-pass`, `hot-intrinsic-wasm`, and `adopt`, `take`
+and `release` for its buffers. A Rust crate builds one with the feature
+`vm-guest` of `flick-plugin`: it implements `flick_plugin::vm_guest::Plugin`
+and exports it with `flick_plugin::export_vm_plugin!`, whose glue keeps the
+plugin's buffers, as the fixture
 [`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
 does.
 
@@ -745,9 +748,41 @@ another type than the plugin declares fails to link, naming the binding and
 the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
 binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
-`Bool`, the integers and floats, `String` and `Bytes`, copied in and out.
-Lists, tuples, records, variants and functions do not cross; a plugin whose
-signature names one is refused when it loads.
+`Bool`, the integers and floats and `String`, copied in and out, and
+`Bytes`, as buffers in the plugin's memory. A record whose fields are
+`Unit`, `Bool`, integers or floats crosses as a parameter: the plugin
+declares it as the compiler shows it, its fields sorted by label, and gets
+its fields one by one in that order. The sample
+[`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
+binds `mix : Mix -> Bytes -> Bytes`, which its plugin declares as
+`{ offset : Int; scale : Int; stride : Int } -> Bytes -> Bytes` and gets as
+three `Int`s and a buffer. Lists, tuples, variants, functions, records of
+other fields and records as results do not cross; a plugin whose signature
+names one is refused when it loads.
+
+A buffer, `{ handle, len }`, names bytes the plugin keeps. A call gets
+`bytes(buffer)` when the VM lends it bytes the program still holds: the
+plugin reads them in place and must not change them. It gets
+`owned-bytes(buffer)` when the VM moves bytes nothing else in the program
+holds: the plugin may change them in place and return them. A result's
+bytes always move to the VM. The glue of `vm-guest` gives a call lent bytes
+as a borrowed `Cow` and moved ones as an owned one, so a plugin that changes
+lent bytes copies them first, and the program never sees bytes change after
+it passed them. The Engine keeps a view of a buffer as the program's
+`Bytes`: bytes the program made are copied into the plugin (`adopt`) the
+first time they cross, a buffer the plugin made is copied out (`take`) the
+first time the program reads its bytes, and a call copies none. Reference
+copies each argument's bytes into a buffer moved to the call and a result's
+out of it. The buffers of bytes the program dropped end at the plugin's next
+call (`release`).
+
+`Plugins::boundary_calls` and `Plugins::copies` of a run's `Linked` count
+the calls that crossed and the copies of `Bytes` and `String` payloads. On
+the Engine, a run of the sample copies its buffer into the plugin once
+however many calls it makes, and a buffer the plugin made with `filled` and
+the program only passes back is never copied; on Reference each call copies
+its bytes in and a result's out. A `String` is copied into a call and out of
+it on both tiers.
 
 | Tier | Intrinsics and host functions | Passes | Hot intrinsics |
 | - | - | - | - |
@@ -761,12 +796,16 @@ twice on the same input, refuses it when the two outputs differ, and checks
 what it returns with the bytecode verifier; either refusal names the plugin
 and the pass. Passes run in the order the plugins were loaded.
 
-An intrinsic over `Int`s may also ship as a core wasm module that exports
-it, which a native region of the Engine takes in as one of its own functions
-instead of crossing into the component. The module may define types,
-functions and exports only, so it computes and does nothing else; each call
-has a budget, and a call that spends it bails out to the interpreted Engine,
-which calls the component.
+An intrinsic over `Int`s and records of `Int`s may also ship as a core wasm
+module that exports it, which a native region of the Engine takes in as one
+of its own functions instead of crossing into the component. Its `i32`
+parameters are the `Int`s and each record's fields, in the order of their
+labels: the fixture's `hot_area : { height : Int; width : Int } -> Int`
+exports `hot_area (param i32 i32) (result i32)`, height first. The module may
+define types, functions and exports only, so it computes and does nothing
+else; each call has a budget, and a call that spends it bails out to the
+interpreted Engine, which calls the component. Byte buffers do not reach a
+hot intrinsic yet (#2182).
 
 A component is pinned as an official backend is: `component.wasm` beside
 `vm-plugin.json`, which records its id, version, sha256 and the range of
@@ -780,12 +819,60 @@ and a linked program calls none.
 
 The wasm32 build of the VM takes plugins as JS objects over components jco
 transpiled (`run_image_with_plugins` of `flick-vm-wasm`, built with the
-feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture through it).
+feature `vm-plugins`; `just vm-wasm-plugins` runs the fixture and the bytes
+sample through it). A buffer crosses that bridge as its handle in JSON.
 It runs Reference and the interpreted Engine, so it runs no hot intrinsic.
 
-`flick run`, `flick test` and the REPL load no plugin of the VM yet; an
-embedder loads and links them with `flick_vm::plugins`, and the Engine
-without them refuses a plugin's call with `FLICK-P012`.
+### A package that ships one
+
+A library ships a plugin of the VM beside the Flick modules that bind its
+functions: `vm-plugin` in its `[package]` names a directory inside it that
+holds `component.wasm` and its pin `vm-plugin.json`. It is apart from
+`plugin`, a plugin of the compiler, and a package may have both.
+
+```toml
+[package]
+name = "vm-fixture"
+version = "0.1.0"
+vm-plugin = "package"
+
+[project]
+kind = "lib"
+source-dir = "flick"
+```
+
+`flick run --target vm` takes the plugin of each dependency that ships one,
+in the order of the dependencies. Before `main` starts it checks each against
+its pin (sha256, identity and range of `flick:vm-plugin`), checks that the
+component exports `flick:vm-plugin/runtime@0.1.0` with its types and imports
+nothing but the world's types, and links its functions to the program's
+bindings. A failed check is `FLICK-P035`, naming the package and the check,
+and nothing of the program runs. A git or url dependency is pinned with the
+rest of its files by its `[[package]]` checksum in `flick.lock`; a path
+dependency by its own `vm-plugin.json`, so a rebuilt component with its new
+pin changes the next run. A run links one instance of each plugin, which
+every call of the run reaches; the next run starts with a fresh one. The run
+grants every capability unless `--capabilities`, `--allow-capability` or
+`--deny-capability` narrow it (see [the VM target](../vm/#manifest-options-targetvm));
+without `plugins` it loads no plugin.
+
+The fixture is such a project, ready to run:
+[`vm/tests/plugin-fixture`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-fixture)
+holds the app, and its `plugin/` directory the package `vm-fixture`: the
+`flick.toml` above, the bindings in `flick/VmFixture.fl`, the pinned component
+in `package/` and the Rust crate that builds it.
+
+```sh
+cd vm/tests/plugin-fixture
+flick run --target vm --deny-capability ffi
+# prepared: hello, vm, 159, calls 1 2
+flick run --target vm --tier reference
+# unprepared: hello, vm, 159, calls 1 2
+```
+
+`flick test`, `.fvm` images, `--attach` and the REPL load no plugin of the
+VM yet; an embedder loads and links them with `flick_vm::plugins`, and the
+Engine without them refuses a plugin's call with `FLICK-P012`.
 
 ## Commands
 

@@ -9,8 +9,8 @@ use flick_core::iface::{Export, Interface, Namespace};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::Compilation;
 use flick_core::repl::{
-    DependentPhrase, MigrateCellPlan, MigratedCellTarget, RedefPlan, Session, ValueRedefTarget,
-    format_redef_incompatible_report,
+    DependentPhrase, MigrateCellPlan, MigratedCellTarget, RedefPlan, Session, SessionPhraseKind,
+    TypePrintContext, ValueRedefTarget, format_redef_incompatible_report,
 };
 use flick_core::types::{Type, show_signature, show_type};
 use flick_vm::repl_host::remap_program_globals;
@@ -18,8 +18,10 @@ use flick_vm::session::{
     MigrationBatchRequest, StateCellSpec, StateMigration, SwapBinding, SwapDefinitionsRequest,
 };
 
+use super::compare::history::CAPTURE_LIMITS;
+use super::compare::literal::let_declaration_for_binder;
 use super::config::RedefMode;
-use super::engine::EngineResponse;
+use super::engine::{EngineResponse, notify_execution_start};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
@@ -69,6 +71,7 @@ impl VmReplEngine {
     }
 
     pub(super) fn redef_impl(&mut self, input: &str) -> EngineResponse {
+        self.last_committed = None;
         let plan = match self.session.plan_redef(input) {
             Ok(plan) => plan,
             Err(diagnostics) => {
@@ -104,12 +107,14 @@ impl VmReplEngine {
                 ),
             },
             RedefPlan::ValueSwap {
+                new_decl_source,
                 compilation,
                 check_module,
                 targets,
                 dependents,
                 project_dependents,
             } => self.execute_value_redef(
+                &new_decl_source,
                 &compilation,
                 &check_module,
                 &targets,
@@ -126,6 +131,7 @@ impl VmReplEngine {
                 cells,
                 ..
             } => self.execute_type_migration(
+                input.trim(),
                 &type_name,
                 &new_decl_source,
                 &check_module,
@@ -139,6 +145,7 @@ impl VmReplEngine {
     }
 
     pub(super) fn migrate_impl(&mut self, cell: &str, expr: &str) -> EngineResponse {
+        self.last_committed = None;
         let plan = match self.session.plan_migrate(cell, expr) {
             Ok(plan) => plan,
             Err(diagnostics) => {
@@ -157,6 +164,7 @@ impl VmReplEngine {
 
     fn execute_value_redef(
         &mut self,
+        new_decl_source: &str,
         compilation: &Compilation,
         check_module: &str,
         targets: &[ValueRedefTarget],
@@ -203,7 +211,11 @@ impl VmReplEngine {
                 message: format!("`:redef` failed (session unchanged): {err}"),
             };
         }
-        self.session.commit_redef_value(targets);
+        self.session.commit_redef_value(targets, new_decl_source);
+        let target_module = targets.first().map_or_default(|t| t.target_module.clone());
+        self.compare_history
+            .record_redef(target_module, new_decl_source.to_owned());
+        self.record_vm_committed(SessionPhraseKind::Redef, new_decl_source);
         EngineResponse::Output {
             stdout: String::new(),
             result: Some(format_value_swap_summary(
@@ -217,6 +229,7 @@ impl VmReplEngine {
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn execute_type_migration(
         &mut self,
+        full_input: &str,
         type_name: &str,
         new_decl_source: &str,
         check_module: &str,
@@ -268,6 +281,7 @@ impl VmReplEngine {
             0
         } else {
             let batch = MigrationBatchRequest::with_fuel(migrations, MIGRATION_FUEL_LIMIT);
+            notify_execution_start();
             match self.host.migrate_state_cells(&batch) {
                 Ok(report) => report.migrated_cells.len(),
                 Err(err) => {
@@ -341,6 +355,10 @@ impl VmReplEngine {
             }
         }
 
+        self.compare_history
+            .record_redef(new_module, full_input.to_owned());
+        self.record_vm_committed(SessionPhraseKind::Redef, full_input);
+
         let cell_word = if migrated_count == 1 { "cell" } else { "cells" };
         EngineResponse::Output {
             stdout: String::new(),
@@ -394,6 +412,7 @@ impl VmReplEngine {
             migrate_program: lowered.program,
         };
         let batch = MigrationBatchRequest::with_fuel(vec![migration], MIGRATION_FUEL_LIMIT);
+        notify_execution_start();
         let report = match self.host.migrate_state_cells(&batch) {
             Ok(report) => report,
             Err(err) => {
@@ -449,6 +468,21 @@ impl VmReplEngine {
                 stdout: String::new(),
                 message: format!("failed to re-bind migrated cell `{}`: {err}", plan.name),
             };
+        }
+
+        if !plan.is_ref {
+            let empty_ctx = TypePrintContext::default();
+            if let Some(val) = self.host.extract_global_printable(
+                &to,
+                Some(&plan.new_inner_ty),
+                &empty_ctx,
+                &CAPTURE_LIMITS,
+            ) && let Ok(decl) =
+                let_declaration_for_binder(&plan.name, &val, Some(&plan.new_inner_ty), &empty_ctx)
+            {
+                self.compare_history.record_decl(new_module, decl.clone());
+                self.record_vm_committed(SessionPhraseKind::Declaration, &decl);
+            }
         }
 
         EngineResponse::Output {

@@ -76,7 +76,8 @@ def fuseTryCallsFn (bp : BProgram) (bf : BFunction) : BFunction :=
 def isPreTryFuse : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
-  | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch .. => false
+  | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
+  | .seqNextBranch .. => false
   | _ => true
 
 def canFuseTryCalls (bp : BProgram) : Bool :=
@@ -289,6 +290,7 @@ theorem stepInstr_preTryFuse_eq {bp : BProgram} (hcan : canFuseTryCalls bp = tru
   | returnMulti _ => nomatch hpre
   | listGetBranch _ _ _ _ _ => nomatch hpre
   | stringCharCodeAtBranch _ _ _ _ _ => nomatch hpre
+  | seqNextBranch _ _ _ _ _ => nomatch hpre
   | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first

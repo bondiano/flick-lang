@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -20,10 +21,11 @@ use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
     StructuredDiag, WatchReloadHandle,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 use super::worker::SessionWorker;
-use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
+use super::worker_helpers::{complete_via_slot, reload_via_slot};
 use super::worker_loop::WorkerRequest;
 
 impl<E, F> ReplEngine for SessionWorker<E, F>
@@ -33,13 +35,14 @@ where
 {
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_committed = None;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::Eval {
-            input: input.to_owned(),
-            interrupt: Arc::clone(&interrupt),
-            reply: reply_tx,
-        };
-        let response = self.send_with_timeout(input, req, &reply_rx, Some(&interrupt));
+        let response = self.call_timed_response(input, &interrupt, |exec_started, reply| {
+            WorkerRequest::Eval {
+                input: input.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            }
+        });
         if matches!(response, EngineResponse::Output { .. }) {
             let committed = self.pull_committed().or_else(|| {
                 matches!(response, EngineResponse::Output { result: None, .. }).then(|| {
@@ -60,14 +63,15 @@ where
 
     fn handle(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_committed = None;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::Handle {
-            expr: expr.to_owned(),
-            interrupt: Arc::clone(&interrupt),
-            reply: reply_tx,
-        };
         let label = format!(":handle {expr}");
-        let response = self.send_with_timeout(&label, req, &reply_rx, Some(&interrupt));
+        let response = self.call_timed_response(&label, &interrupt, |exec_started, reply| {
+            WorkerRequest::Handle {
+                expr: expr.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            }
+        });
         if matches!(response, EngineResponse::Output { .. }) {
             let phrase = self.pull_committed().unwrap_or_else(|| CommittedPhrase {
                 kind: SessionPhraseKind::Handle,
@@ -82,14 +86,15 @@ where
 
     fn provide(&mut self, expr: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.last_committed = None;
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::Provide {
-            expr: expr.to_owned(),
-            interrupt: Arc::clone(&interrupt),
-            reply: reply_tx,
-        };
         let label = format!(":provide {expr}");
-        let response = self.send_with_timeout(&label, req, &reply_rx, Some(&interrupt));
+        let response = self.call_timed_response(&label, &interrupt, |exec_started, reply| {
+            WorkerRequest::Provide {
+                expr: expr.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            }
+        });
         if matches!(response, EngineResponse::Output { .. }) {
             let phrase = self.pull_committed().unwrap_or_else(|| CommittedPhrase {
                 kind: SessionPhraseKind::Provide,
@@ -103,11 +108,9 @@ where
     }
 
     fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
-        self.call_response(&format!(":bg {expr}"), None, |reply| {
-            WorkerRequest::SpawnBg {
-                expr: expr.to_owned(),
-                reply,
-            }
+        self.call_response(&format!(":bg {expr}"), |reply| WorkerRequest::SpawnBg {
+            expr: expr.to_owned(),
+            reply,
         })
     }
 
@@ -117,34 +120,44 @@ where
     }
 
     fn kill_job(&mut self, id: u64) -> EngineResponse {
-        self.call_response(&format!(":kill {id}"), None, |reply| {
-            WorkerRequest::KillJob { id, reply }
+        self.call_response(&format!(":kill {id}"), |reply| WorkerRequest::KillJob {
+            id,
+            reply,
         })
     }
 
     fn type_of(&mut self, expr: &str) -> EngineResponse {
-        self.call_response(&format!(":t {expr}"), None, |reply| WorkerRequest::TypeOf {
+        self.call_response(&format!(":t {expr}"), |reply| WorkerRequest::TypeOf {
             expr: expr.to_owned(),
             reply,
         })
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
-        self.call_response(&format!(":k {ty}"), None, |reply| WorkerRequest::KindOf {
+        self.call_response(&format!(":k {ty}"), |reply| WorkerRequest::KindOf {
             ty: ty.to_owned(),
             reply,
         })
     }
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
-        self.call_response(&format!(":i {name}"), None, |reply| WorkerRequest::InfoOf {
+        self.call_response(&format!(":i {name}"), |reply| WorkerRequest::InfoOf {
+            name: name.to_owned(),
+            reply,
+        })
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let label = format!("{} {name}", query.command());
+        self.call_response(&label, |reply| WorkerRequest::Dependencies {
+            query,
             name: name.to_owned(),
             reply,
         })
     }
 
     fn browse(&mut self, module: &str) -> EngineResponse {
-        self.call_response(&format!(":browse {module}"), None, |reply| {
+        self.call_response(&format!(":browse {module}"), |reply| {
             WorkerRequest::Browse {
                 module: module.to_owned(),
                 reply,
@@ -153,30 +166,24 @@ where
     }
 
     fn list_scope(&mut self, query: &str) -> EngineResponse {
-        self.call_response(&format!(":ls {query}"), None, |reply| {
-            WorkerRequest::ListScope {
-                query: query.to_owned(),
-                reply,
-            }
+        self.call_response(&format!(":ls {query}"), |reply| WorkerRequest::ListScope {
+            query: query.to_owned(),
+            reply,
         })
     }
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
-        self.call_response(&format!(":doc {name}"), None, |reply| {
-            WorkerRequest::DocOf {
-                name: name.to_owned(),
-                reply,
-            }
+        self.call_response(&format!(":doc {name}"), |reply| WorkerRequest::DocOf {
+            name: name.to_owned(),
+            reply,
         })
     }
 
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
-        self.call_response(&format!(":search {query}"), None, |reply| {
-            WorkerRequest::Search {
-                query: query.to_owned(),
-                limit,
-                reply,
-            }
+        self.call_response(&format!(":search {query}"), |reply| WorkerRequest::Search {
+            query: query.to_owned(),
+            limit,
+            reply,
         })
     }
 
@@ -186,7 +193,7 @@ where
         expr: &str,
         options: CodeViewOptions,
     ) -> EngineResponse {
-        self.call_response(&format!("{} {expr}", kind.command()), None, |reply| {
+        self.call_response(&format!("{} {expr}", kind.command()), |reply| {
             WorkerRequest::CodeView {
                 kind,
                 expr: expr.to_owned(),
@@ -218,33 +225,7 @@ where
     }
 
     fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
-        let Some(tx) = self.current_tx() else {
-            self.restart_and_replay();
-            return Err("REPL worker was unavailable and has been restarted".to_owned());
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::PrepareCompare {
-            expr: expr.to_owned(),
-            reply: reply_tx,
-        };
-        if tx.send(req).is_err() {
-            self.restart_and_replay();
-            return Err(format_panic_report(
-                expr,
-                "worker thread exited unexpectedly",
-            ));
-        }
-        match reply_rx.recv() {
-            Ok(Ok(plan)) => plan,
-            Ok(Err(panic_msg)) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, &panic_msg))
-            }
-            Err(_) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, "worker thread panicked"))
-            }
-        }
+        self.call_compare(expr)
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {
@@ -277,6 +258,11 @@ where
         }
     }
 
+    fn redef_mode(&self) -> RedefMode {
+        self.call_query(|reply| WorkerRequest::RedefMode { reply })
+            .unwrap_or(RedefMode::Shadow)
+    }
+
     fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
         complete_via_slot(&self.tx, input, at, dotted)
     }
@@ -289,11 +275,9 @@ where
     }
 
     fn load_file(&mut self, path: &str) -> EngineResponse {
-        self.call_response(&format!(":load {path}"), None, |reply| {
-            WorkerRequest::LoadFile {
-                path: path.to_owned(),
-                reply,
-            }
+        self.call_response(&format!(":load {path}"), |reply| WorkerRequest::LoadFile {
+            path: path.to_owned(),
+            reply,
         })
     }
 
@@ -306,8 +290,17 @@ where
             .unwrap_or(ProjectRevision::NONE)
     }
 
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        self.call_query(|reply| WorkerRequest::CheckBuffer {
+            path: path.to_path_buf(),
+            text: text.to_owned(),
+            reply,
+        })
+        .unwrap_or_else(|| Err("the REPL session worker did not answer".to_owned()))
+    }
+
     fn set_module(&mut self, module: &str) -> EngineResponse {
-        self.call_response(&format!(":module {module}"), None, |reply| {
+        self.call_response(&format!(":module {module}"), |reply| {
             WorkerRequest::SetModule {
                 module: module.to_owned(),
                 reply,
@@ -321,13 +314,14 @@ where
     }
 
     fn debugger(&mut self, command: DebugCommand, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::Debugger {
-            command,
-            interrupt: Arc::clone(&interrupt),
-            reply: reply_tx,
-        };
-        let response = self.send_with_timeout(":debugger", req, &reply_rx, Some(&interrupt));
+        let response = self.call_timed_response(":debugger", &interrupt, |exec_started, reply| {
+            WorkerRequest::Debugger {
+                command,
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            }
+        });
         // A paused phrase commits when the debugger lets it finish.
         if matches!(response, EngineResponse::Output { .. })
             && let Some(phrase) = self.pull_committed()
@@ -348,32 +342,74 @@ where
             .unwrap_or_default()
     }
 
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        self.call_query(|reply| WorkerRequest::Watch {
+            op,
+            interrupt,
+            reply,
+        })
+        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned()))
+    }
+
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
         let slot = Arc::clone(&self.tx);
         Some(Arc::new(move |mode| reload_via_slot(&slot, mode)))
     }
 
+    fn supports_redef(&self) -> bool {
+        self.call_query(|reply| WorkerRequest::SupportsRedef { reply })
+            .unwrap_or(false)
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.call_response(&format!(":redef {decl}"), None, |reply| {
-            WorkerRequest::Redef {
+        self.last_committed = None;
+        let response =
+            self.call_response(&format!(":redef {decl}"), |reply| WorkerRequest::Redef {
                 decl: decl.to_owned(),
                 reply,
-            }
-        })
+            });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.call_response(&format!(":migrate {cell}"), None, |reply| {
+        self.last_committed = None;
+        let response = self.call_response(&format!(":migrate {cell}"), |reply| {
             WorkerRequest::Migrate {
                 cell: cell.to_owned(),
                 expr: expr.to_owned(),
                 reply,
             }
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
+    }
+
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.call_query(|reply| WorkerRequest::ResolveLoadPath {
+            path: path.to_path_buf(),
+            reply,
         })
+        .unwrap_or_else(|| path.to_path_buf())
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {
         self.call_query(|reply| WorkerRequest::TakeStartupNotice { reply })
+            .flatten()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        self.call_query(|reply| WorkerRequest::TakeStartupError { reply })
             .flatten()
     }
 
@@ -415,33 +451,55 @@ where
     }
 
     fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.call_response(&format!(":time {args}"), Some(&interrupt), |reply| {
-            WorkerRequest::MeasureTime {
+        self.call_timed_response(
+            &format!(":time {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::MeasureTime {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
+                exec_started,
                 reply,
-            }
-        })
+            },
+        )
+    }
+
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.call_timed_response(
+            &format!(":test {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::RunTests {
+                args: args.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            },
+        )
     }
 
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.call_response(&format!(":alloc {args}"), Some(&interrupt), |reply| {
-            WorkerRequest::MeasureAlloc {
+        self.call_timed_response(
+            &format!(":alloc {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::MeasureAlloc {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
+                exec_started,
                 reply,
-            }
-        })
+            },
+        )
     }
 
     fn measure_profile(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
-        self.call_response(&format!(":profile {args}"), Some(&interrupt), |reply| {
-            WorkerRequest::MeasureProfile {
+        self.call_timed_response(
+            &format!(":profile {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::MeasureProfile {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
+                exec_started,
                 reply,
-            }
-        })
+            },
+        )
     }
 
     fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
@@ -458,7 +516,7 @@ where
     }
 
     fn save_image(&mut self, path: &Path) -> EngineResponse {
-        self.call_response(&format!(":image save {}", path.display()), None, |reply| {
+        self.call_response(&format!(":image save {}", path.display()), |reply| {
             WorkerRequest::SaveImage {
                 path: path.to_path_buf(),
                 reply,
@@ -467,12 +525,18 @@ where
     }
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
-        self.call_response(&format!(":image load {}", path.display()), None, |reply| {
+        let response = self.call_response(&format!(":image load {}", path.display()), |reply| {
             WorkerRequest::LoadImage {
                 path: path.to_path_buf(),
                 reply,
             }
-        })
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(log) = self.session_log_snapshot()
+        {
+            self.sync_journal(log);
+        }
+        response
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
@@ -501,6 +565,11 @@ where
     fn session_history(&self) -> Vec<(usize, String)> {
         self.call_query(|reply| WorkerRequest::SessionHistory { reply })
             .unwrap_or_default()
+    }
+
+    fn session_log_snapshot(&self) -> Option<SessionLog> {
+        self.call_query(|reply| WorkerRequest::SessionLogSnapshot { reply })
+            .flatten()
     }
 
     #[cfg(feature = "vm")]

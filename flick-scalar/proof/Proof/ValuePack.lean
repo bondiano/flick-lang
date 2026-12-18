@@ -51,9 +51,9 @@ theorem low_eval {c t o : Nat} (hc : c = Spec.tagged t 0) (hc' : c < 2 ^ 64) (ho
     (op_or hc' (lt64 ho))
   exact congrArg Val.scalar (e.trans (congrArg u64 (Arith.tagged_low hc ho)))
 
-theorem leaf16 : Leaf P 16 Captured.body_16 [v32 0] (.scalar (lowLeaf 18445829280035241984)) :=
+theorem leaf18 : Leaf P 18 Captured.body_18 [v32 0] (.scalar (lowLeaf 18445829280035241984)) :=
   ⟨rfl, rfl, rfl⟩
-theorem leaf17 : Leaf P 17 Captured.body_17 [v32 0] (.scalar (lowLeaf 18445970017523597312)) :=
+theorem leaf19 : Leaf P 19 Captured.body_19 [v32 0] (.scalar (lowLeaf 18445970017523597312)) :=
   ⟨rfl, rfl, rfl⟩
 
 theorem low :
@@ -62,11 +62,11 @@ theorem low :
     (∀ i, i < Spec.two32 →
       Spec.Returns P "rust-path-v1::value::val_external_cell" [Spec.u32 i]
         (Spec.u64 (Spec.tagged 5 i))) :=
-  ⟨fun o ho => returns leaf16 rfl (args32 ho) (valid32 rfl ho) (low_eval rfl (by decide) ho),
-   fun i hi => returns leaf17 rfl (args32 hi) (valid32 rfl hi) (low_eval rfl (by decide) hi)⟩
+  ⟨fun o ho => returns leaf18 rfl (args32 ho) (valid32 rfl ho) (low_eval rfl (by decide) ho),
+   fun i hi => returns leaf19 rfl (args32 hi) (valid32 rfl hi) (low_eval rfl (by decide) hi)⟩
 
-theorem verified16 : BodyVerified P 16 Captured.body_16 (fun _ => True) := verified leaf16 (cover32 rfl)
-theorem verified17 : BodyVerified P 17 Captured.body_17 (fun _ => True) := verified leaf17 (cover32 rfl)
+theorem verified18 : BodyVerified P 18 Captured.body_18 (fun _ => True) := verified leaf18 (cover32 rfl)
+theorem verified19 : BodyVerified P 19 Captured.body_19 (fun _ => True) := verified leaf19 (cover32 rfl)
 
 /-! ## `val_static_closure` and `val_small_num` -/
 
@@ -110,8 +110,8 @@ theorem small_eval {sub bits : Nat} (hs : sub < 16384) (hb : bits < 2 ^ 32) :
     (op_or (or_lt (by decide) (mod_lt _)) (lt64 hb))
   exact congrArg Val.scalar (e3.trans (congrArg u64 (Arith.small_num hs hb)))
 
-theorem leaf18 : Leaf P 18 Captured.body_18 [v32 0, v32 1] (.scalar closureLeaf) := ⟨rfl, rfl, rfl⟩
-theorem leaf19 : Leaf P 19 Captured.body_19 [v32 0, v32 1] (.scalar smallLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf20 : Leaf P 20 Captured.body_20 [v32 0, v32 1] (.scalar closureLeaf) := ⟨rfl, rfl, rfl⟩
+theorem leaf21 : Leaf P 21 Captured.body_21 [v32 0, v32 1] (.scalar smallLeaf) := ⟨rfl, rfl, rfl⟩
 
 theorem pairs :
     (∀ code tid, code < Spec.two32 → tid < Spec.two32 →
@@ -120,16 +120,16 @@ theorem pairs :
     (∀ sub bits, sub < 16384 → bits < Spec.two32 →
       Spec.Returns P "rust-path-v1::value::val_small_num" [Spec.u32 sub, Spec.u32 bits]
         (Spec.u64 (Spec.tagged 7 (sub * Spec.two32 + bits)))) :=
-  ⟨fun code tid hc ht => returns leaf18 rfl (args32_32 hc ht) (valid32_32 rfl hc ht)
+  ⟨fun code tid hc ht => returns leaf20 rfl (args32_32 hc ht) (valid32_32 rfl hc ht)
       (closure_eval hc ht),
    fun sub bits hs hb =>
       have hs' : sub < 2 ^ 32 := Nat.lt_trans hs (by decide)
-      returns leaf19 rfl (args32_32 hs' hb) (valid32_32 rfl hs' hb) (small_eval hs hb)⟩
+      returns leaf21 rfl (args32_32 hs' hb) (valid32_32 rfl hs' hb) (small_eval hs hb)⟩
 
-theorem verified18 : BodyVerified P 18 Captured.body_18 (fun _ => True) :=
-  verified leaf18 (cover32_32 rfl)
-theorem verified19 : BodyVerified P 19 Captured.body_19 (fun _ => True) :=
-  verified leaf19 (cover32_32 rfl)
+theorem verified20 : BodyVerified P 20 Captured.body_20 (fun _ => True) :=
+  verified leaf20 (cover32_32 rfl)
+theorem verified21 : BodyVerified P 21 Captured.body_21 (fun _ => True) :=
+  verified leaf21 (cover32_32 rfl)
 
 /-! ## `val_nominal` -/
 
@@ -162,18 +162,18 @@ theorem nominal_eval {i n q : Nat} (hi : i < 2 ^ 64) (hn : n < 2 ^ 32) (hq : q <
     (op_or (or_lt (or_lt (by decide) (mod_lt _)) (mod_lt _)) (lt64 hq))
   exact congrArg Val.scalar (e7.trans (congrArg u64 (Arith.nominal hq)))
 
-theorem leaf20 : Leaf P 20 Captured.body_20 [v64 0, v32 1, v32 2] (.scalar nominalLeaf) :=
+theorem leaf22 : Leaf P 22 Captured.body_22 [v64 0, v32 1, v32 2] (.scalar nominalLeaf) :=
   ⟨rfl, rfl, rfl⟩
 
 theorem nominal : ∀ i n q, i < Spec.two64 → n < Spec.two32 → q < Spec.two32 →
     Spec.Returns P "rust-path-v1::value::val_nominal" [Spec.u64 i, Spec.u32 n, Spec.u32 q]
       (Spec.u64 (Spec.nominal i n q)) := fun i n q hi hn hq =>
-  returns leaf20 rfl (by
+  returns leaf22 rfl (by
       show [(v64 0).eval _, (v32 1).eval _, (v32 2).eval _] = _
       rw [eval_v64 (i := 0) rfl hi, eval_v32 (i := 1) rfl hn, eval_v32 (i := 2) rfl hq])
     (valid64_32_32 rfl hi hn hq) (nominal_eval hi hn hq)
 
-theorem verified20 : BodyVerified P 20 Captured.body_20 (fun _ => True) :=
-  verified leaf20 (cover64_32_32 rfl)
+theorem verified22 : BodyVerified P 22 Captured.body_22 (fun _ => True) :=
+  verified leaf22 (cover64_32_32 rfl)
 
 end Proof.ValuePack

@@ -212,14 +212,23 @@ func Run(fb *Fiber, task Value) Value {
 // wait blocks until `ch` is closed, or fails with the fiber's interruption
 // when it is interruptible.
 func wait(fb *Fiber, ch <-chan struct{}) {
+	if f := waitOrFailure(fb, ch); f != nil {
+		panic(f)
+	}
+}
+
+// waitOrFailure blocks until `ch` is closed or the fiber is interrupted,
+// returning the interruption failure without a panic/recover round-trip.
+func waitOrFailure(fb *Fiber, ch <-chan struct{}) *Failure {
 	signal := signalOf(fb)
 	if c := parking(fb); c != nil {
 		defer c.park(func() bool { return isClosed(ch) || isClosed(signal) })()
 	}
 	select {
 	case <-ch:
+		return nil
 	case <-signal:
-		panic(fb.state.stopped())
+		return fb.state.stopped()
 	}
 }
 

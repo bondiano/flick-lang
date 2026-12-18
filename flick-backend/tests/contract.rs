@@ -1,6 +1,8 @@
 mod common;
 #[path = "contract/launch.rs"]
 mod launch;
+#[path = "contract/quantified.rs"]
+mod quantified;
 #[path = "contract/replay.rs"]
 mod replay;
 #[path = "contract/storage.rs"]
@@ -72,7 +74,7 @@ fn handshake_rejects_each_incompatible_dimension() {
         let mut descriptor = descriptor.clone();
         match field {
             "api" => target.backend_api = "1.0.0".into(),
-            "ir" => target.ir_version = "0.27.0".into(),
+            "ir" => target.ir_version = "0.29.0".into(),
             "ir-old" => target.ir_version = "0.15.0".into(),
             "language" => target.language_version = "0.4.0".into(),
             "runtime" => target.runtime_abis[0].version = "0.4.0".into(),
@@ -123,8 +125,7 @@ fn inputs_are_content_addressed_and_undeclared_reads_fail() {
     duplicate.push(duplicate[0].clone());
     assert!(
         DeclaredInputs::new(&duplicate, |_| Some(common::TEXT.as_bytes().to_vec()))
-            .err()
-            .expect("duplicate input")
+            .expect_err("duplicate input")
             .contains("duplicate input id")
     );
 }
@@ -505,7 +506,7 @@ fn incompatible_handshake_reads_no_inputs_and_never_generates() {
         unstable: false,
     };
     let mut request = request();
-    request.target.ir_version = "0.27.0".into();
+    request.target.ir_version = "0.29.0".into();
     let policy = Policy {
         authorize_step: &common::authorize,
         authorize_launch: &common::authorize_launch,

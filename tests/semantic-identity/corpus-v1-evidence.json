@@ -155,6 +155,62 @@
       "cbor_digest_hex": "a156d9522892b9ee4796cf449e3140fe1549e09dc88ebffb478cf4a1de166f36",
       "digest_hex": "66ba6d02f80a1a875cc6357ac90b72e1a1b46bbbc16d05503b5a00afa90e64dd",
       "wire_hex": "0101060166ba6d02f80a1a875cc6357ac90b72e1a1b46bbbc16d05503b5a00afa90e64dd"
+    },
+    {
+      "id": "evidence.quant_lambda_identity",
+      "axis": "dictionary_evidence",
+      "description": "Quantified evidence lambda preserving premise slot order `(p, q) -> d.$R(p, q)` (alpha-invariant over param names)",
+      "domain": "flick:evidence:v1",
+      "domain_tag": 7,
+      "schema": 1,
+      "hash_mode": "payload_frame",
+      "cbor": ["flick:evidence:v1", 1, [10, 2, [11, [5, [1, 2], "R"], [[1, 1], [1, 0]]]]],
+      "cbor_hex": "8371666c69636b3a65766964656e63653a763101830a02830b8305820102615282820101820100",
+      "cbor_digest_hex": "bffbb46ddbde7166b0a55b4a2e29a9902f838949d80122f6c8d359f58294af0e",
+      "digest_hex": "ede69ae74ef5fdb1fa7919092fba067ebc77bbd6daf9e9089c270edc0b8dcf4b",
+      "wire_hex": "01010701ede69ae74ef5fdb1fa7919092fba067ebc77bbd6daf9e9089c270edc0b8dcf4b"
+    },
+    {
+      "id": "evidence.quant_lambda_swapped",
+      "axis": "dictionary_evidence",
+      "description": "Quantified evidence lambda permuting premise ABI order `(p, q) -> d.$R(q, p)` (distinct from identity)",
+      "domain": "flick:evidence:v1",
+      "domain_tag": 7,
+      "schema": 1,
+      "hash_mode": "payload_frame",
+      "cbor": ["flick:evidence:v1", 1, [10, 2, [11, [5, [1, 2], "R"], [[1, 0], [1, 1]]]]],
+      "cbor_hex": "8371666c69636b3a65766964656e63653a763101830a02830b8305820102615282820100820101",
+      "cbor_digest_hex": "9ab2bcef71358255b45b25332d0734b2d5a8b9d19b094a87650b5f657ff5ec7f",
+      "digest_hex": "822488bbf195f40b248916966fe05323ca9aca6cb4edab6e99d4f07fb659d338",
+      "wire_hex": "01010701822488bbf195f40b248916966fe05323ca9aca6cb4edab6e99d4f07fb659d338"
+    },
+    {
+      "id": "evidence.quant_diamond_left",
+      "axis": "dictionary_evidence",
+      "description": "Quantified superclass diamond application via `$LeftTrans.$Monad`",
+      "domain": "flick:evidence:v1",
+      "domain_tag": 7,
+      "schema": 1,
+      "hash_mode": "payload_frame",
+      "cbor": ["flick:evidence:v1", 1, [11, [5, [5, [1, 1], "LeftTrans"], "Monad"], [[1, 0]]]],
+      "cbor_hex": "8371666c69636b3a65766964656e63653a763101830b83058305820101694c6566745472616e73654d6f6e616481820100",
+      "cbor_digest_hex": "299ccfad6479d636bb188aafd6d87980b07f5fa270ecbc046f7c69b1185d1738",
+      "digest_hex": "099e1f6dc31de591af3a430323f0cedc76d601c23fa4895b38faab3dcd7fb06c",
+      "wire_hex": "01010701099e1f6dc31de591af3a430323f0cedc76d601c23fa4895b38faab3dcd7fb06c"
+    },
+    {
+      "id": "evidence.quant_diamond_right",
+      "axis": "dictionary_evidence",
+      "description": "Quantified superclass diamond application via `$RightTrans.$Monad` (distinct evidence path from `$LeftTrans`)",
+      "domain": "flick:evidence:v1",
+      "domain_tag": 7,
+      "schema": 1,
+      "hash_mode": "payload_frame",
+      "cbor": ["flick:evidence:v1", 1, [11, [5, [5, [1, 1], "RightTrans"], "Monad"], [[1, 0]]]],
+      "cbor_hex": "8371666c69636b3a65766964656e63653a763101830b830583058201016a52696768745472616e73654d6f6e616481820100",
+      "cbor_digest_hex": "bd847549eb00c07616722462bd6320a97904f67ded9559144cbfdbc7789141eb",
+      "digest_hex": "2939dabc67d5e6c6377fe422f8c6f545273155bd74a56a086776bc6bc9200629",
+      "wire_hex": "010107012939dabc67d5e6c6377fe422f8c6f545273155bd74a56a086776bc6bc9200629"
     }
   ]
 }

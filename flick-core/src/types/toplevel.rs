@@ -176,6 +176,7 @@ impl<'a> Checker<'a> {
         self.tagged_references(&decls);
         self.labelled(&decls);
         self.check_host_exports(&decls);
+        self.check_inline_hints(&decls);
         self.recursion();
         self.unknown_types();
         self.func_ref_dictionaries();

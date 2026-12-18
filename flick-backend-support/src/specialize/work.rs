@@ -17,6 +17,7 @@ use super::types::{
     CanonicalDict, CtorKey, DefKey, DefMode, DictSpec, DirectMethodReq, FallbackReason,
     SpecializedCtor, SpecializedDef, SpecializedInstance, SymbolId, ValueRep,
 };
+use crate::dict_norm::{NormLimits, normalize_dict};
 
 /// One pending work item processed deterministically in FIFO order.
 pub(crate) enum WorkItem {
@@ -77,6 +78,7 @@ impl Specializer<'_> {
             type_params,
             dicts,
             ty,
+            inline,
             body,
             span,
         }) = self.index.items.get(&def).copied()
@@ -131,6 +133,7 @@ impl Specializer<'_> {
         let rep = lowered_body.rep.clone();
         self.check_output_budget(&def, &lowered_body)?;
 
+        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -139,7 +142,9 @@ impl Specializer<'_> {
             type_args,
             runtime_dicts,
             ty: inst_ty,
+            inline,
             rep,
+            ownership,
             body: lowered_body,
             span,
         }))
@@ -154,6 +159,7 @@ impl Specializer<'_> {
         let Some(ItemEntry::Value {
             dicts,
             ty,
+            inline,
             body,
             span,
             ..
@@ -171,6 +177,7 @@ impl Specializer<'_> {
             return Ok(None);
         }
 
+        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -179,7 +186,9 @@ impl Specializer<'_> {
             type_args: Vec::new(),
             runtime_dicts: dicts.to_vec(),
             ty: ty.cloned(),
+            inline,
             rep: ValueRep::Boxed,
+            ownership,
             body: boxed_body,
             span,
         }))
@@ -227,7 +236,9 @@ impl Specializer<'_> {
             type_args: req.type_args,
             runtime_dicts,
             ty: inst_ty,
+            inline: None,
             rep,
+            ownership: None,
             body: lowered,
             span,
         }))
@@ -249,9 +260,10 @@ impl Specializer<'_> {
 
         let mut spec_supers: Vec<(String, SpecDict)> = Vec::with_capacity(info.supers.len());
         for (class_name, super_dict) in &info.supers {
+            let norm = normalize_dict(super_dict, &self.index, NormLimits::default()).dict;
             let mut ctx =
                 LowerCtx::new(self, LowerMode::Fallback, BTreeMap::new(), BTreeMap::new());
-            let sd = ctx.lower_runtime_dict(super_dict)?;
+            let sd = ctx.lower_runtime_dict(&norm)?;
             spec_supers.push((class_name.clone(), sd));
         }
 
@@ -512,7 +524,10 @@ fn resolve_direct_method_body(
             .collect(),
     };
     let mut passed = vec![self_dict];
-    passed.extend(extra_dicts.iter().map(|d| subst_dict(d, dict_env)));
+    passed.extend(extra_dicts.iter().map(|d| {
+        let substituted = subst_dict(d, dict_env);
+        normalize_dict(&substituted, index, NormLimits::default()).dict
+    }));
     if passed.len() + req.method_dict_specs.len() != def_dicts.len() {
         return None;
     }

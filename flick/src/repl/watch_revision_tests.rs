@@ -107,7 +107,7 @@ let price x = x * 2
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
     assert_eq!(engine.project_revision(), ProjectRevision::INITIAL);
@@ -207,7 +207,7 @@ fn watch_listener_publishes_structured_revisions_errors_incompatibilities_and_ze
     proj.write("src/App/Cart.fl", cart_v1);
     let factory_ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut worker = SessionWorker::new(
         move || VmReplEngine::with_project(PrintOptions::plain(), factory_ctx.clone()),

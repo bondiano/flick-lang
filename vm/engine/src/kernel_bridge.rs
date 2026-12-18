@@ -4,7 +4,7 @@ use flick_vm_core::Error;
 use flick_vm_core::debug::{DebugRun, Site};
 use flick_vm_core::flat::{FlatCause, FlatHeap, FlatId, FlatVal};
 #[cfg(feature = "vm-plugins")]
-use flick_vm_core::plugins_abi::PluginInvoker;
+use flick_vm_core::plugins_abi::PluginValue;
 use flick_vm_core::sandbox::SandboxConfig;
 #[cfg(feature = "wasm-region-emit")]
 use flick_vm_kernel::debug::debug_blocks_native;
@@ -12,15 +12,13 @@ use flick_vm_kernel::debug::{
     DebugHost, debug_saw_failure, debug_stops_before_with, debug_stops_on_failure,
 };
 #[cfg(feature = "vm-plugins")]
-use flick_vm_kernel::plugins::invoke_plugin_call;
+use flick_vm_kernel::plugins::plugin_invoker;
 use flick_vm_kernel::sandbox::{
     SandboxHost, begin_sandbox_unwind, check_sandbox_pre_step, check_stack_depth,
     configure_sandbox, handle_sandbox_step_result, restore_heap_limit, take_sandbox_abort,
 };
 use flick_vm_kernel::{NoopObserver, SandboxAbort, SandboxRuntime};
 
-#[cfg(feature = "vm-plugins")]
-use super::flat_cold_boundary::flat_eval_cold_to_val;
 use super::machine::Machine;
 use super::opcode::Instr;
 use super::stepper_debug::value_preview;
@@ -167,20 +165,35 @@ impl Machine<'_, '_> {
         intrinsic: bool,
         args: &[usize],
     ) -> Result<(), Error> {
-        let capabilities = self.sandbox.capabilities;
         self.stage_slots(args)?;
-        let plugins: Option<&dyn PluginInvoker> = self.plugins.as_deref();
-        let value = flat_eval_cold_to_val(self.heap, &self.scratch, |cold, cold_args| {
-            invoke_plugin_call(
-                capabilities,
-                plugins,
-                cold,
-                plugin,
-                name,
-                intrinsic,
-                cold_args,
-            )
-        })?;
+        let invoker = plugin_invoker(
+            self.sandbox.capabilities,
+            self.plugins.as_deref(),
+            plugin,
+            name,
+        )?;
+        // the arguments cross as they are in the flat heap: a record as its
+        // fields, `Bytes` as buffers of the plugin, lent or moved, and the
+        // result's stay there
+        let host = invoker.buffers(plugin, name, intrinsic)?;
+        let mut values = Vec::with_capacity(self.scratch.len());
+        for &arg in &self.scratch {
+            if let Err(err) = self.heap.push_plugin_values(arg, &host, &mut values) {
+                // buffers moved to a call that never happens end
+                for value in values {
+                    if let PluginValue::OwnedBytes(buffer) = value {
+                        host.discard(buffer.handle);
+                    }
+                }
+                return Err(err);
+            }
+        }
+        // a `String` is copied out of the flat heap
+        for len in values.iter().filter_map(PluginValue::payload_len) {
+            invoker.copied(len);
+        }
+        let result = invoker.invoke(plugin, name, intrinsic, &values)?;
+        let value = self.heap.from_plugin_value(result, &host)?;
         self.finish_primitive(dst, value)
     }
 

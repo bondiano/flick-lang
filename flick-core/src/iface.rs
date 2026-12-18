@@ -28,7 +28,7 @@ pub use template::{
 };
 
 /// Bumped for schema changes or incompatible embedded-IR execution contracts.
-pub const IFACE_VERSION: u32 = 52;
+pub const IFACE_VERSION: u32 = 53;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,6 +152,7 @@ pub struct LocalScheme {
 pub(crate) mod closed;
 pub(crate) mod equations;
 pub(crate) mod support;
+pub use support::dependencies as referenced_entities;
 
 /// What a module exposes to its importers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -376,22 +377,43 @@ fn publication_error(interface: &Interface, error: &serde_json::Error) -> String
     )
 }
 
-/// Reads the interface of `module`; `Err` explains why the file is unusable.
-pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
-    let file: File<Interface> = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if file.iface_version != IFACE_VERSION {
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+struct FileHeader {
+    iface_version: u32,
+    #[serde(default)]
+    compiler: Option<String>,
+}
+
+fn check_header(iface_version: u32, compiler: Option<&str>) -> Result<(), String> {
+    if iface_version != IFACE_VERSION {
         return Err(format!(
-            "`iface-version` {} is not supported; this compiler reads {IFACE_VERSION}",
-            file.iface_version
+            "`iface-version` {iface_version} is not supported; this compiler reads {IFACE_VERSION}"
         ));
     }
-    if file.compiler != crate::VERSION {
+    if let Some(compiler) = compiler
+        && compiler != crate::VERSION
+    {
         return Err(format!(
-            "it was written by flick {}, this is flick {}",
-            file.compiler,
+            "it was written by flick {compiler}, this is flick {}",
             crate::VERSION
         ));
     }
+    Ok(())
+}
+
+/// Reads the interface of `module`; `Err` explains why the file is unusable.
+pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
+    let file: File<Interface> = match serde_json::from_slice(bytes) {
+        Ok(file) => file,
+        Err(error) => {
+            if let Ok(header) = serde_json::from_slice::<FileHeader>(bytes) {
+                check_header(header.iface_version, header.compiler.as_deref())?;
+            }
+            return Err(error.to_string());
+        }
+    };
+    check_header(file.iface_version, Some(file.compiler.as_str()))?;
     if file.interface.module != module {
         return Err(format!(
             "it describes `{}`, not `{module}`",
@@ -403,6 +425,12 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
             for evidence in &value.memory {
                 evidence.validate(&evidence.operation).map_err(|why| {
                     format!("invalid memory requirement on '{}': {why}", value.name)
+                })?;
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(ownership) = &value.ownership {
+                ownership.validate_shape().map_err(|why| {
+                    format!("invalid ownership summary on '{}': {why}", value.name)
                 })?;
             }
         }
@@ -425,3 +453,9 @@ mod variance_tests;
 
 #[cfg(test)]
 mod variance_visibility_tests;
+
+#[cfg(test)]
+mod quantified_compat_tests;
+
+#[cfg(test)]
+mod quantified_gadt_compat_tests;

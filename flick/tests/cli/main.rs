@@ -58,6 +58,7 @@ pub mod prove_contracts;
 pub mod prove_contracts_extra;
 pub mod prove_lints;
 pub mod prove_named_bundles;
+pub mod quantified_compat;
 pub mod repl;
 #[cfg(feature = "vm")]
 pub mod repl_attach;
@@ -70,6 +71,10 @@ pub mod repl_phrases;
 pub mod repl_project;
 pub mod repl_redef;
 pub mod repl_resilience;
+#[cfg(feature = "vm")]
+pub mod repl_test_command;
+#[cfg(feature = "vm")]
+pub mod repl_watches;
 pub mod rpc_cross;
 pub mod rpc_rt;
 pub mod rt_js_output;
@@ -98,6 +103,8 @@ pub mod vm;
 pub mod vm_c_ffi;
 pub mod vm_echo;
 pub mod vm_exe;
+#[cfg(feature = "vm")]
+pub mod vm_extensions;
 pub mod vm_host;
 pub mod vm_http;
 #[cfg(feature = "vm")]
@@ -106,6 +113,8 @@ pub mod vm_image;
 pub mod vm_live_console;
 pub mod vm_live_timers;
 pub mod vm_native;
+pub mod vm_pinned;
+pub mod vm_runtime;
 pub mod vm_std_cli;
 pub mod vm_test_runner;
 pub mod vm_tiers;

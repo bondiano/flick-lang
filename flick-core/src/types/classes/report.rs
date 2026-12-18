@@ -3,7 +3,7 @@
 use std::mem;
 
 use super::solve::Outcome;
-use super::{Wanted, args_of, split};
+use super::{Wanted, WantedSite, args_of, split};
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::source::Span;
 use crate::types::Checker;
@@ -20,7 +20,7 @@ impl Checker<'_> {
             }
             let constraint = self.canon(&w.constraint);
             if matches!(outcome, Outcome::Missing(..) | Outcome::Stuck)
-                && let Some(operand) = w.await_operand
+                && let WantedSite::Await(operand) = w.site
                 && let Some(args) = args_of(&constraint, Lang::Awaitable)
                 && let Some(input) = args.first()
             {
@@ -31,16 +31,8 @@ impl Checker<'_> {
                 Outcome::Missing(part, reason) => {
                     self.missing(&constraint, &part, reason.as_deref(), w.span);
                 }
-                Outcome::Conflict(part, paths) => {
-                    let shown = self.show(&part);
-                    self.error(
-                        codes::C003,
-                        w.span,
-                        format!(
-                            "conflicting evidence for `{shown}`: matched by {}",
-                            paths.join(" and ")
-                        ),
-                    );
+                Outcome::Conflict(part, paths, held) => {
+                    self.conflicting_evidence(&part, &paths, held, w.span);
                 }
                 // a route that is no path has its error where it is written;
                 // services still unknown at the end are none, so no `control` or `abort` one
@@ -72,6 +64,34 @@ impl Checker<'_> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Two evidence paths for `part`: `FLICK-T115` when one is evidence a
+    /// matched value holds, which is never merged with another path.
+    pub(in crate::types) fn conflicting_evidence(
+        &mut self,
+        part: &Type,
+        paths: &[String],
+        held: bool,
+        span: Span,
+    ) {
+        let shown = self.show(part);
+        let matched = paths.join(" and ");
+        if held {
+            self.error(
+                codes::T115,
+                span,
+                format!(
+                    "conflicting evidence for `{shown}`: matched by {matched}; evidence a matched constructor holds was built where this code cannot see, so it is not merged with other evidence"
+                ),
+            );
+        } else {
+            self.error(
+                codes::C003,
+                span,
+                format!("conflicting evidence for `{shown}`: matched by {matched}"),
+            );
         }
     }
 

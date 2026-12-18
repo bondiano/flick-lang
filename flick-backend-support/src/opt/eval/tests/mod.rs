@@ -9,6 +9,7 @@ mod limits;
 mod list_combinators;
 mod primitives;
 mod primitives_decline;
+mod telemetry;
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -134,6 +135,7 @@ pub(super) fn val_item(name: &str, body: Expr) -> Item {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body,
         },
         span: sp(0, 1),

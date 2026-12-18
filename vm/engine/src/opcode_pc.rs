@@ -47,6 +47,12 @@ impl Instr {
                 eq_pc,
                 gt_pc,
                 ..
+            }
+            | Self::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
+                ..
             } => {
                 f(*lt_pc);
                 f(*eq_pc);
@@ -215,6 +221,12 @@ impl Instr {
                 lt_pc,
                 eq_pc,
                 gt_pc,
+                ..
+            }
+            | Self::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
                 ..
             } => {
                 *lt_pc = map_pc(*lt_pc);

@@ -1,7 +1,7 @@
 //! Elaborates the `await` prefix as an application of `Awaitable.await`.
 
 use super::Checker;
-use super::classes::{Dict, Outcome, args_of};
+use super::classes::{Dict, Outcome, WantedSite, args_of};
 use super::infer::eff;
 use super::kinds::Kind;
 use super::lang::{self, Lang};
@@ -19,11 +19,11 @@ impl Checker<'_> {
             .classes
             .wanted
             .iter()
-            .any(|w| w.await_operand.is_some())
+            .any(|w| matches!(w.site, WantedSite::Await(_)))
         {
             self.solve_classes(false);
             for w in &self.classes.wanted {
-                if w.await_operand.is_some() {
+                if matches!(w.site, WantedSite::Await(_)) {
                     self.store.lower(&w.constraint);
                 }
             }
@@ -84,16 +84,8 @@ impl Checker<'_> {
                 self.over_budget(&constraint, &chain, span);
                 return Type::Error;
             }
-            Outcome::Conflict(part, paths) => {
-                let shown = self.show(&part);
-                self.error(
-                    codes::C003,
-                    span,
-                    format!(
-                        "conflicting evidence for `{shown}`: matched by {}",
-                        paths.join(" and ")
-                    ),
-                );
+            Outcome::Conflict(part, paths, held) => {
+                self.conflicting_evidence(&part, &paths, held, span);
                 return Type::Error;
             }
             Outcome::Stuck | Outcome::Missing(..) => {

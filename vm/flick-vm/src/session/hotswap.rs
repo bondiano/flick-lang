@@ -193,7 +193,12 @@ impl VmSession {
         };
         let mut bytecode_verified = false;
         if let Some(staged) = &staged_swap {
-            match self.verify_staged_swap_bytecode(staged, &added_names) {
+            match self.verify_staged_swap_bytecode(
+                staged,
+                &added_names,
+                swap.as_ref()
+                    .and_then(|request| request.root_layer.as_ref()),
+            ) {
                 Ok(verified) => bytecode_verified = verified,
                 Err(err) => {
                     self.program.rollback_staged_swap(staged);

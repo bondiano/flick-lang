@@ -1,0 +1,66 @@
+module App.Main exposing (main)
+
+import App
+import List
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+import Vm.Input as Input
+import Vm.Window as Window
+
+paint : Window.Window^{s} -> Bool ->{Async; GraphicsError} Unit
+let paint window orange =
+  let color =
+    if orange then
+      ({ r = 1.0; g = 0.21; b = 0.03; a = 1.0 })
+    else
+      ({ r = 0.02; g = 0.14; b = 0.84; a = 1.0 })
+  try
+    Window.with_frame window (fun frame ->
+      Graphics.clear frame color
+      Window.Present
+    )
+  with
+  | GraphicsError failure ->
+    match failure.reason with
+    | Graphics.Timeout -> ()
+    | Graphics.Outdated -> ()
+    | _ -> Fail.fail (GraphicsError failure)
+
+resized : Window.Window^{s} -> Bool -> Int -> Int ->{Async; GraphicsError} Unit
+let resized window orange width height = if width > 0 && height > 0 then paint window orange
+
+run : Window.Window^{s} -> Bool -> Bool ->{Async; GraphicsError} Unit
+let rec run window orange space_down =
+  match Input.next window with
+  | Input.CloseRequested -> ()
+  | Input.KeyDown "Escape" _ -> ()
+  | Input.KeyDown "Space" false ->
+    if space_down then
+      run window orange true
+    else
+      paint window (not orange)
+      run window (not orange) true
+  | Input.KeyUp "Space" -> run window orange false
+  | Input.Overflow state -> run window orange (List.contains "Space" state.keys)
+  | Input.Resized width height ->
+    resized window orange width height
+    run window orange space_down
+  | Input.Redraw ->
+    paint window orange
+    run window orange space_down
+  | _ -> run window orange space_down
+
+main : Unit ->{Async; AppError} Unit
+let main () =
+  try
+    scope {
+      let device = Graphics.open_device Graphics.defaults
+      let window =
+        Window.open_window device {
+          ...Window.defaults
+          title = "Flick — Space changes color · Esc closes"
+        }
+      paint window false
+      run window false false
+    }
+  with
+  | GraphicsError failure -> App.fail failure.message

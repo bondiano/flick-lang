@@ -1,4 +1,5 @@
 //! In-process `flick test --target vm` execution on `flick_vm::{reference, engine, engine::native}`.
+//! [`setup`] and [`run_compiled`] are the runner the REPL's `:test` shares.
 
 use std::io::{self, Write as _};
 use std::path::PathBuf;
@@ -8,18 +9,18 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
-use flick_core::project;
+use flick_core::project::{self, Compilation, Project, TargetOverride};
 use flick_core::source::{FileId, SourceMap, Span};
 use flick_vm::engine::{self, native};
 use flick_vm::ffi::link_program;
 use flick_vm::reference::{
-    DiscoveredTest, Heap, HostMode, OnlyMode, TestCaseResult, TestRunOptions, TestRunOutcome,
+    DiscoveredTest, Heap, HostMode, OnlyMode, TestRunOptions, TestRunOutcome,
     discover_tests_program_with_host, execute_tests_program_with_options, format_forbid_only,
 };
 use flick_vm::sandbox::CapabilitySet;
 
-use super::test_report::{ReportItem, emit_report, push_suite_results};
-use super::{VmTier, lower, resolve_tier_with_options, target_override};
+use super::test_report::{ReportItem, push_suite_results, render_report, use_color};
+use super::{Execution, VmTier, lower, resolve_execution, target_override};
 use crate::args::{GlobalArguments, Reporter, TestArguments};
 use crate::backends::options;
 use crate::commands::build;
@@ -28,7 +29,66 @@ use crate::progress::{Mode, Progress};
 use crate::sources::{self, FsHost};
 use crate::{builtins, package_cache, report};
 
-#[allow(clippy::too_many_lines)]
+/// What a test run of a project settles before compiling it: the tier and
+/// runtime, the compiler's target and the test files asked for.
+pub(crate) struct TestSetup {
+    execution: Execution,
+    target: TargetOverride,
+    wanted: Vec<PathBuf>,
+    release: bool,
+}
+
+impl TestSetup {
+    /// The target to compile the project and its tests for.
+    pub(crate) const fn target(&self) -> &TargetOverride {
+        &self.target
+    }
+}
+
+/// What a run prints, and whether a test of it failed or was interrupted.
+pub(crate) struct TestReport {
+    pub(crate) text: String,
+    pub(crate) failed: bool,
+    pub(crate) interrupted: bool,
+}
+
+/// Why a run ended before its report.
+pub(crate) enum TestError {
+    /// Diagnostics of the compiled sources.
+    Diagnostics(Vec<Diagnostic>),
+    /// An error of the runner itself.
+    Runner(String),
+}
+
+/// Settles the run `options` ask of `project`; `wanted` are the test files
+/// to run, all when empty.
+pub(crate) fn setup(
+    options: &TestArguments,
+    project: &Project,
+    wanted: Vec<PathBuf>,
+) -> Result<TestSetup, Vec<Diagnostic>> {
+    let execution = resolve_execution(
+        Verb::Test,
+        options.vm_tier.as_deref(),
+        &options.backend_options,
+        Some(project),
+    )?;
+    let target_overridden = options::resolve_target(options.target.as_deref(), Some(project))
+        .is_ok_and(|(_, overridden)| overridden);
+    let target = target_override(
+        target_overridden,
+        true,
+        wanted.clone(),
+        options.no_native_overrides,
+    );
+    Ok(TestSetup {
+        execution,
+        target,
+        wanted,
+        release: build::release(options.profile, Some(&project.config.build)),
+    })
+}
+
 pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCode {
     if options.watch {
         let diag = Diagnostic::new(
@@ -61,104 +121,125 @@ pub(super) fn test(options: &TestArguments, global: &GlobalArguments) -> ExitCod
     let Some(project) = project else {
         return ExitCode::from(1);
     };
-    let tier = match resolve_tier_with_options(
-        Verb::Test,
-        options.vm_tier.as_deref(),
-        &options.backend_options,
-        Some(&project),
-    ) {
-        Ok(tier) => tier,
-        Err(diagnostics) => {
-            drop(progress);
-            return fail(&sources, diagnostics);
-        }
-    };
-    let target_overridden = options::resolve_target(options.target.as_deref(), Some(&project))
-        .is_ok_and(|(_, overridden)| overridden);
-    let mut companions = Vec::new();
-    let skip = sources::skip_dirs(Some(&project));
-    if project.source_root().is_dir() {
-        sources::companions_skipping(
-            &project.source_root().to_string_lossy(),
-            &skip,
-            &mut companions,
-        );
-    }
-    roots.extend(companions.into_iter().map(PathBuf::from));
     let wanted: Vec<PathBuf> = options
         .paths
         .iter()
         .map(|p| project::normalize(&host.cwd.join(p)))
         .collect();
+    let setup = match setup(options, &project, wanted) {
+        Ok(setup) => setup,
+        Err(diagnostics) => {
+            drop(progress);
+            return fail(&sources, diagnostics);
+        }
+    };
+    for file in sources::test_files(&project) {
+        if !roots.contains(&file) {
+            roots.push(file);
+        }
+    }
     progress.stage("Preparing compiler");
     if let Err(diagnostic) = builtins::prepare_in(false) {
         drop(progress);
         return fail(&sources, vec![diagnostic]);
     }
     progress.stage("Compiling Flick modules");
-    let override_cfg = target_override(
-        target_overridden,
-        true,
-        wanted.clone(),
-        options.no_native_overrides,
-    );
     let (mut diagnostics, mut compilation) = package_cache::compile_for(
         &host,
         &mut sources,
         Some(&project),
         &roots,
-        Some(&override_cfg),
+        Some(setup.target()),
         None,
     );
-    diagnostics.extend(super::check::check_target(&compilation));
     build::hooks::ir(Some(&project), &mut compilation, &mut diagnostics);
     if global.warnings_as_errors {
         diagnostics = report::promote(&diagnostics);
     }
-    let has_errors = diagnostics.iter().any(|d| d.severity == Severity::Error);
-    if diagnostics.is_empty() {
-        drop(progress);
-    } else {
-        drop(progress);
+    drop(progress);
+    if !diagnostics.is_empty() {
         report::render(global, &sources, &diagnostics);
-        if has_errors {
+        if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return report::exit_code(&diagnostics);
         }
     }
+    if global.verbose {
+        eprintln!("VM runtime: {}", setup.execution.runtime.distribution);
+    }
+    match run_compiled(&setup, &compilation, options, use_color(global), &sources) {
+        Ok(report) => {
+            let mut stdout = io::stdout().lock();
+            let _ = stdout.write_all(report.text.as_bytes());
+            let _ = stdout.flush();
+            ExitCode::from(u8::from(report.failed))
+        }
+        Err(TestError::Diagnostics(diagnostics)) => fail(&sources, diagnostics),
+        Err(TestError::Runner(message)) => {
+            eprintln!("{message}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Runs the suites of `compilation` as `flick test --target vm` does: each
+/// module of the test root that exports `tests`, of the files `setup` asks
+/// for, lowered and run in a VM of its own. Listing evaluates the `tests`
+/// values but no test body.
+pub(crate) fn run_compiled(
+    setup: &TestSetup,
+    compilation: &Compilation,
+    options: &TestArguments,
+    color: bool,
+    sources: &SourceMap,
+) -> Result<TestReport, TestError> {
     let suites: Vec<String> = compilation
         .modules
         .iter()
         .filter(|m| m.test && m.interface.exports_value("tests"))
-        .filter(|m| wanted.is_empty() || wanted.contains(&m.path))
+        .filter(|m| setup.wanted.is_empty() || setup.wanted.contains(&m.path))
         .filter(|m| compilation.module_available(&m.name))
         .map(|m| m.name.clone())
         .collect();
     let seed = options.seed.unwrap_or_else(default_seed);
     if suites.is_empty() {
-        if options.list {
-            return ExitCode::SUCCESS;
-        }
-        return emit_report(&[], &[], seed, options, global, 0);
+        let text = if options.list {
+            String::new()
+        } else {
+            render_report(&[], &[], seed, options.reporter, color, 0)
+        };
+        return Ok(TestReport {
+            text,
+            failed: false,
+            interrupted: false,
+        });
     }
-    let release = build::release(options.profile, Some(&project.config.build));
     let entries: Vec<MemoryName> = suites
         .iter()
         .map(|suite| MemoryName::new(suite, "tests"))
         .collect();
-    let lowered = match lower::lower(&compilation, &entries, release) {
-        Ok(lowered) => lowered,
-        Err(err) => {
-            return fail(
-                &sources,
-                vec![Diagnostic::new(
-                    codes::P012,
-                    Severity::Error,
-                    format!("VM lowering failed: {err}"),
-                )],
-            );
-        }
-    };
-    execute_suites(tier, &lowered, &entries, seed, options, &sources, global)
+    let lowered = lower::lower(compilation, &entries, setup.release).map_err(|err| {
+        TestError::Diagnostics(vec![Diagnostic::new(
+            codes::P012,
+            Severity::Error,
+            format!("VM lowering failed: {err}"),
+        )])
+    })?;
+    super::check::check_lowered(
+        setup.execution.runtime,
+        &lowered,
+        &entries,
+        &compilation.modules,
+    )
+    .map_err(|diagnostic| TestError::Diagnostics(vec![diagnostic]))?;
+    execute_suites(
+        setup.execution.tier,
+        &lowered,
+        &entries,
+        seed,
+        options,
+        color,
+        sources,
+    )
 }
 
 fn default_seed() -> u32 {
@@ -170,11 +251,7 @@ fn default_seed() -> u32 {
     seed
 }
 
-fn render_prepare_error(
-    err: &engine::PrepareError,
-    sources: &SourceMap,
-    global: &GlobalArguments,
-) -> ExitCode {
+fn prepare_error(err: &engine::PrepareError, sources: &SourceMap) -> TestError {
     let diagnostic = match err.span() {
         Some(mem_span) if (mem_span.file as usize) < sources.files().count() => Diagnostic::error(
             codes::P012,
@@ -183,8 +260,7 @@ fn render_prepare_error(
         ),
         _ => Diagnostic::new(codes::P012, Severity::Error, err.to_string()),
     };
-    report::render(global, sources, &[diagnostic]);
-    ExitCode::from(1)
+    TestError::Diagnostics(vec![diagnostic])
 }
 
 enum PreparedSuite {
@@ -205,8 +281,7 @@ fn discover_suites<'a>(
     entries: &'a [MemoryName],
     options: &TestArguments,
     sources: &SourceMap,
-    global: &GlobalArguments,
-) -> Result<Vec<DiscoveredSuite<'a>>, ExitCode> {
+) -> Result<Vec<DiscoveredSuite<'a>>, TestError> {
     let mut discovered = Vec::with_capacity(entries.len());
     for entry in entries {
         let prepared = match tier {
@@ -216,20 +291,14 @@ fn discover_suites<'a>(
                     Some(root) => engine::prepare_rooted(&lowered.program, entry, root),
                     None => engine::prepare(&lowered.program, entry),
                 };
-                match image {
-                    Ok(image) => PreparedSuite::Engine(Box::new(image)),
-                    Err(err) => return Err(render_prepare_error(&err, sources, global)),
-                }
+                PreparedSuite::Engine(Box::new(image.map_err(|err| prepare_error(&err, sources))?))
             }
             VmTier::EngineNative => {
                 let image = match lowered.root.as_ref() {
                     Some(root) => native::prepare_rooted(&lowered.program, entry, root),
                     None => native::prepare(&lowered.program, entry),
                 };
-                match image {
-                    Ok(image) => PreparedSuite::EngineNative(image),
-                    Err(err) => return Err(render_prepare_error(&err, sources, global)),
-                }
+                PreparedSuite::EngineNative(image.map_err(|err| prepare_error(&err, sources))?)
             }
         };
         let mut heap = Heap::new();
@@ -265,13 +334,17 @@ fn discover_suites<'a>(
             Ok(cases) => cases,
             Err(err) => {
                 let _ = heap.finish();
-                eprintln!("vm test runner error in `{}`: {err}", entry.module);
-                return Err(ExitCode::from(1));
+                return Err(TestError::Runner(format!(
+                    "vm test runner error in `{}`: {err}",
+                    entry.module
+                )));
             }
         };
         if let Err(leak) = heap.finish() {
-            eprintln!("vm memory leak after `{}`: {leak}", entry.module);
-            return Err(ExitCode::from(1));
+            return Err(TestError::Runner(format!(
+                "vm memory leak after `{}`: {leak}",
+                entry.module
+            )));
         }
         discovered.push(DiscoveredSuite {
             entry,
@@ -288,16 +361,14 @@ fn execute_suites(
     entries: &[MemoryName],
     seed: u32,
     options: &TestArguments,
+    color: bool,
     sources: &SourceMap,
-    global: &GlobalArguments,
-) -> ExitCode {
+) -> Result<TestReport, TestError> {
     if let Err(err) = link_program(&lowered.program, CapabilitySet::all()) {
-        return super::run_attach::render_ffi_link_error(&err, sources, global);
+        let diagnostic = super::run_attach::ffi_link_diagnostic(&err, sources);
+        return Err(TestError::Diagnostics(vec![diagnostic]));
     }
-    let discovered = match discover_suites(tier, lowered, entries, options, sources, global) {
-        Ok(discovered) => discovered,
-        Err(code) => return code,
-    };
+    let discovered = discover_suites(tier, lowered, entries, options, sources)?;
     if options.forbid_only {
         let marked: Vec<String> = discovered
             .iter()
@@ -306,10 +377,11 @@ fn execute_suites(
             .map(|case| case.name.clone())
             .collect();
         if !marked.is_empty() {
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(format_forbid_only(&marked).as_bytes());
-            let _ = stdout.flush();
-            return ExitCode::from(1);
+            return Ok(TestReport {
+                text: format_forbid_only(&marked),
+                failed: true,
+                interrupted: false,
+            });
         }
     }
     let only_marked = discovered
@@ -319,16 +391,17 @@ fn execute_suites(
     let filter = options.filter.as_deref().unwrap_or("");
     let runs_case = |case: &DiscoveredTest| !case.skip && (!only_marked || case.only);
     if options.list {
-        let mut stdout = io::stdout().lock();
-        for case in discovered
-            .iter()
-            .flat_map(|suite| suite.cases.iter())
-            .filter(|case| case.name.contains(filter) && runs_case(case))
-        {
-            let _ = writeln!(stdout, "{}", case.name);
+        let mut text = String::new();
+        let listed = discovered.iter().flat_map(|suite| suite.cases.iter());
+        for case in listed.filter(|case| case.name.contains(filter) && runs_case(case)) {
+            text.push_str(&case.name);
+            text.push('\n');
         }
-        let _ = stdout.flush();
-        return ExitCode::SUCCESS;
+        return Ok(TestReport {
+            text,
+            failed: false,
+            interrupted: false,
+        });
     }
 
     let started = Instant::now();
@@ -362,14 +435,25 @@ fn execute_suites(
             }
             continue;
         }
-        let results = match run_discovered_suite(suite, lowered, seed_i32, run_options) {
-            Ok(results) => results,
-            Err(code) => return code,
-        };
-        push_suite_results(results, &mut ran, &mut skipped);
+        match run_discovered_suite(suite, lowered, seed_i32, run_options)? {
+            TestRunOutcome::Completed(results) => {
+                push_suite_results(results, &mut ran, &mut skipped);
+            }
+            TestRunOutcome::ForbiddenOnly(marked) => {
+                return Ok(TestReport {
+                    text: format_forbid_only(&marked),
+                    failed: true,
+                    interrupted: false,
+                });
+            }
+        }
     }
     let elapsed_ms = started.elapsed().as_millis();
-    emit_report(&ran, &skipped, seed, options, global, elapsed_ms)
+    Ok(TestReport {
+        failed: ran.iter().any(|item| item.status == "failed"),
+        interrupted: ran.iter().any(|item| item.kind == Some("interrupted")),
+        text: render_report(&ran, &skipped, seed, options.reporter, color, elapsed_ms),
+    })
 }
 
 fn run_discovered_suite(
@@ -377,7 +461,7 @@ fn run_discovered_suite(
     lowered: &lower::LoweredProgram,
     seed_i32: i32,
     run_options: TestRunOptions<'_>,
-) -> Result<Vec<TestCaseResult>, ExitCode> {
+) -> Result<TestRunOutcome, TestError> {
     let mut heap = Heap::new();
     let run_res = match &suite.prepared {
         PreparedSuite::Reference => execute_tests_program_with_options(
@@ -407,24 +491,25 @@ fn run_discovered_suite(
             HostMode::LiveOs,
         ),
     };
-    let results = match run_res {
-        Ok(TestRunOutcome::Completed(results)) => results,
-        Ok(TestRunOutcome::ForbiddenOnly(marked)) => {
+    let outcome = match run_res {
+        Ok(outcome @ TestRunOutcome::Completed(_)) => outcome,
+        Ok(forbidden @ TestRunOutcome::ForbiddenOnly(_)) => {
             let _ = heap.finish();
-            let mut stdout = io::stdout().lock();
-            let _ = stdout.write_all(format_forbid_only(&marked).as_bytes());
-            let _ = stdout.flush();
-            return Err(ExitCode::from(1));
+            return Ok(forbidden);
         }
         Err(err) => {
             let _ = heap.finish();
-            eprintln!("vm test runner error in `{}`: {err}", suite.entry.module);
-            return Err(ExitCode::from(1));
+            return Err(TestError::Runner(format!(
+                "vm test runner error in `{}`: {err}",
+                suite.entry.module
+            )));
         }
     };
     if let Err(leak) = heap.finish() {
-        eprintln!("vm memory leak after `{}`: {leak}", suite.entry.module);
-        return Err(ExitCode::from(1));
+        return Err(TestError::Runner(format!(
+            "vm memory leak after `{}`: {leak}",
+            suite.entry.module
+        )));
     }
-    Ok(results)
+    Ok(outcome)
 }

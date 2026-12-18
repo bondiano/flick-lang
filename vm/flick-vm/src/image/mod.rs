@@ -12,12 +12,15 @@ pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
 mod save;
+mod services;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_hamt;
 #[cfg(test)]
 mod tests_modules;
+#[cfg(test)]
+mod tests_requirements;
 mod tier_run;
 mod unload;
 
@@ -95,6 +98,7 @@ pub fn memory_ir_hash() -> ImageHash {
     hasher.update(b"local-array:v1\0");
     hasher.update(b"list-sort-by:v1\0");
     hasher.update(b"list-callback:v1\0");
+    hasher.update(b"host-graphics:v1\0");
     hasher.update(IFACE_VERSION.to_le_bytes());
     hasher.finalize().into()
 }

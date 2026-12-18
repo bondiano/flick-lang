@@ -312,8 +312,13 @@ impl Ide<'_> {
             return Vec::new();
         };
         let text = &self.sources.get(file).text;
+        let mut byte_offset = (offset as usize).min(text.len());
+        while byte_offset > 0 && !text.is_char_boundary(byte_offset) {
+            byte_offset -= 1;
+        }
+        let offset = u32::try_from(byte_offset).unwrap_or(u32::MAX);
         // `M.` or `M.N.`: a module, or a service's operations
-        let before = &text[..offset as usize];
+        let before = &text[..byte_offset];
         let qualifier = &before[before
             .trim_end_matches(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '.')
             .len()..];
@@ -377,7 +382,7 @@ impl Ide<'_> {
                     .map(|(_, ty)| ty.clone());
                 let ty = ty.or_else(|| self.expected_parameter(file, offset));
                 // a bare `.?` starts an accessor reading inside an `Option`
-                if text[offset as usize..].starts_with(".?") {
+                if text[byte_offset..].starts_with(".?") {
                     ty.as_ref().and_then(super::paths::option_item)
                 } else {
                     ty

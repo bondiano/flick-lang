@@ -14,13 +14,72 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 | Command | Behavior on `--target vm` |
 | - | - |
-| `flick run --target vm [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). |
-| `flick test --target vm [--vm-tier <tier>] [--native on\|off] [test flags]` | Executes project tests (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process and checks for zero leaked heap slots and host handles after every suite. |
-| `flick build --target vm [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`), or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
+| `flick run --target vm [--runtime <name>] [entry\|file.fl\|app.fvm] [--vm-tier <tier>] [--native on\|off] [--attach [addr]] [--attach-token-file <path>] [-- args…]` | Runs a project entry, standalone `.fl` file, or `.fvm` image in process. Defaults to the Engine, with native code on builds with `native-regions` (interpreted otherwise). `--attach` opens an authenticated `flick-attach/0.1` listener (off by default). For source runs in `dev`, links the [VM plugins](#vm-plugins) the dependencies ship. Capability flags restrict the run. |
+| `flick test --target vm [--runtime <name>] [--vm-tier <tier>] [--native on\|off] [test flags]` | Executes project tests (pure, effectful, virtual-clock, and seeded 100-draw property tests) in process and checks for zero leaked heap slots and host handles after every suite. |
+| `flick build --target vm [--runtime <name>] [--tier <tier>] [--native on\|off] [--exe] [sandbox flags]` | Writes `.fvm` images to `out-dir` (`--profile debug\|release`), or packs each application entry into a standalone Quickbin executable `flick-<entry>` (`flick-<entry>.exe` on Windows) when `--exe` is set. |
 | `flick doctor --target vm` | Reports built-in VM availability and the default tier without checking Node.js or Go. |
-| `flick repl [--vm-tier reference]` | Runs an interactive session on the in-process VM (on Reference, the only tier the REPL runs) or attaches to a running VM process with `--attach [addr]`. |
+| `flick repl [--runtime <name>] [--vm-tier reference]` | Runs an interactive session on the in-process VM (on Reference, the only tier the REPL runs) or attaches to a running VM process with `--attach [addr]`. |
 
 `flick dev --target vm` and `flick inspect --emit output --target vm` are not supported and exit with `FLICK-P012`.
+
+### Pinned programs
+
+`flick build --target vm --store <dir>` also pins each entry's program in the content store `<dir>` and prints one `<entry> <root>` line per entry. The root, 72 hexadecimal digits, names the program's manifest: the snapshot of every package it loads, the manifest of every module in initialization order and the entry point. The `.fvm` image is stored beside it as the result of that root built by this VM and profile. Pinning needs a project with a `[package]` name and version; a build with `--store` always compiles, without the build cache.
+
+`flick run --target vm --store <dir> --program <root>` runs that program from the store alone, whatever the checkout holds now or after it is gone. It first checks the whole closure of the root; a missing object or an object of another kind is a `FLICK-P012` error that names it, and nothing runs. A root pinned by another VM build or profile has no image for this one; build it again with `--store`.
+
+A build cut short by a crash or a power loss leaves a miss, never another program: the next build with `--store` writes what is missing and removes the staging files that killed builds left more than an hour ago.
+
+```sh
+flick build --target vm --store ../pins      # main 01010f01…
+flick run --target vm --store ../pins --program 01010f01…
+```
+
+The same edit always gives the same root, and an edit outside the sources (a README) keeps it. Any source edit, comments included, a changed dependency or a new `[package]` version gives a new root.
+
+### Choosing a runtime
+
+The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. The runtime limits the available services and acceleration. Select the build profile, execution tier and sandbox grants separately.
+
+| Runtime | Cargo feature | Services |
+| - | - | - |
+| `server` | `dist-server` | HTTP listener and worker threads. Runs without a display. |
+| `client` | `dist-client` | Graphics, windows, input and outbound networking. No HTTP listener. |
+| `mobile` | `dist-mobile` | Embedded VM for iOS and Android. The app supplies drawing and touch input. |
+| `dev` | `dist-dev` | Server and client services. The CLI provides the REPL, debugger, hot swap and opt-in attach. |
+
+All four builds include Reference and the Engine. The `server`, `client` and `dev` builds also include native regions and C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach.
+
+Outbound `Http.FetchClient` calls use the existing Node.js 24 bridge and its worker files from the checkout. Run such an image with `flick-vm run --tier reference app.fvm` in an unrestricted sandbox. An explicit Engine selection never switches to Reference. A standalone Quickbin requires a program free of bridge dependencies. Pure applications and the native HTTP listener run without Node.js.
+
+The embedded VM also enforces the selected service set on image loads, REPL evaluation and hot swap. Granting `net` cannot add an HTTP listener to a client. A server still respects a sandbox denial of `net`. A device error occurs separately when an available service tries to open a device.
+
+Build each distribution in a separate Cargo invocation with one `dist-*` feature. Copy `flick-vm` into the selected distribution's directory before building the next one. Mixed features can yield a `custom` build. Run `just vm-runtime-matrix` to check all four distributions on the build host. The `--runtime-info` flag prints version 1 JSON with the platform, image format, host ABI, compatibility hashes, services and execution modes. It does not start an application, probe hardware or inspect permissions.
+
+```sh
+cargo build -p flick-vm --bin flick-vm --no-default-features --features dist-client
+target/debug/flick-vm --runtime-info
+flick run --target vm --runtime client
+FLICK_VM_BIN="$PWD/target/debug/flick-vm" flick build --target vm --runtime client --exe
+```
+
+### Embedding on iOS and Android
+
+[Starloom](https://github.com/bondiano/flick-lang/tree/main/examples/vm-mobile) is a game written entirely in Flick. You can connect the stars in one continuous stroke or tap them individually. One module exports `viewport`, `init`, `update` and `view`. The VM keeps the model and calls `view` to get a list of `Vm.Canvas` drawing commands. The iOS and Android views draw the cached frame with platform APIs.
+
+The [mobile host](https://github.com/bondiano/flick-lang/tree/main/vm/mobile) passes single-finger events from `Vm.Touch` to `update` in logical coordinates. A tap produces `Tap x y`. A drag starts with `DragStart x y` at the original press, continues with `DragMove x y` and finishes with `DragEnd x y` or `DragCancel`. The release position can differ from the last move. Check the segment between samples to catch targets crossed during fast drags.
+
+Run `just vm-mobile test` from the repository root to test all four levels and the host without mobile SDKs. After installing the platform toolchains, run `just vm-mobile both` to build an iOS Simulator app and an ARM64 Android APK under `target/mobile/starloom/`. The build verifies that both contain the same `main.fvm`. To package a different Flick library, pass its project directory and app name, for example `just vm-mobile both vm/mobile/tests/probe Counter`.
+
+To embed Flick in your own app, build the image once and compile the C library for each target you need. Install the corresponding Rust targets and configure Xcode or the Android NDK first. Use `aarch64-apple-ios` for a physical iPhone.
+
+```sh
+flick build --project examples/vm-mobile --target vm --runtime mobile --out-dir target/vm-mobile/image
+cargo rustc --locked -p flick-vm-c --lib --features dist-mobile --target aarch64-apple-ios-sim --crate-type staticlib
+cargo rustc --locked -p flick-vm-c --lib --features dist-mobile --target aarch64-linux-android --crate-type staticlib
+```
+
+`--runtime mobile` checks the image against the mobile service set. The Engine interprets bytecode and rejects `--native on`. Reference ignores the flag. The Cargo feature `dist-mobile` on `flick-vm-c` enables `flick-vm/dist-mobile` with `record-shapes`. It omits the native OS host, HTTP listener, Node.js bridge, VM plugins, dynamic C FFI and JIT. The C embedding API remains available. The app owns the window and input loop, so images that require `Vm.Window`, `Vm.Graphics` or `Vm.Input` fail the service check.
 
 ### Manifest options (`[target.vm]`)
 
@@ -38,6 +97,7 @@ target = "vm"
 environment = "vm/native"
 
 [target.vm]
+runtime = "dev"
 tier = "engine"
 native = true
 exe = false
@@ -53,12 +113,13 @@ deny-capability = []
 
 | Key | CLI flag (`verb`) | Values | Default |
 | - | - | - | - |
+| `runtime` | `--runtime` (`build`, `run`, `test`, `repl`) | `"server"`, `"client"`, `"mobile"`, `"dev"` | `"dev"` |
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` in `repl`) |
-| `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `true` with `native-regions`, else `false` |
+| `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `false` for `mobile`, otherwise `true` with `native-regions` and `false` without it |
 | `exe` | `--exe` (`build`) | boolean | `false` |
-| `capabilities` | `--capabilities` (`build`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
-| `allow-capability` | `--allow-capability` (`build`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins` | `[]` |
-| `deny-capability` | `--deny-capability` (`build`, repeatable) | list of capability names above | `[]` |
+| `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
+| `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |
+| `deny-capability` | `--deny-capability` (`build`, `run`, repeatable) | list of capability names above | `[]` |
 | `fuel` | `--fuel` (`build`) | positive integer string | unlimited |
 | `heap-bytes` | `--heap-bytes` (`build`) | positive integer string (bytes) | unlimited |
 | `wall-time` | `--wall-time` (`build`) | duration string (`"500ms"`, `"5s"`, `"2m"`, or ms) | unlimited |
@@ -79,9 +140,29 @@ main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line "ready"
 ```
 
+### Native windows
+
+Run the [window example](https://github.com/bondiano/flick-lang/tree/main/examples/vm-window) from a checkout with a graphical desktop. Press Space to switch between blue and orange. Holding the key keeps the same color. Escape or the window's close button exits.
+
+```sh
+flick run --project examples/vm-window --runtime client
+```
+
+Declare `vm-host` alongside `std` in `[dependencies]` and select `vm/native`. The example uses the local package. A JS or Go program that uses these modules gets `FLICK-P064`. The `server` runtime and builds without the required services reject the program before `main` with `FLICK-P012`. Granting a capability cannot add a missing service.
+
+Import [`Vm.Graphics`](../../api/vm.graphics/), [`Vm.Window`](../../api/vm.window/) and [`Vm.Input`](../../api/vm.input/) as `Graphics`, `Window` and `Input`.
+
+1. Inside a `scope`, call `Graphics.open_device Graphics.defaults`. Opening a device or window yields between readiness checks (4 ms). `Graphics.info` reports the adapter, backend, enabled features and limits. `Graphics.queue` borrows the queue. Neither requires a display.
+2. Call `Window.open_window device Window.defaults` in the same scope. The scope closes the window before releasing the device. `Window.with_frame` lends the callback a frame that cannot escape. Call `Graphics.clear` with linear RGBA components between 0 and 1, then return `Window.Present` or `Window.Discard`. Failure or cancellation discards an unfinished frame. The available drawing operation is a solid clear. There are no widgets, shaders or public command submission operations yet.
+3. Use `Input.poll` for an immediate `Option Event` or `Input.next` to wait cooperatively with 8 ms sleeps. `KeyDown` carries a physical key name and a repeat flag. Handle `Resized` and `Redraw` by repainting, skipping zero-sized surfaces. The example skips `Timeout` and `Outdated` frames and reports other `GraphicsError` messages.
+
+The queue holds `queue_capacity` events (1–4096, default 256) while the debugger is paused. It preserves the earliest events, reports current keys and buttons in `Overflow` after a gap, and gives close requests priority. Only one logical frame can be active, with one pending presentation. The host acquires a surface texture on OS redraw so a pause cannot pin the texture.
+
+The CLI and standalone runner start the window event loop on the main thread when the first window opens. Rust embedders use `flick_vm::run_with_windows` on the main thread. The native backend uses `wgpu` 27 and `winit` 0.30. The WebAssembly host has no native graphics or window services.
+
 ### SQLite (`Vm.Sqlite`)
 
-`Vm.Sqlite`, the other module of `packages/vm-host`, gives a program one SQLite connection through the `Sqlite` service. It needs a `flick` or `flick-vm` built with the `sqlite` Cargo feature, which compiles SQLite from source and links it statically; official releases do not enable it. Without it, on the deterministic host and on `wasm32`, opening a database fails with the reason `Unavailable` and a message saying why. On the JS and Go targets the module is gated by `@when "vm"`, so a use of it is `FLICK-P064`.
+`Vm.Sqlite` in `packages/vm-host` gives a program one SQLite connection through the `Sqlite` service. It needs a `flick` or `flick-vm` built with the `sqlite` Cargo feature, which compiles SQLite from source and links it statically; official releases do not enable it. Without it, on the deterministic host and on `wasm32`, opening a database fails with the reason `Unavailable` and a message saying why. On the JS and Go targets the module is gated by `@when "vm"`, so a use of it is `FLICK-P064`.
 
 - `memory`, `file path` and `layer config` open the connection, and the end of their `provide` closes it. `config path` is read-write, creates a missing file and has no timeout; `":memory:"` is a private database in memory.
 - `query sql params` returns the column names and rows of one statement, and `execute sql params` how many rows it inserted, updated or deleted. Parameters are positional (`?`, `?NNN`). Values are `Null`, `Integer Int64`, `Real Float`, `Text String` and `Blob Bytes`, as SQLite stores them. A statement is prepared, run and finalized within the call, so nothing of it outlives the call.
@@ -136,12 +217,14 @@ let main () =
 | `flick-vm`: `native-host` | yes | Native OS services (`rustix`, filesystem, child processes, attach sockets, live wall clock). Disabled on `wasm32`. |
 | `flick-vm`: `record-shapes` | yes | Structural record shape tables and shape-transition caches. Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `http` | yes | Native `Http.Server` listener and worker threads (implies `native-host`). Without it, `Http.Server.serve` fails at target check (`FLICK-P012`). |
+| `flick-vm`: `graphics` | yes | Native GPU device and queue through `wgpu`. Implies `native-host`. |
+| `flick-vm`: `window` | yes | Native windows, frame presentation and input through `winit`. Implies `graphics`. |
 | `flick-vm`: `sqlite` | no | `Vm.Sqlite`: SQLite 3.54 compiled from source by `rusqlite` and linked statically (implies `native-host`; needs a C compiler; about 2 MB of the binary). Without it, opening a database fails with `Unavailable`. |
-| `flick-vm`: `ffi` | yes | In-process Unix C shared library FFI (`libloading`, `libffi`, `flick.c-ffi@0.1.0`; implies `native-host`). Without it or on `wasm32`, C FFI bindings fail at target check (`FLICK-P012`). |
+| `flick-vm`: `ffi` | yes | In-process C shared library FFI on Linux, macOS and Windows (`libloading`, `libffi`, `flick.c-ffi@0.1.0`; implies `native-host`). Without it or on `wasm32`, C FFI bindings fail at target check (`FLICK-P012`). |
 | `flick-vm`: `wasm-region-emit` | via `native-regions` | Pure-Rust `wasm-encoder` emitter and pluggable `RegionBackend` seam for the Engine's native loops and pure regions (no `wasmtime`/`wasmparser` dependency). Enabled in `flick-vm-wasm`. |
 | `flick-vm`: `native-regions` | yes | The Engine's native code on native hosts via `wasmparser` validation and `wasmtime` + Cranelift compilation (implies `wasm-region-emit`). |
 | `flick-vm`: `vm-plugins` | no (`flick` enables via `vm`) | `flick:vm-plugin@0.1.0` component host (`wasmtime` component model on native; JS-transpiled `jco` bridge in `flick-vm-wasm`). |
-| `flick`: `vm`, `http`, `ffi`, `native-regions`, `sqlite` | `vm`, `http` (default) | CLI integration for `--target vm`; `sqlite` turns on `flick-vm`'s `sqlite` for `flick run --target vm`, while a Quickbin takes SQLite from the `flick-vm` it is packed onto. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
+| `flick`: `vm`, `http`, `graphics`, `window`, `ffi`, `native-regions`, `sqlite` | `vm`, `http`, `window` (default) | CLI integration for `--target vm`; `sqlite` turns on `flick-vm`'s `sqlite` for `flick run --target vm`, while a Quickbin takes SQLite from the `flick-vm` it is packed onto. A `flick` built with `--no-default-features` excludes the VM and reports `FLICK-P013` on `--target vm`. |
 
 ### Workspace crates
 
@@ -154,7 +237,7 @@ let main () =
 | `flick-vm-kernel` | `vm/kernel/` | Shared runtime semantic kernel (fibers, groups, handlers, continuations, layers, scopes/arenas, generators, coordinators, recovery, unwinding, lazy cells, resources, scheduler, cleanup, debugger, sandbox, and foreign-call hooks) parameterized over tier representation traits (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-reference` | `vm/reference/` | Reference AST/CFG executor and Lean rule tracing; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean). |
 | `flick-vm-engine` | `vm/engine/` | Engine register bytecode compiler, preparation passes, verifier, register machine, and `native/` emitter/Cranelift backend; depends only on `flick-vm-core`, `flick-vm-stdlib`, and `flick-vm-kernel` (`#![forbid(unsafe_code)]`, `wasm32`-clean under `wasm-region-emit`). |
-| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and Unix C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
+| `flick-vm-host` | `vm/host/` | Native OS host services (`http`, `graphics`, `window`, `sqlite`, filesystem/process/clock/env/random, Node `HostBridge`), HTTP worker VM, and C FFI (excluded on `wasm32`; the only VM Rust crate permitting `unsafe`, isolated to `vm/host/src/ffi/raw.rs`). |
 | `flick-vm` | `vm/flick-vm/` | Public facade, `VmSession`, `.fvm` image codec/verifier, `--attach`, `embed`, `repl_host`, `plugins`, Quickbin packaging, and standalone `flick-vm` executable (`#![forbid(unsafe_code)]`). |
 
 ### Native vs. browser `wasm32` runtime
@@ -165,7 +248,7 @@ let main () =
 | Native compile trigger & stack cap | Compiles eligible loops and pure regions at prepare time | Lazy compile thresholds: pure-region call threshold `8`, loop span `64` or `4` hits; call-frame stack budget capped at `512` (`MAX_BROWSER_STACK_BUDGET`) |
 | Native bailout fallback | Zero-leak replay on the interpreted Engine with unmodified inputs | Identical transparent fallback to the interpreted Engine on guard miss, trap, 64 MiB arena limit, or stack budget |
 | Wall-clock limit | `SystemWallClock` (`std::time::Instant`) | JS `performance.now()` monotonic clock |
-| OS services (`http`, `ffi`, `fs`, `process`, `wasmtime`) | Available when feature-enabled | Absent (`wasm32` pulls zero OS or Cranelift dependencies); host supplies JS `HostCallbacks` (console, clock, random, env, and `Capability::Net`-gated `fetch`) |
+| OS services (`http`, `graphics`, `window`, `ffi`, `fs`, `process`, `wasmtime`) | Available when feature-enabled | Absent (`wasm32` pulls zero OS or Cranelift dependencies); host supplies JS `HostCallbacks` (console, clock, random, env, and `Capability::Net`-gated `fetch`) |
 
 ## Execution tiers
 
@@ -176,8 +259,8 @@ Reference executes over the counted `reference::Heap`, whereas the Engine execut
 | Tier | Mechanism | Guarantees and boundaries |
 | - | - | - |
 | **Reference** (`vm/reference/src/`) | Reference-counted AST/CFG stepping interpreter directly executing `flick_ir::memory::Program` (`dup`/`drop`/`reuse`, C0–C6 scope close, LIFO finalizers, cooperative fibers) over `Heap`/`Value` | The executable specification: its rules are one to one with the Lean memory machine. Default for `flick repl` and the oracle of differential suites and Lean trace certificates (`just model-certs`). |
-| **Engine** (`vm/engine/src/`) | Flat register bytecode VM over contiguous 8-byte NaN-boxed `FlatVal` registers (`<= 8` B, including unboxed nullary constructors via `FlatVal::nominal`), `FlatHeap` compact inline headers/slots with interned `TagId`/`FieldId`/`ShapeId` tables (zero string allocations on construct/match/field hot paths; debug-only generation validation), inline `IntBit` bitwise/shift instructions (`Int` and `Int64`, zero frame push or heap allocation on `Int` bitops), and lean `Frame` windows: `prepare_base` translation, twelve preparation passes (closed dictionary pooling `LoadPool`, closure capture/dictionary specialization `ClosureSpec`, direct multi-argument calls and in-place tail calls `CallDirect`/`TailCallDirect` including pooled static closures, scalarized aggregate arguments and multi-register returns `ReturnMulti`, short pure application splicing `GuardInlined` + tail forwarding, owned projection elision `UnpackOwned` + `Reuse` cell retagging, scalar integer `OpClass::Tail` register handlers `PerformScalar`, fused `try` calls `TryCall` + pure `Unit` tail-arm memoization `PerformUnitMemo`, intra-frame join-call splicing `join_calls` for non-escaping helper branches, fused `List.get` and `String.char_code_at` + `Option` match / `Option.with_default` lowering `ListGetBranch` / `StringCharCodeAtBranch`, pooled-dictionary recursive worker specialization and forwarding-stub folding `dict_spec`, and constructor-match unpacking plus fused 3-way `PrimitiveCompare` + `Ordering` branching `CompareOrdBranch` for allocation-free `OrderedMap.get` lookups), plus intra-block peephole fusion (including `Literal`/`ReadCell` operands in `IntBit`) | Never falls back silently to Reference: any reachable unsupported operation fails `engine::prepare` up front with `FLICK-P012` and its source span. Every optimization guard miss falls back cleanly to unspecialized bytecode. With `--native off` the Engine only interprets this bytecode. |
-| **Engine, native code** (`vm/engine/src/native/`) | Compiles only `verify_bytecode`-verified eligible 32-bit integer loops (including `Int` bitwise/shift ops, structured forward `if`/`match` branches with mutable slot updates, period unrolling `2..=8`, exact `numeric-policy`) and eligible pure regions — including `Int` and `Int64` arithmetic/negation/bitwise/shift/comparisons (`IntBit`), unboxed `i64` fast paths, `OBJ_I64`/`OBJ_U64` inline unboxing/comparisons, inline `ListGetBranch` bounds-checked reads over `$list` and `OBJ_LIST_SLICE`, inline `StringCharCodeAtBranch` bounds-checked UTF-16 code-unit reads over ASCII `OBJ_STRING` and `OBJ_UTF16` (with zero-alloc UTF-8 host fallback), inline 3-way `CompareOrdBranch` (`Int` fast path with `PrimitiveCompare` fallback), and fixed-width conversions/bitwise ops (`ToInt8`..`ToUInt64`, `ToFloat32`, `ToFloat64`, `Int64Bit*`, `Int64Shift*`) under exact `numeric-policy` — into core WebAssembly importing only from `"flick_vm"`, with a 64 MiB (`NATIVE_REGION_ARENA_LIMIT`) linear-memory bump arena and loop/tail watermark compaction | On by default for `flick run`, `flick test`, `flick build --target vm --exe`, `flick-vm run` (builds with `native-regions`), and `flick-vm-wasm` (`native: true`). Runs via `wasmtime` + Cranelift natively or host `WebAssembly` in `wasm32`. Any guard miss, trap, arena cap, stack cap, fuel boundary, or active scheduler state bails out cleanly with zero leaks and replays on the interpreted Engine with original inputs; region entries that repeatedly bail out, exceed the boundary node cap (`HEAVY_BOUNDARY_NODES = 64`), or copy more boundary state than their work justifies back off for the rest of the run. |
+| **Engine** (`vm/engine/src/`) | Flat register bytecode VM over contiguous 8-byte NaN-boxed `FlatVal` registers (`<= 8` B, including unboxed nullary constructors via `FlatVal::nominal`), `FlatHeap` compact inline headers/slots with interned `TagId`/`FieldId`/`ShapeId` tables (zero string allocations on construct/match/field hot paths; debug-only generation validation), inline `IntBit` bitwise/shift instructions (`Int` and `Int64`, zero frame push or heap allocation on `Int` bitops), and lean `Frame` windows: `prepare_base` translation, thirteen preparation passes (closed dictionary pooling `LoadPool`, closure capture/dictionary specialization `ClosureSpec`, direct multi-argument calls and in-place tail calls `CallDirect`/`TailCallDirect` including pooled static closures, scalarized aggregate arguments and multi-register returns `ReturnMulti`, short pure application splicing `GuardInlined` + tail forwarding, owned projection elision `UnpackOwned` + `Reuse` cell retagging, scalar integer `OpClass::Tail` register handlers `PerformScalar`, fused `try` calls `TryCall` + pure `Unit` tail-arm memoization `PerformUnitMemo`, intra-frame join-call splicing `join_calls` for non-escaping helper branches, fused `List.get` (including `List.head` and `List.last`) and `String.char_code_at` + `Option` match / `Option.with_default` lowering `ListGetBranch` / `StringCharCodeAtBranch`, fused list-iterator advancement and pattern binding `SeqNextBranch` with generator fallback, pooled-dictionary recursive worker specialization and forwarding-stub folding `dict_spec`, and constructor-match unpacking plus fused 3-way `PrimitiveCompare` + `Ordering` branching `CompareOrdBranch` for allocation-free `OrderedMap.get` lookups), plus intra-block peephole fusion (including `Literal`/`ReadCell` operands in `IntBit`) | Never falls back silently to Reference: any reachable unsupported operation fails `engine::prepare` up front with `FLICK-P012` and its source span. Every optimization guard miss falls back cleanly to unspecialized bytecode. With `--native off` the Engine only interprets this bytecode. |
+| **Engine, native code** (`vm/engine/src/native/`) | Compiles only `verify_bytecode`-verified eligible 32-bit integer loops (including `Int` bitwise/shift ops, structured forward `if`/`match` branches with mutable slot updates, period unrolling `2..=8`, exact `numeric-policy`) and eligible pure regions — including `Int` and `Int64` arithmetic/negation/bitwise/shift/comparisons (`IntBit`), unboxed `i64` fast paths, `OBJ_I64`/`OBJ_U64` inline unboxing/comparisons, inline `ListGetBranch` bounds-checked reads over `$list` and `OBJ_LIST_SLICE`, inline `StringCharCodeAtBranch` bounds-checked UTF-16 code-unit reads over ASCII `OBJ_STRING` and `OBJ_UTF16` (with zero-alloc UTF-8 host fallback), inline `SeqNextBranch` list-iterator advancement over `OBJ_LIST_ITER` (guarding before advancing), inline 3-way `CompareOrdBranch` (`Int` fast path with `PrimitiveCompare` fallback), and fixed-width conversions/bitwise ops (`ToInt8`..`ToUInt64`, `ToFloat32`, `ToFloat64`, `Int64Bit*`, `Int64Shift*`) under exact `numeric-policy` — into core WebAssembly importing only from `"flick_vm"`, with a 64 MiB (`NATIVE_REGION_ARENA_LIMIT`) linear-memory bump arena and loop/tail watermark compaction | On by default for `flick run`, `flick test`, `flick build --target vm --exe`, `flick-vm run` (builds with `native-regions`), and `flick-vm-wasm` (`native: true`). Runs via `wasmtime` + Cranelift natively or host `WebAssembly` in `wasm32`. Any guard miss, trap, arena cap, stack cap, fuel boundary, or active scheduler state bails out cleanly with zero leaks and replays on the interpreted Engine with original inputs; region entries that repeatedly bail out, exceed the boundary node cap (`HEAVY_BOUNDARY_NODES = 64`), or copy more boundary state than their work justifies back off for the rest of the run. |
 
 ## Guarantee matrix
 
@@ -193,7 +276,7 @@ Every guarantee below states its exact verification status:
 | Reference memory-IR determinism, validated progress, LIFO C0–C6 finalization, one-shot continuation defect/discontinuation, exhaustive op/instruction rules, and sound trace replay | **Proved in Lean** | [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md), [`formal/Formal/MemoryMachine.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/MemoryMachine.lean), [`formal/Formal/Axioms/Memory.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Memory.lean) |
 | Engine unfused bytecode translation (`translate_correct`), eleven modeled preparation passes (`optimizeAll_sim`, `optimizeAll_translate_correct`), and `FlatHeap` value/heap refinement (`flatBytecode_run_refines`) | **Proved in Lean** | [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md), [`docs/formal/memory.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/memory.md), [`formal/Formal/Bytecode.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Bytecode.lean), [`formal/Formal/Bytecode/Opt/Pipeline.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Bytecode/Opt/Pipeline.lean), [`formal/Formal/FlatHeap.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/FlatHeap.lean), [`formal/Formal/Axioms/Bytecode.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Bytecode.lean), [`formal/Formal/Axioms/Memory.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms/Memory.lean) |
 | Hot-swap scheme subsumption (`SchemeSubsumes`), two-version frame typing preservation, progress, and atomic migration rollback | **Proved in Lean** | [`docs/formal/hot-swap.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/hot-swap.md), [`docs/formal/sessions.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/sessions.md), [`formal/Formal/HotSwap.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/HotSwap.lean), [`formal/Formal/Axioms.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/Axioms.lean) |
-| `Int` `+`, `-`, `*` (`wrap 32` of the numeric policy) and the NaN-boxed value word (`flick-scalar`: tags, payloads, nominal packing) that the flat heap and native regions use | **Proved with Anneal** | [`docs/formal/anneal.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/anneal.md), [`flick-scalar/proof/Spec.lean`](https://github.com/bondiano/flick-lang/blob/main/flick-scalar/proof/Spec.lean), [`formal/Formal/NumericPolicy.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/NumericPolicy.lean) (`just anneal`) |
+| `Int` `+`, `-`, `*`, `/`, `%` (`wrap 32`, `safeDiv` and `safeRem` of the numeric policy) and the NaN-boxed value word (`flick-scalar`: tags, payloads, nominal packing) that the flat heap and native regions use | **Proved with Anneal** | [`docs/formal/anneal.md`](https://github.com/bondiano/flick-lang/blob/main/docs/formal/anneal.md), [`flick-scalar/proof/Spec.lean`](https://github.com/bondiano/flick-lang/blob/main/flick-scalar/proof/Spec.lean), [`formal/Formal/NumericPolicy.lean`](https://github.com/bondiano/flick-lang/blob/main/formal/Formal/NumericPolicy.lean) (`just anneal`) |
 | Rust Reference trace certification in Lean & exhaustive IR op-to-rule coverage | **Differential** | [`flick-model/tests/memory_certs.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/memory_certs.rs), [`vm/flick-vm/tests/lean_rules_coverage.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/lean_rules_coverage.rs) (`just model-certs`) |
 | Engine vs. Reference, base translation certificates, preparation-pass guard fallbacks & `flick-model` / kernel conformance | **Differential** | [`flick-model/tests/bytecode_certs.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/bytecode_certs.rs), [`vm/engine/src/lean_cert_tests.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/engine/src/lean_cert_tests.rs), [`flick-model/tests/model/memory_tier1_diff.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_tier1_diff.rs), [`flick-model/tests/model/memory_tier1_diff_gen.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/memory_tier1_diff_gen.rs), [`vm/flick-vm/tests/engine_opt_benches.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_opt_benches.rs), [`vm/flick-vm/tests/engine_numeric.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_numeric.rs), [`vm/flick-vm/tests/engine_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_effects.rs), [`vm/flick-vm/tests/list_sort_native.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_sort_native.rs), [`vm/flick-vm/tests/list_sort_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_sort_effects.rs), [`vm/flick-vm/tests/list_ops_native.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_ops_native.rs), [`vm/flick-vm/tests/list_ops_effects.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_ops_effects.rs), [`vm/flick-vm/tests/list_get_fused.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/list_get_fused.rs), [`vm/flick-vm/tests/ordered_map_lookup.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/ordered_map_lookup.rs), [`vm/flick-vm/tests/engine_async_scopes.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_async_scopes.rs), [`vm/flick-vm/tests/engine_unwinding.rs`](https://github.com/bondiano/flick-vm/tests/engine_unwinding.rs), [`vm/flick-vm/tests/engine_generators_layers.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_generators_layers.rs), [`vm/flick-vm/tests/engine_race_timeout.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_race_timeout.rs), [`vm/flick-vm/tests/kernel_primitives.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/kernel_primitives.rs) (`just language-vm`, `just vm-cases`, `just kernel`) |
 | Engine native Cranelift loops & pure regions vs. Reference & `flick-model` (including `Int64` numeric-policy boundaries, forced/natural bailouts, adaptive backoff & zero heap leaks) | **Differential** | [`vm/flick-vm/tests/native_loops.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_loops.rs), [`vm/flick-vm/tests/native_regions.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_regions.rs), [`vm/flick-vm/tests/native_region_backoff.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/native_region_backoff.rs), [`flick-model/tests/model/int64_native_diff.rs`](https://github.com/bondiano/flick-lang/blob/main/flick-model/tests/model/int64_native_diff.rs), [`flick/tests/cli/vm_native.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_native.rs) |
@@ -207,7 +290,7 @@ Every guarantee below states its exact verification status:
 | Attach protocol (`flick-attach/0.1`), peer UID / token auth, attach fuel cap, `saveImage` & `Ctrl-C` isolation | **Tested** | [`vm/flick-vm/src/attach/tests_eval.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/src/attach/tests_eval.rs), [`flick/tests/cli/repl_attach.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/repl_attach.rs) |
 | Sandbox capabilities, resource limits, CBOR/image/bytecode verifier caps & malformed-input fuzzing | **Tested** | [`vm/flick-vm/tests/sandbox.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/sandbox.rs), [`vm/flick-vm/tests/sandbox_limits.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/sandbox_limits.rs), [`vm/flick-vm/tests/engine_sandbox.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/engine_sandbox.rs), [`vm/flick-vm/tests/fuzz_vm.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/fuzz_vm.rs) |
 | Standalone `flick-vm` runtime & `--exe` (`FLKQ`) Quickbin packaging and policy enforcement | **Tested** | [`vm/flick-vm/src/quickbin_tests.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/src/quickbin_tests.rs), [`flick/tests/cli/vm_exe.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_exe.rs), [`flick/tests/cli/vm_exe/policy.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_exe/policy.rs) |
-| Native C FFI (`flick.c-ffi@0.1.0`), load-time `dlsym`, `@c` structs/finalizers & `FuncRef` trampolines | **Tested** | [`vm/flick-vm/tests/c_ffi.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi.rs), [`vm/flick-vm/tests/c_ffi_callbacks.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_callbacks.rs), [`vm/flick-vm/tests/c_ffi_safety.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_safety.rs), [`flick/tests/cli/vm_c_ffi.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_c_ffi.rs) |
+| Native C FFI (`flick.c-ffi@0.1.0`) on Linux, macOS and Windows, load-time symbol resolution, `@c` structs/finalizers & `FuncRef` trampolines, `Bytes` lent in place with Engine copy counters | **Tested** | [`vm/flick-vm/tests/c_ffi_sample.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_sample.rs) (a Rust `cdylib`, all three platforms in CI), [`vm/flick-vm/tests/c_ffi_copies.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_copies.rs), [`vm/flick-vm/tests/c_ffi.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi.rs), [`vm/flick-vm/tests/c_ffi_callbacks.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_callbacks.rs), [`vm/flick-vm/tests/c_ffi_safety.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/c_ffi_safety.rs), [`flick/tests/cli/vm_c_ffi.rs`](https://github.com/bondiano/flick-lang/blob/main/flick/tests/cli/vm_c_ffi.rs) |
 | Rust & C99 embedding APIs, host scheduler, `catch_unwind` safety & zero-leak handle counters | **Tested** | [`vm/flick-vm/tests/embed_rust.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/embed_rust.rs), [`vm/flick-vm/tests/embed_scheduler.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/embed_scheduler.rs), [`vm/c/tests/header_and_abi.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/c/tests/header_and_abi.rs) |
 | Browser/Node `wasm32` cooperative stepping & OS-dependency exclusion | **Tested** | [`vm/flick-vm/tests/cooperative_step.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/cooperative_step.rs), [`vm/flick-vm/tests/wasm_deps.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/wasm_deps.rs) |
 | VM plugins determinism, double-run verified passes & native hot intrinsics | **Tested** | [`vm/flick-vm/tests/vm_plugins.rs`](https://github.com/bondiano/flick-lang/blob/main/vm/flick-vm/tests/vm_plugins.rs) (`just vm-wasm-plugins`) |
@@ -225,9 +308,9 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | Offset | Field | Value / size | Role |
 | - | - | - | - |
 | `0..4` | `IMAGE_MAGIC` | `b"FLKM"` (`4` bytes) | Fixed container magic header. |
-| `4..8` | `IMAGE_FORMAT_VERSION` | `1` (`u32`, `4` bytes) | Container binary framing version. |
-| `8..40` | `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION` (`52`), `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
-| `40..72` | `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION` (`52`). |
+| `4..8` | `IMAGE_FORMAT_VERSION` | `2` (`u32`, `4` bytes) | Container binary framing version. |
+| `8..40` | `compiler_hash` | `32` bytes (SHA-256) | Compiler version, `IFACE_VERSION` (`53`), `IMAGE_FORMAT_VERSION`, and optional `FLICK_COMPILER_REV`. |
+| `40..72` | `memory_ir_hash` | `32` bytes (SHA-256) | Memory-IR opcode/schema version, heap snapshot version, HTTP/C-FFI schema tags, and `IFACE_VERSION` (`53`). |
 | `72..76` | `section_count` | `u32` (`4` bytes, `<= 16`) | Number of `20`-byte directory entries (`tag: u32`, `offset: u64`, `length: u64`) starting at byte `80`. |
 | `76..80` | `reserved` | `0` (`u32`, `4` bytes) | Reserved padding; decoders reject non-zero values. |
 
@@ -240,6 +323,9 @@ An `.fvm` file begins with an 80-byte header followed by a directory of up to `1
 | `5` | `globals` | Global initializers and optional pre-initialized values for warm snapshots. |
 | `6` | `heap-snapshot` | DAG-sharing and cycle-preserving snapshot of heap values (closures, partial applications, ADTs, canonical/shaped records, `Ref` cycles, and `Lazy` cells with exact reference counts). |
 | `7` | `repl-meta` (optional) | Session phrase metadata for REPL `:image save\|load`. |
+| `8` | `requirements` | One record per required service, with a reachable binding and its source span when available. |
+
+All three runtimes share format v2. Rebuild v1 applications. Saved v1 sessions can no longer be loaded. The VM checks requirements against verified code reachable from the entry, including initializers. A warm image also requires the services used by every restored closure, task and generator, even if the selected entry never calls them. An unused import alone requires no service. Overriding the entry or linking partial images triggers a fresh check of reachable code before `main` or any change to the live session.
 
 `VmImage::decode` requires both `compiler_hash` and `memory_ir_hash` to match the running build bit-for-bit, reporting `ImageError::CompilerHashMismatch` or `ImageError::MemoryIrHashMismatch` with both 64-hex digests (no cross-version binary migration is performed). **These digests are structural/ABI compatibility checks only — never cryptographic authentication or a security boundary.** Untrusted `.fvm` bytes are gated by CBOR depth/item budgets, `verify_image`, and `verify_bytecode`.
 
@@ -282,7 +368,7 @@ Process attach is **opt-in and disabled by default** in both debug and release b
 
 ### Sandbox capabilities, resource limits, and verifier caps
 
-Pure computation and console output (`Host.Console`) are always permitted. All eight external host capabilities are denied under `CapabilitySet::default_untrusted()` / `CapabilitySet::pure()` unless granted:
+Pure computation and console output (`Host.Console`) are always permitted. All eleven external host capabilities are denied under `CapabilitySet::default_untrusted()` / `CapabilitySet::pure()` unless granted:
 
 | Capability | Covered host surfaces |
 | - | - |
@@ -294,6 +380,9 @@ Pure computation and console output (`Host.Console`) are always permitted. All e
 | `random` | `Host.Random` |
 | `ffi` | Native C FFI (`from "<lib>" "<sym>"`) and bridged foreign calls (not required for embedder `from "host"` callbacks) |
 | `plugins` | Loading and calling `flick:vm-plugin@0.1.0` VM plugins (`from "plugin:<id>"`) |
+| `graphics` | Open and query GPU devices, borrow queues and clear frames |
+| `window` | Open and close windows, acquire and finish frames. Opening a window and working with frames also require `graphics`. |
+| `input` | Read keyboard, pointer and window events |
 
 Four host-owned resource limits bound untrusted execution (`ResourceLimits::sandbox_defaults()` shown alongside CLI names):
 
@@ -331,19 +420,21 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 
 - Executes verified `.fvm` images (cold or warm) with the same `Platform.args ()`, environment, live stdio streaming, and exit codes as `flick run --target vm`, refusing hash mismatches with both 64-hex digests on stderr.
 - `--stats-json <PATH|->` writes deterministic `RunStats` counters to a JSON file or stderr (`-`): `tier` (`"reference"` or `"engine"`), `native` (whether the Engine ran with native code), `instructions_dispatched`, `allocations`, `frees`, `dups`, `drops`, `reuses`, `frames`, `native_calls`, `region_calls`, `loop_bailouts`, `region_bailouts`, and `guard_fallbacks`.
-- Tracked VM performance and zero-tolerance deterministic counter budgets live in [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `load.json.vm.*`, and `vm.bench.{numeric,validation,mtl}` plus their `.dispatches`, `.allocations`, `.frames`, and `.native_calls` counters) and run in CI via [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
+- Tracked VM performance and zero-tolerance deterministic counter budgets live in [`tools/perf/budgets.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/budgets.json) (`vm.runtime.binary`, `vm.dispatch`, `vm.plugin.call` — the µs of a VM plugin call from a program on the Engine, the bytes sample mixing 1 KiB in place — `load.json.vm.*`, and `vm.bench.{numeric,validation,mtl}` plus their `.dispatches`, `.allocations`, `.frames`, and `.native_calls` counters) and run in CI via [`.github/workflows/perf.yml`](https://github.com/bondiano/flick-lang/blob/main/.github/workflows/perf.yml) (`just perf`).
 - The [flick-bench](https://github.com/bondiano/flick-bench) corpus, pinned in [`tools/perf/bench-pin.json`](https://github.com/bondiano/flick-lang/blob/main/tools/perf/bench-pin.json), adds `bench.vm.ns_per_instr` (nanoseconds per interpreted instruction, from the slope between its `small` and `small2` scales), `bench.{vm.interp,vm.native,go,js}.ratio` (geometric means of Flick's CPU time relative to hand-written Rust) and the deterministic `bench.vm.dispatches`. The corpus also measures Go, JavaScript, Java, OCaml, Erlang, Python and Lua on GitHub-hosted runners and publishes the results at [bondiano.github.io/flick-bench](https://bondiano.github.io/flick-bench/).
 - `just profile-vm <image.fvm> [tier] [native]` (default `engine off`) builds `flick-vm` in the `profiling` Cargo profile (symbols, frame pointers) and records a `perf` CPU profile of the image.
 
 ### Quickbin executables (`--exe` / `FLKQ`)
 
-`flick build --target vm --exe` produces a self-contained native executable `flick-<entry>` (`flick-<entry>.exe` on Windows) for each application entry by appending three regions to the prebuilt `flick-vm` binary located beside `flick` (or pointed to by `FLICK_VM_BIN`):
+For `--exe`, a nonempty `FLICK_VM_BIN` selects the binary directly. Otherwise the compiler looks for `runtimes/<runtime>/flick-vm` relative to the directory containing `flick`, then for a sibling `flick-vm`. On Windows the filename is `flick-vm.exe`. Lookup is offline and never searches `PATH`. The binary must match the requested distribution exactly, even for pure code. An unqualified build requires `dev`.
+
+`flick build --target vm --exe` appends three regions to the selected binary and creates a self-contained executable `flick-<entry>` (`flick-<entry>.exe` on Windows) for each application entry.
 
 1. Serialized CBOR `QuickbinMeta` (at most `64 KiB`): tier and native-code choice, capability set, and resource limits.
 2. The compiled `FLKM` `.fvm` image bytes.
 3. A fixed 136-byte little-endian `FLKQ` trailer (`QUICKBIN_FORMAT_VERSION = 1`): section offsets/lengths, `payload_sha256` over `meta || image`, `compiler_hash`, and `memory_ir_hash`.
 
-Before packing, `flick build` checks the 88-byte compile-time stamp embedded in `flick-vm` (`FLICK-P012` on hash mismatch, `FLICK-P013` when missing; never downloads a runtime). Executing a Quickbin runs the embedded image directly, forwards `argv[1..]` to `Platform.args ()`, and enforces the embedded sandbox policy with no attach listener.
+Before packing, the compiler checks the embedded runtime identity, platform, ABI, compatibility hashes and required services. The cache key includes the selected runtime and the binary's SHA-256 digest. Replacing a binary at the same path changes the key when its bytes change. Executing a Quickbin runs the embedded image directly, forwards `argv[1..]` to `Platform.args ()`, and enforces the embedded sandbox policy with no attach listener.
 
 ## Embedding the VM
 
@@ -459,7 +550,8 @@ session.shutdown();
 
 VM plugins extend `--target vm` with custom intrinsics, host functions, and Engine preparation passes by implementing the WebAssembly Component Model world `flick:vm-plugin/vm-plugin@0.1.0` ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)):
 
-- **Value ABI (`flick.vm-plugin@0.1.0`):** exchanges `Unit`, `Bool`, signed/unsigned 8–64-bit integers, `Float32`, `Float`, `String`, and `Bytes` by copy; lists, tuples, records, variants, and closures are rejected at plugin load time. Flick code binds intrinsics with `foreign pure … from "plugin:<id>" "<name>"` and host functions with `foreign … from "plugin:<id>" "<name>"`.
+- **Value ABI (`flick.vm-plugin@0.1.0`):** exchanges `Unit`, `Bool`, signed/unsigned 8–64-bit integers, `Float32`, `Float` and `String` by copy, and `Bytes` as buffers in the plugin's memory, which the Engine lends or moves to a call without copying them; a parameter record of scalar fields crosses as its fields in label order; lists, tuples, variants, closures and other records are rejected at plugin load time. Flick code binds intrinsics with `foreign pure … from "plugin:<id>" "<name>"` and host functions with `foreign … from "plugin:<id>" "<name>"`.
 - **Double-run verified passes:** each preparation pass receives and returns the CBOR encoding of `engine::Prepared`. The VM runs every pass twice on the same input, rejects non-deterministic outputs where the two byte streams differ, and checks the result with `verify_bytecode`.
-- **Hot intrinsics:** an `Int` intrinsic may supply a pure core WebAssembly module (types, functions, and exports only) spliced into the Engine's native regions under a per-call budget, bailing out to the interpreted Engine on exhaustion.
+- **Hot intrinsics:** an intrinsic over `Int`s and records of `Int`s (each record as its fields, in label order) may supply a pure core WebAssembly module (types, functions, and exports only) spliced into the Engine's native regions under a per-call budget, bailing out to the interpreted Engine on exhaustion.
 - **Sandboxing and hosts:** loading or invoking any VM plugin requires `Capability::Plugins`; each component runs in an isolated instance capped at `64 MiB` memory with per-call fuel. Embedders link plugins via `flick_vm::plugins` (native `vm-plugins` feature) or `flick-vm-wasm`'s `run_image_with_plugins` (`vm-plugins` feature, Reference and the interpreted Engine). See [Plugins of the VM](../plugins/#plugins-of-the-vm) for authoring and component pinning details.
+- **Packages:** a library ships a plugin with `[package] vm-plugin = "<dir>"`, a directory holding `component.wasm` and `vm-plugin.json`. When running source, `flick run --target vm --runtime dev` checks each dependency's plugin against its pin, its exported world and its imports, links it before `main` starts, and refuses a failed check with `FLICK-P035` naming the package (see [A package that ships one](../plugins/#a-package-that-ships-one)).

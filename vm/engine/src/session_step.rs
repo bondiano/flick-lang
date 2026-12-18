@@ -315,9 +315,7 @@ impl SuspendedSessionEngine {
                     Err(err) => Some(Err(err)),
                 };
 
-            if let Some(runtime) = machine.native.take() {
-                self.native_counters.merge(&runtime.counters);
-            }
+            self.native_counters.merge(&machine.take_counters());
             if let Some(final_res) = finished_result {
                 let counters = self.native.is_some().then(|| self.native_counters.clone());
                 let outcome = finish_session_machine(

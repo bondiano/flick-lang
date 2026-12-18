@@ -9,7 +9,7 @@ use super::command_catalog::{
     skip_leading_flags,
 };
 use super::complete::{ReplCompletion, decl_completion_kind, doc_first_line, word_prefix};
-use super::{EXPR_COMMANDS, MODULE_COMMANDS, SYMBOL_COMMANDS, TYPE_COMMANDS};
+use super::{EXPR_COMMANDS, MODULE_COMMANDS, SYMBOL_COMMANDS, TYPE_COMMANDS, clamp_char_boundary};
 use crate::doc;
 use crate::iface::{Export, Namespace};
 use crate::repl::Session;
@@ -27,7 +27,7 @@ impl Session {
         rel_cursor: usize,
         dotted: bool,
     ) -> Vec<ReplCompletion> {
-        let clamped = rel_cursor.min(arg.len());
+        let clamped = clamp_char_boundary(arg, rel_cursor);
         if matches!(cmd, ":alloc" | ":time" | ":profile") {
             return self.complete_measure_arg(cmd, arg, clamped, dotted);
         }
@@ -49,6 +49,13 @@ impl Session {
                 arg,
                 clamped,
                 &[("--force", "confirm a full reload if types changed")],
+            );
+        }
+        if cmd == ":stack" {
+            return complete_flag_prefix(
+                arg,
+                clamped,
+                &[("--handlers", "show handlers installed around each frame")],
             );
         }
         if TYPE_COMMANDS.contains(&cmd) {

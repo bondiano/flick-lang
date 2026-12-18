@@ -150,20 +150,26 @@ export function createMockVscode() {
     const doc = {
       uri,
       languageId: "flick",
+      get lineCount() {
+        return text.split("\n").length;
+      },
       getText(range) {
         if (!range) return text;
         const lines = text.split("\n");
         if (range.start.line === range.end.line) {
-          return lines[range.start.line].slice(range.start.character, range.end.character);
+          return (lines[range.start.line] ?? "").slice(range.start.character, range.end.character);
         }
-        const parts = [lines[range.start.line].slice(range.start.character)];
-        for (let l = range.start.line + 1; l < range.end.line; l++) parts.push(lines[l]);
-        parts.push(lines[range.end.line].slice(0, range.end.character));
+        const parts = [(lines[range.start.line] ?? "").slice(range.start.character)];
+        for (let l = range.start.line + 1; l < range.end.line; l++) parts.push(lines[l] ?? "");
+        parts.push((lines[range.end.line] ?? "").slice(0, range.end.character));
         return parts.join("\n");
       },
       lineAt(line) {
         const lines = text.split("\n");
-        return { text: lines[line] ?? "" };
+        if (!Number.isInteger(line) || line < 0 || line >= lines.length) {
+          throw new RangeError(`Illegal value for line: ${line}`);
+        }
+        return { text: lines[line] };
       },
       setText(next) {
         text = next;

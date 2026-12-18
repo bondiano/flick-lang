@@ -27,6 +27,7 @@ mod conformance_tests;
 pub(crate) use flick_core::repl::debug_command;
 mod dispatch;
 mod dispatch_inspect;
+mod dispatch_runtime;
 pub mod editor;
 pub mod engine;
 mod engine_types;
@@ -51,10 +52,14 @@ pub mod recovery;
 mod recovery_crash_tests;
 #[cfg(test)]
 mod recovery_tests;
+pub mod replay;
 pub mod session_io;
 #[cfg(test)]
 mod session_io_tests;
 mod terminal;
+mod transcript;
+#[cfg(test)]
+mod transcript_tests;
 mod tui;
 pub mod validator;
 pub mod view;
@@ -88,9 +93,16 @@ pub mod vm_project;
 mod vm_redef;
 #[cfg(feature = "vm")]
 mod vm_reload;
+#[cfg(feature = "vm")]
+mod vm_test;
+#[cfg(feature = "vm")]
+mod vm_watch;
 pub mod watch;
+pub mod watches;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;
+#[cfg(any(feature = "vm", test))]
+mod worker_dispatch;
 #[cfg(any(feature = "vm", test))]
 mod worker_engine;
 #[cfg(any(feature = "vm", test))]
@@ -107,6 +119,7 @@ use std::time::Duration;
 
 use reedline::ValidationResult;
 
+use crate::args::DiagnosticsFormat;
 pub use config::{EditModeKind, ReplConfig, SessionSettings};
 pub(crate) use dispatch::dispatch_input;
 pub use engine::ReplEngine;
@@ -122,6 +135,7 @@ pub struct LoopOptions {
     pub keep_going: bool,
     pub color: bool,
     pub timeout: Option<Duration>,
+    pub diagnostics: DiagnosticsFormat,
 }
 
 /// Summary returned when a non-interactive or interactive REPL session finishes.
@@ -152,9 +166,12 @@ pub(crate) struct DispatchState {
     pub config_path: Option<PathBuf>,
     pub output: OutputBuffer,
     pub color: bool,
+    pub diagnostics: DiagnosticsFormat,
     pub mode: SessionMode,
     pub had_error: bool,
     pub last_failed: bool,
+    /// The printed result of the last phrase or command, if it had one.
+    pub last_result: Option<String>,
     pub transcript: Vec<session_io::TranscriptEntry>,
     #[cfg(feature = "vm")]
     pub last_bytecode: Option<bytecode::BytecodeView>,
@@ -177,19 +194,30 @@ impl DispatchState {
         } else {
             SessionMode::Batch { stop_on_error }
         };
-        let state = Self {
+        (Self::new(cfg, config_path, color, mode, timeout), warn)
+    }
+
+    pub(crate) fn new(
+        cfg: ReplConfig,
+        config_path: Option<PathBuf>,
+        color: bool,
+        mode: SessionMode,
+        timeout: Option<Duration>,
+    ) -> Self {
+        Self {
             settings: SessionSettings::new(cfg, timeout),
             config_path,
             output: OutputBuffer::new(),
             color,
+            diagnostics: DiagnosticsFormat::Human,
             mode,
             had_error: false,
             last_failed: false,
+            last_result: None,
             transcript: Vec::new(),
             #[cfg(feature = "vm")]
             last_bytecode: None,
-        };
-        (state, warn)
+        }
     }
 
     pub(crate) fn is_interactive(&self) -> bool {
@@ -230,10 +258,19 @@ where
 {
     let (mut state, cfg_warn) =
         DispatchState::load(options.color, false, !options.keep_going, options.timeout);
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }
     state.sync_engine(engine);
+    if let Some((startup_err, fatal)) = engine.take_startup_error() {
+        writeln!(stderr, "{startup_err}")?;
+        stderr.flush()?;
+        if fatal {
+            let _ = engine.shutdown();
+            return Ok(RunSummary { had_error: true });
+        }
+    }
 
     for phrase in phrases {
         match dispatch_input(engine, phrase, None, &mut state, stdout, stderr, interrupt)? {
@@ -276,10 +313,19 @@ where
         stop_on_error,
         options.timeout,
     );
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }
     state.sync_engine(engine);
+    if let Some((startup_err, fatal)) = engine.take_startup_error() {
+        writeln!(stderr, "{startup_err}")?;
+        stderr.flush()?;
+        if fatal {
+            let _ = engine.shutdown();
+            return Ok(RunSummary { had_error: true });
+        }
+    }
 
     let mut buffer = String::new();
     let mut consecutive_ctrl_c: u8 = 0;

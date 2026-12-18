@@ -1,0 +1,20 @@
+{
+  "iface-version": 54,
+  "compiler": "0.99.0",
+  "module": "Compat.Future",
+  "exports": [
+    {
+      "module": "Compat.Future",
+      "namespace": "type",
+      "name": "FutureQuant",
+      "decl": "class",
+      "definition": {
+        "kind": "constraint",
+        "form": "future-quantified-form",
+        "unknown-field": [
+          "v53"
+        ]
+      }
+    }
+  ]
+}

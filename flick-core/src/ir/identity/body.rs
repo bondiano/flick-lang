@@ -445,6 +445,40 @@ pub(in crate::ir::identity) fn canonical_scoped_body(
     })
 }
 
+/// Canonicalizes a declared instance method body under the instance's own
+/// `instance_type_params`, appending any method-polymorphic free `IrType::Var`s
+/// in canonical first-appearance order so polymorphic class methods (e.g.
+/// `Functor.map`, `MonadTrans.lift`) canonicalize alpha-invariantly without
+/// changing hashes of methods that bind no extra type parameters.
+pub(in crate::ir::identity) fn canonical_instance_method_body(
+    instance_type_params: &[String],
+    context: &[String],
+    body: &Expr,
+    origins: &BTreeMap<String, String>,
+) -> Option<CanonicalBody> {
+    let extra = super::closed::collect_free_type_vars_for_value(body.ty.as_ref(), body);
+    if extra
+        .iter()
+        .all(|var| instance_type_params.iter().any(|param| param == var))
+    {
+        canonical_scoped_body(
+            instance_type_params,
+            context,
+            body.ty.as_ref(),
+            body,
+            origins,
+        )
+    } else {
+        let mut combined = instance_type_params.to_vec();
+        for var in extra {
+            if !combined.iter().any(|param| param == &var) {
+                combined.push(var);
+            }
+        }
+        canonical_scoped_body(&combined, context, body.ty.as_ref(), body, origins)
+    }
+}
+
 fn operator(op: BinOp) -> CborValue {
     if let BinOp::Arith(_, num) = op {
         CborValue::Array(vec![op.symbol().into(), num.lang().name().into()])

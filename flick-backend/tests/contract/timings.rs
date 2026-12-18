@@ -81,6 +81,11 @@ fn timed_generation_records_stages_and_detects_unstable_replay() {
         timed_generated.cache_key(&request),
         expected.cache_key(&request)
     );
+    assert_eq!(timings.input_digests, request.inputs.len());
+    assert_eq!(timings.input_copies, 0);
+    assert_eq!(timings.request_size_checks, 1);
+    assert_eq!(timings.host_program_decodes, 1);
+    assert_eq!(timings.program_encode, Duration::ZERO);
     assert!(
         timings.handshake
             + timings.input_snapshot
@@ -171,4 +176,68 @@ fn each_timed_call_keeps_the_parts_its_backend_measured_right_after_it() {
     assert_eq!(timings.check_target_call, None);
     assert_eq!(timings.generate_first_call, None);
     assert_eq!(timings.generate_replay_call, None);
+}
+
+#[test]
+fn host_built_program_validates_before_encoding_without_decoding_its_own_cbor() {
+    let encoded_request = request();
+    let program = flick_ir::Program::from_cbor(&encoded_request.program).expect("decode program");
+    let expected_cbor = program.to_cbor();
+    let policy = Policy {
+        authorize_step: &common::authorize,
+        authorize_launch: &common::authorize_launch,
+        toolchains: &[],
+        environment: &[],
+        reserved_paths: &[],
+        limits: Limits::default(),
+    };
+    let read = |_: &str| Some(common::TEXT.as_bytes().to_vec());
+
+    let mut unencoded = encoded_request.clone();
+    unencoded.program.clear();
+    let backend = TimedMock {
+        calls: Cell::new(0),
+        unstable: false,
+    };
+    let (generated, timings) = generate_program_with_timings(
+        &backend,
+        &mut unencoded,
+        &program.as_view(),
+        &policy,
+        read,
+        true,
+    )
+    .expect("host-built program generation");
+    assert_eq!(backend.calls.get(), 2);
+    assert_eq!(unencoded.program, expected_cbor);
+    assert_eq!(timings.host_program_decodes, 0);
+    assert_eq!(timings.request_size_checks, 1);
+    assert_eq!(timings.input_digests, unencoded.inputs.len());
+    assert_eq!(timings.input_copies, 0);
+    assert!(generated.cache_key(&unencoded).is_some());
+
+    // An invalid host program fails validation before CBOR encoding runs.
+    let mut bad_request = encoded_request;
+    bad_request.program.clear();
+    bad_request.modules.clear();
+    let bad_backend = TimedMock {
+        calls: Cell::new(0),
+        unstable: false,
+    };
+    assert!(matches!(
+        generate_program_with_timings(
+            &bad_backend,
+            &mut bad_request,
+            &program.as_view(),
+            &policy,
+            read,
+            false,
+        ),
+        Err(Failure::Protocol(_))
+    ));
+    assert!(
+        bad_request.program.is_empty(),
+        "invalid request must fail before encoding request.program"
+    );
+    assert_eq!(bad_backend.calls.get(), 0);
 }

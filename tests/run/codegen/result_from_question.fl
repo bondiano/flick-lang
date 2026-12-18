@@ -1,0 +1,65 @@
+module Main exposing (main)
+
+import Host
+import Platform
+
+type DbError = Offline
+  deriving Show
+
+type ParseError = Invalid
+  deriving Show
+
+type AppError = Database DbError | Input ParseError
+  deriving Show
+
+instance From AppError DbError =
+  let from_value = Database
+
+instance From AppError ParseError =
+  let from_value = Input
+
+increment : Result DbError Int -> Result AppError Int
+let increment r = Ok (r? + 1)
+
+combine : Result DbError Int -> (Unit -> Result ParseError Int) -> Result AppError Int
+let combine first next =
+  let a = first?
+  let b = (next ())?
+  Ok (a + b)
+
+nested : Result DbError Int -> Result AppError (Result DbError Int)
+let nested r =
+  inner : Unit -> Result DbError Int
+  let inner () = Ok (r? + 1)
+  Ok (inner ())
+
+in_loop : Result DbError Int -> Result AppError Int
+let in_loop r = Ok (loop { break (r? + 1) })
+
+read : Result DbError Int ->{} Result DbError Int
+let read r =
+  Host.raw_stdout_line "before"
+  r
+
+observed : Result DbError Int ->{} Result AppError Int
+let observed r =
+  let n = (read r)?
+  Host.raw_stdout_line "after"
+  Ok n
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  Platform.stdout_line (show (increment (Ok 41)))
+  Platform.stdout_line (show (increment (Err Offline)))
+  Platform.stdout_line (show (combine (Ok 1) (fun () -> Ok 2)))
+  Platform.stdout_line (show (combine (Ok 1) (fun () -> Err Invalid)))
+  Platform.stdout_line (show (combine (Err Offline) (fun () -> Err Invalid)))
+  Platform.stdout_line (show (nested (Err Offline)))
+  let result = scope {
+    defer { Host.raw_stdout_line "cleanup" }
+    errdefer { Host.raw_stdout_line "unexpected failure" }
+    observed (Err Offline)
+  }
+  Platform.stdout_line (show result)
+  Platform.stdout_line (show (in_loop (Ok 1)))
+  Platform.stdout_line (show (in_loop (Err Offline)))

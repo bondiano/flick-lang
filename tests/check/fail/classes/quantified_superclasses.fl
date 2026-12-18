@@ -57,8 +57,8 @@ class (forall m. Wrap m => CycleB t m) => CycleA t =
 class CycleA t => CycleB t (m : Type -> Type) =
   cycle_b : String
 
-// Quantified constraints are rejected on GADT constructors (T002), when nested (T002),
-// or when non-shrinking in an instance context (C007).
+// A rank-2 premise must keep its variables in the head (C007), and an instance
+// context must shrink (C007).
 bad_nested : (forall a. (forall b. Eq b => Eq (g b)) => Eq (f a)) => f Int -> Bool
 let bad_nested _ = true
 
@@ -67,9 +67,6 @@ type Holder (f : Type -> Type) = Holder (f Int)
 instance (forall a. Eq a => Eq (List (f a))) => Eq (Holder f) =
   let eq (Holder _) (Holder _) = true
 
-type GadtBox (t : (Type -> Type) -> Type -> Type) =
-  | (forall m. Monad m => Monad (t m)) => MkGadtBox Int : GadtBox t
-
 //~ FLICK-C001 @11:1-12:24 `MonadTrans BadT` needs quantified superclass `Monad m => Monad (BadT m)`, but cannot deduce `Monad (BadT m)`
 //~ FLICK-C003 @20:5-20:7 conflicting evidence for `Monad (t m)`
 //~ FLICK-C003 @21:3-21:7 conflicting evidence for `Applicative (t m)`
@@ -77,6 +74,5 @@ type GadtBox (t : (Type -> Type) -> Type -> Type) =
 //~ FLICK-C003 @43:3-43:7 conflicting evidence for `Applicative (BoxT m)`
 //~ FLICK-C007 @47:1-48:20 quantified superclass premise `Monad (t m)` is not smaller than the head `Monad (t m)`
 //~ FLICK-C008 @54:1-55:19 the superclasses of `CycleA` lead back to it: CycleA -> CycleB -> CycleA
-//~ FLICK-T002 @62:14-62:83 nested quantified constraint `forall a. (forall b. Eq b => Eq (g b)) => Eq (f a)` is not allowed
+//~ FLICK-C007 @62:14-62:83 type variable `g` of quantified constraint premise `Eq b => Eq (g b)` is not in the head `Eq (f a)`
 //~ FLICK-C007 @67:1-68:38 the context `forall a. Eq a => Eq (List (f a))` is not smaller than the head `Eq (Holder f)`, so resolving it might never end
-//~ FLICK-T002 @71:6-71:38 quantified constraint `forall m. Monad m => Monad (t m)` is not allowed on a GADT constructor

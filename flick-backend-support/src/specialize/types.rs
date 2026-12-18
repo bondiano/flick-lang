@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use flick_ir::{Constructor, Dict, Foreign, Span, TypeRef};
+use flick_ir::{Constructor, Dict, Foreign, InlineHint, Span, TypeRef};
 
 use crate::layout::TypeLayout;
 
@@ -96,133 +96,7 @@ pub enum DictSpec {
     Runtime,
 }
 
-/// Canonical, `Ord`-implementing projection of a statically known [`Dict`].
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CanonicalDict {
-    Instance {
-        module: String,
-        name: String,
-        args: Vec<CanonicalDict>,
-    },
-    Super {
-        dict: Box<CanonicalDict>,
-        class: String,
-    },
-    Structural {
-        class: String,
-        fields: Vec<CanonicalDict>,
-    },
-    Primitive {
-        constraint: String,
-        labels: Vec<String>,
-    },
-    Site {
-        place: String,
-        definition: String,
-    },
-}
-
-impl CanonicalDict {
-    /// Converts `dict` into a [`CanonicalDict`] iff its entire tree is
-    /// statically known (contains no `Given`, `Opened`, `Field`, `Value`, or
-    /// `Error`).
-    pub fn from_static(dict: &Dict) -> Option<CanonicalDict> {
-        match dict {
-            Dict::Instance { module, name, args } => {
-                let args = args
-                    .iter()
-                    .map(CanonicalDict::from_static)
-                    .collect::<Option<Vec<_>>>()?;
-                Some(CanonicalDict::Instance {
-                    module: module.clone(),
-                    name: name.clone(),
-                    args,
-                })
-            }
-            Dict::Super { dict, class } => Some(CanonicalDict::Super {
-                dict: Box::new(CanonicalDict::from_static(dict)?),
-                class: class.clone(),
-            }),
-            Dict::Structural { class, fields } => {
-                let fields = fields
-                    .iter()
-                    .map(CanonicalDict::from_static)
-                    .collect::<Option<Vec<_>>>()?;
-                Some(CanonicalDict::Structural {
-                    class: class.clone(),
-                    fields,
-                })
-            }
-            Dict::Primitive { constraint, labels } => Some(CanonicalDict::Primitive {
-                constraint: constraint.clone(),
-                labels: labels.clone(),
-            }),
-            Dict::Site { place, definition } => Some(CanonicalDict::Site {
-                place: place.clone(),
-                definition: definition.clone(),
-            }),
-            Dict::Given(_)
-            | Dict::Value { .. }
-            | Dict::Opened { .. }
-            | Dict::Field(_)
-            | Dict::Lambda { .. }
-            | Dict::Apply { .. }
-            | Dict::Error => None,
-        }
-    }
-
-    /// Reconstructs the corresponding [`Dict`].
-    pub fn to_dict(&self) -> Dict {
-        match self {
-            CanonicalDict::Instance { module, name, args } => Dict::Instance {
-                module: module.clone(),
-                name: name.clone(),
-                args: args.iter().map(CanonicalDict::to_dict).collect(),
-            },
-            CanonicalDict::Super { dict, class } => Dict::Super {
-                dict: Box::new(dict.to_dict()),
-                class: class.clone(),
-            },
-            CanonicalDict::Structural { class, fields } => Dict::Structural {
-                class: class.clone(),
-                fields: fields.iter().map(CanonicalDict::to_dict).collect(),
-            },
-            CanonicalDict::Primitive { constraint, labels } => Dict::Primitive {
-                constraint: constraint.clone(),
-                labels: labels.clone(),
-            },
-            CanonicalDict::Site { place, definition } => Dict::Site {
-                place: place.clone(),
-                definition: definition.clone(),
-            },
-        }
-    }
-
-    /// Deterministic human-readable representation for canonical mangling.
-    pub fn canonical_text(&self) -> String {
-        match self {
-            CanonicalDict::Instance { module, name, args } => {
-                if args.is_empty() {
-                    format!("I({module}.{name})")
-                } else {
-                    let parts: Vec<String> = args.iter().map(Self::canonical_text).collect();
-                    format!("I({module}.{name}[{}])", parts.join(","))
-                }
-            }
-            CanonicalDict::Super { dict, class } => {
-                format!("Sup({},{class})", dict.canonical_text())
-            }
-            CanonicalDict::Structural { class, fields } => {
-                let parts: Vec<String> = fields.iter().map(Self::canonical_text).collect();
-                format!("Str({class}[{}])", parts.join(","))
-            }
-            CanonicalDict::Primitive { constraint, labels } => {
-                format!("Prim({constraint}[{}])", labels.join(","))
-            }
-            CanonicalDict::Site { place, definition } => format!("Site({place},{definition})"),
-        }
-    }
-}
+pub use super::canonical_dict::CanonicalDict;
 
 /// Canonical identity of a specialized or fallback definition instance.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -310,9 +184,13 @@ pub struct SpecializedDef {
     pub runtime_dicts: Vec<String>,
     /// Instantiated type of this definition, when known.
     pub ty: Option<TypeRef>,
+    /// The `@inline` hint of its source definition, which every copy keeps.
+    pub inline: Option<InlineHint>,
     /// Representation of the definition's value (`Unboxed` for specialized,
     /// `Boxed` for fallback).
     pub rep: ValueRep,
+    /// Checked cross-module ownership/retention summary preserved across specialization (`#1678`).
+    pub ownership: Option<flick_ir::OwnershipSummary>,
     /// Lowered expression body with explicit `Box`/`Unbox` and field offsets.
     pub body: SpecExpr,
     pub span: Span,
