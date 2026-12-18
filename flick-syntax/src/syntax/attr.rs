@@ -46,3 +46,24 @@ pub fn attr_parts<'a>(node: &Node, src: &'a str) -> Option<AttrParts<'a>> {
         namespaced,
     })
 }
+
+/// The argument of an `@inline` attribute: `""` for a bare `@inline`,
+/// `"always"` or `"never"`. `None` when `node` is another attribute,
+/// `Some(Err(..))` when its arguments are none of these.
+#[must_use]
+pub fn inline_hint<'a>(node: &Node, src: &'a str) -> Option<Result<&'a str, &'static str>> {
+    let parts = attr_parts(node, src)?;
+    if parts.namespaced || parts.name != "inline" {
+        return None;
+    }
+    let mut args = node.child_tokens().filter(|t| t.start >= parts.name_end);
+    Some(match (args.next(), args.next()) {
+        (None, _) => Ok(""),
+        (Some(word), None)
+            if word.kind == K::Ident && matches!(word.text(src), "always" | "never") =>
+        {
+            Ok(word.text(src))
+        }
+        _ => Err("`@inline` takes `always`, `never` or nothing"),
+    })
+}

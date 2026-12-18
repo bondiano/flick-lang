@@ -132,6 +132,15 @@ impl SemanticRef {
     }
 }
 
+/// The wire envelope in lowercase hexadecimal, as a store names the object.
+impl fmt::Display for SemanticRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.to_wire()
+            .iter()
+            .try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
 fn split_wire(wire: &[u8]) -> Result<([u8; 4], [u8; 32]), AddressError> {
     let Some((header, rest)) = wire.split_first_chunk::<4>() else {
         return Err(AddressError::Length(wire.len()));

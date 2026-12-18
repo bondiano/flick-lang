@@ -116,6 +116,24 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[Verb::Build, Verb::Run],
             "Revoke a host capability in `run` and `--exe` (`fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input`).",
         ),
+        opt(
+            "store",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Build, Verb::Run],
+            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it.",
+        ),
+        opt(
+            "program",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Run the program pinned under this root in `--store`, without the sources.",
+        ),
     ];
     opts.extend(vm_limit_options());
     opts
