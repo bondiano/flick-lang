@@ -1,0 +1,38 @@
+module Counter exposing (viewport, init, update, view)
+
+import Vm.Canvas exposing (Command(..), Font(..), ink)
+import Vm.Touch exposing (Touch(..))
+
+viewport : Unit -> (Int, Int)
+let viewport () = (240, 400)
+
+type alias Model = (String, Int)
+
+init : Unit -> Model
+let init () = ("Tap", 0)
+
+update : Touch -> Model -> Model
+let update event (_, count) =
+  match event with
+  | Tap x y -> ("Tap", count + x + y)
+  | DragStart x y -> ("Start", x + y)
+  | DragMove x y -> ("Move", count + x + y)
+  | DragEnd x y -> ("End", count + x + y)
+  | DragCancel -> ("Cancel", count)
+
+view : Model -> List Command
+let view (action, count) =
+  // The host test requests this invalid frame to check rollback on error.
+  if count == 1 then
+    [Disk 0 0 (-1) 0]
+  else
+    [
+      Sky 0 400 (ink 255 0x102030) 0x405060,
+      Label 120 80 20 SerifBold (ink 255 0xFFFFFF) "★",
+      Disk 120 200 44 (ink 255 0xFF5500),
+      Ring 120 200 48 2 (ink 255 0xFFFFFF),
+      Line 50 280 190 280 1 (ink 255 0xFFFFFF),
+      Box 60 300 120 40 10 (ink 255 0x224466),
+      Glow 120 200 70 (ink 80 0xFF5500),
+      Label 120 320 16 Bold (ink 255 0xFFFFFF) "\{action} \{count}",
+    ]

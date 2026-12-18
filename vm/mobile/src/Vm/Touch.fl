@@ -1,0 +1,9 @@
+/// Touch input for a mobile VM view.
+@when "vm"
+module Vm.Touch exposing (Touch(..))
+
+/// Coordinates use the same logical viewport as Vm.Canvas. A single contact
+/// yields either Tap on release or DragStart at the original press, followed
+/// by zero or more moves and exactly one end or cancellation. DragEnd carries
+/// the release point, which may differ from the last move.
+type Touch = Tap Int Int | DragStart Int Int | DragMove Int Int | DragEnd Int Int | DragCancel

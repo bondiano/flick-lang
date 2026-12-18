@@ -212,7 +212,7 @@ fn foreign_spec(module: &str, from: &str, name: &str) -> Box<ForeignCallSpec> {
 }
 
 #[test]
-fn static_capabilities_cover_all_eight_capabilities() {
+fn static_capabilities_cover_all_capabilities() {
     let span = MemorySpan {
         file: 1,
         start: 10,
@@ -234,14 +234,11 @@ fn static_capabilities_cover_all_eight_capabilities() {
         )
     };
 
+    let intrinsic = |kind| Operation::Intrinsic { kind, args: vec![] };
+    let service = |op| intrinsic(Intrinsic::HostService(op));
+    let host = |op| intrinsic(Intrinsic::Host(op));
     let cases: Vec<(Capability, Operation)> = vec![
-        (
-            Capability::Fs,
-            Operation::Intrinsic {
-                kind: Intrinsic::HostService(HostServiceIntrinsic::FsExists),
-                args: vec![],
-            },
-        ),
+        (Capability::Fs, service(HostServiceIntrinsic::FsExists)),
         (
             Capability::Net,
             Operation::ForeignCall {
@@ -249,34 +246,10 @@ fn static_capabilities_cover_all_eight_capabilities() {
                 args: vec![],
             },
         ),
-        (
-            Capability::Process,
-            Operation::Intrinsic {
-                kind: Intrinsic::Host(HostPrimitive::ProcessSpawn),
-                args: vec![],
-            },
-        ),
-        (
-            Capability::Env,
-            Operation::Intrinsic {
-                kind: Intrinsic::Host(HostPrimitive::Vars),
-                args: vec![],
-            },
-        ),
-        (
-            Capability::Clock,
-            Operation::Intrinsic {
-                kind: Intrinsic::Host(HostPrimitive::CurrentTimeMillis),
-                args: vec![],
-            },
-        ),
-        (
-            Capability::Random,
-            Operation::Intrinsic {
-                kind: Intrinsic::Host(HostPrimitive::RandomNext),
-                args: vec![],
-            },
-        ),
+        (Capability::Process, host(HostPrimitive::ProcessSpawn)),
+        (Capability::Env, host(HostPrimitive::Vars)),
+        (Capability::Clock, host(HostPrimitive::CurrentTimeMillis)),
+        (Capability::Random, host(HostPrimitive::RandomNext)),
         (
             Capability::Ffi,
             Operation::ForeignCall {
@@ -293,6 +266,15 @@ fn static_capabilities_cover_all_eight_capabilities() {
                 args: vec![],
             },
         ),
+        (
+            Capability::Graphics,
+            service(HostServiceIntrinsic::GraphicsOpen),
+        ),
+        (
+            Capability::Window,
+            service(HostServiceIntrinsic::WindowClose),
+        ),
+        (Capability::Input, service(HostServiceIntrinsic::InputPoll)),
     ];
 
     for (expected_cap, op) in cases {
@@ -314,6 +296,57 @@ fn static_capabilities_cover_all_eight_capabilities() {
             CapabilitySet::pure().allow(expected_cap),
         )
         .expect("allowed when granted");
+    }
+}
+
+#[test]
+fn graphics_caps_extend_legacy_masks_without_granting_new_authority() {
+    let legacy = CapabilitySet::from_bits(0xff).expect("old mask");
+    for (cap, bit) in [
+        (Capability::Graphics, 8),
+        (Capability::Window, 9),
+        (Capability::Input, 10),
+    ] {
+        assert!(!legacy.contains(cap));
+        assert_eq!(cap.as_str().parse::<Capability>(), Ok(cap));
+        assert_eq!(CapabilitySet::pure().allow(cap).to_bits(), 1 << bit);
+        assert!(CapabilitySet::all().contains(cap));
+    }
+    assert!(CapabilitySet::from_bits(1 << 11).is_none());
+}
+
+#[test]
+fn window_frame_operations_require_graphics_at_link_and_dispatch() {
+    use HostServiceIntrinsic as H;
+    for host in [
+        H::WindowOpen,
+        H::WindowReady,
+        H::WindowAcquire,
+        H::WindowFinish,
+        H::WindowAbandon,
+    ] {
+        let (mut program, _) = int_phrase("App", "main", 0);
+        let op = Operation::Intrinsic {
+            kind: Intrinsic::HostService(host),
+            args: vec![0; host.arity()],
+        };
+        let entry = program.functions.get_mut(&0).expect("entry");
+        entry.body.instructions.push(let_op(1, op));
+        entry.body.exit = Exit::Return(1);
+        let args: Vec<_> = (0..host.arity()).map(|_| Value::Unit).collect();
+        for cap in [Capability::Window, Capability::Graphics] {
+            let grants = CapabilitySet::all().deny(cap);
+            assert!(matches!(check_program_capabilities(&program, None, grants),
+                Err(SandboxError::CapabilityDenied { capability, .. }) if capability == cap));
+            let mut fuel = 100;
+            let mut stdout = String::new();
+            let mut ctx = HostContext::new(&mut fuel, HostMode::Deterministic, &mut stdout)
+                .with_capabilities(grants);
+            assert!(
+                matches!(eval_host_service(&mut Heap::new(), host, &args, &mut ctx),
+                Err(Error::CapabilityDenied { capability, .. }) if capability == cap)
+            );
+        }
     }
 }
 

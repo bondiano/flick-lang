@@ -8,9 +8,9 @@ use flick_core::ir::memory::{
 
 use super::CapabilityDeniedError;
 use super::capabilities::{
-    Capability, CapabilitySet, classify_effect_name, required_capability_for_effect,
-    required_capability_for_foreign_call, required_capability_for_host_primitive,
-    required_capability_for_host_service,
+    Capability, CapabilitySet, classify_effect_name, missing_host_service_capability,
+    required_capability_for_effect, required_capability_for_foreign_call,
+    required_capability_for_host_primitive,
 };
 
 /// Statically checks every function reachable from `roots` in `program` against
@@ -166,7 +166,7 @@ fn check_operation(
         Operation::Intrinsic {
             kind: Intrinsic::HostService(svc),
             ..
-        } => required_capability_for_host_service(*svc),
+        } => missing_host_service_capability(*svc, capabilities),
         Operation::Perform { effect, op, .. } => required_capability_for_effect(effect, op),
         Operation::ForeignCall { spec, .. } => required_capability_for_foreign_call(spec),
         Operation::Global(name) => required_capability_for_external_global(name),

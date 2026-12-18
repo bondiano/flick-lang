@@ -16,6 +16,7 @@ pub const IMPLICIT_PACKAGES: &[&str] = &[
     "observability",
     "cli",
     "js",
+    "vm-host",
 ];
 
 /// The standard library: the first implicit package, and the one whose

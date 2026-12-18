@@ -278,10 +278,14 @@ fn external_interrupt_runs_scope_finalizer_once_and_preserves_earlier_bindings()
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 #[test]
 fn background_job_lists_as_running_and_kill_runs_finalizer_without_leaks() {
+    use std::sync::mpsc;
+
     use super::JobStatus;
 
     let mut session = VmSession::with_host_mode(HostMode::Deterministic);
     let bg_prog = looping_task_with_finalizer_program("Repl.P1", "__repl_bg", "bg cleaned");
+    let (ready, yielded) = mpsc::channel();
+    session.jobs.on_first_yield = Some(ready);
     let id = session
         .spawn_bg(
             &bg_prog,
@@ -297,7 +301,11 @@ fn background_job_lists_as_running_and_kill_runs_finalizer_without_leaks() {
     assert_eq!(jobs[0].id, 1);
     assert_eq!(jobs[0].status, JobStatus::Running);
 
-    thread::sleep(Duration::from_millis(25));
+    // Running is published before the worker starts. The first 512-instruction
+    // slice reaches the spin loop after registering the scope finalizer.
+    yielded
+        .recv_timeout(Duration::from_secs(10))
+        .expect("background job reached the spin loop");
     let killed = session.kill_job(1).expect("kill job 1");
     assert_eq!(killed.status, JobStatus::Killed);
     assert_eq!(killed.stdout, "bg cleaned\n");

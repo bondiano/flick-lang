@@ -1,0 +1,305 @@
+module Game.Starloom exposing (Model, viewport, init, update, view)
+
+import Int
+import Vm.Canvas exposing (Command(..), Font(..), ink, line)
+import Vm.Touch exposing (Touch(..))
+
+viewport : Unit -> (Int, Int)
+let viewport () = (360, 720)
+
+type alias Point = (Int, Int)
+
+/// The trail contains confirmed stars, newest first. The finger position
+/// exists only while drawing and never becomes part of the undo history.
+type alias Model = { level : Int; trail : List Int; missed : Bool; finger : Option Point }
+
+type alias Chart = { title : String; stars : List Point; edges : List (Int, Int) }
+
+chart : Int -> Chart
+let chart level =
+  match level with
+  | 1 -> {
+    title = "The Kite"
+    stars = [(180, 191), (64, 294), (180, 418), (296, 294), (116, 500)]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 0), (1, 3), (2, 4)]
+  }
+  | 2 -> {
+    title = "The Crown"
+    stars = [(51, 238), (108, 338), (180, 192), (252, 338), (309, 238), (249, 456), (111, 456)]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (6, 0), (1, 6), (1, 3), (3, 5)]
+  }
+  | 3 -> {
+    title = "The Hourglass"
+    stars = [(61, 201), (180, 201), (299, 201), (180, 341), (61, 481), (180, 481), (299, 481)]
+    edges = [(0, 1), (1, 2), (0, 3), (1, 3), (2, 3), (3, 4), (3, 5), (3, 6), (4, 5), (5, 6)]
+  }
+  | _ -> {
+    title = "The Swan"
+    stars = [
+      (52, 200),
+      (134, 200),
+      (180, 317),
+      (61, 281),
+      (97, 397),
+      (180, 493),
+      (262, 397),
+      (299, 255),
+      (180, 395),
+    ]
+    edges = [(0, 1), (1, 2), (2, 3), (3, 4), (2, 4), (4, 5), (5, 8), (2, 8), (8, 6), (6, 7), (7, 2)]
+  }
+
+start : Int -> Model
+let start level = { level = level; trail = []; missed = false; finger = None }
+
+init : Unit -> Model
+let init () = start 1
+
+point : Chart -> Int -> Point
+let point board i = Option.with_default (0, 0) (List.get i board.stars)
+
+can_light : Chart -> Model -> Int -> Bool
+let can_light board model i =
+  match model.trail with
+  | [] -> true
+  | [last, ..._] ->
+    not (List.contains i model.trail)
+      && List.any (fun (a, b) -> (last == a && i == b) || (last == b && i == a)) board.edges
+
+complete : Chart -> Model -> Bool
+let complete = (List.length _2.trail == List.length _1.stars)
+
+radius_squared : Int
+let radius_squared = 27 * 27
+
+near : Point -> Point -> Bool
+let near (x, y) (sx, sy) = (x - sx) * (x - sx) + (y - sy) * (y - sy) <= radius_squared
+
+light : Model -> Int -> Model
+let light = ({ ..._1; trail = [_2] ++ _1.trail; missed = false })
+
+/// A stroke starts on a new star or resumes at the end of the trail.
+begin_drag : Chart -> Model -> Point -> Model
+let begin_drag board model pos =
+  match List.find_index (near pos) board.stars with
+  | None -> model
+  | Some i ->
+    let active = { ...model; missed = false; finger = Some pos }
+    if List.head model.trail == Some i then
+      active
+    else if can_light board model i then
+      light active i
+    else
+      ({ ...model; missed = true })
+
+/// Intersect the whole segment with each target disk. The projection along
+/// the segment gives the order of visits, even on a fast backwards stroke.
+crossed : Chart -> Point -> Point -> List Int
+let crossed board (x, y) (u, v) =
+  let dx = u - x
+  let dy = v - y
+  let span = dx * dx + dy * dy
+  let hit i (sx, sy) =
+    let t = (sx - x) * dx + (sy - y) * dy
+    let inside =
+      if t <= 0 then
+        near (x, y) (sx, sy)
+      else if t >= span then
+        near (u, v) (sx, sy)
+      else
+        // Squaring a cross product can exceed the range of a Flick Int.
+        let cross = Int.to_float ((sx - x) * dy - (sy - y) * dx)
+        cross * cross <= Int.to_float (radius_squared * span)
+    if inside then Some (t, i) else None
+  List.map_indexed hit board.stars
+  |> List.filter_map identity
+  |> List.sort_with (fun (t, _) -> t)
+  |> List.map (fun (_, i) -> i)
+
+drag : Chart -> Model -> Point -> Model
+let drag board model pos =
+  match model.finger with
+  | None -> model
+  | Some previous ->
+    let visit = (if can_light board _1 _2 then light _1 _2 else _1)
+    let next = List.fold_left visit model (crossed board previous pos)
+    { ...next; finger = if complete board next then None else Some pos }
+
+on_bar : Int -> Int -> Bool
+let on_bar = (_1 >= 38 && _1 <= 322 && _2 >= 625 && _2 <= 681)
+
+tap : Chart -> Model -> Int -> Int -> Model
+let tap board model x y =
+  let controls = on_bar x y
+  if complete board model then
+    if controls then start (if model.level == 4 then 1 else model.level + 1) else model
+  else if controls && x <= 173 then
+    ({ ...model; trail = List.drop 1 model.trail; missed = false })
+  else if controls && x >= 187 then
+    start model.level
+  else
+    match List.find_index (near (x, y)) board.stars with
+    | None -> model
+    | Some i -> if can_light board model i then light model i else ({ ...model; missed = true })
+
+update : Touch -> Model -> Model
+let update event model =
+  let board = chart model.level
+  match event with
+  | Tap x y -> tap board { ...model; finger = None } x y
+  | DragStart x y -> if complete board model then model else begin_drag board model (x, y)
+  | DragMove x y -> drag board model (x, y)
+  | DragEnd x y -> { ...drag board model (x, y); finger = None }
+  | DragCancel -> { ...model; finger = None }
+
+white : Int
+let white = ink 255 0xFFF9E6
+
+gold : Int
+let gold = ink 255 0xFFCE79
+
+mint : Int
+let mint = ink 255 0x75F4D6
+
+spark : Int -> Int -> Int -> Int -> List Command
+let spark x y r color = [line (x - r, y) (x + r, y) 1 color, line (x, y - r) (x, y + r) 1 color]
+
+/// Fixed stars stay in place even when the host replays a frame after resume.
+dust : Int -> Command
+let dust i =
+  let x = (i * 193 + i * i * 31 + 43) % 402 - 21
+  let y = (i * 67 + i * i * 13 + 19) % 700 - 92
+  Disk x y 1 (ink (44 + (i * 71) % 132) 0xDADFFF)
+
+sky : List Command
+let sky =
+  [
+    Sky 0 710 (ink 255 0x0A1028) 0x363274,
+    Glow 325 395 294 (ink 120 0x754BBB),
+    Glow 13 336 213 (ink 86 0x317DBA),
+    Glow 168 660 320 (ink 160 0xEE8BA6),
+  ]
+    ++ List.initialize 112 dust
+    ++ spark 44 156 4 (ink 220 0xA7DEFF)
+    ++ spark 277 471 4 gold
+    ++ spark 38 423 3 white
+    ++ spark 316 23 4 white
+    ++ [
+      line (256, 200) (319, 153) 1 (ink 74 0xFBDBFF),
+      line (256, 200) (281, 181) 1 (ink 180 0xFBDBFF),
+      Glow 256 200 11 (ink 164 0xFEC3FF),
+      Disk 256 200 1 white,
+      Glow 37 25 46 (ink 68 0xFFCE79),
+      Disk 37 25 14 gold,
+      Disk 43 20 13 (ink 255 0x101530),
+      Disk 354 872 334 (ink 255 0x403970),
+      Disk (-32) 965 437 (ink 255 0x2F315D),
+      Disk 380 1134 567 (ink 255 0x191D42),
+      Disk 16 1274 654 (ink 255 0x101632),
+    ]
+
+/// Only consecutive visits illuminate a link, even when both ends are lit.
+path : Chart -> List Int -> List Command
+let rec path board trail =
+  match trail with
+  | [a, b, ...rest] ->
+    let p = point board a
+    let q = point board b
+    [line p q 10 (ink 32 0x50FADB), line p q 4 mint, line p q 1 white] ++ path board ([b] ++ rest)
+  | _ -> []
+
+preview : Chart -> Model -> List Command
+let preview board model =
+  match (model.finger, model.trail) with
+  | (Some (x, y), [last, ..._]) ->
+    let origin = point board last
+    [
+      line origin (x, y) 9 (ink 40 0x50FADB),
+      line origin (x, y) 3 (ink 188 0x75F4D6),
+      Ring x y 9 2 mint,
+    ]
+  | _ -> []
+
+beacon : Chart -> Model -> Int -> Point -> List Command
+let beacon board model i (x, y) =
+  let lit = List.contains i model.trail
+  let here = List.head model.trail == Some i
+  let ready = can_light board model i
+  let color = if lit then mint else if ready then gold else ink 255 0xB9BAD9
+  let halo = if here then 61 else 38
+  [
+    Glow x y halo (ink (if lit then 135 else 76) (if lit then 0x57FFD8 else 0xFFC368)),
+    Disk x y 19 (ink 255 0x202449),
+    Ring x y 19 (if here then 3 else 1) color,
+    Disk x y 13 (if lit then mint else ink 32 0xF5D6A8),
+  ]
+    ++ (if here then [Ring x y 25 1 (ink 159 0x75F4D6)] else [])
+    ++ (
+      if lit then
+        [
+          line (x - 5, y) (x - 1, y + 4) 2 (ink 255 0x142C44),
+          line (x - 1, y + 4) (x + 6, y - 4) 2 (ink 255 0x142C44),
+        ]
+      else
+        spark x y 10 color ++ [Disk x y 5 color, Disk x y 3 white]
+    )
+
+guidance : Chart -> Model -> Command
+let guidance board model =
+  let hint = Label 180 583 15 Bold
+  if complete board model then
+    hint
+      mint
+      (if model.level == 4 then "All four constellations lit!" else "Constellation complete!")
+  else if List.is_empty model.trail then
+    hint white "Drag between stars or tap to begin"
+  else if not (List.any
+    (can_light board model)
+    (List.initialize (List.length board.stars) identity)) then
+    hint gold "Dead end. Undo a move."
+  else if model.missed then
+    hint gold "Choose a connected, unlit star."
+  else
+    hint white "Drag or tap along a line"
+
+controls : Chart -> Model -> List Command
+let controls board model =
+  if complete board model then
+    [
+      Box 38 625 284 56 28 mint,
+      Label
+        180
+        653
+        17
+        Bold
+        (ink 255 0x15213C)
+        (if model.level == 4 then "Play again" else "Next constellation"),
+    ]
+  else
+    [
+      Box 38 625 135 56 28 (ink 255 0x363C67),
+      Box 187 625 135 56 28 (ink 255 0x363C67),
+      Label 106 653 16 Bold white "Undo",
+      Label 254 653 16 Bold white "Restart",
+    ]
+
+view : Model -> List Command
+let view model =
+  let board = chart model.level
+  let n = List.length model.trail
+  let total = List.length board.stars
+  let edge (a, b) = line (point board a) (point board b) 2 (ink 133 0xB5C9F0)
+  sky
+    ++ [
+      Label 180 23 11 Bold gold "S T A R L O O M     /     0\{model.level}",
+      Label 180 80 (if model.level == 3 then 33 else 38) SerifBold white board.title,
+      Label 180 129 15 Regular (ink 255 0xCCD4F1) "Visit every star once in a single path.",
+      Box 139 526 82 32 16 (ink 255 0x191D42),
+      Label 180 542 14 Bold gold "\{n}  /  \{total}",
+      guidance board model,
+    ]
+    ++ List.map edge board.edges
+    ++ path board model.trail
+    ++ preview board model
+    ++ List.concat (List.map_indexed (beacon board model) board.stars)
+    ++ controls board model

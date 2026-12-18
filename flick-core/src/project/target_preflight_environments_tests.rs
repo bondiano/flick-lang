@@ -440,3 +440,32 @@ fn own_host_library_without_package_sets_host_package() {
     assert_eq!(env.host_package.as_deref(), Some("edge"));
     assert!(env.tags.contains("edge") && env.tags.contains("worker"));
 }
+
+#[test]
+fn vm_graphics_cannot_be_used_in_a_browser() {
+    let manifest = r#"schema-version = 1
+[project]
+kind = "app"
+entry = "App.Main"
+[build]
+environment = "js/browser"
+"#;
+    let app = r"module App.Main exposing (main)
+import Vm.Graphics as Graphics
+main : Unit -> Unit
+let main () =
+  let _ = Graphics.defaults
+  ()
+";
+    let (diagnostics, _) = check_project(
+        &[("/app/flick.toml", manifest), ("/app/src/App/Main.fl", app)],
+        &["/app/src/App/Main.fl"],
+        vec![],
+    );
+    assert!(
+        diagnostics
+            .iter()
+            .any(|d| d.code == codes::P064 && d.message.contains("vm")),
+        "{diagnostics:?}"
+    );
+}

@@ -14,7 +14,7 @@ use std::time::Instant;
 use flick_core::ir::Lit;
 use flick_core::ir::memory::{HostPrimitive, HostServiceIntrinsic};
 use flick_vm_core::sandbox::{
-    required_capability_for_host_primitive, required_capability_for_host_service,
+    CapabilitySet, missing_host_service_capability, required_capability_for_host_primitive,
 };
 use flick_vm_core::{ClosureParts, Error, Heap, Value};
 
@@ -250,6 +250,30 @@ pub fn run_primitive_pure(
     }
 }
 
+/// Check the ABI and the session grants before any host work, including
+/// when calling the native dispatcher directly.
+pub fn validate_service(
+    heap: &Heap,
+    op: HostServiceIntrinsic,
+    args: &[Value],
+    capabilities: CapabilitySet,
+) -> Result<(), Error> {
+    if args.len() != op.arity() {
+        return Err(Error::StructureArity {
+            expected: op.arity(),
+            actual: args.len(),
+        });
+    }
+    heap.admit_values(args)?;
+    if let Some((capability, binding)) = missing_host_service_capability(op, capabilities) {
+        return Err(Error::CapabilityDenied {
+            capability,
+            binding,
+        });
+    }
+    Ok(())
+}
+
 /// Evaluates a [`HostServiceIntrinsic`], dispatching to [`NativeHostOps`] when
 /// attached or returning typed unavailable/unsupported errors on pure builds.
 pub fn run_service_with_hooks(
@@ -258,15 +282,7 @@ pub fn run_service_with_hooks(
     args: &[Value],
     hooks: &mut dyn VmHooks,
 ) -> Result<Value, Error> {
-    heap.admit_values(args)?;
-    if let Some((capability, binding)) = required_capability_for_host_service(op)
-        && !hooks.capabilities().contains(capability)
-    {
-        return Err(Error::CapabilityDenied {
-            capability,
-            binding,
-        });
-    }
+    validate_service(heap, op, args, hooks.capabilities())?;
     let ops = hooks
         .host_services()
         .and_then(|s| s.ops())
@@ -277,8 +293,40 @@ pub fn run_service_with_hooks(
     run_service_pure(heap, op)
 }
 
+/// Shared wire representation of a typed GPU, window or input failure.
+pub fn graphics_error(heap: &mut Heap, reason: &str, message: &str) -> Result<Value, Error> {
+    let reason = heap.construct(&format!("Vm.Graphics.Reason.{reason}"), vec![])?;
+    let message = match heap.literal(&Lit::String(message.to_owned())) {
+        Ok(value) => value,
+        Err(error) => {
+            heap.drop_value(reason)?;
+            return Err(error);
+        }
+    };
+    let failure =
+        heap.allocate_record(vec![("message".into(), message), ("reason".into(), reason)]);
+    let error = heap.construct("Vm.Graphics.GraphicsError.GraphicsError", vec![failure])?;
+    heap.construct("Prelude.Result.Err", vec![error])
+}
+
 /// Pure fallback for [`HostServiceIntrinsic`] when native host services are absent.
 pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Value, Error> {
+    use HostServiceIntrinsic as H;
+    match op {
+        H::GraphicsClose | H::WindowClose | H::WindowAbandon => return Ok(Value::Unit),
+        H::GraphicsOpen | H::GraphicsReady | H::GraphicsInfo | H::GraphicsQueue => {
+            return graphics_error(heap, "Unavailable", "this host has no graphics service");
+        }
+        H::GraphicsClear
+        | H::WindowOpen
+        | H::WindowReady
+        | H::WindowAcquire
+        | H::WindowFinish
+        | H::InputPoll => {
+            return graphics_error(heap, "Unavailable", "this host has no window service");
+        }
+        _ => {}
+    }
     if matches!(
         op,
         HostServiceIntrinsic::SqliteOpen

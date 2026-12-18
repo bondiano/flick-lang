@@ -94,6 +94,10 @@ int main(int argc, char **argv) {
     {
         flick_config_t *cfg = flick_config_new();
         CHECK(cfg != NULL, "config_new");
+        CHECK((FLICK_CAP_GRAPHICS | FLICK_CAP_WINDOW | FLICK_CAP_INPUT) == 0x700u, "graphics bits");
+        CHECK(flick_config_set_capabilities(cfg, FLICK_CAP_ALL) == FLICK_OK, "all caps");
+        CHECK(flick_config_set_capabilities(cfg, 1u << 11) == FLICK_ERR_INVALID_ARG, "reserved bit");
+        CHECK(flick_config_set_capabilities(cfg, 1u << 24) == FLICK_ERR_INVALID_ARG, "high bit");
         CHECK(flick_config_set_capabilities(cfg, FLICK_CAP_PURE) == FLICK_OK, "set caps");
         flick_vm_t *vm = flick_vm_new(cfg);
         flick_config_free(cfg);
