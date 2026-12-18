@@ -162,3 +162,81 @@ fn timings_say_why_each_module_was_checked_again() {
         ["App.Base: source", "App.Main: import App.Base ← source"]
     );
 }
+
+/// A saved module whose text changed but still parses, one cut short and
+/// one saved under another module's key: each is checked again, the build
+/// writes what the first build wrote, and the next save repairs the entry.
+#[test]
+fn a_damaged_saved_module_is_checked_again() {
+    let base = BASE.replace("exposing (x,", "exposing (x, label,")
+        + "\nlabel : String\nlet label = \"AAAAMARK\"\n";
+    let root = project(
+        "module-store-damaged",
+        &[
+            ("app/flick.toml", APP),
+            ("app/src/App/Base.fl", &base),
+            ("app/src/App/Main.fl", MAIN),
+        ],
+    );
+    let app = root.join("app");
+    let build = || {
+        // the build cache would answer before the module cache
+        let _ = fs::remove_dir_all(app.join(".flick"));
+        let _ = fs::remove_dir_all(app.join("dist"));
+        let (code, out, checked) = flick(&root, &["build"]);
+        let js = fs::read_to_string(app.join("dist/App/Base.js")).expect("built JS");
+        (code, checked, js, out)
+    };
+    let (code, checked, clean, out) = build();
+    assert_eq!((code, checked), (Some(0), 2), "{out}");
+    assert!(clean.contains("AAAAMARK"), "{clean}");
+    assert_eq!(build().1, 0, "both taken from the store");
+    let mut saved: Vec<PathBuf> = fs::read_dir(root.join("cache/flick/modules"))
+        .expect("saved modules")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    saved.sort();
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    let whole: Vec<Vec<u8>> = saved.iter().map(|p| fs::read(p).expect("saved")).collect();
+    let marked = whole
+        .iter()
+        .position(|b| b.windows(8).any(|w| w == b"AAAAMARK"));
+    let marked = marked.expect("the saved Base");
+    let flipped = String::from_utf8_lossy(&whole[marked]).replace("AAAAMARK", "BBBBMARK");
+    // each damage, the entries it leaves and how many modules it rechecks
+    let damages: [(&str, Vec<Vec<u8>>, usize); 3] = [
+        (
+            "changed",
+            {
+                let mut entries = whole.clone();
+                entries[marked] = flipped.into_bytes();
+                entries
+            },
+            1,
+        ),
+        (
+            "cut short",
+            whole.iter().map(|b| b[..b.len() / 2].to_vec()).collect(),
+            2,
+        ),
+        ("misfiled", whole.iter().rev().cloned().collect(), 2),
+    ];
+    for (what, entries, rechecked) in damages {
+        for (path, bytes) in saved.iter().zip(&entries) {
+            fs::write(path, bytes).expect("a damaged entry");
+        }
+        let (code, checked, js, out) = build();
+        assert_eq!(
+            (code, checked, &js),
+            (Some(0), rechecked, &clean),
+            "{what}: {out}"
+        );
+        assert!(
+            out.contains("Rejected as damaged: module-json-v1 "),
+            "{what}: {out}"
+        );
+        for (path, bytes) in saved.iter().zip(&whole) {
+            assert_eq!(&fs::read(path).expect("saved"), bytes, "{what}: repaired");
+        }
+    }
+}
