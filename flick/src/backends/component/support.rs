@@ -103,6 +103,10 @@ pub(super) fn record_stage_timings(stages: &StageTimings) -> Duration {
             stages.request_validation,
         ),
         (
+            "backend prepare: program CBOR encode",
+            stages.program_encode,
+        ),
+        (
             "backend check-target (guest decode #2)",
             stages.check_target,
         ),

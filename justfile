@@ -313,7 +313,7 @@ language-go seed="42":
 
 # The language tests of tests/language on the in-process VM compared against JS:
 # every language test that passes on js must pass on vm with zero gaps or skips
-language-vm seed="42": e2e-compiler
+language-vm seed="42": e2e-cli
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
     cd tests/language && {{flick}} test --target js --seed {{seed}} --reporter json > ../../target/language-js.txt || { cat ../../target/language-js.txt; exit 1; }
@@ -330,11 +330,12 @@ vm-runtime-matrix:
 
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
-vm-cases: e2e-compiler
+vm-cases: e2e-cli
     node vm/tools/cases/index.mjs {{flick}}
 
 # Build and run the Rust and C VM embedding examples (#993, #1335) and C99 ABI tests
-vm-embed: e2e-compiler
+# Both hosts load .fvm images directly, without the standalone VM.
+vm-embed: e2e-cli
     mkdir -p target/embed-examples/rust target/embed-examples/c
     {{flick}} build --project examples/embed-rust --target vm --out-dir target/embed-examples/rust
     cargo run -p flick-vm --example embed_rust -- target/embed-examples/rust/Game.Rules.fvm

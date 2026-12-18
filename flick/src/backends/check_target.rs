@@ -130,6 +130,7 @@ fn entries(project: &Project, compiled: &Compilation) -> Vec<Entry> {
         .collect()
 }
 
+#[allow(clippy::too_many_lines)]
 fn build_check_request(
     project: &Project,
     compilation: &Compilation,
@@ -139,26 +140,63 @@ fn build_check_request(
     pin: &BackendPin,
 ) -> (BuildRequest, Vec<FileId>, BTreeMap<String, Vec<u8>>) {
     let pruned = compilation.prune_for_environment(sources, stages_by_class);
-    let (program, files) = if environment.backend_id == options::OFFICIAL_WASM {
-        request::program(sources, &pruned, stages_by_class)
-    } else {
-        let files = RefCell::new(Vec::new());
-        let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
-        let own: Vec<&str> = pruned.modules.iter().map(|m| m.name.as_str()).collect();
-        let program = Program::new(
-            &format!("flick {}", toolchain::COMPILER),
-            ir_modules,
-            ir::lang_items_of(&own),
-            &|file| {
-                files.borrow_mut().push(file);
-                sources.get(file).path.clone()
-            },
-        );
-        (program, files.into_inner())
+    let req_entries = entries(project, &pruned);
+    let env_wire = Environment {
+        backend: environment.backend.clone(),
+        platform: environment.platform.clone(),
     };
-    let inline_foreign = super::request::collect_inline_foreign(&program);
-    let exports = super::request::collect_own_host_exports(&program, &pruned);
-    let (inputs, req_sources, input_bytes) = source_inputs(&program, &files, sources);
+    let (program_cbor, inline_foreign, exports, inputs, req_sources, input_bytes, files) =
+        if environment.backend_id == options::OFFICIAL_WASM {
+            let descriptor = options::descriptor_for_target(project, Some(&environment.backend_id));
+            let (program, files) = request::check_program(
+                sources,
+                &pruned,
+                stages_by_class,
+                &req_entries,
+                &env_wire,
+                descriptor.as_ref(),
+            );
+            let view = program.as_view();
+            let inline_foreign = super::request::collect_inline_foreign(&view);
+            let exports = super::request::collect_own_host_exports(&view, &pruned);
+            let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
+            (
+                view.to_cbor(),
+                inline_foreign,
+                exports,
+                inputs,
+                req_sources,
+                input_bytes,
+                files,
+            )
+        } else {
+            let files = RefCell::new(Vec::new());
+            let ir_modules: Vec<_> = pruned.modules.iter().map(|m| (*m.ir).clone()).collect();
+            let own: Vec<&str> = pruned.modules.iter().map(|m| m.name.as_str()).collect();
+            let program = Program::new(
+                &format!("flick {}", toolchain::COMPILER),
+                ir_modules,
+                ir::lang_items_of(&own),
+                &|file| {
+                    files.borrow_mut().push(file);
+                    sources.get(file).path.clone()
+                },
+            );
+            let files = files.into_inner();
+            let view = program.as_view();
+            let inline_foreign = super::request::collect_inline_foreign(&view);
+            let exports = super::request::collect_own_host_exports(&view, &pruned);
+            let (inputs, req_sources, input_bytes) = source_inputs(&program.files, &files, sources);
+            (
+                program.to_cbor(),
+                inline_foreign,
+                exports,
+                inputs,
+                req_sources,
+                input_bytes,
+                files,
+            )
+        };
     let modules = pruned
         .modules
         .iter()
@@ -194,10 +232,7 @@ fn build_check_request(
             ir_version: flick_ir::VERSION.into(),
             language_version: "0.1.0".into(),
             runtime_abis: request::runtime_abis("0.1.0"),
-            environment: Environment {
-                backend: environment.backend.clone(),
-                platform: environment.platform.clone(),
-            },
+            environment: env_wire,
             tags: environment.tags.iter().cloned().collect(),
             host_package: environment.host_package.clone(),
             profile: Profile::Debug,
@@ -206,11 +241,11 @@ fn build_check_request(
             options: req_options,
         },
         backend: pin.clone(),
-        program: program.to_cbor(),
+        program: program_cbor,
         module_root: None,
         modules,
         sources: req_sources,
-        entries: entries(project, &pruned),
+        entries: req_entries,
         test_roots: Vec::new(),
         foreign: Vec::new(),
         inline_foreign,
@@ -228,14 +263,14 @@ fn build_check_request(
 }
 
 fn source_inputs(
-    program: &Program,
+    program_files: &[String],
     files: &[FileId],
     sources: &SourceMap,
 ) -> (Vec<Input>, Vec<Source>, BTreeMap<String, Vec<u8>>) {
     let mut input_bytes = BTreeMap::new();
     let mut inputs = Vec::new();
     let mut req_sources = Vec::new();
-    for (i, name) in program.files.iter().enumerate() {
+    for (i, name) in program_files.iter().enumerate() {
         let file = sources.get(files[i]);
         let id = format!("source/{i}");
         let raw = file.text.as_bytes().to_vec();

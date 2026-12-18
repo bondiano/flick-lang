@@ -2,9 +2,53 @@
 
 use super::Validator;
 use super::decls::has_dups;
-use crate::{Binding, Constraint, Constructor, Expr, Foreign, Stage, TypeInterner, TypeRef};
+use crate::{
+    Binding, Constraint, Constructor, Expr, Foreign, ItemKind, Module, Stage, TypeInterner, TypeRef,
+};
 
 impl Validator<'_> {
+    pub(super) fn check_module_items(&mut self, module: &Module) {
+        for item in &module.items {
+            self.span(item.span);
+            match &item.kind {
+                ItemKind::Value {
+                    name,
+                    type_params,
+                    dicts,
+                    dict_constraints,
+                    ty,
+                    body,
+                } => {
+                    self.check_value_item(
+                        name,
+                        type_params,
+                        dicts,
+                        dict_constraints,
+                        ty.as_ref(),
+                        body,
+                    );
+                    self.within(dicts, body);
+                }
+                ItemKind::Destructure {
+                    pattern,
+                    binder_types,
+                    body,
+                } => {
+                    let body_ty = self.effective_expr_type(body);
+                    self.check_pat_binders(pattern, binder_types, body_ty.as_ref());
+                    self.expr(body);
+                }
+                ItemKind::Instance { info, methods } => {
+                    for (_, body) in methods {
+                        self.within(&info.context, body);
+                    }
+                }
+                ItemKind::Foreign(foreign) => self.check_foreign_item(foreign),
+                ItemKind::Constructor(c) => self.check_constructor_item(c),
+                ItemKind::Service { .. } => {}
+            }
+        }
+    }
     pub(super) fn check_value_item(
         &mut self,
         name: &str,

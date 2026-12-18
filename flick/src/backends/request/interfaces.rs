@@ -45,8 +45,8 @@ pub(super) fn builtin_interfaces(
 }
 
 impl Prepared {
-    /// Append built-in modules to the request, attaching cached `.iface` inputs
-    /// only when the backend declares `flick.interface@0.1.0`.
+    /// Append reached built-in modules to the request, attaching cached `.iface`
+    /// inputs only when the backend declares `flick.interface@0.1.0`.
     pub(super) fn append_builtin_modules(
         &mut self,
         builtins: &[&str],
@@ -58,7 +58,8 @@ impl Prepared {
         // during lowering. They never alias the project's source identities.
         if wants_interfaces {
             for builtin in builtin_interfaces(output.stages_by_class)? {
-                if !seen.insert(builtin.module.as_str()) {
+                if !self.program.contains(&builtin.module) || !seen.insert(builtin.module.as_str())
+                {
                     continue;
                 }
                 let input = self.input_hashed(
@@ -77,7 +78,9 @@ impl Prepared {
             }
         } else {
             for interface in types::builtins_of(output.stages_by_class) {
-                if !seen.insert(interface.module.as_str()) {
+                if !self.program.contains(&interface.module)
+                    || !seen.insert(interface.module.as_str())
+                {
                     continue;
                 }
                 self.request.modules.push(ModuleInput {

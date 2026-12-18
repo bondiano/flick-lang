@@ -6,6 +6,13 @@ break programs.
 
 ## Unreleased
 
+- `flick build --target vm --store <dir>` pins each entry's program and its
+  image in a content store and prints its root; `flick run --target vm
+  --store <dir> --program <root>` runs that program from the store alone,
+  after its sources change or go. A build that a crash or power loss cut
+  short leaves a miss, never another program: the next build with `--store`
+  writes what is missing and removes the staging files that killed builds
+  left more than an hour ago.
 - `@inline`, `@inline always` and `@inline never` before the signature or the
   `let` of a top-level Flick function are checked hints, no longer unknown
   attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a

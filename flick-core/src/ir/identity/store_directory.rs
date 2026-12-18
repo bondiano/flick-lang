@@ -24,6 +24,8 @@
 //! its objects, and every put fails, so the caller computes without the
 //! store.
 
+#[cfg(test)]
+use std::cell::RefCell;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -201,11 +203,61 @@ fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
     // other processes from reading the file, and the file is then too
     // young for a sweep.
     let _ = file.lock();
-    let written = file.write_all(bytes);
+    // in two writes, so a test can stop a writer between them
+    let (head, tail) = bytes.split_at(bytes.len() / 2);
+    let written = file.write_all(head).and_then(|()| {
+        #[cfg(test)]
+        reached(Point::Torn, path);
+        file.write_all(tail)
+    });
     drop(file);
-    let published = written.and_then(|()| fs::rename(&staged, path));
+    let published = written.and_then(|()| {
+        #[cfg(test)]
+        reached(Point::Staged, path);
+        fs::rename(&staged, path)
+    });
     if published.is_err() {
         let _ = fs::remove_file(&staged);
     }
-    published
+    // Windows refuses to replace a file another process holds open without
+    // sharing its deletion; when that file holds these bytes, a peer
+    // published them
+    match published {
+        Err(_) if holds(path, bytes).unwrap_or(false) => Ok(()),
+        published => published,
+    }
+}
+
+/// Where a publication stands when a test stops it: half its bytes in the
+/// locked staging file, or all of them with the file closed and not yet
+/// renamed into place.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Point {
+    Torn,
+    Staged,
+}
+
+#[cfg(test)]
+type Hook = Box<dyn FnMut(Point, &Path)>;
+
+#[cfg(test)]
+thread_local! {
+    static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) };
+}
+
+/// Calls `hook` at each [`Point`] of every publication on this thread, with
+/// the path being published.
+#[cfg(test)]
+pub(super) fn interrupt(hook: impl FnMut(Point, &Path) + 'static) {
+    HOOK.set(Some(Box::new(hook)));
+}
+
+#[cfg(test)]
+fn reached(point: Point, path: &Path) {
+    HOOK.with_borrow_mut(|hook| {
+        if let Some(hook) = hook {
+            hook(point, path);
+        }
+    });
 }

@@ -1,5 +1,6 @@
 //! The action cache over each host: complete results or misses.
 
+mod atomic;
 mod compilation;
 mod directory;
 mod interrupted;
