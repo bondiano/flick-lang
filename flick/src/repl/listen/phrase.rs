@@ -54,6 +54,7 @@ impl LineFlags {
     const SIGNATURE: u8 = 1 << 2;
     const TOP_EQ: u8 = 1 << 3;
     const TOP_EXPOSING: u8 = 1 << 4;
+    const PROVIDE_BODY: u8 = 1 << 5;
 
     fn set(&mut self, bit: u8) {
         self.0 |= bit;
@@ -84,12 +85,19 @@ impl LineInfo {
     }
 
     fn starts_continuation(&self) -> bool {
-        matches!(
-            self.first_code_kind,
-            Some(
-                K::Pipe | K::ElseKw | K::ThenKw | K::CatchKw | K::DerivingKw | K::WhereKw | K::InKw
+        self.flags.has(LineFlags::PROVIDE_BODY)
+            || matches!(
+                self.first_code_kind,
+                Some(
+                    K::Pipe
+                        | K::ElseKw
+                        | K::ThenKw
+                        | K::CatchKw
+                        | K::DerivingKw
+                        | K::WhereKw
+                        | K::InKw
+                )
             )
-        )
     }
 
     fn ends_with_open_continuation(&self) -> bool {
@@ -356,6 +364,7 @@ fn analyze_lines(source: &str) -> Vec<LineInfo> {
 
     let (tokens, _) = lex(source, FileId::new(0));
     let mut depth: usize = 0;
+    let mut pending_provide = false;
     let mut depth_recorded = vec![false; infos.len()];
     let mut sig_tokens: Vec<Vec<(K, &str)>> = vec![Vec::new(); infos.len()];
     let mut first_non_ws_kind: Vec<Option<K>> = vec![None; infos.len()];
@@ -401,6 +410,18 @@ fn analyze_lines(source: &str) -> Vec<LineInfo> {
 
         if !tok.kind.is_trivia() {
             if depth == 0 {
+                // A vertical provider list can return to column zero for its body.
+                if tok_start == infos[start_line].start_byte {
+                    if pending_provide && tok.kind == K::LBrace {
+                        infos[start_line].flags.set(LineFlags::PROVIDE_BODY);
+                    }
+                    pending_provide = false;
+                }
+                match tok.kind {
+                    K::ProvideKw => pending_provide = true,
+                    K::LBrace => pending_provide = false,
+                    _ => {}
+                }
                 if tok.kind == K::Eq {
                     infos[start_line].flags.set(LineFlags::TOP_EQ);
                 }

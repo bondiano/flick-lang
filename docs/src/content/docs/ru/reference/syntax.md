@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "45e46380412d0c9a"
+source_hash: "124ecfa15c39a092"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -281,7 +281,7 @@ false in when for yield do break continue
 | `scope` | Выполняет блок в новом регионе и при завершении освобождает полученные в нём ресурсы | `scope { File.read_all (File.open_scoped path) }` |
 | `defer` | Контекстное слово: регистрирует очистку в ближайшем явном `scope` на любое закрытие | `defer { close handle }` |
 | `errdefer` | Контекстное слово: регистрирует очистку в ближайшем явном `scope`, выполняемую только при сбое тела | `errdefer { rollback tx }` |
-| `provide` | Выполняет блок с сервисами, созданными слоем | `provide live { run user }` |
+| `provide` | Выполняет блок с указанными сервисами | `provide users, log { run user }` |
 | `ignore` | Отбрасывает результат промежуточного выражения | `ignore (Store.save user)` |
 
 `ignore` вычисляет свой аргумент и отбрасывает его значение. Если это
@@ -960,7 +960,8 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
-            | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "scope" [name] "{" block "}"
+            | "provide" expr { "," expr } [","] "{" block "}"
             | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // голова, которую импорт открывает как `plugin head`, с
@@ -1180,8 +1181,11 @@ let city_of user = user.address.?city
 `await e` вызывает `Awaitable.await e`.
 `task { … }` создаёт отложенное вычисление
 (см. [Значения вычислений и их выполнение](../../spec/02-computations/)).
-В `provide e { … }` скобка `{` завершает выражение
-перед блоком.
+
+После `provide` укажите один или несколько [слоёв или реализаций сервисов](../services/#слои-и-provide)
+через запятую. Каждый элемент можно записать с новой строки с отступом.
+Последняя запятая необязательна. Скобка `{` открывает тело блока, поэтому
+литерал записи заключайте в круглые скобки, как в `provide S ({ op = … }), live { … }`.
 
 Аргументы и тело блока плагина сохраняются как последовательности токенов, которые затем читает плагин (см.
 [плагины](../plugins/)). `cli "name" { … }` — блок плагина пакета `std`: он

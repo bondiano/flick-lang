@@ -34,3 +34,7 @@ let read result = result?
 fetch : String ->{} String
 foreign async fetch from "./fetch.mjs" "fetch"
 //~ FLICK-F001 @35:1-35:47 `foreign async` is now `foreign`
+
+later : (Unit ->{Async} Unit) ->{} Unit
+let later body = provide Layer.empty, Async ({}) { body () }
+//~ FLICK-E016 @39:39-39:49 `provide Async impl` takes a service, and `Async` is an effect

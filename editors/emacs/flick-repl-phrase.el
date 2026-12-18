@@ -45,6 +45,7 @@
   end
   (depth-at-start 0)
   (continued-token nil)
+  (starts-provide-body nil)
   (indent nil)
   (role 'blank)
   (first-code nil)
@@ -65,6 +66,7 @@
          (first-non-ws (make-vector num-lines nil))
          (tokens (flick-repl--scan-tokens source))
          (depth 0)
+         (pending-provide nil)
          (src-len (length source)))
     (dotimes (idx num-lines)
       (let ((bounds (aref lines idx)))
@@ -100,6 +102,15 @@
                 (aset first-non-ws sline kind)))
             (unless (memq kind '(ws newline comment doc))
               (when (= depth 0)
+                ;; A provider list can end with its opening brace back at column zero.
+                (when (= tstart (flick-repl--line-info-start info))
+                  (setf (flick-repl--line-info-starts-provide-body info)
+                        (and pending-provide (equal ttext "{")))
+                  (setq pending-provide nil))
+                (when (equal ttext "{") (setq pending-provide nil))
+                (when (and (equal ttext "provide")
+                           (not (equal (nth 3 (car (aref sig-tokens sline))) ".")))
+                  (setq pending-provide t))
                 (when (and (eq kind 'op) (string= ttext "="))
                   (setf (flick-repl--line-info-top-eq info) t))
                 (when (and (eq kind 'word) (string= ttext "exposing"))
@@ -150,7 +161,8 @@
 (defun flick-repl--starts-continuation-p (info)
   "Return non-nil if INFO begins with a continuation keyword/operator."
   (let ((tok (flick-repl--line-info-first-code info)))
-    (and tok (member (nth 3 tok) flick-repl--continuation-start-words))))
+    (or (flick-repl--line-info-starts-provide-body info)
+        (and tok (member (nth 3 tok) flick-repl--continuation-start-words)))))
 
 (defun flick-repl--ends-open-continuation-p (info)
   "Return non-nil if INFO ends with an open continuation operator/keyword."

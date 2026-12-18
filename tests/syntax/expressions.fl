@@ -127,6 +127,14 @@ let run id = provide (Layer.merge UsersLive LogLive) {
   "done"
 }
 
+let inline () = provide fake_terminal, File.node { read path }
+
+let vertical () = provide
+  fake_terminal,
+  File.node,
+  Log ({ info = print }),
+{ read path }
+
 query : Sql.Template Pg { user_id : UserId } Row
 let query = sql params {
   from user in Users
