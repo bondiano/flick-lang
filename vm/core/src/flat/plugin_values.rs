@@ -99,8 +99,8 @@ impl FlatHeap {
         // the program's bytes, or a buffer of another plugin or taken out
         let own = match mem::replace(bytes, ByteBuf::Owned(Vec::new())) {
             ByteBuf::Owned(own) => own,
-            ByteBuf::View(view) => match view.bytes() {
-                Ok(read) => read.to_vec(),
+            ByteBuf::View(mut view) => match view.take_bytes() {
+                Ok(read) => read,
                 Err(err) => {
                     *bytes = ByteBuf::View(view);
                     return Err(err);
@@ -164,4 +164,64 @@ impl FlatHeap {
 
 fn refused() -> Error {
     Error::Plugin("a value outside the value ABI `flick.vm-plugin@0.1.0` cannot cross".to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::plugins_buffers::Buffer;
+
+    /// A plugin that keeps the buffers it adopts.
+    #[derive(Default)]
+    struct Plugin(Mutex<Vec<Option<Vec<u8>>>>);
+
+    impl BufferHost for Plugin {
+        fn adopt(&self, bytes: &[u8]) -> Result<Buffer, Error> {
+            let mut buffers = self.0.lock().expect("buffers");
+            buffers.push(Some(bytes.to_vec()));
+            Ok(Buffer {
+                handle: u32::try_from(buffers.len() - 1).expect("few"),
+                len: u32::try_from(bytes.len()).expect("small"),
+            })
+        }
+
+        fn take(&self, buffer: Buffer) -> Result<Vec<u8>, Error> {
+            self.0.lock().expect("buffers")[buffer.handle as usize]
+                .take()
+                .ok_or_else(|| Error::Plugin("taken twice".to_owned()))
+        }
+
+        fn discard(&self, _handle: u32) {}
+    }
+
+    /// Native C FFI lends `Bytes` to C in place, and a callback may pass the
+    /// same value to plugins while C still reads it.
+    #[test]
+    fn lent_bytes_keep_their_address_while_they_cross_to_plugins() {
+        let one: Arc<dyn BufferHost> = Arc::new(Plugin::default());
+        let other: Arc<dyn BufferHost> = Arc::new(Plugin::default());
+        let mut flat = FlatHeap::new();
+        let own = flat.alloc_bytes(b"abc".to_vec());
+        let made = one.adopt(b"de").expect("adopts");
+        let viewed = flat
+            .from_plugin_value(PluginValue::Bytes(made), &one)
+            .expect("a view");
+        for (val, crossings, expected) in [
+            (own, [&one, &other], &b"abc"[..]),
+            (viewed, [&one, &one], &b"de"[..]),
+        ] {
+            // the lent argument holds a reference, so nothing moves to a plugin
+            let held = flat.dup(val).expect("dup");
+            let lent = flat.bytes_slice(held).expect("bytes").as_ptr();
+            for host in crossings {
+                let arg = flat.dup(held).expect("dup");
+                flat.to_plugin_value(arg, host).expect("crosses");
+                let now = flat.bytes_slice(held).expect("bytes");
+                assert_eq!(now, expected);
+                assert_eq!(now.as_ptr(), lent, "the lent buffer moved");
+            }
+        }
+    }
 }
