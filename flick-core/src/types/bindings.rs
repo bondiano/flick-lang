@@ -322,6 +322,7 @@ impl Checker<'_> {
             .pending_local_schemes
             .push((decl.range(), scheme.clone()));
         self.record_ir_local_scheme(decl.range(), &scheme);
+        self.note_region_binders(&scheme);
         let rec = parts.rec.then(|| {
             let rec = (!explicit).then(|| self.new_rec(name));
             self.cx.locals.push(Local {

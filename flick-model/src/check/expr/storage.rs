@@ -10,6 +10,7 @@ use super::{
 use crate::check::Inst;
 use crate::check::regions::{arg_caps, live_service};
 use crate::syntax::{Storage, StorageOwner};
+use crate::types::Kind;
 use flick_ir::StorageFieldMode;
 
 enum CheckedOwner {
@@ -27,7 +28,7 @@ impl CheckedOwner {
     }
 }
 
-fn state() -> Path {
+pub(in crate::check) fn state() -> Path {
     Path::new("$storage", "State")
 }
 
@@ -328,6 +329,16 @@ impl Checker<'_> {
                 }
                 if self.storage_region(s).is_ok() {
                     return self.infer(body);
+                }
+                // an arrow inferred without a signature: the region is a
+                // variable its state steps put on the arrow, and (Let-Gen)
+                // quantifies it, so each call supplies the caller's region
+                if self.stage_bound.is_none() {
+                    let region = self.fresh_inst(&Kind::Region);
+                    self.tyvars.push((s.clone(), region));
+                    let result = self.infer(body);
+                    self.tyvars.pop();
+                    return result;
                 }
                 error("Storage", "a local-state parameter requires a local arrow")
             }

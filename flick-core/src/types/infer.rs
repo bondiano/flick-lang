@@ -6,6 +6,7 @@ use std::mem;
 
 use super::Checker;
 use super::convert::is_type;
+use super::local_storage::RegionName;
 use super::regions::Held;
 use super::ty::Type;
 use super::typing::Ref;
@@ -938,41 +939,16 @@ impl<'c> Checker<'c> {
         if inferred && let Some(stage) = stages.last_mut() {
             stage.1 = Self::stage_effects(&inner);
         }
-        if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
-            let resolved = self.store.resolve(region);
-            let is_borrow =
-                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
-            let is_enclosing = self
-                .cx
-                .stage
-                .storage
-                .bound
-                .iter()
-                .any(|b| self.store.resolve(b) == resolved);
-            if !is_borrow && !is_enclosing {
-                self.typing
-                    .storage_helpers
-                    .insert(node.range(), self.storage_region_name(&resolved));
-            }
-        } else if let Some(region) = stages.iter().find_map(|(param, _)| {
-            let shape = self.storage_shape(param)?;
-            let region = shape.region()?;
-            let resolved = self.store.resolve(region);
-            let is_borrow =
-                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
-            (!is_borrow
-                && !self
-                    .cx
-                    .stage
-                    .storage
-                    .bound
-                    .iter()
-                    .any(|b| self.store.resolve(b) == resolved))
-            .then_some(resolved)
-        }) {
-            self.typing
-                .storage_helpers
-                .insert(node.range(), self.storage_region_name(&region));
+        let regions = match stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
+            Some(region) => vec![region.clone()],
+            None => (stages.iter())
+                .filter_map(|(param, _)| self.storage_shape(param)?.region().cloned())
+                .collect(),
+        };
+        if !regions.is_empty() {
+            let enclosing = self.cx.stage.storage.bound.clone();
+            let helper = RegionName::Helper { regions, enclosing };
+            self.cx.region_names.push((node.range(), helper));
         }
         self.cx.regions.defer_owners.pop();
         self.leave_apart();
