@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::matching::{Match, Subst, match_type_for_vars};
-use super::solve::{ClosedGivens, Outcome, QuantGiven};
+use super::solve::{ClosedGivens, EvidenceTrust, Outcome, QuantGiven, is_held};
 use super::solve_support::ImproveTrial;
 use super::{split, vars};
 use crate::types::Checker;
@@ -29,6 +29,8 @@ pub(super) enum FdAnalysis<'a> {
         /// True when only global instances participated (no quantified givens).
         globals_only: bool,
         global_names: Vec<String>,
+        /// True when a dictionary a matched value holds participated.
+        held: bool,
     },
     /// No FD contradiction; holds ready improvements and whether any FD has a
     /// potentially-conflicting `Unknown` candidate that should block premature
@@ -308,11 +310,17 @@ impl Checker<'_> {
         let mut paths = Vec::with_capacity(conflicts.len());
         let mut global_names = Vec::new();
         let mut globals_only = true;
+        let mut held = false;
         for src in conflicts.into_values() {
             match src {
                 FdSource::Quant(_, q) => {
                     globals_only = false;
-                    paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
+                    held |= is_held(&q.base);
+                    paths.push(if q.trust == EvidenceTrust::Coherent {
+                        format!("quantified constraint `{}`", self.show_quant(q))
+                    } else {
+                        self.show_quant_conflict_path(q)
+                    });
                 }
                 FdSource::Instance(_, inst) => {
                     global_names.push(inst.name.clone());
@@ -326,6 +334,7 @@ impl Checker<'_> {
             paths,
             globals_only,
             global_names,
+            held,
         }
     }
 

@@ -3,7 +3,7 @@
 //! back offline from a directory store.
 
 mod checkouts;
-mod codec;
+pub(super) mod codec;
 mod foreign;
 mod golden;
 mod lineages;

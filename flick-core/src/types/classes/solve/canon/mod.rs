@@ -96,7 +96,7 @@ pub(super) fn evidence_trust(dict: &Dict) -> EvidenceTrust {
 }
 
 /// Whether `dict` depends on a dictionary a matched value holds.
-pub(super) fn is_held(dict: &Dict) -> bool {
+pub(in crate::types::classes) fn is_held(dict: &Dict) -> bool {
     match dict {
         Dict::Field(_) => true,
         Dict::Super { dict, .. } | Dict::Lambda { body: dict, .. } => is_held(dict),

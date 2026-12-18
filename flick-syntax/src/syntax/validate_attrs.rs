@@ -1,11 +1,11 @@
 //! Validation for core compiler attributes (`@lang`, `@derive`, `@maker`,
-//! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@implicit`, `@when` and
-//! `@export`).
+//! `@cell`, `@label`, `@owner`, `@sync`, `@stores`, `@implicit`, `@when`,
+//! `@export` and `@inline`).
 //! Backend-declared type-form attributes (such as `@ts` or `@go`) and unknown
 //! attribute errors are validated by the checker against the active backend's
 //! descriptor.
 
-use super::attr::attr_parts;
+use super::attr::{attr_parts, inline_hint};
 use super::cst::Node;
 use super::export_attr;
 use super::heads::{CHECKED_BY, INVARIANT_OF};
@@ -36,8 +36,8 @@ pub(super) enum Placement {
 /// one whose operations run at once, `@ts` gives a type its TypeScript
 /// form, `@stores` marks a foreign or native type whose values store functions
 /// (data with hidden storage), `@implicit` a conversion instance,
-/// `@when` a module condition, and `@export "name"` a host-named
-/// top-level function export.
+/// `@when` a module condition, `@export "name"` a host-named
+/// top-level function export, and `@inline` a hint for a top-level function.
 #[allow(clippy::too_many_lines)]
 pub(super) fn check(
     src: &str,
@@ -62,6 +62,29 @@ pub(super) fn check(
         return;
     }
     let next = before.map(|n| n.kind);
+    if let Some(hint) = inline_hint(node, src) {
+        // the checker rejects a field, a constructor or a declaration that is no function
+        let placed = matches!(placement, Placement::Variant | Placement::RecordField)
+            || (top_level
+                && next.map_or(allow_trailing_attribute, |kind| {
+                    !matches!(
+                        kind,
+                        K::ModuleHeader | K::ImportDecl | K::InlineModuleDecl | K::ModuleApplyDecl
+                    )
+                }));
+        let message = match hint {
+            Err(why) => why,
+            Ok(_) if placed => return,
+            Ok(_) => "`@inline` belongs before a top-level function",
+        };
+        let (start, end) = node.range();
+        errors.push(Diagnostic::error(
+            codes::S032,
+            message,
+            Span::new(file, start, end),
+        ));
+        return;
+    }
     let args: Vec<(K, &str)> = node
         .child_tokens()
         .filter(|t| t.start >= parts.name_end)
@@ -223,6 +246,52 @@ mod tests {
             .filter(|d| d.code == codes::S014)
             .map(|d| d.message)
             .collect()
+    }
+
+    #[test]
+    fn inline_takes_one_mode_before_a_top_level_declaration() {
+        let inline = |src: &str| -> Vec<(u32, u32)> {
+            parse(src, FileId::default())
+                .diagnostics
+                .into_iter()
+                .filter(|d| d.code == codes::S032)
+                .filter_map(|d| d.span.map(|s| (s.start, s.end)))
+                .collect()
+        };
+        for ok in [
+            "@inline\nf : Int -> Int\nlet f x = x\n",
+            "@inline always\n@export \"f\"\nlet f x = x\n",
+            "f : Int -> Int\n@inline never\nlet f x = x\n",
+            "rec {\n  @inline\n  let f x = x\n}\n",
+            // the checker rejects these targets with the other declarations
+            "@inline\ntype T = A\n",
+            "type T = @inline A | B\n",
+            "type R = R {\n  @inline\n  x : Int\n}\n",
+            "@inline.hot sometimes\nlet f x = x\n",
+        ] {
+            assert_eq!(inline(ok), [], "{ok}");
+        }
+        for (bad, span) in [
+            ("@inline sometimes\nlet f x = x\n", (0, 17)),
+            ("@inline always never\nlet f x = x\n", (0, 20)),
+            ("@inline 2\nlet f x = x\n", (0, 9)),
+            ("@inline\nmodule App.M exposing (..)\n", (0, 7)),
+            (
+                "module App.M exposing (..)\n@inline\nmodule Inner exposing (f) =\n  let f x = x\n",
+                (27, 34),
+            ),
+            (
+                "module App.M exposing (..)\n@inline\nimport List\n",
+                (27, 34),
+            ),
+            (
+                "instance Show Int =\n  @inline\n  let show _ = \"\"\n",
+                (22, 29),
+            ),
+            ("let f x = x\n@inline\n", (12, 19)),
+        ] {
+            assert_eq!(inline(bad), [span], "{bad}");
+        }
     }
 
     #[test]

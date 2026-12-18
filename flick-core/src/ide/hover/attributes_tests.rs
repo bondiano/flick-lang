@@ -228,3 +228,29 @@ fn attribute_hover_explains_export_host_name() {
     assert!(markdown.contains("validates the host name"), "{markdown}");
     assert_eq!(range, (name, name + 12));
 }
+
+#[test]
+fn attribute_hover_explains_inline_and_keeps_the_function_docs() {
+    let source = "module App.Main exposing (inc)\n\n/// Adds one.\n@inline always\n@export \"inc\"\ninc : Int -> Int\nlet inc x = x + 1\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let start = u32::try_from(source.find("@inline").expect("@inline")).expect("small");
+    let (markdown, range) = ide.hover(file, start + 1).expect("@inline");
+    assert!(
+        markdown.contains("```flick\n@inline always\n```"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("`@inline never` keeps calls"),
+        "{markdown}"
+    );
+    assert_eq!(range, (start, start + 7));
+    let mode = u32::try_from(source.find("always").expect("mode")).expect("small");
+    let (markdown, range) = ide.hover(file, mode + 1).expect("mode");
+    assert!(markdown.contains("size heuristic"), "{markdown}");
+    assert_eq!(range, (mode, mode + 6));
+    let name = u32::try_from(source.find("inc x").expect("let")).expect("small");
+    let (markdown, _) = ide.hover(file, name).expect("inc");
+    assert!(markdown.contains("Adds one."), "{markdown}");
+}

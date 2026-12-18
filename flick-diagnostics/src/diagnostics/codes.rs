@@ -38,6 +38,7 @@ codes! {
     S024 = Syntax 24, "an expression section whose holes name no function";
     S030 = Syntax 30, "`use` without statements after it";
     S031 = Syntax 31, "`use` in a `do` block or `for` clauses";
+    S032 = Syntax 32, "malformed or misplaced `@inline` attribute";
     R001 = Resolve 1, "module name does not match the file path";
     R002 = Resolve 2, "two files declare the same module";
     R003 = Resolve 3, "unknown module";
@@ -171,6 +172,8 @@ codes! {
     T109 = Types 109, "reading a non-duplicable value through shared or aliased storage";
     T110 = Types 110, "effect continuation `resume` duplicates or drops live ownership obligations";
     T111 = Types 111, "invalid erased witness annotation, argument, or runtime use";
+    T112 = Types 112, "duplicate or conflicting `@inline` hints on one function";
+    T113 = Types 113, "`@inline` on a declaration that is not a Flick function with a body";
     T114 = Types 114, "evidence a matched constructor holds conflicts with other evidence";
     T116 = Types 116, "a quantified constraint premise beyond rank 2";
     E001 = Effects 1, "runtime call in a pure position";

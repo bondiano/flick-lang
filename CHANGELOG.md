@@ -6,6 +6,13 @@ break programs.
 
 ## Unreleased
 
+- `@inline`, `@inline always` and `@inline never` before the signature or the
+  `let` of a top-level Flick function are checked hints, no longer unknown
+  attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
+  second hint of one function `FLICK-T112`, and a hint before a declaration
+  that is no Flick function with a body `FLICK-T113`. A plugin can no longer
+  declare an attribute named `inline`. The hint does not change generated code
+  yet.
 - A GADT constructor context may hold a quantified constraint,
   `| (forall a. Eq a => Eq (f a)) => K (f Int) : T f`: building the value
   stores a dictionary function, and a branch on it assumes the constraint.

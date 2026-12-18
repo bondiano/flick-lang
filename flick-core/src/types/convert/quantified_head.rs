@@ -134,15 +134,15 @@ fn levels<'n>(mut node: &'n Node, text: &'n str) -> (Vec<Level<'n>>, &'n Node) {
             });
             return (out, node);
         };
-        let (premises, head) = if body.kind == K::ConstrainedType {
-            let parts: Vec<&Node> = body.nodes().collect();
-            match parts[..] {
-                [premises, head] => (flat_premises(premises), unparen(head)),
-                _ => (Vec::new(), body),
-            }
-        } else {
-            (Vec::new(), unparen(body))
-        };
+        // consecutive contexts `P => Q => H` are premises of one level
+        let mut premises = Vec::new();
+        let mut head = unparen(body);
+        while head.kind == K::ConstrainedType {
+            let parts: Vec<&Node> = head.nodes().collect();
+            let [ps, h] = parts[..] else { break };
+            premises.extend(flat_premises(ps));
+            head = unparen(h);
+        }
         out.push(Level { binders, premises });
         if head.kind != K::ForallType {
             return (out, head);
@@ -177,14 +177,20 @@ fn flat_text(levels: &[Level<'_>], head: &Node, text: &str) -> Option<String> {
             for t in p.tokens().into_iter().filter(|t| t.kind == K::Ident) {
                 names.insert(t.text(text));
             }
-            premises.push(slice(p, text));
+            premises.push((slice(p, text), p.kind));
         }
     }
     let binders = binders.join(" ");
     let head = slice(head, text);
     Some(match premises[..] {
         [] => format!("forall {binders}. {head}"),
-        [one] => format!("forall {binders}. {one} => {head}"),
-        _ => format!("forall {binders}. ({}) => {head}", premises.join(", ")),
+        // a quantified premise keeps its parentheses, or its `forall` would
+        // take the head as well
+        [(one, K::ForallType)] => format!("forall {binders}. ({one}) => {head}"),
+        [(one, _)] => format!("forall {binders}. {one} => {head}"),
+        _ => {
+            let written: Vec<&str> = premises.iter().map(|(p, _)| *p).collect();
+            format!("forall {binders}. ({}) => {head}", written.join(", "))
+        }
     })
 }

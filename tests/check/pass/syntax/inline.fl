@@ -1,0 +1,58 @@
+module App.Inline exposing (
+  inc,
+  add_two,
+  add_three,
+  count,
+  classify,
+  is_even,
+  is_odd,
+  hypot,
+  doubled,
+)
+
+import Float
+
+/// Adds one.
+@inline
+inc : Int -> Int
+let inc x = x + 1
+
+@inline always
+@export "addTwo"
+add_two : Int -> Int
+let add_two x = x + 2
+
+@export "addThree"
+add_three : Int -> Int
+@inline never
+let add_three x = x + 3
+
+@inline always
+count : Int -> Int
+let rec count n = if n <= 0 then 0 else count (n - 1)
+
+@inline never
+classify : Int -> String
+let classify = fun
+  | 0 -> "zero"
+  | _ -> "many"
+
+rec {
+  @inline
+  is_even : Int -> Bool
+  let is_even n = if n == 0 then true else is_odd (n - 1)
+
+  is_odd : Int -> Bool
+  @inline never
+  let is_odd n = if n == 0 then false else is_even (n - 1)
+}
+
+// a selected native override still wins over the Flick body
+@inline
+hypot : Float -> Float -> Float
+let hypot a b = Float.sqrt (a * a + b * b)
+  @native "Math.hypot" when js
+
+@inline always
+doubled : Int -> Int
+let doubled = (* 2)

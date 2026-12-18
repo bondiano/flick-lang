@@ -243,3 +243,45 @@ fn a_nested_head_that_would_capture_a_name_has_no_fix() {
     assert_eq!(nested.len(), 1, "{diagnostics:?}");
     assert!(nested[0].fixes.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn the_flat_form_keeps_a_quantified_premise_in_parentheses() {
+    let text = "module App.Nest exposing (..)\n\n\
+        nested : (forall a. (forall c. Eq c => Eq (f c)) => forall b. Eq (t f a b)) => t List Int Int -> Bool\n\
+        let nested _ = true\n";
+    let (fixed, left) = fix_nested(text);
+    assert_eq!(
+        fixed,
+        "module App.Nest exposing (..)\n\n\
+        nested : (forall a b. (forall c. Eq c => Eq (f c)) => Eq (t f a b)) => t List Int Int -> Bool\n\
+        let nested _ = true\n"
+    );
+    assert_eq!(left, Vec::new(), "{fixed}");
+}
+
+#[test]
+fn consecutive_contexts_do_not_hide_a_nested_head() {
+    let text = "module App.Nest exposing (..)\n\n\
+        nested : (forall a. Eq a => Show a => forall b. Eq (f a b)) => f Int Int -> Bool\n\
+        let nested _ = true\n";
+    let (fixed, left) = fix_nested(text);
+    assert_eq!(
+        fixed,
+        "module App.Nest exposing (..)\n\n\
+        nested : (forall a b. (Eq a, Show a) => Eq (f a b)) => f Int Int -> Bool\n\
+        let nested _ = true\n"
+    );
+    assert_eq!(left, Vec::new(), "{fixed}");
+}
+
+#[test]
+fn a_rank_two_premise_counts_repeated_variables_in_its_head_only() {
+    // `f` occurs twice in the premise, once in its assumed premise
+    let text = r"
+module App.Repeat exposing (..)
+
+check : (forall a. (forall b. Eq (f b) => Eq (g (f b))) => Eq (t g f a)) => t g f Int -> Bool
+let check _ = true
+";
+    assert_eq!(errors(&check_all(&[("App.Repeat", text)]).0), Vec::new());
+}
