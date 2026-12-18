@@ -104,9 +104,14 @@ fn laid_out(written: &str, replacement: String) -> String {
     let mut out = String::with_capacity(replacement.len() + pad.len());
     for (at, c) in replacement.char_indices() {
         out.push(c);
-        let next = replacement[at + 1..].chars().next();
         // a blank line stays blank
-        if c == '\n' && !matches!(next, None | Some('\n' | '\r')) && !quoted(at) {
+        if c == '\n'
+            && !matches!(
+                replacement[at + 1..].chars().next(),
+                None | Some('\n' | '\r')
+            )
+            && !quoted(at)
+        {
             out.push_str(&pad);
         }
     }

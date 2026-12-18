@@ -108,6 +108,11 @@ counted : String ->{Store} Int
 let counted =
   (Store.load _1 + List.length (List.map (_ * 2) [1]) catch
   | Missing _ -> 0)
+
+priced : String ->{Store} Int
+let priced =
+  (Store.load _1 catch // the café's price
+  | Missing _ -> 0)
 ";
 
 /// `CAUGHT` after the action at `needle` plus one whose title ends with
@@ -140,6 +145,14 @@ fn a_section_over_several_lines_keeps_its_layout_as_a_function() {
     let fixed = caught("(Store.load _1 +", "` and the sections in it as functions");
     assert!(
         fixed.contains("(List.map (fun x1 -> x1 * 2) [1]) catch\n                     | Missing"),
+        "{fixed}"
+    );
+    // a line may hold a character wider than a byte
+    let fixed = caught("(Store.load _1 catch // the", "` as a function");
+    assert!(
+        fixed.contains(
+            "(fun x -> Store.load x catch // the café's price\n          | Missing _ -> 0)"
+        ),
         "{fixed}"
     );
 }
