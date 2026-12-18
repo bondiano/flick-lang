@@ -198,13 +198,19 @@ e2e-go-platform:
 # The compiler in the `e2e` profile, built as a dependency of its own tests:
 # their dev-dependencies turn on features of the compiler's crates, so a plain
 # `cargo build -p flick` is another build, which the suites would then redo
-e2e-compiler:
+e2e-cli:
     cargo build -p flick --profile e2e --test e2e
+
+e2e-compiler: e2e-cli
     cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
 # packages, the runtime and the `.d.ts` importer
-e2e-prepare: e2e-compiler
+e2e-prepare: e2e-compiler e2e-js-prepare
+
+# Documentation uses the CLI and the browser VM. Building the standalone
+# desktop runtime here takes time away from Playwright on the CI runner.
+e2e-js-prepare: e2e-cli
     pnpm install --frozen-lockfile
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
@@ -220,7 +226,7 @@ e2e-js-packages: e2e-prepare
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --workspace-concurrency=1 test
 
 # Check the full JS workspace, then test the docs package and built site.
-e2e-docs: docs-wasm e2e-prepare
+e2e-docs: docs-wasm e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
