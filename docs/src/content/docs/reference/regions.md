@@ -122,6 +122,10 @@ over that copy. The cell `c` and a closure that retains it must stay in
 the block. Putting the cell in a record or hiding its type in a constructor
 preserves this restriction.
 
+Flick does not infer a `mut` block: local state used outside a block or a
+`->{mut s}` arrow is `FLICK-E001`, and implicit region insertion is
+[deferred](../../contributing/implementation-decisions/#resolutions-of-gaps-in-the-specification).
+
 ### Local state that fails
 
 `mut s` is an element of a row of services, so a local arrow may also fail:

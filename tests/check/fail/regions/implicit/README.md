@@ -180,5 +180,7 @@ proves insufficient. Its form for local helpers first needs #2191.
 
 ## Decision
 
-Pending: the adopt, defer or reject decision is recorded in
+**Deferred.** The explicit `mut` block stays the only form, and R2 and R3
+are dropped. R1 returns only together with a safe fix on `FLICK-E001` that
+writes its block into the source (#2197). The decision is recorded in
 [implementation decisions](../../../../../docs/src/content/docs/contributing/implementation-decisions.md).
