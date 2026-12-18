@@ -238,9 +238,9 @@ pub struct State {
     /// Constraints assumed at this point: of the signature being checked,
     /// of an instance, of an enclosing higher-rank `forall`.
     pub givens: Vec<Type>,
-    /// Recorded assumptions that still named unsolved types, with where
-    /// they were recorded: named again once the module is solved.
-    pub(in crate::types) pending_givens: Vec<(Range, Vec<Type>)>,
+    /// The dictionary names of assumptions that entered scope naming types
+    /// not solved yet: their uses keep the name their binder has.
+    pub(in crate::types) given_names: Vec<(Type, String)>,
     /// Named dictionaries supplied by static module parameters.
     pub local: Vec<(Type, Dict)>,
     pub evidence: Vec<(Span, Dict)>,
