@@ -170,3 +170,95 @@ fn affected_runs_the_suites_an_edit_reaches() {
     );
     assert!(stderr.contains("tests of rev 2 failed"), "{stderr}");
 }
+
+/// A project whose `App.Calc` is in the library `calc` it depends on by
+/// path, with `main` as `App.Main`, the suites of the first test, and the
+/// markers they leave.
+fn with_library(name: &str, main: &str) -> (PathBuf, [PathBuf; 2]) {
+    let app = APP.replacen(
+        "\n[project]",
+        "calc = { path = \"../lib\" }\n\n[project]",
+        1,
+    );
+    let lib = "schema-version = 1\n\n[package]\nname = \"calc\"\nversion = \"0.1.0\"\n\n[project]\nkind = \"lib\"\n";
+    let dir = project(name, &[]);
+    let markers = [dir.join("double.marker"), dir.join("triple.marker")];
+    let files = [
+        ("app/flick.toml", app),
+        ("app/src/App/Main.fl", main.to_owned()),
+        (
+            "app/test/App/DoubleTest.fl",
+            suite("DoubleTest", "double", 4, &markers[0]),
+        ),
+        (
+            "app/test/App/TripleTest.fl",
+            suite("TripleTest", "triple", 6, &markers[1]),
+        ),
+        ("lib/flick.toml", lib.to_owned()),
+        ("lib/src/App/Calc.fl", calc("n * 3")),
+    ];
+    for (path, content) in files {
+        fs::create_dir_all(dir.join(path).parent().expect("parent")).expect("dir");
+        fs::write(dir.join(path), content).expect("write");
+    }
+    (dir, markers)
+}
+
+/// A revision takes in the edits of a library with the project modules
+/// importing it, and the suites reaching what changed run.
+#[test]
+fn a_path_dependency_edit_runs_the_suites_that_use_it() {
+    let main = |extra: &str| {
+        format!(
+            "module App.Main exposing (main, six)\n\nimport App.Calc\n\nsix : Int\nlet six = App.Calc.triple 2\n\nmain : Unit -> Unit\nlet main () = (){extra}\n"
+        )
+    };
+    let (dir, markers) = with_library("repl_test_affected_dependency", &main(""));
+    let markers = [&markers[0], &markers[1]];
+    let mut repl = Repl::start(&dir.join("app"));
+    repl.run("let kept = 41", "kept + 1", "42 : Int");
+    affected_run(&mut repl, "42 : Int");
+    assert_eq!(ran(&markers), [true, true]);
+
+    // a project edit makes the next revision, which recompiles the library
+    fs::write(dir.join("lib/src/App/Calc.fl"), calc("n * 3 + 1")).expect("break triple");
+    let main_path = dir.join("app/src/App/Main.fl");
+    fs::write(&main_path, main("\n\nlet unused = 1")).expect("edit main");
+    repl.run(":reload", "kept", "41 : Int");
+    let (header, broken) = affected_run(&mut repl, "41 : Int");
+    assert_eq!(
+        header,
+        "tests of rev 2\naffected by the change from rev 1:\n  App.TripleTest: App.Calc.triple changed (App.TripleTest.tests ← App.Calc.triple)\nnot affected: App.DoubleTest\n"
+    );
+    assert_eq!(ran(&markers), [false, true]);
+    assert_eq!(broken["App.TripleTest > triple"], "failed", "{broken:?}");
+    repl.quit();
+}
+
+/// A library module only the tests import is read from disk, which no
+/// revision pins: a suite reaching it runs every suite.
+#[test]
+fn a_library_module_only_the_tests_import_runs_every_suite() {
+    let (dir, markers) = with_library("repl_test_affected_unpinned", MAIN);
+    let markers = [&markers[0], &markers[1]];
+    let mut repl = Repl::start(&dir.join("app"));
+    repl.run("let kept = 41", "kept + 1", "42 : Int");
+    affected_run(&mut repl, "42 : Int");
+    assert_eq!(ran(&markers), [true, true]);
+
+    fs::write(dir.join("lib/src/App/Calc.fl"), calc("n * 3 + 1")).expect("break triple");
+    let main = format!("{MAIN}\nlet unused = 1\n");
+    fs::write(dir.join("app/src/App/Main.fl"), main).expect("edit main");
+    repl.run(":reload", "kept", "41 : Int");
+    let (header, outcomes) = affected_run(&mut repl, "41 : Int");
+    assert_eq!(
+        header,
+        "tests of rev 2\nevery suite: App.DoubleTest reaches App.Calc.double of the library calc, which only the tests load: no revision pins it\n"
+    );
+    assert_eq!(ran(&markers), [true, true]);
+    assert_eq!(
+        outcomes["App.TripleTest > triple"], "failed",
+        "{outcomes:?}"
+    );
+    repl.quit();
+}

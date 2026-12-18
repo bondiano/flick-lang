@@ -13,6 +13,7 @@ use super::deps::{each_reference, item_names};
 use super::{ProjectRevision, Session};
 use crate::project::{Compilation, normalize};
 use crate::source::{FileId, Span};
+use crate::types::official_package_of;
 
 /// A definition by module and name.
 type Def = (String, String);
@@ -56,7 +57,7 @@ impl Session {
         };
         let mut present = BTreeSet::new();
         for compiled in &compilation.modules {
-            if compiled.name.starts_with("Repl.") || compiled.test || compiled.package.is_some() {
+            if compiled.name.starts_with("Repl.") || compiled.test {
                 continue;
             }
             present.insert(compiled.name.as_str());
@@ -121,6 +122,13 @@ impl Session {
                 seeds.extend(names.map(|name| (module.name.clone(), name)));
             }
         }
+        // the revision pins the library modules it loaded; those only the
+        // tests import come from disk, with no revision to compare them to
+        let unfollowed: BTreeMap<_, _> = (compilation.modules.iter())
+            .filter(|m| !self.loaded_modules.contains_key(&m.name))
+            .filter_map(|m| Some((m.name.as_str(), m.package.as_deref()?)))
+            .filter(|(module, package)| self.editable(package, module))
+            .collect();
         let mut suites: Vec<_> = (compilation.modules.iter())
             .filter(|m| m.test && m.interface.exports_value("tests"))
             .filter(|m| compilation.module_available(&m.name))
@@ -140,6 +148,15 @@ impl Session {
                     "{} reaches {}, which is foreign: outside Flick",
                     suite.name,
                     graph.label(foreign)
+                ));
+            }
+            if let Some((def, library)) =
+                (reached.order.iter()).find_map(|def| Some((def, unfollowed.get(def.0.as_str())?)))
+            {
+                return every(format!(
+                    "{} reaches {} of the library {library}, which only the tests load: no revision pins it",
+                    suite.name,
+                    graph.label(def)
                 ));
             }
             let reason = if change.tests.contains(&normalize(&suite.path)) {
@@ -167,6 +184,19 @@ impl Session {
         AffectedTests {
             suites: Some(selected),
             explanation,
+        }
+    }
+}
+
+impl Session {
+    /// Whether the library `package`, which has `module`, may change on
+    /// disk: a path dependency, or one the manifest does not pin that is
+    /// not official.
+    fn editable(&self, package: &str, module: &str) -> bool {
+        let dependencies = &self.project.config.dependencies;
+        match dependencies.iter().find(|d| d.name == package) {
+            Some(dependency) => dependency.path().is_some(),
+            None => official_package_of(module).is_none(),
         }
     }
 }

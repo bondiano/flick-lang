@@ -425,7 +425,10 @@ backends:
   its seed, filter and timeouts included. Every suite runs, and the run says
   why, when the change cannot be followed: on the first accepted revision,
   after a full reload, when the types, constructors or foreign code of a
-  module changed, and when a suite reaches foreign code of the project.
+  module changed, when a suite reaches foreign code of the project, and when
+  it reaches a module of a path dependency, or of a library the manifest does
+  not pin, that only the tests import: the revision pins the library modules
+  it loaded, and those the tests read from disk.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
   tasks when the replacement scheme subsumes the old one); `:set redef-mode
