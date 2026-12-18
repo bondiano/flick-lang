@@ -84,7 +84,7 @@ impl fmt::Display for FfiLinkError {
             ),
             FfiLinkErrorKind::UnsupportedTarget => write!(
                 f,
-                "native C binding `{}` requires the `ffi` feature on a Unix `flick-vm` target",
+                "native C binding `{}` requires the `ffi` feature on a native `flick-vm` target",
                 self.binding
             ),
             FfiLinkErrorKind::MissingLibrary {
@@ -254,7 +254,7 @@ impl LinkedFfi {
         };
         let Some(inner) = self.inner.as_ref() else {
             return Err(Error::NativeFfi(format!(
-                "native C binding `{}.{}` requires the `ffi` feature on a Unix `flick-vm` target",
+                "native C binding `{}.{}` requires the `ffi` feature on a native `flick-vm` target",
                 spec.module, spec.name
             )));
         };

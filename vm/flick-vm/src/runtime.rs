@@ -160,7 +160,7 @@ impl Runtime {
         if bridge {
             services |= Service::HostBridge.bit();
         }
-        if bridge && cfg!(unix) {
+        if bridge {
             services |= Service::NativeFfi.bit();
         }
         if plugins {

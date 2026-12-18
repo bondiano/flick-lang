@@ -91,13 +91,12 @@ function inspect(runtime, distribution, features) {
   assert.equal(features.includes("native-host"), !mobile);
   assert.equal(features.includes("ffi"), !mobile);
   assert.deepEqual(features.filter(f => f.startsWith("dist-")), ["dist-" + distribution]);
-  const services = mobile ? [] : ["native-host", "host-bridge"];
+  const services = mobile ? [] : ["native-host", "host-bridge", "native-ffi"];
   for (const feature of ["graphics", "window"]) {
     assert.equal(features.includes(feature), window);
   }
   if (window) services.push("graphics", "window", "input");
   if (listener) services.push("http-listener");
-  if (!mobile && process.platform !== "win32") services.push("native-ffi");
   assert.deepEqual(info.services.sort(), services.sort());
   console.log(distribution, info.services.join(", "));
   return [info.host_abi, info.compiler_hash, info.image_format, info.memory_ir_hash];

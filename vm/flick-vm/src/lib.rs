@@ -48,8 +48,8 @@ pub(crate) fn ensure_host_installed() {
 }
 
 /// Returns `true` when this `flick-vm` build supports in-process native C FFI
-/// (`dlopen` + `libffi` on Unix targets).
+/// (`libloading` + `libffi` on Linux, macOS and Windows).
 #[must_use]
 pub const fn is_ffi_enabled() -> bool {
-    cfg!(all(feature = "ffi", unix, not(target_arch = "wasm32")))
+    cfg!(all(feature = "ffi", not(target_arch = "wasm32")))
 }
