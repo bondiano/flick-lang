@@ -1,0 +1,153 @@
+// Accepted handoffs of exclusive `Owned` storage through bindings,
+// destructuring, `let ... else`, loops, partial application, one-shot
+// closures, records and branch joins.
+module App.OwnedMoves exposing (..)
+
+type alias Counter = { name : String; mut count : Int }
+
+type alias Slot = { tag : Int; box : Owned Counter }
+
+fresh : String ->{} Owned Counter
+let fresh name = { name = name; count = 0 }
+
+take_owned : Owned Counter ->{} Int
+let take_owned o =
+  o.count = o.count + 1
+  o.count
+
+bump : Owned Counter ->{} Owned Counter
+let bump o =
+  o.count = o.count + 1
+  o
+
+take_with : Owned Counter -> Int ->{} Int
+let take_with o n = take_owned o + n
+
+split : Owned Counter ->{} (Owned Counter, Int)
+let split o = (o, 1)
+
+try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+let try_bump ok o = if ok then Ok (bump o) else Err o
+
+run_once : Once (Unit ->{} Int) ->{} Int
+let run_once f = f ()
+
+// A fresh owner moves to a new binding and is used through it.
+fresh_move : Unit ->{} Int
+let fresh_move () =
+  let a = fresh "a"
+  let b = a
+  b.count = 2
+  take_owned b
+
+// Destructuring a result hands the owner to the pattern variable.
+destructure_tuple : Unit ->{} Int
+let destructure_tuple () =
+  let (o, n) = split (fresh "t")
+  take_owned o + n
+
+destructure_record : Unit ->{} Int
+let destructure_record () =
+  let slot : Slot = { tag = 3; box = fresh "r" }
+  let { tag; box } = slot
+  take_owned box + tag
+
+// `let ... else` binds the owner on the matching path; the fallback holds none.
+let_else_owner : Option (Owned Counter) ->{} Int
+let let_else_owner maybe =
+  let Some o = maybe else 0
+  take_owned o
+
+// A loop-carried owner is replaced before every back-edge; a loop-local one
+// is consumed in its own iteration.
+loop_carried : Int ->{} Int
+let loop_carried n =
+  let mut cur = fresh "loop"
+  let mut i = 0
+  while i < n do {
+    cur = bump cur
+    i = i + 1
+  }
+  take_owned cur
+
+loop_local : Int ->{} Int
+let loop_local n =
+  let mut i = 0
+  let mut total = 0
+  while i < n do {
+    let o = fresh "each"
+    total = total + take_owned o
+    i = i + 1
+  }
+  total
+
+// Partial application captures the owner in a one-shot callable.
+partial_once : Unit ->{} Int
+let partial_once () =
+  let g = take_with (fresh "p")
+  g 4
+
+// A one-shot closure captures the owner and runs once.
+capture_once : Unit ->{} Int
+let capture_once () =
+  let o = fresh "c"
+  run_once (fun () -> take_owned o)
+
+// Packing the owner into a record moves it; the record carries it on.
+pack_record : Unit ->{} Int
+let pack_record () =
+  let o = fresh "k"
+  let slot : Slot = { tag = 1; box = o }
+  let { tag; box } = slot
+  take_owned box + tag
+
+// A join that gives the owner back on every continuing branch keeps it usable.
+join_returns_owner : Bool ->{} Int
+let join_returns_owner flag =
+  let a = fresh "j"
+  let back = if flag then bump a else a
+  take_owned back
+
+join_recovers_owner : Bool ->{} Int
+let join_recovers_owner ok =
+  let back =
+    match try_bump ok (fresh "m") with
+    | Ok o -> o
+    | Err o -> o
+  take_owned back
+
+// A branch that exits early does not continue to the join.
+join_with_exit : Bool ->{} Int
+let join_with_exit ok =
+  let Ok o = try_bump ok (fresh "e") else 0
+  take_owned o
+
+// An owner may hold nested owners, linear values, immutable data and
+// functions, whose types show no state of their own.
+linear type Ticket = Ticket Int
+
+type alias Cell = { mut x : Int }
+
+with_handler : (Cell -> Int) ->{} Owned { mut handler : Cell -> Int }
+let with_handler f = { handler = f }
+
+nest :
+  Owned Counter ->
+  Ticket ->
+  List Int ->{}
+  Owned { mut child : Owned Counter; mut ticket : Ticket; mut items : List Int; label : String }
+let nest child ticket items = { child = child; ticket = ticket; items = items; label = "n" }
+
+// A generic owner is instantiated freely over data and over nested owners.
+wrap : forall (affine a). a ->{} Owned { mut v : a }
+let wrap x = { v = x }
+
+relay : forall (affine b). b ->{} Owned { mut v : b }
+let relay y = wrap y
+
+wrap_data : Unit ->{} Int
+let wrap_data () =
+  let o = wrap 1
+  let nested = relay (fresh "w")
+  ignore nested
+  o.v
