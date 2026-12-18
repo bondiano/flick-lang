@@ -30,6 +30,8 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 A build cut short by a crash or a power loss leaves a miss, never another program: the next build with `--store` writes what is missing and removes the staging files that killed builds left more than an hour ago.
 
+Every object is checked against its address when it is read. A run that finds one damaged moves it to `cas/v1/quarantine` of the store, where it stays a week for inspection, and fails with `FLICK-P012` naming the object's place and the reason; the next build with `--store` keeps it anew. In a store the process cannot write, the damaged object stays in place and each run fails the same way.
+
 ```sh
 flick build --target vm --store ../pins      # main 01010f01…
 flick run --target vm --store ../pins --program 01010f01…
