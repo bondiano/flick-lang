@@ -82,7 +82,7 @@ impl Checker<'_> {
 
     /// The fields of every constructor of the declared type `p` at `args`;
     /// `None` for a type without constructors.
-    pub(super) fn fields_of(&self, p: &Path, args: &[Type]) -> Option<Vec<Type>> {
+    pub(in crate::check) fn fields_of(&self, p: &Path, args: &[Type]) -> Option<Vec<Type>> {
         let variants = self.decls.variants.get(p)?;
         if self.decls.errors.contains(p) {
             return None;
