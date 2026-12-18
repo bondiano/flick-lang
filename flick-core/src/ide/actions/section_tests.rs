@@ -89,3 +89,57 @@ fn only_the_innermost_section_around_the_cursor_is_expanded() {
         "{fixed}"
     );
 }
+
+const CAUGHT: &str = "module App.Main exposing (..)
+
+import List
+
+type error Missing = Missing String
+
+service Store =
+  load : String ->{; Missing} Int
+
+handled : String ->{Store} Int
+let handled =
+  (Store.load _1 catch
+  | Missing _ -> 0)
+
+counted : String ->{Store} Int
+let counted =
+  (Store.load _1 + List.length (List.map (_ * 2) [1]) catch
+  | Missing _ -> 0)
+";
+
+/// `CAUGHT` after the action at `needle` plus one whose title ends with
+/// `ending`, checked to have no errors but the T097 of the written `fun`.
+fn caught(needle: &str, ending: &str) -> String {
+    let (f, text) = main(CAUGHT);
+    let at = f.at("App.Main", needle, 0) + 1;
+    let file = f.file("App.Main");
+    let a = (f.ide().actions(file, at, at).into_iter())
+        .find(|a| a.title.starts_with("write `") && a.title.ends_with(ending))
+        .unwrap_or_else(|| panic!("an action at {needle}"));
+    let fixed = applied(&text, &a);
+    let checked = main(&fixed).0;
+    let errors: Vec<_> = (checked.ide().analysis.diagnostics.iter())
+        .filter(|d| d.severity == Severity::Error && d.code != codes::T097)
+        .collect();
+    assert!(errors.is_empty(), "{fixed}\n{errors:?}");
+    fixed
+}
+
+#[test]
+fn a_section_over_several_lines_keeps_its_layout_as_a_function() {
+    // its later lines move right as far as its first line grew, so the
+    // arms of its `catch` stay past the `fun`
+    let fixed = caught("(Store.load _1 catch", "` as a function");
+    assert!(
+        fixed.contains("  (fun x -> Store.load x catch\n          | Missing _ -> 0)"),
+        "{fixed}"
+    );
+    let fixed = caught("(Store.load _1 +", "` and the sections in it as functions");
+    assert!(
+        fixed.contains("(List.map (fun x1 -> x1 * 2) [1]) catch\n                     | Missing"),
+        "{fixed}"
+    );
+}
