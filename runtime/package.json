@@ -79,7 +79,7 @@
     "prepare": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json",
     "lint": "oxlint --type-aware --deny-warnings",
-    "test": "tsc -p tsconfig.build.json && node --test"
+    "test": "tsc -p tsconfig.build.json && node --test --test-concurrency=1"
   },
   "devDependencies": {
     "@types/jsdom": "30.0.0",
