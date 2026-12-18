@@ -47,7 +47,7 @@ let main () = Platform.stdout_line "shipped"
     return bytes;
   }
 
-  for (const dist of ["server", "client", "dev"]) ship(dist, dist);
+  for (const dist of ["server", "client", "mobile", "dev"]) ship(dist, dist);
   ship("dev", "default-dev", null);
   // A sibling is a fallback path, never a fallback distribution. Even a
   // cached pure app must reject a client binary for the implicit dev choice.
@@ -79,7 +79,7 @@ let main () = Platform.stdout_line "shipped"
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /FLICK-P013/);
   assert(readFileSync(artifact).equals(saved));
-  for (const selection of ["server", "client", undefined]) {
+  for (const selection of ["server", "client", "mobile", undefined]) {
     const wrong = selection === "client" ? "dev" : "client";
     const failed = build(selection, runtime(wrong));
     assert.notEqual(failed.status, 0);

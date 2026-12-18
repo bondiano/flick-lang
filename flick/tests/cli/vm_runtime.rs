@@ -40,6 +40,59 @@ fn rejected(out: &Output) {
 }
 
 #[test]
+fn mobile_accepts_console_images_and_refuses_native_code_and_listeners() {
+    let manifest = format!("{APP}\n[build]\ntarget = \"vm\"\n[target.vm]\nruntime = \"mobile\"\n");
+    let dir = project(
+        "vm_mobile",
+        &[
+            ("flick.toml", &manifest),
+            (
+                "src/App/Main.fl",
+                r#"module App.Main exposing (main)
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line "mobile"
+"#,
+            ),
+        ],
+    );
+    let built = flick_no_path(&dir, &["build", "--out-dir", "out"]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    for tier in ["engine", "reference"] {
+        let run = flick_no_path(
+            &dir,
+            &["run", "--vm-tier", tier, "--verbose", "out/main.fvm"],
+        );
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert!(stderr(&run).contains("VM runtime: mobile"));
+        assert_eq!(stdout(&run), "mobile\n");
+    }
+    for verb in ["build", "run"] {
+        let result = flick_no_path(&dir, &[verb, "--native", "on"]);
+        assert!(!result.status.success());
+        assert!(
+            stderr(&result).contains("mobile") && stderr(&result).contains("--native on"),
+            "{}",
+            stderr(&result)
+        );
+    }
+    let dir = project(
+        "vm_mobile_listener",
+        &[("flick.toml", APP), ("src/App/Main.fl", LISTENER)],
+    );
+    let listener = flick_no_path(&dir, &["run", "--target", "vm", "--runtime", "mobile"]);
+    assert!(!listener.status.success());
+    assert_eq!(stdout(&listener), "");
+    assert!(
+        stderr(&listener).contains("http-listener") && stderr(&listener).contains("mobile"),
+        "{}",
+        stderr(&listener)
+    );
+}
+
+#[test]
 fn runtime_rejects_source_before_main() {
     let dir = project(
         "vm_client_standalone",
@@ -229,4 +282,43 @@ fn invalid_vm_setting_and_unsupported_repl_target_explain_the_choice() {
     );
     assert!(!other.status.success());
     assert!(stderr(&other).contains("--target vm"), "{}", stderr(&other));
+}
+
+#[cfg(all(feature = "http", feature = "window"))]
+#[test]
+fn graphics_demo_rejects_missing_services_and_grants_before_main() {
+    use std::path::Path;
+
+    let vm_host = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/vm-host");
+    let manifest = include_str!("../../../examples/vm-window/flick.toml").replace(
+        "../../packages/vm-host",
+        &vm_host.to_string_lossy().replace('\\', "/"),
+    );
+    let source = include_str!("../../../examples/vm-window/src/App/Main.fl");
+    let dir = project(
+        "vm_graphics_policy",
+        &[("flick.toml", &manifest), ("src/App/Main.fl", source)],
+    );
+    let built = flick_no_path(&dir, &["build", "--runtime", "client", "--out-dir", "out"]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    for path in [&[][..], &["out/main.fvm"][..]] {
+        let out = flick_no_path(&dir, &[&["run", "--runtime", "server"][..], path].concat());
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert_eq!(stdout(&out), "");
+        let err = stderr(&out);
+        assert!(
+            err.contains("does not provide service")
+                && err.contains("server")
+                && err.contains("Vm."),
+            "{err}"
+        );
+    }
+    for cap in ["graphics", "window", "input"] {
+        let args = ["run", "--runtime", "client", "--deny-capability", cap];
+        let out = flick_no_path(&dir, &args);
+        assert!(!out.status.success());
+        let err = stderr(&out);
+        assert!(err.contains("denied") && err.contains(cap), "{err}");
+        assert_eq!(stdout(&out), "");
+    }
 }

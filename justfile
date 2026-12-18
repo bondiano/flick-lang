@@ -143,10 +143,10 @@ feature-check:
     cargo clippy -p flick-vm-engine --all-targets --no-default-features -- -D warnings
     for feature in native-host record-shapes wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm-engine --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-host --all-targets --no-default-features -- -D warnings
-    for feature in native-host http sqlite ffi; do cargo clippy -p flick-vm-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host http sqlite ffi graphics window; do cargo clippy -p flick-vm-host --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
-    for feature in native-host record-shapes http sqlite ffi wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
+    for feature in native-host record-shapes http sqlite ffi graphics window wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
@@ -344,6 +344,12 @@ vm-embed: e2e-cli
     cc -std=c99 -Wall -Wextra -Werror -I vm/c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
+    FLICK_BIN="{{flick}}" vm/mobile/build.sh test examples/vm-mobile Starloom
+
+# Build any Flick mobile library with the common iOS and Android hosts.
+vm-mobile platform="both" project="examples/vm-mobile" name="Starloom":
+    cargo build --locked -p flick --bin flick
+    vm/mobile/build.sh {{quote(platform)}} {{quote(project)}} {{quote(name)}}
 
 # Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Reference,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip

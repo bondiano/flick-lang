@@ -56,7 +56,7 @@ pub(super) fn arithmetic(op: fc::Op, a: &BigInt, b: &BigInt, nat: bool) -> Resul
             )));
         }
     };
-    let limit = BigInt::from(1) << 127;
+    let limit: BigInt = BigInt::from(1) << 127;
     if -&limit <= result && result < limit {
         Ok(result)
     } else {
@@ -549,9 +549,22 @@ mod tests {
 
     #[test]
     fn arithmetic_is_exact_within_128_bits() {
-        let max = (BigInt::from(1) << 127) - 1;
+        let min = n(i128::MIN);
+        let max = n(i128::MAX);
         let big = n(i128::from(u64::MAX));
         assert_eq!(arithmetic(fc::Op::Add, &big, &n(1), true), Ok(big + 1));
+        assert_eq!(
+            arithmetic(fc::Op::Add, &min, &n(0), false),
+            Ok(n(i128::MIN))
+        );
+        assert_eq!(
+            arithmetic(fc::Op::Add, &max, &n(0), false),
+            Ok(n(i128::MAX))
+        );
+        assert!(matches!(
+            arithmetic(fc::Op::Sub, &min, &n(1), false),
+            Err(Stop::Limit(_))
+        ));
         assert!(matches!(
             arithmetic(fc::Op::Add, &max, &n(1), false),
             Err(Stop::Limit(_))

@@ -1,0 +1,32 @@
+/// Drawing commands for a mobile VM view. Commands are drawn in list order
+/// in logical viewport units, with the origin at the top left.
+@when "vm"
+module Vm.Canvas exposing (Command(..), Font(..), ink, line)
+
+import Int
+
+/// The platform supplies the fonts for these three text styles.
+type Font = Regular | Bold | SerifBold
+
+/// Disk and Glow take a center, radius and color. Ring adds a stroke width
+/// before the color. Line takes two endpoints, a stroke width and a color.
+/// Box takes its top left, width, height, corner radius and color.
+/// Label takes its center, font size, font, color and text.
+/// Sky fills the screen with a vertical gradient between two y coordinates.
+/// Its colors are the starting ARGB value and the ending opaque RGB value.
+type Command =
+  | Disk Int Int Int Int
+  | Ring Int Int Int Int Int
+  | Line Int Int Int Int Int Int
+  | Box Int Int Int Int Int Int
+  | Label Int Int Int Font Int String
+  | Sky Int Int Int Int
+  | Glow Int Int Int Int
+
+/// Combines an alpha from 0 to 255 and a 24-bit RGB color into ARGB.
+ink : Int -> Int -> Int
+let ink alpha rgb = Int.bit_or (Int.shift_left alpha 24) rgb
+
+/// Draws a line between two points with the given stroke width and ARGB color.
+line : (Int, Int) -> (Int, Int) -> Int -> Int -> Command
+let line (x, y) (to_x, to_y) width color = Line x y to_x to_y width color

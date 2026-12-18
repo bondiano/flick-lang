@@ -20,3 +20,4 @@ pub mod memory_placement;
 pub mod module_contract_publication;
 pub mod service_implementation_contracts;
 pub mod source_package_layout;
+pub mod vm_graphics;

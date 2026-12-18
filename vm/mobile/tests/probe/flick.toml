@@ -1,0 +1,18 @@
+schema-version = 1
+
+[package]
+name = "mobile-probe"
+version = "0.1.0"
+
+[project]
+kind = "lib"
+
+[build]
+target = "vm"
+
+[target.vm]
+runtime = "mobile"
+
+[dependencies]
+std = "0.3.0"
+vm-mobile = { path = "../.." }

@@ -11,10 +11,10 @@ use std::env::consts::{ARCH, OS};
 use crate::image::{IMAGE_FORMAT_VERSION, ImageError, ImageHash, compiler_hash, memory_ir_hash};
 
 /// Total byte length of an embedded `flick-vm` runtime compatibility stamp.
-pub const RUNTIME_STAMP_BYTES: usize = 123;
+pub const RUNTIME_STAMP_BYTES: usize = 124;
 
 const STAMP_PREFIX_A: &[u8; 8] = b"FLKVM_RT";
-const STAMP_PREFIX_B: &[u8; 8] = b"_STMP_V2";
+const STAMP_PREFIX_B: &[u8; 8] = b"_STMP_V3";
 const STAMP_SUFFIX_A: &[u8; 4] = b"END_";
 const STAMP_SUFFIX_B: &[u8; 4] = b"FLKV";
 
@@ -234,6 +234,7 @@ pub const fn const_memory_ir_hash() -> ImageHash {
         b"local-array:v1\0",
         b"list-sort-by:v1\0",
         b"list-callback:v1\0",
+        b"host-graphics:v1\0",
         &iface_bytes,
     ])
 }
@@ -272,19 +273,17 @@ pub const fn build_runtime_stamp_with_hashes(
         out[80 + k] = digest[k];
         k += 1;
     }
-    out[112] = identity[0];
-    out[113] = identity[1];
-    out[114] = identity[2];
     k = 0;
     while k < 4 {
-        out[115 + k] = STAMP_SUFFIX_A[k];
-        out[119 + k] = STAMP_SUFFIX_B[k];
+        out[112 + k] = identity[k];
+        out[116 + k] = STAMP_SUFFIX_A[k];
+        out[120 + k] = STAMP_SUFFIX_B[k];
         k += 1;
     }
     out
 }
 
-const fn platform_digest(identity: [u8; 3]) -> ImageHash {
+const fn platform_digest(identity: [u8; 4]) -> ImageHash {
     const_sha256(&[
         OS.as_bytes(),
         b"\0",
@@ -354,7 +353,7 @@ fn parse_stamp(stamp: &[u8; RUNTIME_STAMP_BYTES]) -> Result<Runtime, ImageError>
             found: stamp[48..80].try_into().expect("memory IR hash"),
         });
     }
-    let identity = stamp[112..115].try_into().expect("runtime identity");
+    let identity = stamp[112..116].try_into().expect("runtime identity");
     if stamp[80..112] != platform_digest(identity) {
         return Err(ImageError::Corrupt(format!(
             "incompatible flick-vm platform, host ABI or runtime identity (expected {ARCH}-{OS}, {HOST_ABI})"

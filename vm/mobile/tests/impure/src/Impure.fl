@@ -1,0 +1,17 @@
+module Impure exposing (viewport, init, update, view)
+
+import Vm.Canvas exposing (Command)
+import Vm.Touch exposing (Touch)
+
+viewport : Unit -> (Int, Int)
+let viewport () = (240, 400)
+
+init : Unit -> Int
+let init () = 0
+
+// Only the second arrow has an effect. Reject this image before any input.
+update : Touch -> Int ->{Async} Int
+let update _ model = model
+
+view : Int -> List Command
+let view _ = []

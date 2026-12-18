@@ -1,0 +1,41 @@
+/// Keyboard, pointer and window events for the native VM.
+@when "vm"
+module Vm.Input exposing (Snapshot, Event(..), poll, next)
+
+import Duration
+import Effect
+import Result
+import Vm.Graphics exposing (GraphicsError)
+import Vm.Window exposing (Window)
+
+/// Keys and buttons held at the end of a gap in input.
+type alias Snapshot = { keys : List String; buttons : List String }
+
+/// KeyDown carries the physical key name and whether the press is a repeat.
+/// Overflow follows the earliest buffered events and restores the current
+/// state before newer events are delivered.
+type Event =
+  | KeyDown String Bool
+  | KeyUp String
+  | PointerMove Float Float
+  | PointerDown String
+  | PointerUp String
+  | Resized Int Int
+  | ScaleChanged Float
+  | CloseRequested
+  | Redraw
+  | Overflow Snapshot
+
+/// Returns immediately with None when no event is available.
+poll : Window^c ->{; GraphicsError} Option Event
+foreign effect poll from "flick:vm/Input" "poll"
+  retention call
+
+/// Waits for the next event while other fibers keep running.
+next : Window^c ->{Async; GraphicsError} Event
+let rec next window =
+  match poll window with
+  | Some event -> event
+  | None ->
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 8))
+    next window

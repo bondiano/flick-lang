@@ -31,6 +31,8 @@ pub use reference_bridge::{
 
 /// Query the host itself because Cargo can unify its features independently
 /// of the facade when another consumer depends on both crates.
+pub const GRAPHICS_ENABLED: bool = cfg!(all(feature = "graphics", not(target_arch = "wasm32")));
+pub const WINDOW_ENABLED: bool = cfg!(all(feature = "window", not(target_arch = "wasm32")));
 pub const HTTP_ENABLED: bool = cfg!(all(feature = "http", not(target_arch = "wasm32")));
 pub const SQLITE_ENABLED: bool = cfg!(all(feature = "sqlite", not(target_arch = "wasm32")));
 pub const BRIDGE_ENABLED: bool = cfg!(all(feature = "ffi", not(target_arch = "wasm32")));

@@ -27,6 +27,8 @@ assert_is_empty = "allow"
 [features]
 default = ["native-host", "http", "ffi"]
 native-host = ["flick-vm-stdlib/native-host"]
+graphics = ["native-host", "dep:wgpu"]
+window = ["graphics", "dep:winit"]
 http = [
     "native-host",
     "dep:flick-vm-engine",
@@ -57,6 +59,8 @@ num-traits = { version = "0.2.19", optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libffi = { version = "5.2.0", optional = true }
 libloading = { version = "0.9.1", optional = true }
+wgpu = { version = "=27.0.1", default-features = false, features = ["std", "metal", "vulkan", "dx12", "wgsl"], optional = true }
+winit = { version = "=0.30.12", optional = true }
 rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled", "hooks"], optional = true }
 serde_json = { workspace = true, optional = true }
 

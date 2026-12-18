@@ -12,15 +12,52 @@ use crate::ir::{self, ItemKind};
 use crate::project::target_preflight::needs_adapter;
 use crate::project::{Compilation, Compiled};
 use crate::source::SourceMap;
+use crate::types;
 use flick_backend_js::codegen::collect_adapter_stubs;
+
+#[test]
+fn the_effect_adapter_cannot_enable_vm_host_modules() {
+    for (module, name) in [
+        ("Vm.Host", "live"),
+        ("Vm.Sqlite", "memory"),
+        ("Vm.Graphics", "defaults"),
+        ("Vm.Window", "defaults"),
+        ("Vm.Input", "CloseRequested"),
+    ] {
+        let source = format!(
+            "module App.Main exposing (main)\nimport {module} as V\nmain : Unit ->{{}} Unit\nlet main () = ignore V.{name}\n"
+        );
+        for bridge in [EffectBridge::Absent, EffectBridge::Available] {
+            let found = diagnostics(&source, bridge, false);
+            assert!(
+                found
+                    .iter()
+                    .any(|d| d.code == codes::P064 && d.message.contains("vm")),
+                "{module} must be unavailable on JavaScript: {found:?}"
+            );
+        }
+    }
+}
 
 /// The bindings of std and core only the adapter implements, by the first
 /// part of their module's name, as `runtime/adapter_only/<Family>.txt` lists
 /// them: the list only shrinks. `FLICK_WRITE_ADAPTER_ONLY=1` writes it.
 #[test]
 fn the_bindings_only_the_adapter_has_only_go_down() {
+    // Preflight rejects VM-only modules before checking adapter availability.
+    // Keep every binding usable from JS in the ratchet, including modules
+    // gated on the presence of the Effect adapter itself.
+    let vm_only: HashSet<_> = types::builtins_of(true)
+        .iter()
+        .filter(|iface| iface.when.as_deref() == Some("vm"))
+        .map(|iface| iface.module.as_str())
+        .collect();
     let mut computed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for module in builtin_modules_of(true) {
+        if vm_only.contains(module.name.as_str()) {
+            assert_eq!(types::implicit_package_of(&module.name), Some("vm-host"));
+            continue;
+        }
         for item in &module.items {
             if let ItemKind::Foreign(foreign) = &item.kind
                 && needs_adapter(foreign, None)
