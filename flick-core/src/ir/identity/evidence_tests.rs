@@ -308,6 +308,7 @@ fn body_hash_shares_canonical_evidence_encoder_for_dict_labels_and_binders() {
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: Expr::new(
                 ExprKind::Abstract(
                     vec![dict_param.into()],

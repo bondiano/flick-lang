@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use flick_ir::{
-    Dict, Expr, ExprKind, FileId, Item, ItemKind, Lit, Module, Param, Pat, Span, Stage,
+    Dict, Expr, ExprKind, FileId, InlineHint, Item, ItemKind, Lit, Module, Param, Pat, Span, Stage,
 };
 
 use crate::Known;
@@ -141,6 +141,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dicts: vec!["t0".into(), "t1".into(), "m".into()],
             dict_constraints: Vec::new(),
             ty: None,
+            inline: Some(InlineHint::Never),
             body: Expr::new(
                 ExprKind::Lambda {
                     params: vec![Param {
@@ -235,6 +236,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: call_consumer(vec![qr.clone(), qe.clone(), mid.clone()]),
         },
     };
@@ -246,6 +248,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: call_consumer(vec![qr.clone(), qe, mid.clone()]),
         },
     };
@@ -257,6 +260,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: call_consumer(vec![
                 Dict::Field("f0".into()),
                 Dict::Field("f1".into()),
@@ -272,6 +276,7 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: call_consumer(vec![qr, Dict::Field("f1".into()), mid]),
         },
     };
@@ -316,8 +321,16 @@ fn quantified_specialization_shares_static_copy_and_preserves_dynamic_and_partia
         .iter()
         .filter_map(|item| match &item.kind {
             ItemKind::Value {
-                name, dicts, body, ..
-            } if name.starts_with("consumer$q_") => Some((name.as_str(), dicts.as_slice(), body)),
+                name,
+                dicts,
+                inline,
+                body,
+                ..
+            } if name.starts_with("consumer$q_") => {
+                // a copy is the function itself, and keeps its hint
+                assert_eq!(*inline, Some(InlineHint::Never), "{name}");
+                Some((name.as_str(), dicts.as_slice(), body))
+            }
             _ => None,
         })
         .collect();

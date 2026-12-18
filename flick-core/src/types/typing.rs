@@ -21,11 +21,13 @@ use crate::numeric::Num;
 use crate::source::Span;
 use crate::syntax::fields::FieldMode;
 use crate::types::lang::Lang;
-use flick_ir::Label;
+use flick_ir::{InlineHint, Label};
 
 mod finish;
 mod info;
-pub use info::{ForeignInfo, Identity, passes_dictionary};
+#[cfg(feature = "ide")]
+pub use info::DeferInfo;
+pub use info::{Coercion, ForeignInfo, Identity, passes_dictionary};
 mod owner_productivity;
 mod owner_templates;
 pub use owner_productivity::{OwnerAbstract, OwnerProductivity, OwnerRawHead};
@@ -189,6 +191,8 @@ pub struct Typing {
     #[cfg(not(target_arch = "wasm32"))]
     /// Top-level functions marked with `@export "name"` for host export.
     pub host_exports: Vec<flick_ir::HostExport>,
+    /// The `@inline` hint of each top-level function that has one.
+    pub inline_hints: Vec<(String, InlineHint)>,
     /// The top-level functions that make an atom, an action or a view, each
     /// with the maker of the library it ends at.
     pub makers: HashMap<String, String>,
@@ -350,27 +354,6 @@ impl Typing {
     pub fn uses_owner(&self, owner: Owner) -> bool {
         self.owners.values().any(|o| *o == owner)
     }
-}
-
-#[cfg(feature = "ide")]
-/// Lexical owner metadata for hover and refactoring on `defer` / `errdefer`.
-#[derive(Debug, Clone)]
-pub struct DeferInfo {
-    /// Span of the selected explicit `scope` keyword.
-    pub owner_span: Span,
-    /// Full byte range of the selected explicit `scope` expression.
-    pub owner_node: Range,
-    /// Optional explicit owner name (`scope name { … }`).
-    pub owner_name: Option<String>,
-    /// Whether the statement is `errdefer` (`true`) or `defer` (`false`).
-    pub is_errdefer: bool,
-}
-
-/// A conversion selected for known endpoints, with its solved dictionary.
-#[derive(Debug, Clone)]
-pub struct Coercion {
-    pub method: String,
-    pub dict: Dict,
 }
 
 /// What a name refers to. Locals are known to the lowering by scope.

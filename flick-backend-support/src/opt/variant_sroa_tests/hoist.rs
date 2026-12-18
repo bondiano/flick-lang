@@ -34,6 +34,7 @@ fn hoist_constants_lifts_and_deduplicates_inside_functions() {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     ty: Some(opt_int.clone()),
+                    inline: None,
                     body: make_some_7(),
                 },
                 span: span(),
@@ -46,6 +47,7 @@ fn hoist_constants_lifts_and_deduplicates_inside_functions() {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     ty: None,
+                    inline: None,
                     body: expr(ExprKind::Lambda {
                         params: vec![Param {
                             pat: Pat::Bind("b".into()),

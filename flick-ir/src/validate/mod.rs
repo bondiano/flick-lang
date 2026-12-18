@@ -68,6 +68,7 @@ pub fn validate(
                     dicts,
                     dict_constraints,
                     ty,
+                    inline: _,
                     body,
                 } => {
                     v.check_value_item(

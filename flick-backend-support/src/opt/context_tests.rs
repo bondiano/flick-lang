@@ -353,6 +353,7 @@ fn inline_declines_storage_borrow_bodies() {
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: expr(ExprKind::Lambda {
                 params: vec![
                     flick_ir::Param {

@@ -6,6 +6,16 @@ break programs.
 
 ## Unreleased
 
+- **Breaking** for backends, plugins and published packages. The checked
+  `@inline` hint travels with its function: the portable IR carries it as
+  the optional `inline` of a value (`prefer`, `always` or `never`), every
+  copy specialization makes of a function keeps it, and a published
+  `.iface` (schema 53) records it in the summary of each exported value. A
+  private function's hint stays out of the interface, and a selected
+  `@native` binding has none. An IR or interface without the field reads as
+  unannotated; an unknown value is malformed. No optimizer reads the hint
+  yet, so generated code does not change. Rebuild backend components and
+  packages built for the previous IR and interface versions.
 - `@inline`, `@inline always` and `@inline never` before the signature or the
   `let` of a top-level Flick function are checked hints, no longer unknown
   attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
