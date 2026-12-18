@@ -1,9 +1,9 @@
 // The performance baseline: the time to check the check corpus and to
-// `flick fmt --check` it, to rebuild
-// a copy of examples/mtl after an edit and to hit its build cache, the
-// language server's hover latency, the throughput of the load servers of
-// tools/load at concurrency 16 and the size of the Go one, the size of the
-// VM runtime and the time its Engine takes to run vm/bench/perf/vm-dispatch.fl,
+// `flick fmt --check` it, to rebuild a copy of examples/mtl after an edit
+// and to hit its build cache, the language server's hover latency, the
+// throughput of the load servers of tools/load at concurrency 16 and the
+// size of the Go one, the size of the VM runtime and the time its Engine
+// takes to run vm/bench/perf/vm-dispatch.fl,
 // the time of a call into a VM plugin from a program on the Engine,
 // the resident memory of the language server and those servers at their
 // peak, and the time tools/bench/console.fl takes, as a Go executable and on

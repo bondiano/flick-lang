@@ -9,12 +9,12 @@
 //   2. the baseline compiler, which cannot parse a section, against this
 //      one on the explicit form.
 //
-// Every compiler has its own caches, Flick's and Wasmtime's, prewarmed by a first run, so
-// other builds on the machine cannot evict what it cached. Process rows
-// alternate all their commands in one tools/bench/rusage group and keep the
-// least user+sys CPU time; language-server rows keep the least p50 and p95
-// of alternated tools/lsp-bench processes. Writes a JSON report and prints
-// its tables.
+// Every compiler has its own caches, Flick's and Wasmtime's, prewarmed by a
+// first run, so other builds on the machine cannot evict what it cached.
+// Process rows alternate all their commands in one tools/bench/rusage group
+// and keep the least user+sys CPU time; language-server rows keep the least
+// p50 and p95 of alternated tools/lsp-bench processes. Writes a JSON report
+// and prints its tables.
 //
 //   node tools/perf/sections/run.mjs <flick> --base <baseline checkout> [--base-revision REV]
 //     [--rounds 15] [--lsp-rounds 5] [--lsp-repeat 20] [--out FILE]
