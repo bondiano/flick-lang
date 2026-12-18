@@ -1,3 +1,5 @@
+use flick_core::build;
+
 use super::*;
 
 fn first_chunk(bundle: &BuiltinModules) -> (CachedChunk, usize) {
