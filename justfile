@@ -229,7 +229,11 @@ e2e-js-packages: e2e-prepare
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
 
 # Check the full JS workspace, then test the docs package and built site.
-e2e-docs: docs-wasm e2e-js-prepare
+e2e-docs: e2e-docs-build
+    pnpm -C docs e2e
+
+# CI passes the checked site to the browser job.
+e2e-docs-build: docs-wasm e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
@@ -237,7 +241,6 @@ e2e-docs: docs-wasm e2e-js-prepare
     FLICK_BIN={{flick}} pnpm -C docs build
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs
-    pnpm -C docs e2e
 
 # The e2e suites of the compiler but the cases of tests/run, on the Effect
 # runtime and on Flick's own, under nextest.

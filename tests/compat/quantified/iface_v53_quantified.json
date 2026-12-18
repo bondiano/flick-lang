@@ -1,6 +1,6 @@
 {
   "iface-version": 53,
-  "compiler": "0.3.0",
+  "compiler": "0.4.0",
   "module": "Compat.Quant",
   "exports": [
     {
