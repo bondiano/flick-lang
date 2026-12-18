@@ -74,15 +74,6 @@ func redacted(name string, names []string) bool {
 	return false
 }
 
-func stringsOf(list Value) []string {
-	vs := List(list)
-	out := make([]string, len(vs))
-	for i, v := range vs {
-		out[i] = v.(string)
-	}
-	return out
-}
-
 // HeadersRedact is the pairs of the headers, the values of `names` secret.
 func HeadersRedact(names, h Value) Value {
 	r, ns := headersOf(h), stringsOf(names)

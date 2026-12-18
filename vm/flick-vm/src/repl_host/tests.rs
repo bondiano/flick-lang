@@ -18,6 +18,7 @@ use super::{
     remap_program_globals, resolve_qualified_break_target,
 };
 use crate::reference::HostMode;
+use crate::runtime::{Distribution, Runtime};
 use crate::sandbox::{Capability, CapabilitySet, ResourceLimits, SandboxConfig};
 use crate::session::{EvalOutcome, ExecutionTier};
 
@@ -180,6 +181,9 @@ fn reset_and_load_repl_image_preserve_full_host_config() {
     };
     let mut host = ReplHost::with_config(config);
 
+    let runtime = Runtime::select(Distribution::Client).unwrap_or_else(|_| Runtime::compiled());
+    host.session_mut().set_runtime(runtime);
+
     // Commit one global and save a REPL image.
     let p1 = int_global_program("Repl.P1", "answer", 42);
     let decl = host.eval_declarations(
@@ -199,6 +203,7 @@ fn reset_and_load_repl_image_preserve_full_host_config() {
 
     // Reset preserves every configured option on the fresh VmSession.
     host.reset();
+    assert_eq!(host.session().runtime(), runtime);
     assert_eq!(host.session().host_mode, HostMode::Deterministic);
     assert_eq!(host.session().tier(), ExecutionTier::Engine);
     assert_eq!(host.session().capabilities(), caps);
@@ -227,6 +232,7 @@ fn reset_and_load_repl_image_preserve_full_host_config() {
     assert_eq!(loaded.repl_meta.as_deref(), Some(meta_cbor.as_slice()));
     assert_eq!(loaded.dropped_breakpoints, 1);
     assert!(!host.debugging());
+    assert_eq!(host.session().runtime(), runtime);
     assert_eq!(host.session().host_mode, HostMode::Deterministic);
     assert_eq!(host.session().tier(), ExecutionTier::Engine);
     assert_eq!(host.session().capabilities(), caps);

@@ -19,6 +19,7 @@ use super::{
     CostScope, InlineBudget, InlineCost, InlineWorkBudget, InlineWorkState, LocalBinding,
     ModuleInlineStats, ResultContext,
 };
+use crate::dict_norm::InstanceLookup;
 use crate::opt::devirt::built;
 use crate::opt::eval::{InlineDecision, InlineTelemetry, PrimitiveEval};
 use crate::opt::walk::Arity;
@@ -28,6 +29,7 @@ pub(super) struct PassEnv<'a> {
     pub consumed_once: &'a RefCell<HashSet<String>>,
     pub arities: Arity<'a>,
     pub lang: &'a Known<'a>,
+    pub instances: &'a dyn InstanceLookup,
     pub primitives: &'a dyn PrimitiveEval,
     pub inline_cost: &'a dyn InlineCost,
     pub cost_enabled: bool,

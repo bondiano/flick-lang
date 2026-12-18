@@ -18,7 +18,7 @@ use super::instance_model::{
 };
 use super::model::{DynamicDictRef, InstanceId};
 use crate::ir::identity::address::{InstanceHash, SemanticRef};
-use crate::ir::identity::body::canonical_scoped_body;
+use crate::ir::identity::body::canonical_instance_method_body;
 use crate::ir::identity::cbor::{CborValue, encode_frame};
 use crate::ir::identity::logical::{DefId, ModuleIdentity};
 use crate::ir::identity::types::{NonCanonical, encode_type_in_scope};
@@ -286,14 +286,9 @@ pub fn canonical_instance_item(
 
     let mut methods = Vec::with_capacity(input.methods.len());
     for (name, body) in input.methods {
-        let hashed = canonical_scoped_body(
-            input.type_params,
-            &info.context,
-            body.ty.as_ref(),
-            body,
-            &origins,
-        )
-        .ok_or_else(|| NonCanonical::NonCanonicalBody(format!("{}.{name}", info.name)))?;
+        let hashed =
+            canonical_instance_method_body(input.type_params, &info.context, body, &origins)
+                .ok_or_else(|| NonCanonical::NonCanonicalBody(format!("{}.{name}", info.name)))?;
         methods.push((name.clone(), hashed.hash()));
     }
 
@@ -389,20 +384,17 @@ pub fn canonical_explicit_dictionary(
             let evidence = if let Some(override_ref) = input.resolved_supers.get(slot) {
                 override_ref.clone()
             } else {
-                let body = canonical_scoped_body(
-                    input.type_params,
-                    &givens,
-                    expr.ty.as_ref(),
-                    expr,
-                    &origins,
-                )
-                .ok_or_else(|| NonCanonical::NonCanonicalBody(format!("superclass `{slot}`")))?;
+                let body =
+                    canonical_instance_method_body(input.type_params, &givens, expr, &origins)
+                        .ok_or_else(|| {
+                            NonCanonical::NonCanonicalBody(format!("superclass `{slot}`"))
+                        })?;
                 EvidenceRef::Body(body.hash())
             };
             supers.push((slot.to_owned(), evidence));
         } else {
             let body =
-                canonical_scoped_body(input.type_params, &givens, expr.ty.as_ref(), expr, &origins)
+                canonical_instance_method_body(input.type_params, &givens, expr, &origins)
                     .ok_or_else(|| NonCanonical::NonCanonicalBody(format!("method `{label}`")))?;
             methods.push((label.clone(), body.hash()));
         }

@@ -7,7 +7,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use flick_core::repl::{PrintOptions, ProjectRevision, ReplCompletion, SearchLimit};
+use flick_core::repl::{
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+};
 
 #[cfg(feature = "vm")]
 use super::bytecode::BytecodeView;
@@ -60,6 +62,11 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     InfoOf {
+        name: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Dependencies {
+        query: DependencyQuery,
         name: String,
         reply: Sender<Result<EngineResponse, String>>,
     },
@@ -130,6 +137,11 @@ pub(super) enum WorkerRequest {
     },
     ProjectRevision {
         reply: Sender<Result<ProjectRevision, String>>,
+    },
+    CheckBuffer {
+        path: PathBuf,
+        text: String,
+        reply: Sender<Result<Result<CheckedBuffer, String>, String>>,
     },
     SetModule {
         module: String,
@@ -321,6 +333,11 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::CheckBuffer { path, text, reply } => {
+                if send_guarded(&reply, || engine.check_buffer(&path, &text)) {
+                    return;
+                }
+            }
             WorkerRequest::ActiveModule { reply } => {
                 if send_guarded(&reply, || engine.active_module()) {
                     return;
@@ -492,6 +509,10 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.info_of(&name))),
         ),
+        WorkerRequest::Dependencies { query, name, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.dependencies(query, &name))),
+        ),
         WorkerRequest::Browse { module, reply } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.browse(&module))),
@@ -585,6 +606,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
         | WorkerRequest::ProjectRevision { .. }
+        | WorkerRequest::CheckBuffer { .. }
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }

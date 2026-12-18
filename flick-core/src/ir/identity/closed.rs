@@ -74,6 +74,8 @@ mod free_vars;
 mod model;
 mod scc;
 
+pub(in crate::ir::identity) use free_vars::collect_free_type_vars_for_value;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{Module, Program};

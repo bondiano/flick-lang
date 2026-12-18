@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::image::{compiler_hash, memory_ir_hash};
 use crate::sandbox::SandboxConfig;
-use crate::session::{StateCellSpec, VmSession};
+use crate::session::{StateCellSpec, SwapReport, VmSession};
 
 use super::config::{AttachDiagnosticEvent, AttachDiagnosticSink, DEFAULT_ATTACH_FUEL};
 use super::handler::{ERR_EXECUTION, ERR_INVALID_PARAMS};
@@ -59,48 +59,78 @@ pub(super) fn handle_hot_swap(
         None => (None, Vec::new()),
     };
 
-    for (name, old_scheme) in old_schemes {
-        if session.binding_scheme(&name).is_none() {
-            session.register_binding_scheme(name, old_scheme);
+    let interface = req
+        .commit_interface_b64
+        .as_deref()
+        .map(|encoded| decode_cbor_b64::<Interface>(encoded, "hotSwap.commit_iface"))
+        .transpose()
+        .map_err(|e| (ERR_INVALID_PARAMS, e))?;
+    if let Some((prog_b64, from, to, scheme_b64)) = &req.alias_global {
+        // A swap can invalidate the source value. The CLI aliases the
+        // committed migration in a separate request.
+        if swap_req.is_some() || mig_batch.is_some() {
+            return Err((
+                ERR_INVALID_PARAMS,
+                "send a post-migration alias separately".to_owned(),
+            ));
         }
-    }
-    for (cell_name, old_ty, is_ref) in cell_specs {
-        if session.state_cell_type(&cell_name).is_none() {
-            session
-                .declare_state_cell(StateCellSpec {
-                    name: cell_name,
-                    ty: old_ty,
-                    is_ref,
-                })
-                .map_err(|e| (ERR_EXECUTION, e.to_string()))?;
-        }
+        let program: Program =
+            decode_cbor_b64(prog_b64, "hotSwap.alias_prog").map_err(|e| (ERR_INVALID_PARAMS, e))?;
+        let scheme = scheme_b64
+            .as_deref()
+            .map(|encoded| decode_cbor_b64::<Type>(encoded, "hotSwap.alias_scheme"))
+            .transpose()
+            .map_err(|e| (ERR_INVALID_PARAMS, e))?;
+        with_attach_sandbox(session, attach_sandbox, |sess| {
+            sess.alias_migrated_global(&program, from, to, scheme)
+        })
+        .map_err(|e| (ERR_EXECUTION, e.to_string()))?;
     }
 
+    // The client may supply metadata for declarations the session did not
+    // know. A rejected replacement must not leave that metadata installed.
+    let mut added_schemes = Vec::new();
+    let mut added_cells = Vec::new();
     let report = with_attach_sandbox(session, attach_sandbox, |sess| {
+        for (name, old_scheme) in old_schemes {
+            if sess.binding_scheme(&name).is_none() {
+                added_schemes.push(name.clone());
+                sess.register_binding_scheme(name, old_scheme);
+            }
+        }
+        for (name, ty, is_ref) in cell_specs {
+            if sess.state_cell_type(&name).is_none() {
+                sess.declare_state_cell(StateCellSpec {
+                    name: name.clone(),
+                    ty,
+                    is_ref,
+                })?;
+                added_cells.push(name);
+            }
+        }
         sess.swap_with_migration(swap_req, mig_batch.as_ref())
     })
-    .map_err(|e| (ERR_EXECUTION, e.to_string()))?;
+    .map_err(|e| {
+        for name in added_schemes {
+            session.binding_schemes.remove(&name);
+        }
+        for name in added_cells {
+            session.state_cells.remove(&name);
+        }
+        (ERR_EXECUTION, e.to_string())
+    })?;
 
-    if let Some(iface_b64) = &req.commit_interface_b64 {
-        let iface: Interface = decode_cbor_b64(iface_b64, "hotSwap.commit_iface")
-            .map_err(|e| (ERR_INVALID_PARAMS, e))?;
+    if let Some(iface) = interface {
         session.register_module_interface(iface);
     }
-    if let Some((prog_b64, from, to, scheme_b64)) = &req.alias_global {
-        let alias_prog: Program =
-            decode_cbor_b64(prog_b64, "hotSwap.alias_prog").map_err(|e| (ERR_INVALID_PARAMS, e))?;
-        let new_scheme = match scheme_b64 {
-            Some(s) => Some(
-                decode_cbor_b64::<Type>(s, "hotSwap.alias_scheme")
-                    .map_err(|e| (ERR_INVALID_PARAMS, e))?,
-            ),
-            None => None,
-        };
-        session
-            .alias_migrated_global(&alias_prog, from, to, new_scheme)
-            .map_err(|e| (ERR_EXECUTION, e.to_string()))?;
-    }
+    swap_response(session, report, diagnostics)
+}
 
+fn swap_response(
+    session: &VmSession,
+    report: SwapReport,
+    diagnostics: &dyn AttachDiagnosticSink,
+) -> Result<Value, (i64, String)> {
     let mut logged_bindings = report.swapped_bindings.clone();
     for m in &report.migrated_cells {
         if !logged_bindings.contains(&m.cell) {
@@ -153,6 +183,7 @@ pub(super) fn with_attach_sandbox<R>(
     f: impl FnOnce(&mut VmSession) -> R,
 ) -> R {
     let mut effective = attach_sandbox.clone();
+    effective.capabilities = effective.capabilities.intersection(session.capabilities());
     if effective.limits.fuel.is_none() {
         effective.limits.fuel = Some(DEFAULT_ATTACH_FUEL);
     }

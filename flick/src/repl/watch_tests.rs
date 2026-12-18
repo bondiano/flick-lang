@@ -107,7 +107,7 @@ fn hot_swap_updates_preexisting_closure_and_incompatible_change_keeps_old_until_
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
     assert_eq!(engine.project_revision(), ProjectRevision::INITIAL);
@@ -208,7 +208,7 @@ let scale x = x * 2
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let factory_ctx = ctx.clone();
     let mut worker = SessionWorker::new(
@@ -327,7 +327,7 @@ let triple n = n * 3
     );
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
-        explicit_project: None,
+        ..ProjectContext::default()
     };
     let mut engine = VmReplEngine::with_project(PrintOptions::plain(), ctx);
     match engine.load_file(&extra.to_string_lossy()) {

@@ -6,11 +6,12 @@ use std::fmt::Write as _;
 use std::iter::once;
 
 use super::Session;
+use super::deps::{Via, each_reference};
 use super::let_bang::is_internal_binding;
 use super::project_load::LoadedModuleState;
 use super::render::{Name, Space};
 use crate::iface::{Export, Interface, Namespace};
-use crate::ir::{self, Expr, ExprKind, ItemKind};
+use crate::ir;
 use crate::project::{Compilation, Compiled};
 
 struct OpenExport<'a> {
@@ -234,30 +235,24 @@ pub(super) fn build_private_view(exported: &Interface, declarations: &Interface)
 
 /// Collects every external `(module, name)` global reference inside `module`'s IR.
 pub(super) fn collect_ir_global_deps(module: &ir::Module) -> BTreeSet<(String, String)> {
-    fn walk_expr(expr: &Expr, self_mod: &str, out: &mut BTreeSet<(String, String)>) {
-        if let ExprKind::Global { module, name, .. } = &expr.kind
-            && module != self_mod
-        {
-            out.insert((module.clone(), name.clone()));
-        }
-        expr.each_child(&mut |child| walk_expr(child, self_mod, out));
-    }
+    external_references(module, Via::Name)
+}
 
-    let mut deps = BTreeSet::new();
+/// Collects the instances of other modules `module`'s evidence stands on.
+pub(super) fn collect_ir_evidence(module: &ir::Module) -> BTreeSet<(String, String)> {
+    external_references(module, Via::Instance)
+}
+
+fn external_references(module: &ir::Module, kind: Via) -> BTreeSet<(String, String)> {
+    let mut found = BTreeSet::new();
     for item in &module.items {
-        match &item.kind {
-            ItemKind::Value { body, .. } | ItemKind::Destructure { body, .. } => {
-                walk_expr(body, &module.name, &mut deps);
+        each_reference(item, &mut |via, other, name| {
+            if via == kind && other != module.name {
+                found.insert((other.to_owned(), name.to_owned()));
             }
-            ItemKind::Instance { methods, .. } => {
-                for (_, body) in methods {
-                    walk_expr(body, &module.name, &mut deps);
-                }
-            }
-            ItemKind::Foreign(_) | ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
-        }
+        });
     }
-    deps
+    found
 }
 
 pub(super) fn find_compiled_module<'a>(

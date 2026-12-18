@@ -6,6 +6,37 @@ break programs.
 
 ## Unreleased
 
+- `@inline`, `@inline always` and `@inline never` before the signature or the
+  `let` of a top-level Flick function are checked hints, no longer unknown
+  attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
+  second hint of one function `FLICK-T112`, and a hint before a declaration
+  that is no Flick function with a body `FLICK-T113`. A plugin can no longer
+  declare an attribute named `inline`. The hint does not change generated code
+  yet.
+- **Breaking**. VM plugins pass `Bytes` as buffers in the plugin's memory:
+  `flick:vm-plugin` 0.1.0's `value` carries a `buffer` in `bytes` and in the
+  new `owned-bytes`, and `runtime` exports `adopt`, `take` and `release`.
+  The Engine lends a buffer, or moves it when nothing else holds its bytes,
+  so a call copies no bytes; Reference copies them into each call. A
+  `vm-guest` plugin implements `flick_plugin::vm_guest::Plugin` and exports
+  it with `flick_plugin::export_vm_plugin!`; `PluginHost` adds `adopt`,
+  `take` and `release`. Rebuild plugin components and their pins.
+- `Plugins::copies` of `flick_vm::plugins` counts the copies of `Bytes` and
+  `String` payloads that calls into VM plugins make, and the bytes copied,
+  beside `Plugins::boundary_calls`. `vm/tests/plugin-bytes` is a VM plugin
+  package over byte buffers, the baseline of the plugin call path.
+- `flick run --target vm` links the VM plugins that packages ship.
+  `[package] vm-plugin = "<dir>"` names a directory with `component.wasm`
+  and its pin `vm-plugin.json`. Before `main` starts, each plugin is checked
+  against its pin, its exported world, its imports and the program's
+  bindings; a failed check is `FLICK-P035` naming the package. `run` also
+  applies `capabilities`, `allow-capability` and `deny-capability`, as flags
+  or in `[target.vm]`, which only `--exe` builds applied before.
+- **Breaking**. A VM plugin component that imports anything but the types
+  of `flick:vm-plugin` is refused when it loads, rather than trapping when
+  it calls the import. `execute_main_with_plugins` of `flick_vm::reference`,
+  `flick_vm::engine` and `flick_vm::engine::native` takes the program's
+  arguments and an optional console sink.
 - `FLICK-T039` warns above four parameters by default, including on foreign
   bindings, anonymous functions, class methods and service operations.
   Set `[lint] max-params` or name an individual function under

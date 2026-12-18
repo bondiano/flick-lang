@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::Duration;
 
-use flick_core::repl::{PrintOptions, SearchLimit};
+use flick_core::repl::{CheckedBuffer, PrintOptions, SearchLimit};
 
 use super::SessionWorker;
 use crate::repl::engine::{EngineResponse, ReplEngine};
@@ -129,6 +130,11 @@ impl ReplEngine for MockEngine {
         }
     }
 
+    fn check_buffer(&mut self, _path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        assert!(text != "panic_now", "boom in checker");
+        Err(format!("cannot check {text}"))
+    }
+
     fn shutdown(&mut self) -> Result<(), String> {
         Ok(())
     }
@@ -205,4 +211,32 @@ fn engines_without_a_debugger_refuse_its_commands() {
         matches!(response, EngineResponse::Error { ref message, .. } if message == NEEDS_VM),
         "{response:?}"
     );
+}
+
+#[test]
+fn failed_buffer_checks_reach_the_caller_and_keep_the_session() {
+    let mut worker = SessionWorker::new(MockEngine::default, PrintOptions::plain(), 65_536);
+    let decl = worker.eval("let answer = 42", Arc::new(AtomicBool::new(false)));
+    assert!(matches!(decl, EngineResponse::Output { result: None, .. }));
+    let path = Path::new("/project/src/Main.fl");
+
+    assert_eq!(
+        worker.check_buffer(path, "draft"),
+        Err("cannot check draft".to_owned())
+    );
+    // a panicking check is an error answer; as after any guarded query, the
+    // request after it restarts the worker with the declarations replayed
+    assert_eq!(
+        worker.check_buffer(path, "panic_now"),
+        Err("the REPL session worker did not answer".to_owned())
+    );
+    let _restart = worker.type_of("answer");
+    assert_eq!(
+        worker.type_of("answer"),
+        EngineResponse::Output {
+            stdout: String::new(),
+            result: Some("Int".to_owned()),
+        }
+    );
+    worker.shutdown().expect("clean shutdown");
 }

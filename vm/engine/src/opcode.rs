@@ -702,6 +702,18 @@ pub enum Instr {
         eq_pc: usize,
         gt_pc: usize,
     },
+    /// Fused list-iterator advancement and pattern-binding branch (`#2112`):
+    /// when `iterator` is a `ListIter` (or exhausted iterator), advances once
+    /// in place, drops `iterator`, optionally writes the element to `dst`, and
+    /// jumps to `some_pc` or `none_pc` without allocating an `Option` or match
+    /// tuple. For generators or guard-fail, jumps untouched to `fallback_pc`.
+    SeqNextBranch {
+        dst: Option<usize>,
+        iterator: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
+    },
 }
 
 /// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],

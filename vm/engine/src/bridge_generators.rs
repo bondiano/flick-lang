@@ -5,13 +5,13 @@ use std::mem;
 use flick_core::ir::memory;
 use flick_vm_core::Error;
 use flick_vm_core::flat::cold::FlatSeqData;
-use flick_vm_core::flat::{FlatVal, TAG_LIST, TAG_NONE, TAG_SOME};
+use flick_vm_core::flat::{FlatListIterBranch, FlatVal, TAG_LIST, TAG_NONE, TAG_SOME};
 use flick_vm_kernel::generators::{
     SeqNextStep, SeqSourceKind, advance_iterator, inspect_seq_source, mark_generator_done,
     open_iterator, suspend_yield_slot,
 };
 
-use super::machine::{ColdEnd, Discard, End, GeneratorRun, Machine, TransferNext};
+use super::machine::{ColdEnd, Discard, End, GeneratorRun, GuardMode, Machine, TransferNext};
 
 impl Machine<'_, '_> {
     pub(super) fn exec_generate_strict(
@@ -188,6 +188,41 @@ impl Machine<'_, '_> {
                 self.store_value(dst, none)
             }
             SeqNextStep::DriveGenerator(gen_id) => self.drive_generator_next(gen_id, dst),
+        }
+    }
+
+    pub(super) fn exec_seq_next_branch(
+        &mut self,
+        base: usize,
+        dst: Option<usize>,
+        iter_slot: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
+    ) -> Result<usize, Error> {
+        if self.guard_mode != GuardMode::Normal {
+            self.record_guard_fallback();
+            return Ok(fallback_pc);
+        }
+        let iter_val = self.peek_reg_at(base, iter_slot)?;
+        match self
+            .heap
+            .advance_list_iter_branch(self.execution, iter_val, dst.is_some())?
+        {
+            FlatListIterBranch::Element(elem) => {
+                let taken = self.take_reg_at(base, iter_slot)?;
+                self.heap.drop_val(taken)?;
+                if let (Some(d), Some(val)) = (dst, elem) {
+                    self.store_reg_at(base, d, val)?;
+                }
+                Ok(some_pc)
+            }
+            FlatListIterBranch::Exhausted => {
+                let taken = self.take_reg_at(base, iter_slot)?;
+                self.heap.drop_val(taken)?;
+                Ok(none_pc)
+            }
+            FlatListIterBranch::Fallback => Ok(fallback_pc),
         }
     }
 

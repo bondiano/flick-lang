@@ -1,11 +1,13 @@
 /// The classes and functions of `std` that every module of a project
 /// declaring `std` sees without an import, through `Std.Prelude`: the
-/// classes `Into`, `Foldable`, `Traversable`, `Semigroup` and `Monoid` with
+/// classes `Into`, `From`, `TryInto`, `Foldable`, `Traversable`, `Semigroup` and `Monoid` with
 /// their instances for the language's types, `identity`, the ways to run
 /// tasks together (`parallel`, `race_success`, `timeout`, …) and the fields
 /// of a `codec` block.
 module Std.Base exposing (
   Into(..),
+  From(..),
+  TryInto(..),
   Foldable(..),
   Traversable(..),
   Semigroup(..),
@@ -33,11 +35,28 @@ module Std.Base exposing (
   ignore_extra_fields,
 )
 
+@lang convert_into
 /// Conversions that lose nothing, named where they happen: `into n` with
 /// `n : Int` is a `Float` or a `BigInt`, whichever its place expects.
 class Into a b =
+  @lang into_method
   /// Converts to the type expected by the caller without losing information.
   into : a -> b
+
+@lang convert_from
+/// A lossless conversion declared with the destination first. Each instance
+/// also supplies `Into source target` with the same implementation.
+class From target source =
+  @lang from_value
+  /// Builds the target from the source value.
+  from_value : source -> target
+
+@lang try_into
+/// An explicit checked conversion. Source and target determine the error.
+/// See `Int.ParseError` for decimal input and `UInt8.NarrowError` for bytes.
+class TryInto a b e | a b -> e =
+  /// Returns the converted value or the reason this input was rejected.
+  try_into : a -> Result e b
 
 /// Containers folded from the first element to the last.
 class Foldable (f : Type -> Type) =
@@ -81,6 +100,10 @@ type FieldCodec (rd : ServiceRow) a
 /// Returns its argument unchanged.
 identity : forall (linear a). a -> a
 let identity value = value
+
+@lang into_identity
+_into_identity : Into.Dict a a
+let _into_identity = Into.dictionary { into = identity }
 
 /// Runs both, as children: on a failure the other one is interrupted and
 /// awaited. The results keep the order of the arguments.

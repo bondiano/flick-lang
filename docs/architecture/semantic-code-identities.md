@@ -1071,7 +1071,7 @@ versioned files extend coverage without altering previously published digests:
 | --- | --- | --- |
 | [`v1.json`](../../tests/semantic-identity/v1.json) | Legacy v1 literal lock | 2 checked Flick compilations (`Vectors.answer = 7, 8`), 4 framed digests (`BodyHash` + `CodeHash`) |
 | [`cbor-d04-v1.json`](../../tests/semantic-identity/cbor-d04-v1.json) | D04 canonical CBOR codec | 16 positive vectors (`u64::MAX`, `i64::MIN`, `-2^64`, `BigInt`, `f64`/`f32` signed zeros & qNaN, wire/tuple refs, RFC 8949 map) + 26 negative admission rejections |
-| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (8 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
+| [`corpus-v1-*.json`](../../tests/semantic-identity/) | Full Track 6 cross-platform corpus (10 companion files) | 79 structured vectors across all 6 semantic axes (`primitives`, `bodies`, `types-records`, `types-rows`, `nominal`, `evidence`, `groups`), 3 module-manifest vectors (`manifests`), 3 package-manifest vectors (`packages`), plus `compat` (32 explicit inequality pairs, 35 wire-address compatibility cases across all 15 domain tags, and 11 CBOR frame compatibility cases) |
 
 The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 [`vectors.rs`](../../flick-core/src/ir/identity/vectors.rs) and
@@ -1085,6 +1085,8 @@ The `corpus-v1-*.json` companion files exercise every Track 6 axis in
 | `nominal_and_applications` ([`corpus-v1-nominal.json`](../../tests/semantic-identity/corpus-v1-nominal.json)) | 9 | Nominal opaque wrappers (`UserId` != `OrderId`), nominal ADTs (`UserTag` != `OrderTag`), transparent alias (`PlainInt` `DefId`-only), generative application sites (`SiteA.Token` != `SiteB.Token`, `Facade.Token` == `SiteA.Token`), and generative service roles (`Primary.Store` != `Replica.Store`), invariant across checkout relocation and compilation order |
 | `dictionary_evidence` ([`corpus-v1-evidence.json`](../../tests/semantic-identity/corpus-v1-evidence.json)) | 11 | Static `Prelude.Eq Int`, dynamic `Given(0)` / `Field(0)` / `Opened(1, "eq")`, nested evidence mutation (`List.Eq (List a)`), UTF-16 structural record sorting, and Level-3 explicit dictionaries (`Tag.Dict Int` `tag = 7` != `tag = 8`) with embedded method `BodyHash`es |
 | `recursive_groups` ([`corpus-v1-groups.json`](../../tests/semantic-identity/corpus-v1-groups.json)) | 9 | Self-recursion (`SelfRec.fact` `[0, 0]` + `SelfRec.caller` `[1, fact_group, 0]`), mutual recursion (`{even, odd}` declaration-reordering invariant), and member-body mutation (`odd` updates group `CodeHash` while preserving untouched `even` `BodyHash`) |
+| `module_manifests` ([`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)) | 3 | The manifest of an annotated module (its source is in the file), the same manifest after a documentation-only edit, which differs only in its metadata reference, and the preamble artifact both reference; both manifests carry equal semantic and signature `FactHash`es, which the verifier derives from the manifest bytes |
+| `package_manifests` ([`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)) | 3 | A package fetched from a git repository with two modules, a dependency, a VM plugin and a present, an absent and a system library; the same contents as a local package, with another snapshot and the same root, which the verifier derives from the manifest bytes; and the library artifact the present entry references |
 | Inequalities & boundaries ([`corpus-v1-compat.json`](../../tests/semantic-identity/corpus-v1-compat.json)) | 32 pairs + 46 cases | All 32 semantic-mutation inequality pairs plus 35 wire-address and 11 CBOR frame compatibility boundary cases |
 
 Shuffle tests in [`nominal_and_shuffle.rs`](../../flick-core/src/ir/identity/vectors_tests/nominal_and_shuffle.rs)
@@ -1097,7 +1099,7 @@ orders, declaration orders, and Kosaraju graph inputs across fresh evaluations.
 [`tools/semantic-identity/verify_vectors.py`](../../tools/semantic-identity/verify_vectors.py)
 (backed by [`cbor_d04.py`](../../tools/semantic-identity/cbor_d04.py) and
 [`blake3_ref.py`](../../tools/semantic-identity/blake3_ref.py))
-verifies all ten JSON files using only the Python standard library — with zero
+verifies all eleven JSON files using only the Python standard library — with zero
 calls into Rust or `flick-core`:
 
 - Implements RFC 8949 §4.2.1 deterministic CBOR encoding and strict bounded D04
@@ -1210,7 +1212,8 @@ python3 tools/semantic-identity/verify_vectors.py
 
 A compiler host keeps immutable objects by address. A `ContentId` accepts any
 typed address except `SpecializationKey`, `QueryKey` and `ActionKey`. These
-keys name computations, so their results belong in a separate action index.
+keys name computations, so their results belong in a separate action index
+(see [Action cache](#action-cache-caci-024-v1)).
 The host implements `StoreHost` with `contains`, `read` and `write` over a
 `ContentId` and the framed object bytes. Memory, a directory, a browser
 database or a peer can supply those operations. The trait names no file,
@@ -1218,14 +1221,24 @@ socket or database, and the store and its addresses compile without
 `native-project`. [Store API](../../flick-core/src/ir/identity/store.rs)
 
 `ContentStore` trusts nothing a host returns. `get` hashes the bytes with
-BLAKE3 and compares the digest with the requested address. It then decodes them
-under `DecodeLimits::DEFAULT` as the canonical frame of the address's domain
-and schema. Only bytes that pass both checks become a `VerifiedObject`. Its
+BLAKE3 and compares the digest with the requested address. It then checks them
+as the canonical frame of the address's domain and schema, under the default
+ceilings except for depth: 1024 levels instead of 64, since real bodies nest
+deeper than 64 (the std's reach 86). The check walks the bytes without
+building their values: `verify_frame` makes every check `decode_frame` makes,
+in the same order, and fails with the same error, which tests compare on
+fixed cases and on every single-byte change and truncation of a nested value.
+Only bytes that pass both checks become a `VerifiedObject`. Its
 fields are private, and `VerifiedObject::new` performs the same checks. A
 producer builds an object from the typed hash it computed, for example
 `VerifiedObject::new(body.hash().into(), body.bytes().to_vec())`, or from the
-group bytes that `visit_code_groups` passes. Therefore `put` returns the
+group bytes that `visit_code_groups` passes. A domain whose producer hashes its
+canonical octets, every domain but bodies and code groups, frames them with
+`VerifiedObject::from_payload(id, payload)`. Therefore `put` returns the
 object's own address, and repeated puts of equal content return the same ID.
+`ContentId::from_wire` is the one way from bytes to an address: it refuses a
+malformed address and the keys of computations, so no host builds a place in
+storage from either.
 
 | Outcome | `get` | Caller |
 | --- | --- | --- |
@@ -1235,13 +1248,561 @@ object's own address, and repeated puts of equal content return the same ID.
 | I/O failure | `Err(StoreError::Io(error))` | Recompute and report. |
 | Corrupt | `Err(StoreError::Corrupt(mismatch))` | `Mismatch::Digest` for changed or truncated bytes; `Mismatch::Frame` for correctly hashed bytes of another domain or schema, or non-canonical bytes. Recompute and report. |
 
-The shared conformance cases in `store_tests.rs` cover round trips,
-idempotent puts, coexistence, misses, eviction, cross-kind digests, corrupt
-bytes and host-error classes. Future adapters must pass the same cases.
+`MemoryHost` is the reference host, for the browser and tests. It keeps each
+object as an owned, immutable `Box<[u8]>` in a map keyed by `ContentId`, for as
+long as it lives, and two hosts share nothing. A write copies the bytes it is
+given, and a write of the bytes already kept is skipped. Every host's test
+calls `store_conformance::conformance` with a constructor of empty hosts. It
+covers misses, equal content from independent buffers, repeated reads, the
+host's own copy of a caller's buffer, cross-kind and cross-version bytes,
+corrupt bytes and their repair, and two isolated hosts. `store_tests.rs` adds
+eviction, host-error classes and objects at the depth ceiling.
+
+### Costs of the memory store
+
+These are the measurements for each object, taken with a counting global
+allocator on x86-64 Linux in a release build; the program is in the pull
+request that added `MemoryHost`. Each cell gives allocations / bytes
+allocated / time. A put into an
+empty host allocates the map node and a copy. A put of equal content compares
+the bytes and allocates nothing. A get copies the bytes once, in the host's
+`read`, then hashes and walks them; the walk allocates only its list of open
+containers.
+
+| Object | Frame | Put, new | Put, equal | Get | Host copy within get |
+| --- | ---: | --- | --- | --- | --- |
+| Artifact bytes | 86 B | 2 / 670 B / 134 ns | 0 / 0 B / 8 ns | 2 / 246 B / 203 ns | 1 / 86 B / 24 ns |
+| Artifact bytes | 64 KiB | 2 / 64.6 KiB / 7.2 µs | 0 / 0 B / 544 ns | 2 / 64.2 KiB / 6.0 µs | 1 / 64 KiB / 699 ns |
+| Artifact bytes | 1 MiB | 2 / 1 MiB / 111 µs | 0 / 0 B / 13.1 µs | 2 / 1 MiB / 96.5 µs | 1 / 1 MiB / 13.2 µs |
+| Artifact bytes | 8 MiB | 2 / 8 MiB / 1.14 ms | 0 / 0 B / 116 µs | 2 / 8 MiB / 772 µs | 1 / 8 MiB / 104 µs |
+| std code group, p50 | 86 B | 2 / 670 B / 56 ns | 0 / 0 B / 8 ns | 2 / 246 B / 239 ns | 1 / 86 B / 24 ns |
+| std code group, largest | 272 B | 2 / 856 B / 55 ns | 0 / 0 B / 8 ns | 3 / 752 B / 545 ns | 1 / 272 B / 31 ns |
+| std body, p50 | 769 B | 2 / 1.3 KiB / 67 ns | 0 / 0 B / 11 ns | 4 / 1.8 KiB / 2.0 µs | 1 / 769 B / 26 ns |
+| std body, p90 | 4.8 KiB | 2 / 5.4 KiB / 114 ns | 0 / 0 B / 35 ns | 6 / 9.7 KiB / 10.3 µs | 1 / 4.8 KiB / 66 ns |
+| std body, largest | 172.8 KiB | 2 / 173.4 KiB / 2.3 µs | 0 / 0 B / 1.3 µs | 6 / 177.7 KiB / 300 µs | 1 / 172.8 KiB / 1.5 µs |
+
+Before the walk, `get` decoded the frame into a CBOR tree and dropped it. A
+get of the p50 body took 201 allocations, 13.6 KiB and 9.0 µs, and one of the
+largest body 47,018 allocations, 2.2 MiB and 3.15 ms. Reading all 1,673 std
+bodies (4.6 MiB) through one store now takes 7,449 allocations, 7.6 MiB and
+12.8 ms, against 1,262,372 allocations, 70 MiB and 75–95 ms with the tree.
+The host's copy is now 6–14% of a get of bytes or a code group and about 1%
+of a get of a body; hashing and walking take the rest.
 
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::store
+cargo test --locked -p flick-core --lib ir::identity::cbor_tests::verify
 cargo test --locked -p flick-core --no-default-features --features embedded-std --lib ir::identity::store
 cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
+cargo clippy -p flick-vm --no-default-features --target wasm32-unknown-unknown -- -D warnings
+```
+
+### Directory host (CACI-02.3, v1)
+
+`DirectoryHost` keeps each object as a file under a root its embedder
+chooses, so every process and project that opens the same root shares its
+objects. It needs `native-project`; the minimal and browser builds keep
+`MemoryHost`. [Directory host](../../flick-core/src/ir/identity/store_directory.rs)
+
+```text
+<root>/cas/v1/objects/<first digest byte>/<wire address>
+```
+
+- **Names.** Both names are lowercase hex. A file is named by the object's
+  whole 36-byte wire address, so its domain and schema are part of the name
+  and only a `ContentId` names a path. `cas` keeps the objects apart from
+  other caches under the same root. `v1` is the layout's version: another
+  layout, such as packfiles, lives beside it as `cas/v2`, an older compiler ignores it, and a newer one can
+  still read `v1`, since every object is verified on read.
+- **Writes.** A put of bytes the file already holds is skipped; this is the
+  reuse of a second project or process. Otherwise the bytes go to a staging
+  file in the object's own directory, locked while it is written, which is
+  then renamed over the object's name. A rename within one directory does not wait on the filesystem-wide
+  lock of a rename across directories; with a shared staging directory, four
+  writers of the same 5,310 objects took 1.3 s instead of about 0.2 s.
+- **Crashes.** A killed process never leaves part of an object under an
+  object's name. Its staging file stays until `DirectoryHost::sweep` finds
+  it older than an hour and unlocked, the rule the CLI's cache files follow;
+  a live writer holds the lock, and objects are never swept. The embedder
+  calls the sweep, for example when it collects garbage; puts never wait on
+  it.
+  Nothing is synced to the disk, so a power loss may lose recent objects or
+  leave torn ones. Verification turns either into a miss (`Ok(None)` or
+  `Corrupt`) that the caller recomputes and the next put repairs; no crash
+  produces a wrong hit.
+- **Failures.** A root the process cannot write still serves its objects,
+  and a put fails with `StoreError::Io`, so the caller computes without the
+  store. An object of a schema the compiler does not know reads as
+  `Corrupt(Frame(UnknownSchema))`, and a missing one as `Ok(None)`; neither
+  affects other objects.
+
+Its tests run the shared conformance cases over fresh directories, write in
+one process and read in another after it exits (and the reverse), comparing
+ids and bytes with `MemoryHost`'s answers, race four writers over the same
+objects, check an unwritable root, and sweep only old, unlocked staging
+files.
+
+#### Choosing the backend (RFC Q5)
+
+The decision compared the files above with the same files plus an
+append-only index of ids, and with SQLite (WAL, one table of id and bytes,
+from the `rusqlite` 0.43 the VM host already uses), each without and with
+syncing every write. Every phase ran in a new process, on an AMD Ryzen 9
+9950X3D with 60 GiB RAM under WSL2 (kernel 6.6.87) on ext4 (`data=ordered`)
+on a virtual disk, in a release build. Warm reads are the best of two
+passes; cold reads first write back and drop the store's own pages
+(`posix_fadvise`), which WSL2's virtual disk may still serve from the host's
+cache.
+
+The small mix is 5,310 objects, 6.0 MiB: the 1,656 distinct std bodies, 802
+code groups, and one manifest family per std module (284 manifests, 1,673
+interface contracts, 611 instances, 284 metadata artifacts), sized from a
+real fixture manifest because std modules are built in and have no manifest
+yet. The large mix is 7 artifacts, 27 MiB (four of 1 MiB, two of 4 MiB, one of
+15 MiB). Times are for the whole mix, with the tree decoder unless noted.
+
+| Measure | Files | Files, synced | SQLite (`NORMAL`) | SQLite (`FULL`) |
+| --- | --- | --- | --- | --- |
+| Small, cold ingest | 155–180 ms | 16.6–20.8 s | 129 ms | 5.1 s |
+| Small, ingest again by a second project | 27 ms, +0 B | 25 ms | 12 ms, +0 B | 14 ms |
+| Small, warm get | 72 ms | 73 ms | 61 ms | 61 ms |
+| Small, warm get with the walk | 34 ms | 31 ms | 21 ms | 22 ms |
+| Small, cold get | 1.02 s | 0.75 s | 78 ms | 78 ms |
+| Lookup, hit / miss | 2 µs / 2 µs | 2 µs / 2 µs | 1 µs / 1 µs | 1 µs / 1 µs |
+| Small, disk allocated | 24.1 MiB, 5,310 files | 24.1 MiB | 7.1 MiB, 1 file | 7.1 MiB |
+| Large, ingest / cold get | 10 ms / 25 ms | 43 ms / 20 ms | 80 ms / 39 ms | 83 ms / 40 ms |
+| Four writers, same small mix (slowest) | 228 ms | 31 s | 115 ms | 5.2 s |
+| Unwritable root | reads all, put fails | reads all | cannot open | cannot open |
+| Eight `kill -9` during ingest | 0 corrupt | 0 corrupt | 0 corrupt | 0 corrupt |
+
+The index answered a lookup in 0.2 µs instead of 2 µs, made opening 0.4 ms
+slower, and changed nothing else. Syncing every write cost 3–5 ms per object here and buys only
+fewer recomputations after a power loss. SQLite is denser, ingests small
+objects faster and reads them cold 13 times faster. But it adds a C library
+to the compiler, takes one writer at a time (switching a new database to WAL
+failed with `database is locked` for two of four writers until it retried),
+cannot open its WAL database on an unwritable root, and ingests large
+artifacts about 7 times slower. The files won: no new dependency, reads from any
+root that can be read, writers that never wait on each other, and garbage
+collection that deletes files. Their costs are about four times the disk for
+small objects and slow cold reads of many small objects; packfiles (RFC
+§15.3) can answer both once a reader exists to measure them. The user chose
+the files, without syncing and without an index: the store is a
+self-verifying cache, so an object lost to a power loss is a miss.
+
+`DirectoryHost` as merged, with the walk, measured on the same mixes: small
+cold ingest 149–266 ms, warm get 29 ms, cold get 0.94 s, large ingest 8–11
+ms, and four writers 199–296 ms.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::store_directory
+```
+
+### Action cache (CACI-02.4, v1)
+
+An `ActionKey` names a computation, so its result is a lookup entry, not an
+object: nothing converts an `ActionKey` to a `ContentId`. A host keeps one
+record per action through `ActionHost` (`read_action`, `write_action`), next
+to the objects it keeps through `StoreHost`. The record names the action's
+result manifest, an `ActionResult`: an ordinary object under a
+`ManifestHash` that names every output by its address.
+[Action API](../../flick-core/src/ir/identity/action.rs)
+
+```text
+result manifest = ["flick:action-result:v1", 1, [[name, output]...]]   // sorted by name, under a ManifestHash
+record          = ["flick:action-record:v1", 1, [action, result_manifest]]
+```
+
+The manifest holds no action key, so two actions that produce the same
+outputs share the manifest and every output, and keep a record each. A
+record names its own action, so a record kept under another key answers as
+a miss.
+
+- **Publish.** `ContentStore::publish_action(action, outputs)` keeps every
+  output, then the manifest, and writes the record last. An interruption at
+  any write leaves the earlier record, if any, or none, so a reader sees the
+  earlier complete result or a miss. A later complete publication replaces
+  the record. Telling two different results of one action apart, which the
+  RFC requires of a shared cache, belongs to the remote cache's trust policy.
+- **Resolve.** `ContentStore::resolve_action(action)` returns the manifest and
+  every output, each verified, or an `ActionError` naming the part that
+  missed. A missing or corrupt output is a miss for the whole result, never
+  part of one. Every error is a miss: the caller runs the action again.
+
+| `ActionError` | Meaning |
+| --- | --- |
+| `Unrecorded` | No record for the action |
+| `Invalid(Record, _)` | The record does not decode, has another version, or names another action |
+| `Invalid(Manifest, _)` | The record names a manifest of another kind, such as a package manifest |
+| `Missing(Manifest)`, `Missing(Output(name))` | The store lacks an object the record reaches |
+| `Store(part, error)` | The host failed, or held other bytes than the object named |
+
+`DirectoryHost` keeps each record as a file in its own versioned
+namespace, beside the objects:
+
+```text
+<root>/cas/v1/objects/<first digest byte>/<wire address>
+<root>/actions/v1/<first digest byte>/<action key>
+```
+
+A record is written the way an object is: staged in its shard directory,
+then renamed, without syncing and without an index (RFC Q5). A file longer
+than 1 KiB is no record, and a sweep also removes the staging files that
+killed publishers of records left. `MemoryHost` keeps records in a map beside
+its objects. The action cache needs `native-project`, as the manifests do.
+
+**Eviction.** Records and objects can disappear independently, for example
+when a collector removes objects or a user deletes one directory. Each case
+is a miss, and running the action again repairs it:
+
+| Gone | `resolve_action` | Running the action again |
+| --- | --- | --- |
+| The record | `Unrecorded` | Writes the record; the kept outputs and manifest are not written again |
+| One output | `Missing(Output(name))` | Writes that output and the record |
+| The manifest | `Missing(Manifest)` | Writes the manifest and the record |
+| Every object (`cas/`) | `Missing(Manifest)` for every record | Writes the objects and the record of each action that runs |
+| Every record (`actions/`) | `Unrecorded` for every action | Writes only records |
+| Nothing, but the action's inputs changed | `Unrecorded` for the new key | Writes the new result; the old record still answers the old inputs |
+
+Objects that no record reaches stay until a collector removes them.
+Reachability, budgets and leases that keep a collector from removing what a
+reader is resolving come with CACI-02.7 and CACI-02.8, and quarantine of
+corrupt bytes with CACI-02.6. No CLI or project path reads the action cache
+yet. The build cache would be its first consumer but needs three things
+first: a store shared across projects (CACI-02.9, which separates
+path-dependent actions from machine-independent ones), a collector to take
+the place of keeping the newest 16 entries, and objects above the 16 MiB
+read ceiling, since an executable may be up to 512 MiB.
+
+The tests run shared cases over both hosts and check:
+- reuse and misses for multi-output actions;
+- misses when a key changes only an input, the provider, the target or the
+  backend component;
+- every interruption point of a publication;
+- each eviction case;
+- a real compilation, whose action is the package manifests of a
+  three-package project keyed on the files the compilation reads.
+
+In a debug test build on the machine of the Q5 benchmark, the compilation's
+first run took 3.3 s, including loading the standard library. Running the
+action again after a change to the base source, the lib version or the app
+source took 6–8 ms, and a hit took 0.15–0.22 ms, also after editing a README
+the action does not read. Every hit was byte-equal to a clean run at the
+same snapshot. The formats are pinned by bytes that the independent encoder
+in `tools/semantic-identity` produces.
+[Action tests](../../flick-core/src/ir/identity/action_tests.rs)
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::action_tests -- --nocapture
+cargo test --locked -p flick-core --lib ir::identity::store
+```
+
+## Module manifests (CACI-08.1, v1)
+
+A module manifest binds the source names of one checked module to the typed
+objects that define it. Two modules with identical code have separate
+manifests, each with its own initialization (D21). A manifest is an immutable
+store object under a `ManifestHash`: the frame `["flick:manifest:v1", 1, bytes]`
+wraps the canonical manifest `["flick:module-manifest:v1", 1, payload]`.
+`build_module_manifest` produces it from the module's checked `Interface`, the
+portable `Program` and the program's `SemanticSidecar`, together with every
+object it references: contracts, bodies, instance implementations, preambles,
+the exposed interface and the source metadata.
+[Manifest API](../../flick-core/src/ir/identity/manifest.rs)
+
+```text
+payload = [module_identity, interface, exports, declarations, instances,
+           initialization, resources, metadata | null]
+export = [namespace_tag(0..=2), name, def_id, interface]  // own or re-exported entity
+       | [3, host_name, def_id]                           // `@export "name"`
+       | [4, path, module_identity]                       // `module M`
+declaration = [def_id, interface, body | null]
+instance = [instance_id, interface, implementation]
+step = [0, def_id] | [1, instance_id] | [2, [binding, ...]]
+resource = [0, artifact]                                  // `foreign module inline`
+```
+
+References are 36-byte typed addresses: interfaces (domain 3), bodies (4),
+instance implementations (6) and artifacts (14). `interface` is the module's
+exposed contract, the sidecar's `exposed_interface_hash`, which covers the
+exported declarations, support types, instances and suspended positions.
+Exports are sorted by tag, then name bytes, declarations by `DefId` and
+instances by `InstanceId`. The decoder rejects unsorted or repeated entries,
+unknown tags and wrong arities, so every payload it accepts re-encodes to its
+own bytes.
+
+| Table | Contents | Taken from |
+| --- | --- | --- |
+| exports | Every name importers or the host reach: own and re-exported entities with their contracts, re-exported modules and host export names | `Interface.exports`, `Interface.qualifiers`, `Module.exports.host` |
+| declarations | Every declaration the module defines, exposed or private, with its contract and, for a value, its local body | Sidecar contracts and bodies |
+| instances | Each instance's contract and implementation fingerprint | Sidecar contracts and evidence |
+| initialization | The value and instance initializers in the order of the lowered items, then the lexical scopes that ascribed module expressions capture | `Module.items`, `Module.initialization` |
+| resources | The exact bytes of each preamble as an artifact, in source order | `Module.preambles` |
+| metadata | The module's `SourceMetadata` artifact: spans, documentation, paths | Sidecar metadata |
+
+Loading a module is pure, so the observable order of initialization is the
+order in which the backends initialize its items: depth first from the item
+order, each item after the items it uses
+([`order.rs`](../../flick-backend-support/src/order.rs)). The manifest records
+that item order, which together with the bodies determines the schedule. A
+reorder that leaves the schedule unchanged still yields a new plan. A lexical
+scope keeps its rank but not its source offset, which moves with formatting.
+
+Each downstream reader keys on one of three digests:
+
+| Reader | Digest | Covers | Unchanged by |
+| --- | --- | --- | --- |
+| Snapshot | `hash`, a `ManifestHash` | Everything, the metadata reference included | — |
+| Execution and linking | `semantic_hash`, a `FactHash` of the manifest frame with a null metadata element | Identity, contracts, bodies, instances, initialization, resources | Documentation, spans, paths |
+| Importers and other signature-only consumers | `signature_hash`, a `FactHash` of `["flick:module-signature:v1", 1, [module, interface, exports]]` | The exposed contract and every exported name | The above, private declarations and bodies |
+
+A documentation-only edit thus moves the metadata reference and the
+`ManifestHash`, every semantic reference and both projections stay equal, and
+a consumer keyed by the signature reuses its result. `export` and `lookup`
+resolve a source name to its entry, and `materialize` reads every reference
+from a `ContentStore`. A missing object is `ManifestError::Dangling` with its
+place in the manifest, such as `declarations[1].body`, and an object the store
+cannot read or verify is `ManifestError::Store` at its place.
+
+A module with an item that has no canonical identity yet has no manifest: a
+value without a v1 body, such as a definition with class constraints, a
+destructuring definition or a foreign definition. `build_module_manifest`
+returns `ManifestError::Unsupported` with the item, and the module keeps the
+compiler's ordinary path. Package manifests (below) are built on module
+manifests; no compiler or CLI path writes or reads either yet. The program and
+build manifests (CACI-08.3–08.4) and materialization for whole-program
+backends (CACI-08.5) build on them.
+[Manifest tests](../../flick-core/src/ir/identity/manifest_tests.rs)
+
+The golden fixture [`corpus-v1-manifests.json`](../../tests/semantic-identity/corpus-v1-manifests.json)
+holds an annotated module, its manifest as a readable CBOR AST, the manifest
+after a documentation-only edit and the preamble artifact both reference.
+Both manifests carry their semantic and signature digests: `verify_vectors.py`
+derives them from the manifest bytes alone, and the Rust test rebuilds both
+manifests from the fixture's source.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::manifest_tests
+python3 tools/semantic-identity/verify_vectors.py
+```
+
+## Package manifests (CACI-08.2, v1)
+
+A package manifest pins the contents of one resolved package while its name,
+version and lineage stay what the lock resolves. It is a store object under a
+`ManifestHash` (tag 15) whose bytes are the frame
+`["flick:package-manifest:v1", 1, payload]`, so the address protocol and the
+existing vectors are unchanged.
+[Package API](../../flick-core/src/ir/identity/package.rs)
+
+```text
+payload = [identity | null, semantics, modules, dependencies, plugins, foreign]
+identity = [name, version, lineage]        // lineage: "local" | "git+<url>?tag=…" | "url+<url>"
+semantics = [1, ir_version, interface_version]
+module = [module_name, module_manifest]    // sorted by name
+dependency = [name, package_snapshot]      // sorted by name
+plugin = [id, version, sha256, api_minimum, api_maximum_exclusive]  // sorted by id
+foreign = [0, module, specifier, artifact] // present: the library's bytes
+        | [1, module, specifier]           // absent when the manifest was built
+        | [2, name]                        // a system library, not shipped
+```
+
+A manifest has two digests:
+
+| Digest | Covers | Who uses it |
+| --- | --- | --- |
+| Snapshot, `hash`, a `ManifestHash` | Everything, the identity included | Dependents (each `dependencies` entry), locks and caches pin a package by it, and `reconstruct_package` reads a package back from it |
+| Root, `root`, a `FactHash` of the frame with a null identity | The contents: modules, the snapshots of the dependencies, plugins, foreign libraries and the semantic profile | Telling whether two packages hold the same contents: identical files from two lineages share a root, and a changed dependency, plugin or library moves it |
+
+Because a dependency is pinned by its snapshot, a consumer's root covers the
+exact resolved graph beneath it, lineages included. A documentation edit in a
+module moves that module's `ManifestHash` and so the package's snapshot and
+root; a consumer keyed on execution semantics reads the module manifests'
+`semantic_hash` instead.
+
+- **Identity.** The name is the dependency's name, the version is what
+  `flick.lock` pins or the package's `[package]` version, and the lineage is
+  the lock's source key without its commit. A path dependency, the project
+  itself and a git or url source on the local filesystem are `local`, so no
+  checkout path enters: moving a path dependency keeps both digests. A
+  package without a version has no manifest.
+- **Semantic profile.** `[1, flick_ir::VERSION, IFACE_VERSION]`, the versions
+  the package cache already keys saved modules on. It is its own versioned
+  field, so a later input is profile version 2, not a new meaning for version
+  1. The checked configuration (lint thresholds, solver limits) is left out:
+  it decides which programs are accepted, not what an accepted one means,
+  and the module manifests already pin what checking produced. The toolchain
+  build belongs to the build manifest.
+- **Plugins.** Each `[package] vm-plugin` by its `vm-plugin.json` pin: id,
+  version, the component's SHA-256 and the `flick:vm-plugin` range. A
+  declared VM plugin without a readable pin leaves its package without a
+  manifest.
+- **Foreign libraries.** `ForeignResource::resolve` follows the VM's loader:
+  a specifier starting `./` or `../` is a file beside its module, with the
+  platform's library extension when it has none. A present file is pinned by
+  its bytes, published as an artifact, so roots differ per platform; a
+  missing one is an explicit absent entry, whose root differs from the
+  present case, and linking still reports the missing library; any other
+  name is a system library, recorded by name only. A module with foreign
+  definitions has no module manifest yet, so a package with C bindings has
+  no package manifest until those definitions get a canonical form.
+
+`project::package_manifests` builds the manifest of every library of
+`[dependencies]` and of the project when it has `[package]`, dependencies
+first, from a materialized compilation. A package lists the modules the
+compilation checked of it. `reconstruct_package` reads a snapshot back from a
+`ContentStore` alone: the package and module manifests, every object they
+reference, the present libraries and, the same way, every dependency. A
+missing object is `PackageError::Dangling` with the package and its place,
+such as `modules[Lib]`, and a module manifest named as a package is a frame
+error. Program manifests (CACI-08.3) are their first consumer, through
+`flick build --target vm --store`.
+[Package tests](../../flick-core/src/ir/identity/package_tests.rs)
+
+The golden fixture [`corpus-v1-packages.json`](../../tests/semantic-identity/corpus-v1-packages.json)
+holds a fetched package as a readable CBOR AST, the same contents as a local
+package and the library artifact the present entry references. The verifier
+derives the root from the manifest bytes alone; both packages share it.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::package_tests -- --nocapture
+python3 tools/semantic-identity/verify_vectors.py
+```
+
+## Program manifests (CACI-08.3, v1)
+
+A program manifest pins a whole program from its entry points: the snapshot
+of each package it loads, the manifest of each of its modules in the order
+they initialize and each entry point. It is a store object under a
+`ManifestHash` (tag 15) whose bytes are the frame
+`["flick:program-manifest:v1", 1, payload]`; its address is the program's
+root.
+[Program API](../../flick-core/src/ir/identity/program.rs)
+
+```text
+payload = [semantics, packages, modules, entrypoints]
+semantics = [1, ir_version, interface_version]   // as in a package manifest
+package = [name, package_snapshot]               // sorted by name
+module = [module_name, module_manifest]          // initialization order
+entry = [module, name, def_id, [code_group, member] | null]  // sorted by module, name
+```
+
+- **Entry points.** An entry is its module, its exported value and that
+  value's `DefId`, plus its `CodeRef` when the closed code has one. The RFC's
+  `entrypoints: Vec<CodeRef>` cannot pin a `main` that calls a builtin such as
+  `Platform.stdout_line`: a definition reaching code without a canonical body
+  is withheld from closed code (D08), so its entry has no `CodeRef`. The
+  module manifest of the entry's module pins its body either way.
+- **Initialization order.** Each module comes after the modules it imports,
+  starting from the entries' modules, then the rest in compilation order.
+  The order is part of the root.
+- **One snapshot per module.** A module listed under one address and pinned
+  by its package under another is `ProgramError::Mixed`, so a root never
+  mixes two versions of a package.
+- **What the root leaves out.** Builtins and standard library natives have no
+  store object; the semantic profile and, for an image, the VM toolchain in
+  the image's action key pin them. Build options belong to the build manifest
+  (CACI-08.4).
+
+`project::program_manifest` builds the manifest from one materialized
+compilation, on top of `project::package_manifests` (CACI-08.2) for the
+packages and `build_module_manifest` (CACI-08.1) for a module no package
+pins. `publish_program` stores the objects, checks the whole closure and
+only then stores the root. `resolve_program` reads a root back from a
+`ContentStore` alone: every package through `reconstruct_package`, every
+module manifest with every object it references, the entry exports and the
+code groups each entry's code reaches. The first failure in that fixed order
+is the result, so a broken closure gives the same error for any store
+contents and fill order:
+
+| Failure | Error |
+| --- | --- |
+| A package snapshot, or something it reaches, is missing | `Package { name, error: PackageError::Dangling { package, location, id } }`, naming the package that lacks it, such as `lib`'s `dependencies[base]` |
+| A module manifest or one of its objects is missing | `Dangling { place: Module(..), id }` or `Module { module, error }` |
+| A code group is missing | `Dangling { place: Code(group), id }` |
+| An object of another kind: a module manifest named as a package, a package snapshot named as a module, a package snapshot named as a root | `Package { error: Manifest(..) }`, `Module { .. }` or `Manifest(..)`, the frame's domain error |
+| A module pinned apart from its package | `Mixed { module, program, package }` |
+| An entry its module does not export | `Entry { module, name }` |
+
+Errors print an address as the 72 hexadecimal digits of its wire form, the
+name of its object file in a directory store.
+
+### Restoring and running an old program
+
+`flick build --target vm --store DIR` pins each entry's program into the
+directory store `DIR` and publishes its `.fvm` image as an action result
+(CACI-02.4) under the provider `flick:vm-image:v1`, keyed on the root, the
+VM's `compiler_hash` and `memory_ir_hash` and the profile. It prints
+`<entry> <root>`. `flick run --target vm --store DIR --program ROOT` resolves
+the root, then the image's action, then verifies the image the way every
+`.fvm` load does and runs it on the selected tier. The checkout is not read.
+[CLI](../../flick/src/vm/pin.rs)
+
+Pinning needs `[package]`: package origins need a root package name. A
+build with `--store` bypasses the build cache, which returns before
+emission. The image stays a cached result, not part of the root: a later VM
+build that cannot read an old image misses and asks for a rebuild with
+`--store`, and the root still names the same program.
+
+The identity layer had a gap this closed: a sidecar pruned its provenance to
+the modules the IR names, and IR types erase effect rows, so a module whose
+export names `Host.Console` only in its signature had no module manifest.
+Contract building now records every module whose provenance it reads,
+re-exported entities and modules included.
+
+### State of modules that share code
+
+Two modules with the same source share their body objects in the store, but
+each has its own module manifest, its own `DefId`s and its own initialization
+entry. The VM keys a global by its name, not by its initializer's code, so
+two globals whose initializers are the same `CodeId` each run that code and
+hold their own value; a fresh run of the same image bytes starts from fresh
+state. No VM change was needed, so the reference model and Lean are
+unaffected; restoring a program is equality of bytes, which the store
+already checks.
+
+### Evidence
+
+| Acceptance | Test |
+| --- | --- |
+| Restore an old program after repointing and deleting its sources, and observe its original output | `program_tests::a_program_restores_from_its_root_and_store_after_its_sources_change_and_go`, `cli::vm_pinned::an_old_pinned_program_runs_from_its_store_after_its_sources_go` (every tier) |
+| A missing transitive dependency or an object of another kind is one reproducible error | `program_tests::broken::*`, `cli::vm_pinned::a_store_missing_part_of_a_closure_runs_nothing` |
+| Two modules from the same code initialize apart and keep their own state | `program_tests::shared::modules_with_the_same_code_share_its_objects_and_initialize_apart`, `flick-vm` test `shared_code_instances` (every tier, `Ref` cells) |
+
+The restore test prints the closure it reached, by kind, for the base → lib →
+app fixture, the root aside: 6 manifests (3 package, 3 module), 6
+interfaces, 3 bodies, 3 code groups and 3 artifacts.
+
+Measured with a debug `flick` on the two-module `[package]` app of the CLI
+test, std 0.3.0, three runs each:
+
+| Path | Time |
+| --- | --- |
+| Clean: `flick run --target vm` from source | 570 ms |
+| Clean: `flick build --target vm`, build cache warm | 22 ms |
+| Pin, empty store (cold) | 600 ms |
+| Pin, store already holding the closure (warm) | 580 ms |
+| Restore and run: `flick run --store --program` | 78 ms |
+
+The store held 55 objects, 49,080 bytes. Edits and their roots:
+
+| Edit | Root |
+| --- | --- |
+| Rebuild, README added | same |
+| `greeting`'s body | new |
+| `main`'s body | new |
+| A comment line in a module | new: module manifests pin source spans |
+| `[package] version` | new |
+| `--profile release` | same root; the image action misses until built with that profile |
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test -p flick-core --lib ir::identity::program_tests -- --nocapture
+cargo test -p flick --test cli vm_pinned
+cargo test -p flick-vm --test shared_code_instances
 ```

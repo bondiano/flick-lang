@@ -158,6 +158,10 @@ pub struct Package {
     pub plugin_source: Option<String>,
     /// Optional SHA-256 of the component published by this package.
     pub plugin_sha256: Option<String>,
+    /// `vm-plugin = "…"`: the directory, relative to the package, of the
+    /// VM plugin component it ships for the VM to link at run time:
+    /// `component.wasm` and its pin `vm-plugin.json`.
+    pub vm_plugin: Option<String>,
     /// `load = ["proto"]`: the extensions of the files its plugin turns into
     /// modules, without the dot.
     pub load: Vec<String>,

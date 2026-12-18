@@ -76,23 +76,31 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
 /// none under a hidden directory, installed packages or build output. A
 /// directory that cannot be read has none.
 pub fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    files_excluding(dir, ext, &[])
+}
+
+/// Like `files`, but prune the given paths before descending into them.
+pub fn files_excluding(dir: &Path, ext: &str, excluded: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    walk(dir, ext, &mut out);
+    walk(dir, ext, excluded, &mut out);
     out.sort();
     out
 }
 
-fn walk(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) {
+fn walk(dir: &Path, ext: &str, excluded: &[PathBuf], out: &mut Vec<PathBuf>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for path in entries.flatten().map(|e| e.path()) {
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if name.starts_with('.') || matches!(name, "node_modules" | "dist" | "target") {
+        if name.starts_with('.')
+            || matches!(name, "node_modules" | "dist" | "target")
+            || excluded.contains(&path)
+        {
             continue;
         }
         if path.is_dir() {
-            walk(&path, ext, out);
+            walk(&path, ext, excluded, out);
         } else if path.extension().is_some_and(|e| e == ext) {
             out.push(path);
         }

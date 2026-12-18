@@ -1,0 +1,60 @@
+module App.ResultFromQuestion exposing (..)
+
+type A = A
+type B = B
+type C = C
+
+instance From B A =
+  let from_value _ = B
+
+instance From C B =
+  let from_value _ = C
+
+chain : Result A Int -> Result C Int
+let chain r = Ok r?
+
+bad_payload : Result A Int -> Result B String
+let bad_payload r = Ok r?
+
+later : Result A Int -> Result B (Eff none none Int)
+let later r = Ok (task { r? + 1 })
+
+linear type Ticket = Ticket Int
+
+consume : Ticket -> Int
+let consume (Ticket n) = n
+
+drop : Result A Int -> Ticket -> Result B Int
+let drop r t =
+  let n = r?
+  Ok (n + consume t)
+
+conflict : (forall x. From B x) => Result A Int -> Result B Int
+let conflict r = Ok r?
+
+instance Into A C =
+  let into _ = C
+
+instance TryInto A C String =
+  let try_into _ = Ok C
+
+type Wrapper = Wrapper (Unit -> Int)
+
+leak : (Result Wrapper Int)^c -> (Result Wrapper Int)^{}
+let leak r = Ok (r? + 1)
+
+missing_parse : String -> Result C Int
+let missing_parse s = Ok ((try_into s)? + 1)
+
+// A question mark that propagates the same error does not imply From A A.
+unchanged : A -> A
+let unchanged = from_value
+
+//~ FLICK-G001 @44:18-44:20 holds `c`
+//~ FLICK-C003 @33:22-33:23 conflicting evidence for `From B A`
+//~ FLICK-C001 @14:19-14:20 no instance for `From C A`
+//~ FLICK-T003 @17:21-17:26 expected `Result B String`, found `Result B Int`
+//~ FLICK-T003 @20:26-20:28 the error must be one declared with `type error`
+//~ FLICK-T107 @29:11-29:13 linear value `t` of type `Ticket` would be dropped by early exit
+//~ FLICK-C001 @47:39-47:40 no instance for `From C ParseError`
+//~ FLICK-C001 @51:17-51:27 no instance for `From A A`

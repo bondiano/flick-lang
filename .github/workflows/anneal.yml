@@ -1,0 +1,55 @@
+name: Anneal
+
+on:
+  pull_request:
+    paths:
+      - flick-scalar/**
+      - formal/Formal/NumericPolicy.lean
+      - .github/workflows/anneal.yml
+  push:
+    branches: [main]
+    paths:
+      - flick-scalar/**
+      - formal/Formal/NumericPolicy.lean
+      - .github/workflows/anneal.yml
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Anneal, an alpha verifier, checks flick-scalar against its Lean
+  # specifications in flick-scalar/proof. The job is optional: its result does
+  # not block a merge, and the receipt of what was proved and assumed is
+  # uploaded either way. Anneal runs only on x86-64 Linux.
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    continue-on-error: true
+    env:
+      ANNEAL_VERSION: 0.2.0-alpha.18
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: actions/cache@v6
+        with:
+          path: target/anneal-tools
+          key: anneal-${{ runner.os }}-${{ env.ANNEAL_VERSION }}
+      # the version pins the toolchain archive that `setup` downloads and checks
+      - name: Install cargo-anneal
+        run: |
+          if [ ! -x target/anneal-tools/bin/cargo-anneal ]; then
+            cargo install cargo-anneal --version "=$ANNEAL_VERSION" --locked --root target/anneal-tools
+          fi
+          echo "$PWD/target/anneal-tools/bin" >> "$GITHUB_PATH"
+      - run: cargo anneal setup --clear-old < /dev/null
+      - run: just anneal
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: anneal-receipt
+          path: target/anneal/receipt.json
+          if-no-files-found: warn

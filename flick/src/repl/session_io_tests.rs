@@ -16,7 +16,9 @@ use super::backend_session::TempSessionDir;
 use super::backend_switch::SwitchingReplEngine;
 #[cfg(feature = "vm")]
 use super::config::ProjectContext;
-use super::engine::{EngineResponse, FixPreview, ReplEngine};
+#[cfg(feature = "vm")]
+use super::engine::FixPreview;
+use super::engine::{EngineResponse, ReplEngine};
 use super::session_io::{
     ImageCommand, TranscriptEntry, derive_module_name, format_stash, parse_image_args,
     parse_path_arg, parse_save_args, parse_stash,
@@ -92,7 +94,7 @@ fn stash_round_trip_preserves_failed_phrases_and_skips_them_on_load() {
         },
     ];
     let stashed = format_stash(&entries);
-    assert!(stashed.contains("-- flick-repl-stash v1"));
+    assert!(stashed.contains("-- flick-repl-stash v2"));
     assert!(stashed.contains("-- failed:\n-- 1 + \"bad\""));
     assert!(stashed.contains("-- failed:\n-- :bogus"));
 
@@ -498,6 +500,7 @@ fn vm_image_load_preserves_project_context_and_project_modules() {
     let make_ctx = || ProjectContext {
         start_dir: outside.path().to_path_buf(),
         explicit_project: Some(proj_dir.path().to_path_buf()),
+        ..ProjectContext::default()
     };
 
     {
@@ -648,6 +651,7 @@ fn load_fl_file_imports_clean_module_name_without_polluting_fix_or_diagnostics()
         ProjectContext {
             start_dir: dir.path().to_path_buf(),
             explicit_project: None,
+            ..ProjectContext::default()
         },
     );
     let mut out = Vec::new();
@@ -684,6 +688,7 @@ fn load_fl_file_imports_clean_module_name_without_polluting_fix_or_diagnostics()
         ProjectContext {
             start_dir: dir.path().to_path_buf(),
             explicit_project: None,
+            ..ProjectContext::default()
         },
     );
     let mut fix_out = Vec::new();
@@ -860,6 +865,7 @@ fn relative_load_resolves_against_explicit_project_and_invalid_manifest_fails_ev
         ProjectContext {
             start_dir: outside.path().to_path_buf(),
             explicit_project: Some(proj_dir.path().to_path_buf()),
+            ..ProjectContext::default()
         },
     );
     let mut out = Vec::new();
@@ -897,6 +903,7 @@ fn relative_load_resolves_against_explicit_project_and_invalid_manifest_fails_ev
         ProjectContext {
             start_dir: outside.path().to_path_buf(),
             explicit_project: Some(bad_proj.path().to_path_buf()),
+            ..ProjectContext::default()
         },
     );
     let mut bad_out = Vec::new();

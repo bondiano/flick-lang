@@ -6,8 +6,11 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    SessionPhraseKind,
 };
+#[cfg(feature = "vm")]
+use flick_vm::runtime::Runtime;
 
 use super::backend_catalog::{discover_backends, format_backend_table};
 use super::backend_switch::{ActiveEngine, SwitchingReplEngine};
@@ -57,6 +60,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         self.active_mut().info_of(name)
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        self.active_mut().dependencies(query, name)
     }
 
     fn browse(&mut self, module: &str) -> EngineResponse {
@@ -161,6 +168,14 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         let config = CompareConfig {
+            #[cfg(feature = "vm")]
+            runtime: match &self.vm_context_error {
+                Some(err) => Err(err.clone()),
+                None => Ok(self
+                    .project_context
+                    .as_ref()
+                    .map_or_else(Runtime::compiled, |ctx| ctx.runtime)),
+            },
             print_options: self.print_options,
             max_value_bytes: self.max_value_bytes,
             timeout: self.timeout,
@@ -245,6 +260,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn project_revision(&self) -> ProjectRevision {
         self.active_ref().project_revision()
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        self.active_mut().check_buffer(path, text)
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {

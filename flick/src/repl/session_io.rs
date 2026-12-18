@@ -13,9 +13,9 @@ use flick_core::repl::split_fl_declarations;
 
 use super::dispatch::{dispatch_input, finish_response};
 use super::engine::{EngineResponse, ReplEngine};
+use super::transcript::{STASH_HEADER, is_directive, parse_transcript};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
-const STASH_HEADER: &str = "-- flick-repl-stash v1";
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// One raw submitted phrase or command captured for `:stash <path>`.
@@ -168,17 +168,6 @@ pub fn derive_module_name(path: &Path) -> String {
     }
 }
 
-/// Returns `true` when `line` could be mistaken for a stash section marker.
-fn looks_like_stash_marker(line: &str) -> bool {
-    let trimmed = line.trim();
-    trimmed == STASH_HEADER
-        || trimmed.starts_with("-- phrase ")
-        || trimmed == "-- command:"
-        || trimmed.starts_with("-- command: ")
-        || trimmed == "-- failed:"
-        || trimmed.starts_with("-- failed: ")
-}
-
 /// Formats a raw session transcript for `:stash <path>`, preserving every
 /// phrase and command verbatim and clearly commenting failed entries.
 #[must_use]
@@ -195,259 +184,48 @@ pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
                 .map(|l| l.strip_suffix('\r').unwrap_or(l))
                 .collect()
         };
-        if !entry.succeeded {
-            let needs_count = lines
-                .iter()
-                .any(|line| looks_like_stash_marker(&format!("-- {line}")));
-            if needs_count {
-                let _ = writeln!(out, "-- failed: (lines: {})", lines.len());
+        let (prefix, counted) = if entry.succeeded {
+            if entry.is_command {
+                out.push_str("-- command:");
             } else {
-                out.push_str("-- failed:\n");
+                phrase_num += 1;
+                let _ = write!(out, "-- phrase {phrase_num}");
             }
-            for line in &lines {
-                let _ = writeln!(out, "-- {line}");
-            }
-        } else if entry.is_command {
-            let needs_count =
-                lines.len() > 1 || lines.iter().any(|line| looks_like_stash_marker(line));
-            if needs_count {
-                let _ = writeln!(out, "-- command: (lines: {})", lines.len());
-            } else {
-                out.push_str("-- command:\n");
-            }
-            for line in &lines {
-                let _ = writeln!(out, "{line}");
-            }
+            ("", lines.len() > 1)
         } else {
-            phrase_num += 1;
-            let needs_count =
-                lines.len() > 1 || lines.iter().any(|line| looks_like_stash_marker(line));
-            if needs_count {
-                let _ = writeln!(out, "-- phrase {phrase_num} (lines: {})", lines.len());
-            } else {
-                let _ = writeln!(out, "-- phrase {phrase_num}");
-            }
-            for line in &lines {
-                let _ = writeln!(out, "{line}");
-            }
+            out.push_str("-- failed:");
+            ("-- ", false)
+        };
+        // A counted section is read as text, so lines that look like sections stay text.
+        if counted
+            || lines
+                .iter()
+                .any(|line| is_directive(&format!("{prefix}{line}")))
+        {
+            let _ = write!(out, " (lines: {})", lines.len());
+        }
+        out.push('\n');
+        for line in lines {
+            let _ = writeln!(out, "{prefix}{line}");
         }
     }
     out
 }
 
-fn parse_line_count_suffix(text: &str) -> Option<usize> {
-    let rest = text.trim();
-    let inner = rest.strip_prefix("(lines: ")?.strip_suffix(')')?;
-    inner.trim().parse::<usize>().ok()
-}
-
-fn parse_stash_section_header(trimmed: &str) -> Option<(StashSection, Option<usize>)> {
-    if let Some(after) = trimmed.strip_prefix("-- phrase ") {
-        let mut parts = after.splitn(2, char::is_whitespace);
-        let num = parts.next().unwrap_or("");
-        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
-        let count = match parts.next() {
-            Some(tail) if !tail.trim().is_empty() => Some(parse_line_count_suffix(tail)?),
-            _ => None,
-        };
-        return Some((StashSection::Phrase, count));
-    }
-    if trimmed == "-- command:" {
-        return Some((StashSection::Command, None));
-    }
-    if let Some(tail) = trimmed.strip_prefix("-- command: ") {
-        return Some((StashSection::Command, Some(parse_line_count_suffix(tail)?)));
-    }
-    if trimmed == "-- failed:" {
-        return Some((StashSection::Failed, None));
-    }
-    if let Some(tail) = trimmed.strip_prefix("-- failed: ") {
-        return Some((StashSection::Failed, Some(parse_line_count_suffix(tail)?)));
-    }
-    None
-}
-
-/// Updates triple-quoted string state across one Flick source line so legacy
-/// `v1` stash files without `(lines: N)` never split inside `""" ... """`.
-fn scan_triple_quote_state(line: &str, in_triple: &mut bool) {
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if *in_triple {
-            if bytes[i] == b'\\' {
-                i += 2;
-                continue;
-            }
-            if i + 2 < bytes.len()
-                && bytes[i] == b'"'
-                && bytes[i + 1] == b'"'
-                && bytes[i + 2] == b'"'
-            {
-                *in_triple = false;
-                i += 3;
-                continue;
-            }
-            i += 1;
-        } else {
-            if i + 1 < bytes.len() && bytes[i] == b'-' && bytes[i + 1] == b'-' {
-                break;
-            }
-            if i + 2 < bytes.len()
-                && bytes[i] == b'"'
-                && bytes[i + 1] == b'"'
-                && bytes[i + 2] == b'"'
-            {
-                *in_triple = true;
-                i += 3;
-                continue;
-            }
-            if bytes[i] == b'"' {
-                i += 1;
-                while i < bytes.len() {
-                    if bytes[i] == b'\\' {
-                        i += 2;
-                    } else if bytes[i] == b'"' {
-                        i += 1;
-                        break;
-                    } else {
-                        i += 1;
-                    }
-                }
-                continue;
-            }
-            if bytes[i] == b'\'' {
-                if i + 3 < bytes.len() && bytes[i + 1] == b'\\' && bytes[i + 3] == b'\'' {
-                    i += 4;
-                    continue;
-                }
-                if i + 2 < bytes.len() && bytes[i + 1] != b'\'' && bytes[i + 2] == b'\'' {
-                    i += 3;
-                    continue;
-                }
-            }
-            i += 1;
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StashSection {
-    None,
-    Phrase,
-    Command,
-    Failed,
-}
-
-/// Parses a `:stash` transcript into replayable phrases and commands, skipping
-/// failed entries and non-replayable meta-commands (`:stash`, `:save`, `:load`,
-/// `:edit`, `:quit`). Returns `None` when `text` is not a stash transcript.
+/// Parses a `:stash` transcript into state-restoring phrases and commands for
+/// `:load`, skipping failed entries and non-state commands. Returns `None`
+/// when `text` is not a stash transcript or fails to parse.
+#[cfg(test)]
 #[must_use]
-pub fn parse_stash(text: &str) -> Option<Vec<String>> {
-    let first_non_empty = text.lines().find(|l| !l.trim().is_empty())?.trim();
-    if first_non_empty != STASH_HEADER {
-        return None;
-    }
-
-    let mut out = Vec::new();
-    let mut section = StashSection::None;
-    let mut buf = String::new();
-    let mut has_lines = false;
-    let mut remaining_verbatim: Option<usize> = None;
-    let mut in_triple_string = false;
-
-    let flush = |sec: StashSection,
-                 buf: &mut String,
-                 has_lines: &mut bool,
-                 in_triple: &mut bool,
-                 out: &mut Vec<String>| {
-        let trimmed = buf.trim();
-        let keep = match sec {
-            StashSection::Phrase => !trimmed.starts_with(':') || is_replayable_command(trimmed),
-            StashSection::Command => is_replayable_command(trimmed),
-            StashSection::Failed | StashSection::None => false,
-        };
-        if !trimmed.is_empty() && keep {
-            out.push(trimmed.to_owned());
-        }
-        buf.clear();
-        *has_lines = false;
-        *in_triple = false;
-    };
-
-    for line in text.lines() {
-        if let Some(rem) = remaining_verbatim {
-            if rem > 0 {
-                if section != StashSection::Failed {
-                    if has_lines {
-                        buf.push('\n');
-                    }
-                    buf.push_str(line);
-                    has_lines = true;
-                }
-                if rem == 1 {
-                    remaining_verbatim = None;
-                    flush(
-                        section,
-                        &mut buf,
-                        &mut has_lines,
-                        &mut in_triple_string,
-                        &mut out,
-                    );
-                    section = StashSection::None;
-                } else {
-                    remaining_verbatim = Some(rem - 1);
-                }
-                continue;
-            }
-            remaining_verbatim = None;
-        }
-
-        let trimmed = line.trim();
-        if !in_triple_string && trimmed == STASH_HEADER {
-            continue;
-        }
-        if !in_triple_string
-            && let Some((next_sec, line_count)) = parse_stash_section_header(trimmed)
-        {
-            flush(
-                section,
-                &mut buf,
-                &mut has_lines,
-                &mut in_triple_string,
-                &mut out,
-            );
-            section = next_sec;
-            if let Some(count) = line_count {
-                if count == 0 {
-                    section = StashSection::None;
-                } else {
-                    remaining_verbatim = Some(count);
-                }
-            }
-            continue;
-        }
-        if section == StashSection::Failed || section == StashSection::None {
-            continue;
-        }
-        if has_lines {
-            buf.push('\n');
-        }
-        buf.push_str(line);
-        has_lines = true;
-        if section == StashSection::Phrase {
-            scan_triple_quote_state(line, &mut in_triple_string);
-        }
-    }
-    flush(
-        section,
-        &mut buf,
-        &mut has_lines,
-        &mut in_triple_string,
-        &mut out,
-    );
-    Some(out)
+pub(crate) fn parse_stash(text: &str) -> Option<Vec<String>> {
+    let transcript = parse_transcript(text)?.ok()?;
+    Some(
+        transcript
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// Returns `true` when a `:` REPL command mutates session state and should be
@@ -467,7 +245,6 @@ pub(crate) fn is_replayable_command(input: &str) -> bool {
         _ => false,
     }
 }
-
 /// Opens `initial` in a temp `.fl` file using `$VISUAL` then `$EDITOR`
 /// (defaulting to `vi`), returning `Ok(Some(edited))` only when the editor
 /// exits cleanly and the file content changed and is non-empty.
@@ -683,9 +460,28 @@ where
             return Ok(record_err(state));
         }
     };
-    if let Some(stashed) = parse_stash(&content) {
+    if let Some(parsed) = parse_transcript(&content) {
+        let stashed = match parsed {
+            Ok(transcript) if transcript.writes_files() => {
+                writeln!(
+                    stderr,
+                    "`{}` sets up project files, which `:load` does not write; run it with `flick repl --replay {}`",
+                    path.display(),
+                    path.display()
+                )?;
+                return Ok(record_err(state));
+            }
+            Ok(transcript) => transcript,
+            Err(err) => {
+                writeln!(stderr, "{}", err.describe(&path))?;
+                return Ok(record_err(state));
+            }
+        };
         let mut loaded = 0usize;
-        for entry in &stashed {
+        for entry in stashed
+            .inputs()
+            .filter(|entry| !entry.starts_with(':') || is_replayable_command(entry))
+        {
             let reader = confirm_reader
                 .as_mut()
                 .map(|r| &mut **r as &mut dyn BufRead);

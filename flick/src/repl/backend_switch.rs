@@ -49,6 +49,8 @@ pub struct SwitchingReplEngine {
     pub(super) completion_slot: Arc<Mutex<Option<CompletionHandle>>>,
     pub(super) watch_slot: Arc<Mutex<Option<WatchReloadHandle>>>,
     pub(super) project_context: Option<ProjectContext>,
+    #[cfg(feature = "vm")]
+    pub(super) vm_context_error: Option<String>,
     pub(super) log: SessionLog,
     pub(super) combined_notices: Vec<String>,
     pub(super) last_interrupt_note: Option<String>,
@@ -96,6 +98,7 @@ impl SwitchingReplEngine {
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(watch_handle)),
             project_context,
+            vm_context_error: None,
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
@@ -143,10 +146,27 @@ impl SwitchingReplEngine {
             completion_slot: Arc::new(Mutex::new(handle)),
             watch_slot: Arc::new(Mutex::new(None)),
             project_context,
+            #[cfg(feature = "vm")]
+            vm_context_error: None,
             log: SessionLog::default(),
             combined_notices: Vec::new(),
             last_interrupt_note: None,
         }
+    }
+
+    #[cfg(feature = "vm")]
+    #[must_use]
+    pub fn with_vm_context(mut self, context: Result<ProjectContext, String>) -> Self {
+        match context {
+            Ok(ctx) => {
+                self.project_context = Some(ctx);
+                self.vm_context_error = None;
+            }
+            Err(err) => {
+                self.vm_context_error = Some(err);
+            }
+        }
+        self
     }
 
     pub(super) fn sync_handles(&self) {
@@ -204,6 +224,9 @@ impl SwitchingReplEngine {
         if name == "vm" {
             #[cfg(feature = "vm")]
             {
+                if let Some(err) = &self.vm_context_error {
+                    return Err(err.clone());
+                }
                 let mut worker = spawn_vm_worker(
                     self.print_options,
                     self.max_value_bytes,

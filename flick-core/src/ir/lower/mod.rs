@@ -12,6 +12,7 @@ pub mod contracts;
 #[cfg(not(feature = "contracts"))]
 #[path = "contracts_absent.rs"]
 pub mod contracts;
+mod conversions;
 mod debug;
 mod defer;
 mod derived;
@@ -124,6 +125,9 @@ fn lower_inner<'a>(
             },
             span,
         });
+        if let Some(name) = typing.from_companions.get(&info.name) {
+            items.push(conversions::into_companion(info, name, span));
+        }
     }
     if lower.diagnostics.is_empty() {
         let records = mem::take(&mut lower.records);
@@ -165,6 +169,7 @@ impl<'a> Lower<'a> {
                 .collect(),
             vars: HashSet::new(),
             loops: Vec::new(),
+            result_exit: None,
             consumed: HashSet::new(),
             reuse: None,
             owners: HashMap::new(),
@@ -207,6 +212,8 @@ struct Lower<'a> {
     vars: HashSet<String>,
     /// Enclosing control loops: `(optional_label, loop_id)`.
     loops: Vec<(Option<String>, String)>,
+    /// Lazily allocated lexical target of a `Result` early return.
+    result_exit: Option<String>,
     /// Ranges whose lift or dictionaries are applied already: a block and
     /// its only expression share one.
     consumed: HashSet<(Range, bool)>,

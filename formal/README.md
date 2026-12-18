@@ -294,17 +294,17 @@ signature and golden certificates.
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
   check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849`)
-  models the twelve bytecode preparation optimization passes (`poolClosedDicts`,
+  models the thirteen bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
   `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
-  `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, `optimizeCompareOrd`, and `optimizeCharCodeAt`, chained in `optimizeAll`) over fuel-erased
+  `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, `optimizeCompareOrd`, `optimizeCharCodeAt`, and `optimizeSeqNext`, chained in `optimizeAll`) over fuel-erased
   bidirectional trace-and-outcome simulation (`PassSim`), proving each pass
   sound (`poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`,
   `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`,
-  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, `compareOrd_sim`, `charCodeAt_sim`, and `optimizeAll_sim`) and composing
+  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, `compareOrd_sim`, `charCodeAt_sim`, `seqNext_sim`, and `optimizeAll_sim`) and composing
   end to end with `translate_correct` (`PassSim.compose_translate`,
   `directCall_translate_correct`, `scalarizeCall_translate_correct`,
-  `joinCalls_translate_correct`, `listGet_translate_correct`, `compareOrd_translate_correct`, `charCodeAt_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
+  `joinCalls_translate_correct`, `listGet_translate_correct`, `compareOrd_translate_correct`, `charCodeAt_translate_correct`, `seqNext_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
   (`FlatHeap/{Layout,Sim}.lean`, `#1820`) models the Engine's 8-byte NaN-boxed
   `FlatVal` representation and `FlatHeap` compact inline headers/slots with
   interned `TagId`/`FieldId`/`ShapeId` tables, proving encoding tag injectivity
@@ -401,6 +401,10 @@ signature and golden certificates.
   `NaN` greatest (`ordNaNLast`, `ordNaNLast_greatest`). Pinned in `Formal/Axioms.lean`
   with zero `sorry` and no extra axioms. Separate from the core: it proves the numeric
   specification contract, not the Rust compiler or JS/Go runtime implementations.
+  The policy's definitions (`wrap`, `safeDiv`, `safeRem`, `maskShift`) live in the
+  `prelude` module `Formal/NumericPolicy.lean`, which the Anneal specification of
+  `flick-scalar` imports, so the Rust verified there and this model state one policy
+  ([`anneal.md`](../docs/formal/anneal.md)).
 - **The logic of `proof`** (`Formal/Proofs/`, [`proofs.md`](../docs/formal/proofs.md)): λPT,
   the total calculus a statement is about, has rigid type variables, `unit`, products, sums,
   functions, `let`, `case` and the globals of an acyclic environment, with by-value big-step
@@ -434,6 +438,12 @@ signature and golden certificates.
   proofs or the definitions change and the file is not written again, and a broken `map2`
   makes `decide` refute the replay. It proves the calculus and its checker, not the Rust kernel
   or the translation of Flick's terms into λPT.
+- **Early return from a Result function** (`Formal/Elab/Conversions.lean`).
+  `typ_returnResult` types the two-arm core match after a pure error method
+  has been selected, or with equal error types. `returnResult_ok` and
+  `returnResult_err` show which arm a value enters by pure reduction.
+  This covers the expression after elaboration. Selection of the dictionary
+  and compilation of the lexical exit are outside this lemma.
 - **T7, local mutation** (`Formal/LetMut.lean`): the straight-line block
   fragment with assignments, branches and scope translates to a typed core
   term. `T7_pure` derives purity from T2a; `T7_regions` derives safety by
@@ -539,6 +549,15 @@ signature and golden certificates.
   the pure-join simulation (`ctxEquiv_of_pure_join`, `JoinTm`, `csteps_join`). Like O1b and O4,
   these hold for the literals (`CtxEquiv`) and cover the core calculus, not the Rust optimizer or
   JS/Go runtimes.
+- **Automatic transient collection sessions** (`Formal/Equiv/Transient.lean`,
+  `Formal/Axioms/Transient.lean`, `docs/formal/transients.md`): `Transient.applyOp_preserves_unowned`,
+  `Transient.session_finish_matches_persistent`, `Transient.session_abort_preserves_orig`, and
+  `Transient.closed_token_never_mutates_in_place` prove copy-on-write snapshot preservation,
+  persistent equivalence on `finish`, abort safety on mid-chain failure, and post-close
+  immutability for the edit-token heap model; `Equiv.transient_chain_ctxEquiv` and
+  `Equiv.transient_fold_ctxEquiv` lift any session representation satisfying those abstraction laws
+  to core-calculus contextual equivalence (`CtxEquiv`) via `ctxEquiv_of_pure_join`. As with
+  `ListFuse`, these prove the model and core rewrite, not the Rust compiler or Go runtime.
 - **Eta-reduction** (`Formal/Equiv/Eta.lean`, `elaboration.md` §1.5): `Equiv.eta` proves
   contextual equivalence of the literals (`CtxEquiv`) between `fun x -> f x`, in the core
   `lam (app (f.rename (· + 1)) (var 0))`, and `f`, when `f` is a variable or a value of the core,

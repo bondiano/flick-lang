@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
 use flick_core::project;
 use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
@@ -32,13 +32,11 @@ const DEFAULT_EVAL_TIMEOUT: Duration = Duration::from_secs(60);
 /// Runs `flick repl`.
 pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     if options.attach_token_file.is_some() && options.attach.is_none() {
-        let diag = Diagnostic::new(
+        return usage_error(
+            global,
             codes::P007,
-            Severity::Error,
             "`--attach-token-file` requires `--attach`",
         );
-        report::render(global, &SourceMap::default(), &[diag]);
-        return ExitCode::from(2);
     }
 
     let project_root = repl::listen::resolve_project_root(global.project.as_deref().map(Path::new));
@@ -48,10 +46,17 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     let target = options.target.as_deref().unwrap_or("vm");
+    if options.runtime.is_some() && target != "vm" {
+        return usage_error(
+            global,
+            codes::P012,
+            "`flick repl --runtime` requires `--target vm`",
+        );
+    }
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
     let listen_mode = options.listen.is_some();
-    let interactive = !eval_mode && !listen_mode && stdin.is_terminal();
+    let interactive = !eval_mode && !listen_mode && options.replay.is_none() && stdin.is_terminal();
     let mut stdout = io::stdout();
     let mut stderr = io::stderr();
     let color = resolve_repl_color(global.color, interactive, stdout.is_terminal());
@@ -71,10 +76,16 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         );
     }
 
-    let mut engine = match open_repl_engine(target, options, global, print_options) {
-        Ok(engine) => engine,
-        Err(code) => return code,
-    };
+    if let Some(path) = options.replay.as_deref() {
+        return run_replay_mode(path, target, options, global, print_options);
+    }
+
+    let explicit_project = global.project.as_deref().map(PathBuf::from);
+    let mut engine =
+        match open_repl_engine(target, explicit_project, options, global, print_options) {
+            Ok(engine) => engine,
+            Err(code) => return code,
+        };
 
     if let Some(listen_raw) = options.listen.as_deref() {
         return run_listen_mode(engine, listen_raw, &project_root);
@@ -130,6 +141,13 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         &loop_opts,
         &interrupt,
     ))
+}
+
+/// Reports a flag combination `flick repl` cannot run and exits with 2.
+fn usage_error(global: &GlobalArguments, code: Code, message: &str) -> ExitCode {
+    let diag = Diagnostic::new(code, Severity::Error, message);
+    report::render(global, &SourceMap::default(), &[diag]);
+    ExitCode::from(2)
 }
 
 fn run_interactive_mode(
@@ -202,6 +220,25 @@ fn run_attach_mode(
     }
 }
 
+fn run_replay_mode(
+    path: &Path,
+    target: &str,
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    print_options: PrintOptions,
+) -> ExitCode {
+    let interrupt = Arc::new(AtomicBool::new(false));
+    let _ = flag::register(SIGINT, Arc::clone(&interrupt));
+    // The transcript's own files make the project, so `--project` does not apply.
+    repl::replay::run_replay(
+        path,
+        || open_repl_engine(target, None, options, global, print_options),
+        &mut io::stdout(),
+        &mut io::stderr(),
+        &interrupt,
+    )
+}
+
 fn run_listen_mode(engine: SwitchingReplEngine, listen_raw: &str, project_root: &Path) -> ExitCode {
     let listen_target = repl::listen::parse_listen_target(listen_raw);
     match repl::listen::serve_listen(engine, &listen_target, project_root) {
@@ -254,15 +291,13 @@ fn run_connect_mode(
 
 fn open_repl_engine(
     target: &str,
+    explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let project_context = ProjectContext {
-        start_dir,
-        explicit_project: global.project.as_deref().map(PathBuf::from),
-    };
+    let project_context = ProjectContext::new(start_dir, explicit_project);
     if let Some(explicit) = project_context.explicit_project.as_deref() {
         let host = FsHost::without_backends_in(project_context.start_dir.clone());
         let mut sources = SourceMap::default();
@@ -286,12 +321,27 @@ fn open_repl_engine(
         start_vm_engine(options, global, print_options, project_context, resolver)
     } else {
         match resolve_cli_backend_with_project(target, print_options, Some(&project_context)) {
-            Ok(backend_engine) => Ok(SwitchingReplEngine::new_backend_with_project(
-                backend_engine,
-                print_options,
-                resolver,
-                project_context,
-            )),
+            Ok(backend_engine) => {
+                #[cfg(feature = "vm")]
+                let vm_context = vm_project_context(
+                    project_context.start_dir.clone(),
+                    project_context.explicit_project.clone(),
+                    options,
+                    &mut SourceMap::default(),
+                )
+                .map_err(|diag| diag.message);
+                let engine = SwitchingReplEngine::new_backend_with_project(
+                    backend_engine,
+                    print_options,
+                    resolver,
+                    project_context,
+                );
+                // Defer VM configuration errors until a component session
+                // requests the VM via `:backend vm` or `:compare`.
+                #[cfg(feature = "vm")]
+                let engine = engine.with_vm_context(vm_context);
+                Ok(engine)
+            }
             Err(message) => {
                 let diag = Diagnostic::new(codes::P012, Severity::Error, message);
                 report::render(global, &SourceMap::default(), &[diag]);
@@ -334,12 +384,45 @@ fn start_vm_engine(
                 return Err(report::exit_code(&diagnostics));
             }
         }
+        let mut sources = SourceMap::default();
+        let project_context = vm_project_context(
+            project_context.start_dir,
+            project_context.explicit_project,
+            options,
+            &mut sources,
+        )
+        .map_err(|diag| {
+            report::render(global, &sources, &[diag]);
+            ExitCode::from(2)
+        })?;
         Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
             resolver,
             project_context,
         ))
     }
+}
+
+#[cfg(feature = "vm")]
+fn vm_project_context(
+    start_dir: PathBuf,
+    explicit_project: Option<PathBuf>,
+    options: &ReplArguments,
+    sources: &mut SourceMap,
+) -> Result<ProjectContext, Diagnostic> {
+    let host = FsHost::without_backends_in(start_dir.clone());
+    let project = project::discover(&host, sources, &start_dir, explicit_project.as_deref());
+    // Discovery errors are reported by the project loader, which keeps
+    // the REPL open so the user can fix the project and reload it.
+    let runtime = vm::resolve_runtime(
+        options.runtime.as_deref(),
+        project.as_ref().ok().and_then(Option::as_ref),
+    )?;
+    Ok(ProjectContext {
+        start_dir,
+        explicit_project,
+        runtime,
+    })
 }
 
 fn resolve_repl_color(color: Color, interactive: bool, stdout_tty: bool) -> bool {

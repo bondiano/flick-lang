@@ -1,0 +1,234 @@
+{
+  "corpus_version": "flick:semantic-identity-corpus:v1",
+  "protocol": 1,
+  "algorithm": {
+    "tag": 1,
+    "name": "blake3-256"
+  },
+  "axis": "package_manifests",
+  "annotations": {
+    "payload": [
+      "identity: [name, version, lineage]; lineage is \"local\" or the lock's source key without its commit (git+<url>?tag=... | url+<url>); null in the root",
+      "semantics: [1, ir_version, interface_version], a versioned semantic profile",
+      "modules: [module name, module manifest (domain 15)], sorted by name",
+      "dependencies: [dependency name, package snapshot (domain 15)], sorted by name",
+      "plugins: [id, version, sha256, api_minimum, api_maximum_exclusive], sorted by id",
+      "foreign: [0, module, specifier, artifact (domain 14)] present | [1, module, specifier] absent | [2, name] system, sorted by tag, module, specifier"
+    ],
+    "references": "the module manifests and the dependency snapshot are placeholders: the manifest addresses of the byte strings \"lib\", \"inner\" and \"base\"",
+    "projections": [
+      "root: the package manifest frame with a null identity, as a FactHash (domain 8)"
+    ]
+  },
+  "vectors": [
+    {
+      "id": "package.library",
+      "axis": "package_manifests",
+      "description": "The bytes of a foreign library the package pins, an ArtifactHash.",
+      "domain": "flick:artifact:v1",
+      "domain_tag": 14,
+      "schema": 1,
+      "hash_mode": "payload_bytes",
+      "payload_hex": "6c696272617279206279746573",
+      "cbor_hex": "8371666c69636b3a61727469666163743a7631014d6c696272617279206279746573",
+      "digest_hex": "4eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f6",
+      "wire_hex": "01010e014eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f6"
+    },
+    {
+      "id": "package.fetched",
+      "axis": "package_manifests",
+      "description": "`lib` 2.0.0 fetched from a git repository: two modules, a dependency, a VM plugin and a present, an absent and a system library.",
+      "domain": "flick:manifest:v1",
+      "domain_tag": 15,
+      "schema": 1,
+      "hash_mode": "payload_bytes",
+      "payload_cbor": {
+        "$frame": {
+          "domain": "flick:package-manifest:v1",
+          "schema": 1,
+          "payload": [
+            [
+              "lib",
+              "2.0.0",
+              "git+https://a.example/lib.git?tag=v2.0.0"
+            ],
+            [
+              1,
+              "0.26.0",
+              52
+            ],
+            [
+              [
+                "Lib",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "89bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d325220"
+                  }
+                }
+              ],
+              [
+                "Lib.Inner",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "43a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc1"
+                  }
+                }
+              ]
+            ],
+            [
+              [
+                "base",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "96011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a"
+                  }
+                }
+              ]
+            ],
+            [
+              [
+                "pairs",
+                "0.1.0",
+                {
+                  "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                },
+                "0.1.0",
+                "0.2.0"
+              ]
+            ],
+            [
+              [
+                0,
+                "Lib",
+                "./native/libadd",
+                {
+                  "$ref_wire": "package.library"
+                }
+              ],
+              [
+                1,
+                "Lib",
+                "./native/libgone"
+              ],
+              [
+                2,
+                "m"
+              ]
+            ]
+          ]
+        }
+      },
+      "payload_hex": "837819666c69636b3a7061636b6167652d6d616e69666573743a7631018683636c696265322e302e3078286769742b68747470733a2f2f612e6578616d706c652f6c69622e6769743f7461673d76322e302e30830166302e32362e3018348282634c6962582401010f0189bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d32522082694c69622e496e6e6572582401010f0143a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc181826462617365582401010f0196011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a818565706169727365302e312e305820070707070707070707070707070707070707070707070707070707070707070765302e312e3065302e322e30838400634c69626f2e2f6e61746976652f6c6962616464582401010e014eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f68301634c6962702e2f6e61746976652f6c6962676f6e658202616d",
+      "cbor_hex": "8371666c69636b3a6d616e69666573743a76310159017c837819666c69636b3a7061636b6167652d6d616e69666573743a7631018683636c696265322e302e3078286769742b68747470733a2f2f612e6578616d706c652f6c69622e6769743f7461673d76322e302e30830166302e32362e3018348282634c6962582401010f0189bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d32522082694c69622e496e6e6572582401010f0143a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc181826462617365582401010f0196011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a818565706169727365302e312e305820070707070707070707070707070707070707070707070707070707070707070765302e312e3065302e322e30838400634c69626f2e2f6e61746976652f6c6962616464582401010e014eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f68301634c6962702e2f6e61746976652f6c6962676f6e658202616d",
+      "digest_hex": "6384c222731ac713baedc7d0b5c2e3d205ec01197d5bab8951a27fcc698fd269",
+      "wire_hex": "01010f016384c222731ac713baedc7d0b5c2e3d205ec01197d5bab8951a27fcc698fd269",
+      "projections": {
+        "root_wire_hex": "01010801f72802ed32cc50685796cbc5ef08a411a21299401f00145f3c290550ccc99ca7"
+      }
+    },
+    {
+      "id": "package.local",
+      "axis": "package_manifests",
+      "description": "The same contents as a local `lib` 2.0.0: another snapshot, the same root.",
+      "domain": "flick:manifest:v1",
+      "domain_tag": 15,
+      "schema": 1,
+      "hash_mode": "payload_bytes",
+      "payload_cbor": {
+        "$frame": {
+          "domain": "flick:package-manifest:v1",
+          "schema": 1,
+          "payload": [
+            [
+              "lib",
+              "2.0.0",
+              "local"
+            ],
+            [
+              1,
+              "0.26.0",
+              52
+            ],
+            [
+              [
+                "Lib",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "89bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d325220"
+                  }
+                }
+              ],
+              [
+                "Lib.Inner",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "43a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc1"
+                  }
+                }
+              ]
+            ],
+            [
+              [
+                "base",
+                {
+                  "$wire_ref": {
+                    "domain": 15,
+                    "schema": 1,
+                    "digest": "96011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a"
+                  }
+                }
+              ]
+            ],
+            [
+              [
+                "pairs",
+                "0.1.0",
+                {
+                  "$bytes": "0707070707070707070707070707070707070707070707070707070707070707"
+                },
+                "0.1.0",
+                "0.2.0"
+              ]
+            ],
+            [
+              [
+                0,
+                "Lib",
+                "./native/libadd",
+                {
+                  "$ref_wire": "package.library"
+                }
+              ],
+              [
+                1,
+                "Lib",
+                "./native/libgone"
+              ],
+              [
+                2,
+                "m"
+              ]
+            ]
+          ]
+        }
+      },
+      "payload_hex": "837819666c69636b3a7061636b6167652d6d616e69666573743a7631018683636c696265322e302e30656c6f63616c830166302e32362e3018348282634c6962582401010f0189bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d32522082694c69622e496e6e6572582401010f0143a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc181826462617365582401010f0196011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a818565706169727365302e312e305820070707070707070707070707070707070707070707070707070707070707070765302e312e3065302e322e30838400634c69626f2e2f6e61746976652f6c6962616464582401010e014eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f68301634c6962702e2f6e61746976652f6c6962676f6e658202616d",
+      "cbor_hex": "8371666c69636b3a6d616e69666573743a763101590158837819666c69636b3a7061636b6167652d6d616e69666573743a7631018683636c696265322e302e30656c6f63616c830166302e32362e3018348282634c6962582401010f0189bb2187d19bc26b5c8d037d805cb97e7bff73972662dc74c841b6bb0d32522082694c69622e496e6e6572582401010f0143a2bcb124c1b72bd38fb68b60dbc208ab9d308c6c6e6cb4e50cbea97c392bc181826462617365582401010f0196011c8b2a72ee0b94bba3818779a4ceddd105aa2592c66968032982ee4b031a818565706169727365302e312e305820070707070707070707070707070707070707070707070707070707070707070765302e312e3065302e322e30838400634c69626f2e2f6e61746976652f6c6962616464582401010e014eff193d822eb7e3937f9a4650cb73b9b9a5fc95f09141daf6159ae111ae86f68301634c6962702e2f6e61746976652f6c6962676f6e658202616d",
+      "digest_hex": "1a0147b0013b8e6c764ba3e492c07c2c0b9d7e86ae20797873b5c7696d09ecf4",
+      "wire_hex": "01010f011a0147b0013b8e6c764ba3e492c07c2c0b9d7e86ae20797873b5c7696d09ecf4",
+      "projections": {
+        "root_wire_hex": "01010801f72802ed32cc50685796cbc5ef08a411a21299401f00145f3c290550ccc99ca7"
+      }
+    }
+  ]
+}

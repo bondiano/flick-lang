@@ -71,21 +71,44 @@ Checker:
 - an extra constraint in a method signature is `FLICK-C010`, a missing method is `FLICK-C011`;
 - `deriving`: `classes/derive.rs` `derive`. The head `C (T ᾱ)` is not canonicalized, the context is `C α` for every parameter of kind `Type`, the field dictionaries come from `derived_fields`.
 
-### 1.2 Opt-in conversions before elaboration
+### 1.2 Conversions before elaboration
 
-An `@implicit` instance has no context or type variables, two different ground
-head types, and a class with two parameters and exactly one pure method
-`a -> b`. At a mismatch between ground nominal types, the checker inserts
-that method applied to the value only when exactly one visible implicit
-instance matches the ordered pair. It neither infers types nor chains
-conversions; ambiguity remains a mismatch.
+The optional conversion roles in `std` identify the classes by declaration
+identity. A class with the same spelling in another package has no special
+rules. `TryInto a b e | a b -> e` uses the ordinary functional dependency
+rules. A failed conversion is a value of `Result e b`.
 
-This is a deterministic rewrite before the elaboration modeled here: its
-result is an ordinary explicit method application with a known instance
-dictionary. T6, including coherence, therefore applies unchanged to that
-result. The model and Lean contract are unchanged: no new entailment rule,
-target term, evaluation rule or Prelude scheme is introduced. This does not
-constitute a proof of the Rust checker's rewrite.
+Normalize a declaration `P ⇒ From B A` by adding `P ⇒ Into A B` with a
+method projecting `from_value` from the original dictionary applied to the
+same premises. The generated head is explicit-only and exported. K1′ checks
+it alongside direct instances, including across imports. Reversing the
+arguments preserves size and variable counts, so the same premises satisfy
+K5. No rule takes an equal-sized `From` premise during search, and there is
+no converse rule.
+
+For `Into A B` with definitionally equal endpoints, select the standard
+identity dictionary value before ordinary instance search. This step tests
+equality without unification. A free destination stays free. Reject a direct
+or generated identity head (`FLICK-C003`). More general declarations such as
+`Into a b ⇒ Into (Box a) (Box b)` continue to serve distinct endpoints.
+Identity adds no overlapping universal head to 𝓘ₚ. A polymorphic method
+taking a dictionary receives the evidence selected at its call site.
+
+An `@implicit` class has two parameters and exactly one pure method `a -> b`.
+A marked instance either has two distinct ground head arguments and no
+context, or has shape `C a b ⇒ C (F a) (F b)` for distinct variables and
+one unary nominal constructor. For a mismatch of settled ground nominal
+types, match both endpoints. The only possible premise is determined by
+those endpoints and removes one constructor from each. Solve it by ordinary
+entailment, which can use unmarked instances. Insert the method with its
+dictionary iff exactly one candidate succeeds. An ordinary successful
+check takes precedence. There is no search for intermediate types.
+
+The model receives explicit method applications and dictionary values.
+T6 applies to ordinary entailment under its premises after normalization.
+It does not prove these choices in the Rust front end. No new target term
+or Prelude scheme is needed. The interpreter implements the existing
+`intParse` foreign operation to execute the checked decimal example.
 
 ### 1.3 Sugar
 
@@ -271,12 +294,12 @@ Closure of the givens under superclasses (`classes/solve.rs` `closure`):
 
 If one constraint is reachable by two paths, the checker keeps the first: inner givens before outer ones, and within a given its superclasses in order (`closure` skips a repeat by type). Which path is taken does not matter, by Lemma 6.1 (§4).
 
-Quantified constraints — whether given directly in a signature or instance context or projected from a class superclass — expand into a second closure set `Δ_Q*` of quantified givens `∀β̄. P̄ ⇒ H` together with their transitive superclasses (for example, `MonadTrans t` with `∀m. Monad m ⇒ Monad (t m)` also contributes `∀m. Monad m ⇒ Applicative (t m)` via `Apply`/`Super` steps and `∀m. Monad m ⇒ Functor (t m)`). Identical or α-equivalent quantified diamonds collapse in `Δ_Q*`. When solving a query `Q`:
+Quantified constraints — whether given directly in a signature or instance context or projected from a class superclass — expand into a second closure set `Δ_Q*` of quantified givens `∀β̄. P̄ ⇒ H` together with their transitive superclasses (for example, `MonadTrans t` with `∀m. Monad m ⇒ Monad (t m)` also contributes `∀m. Monad m ⇒ Applicative (t m)` via `Apply`/`Super` steps and `∀m. Monad m ⇒ Functor (t m)`). Each entry in `Δ_Q*` separates its **logical obligation** (`QuantObligation`: capture-avoiding head-first α-normalization avoiding all free variables — including row/capture atoms and nested `forall` shadowing — with canonically sorted premise multiset preserving binder kinds, ownership, unused binders, and duplicate premise multiplicity) from its **executable evidence key** (`(base, steps, premise_perm)`) and **coherence trust** (`Coherent` vs. `Explicit` for `Dict::Value`/`Dict::Opened`). Reordered premises (`∀a. (P a, Q a) ⇒ R (t a)` vs. `∀b. (Q b, P b) ⇒ R (t b)`) share one `QuantObligation` while remapping every `QuantStep::Apply` index through the inverse premise permutation so runtime calls preserve the callee's declared slot ABI order. In `Δ_Q*`, identical `(obligation, evidence_key)` entries always deduplicate; distinct paths for the same `QuantObligation` collapse **only** when every participating path is `Coherent` (justified by `qdiamond_equiv` under `QCoherent`); distinct `Explicit` paths (or an `Explicit` path alongside a `Coherent` given) are never merged and continue expanding transitive superclasses so conflicts reject deterministically with `FLICK-C003` in every traversal or `unpack` order. When solving a query `Q`:
 
 - atomic givens `Δ*` still take precedence;
-- wanted quantified queries `∀β̄. P̄ ⇒ H` are discharged by entering a nested skolem scope for `β̄`, binding fresh premise dictionaries `δ̄ : P̄` into the extended closure, solving `H`, and wrapping the result in `Dict::Lambda` (eta-contracting `λδ̄. d δ̄` to `d` when `d` does not capture `δ̄`);
-- otherwise both `Δ_Q*` and global/structural instances are matched against `Q` (skipping solver cache reads whenever `Δ_Q*` is non-empty);
-- **direct-vs-derived subsumption & strict overlap rejection**: when a single direct quantified given (no superclass projection steps) matches alongside derived superclass projections whose instantiated premises entail the direct given's premises (for example, direct `∀a. Eq a ⇒ Eq (f a)` alongside `Eq (f a)` projected from `∀a. Ord a ⇒ Ord (f a)`), the direct given subsumes the derived projections; otherwise, if two or more distinct non-α-equivalent quantified givens match `Q`, or a quantified given overlaps a matching global or structural instance, elaboration fails with `FLICK-C003` rather than choosing arbitrarily; when unresolved metavariables leave a quantified given (or an atomic given that would take precedence) potentially matching (`Unknown`), structural and instance resolution both defer (`Stuck`) rather than committing a dictionary early, rechecking upon refinement (`FLICK-C003` on confirmed overlap, `FLICK-C002` if left unresolved);
+- wanted quantified queries `∀β̄. P̄ ⇒ H` are discharged by entering a nested skolem scope for `β̄`, binding fresh premise dictionaries `δ̄ : P̄` into the extended closure, solving `H`, and wrapping the result in `Dict::Lambda` (permuting arguments when the matched assumption's slot ABI differs from `P̄`, and eta-contracting `λδ̄. d δ̄` to `d` when arguments match `δ̄` in order and `d` does not capture `δ̄`);
+- otherwise both `Δ_Q*` and global/structural instances are matched against `Q` (context-keyed in `ScopedCache` by canonical obligation, remapped `steps`, `premise_perm`, `EvidenceTrust`, and evidence-leaf identity);
+- **direct-vs-derived subsumption & strict overlap rejection**: when every matching quantified given is `Coherent` and a single direct quantified given (no superclass projection steps) matches alongside derived superclass projections whose instantiated premises entail the direct given's premises (for example, direct `∀a. Eq a ⇒ Eq (f a)` alongside `Eq (f a)` projected from `∀a. Ord a ⇒ Ord (f a)`), the direct given subsumes the derived projections; otherwise, if two or more distinct quantified givens match `Q` (including distinct `Explicit` paths with the same logical obligation), or a quantified given overlaps a matching global or structural instance, elaboration fails with `FLICK-C003` rather than choosing arbitrarily; when unresolved metavariables leave a quantified given (or an atomic given that would take precedence) potentially matching (`Unknown`), structural and instance resolution both defer (`Stuck`) rather than committing a dictionary early, rechecking upon refinement (`FLICK-C003` on confirmed overlap, `FLICK-C002` if left unresolved);
 - when verifying an instance `I`'s own superclasses (`classes/record.rs`), `I` is excluded from candidate instances and each quantified superclass `∀β̄. P̄ ⇒ H` is checked by the same skolemize-and-lambda rule; a post-pass rejects mutual instance superclass cycles (`FLICK-C008`).
 
 Entailment rules, in the order `entail_one` tries them:
@@ -491,18 +514,39 @@ Checker: `comprehension.rs` `for_expr`, `for_clause`, `for_loop`. IR: `ir/lower/
 
 ### 3.3 `?`
 
-The checker picks the form from the operand type at the site of `?` (`question.rs` `question`, `typing.questions`):
+The operand type, stage and nearest function result determine the rule
+(`question.rs`, `typing.questions`). A continuation `k` below includes
+the remaining computation of that function in evaluation order.
 
 ```text
-e : Result (Errors ε) τ,  runtime stage:    e?  ⇝  from_result e
-e : Option τ:                               e?  ⇝  early return of None from the nearest function
+runtime error row:   e?                      ⇝  from_result e
+Option:              let y = e? in k         ⇝  match e with None → None | Some y → k
+returning Result:    let y = e? in k         ⇝  match e with Err x → Err (f x) | Ok y → k
 ```
 
-- `from_result` is elaborated in `core.md` §1.4: `match r with Err v → raise v | Ok v → v`.
-- Early return: the body of the nearest function (a λ, a `do` continuation, a top-level function) is put into A-normal form in evaluation order. Then `let y = e? in b` ⇝ `match e with None → None | Some y → b`. A-normal form preserves the order of the runtime steps to the left of `?`.
-- The function's return type is `Option τ'` (`stage.returns`, `infer.rs`); otherwise `FLICK-T003`.
+The first rule retains priority for runtime error labels, rows and
+unresolved row operands, including inside `result { … }`. It raises the
+error as in `core.md` §1.4. The second requires an `Option` return and
+lowers to `Unwrap`. In the third rule `e : Result A τ` and the function
+returns `Result B υ`. For equal errors, return `Err x` directly, even
+without `std`. Otherwise `f : A →P B` is the `from_value` projection of
+the dictionary for `From B A`. Resolve it at `?`. Only the failure arm
+applies it, once. The success arm binds `y : τ` without a conversion.
+Both early returns check the outstanding ownership and capture obligations.
 
-IR: `ir/lower/question.rs`, `App(Prelude.from_result, e, Runtime)` or `ExprKind::Unwrap`. Code generation of `Unwrap`: `if (v._tag === "None") return v` (`js/expr.rs`).
+For `(try_into x)?`, the success context may still determine the destination.
+Allow the functional dependency of `TryInto` to determine its error first.
+Source and target errors need no conversion dictionary when they become
+equal. This discharges only the obligation introduced by `?` and gives no
+evidence for a standalone `From A A`.
+
+The implementation (`ir/lower/question.rs`) evaluates the operand once,
+matches it and uses a lexical `LoopExit` to leave the nearest function's
+one-shot `ControlLoop`. A lambda or `do` continuation has its own boundary.
+The model executes these existing forms. `Formal/Elab/Conversions.lean`
+proves typing and the two arm selections for the core match above. It does
+not verify the compiler's construction of the control-flow boundary or the
+backend implementations.
 
 ### 3.4 Direct calls
 
@@ -765,13 +809,16 @@ A program is the entry module and every module it depends on. 𝓘ₚ is the set
 | K1′ | **No overlap (variance-directed).** Two instances of one class in 𝓘ₚ cannot serve any common query `Q` (`Cn.Serves`) under any substitutions; when all parameters are `inv`, this coincides with non-unification (K1). The context does not select | `coherence.rs` `conflicts` (own against visible) and `imported_conflicts` (two visible ones from modules that do not see each other, [overlap across modules](#overlapping-instances-in-modules-that-do-not-see-each-other)), via `variance_match.rs` `heads_overlap_k1_prime`; `FLICK-C003` |
 | K2 | **Consistent FDs.** If two heads unify on the determining positions of a dependency, the determined positions are already equal under that substitution | same place, `FLICK-C004` |
 | K3 | **Covered FDs.** The variables of the determined positions lie in the least fixed point reached from the determining positions of the head by the dependencies of the context and its superclasses | `declare.rs` `admit`, `coverage_rules`; `FLICK-C005` |
-| K4 | **No orphans.** An instance is declared by the package of the class or the package of the nominal constructor of the head's first parameter | `declare.rs` `ownership`; `FLICK-C006` |
+| K4 | **No orphans.** An instance is declared by the package of the class or the package of the nominal constructor of the head's first parameter. For the standard `Into`, `From` and `TryInto`, either of the first two outer nominal constructors qualifies after alias expansion. The error alone never qualifies | `declare.rs` `ownership`; `FLICK-C006` |
 | K5 | **Termination.** The context's variables occur in the head; every context constraint is structurally smaller than the head and repeats no variable more often. Superclasses are acyclic. Exhausting the budget is a failure | `declare.rs` `terminates`, `declare_classes`; `FLICK-C007`, `FLICK-C008`, `FLICK-C009` |
 | K6 | **Closed classes.** Instances of the row primitives, `CallSite`, `Numeric`, `Iterable` and the structural `Eq`/`Ord`/`Hash`/`Show` of records belong to the compiler | `declare.rs` `admit`, `call_site.rs` `written_call_site`; `FLICK-C012` ([closed `Iterable`](#for-did-not-call-iter-while-iterable-was-open)) |
 | K7 | **Instance slots.** The slot `$slotᵢ` of an instance `I` holds the dictionary entailed for `Sᵢ ῡᵢ[ᾱ := τ̄]` from the context of `I` | `check_instances`; slots are distinct ([slots by position](#superclass-slots-named-by-the-bare-class-name)) |
 | K8 | **Names.** Givens in scope print differently ([given names](#givens-looked-up-by-string-confused-same-named-variables)); the instances of a module are named differently ([instance names](#instance-names-were-heads-without-modules)) | `unify.rs` `unshadowed`, `declare.rs` `instance_head` |
 
-K4 and K1 together give modularity: an instance that would overlap someone else's cannot be declared in a third package. A package that owns both the class and the type checks the overlap itself. K1 for modules of one package that do not see each other is checked by a module that sees both (`imported_conflicts`). The entry module sees every instance of the program: instances of dependencies are visible transitively, however they are imported (`env.rs` `learn`). Therefore K1 is checked for the whole of 𝓘ₚ.
+K4 limits who may declare an instance. Distinct endpoint owners can
+independently declare overlapping conversions. K1′ therefore also checks
+instances from modules that cannot see each other when both first become
+visible to an importer (`imported_conflicts`). The entry module sees every instance of the program: instances of dependencies are visible transitively, however they are imported (`env.rs` `learn`). Therefore K1 is checked for the whole of 𝓘ₚ.
 
 `FLICK-C006` does not prevent the instance from being registered (`admit` continues after `ownership`). This is harmless: the error stops the build before IR.
 
@@ -828,6 +875,7 @@ Quantified constraint dictionaries and quantified superclass coherence in Lean (
   - Diamond equivalence and extended T6(b) (`Quant/Coherence.lean`): `qlemma_6_1`, `qlemma_6_1_strict`, `qlemma_6_2`, `qdiamond_equiv`, `qdiamond_equiv_strict`, `T6b_quant`, and `T6b_quant_strict` (covering dynamic givens under every valid closing `QCloses P Δ θ ρ`).
   - λFlick⁺ operational soundness (`Quant/CoreSem.lean`): under `QRealRun`, `qent_eval` evaluates every closed `QEnt` derivation to values, `qeqv_sem` proves `QEqv` preserves `CoreEval.SemEq` via `quantSuper_eval`, and `qdiamond_eval_eq` gives end-to-end operational equivalence of quantified diamonds in λFlick⁺.
   - Witness and counterexamples (`Quant/Witness*.lean`): `witness_QCoherent` shows `QCoherent` is consistent and non-vacuous; `witness_diamond_named_alpha`, `witness_diamond_equiv`, `witness_diamond_strict`, `witness_transitive_quant_to_plain`, `witness_transitive_quant_to_quant`, `witness_stacked_transformers`, `witness_strict_rejects_distinct_quant`, and `witness_strict_rejects_quant_global` instantiate all scenarios; `open_diamond_normal_forms_distinct` separates `QRed`-normalization from `QEqv` (open diamond paths are distinct `QNormal` terms that become `QEqv`-equivalent after closing); and `alpha_equiv_without_coherence_not_eqv` proves via `qeqv_sem` + `Eval.det` that α-equivalent quantified superclasses without K1′ coherence do not produce `QEqv`-equivalent closed dictionaries.
+  - Quantified diamond equivalence (`qdiamond_equiv` and `qdiamond_eval_eq`) holds for any two quantified closure paths `p₁`, `p₂` deriving the same closed query under `QCoherent` and `QCloses` — independent of premise ordering (e.g. `(P a, Q a) ⇒ R (t a)` vs. `(Q b, P b) ⇒ R (t b)`) — while `open_diamond_normal_forms_distinct` and `alpha_equiv_without_coherence_not_eqv` justify keeping open diamond paths distinct in executable evidence identity (`flick:evidence:v1`) and refusing to merge explicit dynamic dictionaries outside `QCoherent`.
 - **Scope and non-claims**: all theorems are pinned in `Formal/Axioms/QuantSuper.lean` (imported by `Formal/Axioms.lean`) under Lean's standard axioms only (`propext`, `Quot.sound`, and `Classical.choice` where classical choice appears in λFlick⁺ evaluation/witnesses; zero `sorry`, zero custom axioms). Like `T6b`, these are theorems about the formal elaboration calculus and λFlick⁺ under `QCoherent`/`QRealRun`; they are **not** a mechanized proof of the Rust compiler (`flick-core`) or of the JavaScript/Go runtimes, which are validated independently by `flick-model` and compiler/runtime tests. `QuantCoherence` proves coherence for quantified superclass entailment over already-typed constraints; nested `forall` inside a quantified head, functional-dependency type refinement and FD coherence over quantified heads (which refine types before/during elaboration and are validated independently in `flick-model/src/elab/fundep.rs`, leaving the existing Lean `T6a`/`T6b`/`QuantCoherence` theorems unaffected — mechanizing FD type refinement and quantified FD coherence remains an explicit future Lean obligation), and extending `QuantCoherence` to first-class quantified parameters in signatures/instance contexts remain outside this calculus (with core typing and reduction for first-class quantified parameters proved in `QuantSuper.lean`).
 
 T6(a) in Lean (`formal/Formal/Elab/`, `T6a.lean`) is stated relative to an abstract target: λFlick⁺ is the structure `Target` (`Target.lean`), whose typing `⊢⁺` and laws (including dictionary transport `Target.dictLe`) are fields; the core instance below constructs it. A method scheme is `Scheme`, `Prog.methods` (`Syntax.lean`); the judgment `Γ; Δ ⊢ e : τ ! φ ⇝ e'` is `Elab`, source and elaborated terms are `Exp` and `Tm` (`Source.lean`); `⟦σ⟧` is `Scheme.tr`, `D_Q` is `TTy.dict`. Lemmas (`T6a.lean`): `Δ ⊩ Q̄ ⇝ d̄ ⇒ ⟦Δ⟧ ⊢⁺ d̄ : D_Q̄` is `ent_typed`, `dict_transport` types an instance dictionary at any query its head serves, and T6(a) is `T6a`, by induction on `Elab`. The types of instances `I : ∀β̄. D_ctx →P D_head` (by (Instance) of §2.5 and K7) and of (Struct)/(Prim) dictionaries are laws of `Target`.

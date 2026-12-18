@@ -10,8 +10,8 @@ use crate::session::{
     SessionPlan,
 };
 use crate::{
-    Artifact, ArtifactKind, BackendPin, DeclaredInputs, Diagnostic, OptionValue, Profile,
-    RuntimeDependency, Severity, Span, Toolchain,
+    Artifact, ArtifactKind, BackendPin, Diagnostic, OptionValue, Profile, RuntimeDependency,
+    Severity, Span, Toolchain,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -246,10 +246,7 @@ pub(super) fn call_capability(
     let Some(linker) = linker else {
         return SessionCapability::None;
     };
-    let Ok(mut no_inputs) = DeclaredInputs::new(&[], |_| None) else {
-        return SessionCapability::None;
-    };
-    let Ok(state) = State::new(None, &mut no_inputs, budget, cancellation) else {
+    let Ok(state) = State::empty(budget, cancellation) else {
         return SessionCapability::None;
     };
     match call_session(
@@ -293,10 +290,8 @@ pub(super) fn call_open(
             "session config backend pin differs from the loaded component",
         ));
     }
-    let mut no_inputs =
-        DeclaredInputs::new(&[], |_| None).map_err(|e| session_failure(pin, "session open", &e))?;
-    let state = State::new(None, &mut no_inputs, budget, cancellation)
-        .map_err(|e| session_failure(pin, "session open", &e))?;
+    let state =
+        State::empty(budget, cancellation).map_err(|e| session_failure(pin, "session open", &e))?;
     let wire = config_to_wire(config);
     match call_session(
         component,
@@ -340,9 +335,7 @@ pub(super) fn call_emit_phrase(
             "request backend pin differs from the loaded component",
         ));
     }
-    let mut no_inputs = DeclaredInputs::new(&[], |_| None)
-        .map_err(|e| session_failure(pin, "session emit-phrase", &e))?;
-    let state = State::new(None, &mut no_inputs, budget, cancellation)
+    let state = State::empty(budget, cancellation)
         .map_err(|e| session_failure(pin, "session emit-phrase", &e))?;
     let wire = phrase_request_to_wire(request);
     match call_session(

@@ -12,8 +12,11 @@ use flick_pretty::{Document, DocumentArena, Documentable, docvec};
 
 use super::go_type::{GoType, Typed};
 use super::layout::{INDENT, StmtItem, block, call, finish_stmts, param_list, single, statement};
+use super::list_tail::TailListAppend;
 use super::shape::Types;
+use super::transient_emit::ActiveSession;
 use super::{Gen, names};
+use flick_backend_support::opt::transient::expr_key;
 use flick_backend_support::tail::{
     Calls, Target, binds, cycles, function, has_tail_call, jumpable, members, passed_on, self_call,
 };
@@ -31,6 +34,31 @@ pub(super) struct Tail<'a> {
     types: Vec<Option<GoType>>,
     /// In a group, the variable naming the member that runs next.
     state: Option<&'static str>,
+    /// Active transient session replacing parameter `param_idx` (`param_name`).
+    session: Option<(usize, String, ActiveSession<'a>)>,
+    /// Active dead-version list-append accumulator replacing parameter `param_idx`.
+    list_append: Option<TailListAppend<'a>>,
+}
+
+impl<'a> Tail<'a> {
+    pub(super) fn exit_session_if_no_jump(&self, e: &Expr) -> Option<(String, ActiveSession<'a>)> {
+        let (_, acc, sess) = self.session.as_ref()?;
+        if has_tail_call(e, &self.members, Calls::Direct) {
+            return None;
+        }
+        Some((acc.clone(), sess.clone()))
+    }
+
+    pub(super) fn exit_list_append_if_no_jump(
+        &self,
+        e: &Expr,
+    ) -> Option<(&'a str, TailListAppend<'a>)> {
+        let plan = self.list_append.as_ref()?;
+        if has_tail_call(e, &self.members, Calls::Direct) {
+            return None;
+        }
+        Some((self.vars[plan.param_idx], plan.clone()))
+    }
 }
 
 /// Top-level functions of a module that call each other in tail position.
@@ -109,6 +137,9 @@ impl<'a> Gen<'a> {
             self.go_types.clone(),
             self.local_funcs.clone(),
             self.raw_origins.clone(),
+            mem::take(&mut self.active_sessions),
+            mem::take(&mut self.scalar_refs),
+            mem::replace(&mut self.in_go_loop, false),
         );
         let looping = target.filter(|t| {
             jumpable(params, Calls::Direct)
@@ -146,34 +177,26 @@ impl<'a> Gen<'a> {
                 for ty in loop_types.iter().flatten() {
                     self.register_go_type(ty);
                 }
+                let (mut stmts, tail_session) =
+                    self.init_tail_vars(params, &heads, &vars, &loop_types, body, types);
+                let tail_list_append = if tail_session.is_none() {
+                    self.init_tail_list_append(params, &loop_types, body, &target, &mut stmts)
+                } else {
+                    None
+                };
                 let tail = Tail {
                     members: vec![(target, params.len())],
                     current: 0,
                     vars: vars.clone(),
                     binds: binds(params),
-                    types: loop_types.clone(),
+                    types: loop_types,
                     state: None,
+                    session: tail_session,
+                    list_append: tail_list_append,
                 };
+                self.in_go_loop = true;
                 let (inner, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
-                let mut stmts: Vec<StmtItem<'a>> = Vec::with_capacity(vars.len() * 2 + 1);
-                for (i, ((&var, &head), loop_ty)) in
-                    vars.iter().zip(&heads).zip(&loop_types).enumerate()
-                {
-                    let init = self.coerce(
-                        Typed {
-                            code: self.code(if types.nullary { "flickrt.Unit" } else { head }),
-                            ty: types.param(i).cloned(),
-                        },
-                        loop_ty.as_ref(),
-                    );
-                    let go_ty = self.go_type_name(loop_ty.as_ref());
-                    stmts.push(
-                        statement(a, docvec![a, "var ", var, " ", go_ty, " = ", init]).into(),
-                    );
-                    // A wildcard/unit parameter can be carried only by jumps;
-                    // `Guard` keeps `_ = var` only when `var` has zero Go reads.
-                    stmts.push(StmtItem::Guard(var));
-                }
+                self.in_go_loop = false;
                 let body = checkpoint(a, self.fiber)
                     .into_iter()
                     .map(StmtItem::from)
@@ -189,14 +212,83 @@ impl<'a> Gen<'a> {
             self.go_types,
             self.local_funcs,
             self.raw_origins,
+            self.active_sessions,
+            self.scalar_refs,
+            self.in_go_loop,
         ) = saved;
         result
+    }
+
+    /// Initializes loop variables (and any approved transient accumulator session)
+    /// before entering a self-tail loop.
+    fn init_tail_vars(
+        &mut self,
+        params: &[Param],
+        heads: &[&'a str],
+        vars: &[&'a str],
+        loop_types: &[Option<GoType>],
+        body: &Expr,
+        types: &Types,
+    ) -> (
+        Vec<StmtItem<'a>>,
+        Option<(usize, String, ActiveSession<'a>)>,
+    ) {
+        let a = self.a;
+        let tail_plan = self.transient_plan.tail_loops.get(&expr_key(body)).cloned();
+        let mut stmts: Vec<StmtItem<'a>> = Vec::with_capacity(vars.len() * 2 + 2);
+        let mut tail_session: Option<(usize, String, ActiveSession<'a>)> = None;
+        for (i, ((&var, &head), loop_ty)) in vars.iter().zip(heads).zip(loop_types).enumerate() {
+            if let Some(ref plan) = tail_plan
+                && plan.param_idx == i
+            {
+                let init = self.coerce(
+                    Typed {
+                        code: self.code(if types.nullary { "flickrt.Unit" } else { head }),
+                        ty: types.param(i).cloned(),
+                    },
+                    None,
+                );
+                let (pre, sess) = self.block(|g| {
+                    g.emit_begin_session(
+                        plan.collection,
+                        params[i].ty.as_deref(),
+                        init.doc,
+                        false,
+                        g.fiber.is_some(),
+                    )
+                });
+                stmts.extend(pre);
+                tail_session = Some((i, plan.param_name.clone(), sess));
+                continue;
+            }
+            let init = self.coerce(
+                Typed {
+                    code: self.code(if types.nullary { "flickrt.Unit" } else { head }),
+                    ty: types.param(i).cloned(),
+                },
+                loop_ty.as_ref(),
+            );
+            let go_ty = self.go_type_name(loop_ty.as_ref());
+            stmts.push(statement(a, docvec![a, "var ", var, " ", go_ty, " = ", init]).into());
+            stmts.push(StmtItem::Guard(var));
+        }
+        (stmts, tail_session)
     }
 
     /// One iteration of a loop: the parameters bound from the loop
     /// variables, then the body in tail position.
     fn iteration(&mut self, params: &[Param], vars: &[&'a str], body: &Expr, tail: Tail<'a>) {
-        for ((p, &var), go_ty) in params.iter().zip(vars).zip(&tail.types) {
+        let sess_idx = tail.session.as_ref().map(|(idx, ..)| *idx);
+        let list_idx = tail.list_append.as_ref().map(|p| p.param_idx);
+        if let Some((_, ref acc, ref sess)) = tail.session {
+            let mut s = sess.clone();
+            s.alias_of = Some(acc.clone());
+            self.active_sessions.insert(acc.clone(), s);
+        }
+        for (i, ((p, &var), go_ty)) in params.iter().zip(vars).zip(&tail.types).enumerate() {
+            if sess_idx == Some(i) || list_idx == Some(i) {
+                continue;
+            }
             match &p.pat {
                 Pat::Bind(n) => self.bind_typed(n, self.code(var), go_ty.clone()),
                 Pat::Wild | Pat::Lit(Lit::Unit) => {}
@@ -272,6 +364,8 @@ impl<'a> Gen<'a> {
             self.go_types.clear();
             self.clear_schema_locals();
             self.local_funcs.clear();
+            self.active_sessions.clear();
+            self.scalar_refs.clear();
             let tail = Tail {
                 members: members.clone(),
                 current: k,
@@ -279,6 +373,8 @@ impl<'a> Gen<'a> {
                 binds: binds(params),
                 types: vec![None; vars.len()],
                 state: Some("state"),
+                session: None,
+                list_append: None,
             };
             let (stmts, ()) = self.block(|g| g.iteration(params, &vars, body, tail));
             let stmts = a.concat(finish_stmts(a, stmts)).nest(a, INDENT);
@@ -332,8 +428,39 @@ impl<'a> Gen<'a> {
             return false;
         };
         let tail = self.tail.as_ref().expect("a jump is inside a loop");
-        let (vars, binds, tail_types) = (tail.vars.clone(), tail.binds.clone(), tail.types.clone());
+        let (vars, binds, tail_types, session, list_append) = (
+            tail.vars.clone(),
+            tail.binds.clone(),
+            tail.types.clone(),
+            tail.session.clone(),
+            tail.list_append.clone(),
+        );
         let state = tail.state.filter(|_| j != tail.current);
+        if let Some((sess_idx, acc_name, sess)) = session {
+            let before: Vec<usize> = (0..sess_idx)
+                .filter(|&i| !passed_on(&args, &binds, i))
+                .collect();
+            let after: Vec<usize> = (sess_idx + 1..args.len())
+                .filter(|&i| !passed_on(&args, &binds, i))
+                .collect();
+            self.emit_tail_session_jump(
+                &sess,
+                &acc_name,
+                sess_idx,
+                &args,
+                &vars,
+                &tail_types,
+                &before,
+                &after,
+                state,
+                j,
+            );
+            return true;
+        }
+        if let Some(plan) = list_append {
+            self.emit_tail_list_jump(&plan, &args, &vars, &binds, &tail_types);
+            return true;
+        }
         // a parameter passed on unchanged keeps its variable
         let changed: Vec<usize> = (0..args.len())
             .filter(|&i| !passed_on(&args, &binds, i))

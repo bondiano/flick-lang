@@ -183,7 +183,11 @@ impl Session {
             .map(|(_, text)| *text)
     }
 
-    pub(super) fn unknown_symbol_diagnostic(&self, file: FileId, query: &str) -> Diagnostic {
+    pub(in crate::repl) fn unknown_symbol_diagnostic(
+        &self,
+        file: FileId,
+        query: &str,
+    ) -> Diagnostic {
         let span = Span::new(file, 0, u32::try_from(query.len()).unwrap_or(0));
         let candidates = self.symbol_candidates(query);
         let suggestion = closest(query, candidates.iter().map(String::as_str)).map(str::to_owned);
@@ -345,7 +349,7 @@ pub(super) fn format_doc_body(header: &str, doc: Option<&str>, options: &PrintOp
     }
 }
 
-pub(super) fn phrase_number_of(module: &str) -> Option<usize> {
+pub(in crate::repl) fn phrase_number_of(module: &str) -> Option<usize> {
     module.strip_prefix("Repl.P")?.parse::<usize>().ok()
 }
 

@@ -396,6 +396,9 @@ const main = () => {
     throw new Error(`expected Binaryen 133, got ${version}; nix develop provides the pinned tool`);
   }
 
+  // Allow small single-caller helpers to inline in both passes. Keeping
+  // larger helpers separate preserves enough repetition for gzip.
+  const singleCallerLimit = "40";
   const before = readFileSync(file);
   const original = new WebAssembly.Module(before);
   const renamed = `${file}.${process.pid}.names`;
@@ -415,7 +418,7 @@ const main = () => {
     execFileSync("wasm-opt", [
       inputFile,
       "--duplicate-function-elimination", "--merge-similar-functions", "--converge", "-Oz",
-      "-ocimfs", "30",
+      "-ocimfs", singleCallerLimit,
       "--skip-pass=memory-packing",
       // Group related Rust functions for gzip only when the linker supplied names.
       ...(hasNames ? ["--reorder-functions-by-name"] : []),
@@ -430,7 +433,7 @@ const main = () => {
         temporary,
         "--vacuum", "--remove-unused-brs", "--merge-blocks",
         "--coalesce-locals-learning", "--reorder-locals", "-Oz",
-        "-ocimfs", "30",
+        "-ocimfs", singleCallerLimit,
         "--skip-pass=memory-packing",
         "-o", polished,
       ], { stdio: "inherit" });

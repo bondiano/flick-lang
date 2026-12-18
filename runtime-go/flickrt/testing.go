@@ -23,10 +23,6 @@ var (
 	assertionTag = Tag("Test.AssertionFailed.AssertionFailed")
 )
 
-// rng is a number in [0, 1); a gen draws a value from one.
-type rng func() float64
-type gen func(*Fiber, rng) Value
-
 // random is mulberry32, the JS runner's generator, so a seed draws the
 // same values on both targets.
 func random(seed uint32) rng {
@@ -142,8 +138,8 @@ func TestProperty(name, g, check Value) Value {
 	return &test{name: name.(string), gen: g.(gen), check: check}
 }
 
-// failed is the message of a failed assertion, "" for a pass.
-func failed(a Value) (string, bool) {
+// assertionFailed is the message of a failed assertion, "" for a pass.
+func assertionFailed(a Value) (string, bool) {
 	d := a.(*Data)
 	if d.Tag == passTag {
 		return "", false
@@ -217,11 +213,11 @@ const testCases = 100
 // checks runs a pure or property test: a failed assertion's message.
 func (t *test) checks(fb *Fiber, seed int64) (string, bool) {
 	if t.body != nil {
-		return failed(Apply(fb, t.body, Unit))
+		return assertionFailed(Apply(fb, t.body, Unit))
 	}
 	for i := range testCases {
 		value := t.gen(fb, random(uint32(seed+int64(i)*0x9e3779b9)))
-		if message, bad := failed(Apply(fb, t.check, value)); bad {
+		if message, bad := assertionFailed(Apply(fb, t.check, value)); bad {
 			return fmt.Sprintf("%s (case %d: %s)", message, i, preview(value)), true
 		}
 	}
@@ -413,7 +409,7 @@ func reportTests(results, skipped []testResult, seed int64, reporter string, col
 	if reporter == "json" {
 		var tests []string
 		for _, r := range append(results[:len(results):len(results)], skipped...) {
-			tests = append(tests, jsonOf(r))
+			tests = append(tests, testResultJSON(r))
 		}
 		// a run without skipped tests reports as before they existed
 		counts := fmt.Sprintf("\"seed\":%d,\"passed\":%d,\"failed\":%d", seed, passed, failed)
@@ -450,8 +446,8 @@ func reportTests(results, skipped []testResult, seed int64, reporter string, col
 	return failed
 }
 
-// jsonOf is a result as JSON.stringify writes it, keys in its order.
-func jsonOf(r testResult) string {
+// testResultJSON is a result as JSON.stringify writes it, keys in its order.
+func testResultJSON(r testResult) string {
 	out := "{\"name\":" + QuoteJSON(r.Name) + ",\"status\":" + QuoteJSON(r.Status)
 	for _, f := range [][2]string{{"kind", r.Kind}, {"message", r.Message}, {"cleanup", r.Cleanup}} {
 		if f[1] != "" {

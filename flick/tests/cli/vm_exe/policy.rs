@@ -416,3 +416,42 @@ let main () = Platform.stdout_line (show (depth 500))
         stderr(&stack_run)
     );
 }
+
+#[test]
+fn explicit_override_for_a_pure_app_must_match_the_selected_runtime() {
+    let dir = project(
+        "vm_exe_wrong_distribution",
+        &[
+            ("flick.toml", APP),
+            (
+                "src/App/Main.fl",
+                "module App.Main exposing (main)\n\nmain : Unit -> Unit\nlet main () = ()\n",
+            ),
+        ],
+    );
+    let binary = ensure_flick_vm_bin();
+    let result = run_clean_env(
+        Path::new(env!("CARGO_BIN_EXE_flick")),
+        &dir,
+        &[
+            "build",
+            "--offline",
+            "--target",
+            "vm",
+            "--runtime",
+            "client",
+            "--exe",
+            "--out-dir",
+            "out",
+        ],
+        &[
+            ("FLICK_VM_BIN", &binary.to_string_lossy()),
+            ("FLICK_STD_PATH", env!("FLICK_STD_PATH")),
+        ],
+    );
+    assert!(!result.status.success());
+    for part in ["FLICK-P012", "client", "dev", "FLICK_VM_BIN"] {
+        assert!(stderr(&result).contains(part), "{}", stderr(&result));
+    }
+    assert!(!dir.join("out").join(exe_name("main")).exists());
+}

@@ -19,7 +19,7 @@ use crate::syntax::ts_mark::{self, Mark};
 
 const CORE_ATTRS_BEFORE_BACKEND: &[&str] =
     &["lang", "derive", "maker", "cell", "label", "owner", "sync"];
-const CORE_ATTRS_AFTER_BACKEND: &[&str] = &["stores", "implicit", "when", "export"];
+const CORE_ATTRS_AFTER_BACKEND: &[&str] = &["stores", "implicit", "when", "export", "inline"];
 
 pub(crate) fn is_reserved_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)
@@ -125,6 +125,9 @@ impl Checker<'_> {
         };
         let name = parts.name;
         if !parts.namespaced && is_core_attribute(name) {
+            if name == "inline" {
+                self.inline_on_part(parent_kind, node);
+            }
             return;
         }
         let next_kind = next.map(|n| n.kind);

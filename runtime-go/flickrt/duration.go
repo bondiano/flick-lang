@@ -144,7 +144,48 @@ func DurationMicros(n Value) Value {
 	return Ok(fromNanos(new(big.Int).Mul(x, big.NewInt(1000))))
 }
 
-var durationInput = lazyRegexp{pattern: `^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$`}
+// parseDurationParts splits `"<number><ws><unit>"` matching the grammar
+// `^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$`.
+func parseDurationParts(text string) (string, string, bool) {
+	n := len(text)
+	i := 0
+	if i < n && text[i] == '-' {
+		i++
+	}
+	d0 := i
+	for i < n && text[i] >= '0' && text[i] <= '9' {
+		i++
+	}
+	if i == d0 {
+		return "", "", false
+	}
+	if i < n && text[i] == '.' {
+		i++
+		f0 := i
+		for i < n && text[i] >= '0' && text[i] <= '9' {
+			i++
+		}
+		if i == f0 {
+			return "", "", false
+		}
+	}
+	num := text[:i]
+	s0 := i
+	for i < n && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\f' || text[i] == '\r') {
+		i++
+	}
+	if i == s0 {
+		return "", "", false
+	}
+	unit := text[i:]
+	switch unit {
+	case "nano", "nanos", "micro", "micros", "milli", "millis",
+		"second", "seconds", "minute", "minutes", "hour", "hours",
+		"day", "days", "week", "weeks":
+		return num, unit, true
+	}
+	return "", "", false
+}
 
 // parseNanos is a decimal number times `scale`, rounded half away from zero.
 func parseNanos(text string, scale int64) *big.Int {
@@ -201,17 +242,17 @@ func parseDuration(text string) (*Duration, bool) {
 	if text == "Infinity" {
 		return dur(DurationInfinity), true
 	}
-	m := durationInput.re().FindStringSubmatch(text)
-	if !strings.Contains(text, " ") || m == nil {
+	numText, unitText, ok := parseDurationParts(text)
+	if !strings.Contains(text, " ") || !ok {
 		return nil, false
 	}
-	switch unit := strings.TrimSuffix(m[2], "s"); unit {
+	switch unit := strings.TrimSuffix(unitText, "s"); unit {
 	case "nano":
-		return fromNanos(parseNanos(m[1], 1)), true
+		return fromNanos(parseNanos(numText, 1)), true
 	case "micro":
-		return fromNanos(parseNanos(m[1], 1000)), true
+		return fromNanos(parseNanos(numText, 1000)), true
 	default:
-		n, _ := strconv.ParseFloat(m[1], 64)
+		n, _ := strconv.ParseFloat(numText, 64)
 		return fromMillis(n * unitMillisOf(unit)), true
 	}
 }

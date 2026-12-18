@@ -18,7 +18,7 @@ use std::path::Path;
 
 use flick_backend_support::Known;
 use flick_backend_support::opt::{
-    CostScope, InlineBudget, InlineCost, InlineWorkBudget, ModuleInlineStats,
+    CostScope, InlineBudget, InlineCost, InlineWorkBudget, ModuleInlineStats, TransientCaps,
 };
 use flick_backend_support::reach::Key;
 use flick_ir::{Expr, ExprKind, ItemKind, Module, Param, Pat};
@@ -275,5 +275,9 @@ impl InlineCost for GoInlineCost<'_> {
 
     fn boundary_savings(&self, call: &Expr, inlined: &Expr, scope: &CostScope<'_>) -> u32 {
         self.compute_savings(call, inlined, scope)
+    }
+
+    fn transient_caps(&self) -> TransientCaps {
+        TransientCaps::ALL_GO
     }
 }

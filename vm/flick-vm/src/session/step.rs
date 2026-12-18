@@ -5,6 +5,7 @@ use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{CodeId, Name, Program};
+use flick_vm_core::sandbox::check_program_capabilities;
 
 use super::hotswap_types::ExecutionTier;
 use super::program::SessionProgram;
@@ -123,7 +124,7 @@ impl VmSession {
                 stdout: String::new(),
             });
         }
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return Err(denied);
         }
         self.program.load(incoming);
@@ -156,9 +157,11 @@ impl VmSession {
                 stdout: String::new(),
             });
         }
-        if let Some(denied) =
-            self.check_link_capabilities(self.program.program(), slice::from_ref(entry))
-        {
+        if let Some(denied) = self.check_link(
+            self.program.program(),
+            slice::from_ref(entry),
+            self.root_layer_name.as_ref(),
+        ) {
             return Err(denied);
         }
         let root_name = self.root_layer_name.clone();
@@ -447,12 +450,26 @@ impl VmSession {
         fuel_per_test: u64,
         skip_groups: &[String],
     ) -> Result<Vec<TestCaseResult>, Error> {
+        // A suite has its own heap and must initialize the root even when
+        // this session already has a cached root layer.
+        let mut roots = vec![entry.clone()];
+        roots.extend(self.root_layer_name.iter().cloned());
+        let program = self.program.program();
+        self.runtime
+            .check(program, Some(&roots))
+            .map_err(|err| Error::VerificationFailed(err.to_string()))?;
+        check_program_capabilities(program, Some(&roots), self.capabilities()).map_err(|err| {
+            Error::CapabilityDenied {
+                capability: err.capability,
+                binding: err.binding,
+            }
+        })?;
         let mut heap = Heap::new();
         let skip_refs: Vec<&str> = skip_groups.iter().map(String::as_str).collect();
         let results = match self.tier {
             ExecutionTier::Reference => execute_tests_program_with_host(
                 &mut heap,
-                self.program.program(),
+                program,
                 entry,
                 self.root_layer_name.as_ref(),
                 seed,
@@ -460,50 +477,24 @@ impl VmSession {
                 &skip_refs,
                 self.host_mode,
             ),
-            ExecutionTier::Engine => match engine::execute_tests_program_with_host(
-                &mut heap,
-                self.program.program(),
-                entry,
-                self.root_layer_name.as_ref(),
-                seed,
-                fuel_per_test,
-                &skip_refs,
-                self.host_mode,
-            ) {
-                Ok(res) => res,
-                Err(_) => execute_tests_program_with_host(
+            ExecutionTier::Engine | ExecutionTier::EngineNative => {
+                let execute = if self.tier == ExecutionTier::EngineNative {
+                    native::execute_tests_program_with_host
+                } else {
+                    engine::execute_tests_program_with_host
+                };
+                execute(
                     &mut heap,
-                    self.program.program(),
+                    program,
                     entry,
                     self.root_layer_name.as_ref(),
                     seed,
                     fuel_per_test,
                     &skip_refs,
                     self.host_mode,
-                ),
-            },
-            ExecutionTier::EngineNative => match native::execute_tests_program_with_host(
-                &mut heap,
-                self.program.program(),
-                entry,
-                self.root_layer_name.as_ref(),
-                seed,
-                fuel_per_test,
-                &skip_refs,
-                self.host_mode,
-            ) {
-                Ok(res) => res,
-                Err(_) => execute_tests_program_with_host(
-                    &mut heap,
-                    self.program.program(),
-                    entry,
-                    self.root_layer_name.as_ref(),
-                    seed,
-                    fuel_per_test,
-                    &skip_refs,
-                    self.host_mode,
-                ),
-            },
+                )
+                .map_err(|err| Error::VerificationFailed(err.to_string()))?
+            }
         };
         match results {
             Ok(cases) => {

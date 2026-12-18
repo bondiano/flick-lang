@@ -35,6 +35,7 @@
 
 mod beta;
 pub mod cost;
+mod dead;
 pub mod devirt;
 mod eta;
 pub mod eval;
@@ -51,6 +52,7 @@ mod shape;
 mod simplify;
 mod specialize;
 mod sroa;
+pub mod transient;
 pub mod tuple_match;
 mod types;
 #[cfg(feature = "typed-ir")]
@@ -68,13 +70,15 @@ pub use eval::{
 };
 #[cfg(feature = "native-project")]
 pub use legacy_bare::{strip_legacy_bare_generic, strip_legacy_bare_types};
+pub use transient::{TransientCaps, TransientPlan, TransientStats};
 pub use walk::{Arity, arity, rename};
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::Instant;
 
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
 pub use simplify::simplify;
@@ -82,7 +86,6 @@ use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
 use simplify::{flatten, pass, propagate_block as propagate};
 pub use specialize::{Generic, names_only};
-use walk::droppable;
 
 /// Rounds of inlining: a body inlined in the first may inline again.
 const ROUNDS: usize = 2;
@@ -151,6 +154,7 @@ pub fn optimize_legacy_bare(
         eval_config,
         primitives,
         inline_cost: &NoInlineCost,
+        instances: &NoInstanceLookup,
     };
     optimize_inner(module, &ctx, false, None).eval
 }
@@ -181,6 +185,7 @@ pub fn optimize_with_eval(
         eval_config,
         primitives,
         inline_cost: &NoInlineCost,
+        instances: &NoInstanceLookup,
     };
     optimize_inner(module, &ctx, true, None).eval
 }
@@ -246,9 +251,11 @@ fn optimize_inner(
         });
         (taken != NO_ARITY).then_some(taken)
     };
+    let instances = specialize::normalize::CombinedInstanceLookup::new(module, ctx.instances);
+    specialize::normalize::normalize_module_dicts(module, &instances);
     devirt::defaults(
         module,
-        &devirt::Lookup::new(module, ctx.generics, ctx.lang),
+        &devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, &instances),
         &mut fresh,
     );
     for item in &mut module.items {
@@ -265,6 +272,7 @@ fn optimize_inner(
         module,
         ctx.generics,
         ctx.lang,
+        &instances,
         preserve_types,
         ctx.inline_cost.specialize_prim_classes(),
     );
@@ -284,7 +292,7 @@ fn optimize_inner(
         preserve_types,
     };
     for _ in 0..ROUNDS {
-        run_round(module, ctx, &elsewhere, &mut state);
+        run_round(module, ctx, &instances, &elsewhere, &mut state);
     }
     #[cfg(feature = "typed-ir")]
     let own: HashMap<String, usize> = module
@@ -315,13 +323,16 @@ fn optimize_inner(
             lazy::localize(body, ctx.lang);
         }
     }
-    unused_items(module, ctx.exported);
+    dead::unused_items(module, ctx.exported);
     #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, state.preserve_types);
     state.inline_stats.ir_nodes_after = module_ir_nodes(module);
+    let transient =
+        transient::analyze_module_stats(module, ctx.lang, ctx.inline_cost.transient_caps());
     OptimizeReport {
         eval: state.counters,
         inline: state.inline_stats,
+        transient,
     }
 }
 
@@ -339,12 +350,13 @@ struct RoundState<'t> {
 fn run_round(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
+    instances: &dyn InstanceLookup,
     elsewhere: &dyn Fn(&str, &str) -> Option<usize>,
     st: &mut RoundState<'_>,
 ) {
     eta::module(module, elsewhere);
     constants(module, ctx.lang, st.preserve_types);
-    let lookup = devirt::Lookup::new(module, ctx.generics, ctx.lang);
+    let lookup = devirt::Lookup::with_instances(module, ctx.generics, ctx.lang, instances);
     let own: HashMap<String, usize> = module
         .items
         .iter()
@@ -368,6 +380,7 @@ fn run_round(
                 body,
                 mode,
                 ctx,
+                instances,
                 &arities,
                 st.preserve_types,
                 &mut st.fresh,
@@ -389,6 +402,7 @@ fn run_round(
                     body,
                     mode,
                     ctx,
+                    instances,
                     &arities,
                     st.preserve_types,
                     &mut st.fresh,
@@ -410,7 +424,7 @@ fn run_round(
             }
         }
     }
-    run_eval_pass(module, ctx, &cost_round, &arities, st);
+    run_eval_pass(module, ctx, instances, &cost_round, &arities, st);
     for item in &mut module.items {
         for body in bodies(item) {
             if fuse_list::fuse(body, &mut st.fresh, ctx.lang) {
@@ -424,13 +438,14 @@ fn run_round(
 fn run_eval_pass(
     module: &mut Module,
     ctx: &OptimizeContext<'_>,
+    instances: &dyn InstanceLookup,
     inliner: &cost::CostRound<'_>,
     arities: &dyn Fn(&str, &str) -> Option<usize>,
     st: &mut RoundState<'_>,
 ) {
     #[cfg(not(target_arch = "wasm32"))]
     let eval_start = st.telemetry.as_ref().map(|_| Instant::now());
-    let eval_lookup = devirt::Lookup::new(module, ctx.definitions, ctx.lang);
+    let eval_lookup = devirt::Lookup::with_instances(module, ctx.definitions, ctx.lang, instances);
     let changed = eval::run_module_pass_with_opt(
         module,
         ctx.exported,
@@ -512,47 +527,12 @@ fn replace_globals(e: &mut Expr, module: &str, literals: &[(String, Expr)], pres
     e.each_child_mut(&mut |c| replace_globals(c, module, literals, preserve_types));
 }
 
-/// Drops private top-level values nothing reaches whose definition shows
-/// nothing when the module loads.
-fn unused_items(module: &mut Module, exported: &dyn Fn(&str) -> bool) {
-    loop {
-        let mut used = BTreeSet::new();
-        for item in &module.items {
-            item.each_body(&mut |e| globals(e, &module.name, &mut used));
-        }
-        let before = module.items.len();
-        module.items.retain(|item| match &item.kind {
-            ItemKind::Value {
-                name, dicts, body, ..
-            } => {
-                exported(name)
-                    || name.contains('$')
-                    || used.contains(name)
-                    || !(dicts.is_empty() && droppable(body))
-            }
-            _ => true,
-        });
-        if module.items.len() == before {
-            return;
-        }
-    }
-}
-
-fn globals(e: &Expr, module: &str, out: &mut BTreeSet<String>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-    {
-        out.insert(name.clone());
-    }
-    e.each_child(&mut |c| globals(c, module, out));
-}
-
 #[cfg(test)]
 mod context_tests;
 #[cfg(test)]
 mod flatten_tests;
+#[cfg(all(test, feature = "typed-ir"))]
+mod quantified_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
 #[cfg(all(test, feature = "typed-ir"))]

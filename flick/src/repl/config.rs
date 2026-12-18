@@ -8,6 +8,8 @@ use std::{env, fs, io};
 
 use flick_core::project::normalize;
 use flick_core::repl::{PrintLimits, PrintOptions};
+#[cfg(feature = "vm")]
+use flick_vm::runtime::Runtime;
 use serde::{Deserialize, Serialize};
 
 use super::output::{DEFAULT_MAX_VALUE_BYTES, current_terminal_width};
@@ -20,9 +22,23 @@ pub struct ProjectContext {
     pub start_dir: PathBuf,
     /// Optional explicit `--project <path>` override.
     pub explicit_project: Option<PathBuf>,
+    /// Fixed at launch so restart, replay and full reload keep the same services.
+    #[cfg(feature = "vm")]
+    pub runtime: Runtime,
 }
 
 impl ProjectContext {
+    /// Creates a launch context with the default VM runtime (when VM support is enabled).
+    #[must_use]
+    pub fn new(start_dir: PathBuf, explicit_project: Option<PathBuf>) -> Self {
+        Self {
+            start_dir,
+            explicit_project,
+            #[cfg(feature = "vm")]
+            runtime: Runtime::compiled(),
+        }
+    }
+
     /// Resolves a relative `:load` path against this launch context and an
     /// optional discovered project root.
     ///
@@ -73,6 +89,8 @@ impl Default for ProjectContext {
         Self {
             start_dir: env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             explicit_project: None,
+            #[cfg(feature = "vm")]
+            runtime: Runtime::compiled(),
         }
     }
 }

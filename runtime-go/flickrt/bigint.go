@@ -1,12 +1,14 @@
 package flickrt
 
 import (
+	"math"
 	"math/big"
 	"math/bits"
+	"strconv"
 	"sync/atomic"
 )
 
-const bigInlineWords = 6
+const bigInlineWords = 4
 
 // bigAlloc co-allocates a big.Int header with inline limb capacity so fresh
 // BigInt results up to 6 machine words (384 bits on 64-bit platforms) take a
@@ -36,7 +38,7 @@ func pow10(n int64) *big.Int { return new(big.Int).Exp(bigTen, big.NewInt(n), ni
 
 const (
 	smallBigMin = -16
-	smallBigMax = 256
+	smallBigMax = 1024
 )
 
 type smallBigEntry struct {
@@ -166,6 +168,12 @@ func DivBig(a, b *big.Int) *big.Int {
 	if b.Sign() == 0 {
 		return dst
 	}
+	if a.IsInt64() && b.IsInt64() {
+		ai, bi := a.Int64(), b.Int64()
+		if ai != math.MinInt64 || bi != -1 {
+			return dst.SetInt64(ai / bi)
+		}
+	}
 	return quoInto(dst, a, b)
 }
 
@@ -174,12 +182,36 @@ func RemBig(a, b *big.Int) *big.Int {
 	if b.Sign() == 0 {
 		return dst
 	}
+	if a.IsInt64() && b.IsInt64() {
+		ai, bi := a.Int64(), b.Int64()
+		if ai != math.MinInt64 || bi != -1 {
+			return dst.SetInt64(ai % bi)
+		}
+	}
 	return remInto(dst, a, b)
+}
+
+var pow10Int64 = [...]int64{
+	1, 10, 100, 1000, 10000, 100000, 1000000, 10000000, 100000000, 1000000000,
+	10000000000, 100000000000, 1000000000000, 10000000000000, 100000000000000,
+	1000000000000000, 10000000000000000, 100000000000000000, 1000000000000000000,
 }
 
 func PowBig(a, b *big.Int) *big.Int {
 	if b.Sign() < 0 {
 		panic(Defect{"RangeError: Exponent must be non-negative"})
+	}
+	if a.IsInt64() && b.IsInt64() {
+		ai, bi := a.Int64(), b.Int64()
+		if ai == 10 && bi <= 18 {
+			return newBig().SetInt64(pow10Int64[bi])
+		}
+		if ai == 1000 && bi <= 6 {
+			return newBig().SetInt64(pow10Int64[bi*3])
+		}
+		if ai == 1024 && bi <= 6 {
+			return newBig().SetInt64(int64(1) << uint(bi*10))
+		}
 	}
 	return newBig().Exp(a, b, nil)
 }
@@ -275,7 +307,13 @@ func bigToUint64Wrap(x *big.Int) uint64 {
 func BigIntOfInt(n int32) *big.Int { return bigFromInt64(int64(n)) }
 
 // BigIntString is JS `String(n)`: the decimal digits without `n`.
-func BigIntString(n *big.Int) string { return normBig(n).String() }
+func BigIntString(n *big.Int) string {
+	x := normBig(n)
+	if x.IsInt64() {
+		return strconv.FormatInt(x.Int64(), 10)
+	}
+	return x.String()
+}
 
 // FloatOfBigInt is JS `Number(n)`: the nearest Float.
 func FloatOfBigInt(n *big.Int) float64 {
@@ -307,4 +345,10 @@ func BigIntToFloat32(x *big.Int) float32 {
 	}
 	f, _ := new(big.Float).SetInt(x).Float32()
 	return f
+}
+
+// exactInt is an integral Float as a BigInt, every digit kept.
+func exactInt(x float64) *big.Int {
+	n, _ := new(big.Float).SetFloat64(x).Int(nil)
+	return n
 }

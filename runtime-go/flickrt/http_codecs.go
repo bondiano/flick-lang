@@ -1,9 +1,6 @@
 package flickrt
 
-import (
-	"strconv"
-	"strings"
-)
+import "strings"
 
 // Http.Codecs: the JSON codecs of HTTP values, and those that read
 // parameters, cookies, query strings and forms into a record or tree for a
@@ -262,32 +259,4 @@ func paramsOfInput(w Value) []Value {
 		}
 	}
 	return out
-}
-
-// jsString is JS's String() of a JSON value.
-func jsString(v Value) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case float64:
-		return formatNumber(x)
-	case int32:
-		return strconv.Itoa(int(x))
-	case bool:
-		return strconv.FormatBool(x)
-	case []Value:
-		parts := make([]string, len(x))
-		for i, e := range x {
-			if e != JsonNull && e != Unit {
-				parts[i] = jsString(e)
-			}
-		}
-		return strings.Join(parts, ",")
-	case RecordView:
-		return "[object Object]"
-	}
-	if v == Unit {
-		return "undefined"
-	}
-	return "null"
 }

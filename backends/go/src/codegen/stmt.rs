@@ -3,10 +3,13 @@
 use std::slice;
 
 use flick_backend_support::loops;
+use flick_backend_support::opt::transient::expr_key;
 use flick_ir::{Expr, ExprKind, Lit, Pat, Stmt};
 use flick_pretty::docvec;
 
+use super::go_type::{Typed, Want};
 use super::layout::{Code, block, single};
+use super::transient_emit::ActiveSession;
 use super::{Gen, names};
 
 impl<'a> Gen<'a> {
@@ -32,11 +35,14 @@ impl<'a> Gen<'a> {
             ExprKind::LoopExit { .. } => unreachable!("loop exits are lowered with their loop"),
             ExprKind::Loop { condition, body } => {
                 let saved_funcs = self.local_funcs.clone();
+                let prev_loop = self.in_go_loop;
+                self.in_go_loop = true;
                 let (stmts, ()) = self.block(|g| {
                     let c = g.expr_bool(condition).doc;
                     g.emit(docvec![a, "if !", c, " ", single(a, "break")]);
                     g.discard(body);
                 });
+                self.in_go_loop = prev_loop;
                 self.local_funcs = saved_funcs;
                 self.emit(docvec![a, "for ", block(a, stmts)]);
                 self.unit()
@@ -82,6 +88,9 @@ impl<'a> Gen<'a> {
             }
             Stmt::Assign(name, value) => {
                 self.forget_schema_local(name);
+                if self.try_transient_assign(name, value) {
+                    return;
+                }
                 let want = self.go_types.get(name).cloned();
                 let v = self.expr_into(value, want.as_ref());
                 let l = a.alloc_str(&names::local(name));
@@ -118,17 +127,74 @@ impl<'a> Gen<'a> {
     /// directly via `discard`, unboxing untyped `GoType::List` bindings once
     /// when the remaining block uses them as typed lists, and pre-declaring
     /// contiguous `rec: true` `Stmt::Fun` groups for mutual recursion.
+    pub(super) fn eval_block_expr(
+        &mut self,
+        block_expr: &Expr,
+        stmts: &[Stmt],
+        result: &Expr,
+        want: Want<'_>,
+    ) -> Typed<'a> {
+        let saved_refs = self.scalar_refs.clone();
+        let pending = self.emit_block_stmts_for(expr_key(block_expr), stmts, result, false);
+        let out = if let Some((sess, last)) = pending {
+            let raw = self.finish_let_chain_result(&sess, result, &last);
+            match want {
+                Want::Any | Want::Value => raw,
+                Want::Exact(gt) => {
+                    self.register_go_type(gt);
+                    Typed {
+                        code: self.coerce(raw, Some(gt)),
+                        ty: Some(gt.clone()),
+                    }
+                }
+            }
+        } else {
+            self.eval(result, want)
+        };
+        self.scalar_refs = saved_refs;
+        out
+    }
+
+    pub(super) fn tail_block_expr(&mut self, block_expr: &Expr, stmts: &[Stmt], result: &Expr) {
+        let saved_refs = self.scalar_refs.clone();
+        let pending = self.emit_block_stmts_for(expr_key(block_expr), stmts, result, true);
+        if let Some((sess, last)) = pending {
+            let raw = self.finish_let_chain_result(&sess, result, &last);
+            let ret = self.returns.clone();
+            let v = self.coerce(raw, ret.as_ref());
+            self.emit(docvec![self.a, "return ", v]);
+        } else {
+            self.tail_expr(result);
+        }
+        self.scalar_refs = saved_refs;
+    }
+
     pub(super) fn emit_block_stmts(&mut self, stmts: &[Stmt], result: &Expr) {
-        self.emit_block_stmts_in(stmts, result, false);
+        let _ = self.emit_block_stmts_for(0, stmts, result, false);
     }
 
-    pub(super) fn emit_block_stmts_tail(&mut self, stmts: &[Stmt], result: &Expr) {
-        self.emit_block_stmts_in(stmts, result, true);
-    }
-
-    fn emit_block_stmts_in(&mut self, stmts: &[Stmt], result: &Expr, in_tail: bool) {
+    fn emit_block_stmts_for(
+        &mut self,
+        block_key: usize,
+        stmts: &[Stmt],
+        result: &Expr,
+        in_tail: bool,
+    ) -> Option<(ActiveSession<'a>, String)> {
+        let mut pending_muts: Vec<(String, Option<usize>)> = Vec::new();
+        let mut pending_chain: Option<(ActiveSession<'a>, String)> = None;
         let mut i = 0;
         while i < stmts.len() {
+            self.finish_due_let_muts(&mut pending_muts, i);
+            if block_key != 0
+                && let Some(chain) = self.transient_plan.let_chains.get(&(block_key, i)).cloned()
+            {
+                let (next_i, res_chain) = self.emit_let_chain_session(stmts, &chain);
+                if res_chain.is_some() {
+                    pending_chain = res_chain;
+                }
+                i = next_i;
+                continue;
+            }
             if matches!(stmts[i], Stmt::Fun { rec: true, .. }) {
                 let mut end = i + 1;
                 while end < stmts.len() && matches!(stmts[end], Stmt::Fun { rec: true, .. }) {
@@ -138,66 +204,118 @@ impl<'a> Gen<'a> {
                 i = end;
                 continue;
             }
-            let stmt = &stmts[i];
-            let rest = &stmts[i + 1..];
-            match stmt {
-                Stmt::Let {
-                    pat: Pat::Bind(name),
-                    binder_types,
-                    value,
-                } => {
-                    self.line(value.span);
-                    if block_rest_uses(name, rest, result) {
-                        let v = self.expr_typed(value);
-                        if v.ty.is_none()
-                            && let Some(gt) = self.should_unbox_let_list_in(
-                                name,
-                                binder_types,
-                                value,
-                                rest,
-                                result,
-                                in_tail,
-                            )
-                        {
-                            let code = self.coerce(v, Some(&gt));
-                            self.bind_typed(name, code, Some(gt));
-                        } else {
-                            self.bind_typed(name, v.code, v.ty);
-                        }
-                        self.record_local_schema_or_codec(name, value);
-                    } else {
-                        self.discard(value);
-                    }
-                }
-                Stmt::Let {
-                    pat,
-                    binder_types,
-                    value,
-                } if !matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit)) => {
-                    self.line(value.span);
-                    let v = self.expr_typed(value);
-                    let v = self.spill_typed(v);
-                    self.destructure_with_types_and_list_use(
-                        pat,
-                        v.code.doc,
-                        v.ty,
-                        binder_types,
-                        |g, name| g.rest_uses_as_typed_list_in(name, rest, result, in_tail),
-                    );
-                }
-                Stmt::Fun {
-                    name,
-                    rec: false,
-                    dicts,
-                    value,
-                    ..
-                } => {
-                    self.line(value.span);
-                    self.emit_nonrec_fun(name, dicts, value, rest, Some(result));
-                }
-                _ => self.stmt(stmt),
-            }
+            self.emit_single_block_stmt(
+                block_key,
+                i,
+                &stmts[i],
+                &stmts[i + 1..],
+                result,
+                in_tail,
+                &mut pending_muts,
+            );
             i += 1;
+        }
+        for (name, _) in pending_muts {
+            self.finish_let_mut_session(&name);
+        }
+        pending_chain
+    }
+
+    fn finish_due_let_muts(&mut self, pending_muts: &mut Vec<(String, Option<usize>)>, idx: usize) {
+        let mut k = 0;
+        while k < pending_muts.len() {
+            if pending_muts[k].1 == Some(idx) {
+                let (name, _) = pending_muts.remove(k);
+                self.finish_let_mut_session(&name);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "block statement emitter helper")]
+    fn emit_single_block_stmt(
+        &mut self,
+        block_key: usize,
+        idx: usize,
+        stmt: &Stmt,
+        rest: &[Stmt],
+        result: &Expr,
+        in_tail: bool,
+        pending_muts: &mut Vec<(String, Option<usize>)>,
+    ) {
+        match stmt {
+            Stmt::Var { name, ty, value } if block_key != 0 => {
+                self.line(value.span);
+                if let Some(entry) =
+                    self.try_open_let_mut_session(block_key, idx, name, ty.as_deref(), value)
+                {
+                    pending_muts.push(entry);
+                } else {
+                    self.stmt(stmt);
+                }
+            }
+            Stmt::Let {
+                pat: Pat::Bind(name),
+                binder_types,
+                value,
+            } => {
+                self.line(value.span);
+                if self.try_transient_let_alias(name, value) {
+                    return;
+                }
+                if self.try_bind_scalar_ref(name, value, rest, result) {
+                    return;
+                }
+                if block_rest_uses(name, rest, result) {
+                    let v = self.expr_typed(value);
+                    if v.ty.is_none()
+                        && let Some(gt) = self.should_unbox_let_list_in(
+                            name,
+                            binder_types,
+                            value,
+                            rest,
+                            result,
+                            in_tail,
+                        )
+                    {
+                        let code = self.coerce(v, Some(&gt));
+                        self.bind_typed(name, code, Some(gt));
+                    } else {
+                        self.bind_typed(name, v.code, v.ty);
+                    }
+                    self.record_local_schema_or_codec(name, value);
+                } else {
+                    self.discard(value);
+                }
+            }
+            Stmt::Let {
+                pat,
+                binder_types,
+                value,
+            } if !matches!(pat, Pat::Wild | Pat::Lit(Lit::Unit)) => {
+                self.line(value.span);
+                let v = self.expr_typed(value);
+                let v = self.spill_typed(v);
+                self.destructure_with_types_and_list_use(
+                    pat,
+                    v.code.doc,
+                    v.ty,
+                    binder_types,
+                    |g, name| g.rest_uses_as_typed_list_in(name, rest, result, in_tail),
+                );
+            }
+            Stmt::Fun {
+                name,
+                rec: false,
+                dicts,
+                value,
+                ..
+            } => {
+                self.line(value.span);
+                self.emit_nonrec_fun(name, dicts, value, rest, Some(result));
+            }
+            _ => self.stmt(stmt),
         }
     }
 }

@@ -98,6 +98,7 @@ where
     // Refresh live terminal width and settings before every phrase.
     state.sync_engine(engine);
     state.last_failed = false;
+    state.last_result = None;
     if trimmed.starts_with(':') {
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
         let outcome = dispatch_command(engine, trimmed, origin, state, stdout, stderr, interrupt)?;
@@ -193,7 +194,8 @@ where
             browse_bytecode(engine, rest, state, stdout, stderr, interrupt)
         }
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
-        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => {
+        | ":search" | ":deps" | ":dependents" | ":impact" | ":js" | ":go" | ":ir" | ":bc"
+        | ":bytecode" => {
             let outcome = inspect_command(engine, cmd, rest);
             if screen && page_inspection(&outcome, cmd, state, stdout, stderr, interrupt)? {
                 return Ok(DispatchOutcome::Continue);
@@ -503,6 +505,9 @@ pub(super) fn finish_response<WOut: Write, WErr: Write>(
             | EngineResponse::UnhandledEffect { .. }
             | EngineResponse::Error { .. }
     );
+    if let EngineResponse::Output { result, .. } = &response {
+        state.last_result.clone_from(result);
+    }
     write_response(response, interrupt_note, &mut state.output, stdout, stderr)?;
     if errored {
         return Ok(record_error(state));

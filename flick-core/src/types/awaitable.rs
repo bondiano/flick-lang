@@ -1,7 +1,7 @@
 //! Elaborates the `await` prefix as an application of `Awaitable.await`.
 
 use super::Checker;
-use super::classes::{Dict, Outcome, args_of};
+use super::classes::{Dict, Outcome, WantedSite, args_of};
 use super::infer::eff;
 use super::kinds::Kind;
 use super::lang::{self, Lang};
@@ -19,11 +19,11 @@ impl Checker<'_> {
             .classes
             .wanted
             .iter()
-            .any(|w| w.await_operand.is_some())
+            .any(|w| matches!(w.site, WantedSite::Await(_)))
         {
             self.solve_classes(false);
             for w in &self.classes.wanted {
-                if w.await_operand.is_some() {
+                if matches!(w.site, WantedSite::Await(_)) {
                     self.store.lower(&w.constraint);
                 }
             }

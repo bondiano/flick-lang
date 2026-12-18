@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use flick_core::project::Compilation;
-use flick_ir::{Dict, Expr, ExprKind, Item, ItemKind, Module, Pat};
+use flick_core::repl::{Via, each_reference, item_names};
+use flick_ir::Module;
 
 pub(super) type DepGraph = BTreeMap<(String, String), BTreeSet<(String, String)>>;
 
@@ -77,9 +78,16 @@ fn collect_module_edges(module: &Module, graph: &mut DepGraph) {
     let mut all_refs = BTreeSet::new();
     for item in &module.items {
         let mut refs = BTreeSet::new();
-        item.each_body(&mut |expr| collect_expr_refs(expr, &mut refs));
+        each_reference(item, &mut |via, other, name| {
+            if other.starts_with("Repl.P") {
+                refs.insert((other.to_owned(), name.to_owned()));
+                if via == Via::Instance {
+                    refs.insert((other.to_owned(), "*".to_owned()));
+                }
+            }
+        });
         all_refs.extend(refs.iter().cloned());
-        for name in item_defined_names(item) {
+        for name in item_names(item) {
             graph
                 .entry((module.name.clone(), name))
                 .or_default()
@@ -90,97 +98,4 @@ fn collect_module_edges(module: &Module, graph: &mut DepGraph) {
         .entry((module.name.clone(), "*".to_owned()))
         .or_default()
         .extend(all_refs);
-}
-
-fn item_defined_names(item: &Item) -> Vec<String> {
-    match &item.kind {
-        ItemKind::Value { name, .. } => vec![name.clone()],
-        ItemKind::Destructure { pattern, .. } => {
-            let mut names = Vec::new();
-            collect_pat_names(pattern, &mut names);
-            names
-        }
-        ItemKind::Instance { info, .. } => vec![info.name.clone()],
-        ItemKind::Foreign(f) => vec![f.name.clone()],
-        ItemKind::Constructor(_) | ItemKind::Service { .. } => Vec::new(),
-    }
-}
-
-fn collect_pat_names(pat: &Pat, out: &mut Vec<String>) {
-    match pat {
-        Pat::Bind(n) => out.push(n.clone()),
-        Pat::Tuple(ps) | Pat::Con(_, ps) | Pat::Or(ps) => {
-            for p in ps {
-                collect_pat_names(p, out);
-            }
-        }
-        Pat::List(ps, rest) => {
-            for p in ps {
-                collect_pat_names(p, out);
-            }
-            if let Some(r) = rest {
-                collect_pat_names(r, out);
-            }
-        }
-        Pat::Record(fields) => {
-            for (_, p) in fields {
-                collect_pat_names(p, out);
-            }
-        }
-        Pat::Wild | Pat::Lit(_) => {}
-    }
-}
-
-fn collect_expr_refs(expr: &Expr, out: &mut BTreeSet<(String, String)>) {
-    match &expr.kind {
-        ExprKind::Global { module, name, .. } if module.starts_with("Repl.P") => {
-            out.insert((module.clone(), name.clone()));
-        }
-        ExprKind::Method { dict, .. } => collect_dict_refs(dict, out),
-        ExprKind::Dicts(_, dicts) => {
-            for d in dicts {
-                collect_dict_refs(d, out);
-            }
-        }
-        _ => {}
-    }
-    expr.each_child(&mut |child| collect_expr_refs(child, out));
-}
-
-fn collect_dict_refs(dict: &Dict, out: &mut BTreeSet<(String, String)>) {
-    match dict {
-        Dict::Instance { module, name, args } => {
-            if module.starts_with("Repl.P") {
-                out.insert((module.clone(), name.clone()));
-                out.insert((module.clone(), "*".to_owned()));
-            }
-            for arg in args {
-                collect_dict_refs(arg, out);
-            }
-        }
-        Dict::Value { module, name } => {
-            if module.starts_with("Repl.P") {
-                out.insert((module.clone(), name.clone()));
-            }
-        }
-        Dict::Structural { fields, .. } => {
-            for f in fields {
-                collect_dict_refs(f, out);
-            }
-        }
-        Dict::Super { dict, .. } => collect_dict_refs(dict, out),
-        Dict::Lambda { body, .. } => collect_dict_refs(body, out),
-        Dict::Apply { func, args } => {
-            collect_dict_refs(func, out);
-            for arg in args {
-                collect_dict_refs(arg, out);
-            }
-        }
-        Dict::Field(_)
-        | Dict::Opened { .. }
-        | Dict::Given(_)
-        | Dict::Primitive { .. }
-        | Dict::Site { .. }
-        | Dict::Error => {}
-    }
 }

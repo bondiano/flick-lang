@@ -11,9 +11,10 @@ use std::mem;
 
 use super::Generics;
 use super::known::name_parts;
-use super::specialize::{Generic, instantiate};
+use super::specialize::{Generic, instantiate_with_instances};
 use super::types::{filter_binder_types, match_type, subst_types};
 use super::walk::{applied, rename, respan, size};
+use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Arm, Expr, ExprKind, ItemKind, Lit, Module, Pat, Stmt};
 use flick_ir::{Dict, Span, TypeRef, default_method};
 
@@ -37,6 +38,7 @@ pub struct Lookup<'a> {
     values: HashMap<String, Generic>,
     generics: Generics<'a>,
     lang: &'a crate::Known<'a>,
+    instances: &'a dyn InstanceLookup,
 }
 
 struct Taken {
@@ -47,6 +49,15 @@ struct Taken {
 
 impl<'a> Lookup<'a> {
     pub fn new(module: &Module, generics: Generics<'a>, lang: &'a crate::Known<'a>) -> Self {
+        Self::with_instances(module, generics, lang, &NoInstanceLookup)
+    }
+
+    pub fn with_instances(
+        module: &Module,
+        generics: Generics<'a>,
+        lang: &'a crate::Known<'a>,
+        instances: &'a dyn InstanceLookup,
+    ) -> Self {
         let mut own = HashMap::new();
         let mut supers = HashMap::new();
         let mut taken = HashMap::new();
@@ -110,6 +121,7 @@ impl<'a> Lookup<'a> {
             values,
             generics,
             lang,
+            instances,
         }
     }
 
@@ -191,7 +203,7 @@ impl<'a> Lookup<'a> {
             return None;
         }
         let given: Vec<(&str, &Dict)> = context.iter().map(String::as_str).zip(args).collect();
-        instantiate(&mut code, &given, self.lang, true);
+        instantiate_with_instances(&mut code, &given, self.lang, self.instances, true);
         if elsewhere {
             respan(&mut code, at);
         }
@@ -224,7 +236,7 @@ impl<'a> Lookup<'a> {
             return None;
         }
         let given: Vec<(&str, &Dict)> = params.iter().map(String::as_str).zip(&dicts).collect();
-        instantiate(&mut code, &given, self.lang, true);
+        instantiate_with_instances(&mut code, &given, self.lang, self.instances, true);
         Some(code)
     }
 }

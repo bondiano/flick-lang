@@ -35,6 +35,18 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     (":doc", "render documentation for a name or module"),
     (":search", "search functions by type signature or name"),
     #[cfg(not(target_arch = "wasm32"))]
+    (":deps", "list the definitions a value uses directly"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":dependents",
+        "list the definitions and phrases that use a value directly",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":impact",
+        "trace an edit of a value to every definition and phrase it reaches",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
     (
         ":load",
         "load a `.fl` module or replay a stashed transcript into the current session",

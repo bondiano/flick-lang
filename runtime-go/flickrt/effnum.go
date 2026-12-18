@@ -17,6 +17,10 @@ func numberOrderFloat(x, y float64) int {
 	return 1
 }
 
+func numberCompare(a, b float64) int {
+	return numberOrderFloat(a, b)
+}
+
 // The comparisons of an order.
 func less(o func(a, b Value) int, a, self Value) Value      { return o(self, a) == -1 }
 func lessEq(o func(a, b Value) int, a, self Value) Value    { return o(self, a) != 1 }

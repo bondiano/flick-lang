@@ -431,6 +431,7 @@ fn explicit_project_context_flows_into_compare_and_non_vm_sessions() {
     let ctx = ProjectContext {
         start_dir: outside.path().to_path_buf(),
         explicit_project: Some(proj_dir.path().to_path_buf()),
+        ..ProjectContext::default()
     };
     let mut engine = SwitchingReplEngine::new_vm_with_project(
         PrintOptions::plain(),

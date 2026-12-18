@@ -1,0 +1,31 @@
+// The functions of the VM plugin `vm_bytes`, which the VM links before the
+// program runs: this package ships them with its component.
+module VmBytes exposing (Mix, checksum, filled, mix, mix_fields)
+
+import Bytes exposing (Bytes)
+
+/// How `mix` changes bytes: every `stride`-th one, from the first, becomes
+/// `byte * scale + offset` modulo 256.
+type alias Mix = { scale : Int; offset : Int; stride : Int }
+
+/// The 32-bit FNV-1a hash of the bytes, its bits as an `Int`.
+checksum : Bytes -> Int
+foreign pure checksum from "plugin:vm_bytes" "checksum"
+  arity 1
+
+/// `size` bytes, each `byte` modulo 256, made in the plugin's memory: they
+/// stay there as the program passes them back.
+filled : Int -> Int -> Bytes
+foreign pure filled from "plugin:vm_bytes" "filled"
+  arity 2
+
+/// `mix` with the fields of its record as arguments, as they cross into the
+/// plugin.
+mix_fields : Bytes -> Int -> Int -> Int -> Bytes
+foreign pure mix_fields from "plugin:vm_bytes" "mix_fields"
+  arity 4
+
+/// The bytes changed as `settings` says. A record does not cross into a
+/// plugin, so its fields cross one by one.
+mix : Mix -> Bytes -> Bytes
+let mix settings bytes = mix_fields bytes settings.scale settings.offset settings.stride

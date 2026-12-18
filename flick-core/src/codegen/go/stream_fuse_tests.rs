@@ -173,8 +173,11 @@ fn streams_bench_fuses_all_pipelines_with_zero_value_buffers_and_box_list_int() 
         "effect_part was not fully fused and unboxed:\n{eff_fn}"
     );
     assert!(
-        eff_fn.contains("flickrt.RefGetInt") && eff_fn.contains("flickrt.RefSetInt"),
-        "effect_part missing typed RefGetInt/RefSetInt:\n{eff_fn}"
+        eff_fn.contains("var l_state int32")
+            && !eff_fn.contains("flickrt.RefMake")
+            && !eff_fn.contains("flickrt.RefGet")
+            && !eff_fn.contains("flickrt.RefSet"),
+        "effect_part should unbox non-escaping Ref Int to a plain int32 local:\n{eff_fn}"
     );
     assert!(
         eff_fn.contains("flickrt.Check(fb)"),
@@ -190,9 +193,21 @@ fn streams_bench_fuses_all_pipelines_with_zero_value_buffers_and_box_list_int() 
         "queue_part still boxes List.range or uses unfused queue stream:\n{q_fn}"
     );
     assert!(
-        q_fn.contains("flickrt.QueueOfferAllRange") && q_fn.contains("flickrt.QueueTakeAllChunk"),
-        "queue_part missing QueueOfferAllRange/QueueTakeAllChunk:\n{q_fn}"
+        q_fn.contains("flickrt.QueueOfferAllRange")
+            && q_fn.contains("flickrt.QueueTakeAllChunkInt"),
+        "queue_part missing QueueOfferAllRange/QueueTakeAllChunkInt:\n{q_fn}"
     );
+    for forbidden in [
+        "flickrt/filesystem.go",
+        "flickrt/regexp.go",
+        "flickrt/testing.go",
+        "flickrt/arbitrary.go",
+    ] {
+        assert!(
+            !rel.iter().any(|a| a.path.ends_with(forbidden)),
+            "streams benchmark must not reach {forbidden}"
+        );
+    }
 
     let rel_out = run_emitted_go(&rel);
     assert_eq!(rel_out, "-1618776800 -2083774016 705082704\n");

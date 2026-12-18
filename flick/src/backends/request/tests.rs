@@ -19,7 +19,7 @@ use crate::backends::options::ResolvedOptions;
 use crate::commands::build::{BuildPlan, Purpose};
 use crate::sources::FsHost;
 
-fn go_test_descriptor() -> Descriptor {
+pub(super) fn go_test_descriptor() -> Descriptor {
     let range = || VersionRange {
         minimum: "0.1.0".into(),
         maximum_exclusive: "0.2.0".into(),
@@ -318,7 +318,7 @@ fn foreign_fixture_root(tag: &str) -> (PathBuf, project::Compilation, SourceMap)
     (root, compilation, sources)
 }
 
-fn plan_for(target: &str, options: ResolvedOptions) -> BuildPlan {
+pub(super) fn plan_for(target: &str, options: ResolvedOptions) -> BuildPlan {
     BuildPlan {
         purpose: Purpose::Build,
         backend: Selected::Native,

@@ -1,0 +1,9 @@
+@inline always
+// <- attribute
+//      ^ keyword
+@inline never
+//      ^ keyword
+@inline
+let never = always
+//  ^ function
+//          ^ variable

@@ -17,6 +17,8 @@ use std::time::{Duration, Instant};
 use flick_backend::session::SessionCapability;
 use flick_core::repl::{PrintOptions, PrintableValue};
 use flick_core::types::Type;
+#[cfg(feature = "vm")]
+use flick_vm::runtime::Runtime;
 
 use super::backend_engine::BackendReplEngine;
 #[cfg(feature = "vm")]
@@ -77,6 +79,8 @@ pub struct CompareRow {
 /// Configuration passed from [`super::backend_switch::SwitchingReplEngine`] into
 /// [`run_compare`].
 pub struct CompareConfig {
+    #[cfg(feature = "vm")]
+    pub runtime: Result<Runtime, String>,
     pub print_options: PrintOptions,
     pub max_value_bytes: usize,
     pub timeout: Option<Duration>,
@@ -178,7 +182,7 @@ fn open_targets(
 
     #[cfg(feature = "vm")]
     {
-        targets.push(open_vm_target(config));
+        targets.push(open_vm_target(config)?);
     }
     for &name in DEFAULT_COMPONENT_BACKENDS {
         if let Ok(mut engine) = resolver(name, config.print_options) {
@@ -211,7 +215,7 @@ fn open_one_target(
     if name == "vm" {
         #[cfg(feature = "vm")]
         {
-            return Ok(open_vm_target(config));
+            return open_vm_target(config);
         }
         #[cfg(not(feature = "vm"))]
         {
@@ -237,11 +241,14 @@ fn open_one_target(
 }
 
 #[cfg(feature = "vm")]
-fn open_vm_target(config: &CompareConfig) -> TargetBackend {
-    let mut vm = if let Some(ctx) = config.project_context.clone() {
+fn open_vm_target(config: &CompareConfig) -> Result<TargetBackend, String> {
+    let runtime = config.runtime.clone()?;
+    let mut vm = if let Some(mut ctx) = config.project_context.clone() {
+        ctx.runtime = runtime;
         VmReplEngine::with_project(config.print_options, ctx)
     } else {
         let mut vm = VmReplEngine::with_print_options(config.print_options);
+        vm.host.session_mut().set_runtime(runtime);
         // phrases see what the project declares, or outside one `std` with its
         // prelude, as the other backends' sessions do
         if let Ok(dir) = env::current_dir() {
@@ -251,7 +258,7 @@ fn open_vm_target(config: &CompareConfig) -> TargetBackend {
     };
     vm.set_max_value_bytes(config.max_value_bytes);
     vm.set_timeout(config.timeout);
-    TargetBackend::Vm(Box::new(vm))
+    Ok(TargetBackend::Vm(Box::new(vm)))
 }
 
 fn configure_backend(engine: &mut BackendReplEngine, config: &CompareConfig) {

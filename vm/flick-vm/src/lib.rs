@@ -30,6 +30,7 @@ pub mod reference;
 pub mod repl_host;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod runner;
+pub mod runtime;
 pub mod sandbox;
 pub mod session;
 pub mod stdlib;

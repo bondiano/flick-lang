@@ -20,6 +20,8 @@ mod server_conn;
 mod tests;
 #[cfg(test)]
 mod tests_eval;
+#[cfg(test)]
+mod tests_runtime;
 mod wire;
 
 use std::{error, fmt, io};

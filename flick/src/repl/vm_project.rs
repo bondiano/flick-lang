@@ -55,6 +55,7 @@ impl VmReplEngine {
         config: ReplHostConfig,
     ) -> Self {
         let mut engine = Self::with_host_config(print_options, config);
+        engine.host.session_mut().set_runtime(context.runtime);
         let host = FsHost::without_backends_in(context.start_dir.clone());
         let mut sources = SourceMap::default();
         let discovered = project::discover(

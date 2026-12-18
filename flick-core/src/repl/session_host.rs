@@ -30,6 +30,8 @@ use crate::source::SourceMap;
 pub(super) struct SessionHost<'a> {
     pub(super) files: &'a BTreeMap<PathBuf, String>,
     pub(super) pinned: Option<&'a BTreeMap<PathBuf, String>>,
+    /// An unsaved editor buffer read in place of its file, pinned or not.
+    pub(super) buffer: Option<(&'a Path, &'a str)>,
     pub(super) source_root: PathBuf,
     pub(super) external: Option<&'a (dyn Host + Send + Sync)>,
     /// The official packages every module sees, as the session selects.
@@ -40,6 +42,11 @@ pub(super) struct SessionHost<'a> {
 impl Host for SessionHost<'_> {
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         if let Some(text) = self.files.get(path) {
+            return Ok(text.as_bytes().to_vec());
+        }
+        if let Some((buffer, text)) = self.buffer
+            && normalize(path) == buffer
+        {
             return Ok(text.as_bytes().to_vec());
         }
         if let Some(pinned) = self.pinned

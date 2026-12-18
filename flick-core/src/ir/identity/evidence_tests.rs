@@ -3,6 +3,8 @@
 mod dynamic_and_vectors;
 mod explicit_dicts;
 mod nested_evidence;
+mod quantified_evidence;
+mod quantified_norm;
 mod witnesses;
 
 use std::collections::BTreeMap;
