@@ -1,0 +1,36 @@
+============
+Inline hints
+============
+
+@inline always
+inc : Int -> Int
+let inc x = x + 1
+
+@inline never
+@inline.hot
+let never = always
+
+---
+
+(source_file
+  (attribute)
+  (keyword)
+  (identifier)
+  (operator)
+  (constructor)
+  (operator)
+  (constructor)
+  (keyword)
+  (identifier)
+  (identifier)
+  (operator)
+  (identifier)
+  (operator)
+  (number)
+  (attribute)
+  (keyword)
+  (attribute)
+  (keyword)
+  (identifier)
+  (operator)
+  (identifier))

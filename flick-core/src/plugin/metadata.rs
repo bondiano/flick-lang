@@ -392,6 +392,11 @@ mod tests {
                     doc: String::new(),
                 },
                 AttributeSpec {
+                    name: "inline".into(),
+                    targets: vec![AttributeTarget::Declaration],
+                    doc: String::new(),
+                },
+                AttributeSpec {
                     name: "empty_targets".into(),
                     targets: Vec::new(),
                     doc: String::new(),
@@ -423,6 +428,11 @@ mod tests {
             issues
                 .iter()
                 .any(|i| i.code == codes::P044 && i.message.contains("`sql`"))
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.code == codes::P044 && i.message.contains("`@inline`"))
         );
         assert!(
             issues
