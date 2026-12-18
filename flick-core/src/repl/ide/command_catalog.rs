@@ -101,6 +101,11 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     #[cfg(not(target_arch = "wasm32"))]
     (
+        ":test",
+        "run the project's tests as the accepted revision has them",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
         ":module",
         "focus a module (including private names) or `-` to reset",
     ),

@@ -225,7 +225,7 @@ where
     }
 
     fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
-        self.compare_plan(expr)
+        self.call_compare(expr)
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {
@@ -455,6 +455,19 @@ where
             &format!(":time {args}"),
             &interrupt,
             |exec_started, reply| WorkerRequest::MeasureTime {
+                args: args.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            },
+        )
+    }
+
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.call_timed_response(
+            &format!(":test {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::RunTests {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
                 exec_started,

@@ -376,6 +376,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.run_tracked(|e| e.measure_time(args, interrupt))
     }
 
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|e| e.run_tests(args, interrupt))
+    }
+
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.run_tracked(|e| e.measure_alloc(args, interrupt))
     }

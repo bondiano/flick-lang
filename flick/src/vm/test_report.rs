@@ -1,12 +1,12 @@
 //! VM test result classification and JSON/human report rendering.
 
-use std::io::{self, IsTerminal as _, Write as _};
-use std::process::ExitCode;
-use std::{env, fmt::Write as _};
+use std::env;
+use std::fmt::Write as _;
+use std::io::{self, IsTerminal as _};
 
 use flick_vm::reference::TestCaseResult;
 
-use crate::args::{Color, GlobalArguments, Reporter, TestArguments};
+use crate::args::{Color, GlobalArguments, Reporter};
 
 #[derive(Clone)]
 pub(super) struct ReportItem {
@@ -62,7 +62,7 @@ fn classify_failure(message: String) -> (&'static str, String) {
     }
 }
 
-fn use_color(global: &GlobalArguments) -> bool {
+pub(super) fn use_color(global: &GlobalArguments) -> bool {
     match global.color {
         Color::Always => true,
         Color::Never => false,
@@ -74,21 +74,21 @@ fn use_color(global: &GlobalArguments) -> bool {
     }
 }
 
+/// The report of a run as `reporter` writes it.
 #[allow(clippy::too_many_lines)]
-pub(super) fn emit_report(
+pub(super) fn render_report(
     ran: &[ReportItem],
     skipped: &[ReportItem],
     seed: u32,
-    options: &TestArguments,
-    global: &GlobalArguments,
+    reporter: Reporter,
+    color: bool,
     elapsed_ms: u128,
-) -> ExitCode {
+) -> String {
     let failed = ran.iter().filter(|r| r.status == "failed").count();
     let passed = ran.len() - failed;
-    let mut stdout = io::stdout().lock();
-    match options.reporter {
+    let mut out = String::new();
+    match reporter {
         Reporter::Json => {
-            let mut out = String::new();
             let _ = write!(
                 out,
                 "{{\"seed\":{seed},\"passed\":{passed},\"failed\":{failed}"
@@ -115,10 +115,8 @@ pub(super) fn emit_report(
                 out.push('}');
             }
             out.push_str("]}\n");
-            let _ = stdout.write_all(out.as_bytes());
         }
         Reporter::Human => {
-            let color = use_color(global);
             let reset = if color { "\x1b[0m" } else { "" };
             let dim = if color { "\x1b[2m" } else { "" };
             let title = if color {
@@ -126,7 +124,7 @@ pub(super) fn emit_report(
             } else {
                 "flick test"
             };
-            let _ = writeln!(stdout, "  {title}  {} tests\n", ran.len());
+            let _ = writeln!(out, "  {title}  {} tests\n", ran.len());
             for (idx, item) in ran.iter().enumerate() {
                 let marker = if item.status == "passed" {
                     format!("{}✓{reset}", if color { "\x1b[32m" } else { "" })
@@ -134,7 +132,7 @@ pub(super) fn emit_report(
                     format!("{}✗{reset}", if color { "\x1b[31m" } else { "" })
                 };
                 let _ = writeln!(
-                    stdout,
+                    out,
                     "  {marker} {dim}[{}/{}]{reset} {}  {dim}(0 ms){reset}",
                     idx + 1,
                     ran.len(),
@@ -147,13 +145,13 @@ pub(super) fn emit_report(
                         .as_deref()
                         .unwrap_or("")
                         .replace('\n', "\n    ");
-                    let _ = writeln!(stdout, "    {kind}: {msg}");
+                    let _ = writeln!(out, "    {kind}: {msg}");
                 }
             }
             if !skipped.is_empty() {
-                let _ = writeln!(stdout);
+                let _ = writeln!(out);
                 for item in skipped {
-                    let _ = writeln!(stdout, "  {dim}- {}  (skipped){reset}", item.name);
+                    let _ = writeln!(out, "  {dim}- {}  (skipped){reset}", item.name);
                 }
             }
             let pass_color = if color && passed > 0 { "\x1b[32m" } else { dim };
@@ -165,19 +163,14 @@ pub(super) fn emit_report(
             };
             let total = ran.len() + skipped.len();
             let _ = writeln!(
-                stdout,
+                out,
                 "\n  Tests  {pass_color}{passed}{reset} passed · {fail_color}{failed}{reset} failed{also} · {total} total"
             );
-            let _ = writeln!(stdout, "  Time   {dim}{elapsed_ms} ms{reset}");
+            let _ = writeln!(out, "  Time   {dim}{elapsed_ms} ms{reset}");
             if failed > 0 {
-                let _ = writeln!(stdout, "seed: {seed} (rerun with --seed {seed})");
+                let _ = writeln!(out, "seed: {seed} (rerun with --seed {seed})");
             }
         }
     }
-    let _ = stdout.flush();
-    if failed > 0 {
-        ExitCode::from(1)
-    } else {
-        ExitCode::SUCCESS
-    }
+    out
 }
