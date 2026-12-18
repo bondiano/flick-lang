@@ -147,7 +147,7 @@ const ANCHORS: &[(&str, &str)] = &[
     ("model-vm", "cargo test -p flick-vm -- --include-ignored"),
     (
         "model-reference",
-        "cargo test -p flick-model -- --include-ignored",
+        "cargo test --profile e2e -p flick-model -- --include-ignored",
     ),
 ];
 
