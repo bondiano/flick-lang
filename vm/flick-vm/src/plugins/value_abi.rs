@@ -5,6 +5,8 @@
 
 use flick_backend::{Abi, AbiConversion, AbiDirection, ValueAbi, ValueAbiEntry, ValueAbiRefusal};
 
+use flick_vm_core::plugins_buffers::BufferHost;
+
 use super::{PluginError, PluginValue};
 use crate::reference::{Data, Error, Heap, Value};
 
@@ -26,7 +28,7 @@ const ENTRIES: [(&str, &str, &str); 14] = [
     ("float", "Float", "float(f64)"),
     ("float32", "Float32", "float32(f32)"),
     ("string", "String", "string(string)"),
-    ("bytes", "Bytes", "bytes(list<u8>)"),
+    ("bytes", "Bytes", "bytes(buffer)"),
 ];
 
 const REFUSALS: [(&str, &str); 7] = [
@@ -70,13 +72,23 @@ pub fn value_abi() -> ValueAbi {
         catch_lang_item: Some("string".to_owned()),
         entries: ENTRIES
             .iter()
-            .map(|&(key, flick_type, host_type)| ValueAbiEntry {
-                key: key.to_owned(),
-                flick_type: flick_type.to_owned(),
-                host_type: host_type.to_owned(),
-                conversion: AbiConversion::Copy,
-                direction: AbiDirection::Both,
-                notes: "copied into the call and out of it".to_owned(),
+            .map(|&(key, flick_type, host_type)| {
+                let (conversion, notes) = if key == "bytes" {
+                    (
+                        AbiConversion::View,
+                        "a buffer in the plugin's memory, lent to the call or moved to it",
+                    )
+                } else {
+                    (AbiConversion::Copy, "copied into the call and out of it")
+                };
+                ValueAbiEntry {
+                    key: key.to_owned(),
+                    flick_type: flick_type.to_owned(),
+                    host_type: host_type.to_owned(),
+                    conversion,
+                    direction: AbiDirection::Both,
+                    notes: notes.to_owned(),
+                }
             })
             .collect(),
         unsupported: REFUSALS
@@ -116,8 +128,13 @@ pub(super) fn check_signature(
     Ok(())
 }
 
-/// Copies an argument out of the heap; the caller keeps it.
-pub(crate) fn to_plugin(heap: &Heap, value: &Value) -> Result<PluginValue, Error> {
+/// Copies an argument out of the heap, its bytes into a buffer of
+/// `buffers` moved to the call; the caller keeps it.
+pub(crate) fn to_plugin(
+    heap: &Heap,
+    value: &Value,
+    buffers: &dyn BufferHost,
+) -> Result<PluginValue, Error> {
     Ok(match value {
         Value::Unit => PluginValue::Unit,
         Value::Bool(v) => PluginValue::Bool(*v),
@@ -133,14 +150,21 @@ pub(crate) fn to_plugin(heap: &Heap, value: &Value) -> Result<PluginValue, Error
         Value::Float32(v) => PluginValue::Float32(*v),
         Value::Object(_) => match heap.string_lossy(value) {
             Ok(text) => PluginValue::String(text),
-            Err(_) => PluginValue::Bytes(heap.bytes(value).map_err(|_| refused())?.to_vec()),
+            Err(_) => {
+                PluginValue::OwnedBytes(buffers.adopt(heap.bytes(value).map_err(|_| refused())?)?)
+            }
         },
         _ => return Err(refused()),
     })
 }
 
-/// Moves a result into the heap, within its limit.
-pub(crate) fn from_plugin(heap: &mut Heap, value: PluginValue) -> Result<Value, Error> {
+/// Moves a result into the heap, within its limit, its bytes taken out of
+/// `buffers`.
+pub(crate) fn from_plugin(
+    heap: &mut Heap,
+    value: PluginValue,
+    buffers: &dyn BufferHost,
+) -> Result<Value, Error> {
     Ok(match value {
         PluginValue::Unit => Value::Unit,
         PluginValue::Bool(v) => Value::Bool(v),
@@ -155,7 +179,10 @@ pub(crate) fn from_plugin(heap: &mut Heap, value: PluginValue) -> Result<Value, 
         PluginValue::Float(v) => Value::Float(v),
         PluginValue::Float32(v) => Value::Float32(v),
         PluginValue::String(v) => heap.try_allocate(Data::String(v))?,
-        PluginValue::Bytes(v) => heap.try_allocate(Data::Bytes(v))?,
+        // a result's buffer is the caller's, whichever case carries it
+        PluginValue::Bytes(buffer) | PluginValue::OwnedBytes(buffer) => {
+            heap.try_allocate(Data::Bytes(buffers.take(buffer)?))?
+        }
     })
 }
 

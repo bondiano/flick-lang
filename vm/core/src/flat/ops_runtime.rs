@@ -19,6 +19,7 @@ use super::val::FlatVal;
 use crate::causes::DefectSpec;
 use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Error};
+use crate::plugins_buffers::ByteBuf;
 
 #[derive(Clone, Copy, Debug)]
 pub enum FlatReason<'a> {
@@ -94,18 +95,24 @@ impl FlatHeap {
     }
 
     pub fn alloc_bytes(&mut self, bytes: Vec<u8>) -> FlatVal {
+        self.alloc_byte_buf(ByteBuf::Owned(bytes))
+    }
+
+    /// `Bytes` of the VM's own or, as a call's result, a plugin's buffer.
+    pub fn alloc_byte_buf(&mut self, bytes: ByteBuf) -> FlatVal {
         self.alloc_cold(OBJ_BYTES, 0, ColdObject::Bytes(bytes))
     }
 
-    /// The contents of a `Bytes` value, in place. `Bytes` never change, and the
-    /// buffer stays put while a reference to `val` is held.
+    /// The contents of a `Bytes` value, in place; a plugin's are taken out of
+    /// it the first time. `Bytes` never change, and the buffer stays put while
+    /// a reference to `val` is held.
     pub fn bytes_slice(&self, val: FlatVal) -> Result<&[u8], Error> {
         let ptr = self.check_ptr(val)?;
         if word0_kind(self.word0(ptr)) != OBJ_BYTES {
             return Err(Error::ExpectedObject);
         }
         match self.cold_get(word1_aux_id(self.word1(ptr))) {
-            Some(ColdObject::Bytes(bytes)) => Ok(bytes),
+            Some(ColdObject::Bytes(bytes)) => bytes.bytes(),
             _ => Err(Error::ExpectedObject),
         }
     }

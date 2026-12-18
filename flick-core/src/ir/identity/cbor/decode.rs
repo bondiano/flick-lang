@@ -102,15 +102,15 @@ enum Step {
     PushedContainer,
 }
 
-struct Decoder<'a> {
-    input: &'a [u8],
-    pos: usize,
-    limits: DecodeLimits,
+pub(super) struct Decoder<'a> {
+    pub(super) input: &'a [u8],
+    pub(super) pos: usize,
+    pub(super) limits: DecodeLimits,
     remaining_items: usize,
 }
 
 impl<'a> Decoder<'a> {
-    fn new(input: &'a [u8], limits: DecodeLimits) -> Self {
+    pub(super) fn new(input: &'a [u8], limits: DecodeLimits) -> Self {
         Self {
             input,
             pos: 0,
@@ -123,7 +123,7 @@ impl<'a> Decoder<'a> {
         self.input.len() - self.pos
     }
 
-    fn consume_item(&mut self) -> Result<(), CborError> {
+    pub(super) fn consume_item(&mut self) -> Result<(), CborError> {
         if self.remaining_items == 0 {
             return Err(CborError::LimitExceeded(LimitKind::Items {
                 limit: self.limits.max_items,
@@ -133,7 +133,7 @@ impl<'a> Decoder<'a> {
         Ok(())
     }
 
-    fn read_byte(&mut self) -> Result<u8, CborError> {
+    pub(super) fn read_byte(&mut self) -> Result<u8, CborError> {
         let Some(&byte) = self.input.get(self.pos) else {
             return Err(CborError::UnexpectedEof);
         };
@@ -146,7 +146,7 @@ impl<'a> Decoder<'a> {
         Ok(slice.try_into().expect("slice length matches N"))
     }
 
-    fn read_slice(&mut self, len: usize) -> Result<&'a [u8], CborError> {
+    pub(super) fn read_slice(&mut self, len: usize) -> Result<&'a [u8], CborError> {
         let Some(end) = self.pos.checked_add(len) else {
             return Err(CborError::UnexpectedEof);
         };
@@ -157,7 +157,12 @@ impl<'a> Decoder<'a> {
         Ok(slice)
     }
 
-    fn read_argument(&mut self, offset: usize, major: u8, ai: u8) -> Result<u64, CborError> {
+    pub(super) fn read_argument(
+        &mut self,
+        offset: usize,
+        major: u8,
+        ai: u8,
+    ) -> Result<u64, CborError> {
         match ai {
             0..=MAX_INLINE_ARG => Ok(u64::from(ai)),
             AI_UINT8 => {
@@ -222,7 +227,7 @@ impl<'a> Decoder<'a> {
         }
     }
 
-    fn check_byte_len(&self, len: u64) -> Result<usize, CborError> {
+    pub(super) fn check_byte_len(&self, len: u64) -> Result<usize, CborError> {
         let max_bytes = len_as_u64(self.limits.max_bytes);
         if len > max_bytes {
             return Err(CborError::LimitExceeded(LimitKind::Bytes {
@@ -238,7 +243,7 @@ impl<'a> Decoder<'a> {
         })
     }
 
-    fn check_item_count(&self, needed: u64) -> Result<usize, CborError> {
+    pub(super) fn check_item_count(&self, needed: u64) -> Result<usize, CborError> {
         let remaining = len_as_u64(self.remaining_items);
         if needed > remaining {
             return Err(CborError::LimitExceeded(LimitKind::Items {

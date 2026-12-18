@@ -153,6 +153,7 @@ Contextual words are ordinary names everywhere except in one position:
   and `:` in a type (see [packed modules](../modules/#packed-modules-and-existential-results));
 - foreign modes `pure`, `effect`, `blocked`, the sources `global` and `inline`
   after `from`, and `inline` after `foreign module`;
+- `always` and `never` after `@inline` (see [inline hints](#inline-hints));
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
@@ -648,6 +649,7 @@ type Gauge = Gauge Float
 | `@ts` (and backend type-form attributes such as `@go`) | a type or a service | backend-declared foreign type form, `none`, or `import` of a type of a package | [the form of a type](../codegen/#the-form-of-a-type) |
 | `@native` | indented after a top-level `let` body | environment-conditional native binding override over the Flick fallback body | [native overrides](../ffi/#native-overrides) |
 | `@export "name"` | a top-level `let` function | exports the function to host callers under `"name"`; validated by the target backend | [host exports and libraries](../codegen/#host-exports-and-libraries) |
+| `@inline`, `@inline always`, `@inline never` | the signature or `let` of a top-level function | a hint for the release optimizer, one per function | [inline hints](#inline-hints) |
 | `@stores` | a type without constructors or a body, or a native type | its values keep the functions they are given | [qualifiers](../regions/#qualifiers) |
 | `@label` | a type | its top-level values carry their names where the program runs; the kind, `@label atom`, says which builds keep them | [observability](../observability/#ui-actions-and-atom-writes) |
 | `@cell`, `@maker`, `@owner` | a type; a value; a service | each value of the type holds one value; the value makes an atom, an action or a view; the service's handler owns what is made under it | [checks of calls](../plugins/#checks-of-calls) |
@@ -655,7 +657,42 @@ type Gauge = Gauge Float
 | `@name` / `@ns.name` (plugin-declared) | a declaration, variant, or record type field | plugin-defined metadata exposed to derives and editor hover | [plugins](../plugins/#what-a-plugin-gives) |
 
 An unknown attribute, a misplaced one, or one with arguments it does not take
-is `FLICK-S014`. Hovering an attribute in the editor shows what it says.
+is `FLICK-S014`; `@inline` has [codes of its own](#inline-hints). Hovering an
+attribute in the editor shows what it says.
+
+### Inline hints
+
+`@inline`, `@inline always` and `@inline never` stand before the signature or
+the `let` of a top-level Flick function, including a `let rec`, a function of a
+`rec { … }` group and a function written as clauses. A function takes one hint.
+
+```flick
+/// Squares a number.
+@inline always
+square : Int -> Int
+let square x = x * x
+
+@inline never
+describe : Int -> String
+let describe = fun
+  | 0 -> "none"
+  | _ -> "some"
+```
+
+| Hint | In release builds, by the contract of [#2088](https://github.com/bondiano/flick-lang/issues/2088) |
+| - | - |
+| `@inline` | the body is considered across module boundaries, and profitable expansion is favoured |
+| `@inline always` | expansion is preferred even where the size heuristic declines; safety, visibility, recursion and resource limits still apply |
+| `@inline never` | calls of the body stay calls; a closed call can still fold |
+
+The compiler checks the hint now; carrying it to the optimizer is the work of
+[#2088](https://github.com/bondiano/flick-lang/issues/2088), so it does not change generated code yet. A selected
+`@native` override still takes precedence over the Flick body, and the hint
+promises nothing about purity, termination, allocation or a host compiler. A
+malformed or misplaced hint is `FLICK-S032`, a second hint of one function
+`FLICK-T112`, and a hint before a declaration that is no Flick function with a
+body, such as a value, a type, a record field or a `foreign` declaration,
+`FLICK-T113`.
 
 ## Types, rows and kinds
 

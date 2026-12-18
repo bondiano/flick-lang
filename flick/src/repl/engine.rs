@@ -10,7 +10,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::repl::{
-    CheckedBuffer, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion,
+    SearchLimit,
 };
 
 #[cfg(feature = "vm")]
@@ -53,6 +54,19 @@ pub trait ReplEngine {
 
     /// Describes a symbol, its definition site, shadowing, and instances (`:i <name>`).
     fn info_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Answers `:deps`, `:dependents` or `:impact` about the value `name`.
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let _ = name;
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!(
+                "`{}` is not supported by the {} REPL engine",
+                query.command(),
+                self.backend_name()
+            ),
+        }
+    }
 
     /// Lists exports of `module` (or the current session when empty) (`:browse [Module]`).
     fn browse(&mut self, module: &str) -> EngineResponse;

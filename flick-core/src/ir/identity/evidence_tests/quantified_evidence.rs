@@ -292,3 +292,65 @@ fn quantified_forall_type_identity_preserves_abi_kinds_ownership_and_captures() 
     assert_ne!(h_pq_a.hash(), h_linear.hash());
     assert_ne!(h_pq_a.hash(), h_unused.hash());
 }
+
+#[test]
+fn malformed_quantified_evidence_frames_fail_safely() {
+    use crate::ir::identity::{CanonicalEvidence, CborValue, DecodeLimits, encode_frame};
+
+    let cases: [(&str, u8, CborValue); 5] = [
+        (
+            "unknown evidence node tag 12",
+            1,
+            CborValue::Array(vec![CborValue::Unsigned(12), CborValue::Unsigned(0)]),
+        ),
+        (
+            "malformed Lambda arity type (text instead of unsigned)",
+            1,
+            CborValue::Array(vec![
+                CborValue::Unsigned(10),
+                CborValue::Text("one".into()),
+                CborValue::Array(vec![CborValue::Unsigned(1), CborValue::Unsigned(0)]),
+            ]),
+        ),
+        (
+            "truncated Lambda node missing body",
+            1,
+            CborValue::Array(vec![CborValue::Unsigned(10), CborValue::Unsigned(1)]),
+        ),
+        (
+            "malformed Apply args (unsigned instead of array)",
+            1,
+            CborValue::Array(vec![
+                CborValue::Unsigned(11),
+                CborValue::Array(vec![CborValue::Unsigned(1), CborValue::Unsigned(0)]),
+                CborValue::Unsigned(1),
+            ]),
+        ),
+        (
+            "unsupported evidence schema version 2",
+            2,
+            CborValue::Array(vec![CborValue::Unsigned(1), CborValue::Unsigned(0)]),
+        ),
+    ];
+
+    for (label, schema, payload) in cases {
+        let frame = encode_frame("flick:evidence:v1", schema, &payload).expect("encode frame");
+        assert!(
+            CanonicalEvidence::decode(&frame, DecodeLimits::DEFAULT).is_err(),
+            "{label} must be rejected cleanly"
+        );
+    }
+
+    // Zero-arity Lambda is valid for premise-free quantified constraints (`forall a. C (f a)`).
+    let zero_arity = encode_frame(
+        "flick:evidence:v1",
+        1,
+        &CborValue::Array(vec![
+            CborValue::Unsigned(10),
+            CborValue::Unsigned(0),
+            CborValue::Array(vec![CborValue::Unsigned(1), CborValue::Unsigned(0)]),
+        ]),
+    )
+    .expect("encode zero-arity lambda");
+    assert!(CanonicalEvidence::decode(&zero_arity, DecodeLimits::DEFAULT).is_ok());
+}

@@ -6,6 +6,21 @@ break programs.
 
 ## Unreleased
 
+- `@inline`, `@inline always` and `@inline never` before the signature or the
+  `let` of a top-level Flick function are checked hints, no longer unknown
+  attributes (`FLICK-S014`). A malformed or misplaced hint is `FLICK-S032`, a
+  second hint of one function `FLICK-T112`, and a hint before a declaration
+  that is no Flick function with a body `FLICK-T113`. A plugin can no longer
+  declare an attribute named `inline`. The hint does not change generated code
+  yet.
+- **Breaking**. VM plugins pass `Bytes` as buffers in the plugin's memory:
+  `flick:vm-plugin` 0.1.0's `value` carries a `buffer` in `bytes` and in the
+  new `owned-bytes`, and `runtime` exports `adopt`, `take` and `release`.
+  The Engine lends a buffer, or moves it when nothing else holds its bytes,
+  so a call copies no bytes; Reference copies them into each call. A
+  `vm-guest` plugin implements `flick_plugin::vm_guest::Plugin` and exports
+  it with `flick_plugin::export_vm_plugin!`; `PluginHost` adds `adopt`,
+  `take` and `release`. Rebuild plugin components and their pins.
 - `Plugins::copies` of `flick_vm::plugins` counts the copies of `Bytes` and
   `String` payloads that calls into VM plugins make, and the bytes copied,
   beside `Plugins::boundary_calls`. `vm/tests/plugin-bytes` is a VM plugin

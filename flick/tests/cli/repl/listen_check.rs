@@ -3,7 +3,7 @@
 //! revision, and nothing in the session, the VM or on disk changes.
 
 use std::io::BufReader;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{ChildStdout, Command, Stdio};
 use std::{fs, process};
 
@@ -28,14 +28,62 @@ total : Int
 let total = App.Calc.price 21
 ";
 
-struct Repl {
+pub(super) struct Repl {
     stdin: process::ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    pub(super) stdout: BufReader<ChildStdout>,
     next_id: u64,
 }
 
 impl Repl {
-    fn send(&mut self, method: &str, params: &Value) -> u64 {
+    /// A project with `std` and the given sources under `src/`, and a
+    /// session serving it over `--listen stdio`.
+    pub(super) fn start(tag: &str, sources: &[(&str, &str)]) -> (PathBuf, process::Child, Self) {
+        let dir = unique_tmp(tag);
+        let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+        let manifest = format!(
+            "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n\n\
+             [dependencies]\nstd = {{ path = '{}' }}\n",
+            std_dir.display()
+        );
+        fs::create_dir_all(dir.join("src")).expect("mkdir src");
+        fs::write(dir.join("flick.toml"), manifest).expect("write flick.toml");
+        for (path, text) in sources {
+            let path = dir.join("src").join(path);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("mkdir");
+            fs::write(path, text).expect("write a source");
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
+            .args([
+                "--project",
+                &dir.display().to_string(),
+                "repl",
+                "--listen",
+                "stdio",
+            ])
+            .env("PATH", "")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn flick repl --listen stdio");
+        let repl = Self {
+            stdin: child.stdin.take().expect("stdin"),
+            stdout: BufReader::new(child.stdout.take().expect("stdout")),
+            next_id: 0,
+        };
+        (dir, child, repl)
+    }
+
+    /// Shuts the session down and waits for a clean exit.
+    pub(super) fn stop(mut self, mut child: process::Child) {
+        let (resp, _) = self.call("shutdown", &json!({}));
+        assert_eq!(resp["result"]["shutdown"], true);
+        drop(self.stdin);
+        let status = child.wait().expect("wait flick repl");
+        assert!(status.success(), "{status:?}");
+    }
+
+    pub(super) fn send(&mut self, method: &str, params: &Value) -> u64 {
         self.next_id += 1;
         let msg = json!({"jsonrpc": "2.0", "id": self.next_id, "method": method, "params": params});
         write_rpc(&mut self.stdin, &msg);
@@ -43,12 +91,12 @@ impl Repl {
     }
 
     /// The response to `method` with the notifications sent before it.
-    fn call(&mut self, method: &str, params: &Value) -> (Value, Vec<Value>) {
+    pub(super) fn call(&mut self, method: &str, params: &Value) -> (Value, Vec<Value>) {
         let id = self.send(method, params);
         recv_response_for(&mut self.stdout, id)
     }
 
-    fn eval(&mut self, text: &str) -> String {
+    pub(super) fn eval(&mut self, text: &str) -> String {
         let (resp, _) = self.call("eval", &json!({ "text": text }));
         resp["result"]["display"]
             .as_str()
@@ -56,7 +104,7 @@ impl Repl {
             .to_owned()
     }
 
-    fn history_len(&mut self) -> usize {
+    pub(super) fn history_len(&mut self) -> usize {
         let (resp, _) = self.call("history", &json!({}));
         resp["result"]["entries"].as_array().map_or(0, Vec::len)
     }
@@ -72,41 +120,14 @@ fn range(start: (u64, u64), end: (u64, u64)) -> Value {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn check_buffer_reports_versioned_diagnostics_without_running_or_committing() {
-    let dir = unique_tmp("check-buffer");
-    fs::create_dir_all(dir.join("src/App")).expect("mkdir src/App");
-    let std_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
-    let manifest = format!(
-        "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n\n\
-         [dependencies]\nstd = {{ path = '{}' }}\n",
-        std_dir.display()
+    let (dir, child, mut repl) = Repl::start(
+        "check-buffer",
+        &[("App/Calc.fl", CALC), ("App/Cart.fl", CART)],
     );
-    fs::write(dir.join("flick.toml"), manifest).expect("write flick.toml");
     let calc_path = dir.join("src/App/Calc.fl");
     let cart_path = dir.join("src/App/Cart.fl");
-    fs::write(&calc_path, CALC).expect("write Calc.fl");
-    fs::write(&cart_path, CART).expect("write Cart.fl");
     let calc = calc_path.display().to_string();
     let cart = cart_path.display().to_string();
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
-        .args([
-            "--project",
-            &dir.display().to_string(),
-            "repl",
-            "--listen",
-            "stdio",
-        ])
-        .env("PATH", "")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn flick repl --listen stdio");
-    let mut repl = Repl {
-        stdin: child.stdin.take().expect("stdin"),
-        stdout: BufReader::new(child.stdout.take().expect("stdout")),
-        next_id: 0,
-    };
 
     // `describe` advertises the check next to the methods it leaves alone.
     let (resp, _) = repl.call("describe", &json!({}));
@@ -222,11 +243,6 @@ fn check_buffer_reports_versioned_diagnostics_without_running_or_committing() {
     let (resp, _) = repl.call("checkBuffer", &json!({ "file": calc, "text": CALC }));
     assert_eq!(resp["error"]["code"], -32602, "{resp}");
 
-    let (resp, _) = repl.call("shutdown", &json!({}));
-    assert_eq!(resp["result"]["shutdown"], true);
-    let Repl { stdin, .. } = repl;
-    drop(stdin);
-    let status = child.wait().expect("wait flick repl");
-    assert!(status.success(), "{status:?}");
+    repl.stop(child);
     let _ = fs::remove_dir_all(&dir);
 }

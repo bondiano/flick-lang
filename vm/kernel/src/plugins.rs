@@ -39,13 +39,21 @@ pub fn invoke_plugin_call(
     intrinsic: bool,
     args: &[Value],
 ) -> Result<Value, Error> {
+    plugin_invoker(capabilities, plugins, plugin, name)?.call(heap, plugin, name, intrinsic, args)
+}
+
+/// The invoker of a call of `name` of `plugin`, under `Capability::Plugins`.
+pub fn plugin_invoker<'a>(
+    capabilities: CapabilitySet,
+    plugins: Option<&'a dyn PluginInvoker>,
+    plugin: &str,
+    name: &str,
+) -> Result<&'a dyn PluginInvoker, Error> {
     if !capabilities.contains(Capability::Plugins) {
         return Err(Error::CapabilityDenied {
             capability: Capability::Plugins,
             binding: format!("plugin:{plugin} {name}"),
         });
     }
-    let invoker =
-        plugins.ok_or_else(|| Error::Plugin(format!("`{plugin}` is not linked to this run")))?;
-    invoker.call(heap, plugin, name, intrinsic, args)
+    plugins.ok_or_else(|| Error::Plugin(format!("`{plugin}` is not linked to this run")))
 }
