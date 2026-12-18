@@ -157,7 +157,7 @@ Contextual words are ordinary names everywhere except in one position:
 - foreign metadata: core contract words (`arity`, `catch`, `retention`,
   `nullable`, `optional`, `reviewed`, `owned`) plus adapter words declared by
   the active backend (such as `this`, `cancel`, `variadic` on `flick/js` and
-  `flick/go`; unknown metadata is `FLICK-S011`);
+  `flick/go`, and `pointer` on `flick/vm`; unknown metadata is `FLICK-S011`);
 - `sql` before a body, a name and a body, `table` or `migration`: a block of
   the plugin of `std`, which reads its clauses, its columns and its DDL (see
   [sql.md](../sql/));
