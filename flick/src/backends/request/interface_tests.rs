@@ -9,6 +9,7 @@ use flick_core::diagnostics::Severity;
 use flick_core::iface;
 use flick_core::project;
 use flick_core::source::SourceMap;
+use flick_core::types;
 
 use super::Prepared;
 use super::interfaces::builtin_interfaces;
@@ -108,7 +109,13 @@ fn interface_inputs_are_sent_only_when_declared_and_builtins_are_cached() {
         .expect("verified inputs");
     validate_request(&first.request, &mut inputs, Limits::default())
         .expect("request with interface inputs validates");
-    assert!(first.request.modules.len() > 100);
+    let total_builtins = types::builtin_sources().len();
+    assert!(
+        first.request.modules.len() > compilation.modules.len()
+            && first.request.modules.len() < total_builtins,
+        "only reached built-ins receive interface inputs (got {}, total builtins {total_builtins})",
+        first.request.modules.len(),
+    );
     for module in &first.request.modules {
         let id = module
             .interface

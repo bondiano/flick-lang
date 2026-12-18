@@ -23,7 +23,9 @@ mod typed_tests;
 use std::collections::{BTreeMap, BTreeSet};
 use std::mem;
 
-use crate::{Expr, ExprKind, FileId, Handler, ItemKind, Pat, Program, Span, Stage, Stmt, TypeRef};
+use crate::{
+    Expr, ExprKind, FileId, FileMap, Handler, Pat, Program, ProgramView, Span, Stage, Stmt, TypeRef,
+};
 use decls::TypeIndex;
 
 /// What is wrong with `program`, in order: module/form errors and type
@@ -33,11 +35,27 @@ pub fn validate(
     external: &dyn Fn(&str) -> bool,
     files: &BTreeSet<FileId>,
 ) -> Vec<String> {
-    let type_index = TypeIndex::build(program);
+    validate_view(&program.as_view(), external, files)
+}
+
+/// Same structural and type validation as [`validate`], directly over a
+/// borrowed [`ProgramView`] with per-module span remapping.
+pub fn validate_view(
+    program: &ProgramView<'_>,
+    external: &dyn Fn(&str) -> bool,
+    files: &BTreeSet<FileId>,
+) -> Vec<String> {
+    let type_index = TypeIndex::build_view(program);
+    let identity = FileMap::Identity;
     let mut v = Validator {
-        modules: program.modules.iter().map(|m| m.name.as_str()).collect(),
+        modules: program
+            .modules
+            .iter()
+            .map(|m| m.module.name.as_str())
+            .collect(),
         external,
         files,
+        file_map: &identity,
         types: &type_index,
         module: "",
         scope: Vec::new(),
@@ -52,53 +70,16 @@ pub fn validate(
         problems: Vec::new(),
     };
     let mut seen = BTreeSet::new();
-    for module in &program.modules {
+    for view in &program.modules {
+        let module = view.module;
         if !seen.insert(module.name.as_str()) {
             v.problems
                 .push(format!("module `{}` is there twice", module.name));
         }
         v.module = &module.name;
+        v.file_map = &view.files;
         v.check_module_decls(module);
-        for item in &module.items {
-            v.span(item.span);
-            match &item.kind {
-                ItemKind::Value {
-                    name,
-                    type_params,
-                    dicts,
-                    dict_constraints,
-                    ty,
-                    body,
-                } => {
-                    v.check_value_item(
-                        name,
-                        type_params,
-                        dicts,
-                        dict_constraints,
-                        ty.as_ref(),
-                        body,
-                    );
-                    v.within(dicts, body);
-                }
-                ItemKind::Destructure {
-                    pattern,
-                    binder_types,
-                    body,
-                } => {
-                    let body_ty = v.effective_expr_type(body);
-                    v.check_pat_binders(pattern, binder_types, body_ty.as_ref());
-                    v.expr(body);
-                }
-                ItemKind::Instance { info, methods } => {
-                    for (_, body) in methods {
-                        v.within(&info.context, body);
-                    }
-                }
-                ItemKind::Foreign(foreign) => v.check_foreign_item(foreign),
-                ItemKind::Constructor(c) => v.check_constructor_item(c),
-                ItemKind::Service { .. } => {}
-            }
-        }
+        v.check_module_items(module);
     }
     v.problems
 }
@@ -126,6 +107,7 @@ struct Validator<'p> {
     modules: BTreeSet<&'p str>,
     external: &'p dyn Fn(&str) -> bool,
     files: &'p BTreeSet<FileId>,
+    file_map: &'p FileMap,
     types: &'p TypeIndex<'p>,
     module: &'p str,
     /// The locals in scope, innermost last.
@@ -149,8 +131,8 @@ struct Validator<'p> {
 
 impl Validator<'_> {
     fn span(&mut self, span: Span) {
-        if !self.files.contains(&span.file) {
-            let file = span.file;
+        let file = self.file_map.map(span.file);
+        if !self.files.contains(&file) {
             let module = self.module;
             self.problems.push(format!(
                 "a span of `{module}` is in no file of the build: {file:?}"

@@ -84,7 +84,7 @@ impl Prepared {
     /// Retry the verified component once without those pages, before any tool runs.
     pub(in crate::backends) fn with_optional_go_templates<T>(
         &mut self,
-        mut generate: impl FnMut(&Self) -> Result<T, Failure>,
+        mut generate: impl FnMut(&mut Self) -> Result<T, Failure>,
     ) -> Result<T, Failure> {
         let result = generate(self);
         let resource_failure = match &result {

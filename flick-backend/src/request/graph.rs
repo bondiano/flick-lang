@@ -2,14 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::Program;
+use flick_ir::ProgramView;
 
 use crate::validate::{Limits, path};
 use crate::{BuildRequest, InputKind, ModuleInput, ModuleRole};
 
 pub(super) fn modules<'r>(
     request: &'r BuildRequest,
-    program: &Program,
+    program: &ProgramView<'_>,
     manifest: &BTreeMap<&str, InputKind>,
     limits: Limits,
 ) -> Result<BTreeMap<&'r str, &'r ModuleInput>, String> {
@@ -30,7 +30,8 @@ pub(super) fn modules<'r>(
         }
     }
     let mut ir_names = BTreeSet::new();
-    for module in &program.modules {
+    for view in &program.modules {
+        let module = view.module;
         ir_names.insert(module.name.as_str());
         let metadata = modules
             .get(module.name.as_str())

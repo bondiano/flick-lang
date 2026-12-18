@@ -27,6 +27,9 @@ use crate::ty::wire::{
 use crate::{FileId, LangItem, Module};
 
 mod reached;
+mod view;
+
+pub use view::{ModuleView, ProgramView};
 
 /// The version of the IR this crate reads and writes.
 pub const VERSION: &str = "0.26.0";
@@ -262,22 +265,16 @@ impl Program {
 
     #[cfg(feature = "cbor")]
     pub fn from_cbor(bytes: &[u8]) -> Result<Program, Error> {
-        // Borrow map keys directly from the input instead of copying them
-        // through a streaming decoder. Keep the existing reader for CBOR forms
-        // outside the slice decoder's Serde representation.
-        let program: Program = match from_slice(bytes) {
+        let program = match from_cbor::<Program>(bytes) {
             Ok(program) => program,
-            Err(_) => match from_reader_with_recursion_limit(bytes, DEPTH) {
-                Ok(program) => program,
-                Err(error) => {
-                    if let Some(found) = peek_cbor_version(bytes)
-                        && !compatible(&found)
-                    {
-                        return Err(Error::Version { found });
-                    }
-                    return Err(Error::Format(error.to_string()));
+            Err(error) => {
+                if let Some(found) = peek_cbor_version(bytes)
+                    && !compatible(&found)
+                {
+                    return Err(Error::Version { found });
                 }
-            },
+                return Err(error);
+            }
         };
         program.checked()
     }
@@ -391,6 +388,26 @@ impl<'de> dec::Read<'de> for DeepSlice<'de> {
     }
 }
 
+/// Decodes CBOR from `bytes` using `cbor4ii`'s slice decoder so map keys are
+/// borrowed directly from `bytes`, falling back to `ciborium` for CBOR forms
+/// outside `cbor4ii`'s Serde representation.
+#[cfg(feature = "cbor")]
+pub fn from_cbor<T: de::DeserializeOwned>(bytes: &[u8]) -> Result<T, Error> {
+    match from_slice(bytes) {
+        Ok(value) => Ok(value),
+        Err(_) => {
+            from_reader_with_recursion_limit(bytes, DEPTH).map_err(|e| Error::Format(e.to_string()))
+        }
+    }
+}
+
+/// Decodes CBOR from `bytes` strictly through `cbor4ii`'s slice decoder,
+/// without falling back to `ciborium`.
+#[cfg(feature = "cbor")]
+pub fn from_cbor_slice<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, Error> {
+    from_slice(bytes).map_err(|e| Error::Format(e.to_string()))
+}
+
 #[cfg(feature = "cbor")]
 fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError<Never>> {
     let reader = DeepSlice {
@@ -402,3 +419,5 @@ fn from_slice<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Result<T, DecodeError<
 
 #[cfg(all(test, feature = "json"))]
 mod tests;
+#[cfg(all(test, feature = "json"))]
+mod view_tests;

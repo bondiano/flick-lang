@@ -1,9 +1,7 @@
 //! Plain frontend data supplied to an isolated code generator. Compiler
 //! objects and callbacks stop at this host boundary.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
-use std::mem;
 use std::time::Instant;
 
 use flick_backend::{
@@ -19,8 +17,7 @@ use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::iface::{self, Target};
 use flick_core::project::{self, Compilation, Host, Project};
 use flick_core::source::{FileId, SourceMap};
-use flick_core::{ir, types};
-use flick_ir::Program;
+use flick_core::types;
 
 use crate::artifact::Artifact;
 use crate::commands::build::BuildPlan;
@@ -29,7 +26,6 @@ use crate::commands::build::Purpose;
 use crate::commands::build::settings::with_settings;
 use crate::sources::FsHost;
 use crate::timings;
-use crate::toolchain;
 
 mod assets;
 #[cfg(test)]
@@ -48,6 +44,7 @@ mod interfaces;
 mod javascript;
 mod javascript_facts;
 mod plugin_effects;
+mod program;
 #[cfg(test)]
 mod projection_tests;
 mod resources;
@@ -59,6 +56,8 @@ mod tests;
 pub(super) use exports::{check_header_request, collect_own_host_exports};
 pub(super) use inline::collect_inline_foreign;
 pub(super) use plugin_effects::plugin_effects;
+pub(super) use program::{PreparedProgram, check_program, reference_program};
+use program::{Reachability, build_program};
 pub(crate) use resources::path_option_files;
 pub(super) use resources::resource_inputs;
 pub(super) use target::runtime_abis;
@@ -66,69 +65,18 @@ use target::target;
 
 pub(super) struct Prepared {
     pub request: BuildRequest,
+    pub program: PreparedProgram,
     pub bytes: BTreeMap<String, Vec<u8>>,
     pub files: Vec<FileId>,
     pub shared: Vec<Artifact>,
     pub diagnostics: Vec<Diagnostic>,
 }
 
-pub(super) fn program(
-    sources: &mut SourceMap,
-    compilation: &Compilation,
-    stages_by_class: bool,
-) -> (Program, Vec<FileId>) {
-    let files = RefCell::new(Vec::new());
-    let builtins = build::builtin_bundle_of(stages_by_class);
-    let builtin_files: Vec<_> = builtins
-        .sources
-        .iter()
-        .map(|s| {
-            let existing = sources
-                .files()
-                .position(|f| f.path == s.name && f.text == s.text);
-            existing.map_or_else(
-                || sources.add(&s.name, &s.text),
-                |i| FileId::new(u32::try_from(i).expect("source count fits u32")),
-            )
-        })
-        .collect();
-    let mut modules: Vec<_> = compilation
-        .modules
-        .iter()
-        .map(|m| (*m.ir).clone())
-        .collect();
-    for (i, builtin) in builtins.modules.iter().enumerate() {
-        if compilation.modules.iter().any(|m| m.name == builtin.name) {
-            continue;
-        }
-        // its `@native` clauses as the build's environment selects them
-        let mut module = builtins.module_for(i, compilation.native_overrides.as_ref());
-        module.each_span_mut(&mut |s| s.file = builtin_files[s.file.index() as usize]);
-        module.builtin = true;
-        modules.push(module);
-    }
-    let own: Vec<&str> = compilation
-        .modules
-        .iter()
-        .map(|m| m.name.as_str())
-        .collect();
-    // Target optimization belongs in the component. This boundary always
-    // exports the reference lowering, with its original source spans.
-    let program = Program::new(
-        &format!("flick {}", toolchain::COMPILER),
-        modules,
-        ir::lang_items_of(&own),
-        &|file| {
-            files.borrow_mut().push(file);
-            sources.get(file).path.clone()
-        },
-    );
-    (program, files.into_inner())
-}
-
 impl Prepared {
+    /// Prepare a backend request and its borrowed [`PreparedProgram`], leaving
+    /// `request.program` empty until the driver validates the IR and encodes it.
     #[allow(clippy::too_many_lines)]
-    pub(super) fn new(
+    pub(super) fn prepare(
         host: &FsHost,
         sources: &mut SourceMap,
         project: Option<&Project>,
@@ -164,22 +112,35 @@ impl Prepared {
         if let Some(t) = t_preflight {
             timings::phase("backend prepare: preflight & prune", t.elapsed());
         }
+        let entries = request_entries(output, project);
+        let test_roots: Vec<Symbol> = output
+            .suites
+            .iter()
+            .map(|module| Symbol {
+                module: module.clone(),
+                name: "tests".into(),
+            })
+            .collect();
         let t_program = timing.then(Instant::now);
-        let (mut program, files) = program(sources, compilation, output.stages_by_class);
+        let reachability = Reachability::for_request(
+            compilation,
+            output,
+            &entries,
+            &test_roots,
+            &target_request.environment,
+            Some(descriptor),
+        );
+        let (program, files) =
+            build_program(sources, compilation, output.stages_by_class, &reachability);
         if let Some(t) = t_program {
             timings::phase("backend prepare: program build", t.elapsed());
         }
-        let t_cbor = timing.then(Instant::now);
-        let program_cbor = program.to_cbor();
-        let program_bytes = u64::try_from(program_cbor.len()).unwrap_or(u64::MAX);
-        if let Some(t) = t_cbor {
-            timings::phase("backend prepare: program CBOR encode", t.elapsed());
-        }
         let (inline_foreign, host_exports, headers) =
             timings::timed("backend prepare: foreign & exports", || {
+                let view = program.as_view();
                 (
-                    collect_inline_foreign(&program),
-                    exports::collect_own_host_exports(&program, compilation),
+                    collect_inline_foreign(&view),
+                    exports::collect_own_host_exports(&view, compilation),
                     exports::header_request(output, descriptor),
                 )
             });
@@ -187,19 +148,12 @@ impl Prepared {
             request: BuildRequest {
                 target: target_request,
                 backend: pin,
-                program: program_cbor,
+                program: Vec::new(),
                 module_root,
                 modules: vec![],
                 sources: vec![],
-                entries: request_entries(output, project),
-                test_roots: output
-                    .suites
-                    .iter()
-                    .map(|module| Symbol {
-                        module: module.clone(),
-                        name: "tests".into(),
-                    })
-                    .collect(),
+                entries,
+                test_roots,
                 foreign: vec![],
                 inline_foreign,
                 projections: vec![],
@@ -212,13 +166,15 @@ impl Prepared {
                 exports: host_exports,
                 headers,
             },
+            program,
             bytes: BTreeMap::new(),
             files,
             shared: vec![],
             diagnostics: preflight_diagnostics,
         };
         timings::timed("backend prepare: source inputs", || {
-            for (i, name) in mem::take(&mut program.files).into_iter().enumerate() {
+            let file_names = data.program.files.clone();
+            for (i, name) in file_names.into_iter().enumerate() {
                 let file = sources.get(data.files[i]);
                 let input = data.input(
                     format!("source/{i}"),
@@ -250,11 +206,25 @@ impl Prepared {
                     .push(Diagnostic::new(codes::P010, Severity::Error, error));
             }
         });
-        storage::prepare(&mut data, &program, descriptor);
-        if timing {
-            record_sizes(program_bytes, &data.request.inputs);
-        }
+        storage::prepare(&mut data, descriptor);
 
+        data
+    }
+
+    /// Test helper that prepares the request and encodes `request.program`
+    /// eagerly so unit tests can inspect or validate the wire CBOR bytes.
+    #[cfg(test)]
+    pub(super) fn new(
+        host: &FsHost,
+        sources: &mut SourceMap,
+        project: Option<&Project>,
+        compilation: &Compilation,
+        output: &BuildPlan,
+        pin: BackendPin,
+        descriptor: &Descriptor,
+    ) -> Self {
+        let mut data = Self::prepare(host, sources, project, compilation, output, pin, descriptor);
+        data.request.program = data.program.as_view().to_cbor();
         data
     }
 
@@ -439,7 +409,7 @@ impl Prepared {
 
 /// The request's byte counts for `--timings`: the program, every input by
 /// kind, the inputs together and the whole request.
-fn record_sizes(program_bytes: u64, inputs: &[Input]) {
+pub(super) fn record_sizes(program_bytes: u64, inputs: &[Input]) {
     let mut by_kind = BTreeMap::<&str, u64>::new();
     for input in inputs {
         let label = match input.kind {

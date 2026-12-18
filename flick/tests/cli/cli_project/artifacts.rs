@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(feature = "wasm-backends")]
 use flick_core::types::{builtin_sources, implicit_package_of};
+use std::collections::BTreeSet;
 use std::str;
 
 #[test]
@@ -310,32 +311,69 @@ fn ir_files_are_owned_outputs_without_polluting_the_normal_build_cache() {
             flick_ir::Program::from_cbor(&bytes)
         }
         .expect("portable IR");
-        let mut expected = vec!["Main"];
+        let mut all_core = vec!["Main"];
         // the language's own: a project that declares no official package
         // builds in none
         #[cfg(feature = "wasm-backends")]
-        expected.extend(
+        all_core.extend(
             (builtin_sources().iter())
                 .map(|(name, _)| *name)
                 .filter(|name| implicit_package_of(name).is_none()),
         );
-        expected.sort_unstable();
+        all_core.sort_unstable();
         let mut actual: Vec<_> = ir
             .modules
             .iter()
             .map(|module| module.name.as_str())
             .collect();
         actual.sort_unstable();
-        assert_eq!(
-            actual, expected,
-            "exact source module inventory, including duplicates"
-        );
-        #[cfg(feature = "wasm-backends")]
-        for item in &ir.lang {
+        let unique: BTreeSet<_> = actual.iter().copied().collect();
+        assert_eq!(actual.len(), unique.len(), "no duplicate modules in IR");
+        assert!(actual.contains(&"Main"), "own module present: {actual:?}");
+        for module in &actual {
             assert!(
-                ir.modules.iter().any(|m| m.name == item.module),
-                "missing builtin IR for {}",
-                item.lang
+                all_core.binary_search(module).is_ok(),
+                "unexpected module `{module}` outside own + language-core built-ins"
+            );
+        }
+        #[cfg(feature = "wasm-backends")]
+        {
+            assert!(
+                actual.len() < all_core.len(),
+                "unreached built-ins must be omitted without --declarations: {actual:?}"
+            );
+            for unreached in ["String.CaseData", "Local.Array"] {
+                assert!(
+                    !actual.contains(&unreached),
+                    "unreached built-in `{unreached}` should be omitted"
+                );
+            }
+            for item in &ir.lang {
+                assert!(
+                    ir.modules.iter().any(|m| m.name == item.module),
+                    "missing builtin IR for {}",
+                    item.lang
+                );
+            }
+            // Under --declarations, every non-shadowed language-core built-in is included.
+            let decl = flick_in(&dir, &["build", "--declarations", "--emit-ir", format]);
+            assert_eq!(code(&decl), Some(0), "{decl:?}");
+            let decl_bytes = fs::read(dir.join("dist").join(name)).expect("declarations IR output");
+            let decl_ir = if format == "json" {
+                flick_ir::Program::from_json(str::from_utf8(&decl_bytes).expect("JSON"))
+            } else {
+                flick_ir::Program::from_cbor(&decl_bytes)
+            }
+            .expect("portable declarations IR");
+            let mut decl_actual: Vec<_> = decl_ir
+                .modules
+                .iter()
+                .map(|module| module.name.as_str())
+                .collect();
+            decl_actual.sort_unstable();
+            assert_eq!(
+                decl_actual, all_core,
+                "--declarations emits the exact full module inventory"
             );
         }
         let result = flick_in(&dir, &["clean"]);
