@@ -336,6 +336,7 @@ impl Checker<'_> {
     /// (Inst): each `αᵢ^D` of the scheme bounds what `αᵢ` becomes, and `Θ`
     /// is needed at the instance.
     pub(super) fn instance_premises(&mut self, s: &Scheme, map: &HashMap<Name, super::Inst>) {
+        self.note_owned_forms(s, map);
         for overlay in s.map_overlays(|t| super::substitute(t, map)) {
             self.need_overlay(overlay);
         }

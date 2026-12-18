@@ -82,6 +82,7 @@ impl Checker<'_> {
                 for c in binder_implicit_constraints(&vars, &arg_types) {
                     self.want(c, span);
                 }
+                self.note_owned_forms(&body, &vars, &subst, span);
                 let body = body.substitute(&subst);
                 self.error_elements(&body, span);
                 let (rest, more) = self.instantiate_args(&body, span);
