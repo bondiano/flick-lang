@@ -1,0 +1,97 @@
+// Elaborations of the inferred forms of inferred.fl that a rule produces and
+// the compiler rejects: each block stands where the rule puts it (README.md).
+module App.ImplicitElaborated exposing (..)
+
+import Ref
+
+type alias Counter = { mut value : Int }
+
+type error Full = Full Int
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+bump : Local s Counter ->{mut s; Full} Unit
+let bump c = if c.value >= 3 then Fail.fail (Full c.value) else c.value = c.value + 1
+
+// The pure-signature rule: the whole body is the region, so the callback of
+// the pure `List.map` needs local state of the outer region.
+bumped : List Int -> List Int
+let bumped xs = mut {
+  List.map
+    (fun x ->
+      let c = counter x
+      increment c
+      c.value
+    )
+    xs
+}
+//~ FLICK-E001 @26:15-26:24
+//~ FLICK-E001 @27:7-27:18
+//~ FLICK-E001 @28:7-28:14
+
+// The pure-signature and smallest-block rules: the uses of `base` make the
+// whole body the one region, and the callback needs it.
+offsets : List Int -> List Int
+let offsets xs = mut {
+  let base = counter 100
+  increment base
+  List.map
+    (fun x ->
+      let c = counter x
+      increment c
+      c.value
+    )
+    xs
+    ++ [base.value]
+}
+//~ FLICK-E001 @44:15-44:24
+//~ FLICK-E001 @45:7-45:18
+//~ FLICK-E001 @46:7-46:14
+
+// Every rule: the returned closure retains the cell.
+make_reader : Unit -> (Unit -> Int)
+let make_reader () = mut {
+  let c = counter 0
+  fun () -> c.value
+}
+//~ FLICK-G002 @59:3-59:20
+//~ FLICK-E001 @59:13-59:20
+
+// Every rule: a local error leaves the block of a pure function.
+capped_uncaught : Int -> Int
+let capped_uncaught start = mut {
+  let c = counter start
+  bump c
+  c.value
+}
+//~ FLICK-E002 @68:3-68:9
+
+// Every rule: `Ref.get` is a runtime call, which no block makes pure.
+peek : Ref Int -> Int
+let peek r = mut {
+  let c = counter 0
+  c.value = Ref.get r
+  c.value
+}
+//~ FLICK-E001 @77:13-77:22
+
+// The nesting written out: a cell of the inner region cannot be stored in an
+// array of the outer one. Every rule gives the inferred form one region,
+// which accepts it (`merged` in codegen/implicit_regions.fl).
+split : Unit -> Int
+let split () = mut outer {
+  let cells = Local.Array.make 2 (counter 0)
+  mut inner {
+    let fresh = counter 5
+    try
+      Local.Array.set cells 1 fresh
+      0
+    with
+    | Local.Array.IndexError _ -> -1
+  }
+}
+//~ FLICK-T003 @91:31-91:36
