@@ -11,6 +11,7 @@ use crate::causes::DefectSpec;
 use crate::cli_data::CliMultiplicity;
 use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Data, QueueStrategy, ReuseKind};
+use crate::plugins_buffers::ByteBuf;
 
 #[derive(Clone, Debug)]
 pub enum FlatStoredReason {
@@ -200,7 +201,7 @@ pub enum ColdObject {
         utf16_cache: Option<Box<[u16]>>,
     },
     Utf16(Vec<u16>),
-    Bytes(Vec<u8>),
+    Bytes(ByteBuf),
     BigInt(String),
     LocalArray {
         execution: usize,

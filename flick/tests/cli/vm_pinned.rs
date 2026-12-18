@@ -1,0 +1,159 @@
+//! `flick build --target vm --store` pins each entry's program, and
+//! `flick run --target vm --store --program` restores one from the store
+//! alone: after its sources change and go, an old root still prints what it
+//! printed when it was built.
+#![cfg(feature = "vm")]
+
+use std::fs;
+use std::path::Path;
+
+use crate::common::project;
+use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
+
+const MANIFEST: &str = concat!(
+    "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"Main\"\n\n",
+    "[package]\nname = \"greeter\"\nversion = \"0.1.0\"\n\n",
+    "[dependencies]\nstd = \"",
+    env!("CARGO_PKG_VERSION"),
+    "\"\n",
+);
+
+const MAIN: &str = "module Main exposing (main)
+
+import Host
+import Platform
+import Greet
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line Greet.greeting
+";
+
+fn greet(text: &str) -> String {
+    format!("module Greet exposing (greeting)\n\ngreeting : String\nlet greeting = \"{text}\"\n")
+}
+
+/// Builds the project in `dir` into the store `store` and returns the root
+/// of its `main`.
+fn pin(dir: &Path, store: &Path) -> String {
+    let store = store.to_str().expect("a UTF-8 path");
+    let out = flick_no_path(dir, &["build", "--target", "vm", "--store", store]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let printed = stdout(&out);
+    let root = printed.strip_prefix("main ").expect("`main <root>`").trim();
+    assert_eq!(root.len(), 72, "{printed}");
+    root.to_owned()
+}
+
+fn run(dir: &Path, store: &Path, root: &str, tier: &[&str]) -> (Option<i32>, String, String) {
+    let store = store.to_str().expect("a UTF-8 path");
+    let mut args = vec!["run", "--target", "vm", "--store", store, "--program", root];
+    args.extend(tier);
+    let out = flick_no_path(dir, &args);
+    (out.status.code(), stdout(&out), stderr(&out))
+}
+
+#[test]
+fn an_old_pinned_program_runs_from_its_store_after_its_sources_go() {
+    let dir = project(
+        "vm_pinned_program",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Main.fl", MAIN),
+            ("src/Greet.fl", &greet("hello v1")),
+        ],
+    );
+    let store = dir.with_file_name("vm_pinned_program_store");
+    let _ = fs::remove_dir_all(&store);
+    let first = pin(&dir, &store);
+    assert_eq!(pin(&dir, &store), first, "a rebuild pins the same root");
+    fs::write(dir.join("README.md"), "notes\n").expect("an irrelevant edit");
+    assert_eq!(
+        pin(&dir, &store),
+        first,
+        "an irrelevant edit keeps the root"
+    );
+    // repoint the live `greeting`
+    fs::write(dir.join("src/Greet.fl"), greet("hello v2")).expect("an edit");
+    let second = pin(&dir, &store);
+    assert_ne!(second, first);
+
+    let elsewhere = dir.with_file_name("vm_pinned_program_cwd");
+    fs::remove_dir_all(&dir).expect("the sources removed");
+    let _ = fs::remove_dir_all(&elsewhere);
+    fs::create_dir_all(&elsewhere).expect("a working directory");
+    for tier in VM_TIERS {
+        let ran = run(&elsewhere, &store, &first, tier);
+        assert_eq!(
+            ran,
+            (Some(0), "hello v1\n".into(), String::new()),
+            "{tier:?}"
+        );
+        let ran = run(&elsewhere, &store, &second, tier);
+        assert_eq!(
+            ran,
+            (Some(0), "hello v2\n".into(), String::new()),
+            "{tier:?}"
+        );
+    }
+}
+
+#[test]
+fn a_store_missing_part_of_a_closure_runs_nothing() {
+    let dir = project(
+        "vm_pinned_missing",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/Main.fl", MAIN),
+            ("src/Greet.fl", &greet("hello")),
+        ],
+    );
+    let store = dir.with_file_name("vm_pinned_missing_store");
+    let _ = fs::remove_dir_all(&store);
+    let root = pin(&dir, &store);
+    // an interface, which only module manifests reach: removing one breaks
+    // the program's closure, not the image's action record
+    let mut interfaces: Vec<_> = fs::read_dir(store.join("cas/v1/objects"))
+        .expect("a store")
+        .flat_map(|shard| fs::read_dir(shard.expect("a shard").path()).expect("objects"))
+        .map(|object| object.expect("an object").path())
+        .filter(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("01010301"))
+        })
+        .collect();
+    interfaces.sort();
+    let first = run(&dir, &store, &root, &[]);
+    assert_eq!(first, (Some(0), "hello\n".into(), String::new()));
+    fs::remove_file(&interfaces[0]).expect("an interface removed");
+    let broken = run(&dir, &store, &root, &[]);
+    assert_eq!(broken.0, Some(1), "{}", broken.2);
+    assert_eq!(broken.1, "", "nothing runs");
+    let name = interfaces[0]
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    assert!(broken.2.contains("FLICK-P012"), "{}", broken.2);
+    assert!(
+        broken
+            .2
+            .contains(&format!("names {name}, which the store lacks")),
+        "{}",
+        broken.2
+    );
+    assert_eq!(
+        run(&dir, &store, &root, &[]),
+        broken,
+        "the same error each run"
+    );
+
+    // a root no build published: same length, last digit changed
+    let wrong = format!(
+        "{}{}",
+        &root[..71],
+        if root.ends_with('0') { '1' } else { '0' }
+    );
+    let unknown = run(&dir, &store, &wrong, &[]);
+    assert_eq!(unknown.0, Some(1), "{}", unknown.2);
+    assert!(unknown.2.contains("which the store lacks"), "{}", unknown.2);
+}

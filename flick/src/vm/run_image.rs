@@ -1,10 +1,11 @@
 //! Standalone `.fvm` image execution, live console streaming, and exit outcome reporting.
 
-use std::fs;
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
+use std::{env, fs};
 
+use flick_backend::Verb;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::source::SourceMap;
@@ -19,7 +20,7 @@ use flick_vm::stdlib::{ConsoleSink, format_uncaught_cause, format_uncaught_raise
 
 use super::VmTier;
 use super::signals::{finish_signalled, interruptible};
-use crate::args::{GlobalArguments, RunArguments};
+use crate::args::{GlobalArguments, ProfileArgument, RunArguments};
 use crate::report;
 
 /// Streams VM console events directly to the process stdout/stderr in execution
@@ -65,13 +66,69 @@ pub(super) fn run_image(
     sources: &SourceMap,
     global: &GlobalArguments,
 ) -> ExitCode {
-    let image = match read_image(path) {
-        Ok(image) => image,
+    match read_image(path) {
+        Ok(image) => run_loaded(
+            &image,
+            &path.display().to_string(),
+            execution,
+            options,
+            sources,
+            global,
+        ),
         Err(diagnostic) => {
             report::render(global, sources, &[diagnostic]);
-            return ExitCode::from(1);
+            ExitCode::from(1)
         }
+    }
+}
+
+/// Runs the program `--program` names from the `--store` directory: its
+/// closure is checked and its image restored without any source.
+pub(super) fn run_pinned(options: &RunArguments, global: &GlobalArguments) -> ExitCode {
+    let sources = SourceMap::default();
+    let last = |name: &str| (options.backend_options.get(name)).and_then(|values| values.last());
+    let release = options.profile == Some(ProfileArgument::Release);
+    let restored = match (last("store"), last("program")) {
+        (Some(store), Some(root)) => {
+            let store = env::current_dir().unwrap_or_default().join(store);
+            super::pin::restore(&store, root, release).map(|image| (image, root))
+        }
+        _ => Err(Diagnostic::new(
+            codes::P007,
+            Severity::Error,
+            "`--program` restores a program from a `--store` directory",
+        )),
     };
+    let execution = super::resolve_execution(
+        Verb::Run,
+        options.vm_tier.as_deref(),
+        &options.backend_options,
+        None,
+    );
+    let diagnostics = match (restored, execution) {
+        (Ok((image, root)), Ok(execution)) => {
+            if let Err(diagnostics) = super::extensions::image_capabilities(options, None) {
+                diagnostics
+            } else {
+                let label = format!("program {root}");
+                return run_loaded(&image, &label, execution, options, &sources, global);
+            }
+        }
+        (Err(diagnostic), _) => vec![diagnostic],
+        (_, Err(diagnostics)) => diagnostics,
+    };
+    report::render(global, &sources, &diagnostics);
+    report::exit_code(&diagnostics)
+}
+
+fn run_loaded(
+    image: &VmImage,
+    label: &str,
+    execution: super::Execution,
+    options: &RunArguments,
+    sources: &SourceMap,
+    global: &GlobalArguments,
+) -> ExitCode {
     let Some(entry) = options
         .entry
         .as_deref()
@@ -81,10 +138,7 @@ pub(super) fn run_image(
         let diagnostic = Diagnostic::new(
             codes::P011,
             Severity::Error,
-            format!(
-                "VM image `{}` has no `main` entry; pass `--entry Module`",
-                path.display()
-            ),
+            format!("VM image `{label}` has no `main` entry; pass `--entry Module`"),
         );
         report::render(global, sources, &[diagnostic]);
         return ExitCode::from(1);
@@ -103,7 +157,7 @@ pub(super) fn run_image(
             attach_raw,
             options.attach_token_file.clone(),
             execution,
-            &image,
+            image,
             &entry,
             options.args.clone(),
             sources,
@@ -117,7 +171,7 @@ pub(super) fn run_image(
             let (result, signal) = interruptible(|| {
                 execute_image_main_with_sink(
                     &mut heap,
-                    &image,
+                    image,
                     &entry,
                     u64::MAX,
                     HostMode::LiveOs,
@@ -137,7 +191,7 @@ pub(super) fn run_image(
         }
         VmTier::Engine => execute_image_bytecode_tier(
             &mut heap,
-            &image,
+            image,
             &entry,
             false,
             options.args.clone(),
@@ -146,7 +200,7 @@ pub(super) fn run_image(
         ),
         VmTier::EngineNative => execute_image_bytecode_tier(
             &mut heap,
-            &image,
+            image,
             &entry,
             true,
             options.args.clone(),

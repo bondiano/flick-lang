@@ -13,7 +13,11 @@ mod load;
 #[cfg(feature = "native-project")]
 pub mod lock;
 #[cfg(feature = "native-project")]
+mod package_manifests;
+#[cfg(feature = "native-project")]
 mod packages;
+#[cfg(feature = "native-project")]
+mod program_manifest;
 #[cfg(feature = "native-project")]
 pub mod store;
 #[cfg(feature = "native-project")]
@@ -56,9 +60,13 @@ pub use load::{ModuleStore, SavedModule, SidecarMetadataMode, SidecarOptions};
 #[cfg(feature = "contracts")]
 pub use load::{prove, prove_with};
 #[cfg(feature = "native-project")]
+pub use package_manifests::package_manifests;
+#[cfg(feature = "native-project")]
 pub(crate) use packages::host_std;
 #[cfg(feature = "native-project")]
 pub use packages::{library_dir, library_plugin, project_name};
+#[cfg(feature = "native-project")]
+pub use program_manifest::program_manifest;
 
 /// The libraries of `project` whose plugins take part in `hook`, as
 /// `hooks = ["emit"]` says, each with its component, in the order of the

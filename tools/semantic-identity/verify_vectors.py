@@ -53,6 +53,7 @@ CORPUS_SLICE_FILES = (
     "corpus-v1-evidence.json",
     "corpus-v1-groups.json",
     "corpus-v1-manifests.json",
+    "corpus-v1-packages.json",
 )
 
 CORPUS_COMPAT_FILE = "corpus-v1-compat.json"
@@ -321,16 +322,22 @@ def _verify_one_vector(
 def _verify_manifest_projections(
     vid: str, manifest: bytes, projections: dict[str, str]
 ) -> None:
-    """Derives a module manifest's semantic and signature `FactHash`es from its frame."""
+    """Derives a module or package manifest's `FactHash` projections from its frame."""
     domain, schema, payload = cbor_decode_strict(manifest)
-    assert (domain, schema) == ("flick:module-manifest:v1", 1), f"{vid}: manifest frame"
-    assert isinstance(payload, list) and len(payload) == 8, f"{vid}: manifest payload"
-    derived = {
-        # everything but the metadata reference, the last element
-        "semantic_wire_hex": [domain, schema, payload[:7] + [None]],
-        # the module, its exposed contract and its exports
-        "signature_wire_hex": ["flick:module-signature:v1", 1, payload[:3]],
-    }
+    assert schema == 1 and isinstance(payload, list), f"{vid}: manifest frame"
+    if domain == "flick:package-manifest:v1":
+        assert len(payload) == 6, f"{vid}: package manifest payload"
+        # everything but the package's own identity, the first element
+        derived = {"root_wire_hex": [domain, schema, [None] + payload[1:]]}
+    else:
+        assert domain == "flick:module-manifest:v1", f"{vid}: manifest frame"
+        assert len(payload) == 8, f"{vid}: manifest payload"
+        derived = {
+            # everything but the metadata reference, the last element
+            "semantic_wire_hex": [domain, schema, payload[:7] + [None]],
+            # the module, its exposed contract and its exports
+            "signature_wire_hex": ["flick:module-signature:v1", 1, payload[:3]],
+        }
     assert set(projections) == set(derived), f"{vid}: projection names"
     for name, frame in derived.items():
         digest = blake3_256(cbor_bytes_frame("flick:fact:v1", 1, cbor_encode(frame)))

@@ -14,7 +14,7 @@
 //! [`signature_hash`](ModuleManifest::signature_hash) stay equal, so consumers
 //! keyed by them keep their results.
 mod build;
-mod codec;
+pub(super) mod codec;
 mod materialize;
 
 use std::error::Error;
@@ -293,7 +293,7 @@ impl fmt::Display for ManifestError {
             Self::Dangling { location, id } => {
                 write!(
                     f,
-                    "{location} names {:?}, which the store lacks",
+                    "{location} names {}, which the store lacks",
                     SemanticRef::from(*id)
                 )
             }

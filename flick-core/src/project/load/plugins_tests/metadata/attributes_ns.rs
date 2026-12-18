@@ -96,6 +96,7 @@ module App.NsCheck exposing (..)
 type WhenThing = WhenThing
 
 @label.short
+@inline.hot
 type Tag = Tag
 
 tag_val : Tag
@@ -162,6 +163,7 @@ fn namespaced_plugin_attributes_do_not_trigger_core_or_backend_behavior() {
         "when.tag",
         "sync.reader",
         "lang.int",
+        "inline.hot",
     ];
     let plugin_attrs: Vec<PluginAttribute> = names
         .iter()

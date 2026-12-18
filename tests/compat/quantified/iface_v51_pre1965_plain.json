@@ -1,0 +1,70 @@
+{
+  "iface-version": 51,
+  "compiler": "0.3.0",
+  "module": "Compat.Plain",
+  "exports": [
+    {
+      "module": "Compat.Plain",
+      "namespace": "type",
+      "name": "BoxEq",
+      "decl": "class",
+      "definition": {
+        "kind": {
+          "arrow": [
+            "type",
+            "constraint"
+          ]
+        },
+        "form": "class",
+        "params": [
+          "a"
+        ],
+        "supers": [
+          {
+            "app": {
+              "head": {
+                "con": {
+                  "module": "Prelude",
+                  "name": "Eq"
+                }
+              },
+              "arg": {
+                "var": "a"
+              }
+            }
+          }
+        ],
+        "methods": [
+          "box_eq"
+        ]
+      }
+    }
+  ],
+  "instances": [
+    {
+      "module": "Compat.Plain",
+      "vars": [],
+      "context": [],
+      "head": {
+        "app": {
+          "head": {
+            "con": {
+              "module": "Compat.Plain",
+              "name": "BoxEq"
+            }
+          },
+          "arg": {
+            "con": {
+              "module": "Prelude",
+              "name": "Int"
+            }
+          }
+        }
+      },
+      "span": [
+        0,
+        1
+      ]
+    }
+  ]
+}

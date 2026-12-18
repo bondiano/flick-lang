@@ -13,6 +13,7 @@ use crate::source::{FileId, Span};
 
 mod negative;
 mod vectors;
+mod verify;
 
 const _: () = {
     const fn assert_send_sync<T: Send + Sync + 'static>() {}

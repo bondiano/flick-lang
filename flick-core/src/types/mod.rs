@@ -62,6 +62,7 @@ mod host_exports;
 mod host_exports_tests;
 pub mod hot_swap;
 mod infer;
+mod inline_hints;
 mod instances;
 mod interpolation;
 #[cfg(not(target_arch = "wasm32"))]
