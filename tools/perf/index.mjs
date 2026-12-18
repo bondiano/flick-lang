@@ -1,4 +1,5 @@
-// The performance baseline: the time to check the check corpus, to rebuild
+// The performance baseline: the time to check the check corpus and to
+// `flick fmt --check` it, to rebuild
 // a copy of examples/mtl after an edit and to hit its build cache, the
 // language server's hover latency, the throughput of the load servers of
 // tools/load at concurrency 16 and the size of the Go one, the size of the
@@ -57,8 +58,11 @@ const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
 /**
  * Checking the corpus: `flick check` of each area of tests/check/pass, then each
  * project of tests/check/projects, whose expected diagnostics are part of it.
+ * With `["fmt", "--check"]` it times formatting them instead, which exits 1
+ * where a file would be laid out anew.
  */
-export const checkCorpus = (flick) => {
+export const checkCorpus = (flick, command = ["check"]) => {
+  const laid = command[0] === "fmt" ? [1] : [];
   const dirs = (dir) =>
     readdirSync(path.join(root, dir), { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
@@ -66,10 +70,10 @@ export const checkCorpus = (flick) => {
       .sort();
   const runs = [
     // area by area: fixtures of different areas may declare the same module
-    ...dirs("tests/check/pass").map((d) => ({ args: ["--project", "tests/check/pass/flick.toml", "check", `tests/check/pass/${d}`], ok: [0] })),
+    ...dirs("tests/check/pass").map((d) => ({ args: ["--project", "tests/check/pass/flick.toml", ...command, `tests/check/pass/${d}`], ok: [0, ...laid] })),
     // 1 and 2, errors and a usage error such as a bad flick.toml, are what a project may expect;
     // 3, an internal error, or a panic is not
-    ...dirs("tests/check/projects").map((p) => ({ args: ["--project", `tests/check/projects/${p}`, "check"], ok: [0, 1, 2] })),
+    ...dirs("tests/check/projects").map((p) => ({ args: ["--project", `tests/check/projects/${p}`, ...command], ok: [0, 1, 2] })),
   ];
   const once = () => {
     const started = performance.now();
@@ -250,6 +254,8 @@ const main = async () => {
 
     values["check.corpus"] = Math.round(checkCorpus(flick));
     console.log(`check corpus: median ${values["check.corpus"]} ms of ${RUNS}`);
+    values["fmt.corpus"] = Math.round(checkCorpus(flick, ["fmt", "--check"]));
+    console.log(`fmt --check corpus: median ${values["fmt.corpus"]} ms of ${RUNS}`);
 
     const mtl = buildMtl(flick);
     values["build.mtl.miss"] = mtl.miss;

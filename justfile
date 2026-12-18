@@ -470,6 +470,22 @@ bench-quantified *args:
     pnpm -C packages/effect-ts build
     node tools/perf/quantified/run.mjs target/release/flick {{args}}
 
+# `base`, the last compiler before sections, is built in release in target/perf/sections/baseline
+# once. Writes tools/perf/sections/results/sections.json; `--rounds 3 --lsp-rounds 1 --out FILE` looks quickly.
+# Sections' cost and the change since `base`: check, fmt, LSP and run cases in section and explicit form
+perf-sections base="f718e14b41a39bf79b721a3d293eacc460278ebe" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release -p flick
+    dir=target/perf/sections/baseline
+    if [ "$(cat "$dir/REVISION" 2>/dev/null)" != "{{base}}" ]; then
+        rm -rf "$dir" && mkdir -p "$dir"
+        git archive "{{base}}" | tar -x -C "$dir"
+        echo "{{base}}" > "$dir/REVISION"
+    fi
+    (cd "$dir" && cargo build --release -p flick)
+    node tools/perf/sections/run.mjs target/release/flick --base "$dir" --base-revision "{{base}}" {{args}}
+
 # Run the runtime cases `runs` times each on both targets with random interleavings
 # (FLICK_STRESS) and check every trace against λRT; prefixes pick other portable cases. Not in CI
 stress runs="20" +prefixes="runtime/":
