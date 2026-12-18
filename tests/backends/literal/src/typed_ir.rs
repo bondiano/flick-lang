@@ -275,34 +275,37 @@ fn module_report(module: &Module) -> Value {
                 dicts,
                 dict_constraints,
                 ty,
+                inline,
                 body,
             } => {
                 let mut info = ValueInfo::default();
                 collect_expr(body, &mut info);
-                values.insert(
-                    name.clone(),
-                    json!({
-                        "type_params": type_params,
-                        "dicts": dicts,
-                        "dict_constraints": dict_constraints.iter().map(|c| {
-                            json!({
-                                "module": c.module,
-                                "class": c.class,
-                                "args": c.args.iter().map(ToString::to_string).collect::<Vec<_>>(),
-                            })
-                        }).collect::<Vec<_>>(),
-                        "ty": ty.as_ref().map(ToString::to_string),
-                        "body_ty": body.ty.as_ref().map(ToString::to_string),
-                        "params": info.params,
-                        "lets": info.lets,
-                        "vars": info.vars,
-                        "arms": info.arms,
-                        "globals": info.globals,
-                        "con_uses": info.con_uses,
-                        "strings": info.strings,
-                        "ints": info.ints,
-                    }),
-                );
+                let mut value = json!({
+                    "type_params": type_params,
+                    "dicts": dicts,
+                    "dict_constraints": dict_constraints.iter().map(|c| {
+                        json!({
+                            "module": c.module,
+                            "class": c.class,
+                            "args": c.args.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        })
+                    }).collect::<Vec<_>>(),
+                    "ty": ty.as_ref().map(ToString::to_string),
+                    "body_ty": body.ty.as_ref().map(ToString::to_string),
+                    "params": info.params,
+                    "lets": info.lets,
+                    "vars": info.vars,
+                    "arms": info.arms,
+                    "globals": info.globals,
+                    "con_uses": info.con_uses,
+                    "strings": info.strings,
+                    "ints": info.ints,
+                });
+                // the hint as the request carries it; an unannotated value has none
+                if let Some(hint) = inline {
+                    value["inline"] = json!(hint);
+                }
+                values.insert(name.clone(), value);
             }
             _ => {}
         }

@@ -440,6 +440,7 @@ fn shuffle_interner_origins_and_local_binders_preserve_canonical_bytes() {
                 dicts: vec![],
                 dict_constraints: vec![],
                 ty: Some(int_ty.clone()),
+                inline: None,
                 body: Expr {
                     kind: ExprKind::Lit(Lit::Int(7)),
                     ty: Some(int_ty),

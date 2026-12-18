@@ -552,6 +552,8 @@ mod flatten_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod quantified_tests;
 #[cfg(all(test, feature = "typed-ir"))]
+mod specialize_hint_tests;
+#[cfg(all(test, feature = "typed-ir"))]
 mod specialize_tests;
 #[cfg(all(test, feature = "typed-ir"))]
 mod variant_sroa_tests;

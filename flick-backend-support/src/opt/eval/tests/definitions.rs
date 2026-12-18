@@ -26,6 +26,7 @@ fn kept(owner: &str, name: &str) -> Option<Generic> {
         dict_constraints: Vec::new(),
         body,
         projection: None,
+        inline: None,
     })
 }
 

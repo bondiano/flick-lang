@@ -162,6 +162,7 @@ fn a_wasm_ir_plugin_rewrite_reaches_a_fixture_backend_with_valid_types() {
             "module Fixture.TypedIr exposing (main, greeting)\n\n\
              type Box a =\n  \
                | Box a\n\n\
+             @inline never\n\
              greeting : Unit -> (Box String, Box Int)\n\
              let greeting () =\n  \
                let msg = \"{greeting}\"\n  \
@@ -213,7 +214,7 @@ fn a_wasm_ir_plugin_rewrite_reaches_a_fixture_backend_with_valid_types() {
         let report_text = fs::read_to_string(root.join("app/dist/typed-ir-report.json"))
             .expect("typed-ir-report.json");
         let report: Value = serde_json::from_str(&report_text).expect("valid report json");
-        assert_eq!(report["ir_version"], "0.27.0");
+        assert_eq!(report["ir_version"], "0.28.0");
         assert_eq!(report["optimized"], profile == "release");
 
         let module = &report["modules"]["Fixture.TypedIr"];
@@ -225,6 +226,9 @@ fn a_wasm_ir_plugin_rewrite_reaches_a_fixture_backend_with_valid_types() {
         );
 
         let greeting = &module["values"]["greeting"];
+        // the plugin's rewrite and the request keep the hint
+        assert_eq!(greeting["inline"], "never", "{profile}: {greeting}");
+        assert!(module["values"]["main"].get("inline").is_none());
         assert_eq!(
             greeting["ty"],
             "Prelude.Unit -> (Fixture.TypedIr.Box Prelude.String, Fixture.TypedIr.Box Prelude.Int)"

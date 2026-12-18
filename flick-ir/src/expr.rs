@@ -6,8 +6,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Arith, Constraint, Constructor, Dict, Exports, Foreign, Handler, InlineCode, InstanceInfo,
-    Lift, Num, Span, Stage, TypeDecl, TypeRef,
+    Arith, Constraint, Constructor, Dict, Exports, Foreign, Handler, InlineCode, InlineHint,
+    InstanceInfo, Lift, Num, Span, Stage, TypeDecl, TypeRef,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -107,6 +107,9 @@ pub enum ItemKind {
         /// The layout-relevant type of the definition in terms of `type_params`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ty: Option<TypeRef>,
+        /// Its `@inline` hint; none when unannotated.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        inline: Option<InlineHint>,
         body: Expr,
     },
     /// `let (a, b) = …`.

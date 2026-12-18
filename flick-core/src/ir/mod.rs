@@ -102,6 +102,8 @@ impl ExprLang for ExprKind {
 }
 
 #[cfg(test)]
+pub(crate) mod inline_tests;
+#[cfg(test)]
 mod lang_tests;
 #[cfg(test)]
 pub(crate) mod tests;

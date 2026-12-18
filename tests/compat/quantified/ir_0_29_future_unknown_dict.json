@@ -1,23 +1,23 @@
 {
-  "ir_version": "0.27.0",
-  "compiler": "flick 0.3.0",
+  "ir_version": "0.29.0",
+  "compiler": "flick 0.99.0",
   "files": [
-    "Compat/Malformed.fl"
+    "Compat/Future.fl"
   ],
   "modules": [
     {
-      "name": "Compat.Malformed",
+      "name": "Compat.Future",
       "items": [
         {
           "kind": {
             "Value": {
-              "name": "use_unknown_dict",
+              "name": "use_future_dict",
               "dicts": [],
               "body": {
                 "kind": {
                   "Method": {
                     "dict": {
-                      "UnknownQuantDict": {
+                      "FutureQuantDict": {
                         "arity": 1
                       }
                     },

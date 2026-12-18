@@ -349,6 +349,7 @@ mod tests {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: None,
+                inline: None,
                 body,
             },
             span: Span::new(FileId::new(0), 0, 0),

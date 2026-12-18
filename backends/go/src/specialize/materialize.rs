@@ -131,6 +131,7 @@ pub(super) fn materialize_one_def(
             dicts: def.runtime_dicts,
             dict_constraints: Vec::new(),
             ty: def.ty,
+            inline: def.inline,
             body,
         },
     };

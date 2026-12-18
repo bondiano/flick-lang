@@ -9,8 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use flick_ir::{
-    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InstanceInfo, IrType, Item,
-    ItemKind, Module, Program, Span, TypeDecl, TypeRef,
+    Constructor, ConstructorDecl, Dict, Expr, ExprKind, Foreign, InlineHint, InstanceInfo, IrType,
+    Item, ItemKind, Module, Program, Span, TypeDecl, TypeRef,
 };
 
 use super::type_util::{
@@ -30,6 +30,7 @@ pub(crate) enum ItemEntry<'p> {
         type_params: &'p [String],
         dicts: &'p [String],
         ty: Option<&'p TypeRef>,
+        inline: Option<InlineHint>,
         body: &'p Expr,
         span: Span,
     },
@@ -261,6 +262,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
             type_params,
             dicts,
             ty,
+            inline,
             body,
             ..
         } => {
@@ -270,6 +272,7 @@ fn index_item<'p>(module_name: &str, item: &'p Item, items: &mut BTreeMap<DefKey
                     type_params,
                     dicts,
                     ty: ty.as_ref(),
+                    inline: *inline,
                     body,
                     span: item.span,
                 },

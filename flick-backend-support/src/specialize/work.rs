@@ -78,6 +78,7 @@ impl Specializer<'_> {
             type_params,
             dicts,
             ty,
+            inline,
             body,
             span,
         }) = self.index.items.get(&def).copied()
@@ -141,6 +142,7 @@ impl Specializer<'_> {
             type_args,
             runtime_dicts,
             ty: inst_ty,
+            inline,
             rep,
             ownership,
             body: lowered_body,
@@ -157,6 +159,7 @@ impl Specializer<'_> {
         let Some(ItemEntry::Value {
             dicts,
             ty,
+            inline,
             body,
             span,
             ..
@@ -183,6 +186,7 @@ impl Specializer<'_> {
             type_args: Vec::new(),
             runtime_dicts: dicts.to_vec(),
             ty: ty.cloned(),
+            inline,
             rep: ValueRep::Boxed,
             ownership,
             body: boxed_body,
@@ -232,6 +236,7 @@ impl Specializer<'_> {
             type_args: req.type_args,
             runtime_dicts,
             ty: inst_ty,
+            inline: None,
             rep,
             ownership: None,
             body: lowered,

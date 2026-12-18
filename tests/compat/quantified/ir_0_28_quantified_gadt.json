@@ -1,0 +1,535 @@
+{
+  "ir_version": "0.28.0",
+  "compiler": "flick 0.3.0",
+  "files": [
+    "Compat/QuantGadt.fl"
+  ],
+  "types": [
+    {
+      "Var": "f"
+    },
+    {
+      "Var": "a"
+    },
+    {
+      "App": {
+        "head": 0,
+        "args": [
+          1
+        ]
+      }
+    },
+    {
+      "Named": {
+        "module": "Prelude",
+        "name": "Int"
+      }
+    },
+    {
+      "App": {
+        "head": 0,
+        "args": [
+          3
+        ]
+      }
+    },
+    {
+      "Named": {
+        "module": "Compat.QuantGadt",
+        "name": "EqBox",
+        "args": [
+          0
+        ]
+      }
+    },
+    {
+      "Named": {
+        "module": "Prelude",
+        "name": "Bool"
+      }
+    },
+    {
+      "Fun": {
+        "param": 5,
+        "stage": "Pure",
+        "result": 6
+      }
+    },
+    {
+      "Fun": {
+        "param": 4,
+        "stage": "Pure",
+        "result": 6
+      }
+    },
+    {
+      "Fun": {
+        "param": 4,
+        "stage": "Pure",
+        "result": 8
+      }
+    },
+    {
+      "Named": {
+        "module": "Prelude",
+        "name": "List"
+      }
+    },
+    {
+      "Named": {
+        "module": "Compat.QuantGadt",
+        "name": "EqBox",
+        "args": [
+          10
+        ]
+      }
+    },
+    {
+      "Fun": {
+        "param": 11,
+        "stage": "Pure",
+        "result": 6
+      }
+    },
+    {
+      "Named": {
+        "module": "Prelude",
+        "name": "List",
+        "args": [
+          3
+        ]
+      }
+    },
+    {
+      "Fun": {
+        "param": 13,
+        "stage": "Pure",
+        "result": 11
+      }
+    },
+    {
+      "Fun": {
+        "param": 13,
+        "stage": "Pure",
+        "result": 14
+      }
+    }
+  ],
+  "modules": [
+    {
+      "name": "Compat.QuantGadt",
+      "items": [
+        {
+          "kind": {
+            "Constructor": {
+              "module": "Compat.QuantGadt",
+              "ty": "EqBox",
+              "name": "EqBox",
+              "arity": 2,
+              "rep": "Tagged",
+              "dicts": 1,
+              "fields": [
+                4,
+                4
+              ]
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 62,
+            "end": 125
+          }
+        },
+        {
+          "kind": {
+            "Value": {
+              "name": "same",
+              "type_params": [
+                "f"
+              ],
+              "dicts": [],
+              "ty": 7,
+              "body": {
+                "kind": {
+                  "Lambda": {
+                    "params": [
+                      {
+                        "pat": {
+                          "Bind": "b"
+                        },
+                        "stage": "Pure",
+                        "ty": 5,
+                        "binder_types": [
+                          [
+                            "b",
+                            5
+                          ]
+                        ]
+                      }
+                    ],
+                    "body": {
+                      "kind": {
+                        "Match": [
+                          {
+                            "kind": {
+                              "Local": "b"
+                            },
+                            "span": {
+                              "file": 0,
+                              "start": 171,
+                              "end": 172
+                            },
+                            "ty": 5
+                          },
+                          [
+                            {
+                              "pat": {
+                                "Con": [
+                                  {
+                                    "module": "Compat.QuantGadt",
+                                    "ty": "EqBox",
+                                    "name": "EqBox",
+                                    "arity": 2,
+                                    "rep": "Tagged",
+                                    "dicts": 1,
+                                    "fields": [
+                                      4,
+                                      4
+                                    ],
+                                    "type_args": [
+                                      0
+                                    ]
+                                  },
+                                  [
+                                    {
+                                      "Bind": "x"
+                                    },
+                                    {
+                                      "Bind": "y"
+                                    },
+                                    {
+                                      "Bind": "$dict182_0"
+                                    }
+                                  ]
+                                ]
+                              },
+                              "binder_types": [
+                                [
+                                  "x",
+                                  4
+                                ],
+                                [
+                                  "y",
+                                  4
+                                ]
+                              ],
+                              "guard": null,
+                              "body": {
+                                "kind": {
+                                  "App": {
+                                    "func": {
+                                      "kind": {
+                                        "App": {
+                                          "func": {
+                                            "kind": {
+                                              "Method": {
+                                                "dict": {
+                                                  "Apply": {
+                                                    "func": {
+                                                      "Field": "$dict182_0"
+                                                    },
+                                                    "args": [
+                                                      {
+                                                        "Instance": {
+                                                          "module": "Instances",
+                                                          "name": "Eq Int",
+                                                          "args": []
+                                                        }
+                                                      }
+                                                    ]
+                                                  }
+                                                },
+                                                "name": "eq"
+                                              }
+                                            },
+                                            "span": {
+                                              "file": 0,
+                                              "start": 195,
+                                              "end": 201
+                                            },
+                                            "ty": 9
+                                          },
+                                          "arg": {
+                                            "kind": {
+                                              "Local": "x"
+                                            },
+                                            "span": {
+                                              "file": 0,
+                                              "start": 195,
+                                              "end": 196
+                                            },
+                                            "ty": 4
+                                          },
+                                          "stage": "Pure",
+                                          "arg_first": false
+                                        }
+                                      },
+                                      "span": {
+                                        "file": 0,
+                                        "start": 195,
+                                        "end": 201
+                                      },
+                                      "ty": 8
+                                    },
+                                    "arg": {
+                                      "kind": {
+                                        "Local": "y"
+                                      },
+                                      "span": {
+                                        "file": 0,
+                                        "start": 200,
+                                        "end": 201
+                                      },
+                                      "ty": 4
+                                    },
+                                    "stage": "Pure",
+                                    "arg_first": false
+                                  }
+                                },
+                                "span": {
+                                  "file": 0,
+                                  "start": 195,
+                                  "end": 201
+                                },
+                                "ty": 6
+                              }
+                            }
+                          ]
+                        ]
+                      },
+                      "span": {
+                        "file": 0,
+                        "start": 165,
+                        "end": 201
+                      },
+                      "ty": 6
+                    }
+                  }
+                },
+                "span": {
+                  "file": 0,
+                  "start": 150,
+                  "end": 201
+                },
+                "ty": 7
+              }
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 150,
+            "end": 201
+          }
+        },
+        {
+          "kind": {
+            "Value": {
+              "name": "lists",
+              "dicts": [],
+              "ty": 6,
+              "body": {
+                "kind": {
+                  "App": {
+                    "func": {
+                      "kind": {
+                        "Global": {
+                          "module": "Compat.QuantGadt",
+                          "name": "same",
+                          "type_args": [
+                            10
+                          ]
+                        }
+                      },
+                      "span": {
+                        "file": 0,
+                        "start": 228,
+                        "end": 232
+                      },
+                      "ty": 12
+                    },
+                    "arg": {
+                      "kind": {
+                        "App": {
+                          "func": {
+                            "kind": {
+                              "App": {
+                                "func": {
+                                  "kind": {
+                                    "Dicts": [
+                                      {
+                                        "kind": {
+                                          "Con": {
+                                            "module": "Compat.QuantGadt",
+                                            "ty": "EqBox",
+                                            "name": "EqBox",
+                                            "arity": 2,
+                                            "rep": "Tagged",
+                                            "dicts": 1,
+                                            "fields": [
+                                              13,
+                                              13
+                                            ],
+                                            "type_args": [
+                                              10
+                                            ]
+                                          }
+                                        },
+                                        "span": {
+                                          "file": 0,
+                                          "start": 234,
+                                          "end": 239
+                                        },
+                                        "ty": 15
+                                      },
+                                      [
+                                        {
+                                          "Lambda": {
+                                            "params": [
+                                              "$q0"
+                                            ],
+                                            "body": {
+                                              "Instance": {
+                                                "module": "Instances",
+                                                "name": "Eq (List a)",
+                                                "args": [
+                                                  {
+                                                    "Given": "$q0"
+                                                  }
+                                                ]
+                                              }
+                                            }
+                                          }
+                                        }
+                                      ]
+                                    ]
+                                  },
+                                  "span": {
+                                    "file": 0,
+                                    "start": 234,
+                                    "end": 239
+                                  },
+                                  "ty": 15
+                                },
+                                "arg": {
+                                  "kind": {
+                                    "List": []
+                                  },
+                                  "span": {
+                                    "file": 0,
+                                    "start": 240,
+                                    "end": 242
+                                  },
+                                  "ty": 13
+                                },
+                                "stage": "Pure",
+                                "arg_first": false
+                              }
+                            },
+                            "span": {
+                              "file": 0,
+                              "start": 234,
+                              "end": 242
+                            },
+                            "ty": 14
+                          },
+                          "arg": {
+                            "kind": {
+                              "List": []
+                            },
+                            "span": {
+                              "file": 0,
+                              "start": 243,
+                              "end": 245
+                            },
+                            "ty": 13
+                          },
+                          "stage": "Pure",
+                          "arg_first": false
+                        }
+                      },
+                      "span": {
+                        "file": 0,
+                        "start": 234,
+                        "end": 245
+                      },
+                      "ty": 11
+                    },
+                    "stage": "Pure",
+                    "arg_first": false
+                  }
+                },
+                "span": {
+                  "file": 0,
+                  "start": 228,
+                  "end": 246
+                },
+                "ty": 6
+              }
+            }
+          },
+          "span": {
+            "file": 0,
+            "start": 216,
+            "end": 246
+          }
+        }
+      ],
+      "types": [
+        {
+          "name": "EqBox",
+          "params": [
+            "f"
+          ],
+          "constructors": [
+            {
+              "name": "EqBox",
+              "rep": "Tagged",
+              "type_params": [
+                "f"
+              ],
+              "constraints": [
+                {
+                  "module": "Prelude",
+                  "class": "Eq",
+                  "args": [
+                    2
+                  ],
+                  "quantified": {
+                    "vars": [
+                      "a"
+                    ],
+                    "premises": [
+                      {
+                        "module": "Prelude",
+                        "class": "Eq",
+                        "args": [
+                          1
+                        ]
+                      }
+                    ]
+                  }
+                }
+              ],
+              "fields": [
+                4,
+                4
+              ]
+            }
+          ]
+        }
+      ],
+      "labels": {}
+    }
+  ],
+  "lang": []
+}

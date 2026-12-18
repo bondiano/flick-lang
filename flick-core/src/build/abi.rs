@@ -202,7 +202,11 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
     for item in &module.items {
         match &item.kind {
             ItemKind::Value {
-                name, dicts, body, ..
+                name,
+                dicts,
+                inline,
+                body,
+                ..
             } => {
                 let (stages, body) = match &body.kind {
                     ExprKind::Lambda { params, body } => (
@@ -222,6 +226,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                     stages,
                     dicts: dicts.len(),
                     partial: true,
+                    inline: *inline,
                 };
                 all.push((summary, Some(body)));
             }
@@ -239,6 +244,7 @@ fn local_summaries(module: &Module) -> Vec<(Summary, Option<&Expr>)> {
                     dicts: f.dicts,
                     // foreign code is not ours to judge
                     partial: true,
+                    inline: None,
                 };
                 all.push((summary, None));
             }

@@ -124,6 +124,7 @@ fn settling_data_does_not_expand_a_recursive_method_function() {
             dict_constraints: Vec::new(),
             body: method.clone(),
             projection: None,
+            inline: None,
         })
     };
     let table = ir::lang_items();

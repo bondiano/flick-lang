@@ -1,6 +1,7 @@
 //! The data and dictionary ABI of a compiled module, and summaries of its
 //! values, as a build records them in its interface.
 
+use flick_ir::InlineHint;
 use serde::{Deserialize, Serialize};
 
 use crate::types::EnumLit;
@@ -86,6 +87,10 @@ pub struct Summary {
     /// Whether applying it to all its parameters may throw or not end;
     /// `false` only when that is certain.
     pub partial: bool,
+    /// The `@inline` hint of its definition. An importer reading the
+    /// interface alone has no body to expand and keeps the call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline: Option<InlineHint>,
 }
 
 /// Whether a count is left out of the interface file.

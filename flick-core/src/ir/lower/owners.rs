@@ -195,6 +195,7 @@ impl Lower<'_> {
                 dicts,
                 dict_constraints: Vec::new(),
                 ty: shim_ty,
+                inline: None,
                 body: call,
             },
             span,

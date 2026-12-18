@@ -382,6 +382,7 @@ fn published_memory_requirements_round_trip_and_change_the_fingerprint() {
             stages: String::new(),
             dicts: 0,
             partial: false,
+            inline: None,
         }],
         ..Abi::default()
     });
@@ -429,6 +430,7 @@ fn published_ownership_summary_round_trips_changes_fingerprint_and_rejects_stale
             stages: ".".into(),
             dicts: 0,
             partial: false,
+            inline: None,
         }],
         ..Abi::default()
     });

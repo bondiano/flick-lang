@@ -74,6 +74,7 @@ fn program(entries: Vec<(&str, Expr)>) -> Program {
                     type_params: vec![],
                     dict_constraints: vec![],
                     ty: body.ty.clone(),
+                    inline: None,
                     body,
                 },
                 span: span(),

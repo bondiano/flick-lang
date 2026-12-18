@@ -31,7 +31,8 @@ let document version changed =
   let op = C.tagged "Region" (object [("region", C.string "hello")])
   let storage = expr (C.tagged "Storage" (object [("op", op), ("operands", array [first])]))
   let tuple = expr (C.tagged "Tuple" (array [storage, second]))
-  let value = object [("name", C.string "hello"), ("dicts", array []), ("body", tuple)]
+  let hint = ("inline", C.string "never")
+  let value = object [("name", C.string "hello"), ("dicts", array []), hint, ("body", tuple)]
   let span = object [("file", [0]), ("start", [0]), ("end", [1])]
   let item = object [("kind", C.tagged "Value" value), ("span", span)]
   let module_ = object [("name", C.string "App"), ("items", array [item]), ("labels", object [])]
@@ -54,19 +55,19 @@ let accepts version =
 tests : List Test.Test
 let tests = [
   Test.test
-    "editing a storage operand preserves its opcode, region and the shared type table"
+    "editing a storage operand preserves its opcode, region, the value's hint and the shared type table"
     (fun () ->
-      match Bytes.from_list (document "0.27.0" false) with
+      match Bytes.from_list (document "0.28.0" false) with
       | Err _ -> Test.is_true "valid CBOR bytes" false
       | Ok input ->
         match Pairs.transform input with
-        | Ok output -> Test.equal (document "0.27.0" true) (Bytes.to_list output)
+        | Ok output -> Test.equal (document "0.28.0" true) (Bytes.to_list output)
         | Err _ -> Test.is_true "IR transform succeeds" false
     ),
   Test.test
     "typed expression IDs refer back to the same snapshot and type IDs index its table"
     (fun () ->
-      match Bytes.from_list (document "0.27.0" false) with
+      match Bytes.from_list (document "0.28.0" false) with
       | Ok bytes ->
         match Ir.decode bytes with
         | Ok snapshot ->
@@ -94,7 +95,7 @@ let tests = [
     let method = array [C.string "show", expr (text_lit "value")]
     let impl = C.tagged "Instance" (object [("methods", array [method])])
     let m = object [("items", array [object [("kind", impl)]])]
-    let doc = object [("ir_version", C.string "0.27.0"), ("modules", array [m])]
+    let doc = object [("ir_version", C.string "0.28.0"), ("modules", array [m])]
     match Bytes.from_list doc with
     | Err _ -> Test.is_true "valid CBOR" false
     | Ok bytes ->
@@ -119,14 +120,14 @@ let tests = [
     Test.equal
       [true, true, true, false, false, false, false, false]
       (List.map accepts [
-        "0.27.37",
-        "0.27.18446744073709551615",
-        "+0.027.1.extra",
-        "0.26.0",
-        "0.28.0",
-        "1.27.0",
-        "0.27.bad",
-        "0.27.18446744073709551616",
+        "0.28.37",
+        "0.28.18446744073709551615",
+        "+0.028.1.extra",
+        "0.27.0",
+        "0.29.0",
+        "1.28.0",
+        "0.28.bad",
+        "0.28.18446744073709551616",
       ])
   ),
   Test.test "truncated CBOR is rejected" (fun () ->
