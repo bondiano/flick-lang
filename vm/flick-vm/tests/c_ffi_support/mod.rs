@@ -132,8 +132,12 @@ pub fn sample_dylib_dir() -> &'static Path {
 /// Compiles `source` as `App.Main` from `Main.fl` in the sample library's
 /// directory, where `./flick_test_ffi_sample` names the library.
 pub fn compile_sample_source(source: &str) -> LoweredVm {
-    compile_vm_source_in(sample_dylib_dir(), source)
+    compile_sample_source_result(source)
         .unwrap_or_else(|diags| panic!("expected clean VM compile, got: {diags:#?}"))
+}
+
+pub fn compile_sample_source_result(source: &str) -> Result<LoweredVm, Vec<Diagnostic>> {
+    compile_vm_source_in(sample_dylib_dir(), source)
 }
 
 #[cfg(unix)]

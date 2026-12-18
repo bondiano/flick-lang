@@ -225,7 +225,15 @@ impl ForeignBackendSpec {
         let doc = "Declare the C ABI form or finalizer of a foreign `type` (`@c \"struct\"`, `@c \"pointer\"`, `@c from \"lib\" \"free_sym\"`, or `@c none`).".to_owned();
         Self {
             backend_id: "flick/vm".to_owned(),
-            adapters: Vec::new(),
+            adapters: vec![AdapterWordSpec {
+                name: "pointer".to_owned(),
+                args: vec![AdapterArgSpec {
+                    name: "param".to_owned(),
+                    kind: AdapterArgKind::ParamIndex,
+                }],
+                repeatable: true,
+                doc: "Pass the `@c \"struct\"` parameter `<param>` as a `const T *` that the C function borrows for the call.".to_owned(),
+            }],
             type_form_attributes: vec![TypeFormAttrSpec {
                 name: "c".to_owned(),
                 doc,

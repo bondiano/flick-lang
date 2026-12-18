@@ -583,8 +583,15 @@ foreign geom_fold from "./geom" "geom_fold"
   ([`vm/tests/ffi-sample`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/ffi-sample)).
 - **`@c "struct"` by value:** a non-parameterized single-constructor product
   `type` (positional or closed-record variant) marked `@c "struct"` passes and
-  returns by value using natural C alignment and written declaration field order.
+  returns by value using natural C alignment and written declaration field order;
+  a field may itself be a `@c "struct"`, laid out inline as in C.
   Bare structural records reorder fields alphabetically and are refused (`FLICK-F013`).
+- **Structs by pointer:** the metadata line `pointer <param>` passes the
+  `@c "struct"` parameter `<param>` as a `const T *` that the C function borrows
+  for the call; it must not keep the pointer or write through it, and Flick sees
+  no change. A `pointer` naming any other parameter fails at load time with
+  `FLICK-P012` naming the binding. The VM passes a copy in a C buffer for now
+  (on the Engine, two copies per call).
 - **Opaque handles, `@c from`, and `owned i`:** an opaque nominal `type Handle`
   crosses as `void *`, borrowed by default. `@c from "<lib>" "<free_sym>"`
   attaches a `void (*)(void *)` C finalizer invoked once when the handle's VM
