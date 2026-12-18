@@ -43,6 +43,8 @@ mod go_templates;
 mod go_tests;
 mod inline;
 #[cfg(test)]
+mod inline_tests;
+#[cfg(test)]
 mod interface_tests;
 mod interfaces;
 mod javascript;

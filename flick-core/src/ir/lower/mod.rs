@@ -370,6 +370,8 @@ impl Lower<'_> {
                     dicts,
                     dict_constraints,
                     ty,
+                    inline: (self.typing.inline_hints.iter())
+                        .find_map(|(n, hint)| (n == name).then_some(*hint)),
                     body,
                 }
             }
@@ -458,6 +460,7 @@ impl Lower<'_> {
                         dicts: self.givens(member),
                         dict_constraints: Vec::new(),
                         ty,
+                        inline: None,
                         body,
                     };
                     items.push(Item {

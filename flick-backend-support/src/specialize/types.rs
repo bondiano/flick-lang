@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use flick_ir::{Constructor, Dict, Foreign, Span, TypeRef};
+use flick_ir::{Constructor, Dict, Foreign, InlineHint, Span, TypeRef};
 
 use crate::layout::TypeLayout;
 
@@ -184,6 +184,8 @@ pub struct SpecializedDef {
     pub runtime_dicts: Vec<String>,
     /// Instantiated type of this definition, when known.
     pub ty: Option<TypeRef>,
+    /// The `@inline` hint of its source definition, which every copy keeps.
+    pub inline: Option<InlineHint>,
     /// Representation of the definition's value (`Unboxed` for specialized,
     /// `Boxed` for fallback).
     pub rep: ValueRep,

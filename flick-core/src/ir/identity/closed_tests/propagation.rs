@@ -351,6 +351,7 @@ fn external_pins_resolve_out_of_graph_callees_and_never_mask_withheld_local_defs
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: Expr::new(ExprKind::Lit(Lit::Int(99)), Span::new(FileId::new(0), 0, 0)),
         },
         span: Span::new(FileId::new(0), 0, 0),

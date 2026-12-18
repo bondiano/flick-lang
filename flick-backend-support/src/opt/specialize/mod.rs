@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg(feature = "typed-ir")]
 use flick_ir::IrType;
-use flick_ir::{Constraint, Dict, Projection, Span, TypeRef};
+use flick_ir::{Constraint, Dict, InlineHint, Projection, Span, TypeRef};
 
 #[cfg(feature = "typed-ir")]
 use operators::PRIMITIVE_TYPES;
@@ -41,6 +41,8 @@ pub struct Generic {
     /// The projection summary its module exports for it, in a version
     /// this crate reads.
     pub projection: Option<Projection>,
+    /// Its `@inline` hint, which a copy of it keeps; none when unannotated.
+    pub inline: Option<InlineHint>,
 }
 
 /// A copy still to make, for `dicts`, named `copy`; one of another module
@@ -72,6 +74,7 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                 type_params,
                 dicts,
                 dict_constraints,
+                inline,
                 body,
                 ..
             } if !dicts.is_empty() => Some((
@@ -82,6 +85,7 @@ fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
                     dict_constraints: dict_constraints.clone(),
                     body: body.clone(),
                     projection: None,
+                    inline: *inline,
                 },
             )),
             _ => None,
@@ -169,6 +173,7 @@ pub(super) fn specialize_with_types(
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty,
+                inline: generic.inline,
                 body,
             },
             span,
@@ -214,11 +219,12 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
             dict_constraints: Vec::new(),
             body,
             projection: None,
+            inline: None,
         });
     }
     // `<instance>#<method>`: a method of an instance, over its context
     let method = name.split_once('#');
-    let (type_params, dicts, dict_constraints, body) =
+    let (type_params, dicts, dict_constraints, inline, body) =
         module
             .items
             .iter()
@@ -229,6 +235,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
                         type_params,
                         dicts,
                         dict_constraints,
+                        inline,
                         body,
                         ..
                     },
@@ -237,13 +244,14 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
                     type_params.as_slice(),
                     dicts.as_slice(),
                     dict_constraints.as_slice(),
+                    *inline,
                     body,
                 )),
                 (ItemKind::Instance { info, methods }, Some((instance, method)))
                     if info.name == instance =>
                 {
                     let (_, body) = methods.iter().find(|(m, _)| m == method)?;
-                    Some((&[][..], info.context.as_slice(), &[][..], body))
+                    Some((&[][..], info.context.as_slice(), &[][..], None, body))
                 }
                 _ => None,
             })?;
@@ -282,6 +290,7 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
         dict_constraints: dict_constraints.to_vec(),
         body: body.clone(),
         projection,
+        inline,
     })
 }
 

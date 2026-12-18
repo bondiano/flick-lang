@@ -4,6 +4,8 @@
 
 #[path = "package_cache/conversions.rs"]
 mod conversions;
+#[path = "package_cache/inline_hints.rs"]
+mod inline_hints;
 #[path = "package_cache/local_storage.rs"]
 mod local_storage;
 #[path = "package_cache/replica.rs"]

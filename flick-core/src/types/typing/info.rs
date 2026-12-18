@@ -5,12 +5,35 @@ use serde::{Deserialize, Serialize};
 
 use super::{ForeignOwnerPolicy, Range, Typing};
 use crate::diagnostics::Diagnostic;
+#[cfg(feature = "ide")]
+use crate::source::Span;
 use crate::types::classes::{self, Dict};
 use crate::types::ffi::PendingForeign;
 use crate::types::gadt::branch::as_field_given;
 use crate::types::gadt::row_facts::Equation;
 use crate::types::lang::Lang;
 use crate::types::ty::Type;
+
+#[cfg(feature = "ide")]
+/// Lexical owner metadata for hover and refactoring on `defer` / `errdefer`.
+#[derive(Debug, Clone)]
+pub struct DeferInfo {
+    /// Span of the selected explicit `scope` keyword.
+    pub owner_span: Span,
+    /// Full byte range of the selected explicit `scope` expression.
+    pub owner_node: Range,
+    /// Optional explicit owner name (`scope name { … }`).
+    pub owner_name: Option<String>,
+    /// Whether the statement is `errdefer` (`true`) or `defer` (`false`).
+    pub is_errdefer: bool,
+}
+
+/// A conversion selected for known endpoints, with its solved dictionary.
+#[derive(Debug, Clone)]
+pub struct Coercion {
+    pub method: String,
+    pub dict: Dict,
+}
 
 /// What `===` compares for an `==` (see [`Typing::identity_eq`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

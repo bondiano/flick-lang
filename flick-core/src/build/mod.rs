@@ -15,6 +15,8 @@ pub use crate::project::target_preflight::BuiltinPreflight;
 mod capability_tests;
 #[cfg(feature = "native-project")]
 pub mod go;
+#[cfg(test)]
+mod inline_tests;
 mod interfaces;
 mod javascript;
 mod paths;
