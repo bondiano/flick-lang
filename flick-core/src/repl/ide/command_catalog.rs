@@ -83,6 +83,18 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     #[cfg(not(target_arch = "wasm32"))]
     (
+        ":watch",
+        "pin a pure project expression, refreshed after each accepted reload",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
+        ":watches",
+        "list pinned expressions with their values and revisions",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (":unwatch", "unpin a watched expression by id"),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
         ":reload!",
         "force a full reload of project modules and replay declarations",
     ),

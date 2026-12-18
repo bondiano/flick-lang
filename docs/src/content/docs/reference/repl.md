@@ -452,6 +452,59 @@ backends:
   live HTTP server, see [Hot-reloading an HTTP server on the
   VM](../../handbook/hot-reload-http/).
 
+### Watching project expressions
+
+`:watch <expr>` pins an expression over project code and prints its value at
+the accepted project revision. After every accepted `:reload`, `:reload!` or
+`--watch` save, the REPL computes each watch again and prints it under the
+reload summary:
+
+```text
+flick> :watch (App.Cart.total, App.Cart.quote 21)
+#1 (App.Cart.total, App.Cart.quote 21) = (42, 42) : (Int, Int) (rev 1)
+[watch] reloaded App.Calc (rev 2, 1 definition hot-swapped)
+#1 (App.Cart.total, App.Cart.quote 21) = (63, 63) : (Int, Int) (rev 2)
+flick> (App.Cart.total, App.Cart.quote 21)
+(42, 63) : (Int, Int)
+```
+
+A watch is computed in a fresh VM from the accepted sources, so it gives
+the answer a new process would. Ordinary phrases still see the live session:
+above, `App.Cart.total` keeps the value it had when the session initialized it.
+A watch leaves the previous phrase, `it`, history, handlers, jobs and
+bindings as they were. `:watches` lists the watches with their values and
+revisions, and `:unwatch <n>` removes watch `n`.
+
+Each line shows the watch's number, expression, value, type and the revision
+that value came from. When a calculation does not give a value, the watch
+keeps its last value and says why:
+
+| Line | Meaning |
+| - | - |
+| `= v : T (rev 2)` | The value at revision 2, the accepted one. |
+| `= v : T (rev 1; rev 2 failed)` | Revision 2 raised an error, shown on the next lines; `v` is from revision 1. |
+| `(rev 2 interrupted)` | `Ctrl-C` stopped the first calculation of `:watch`; the next accepted reload computes it. |
+| `= v : T (rev 1; kept: save rejected)` | The save did not check, so revision 1 is still the accepted one. |
+
+A calculation that is superseded or cancelled never replaces a result of a
+newer revision. A calculation that runs longer than 10 seconds stops and
+counts as failed.
+
+A watch must be a pure value. Before it runs anything, `:watch` refuses:
+
+- an expression whose type runs or holds effects, such as a task or a call
+  to a function that prints, even through another function;
+- a value whose type contains an effect row (`->{…}`), such as a record of
+  handlers, or a mutable `Ref`, also inside a record or an `Option`;
+- a call that reaches a foreign function, the file system, the network or a
+  process, which needs a capability;
+- a name defined in this session, such as `it`, a `let` binding or a live
+  `let!` cell: a watch sees only project code.
+
+A refused expression runs nothing and prints nothing of its own. Watches
+belong to the session's VM: `:restart`, crash recovery and `:backend`
+drop them, and `:load` does not recompute them.
+
 ## Replaying transcripts
 
 `flick repl --replay <file>` runs a transcript without a terminal and checks
@@ -736,6 +789,9 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
 | `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
 | `:reload!` | — | Confirm a full reload, replay session declarations, and advance the project revision (`rev N`). |
+| `:watch <expr>` | — | Pin a pure project expression and recompute it after each accepted reload ([details](#watching-project-expressions)). |
+| `:watches` | — | List watches with their values, types and revisions. |
+| `:unwatch <n>` | — | Remove watch `n`. |
 | `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
 | `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
 | `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |

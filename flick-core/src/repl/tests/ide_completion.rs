@@ -244,7 +244,7 @@ fn completes_repl_commands_and_typed_arguments() {
     for expected in [
         ":t", ":k", ":i", ":browse", ":doc", ":search", ":load", ":set", ":backend", ":compare",
         ":js", ":go", ":ir", ":bc", ":fix", ":fix!", ":handle", ":provide", ":bg", ":jobs",
-        ":kill", ":output", ":paste", ":help", ":quit",
+        ":kill", ":output", ":paste", ":help", ":quit", ":watch", ":watches", ":unwatch",
     ] {
         assert!(
             cmds.iter()

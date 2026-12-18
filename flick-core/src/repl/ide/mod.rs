@@ -39,7 +39,7 @@ pub const REPL_TOKEN_TYPES: [&str; 12] = [
 
 pub(super) const EXPR_COMMANDS: &[&str] = &[
     ":t", ":type", ":handle", ":provide", ":bg", ":redef", ":time", ":alloc", ":profile", ":tui",
-    ":debug",
+    ":debug", ":watch",
 ];
 pub(super) const TYPE_COMMANDS: &[&str] = &[":k", ":kind"];
 pub(super) const SYMBOL_COMMANDS: &[&str] =

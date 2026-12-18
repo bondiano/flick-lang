@@ -21,6 +21,9 @@ use crate::repl::worker::SessionWorker;
 #[path = "watch_revision_tests.rs"]
 mod revision_tests;
 
+#[path = "vm_watch_tests.rs"]
+mod pinned_tests;
+
 struct TempProject {
     dir: PathBuf,
 }

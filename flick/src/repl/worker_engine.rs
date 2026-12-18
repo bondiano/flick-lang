@@ -23,6 +23,7 @@ use super::engine::{
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 use super::worker::SessionWorker;
 use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
 use super::worker_loop::WorkerRequest;
@@ -365,6 +366,15 @@ where
     fn tracked_watch_paths(&self) -> Vec<PathBuf> {
         self.call_query(|reply| WorkerRequest::TrackedWatchPaths { reply })
             .unwrap_or_default()
+    }
+
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        self.call_query(|reply| WorkerRequest::Watch {
+            op,
+            interrupt,
+            reply,
+        })
+        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned()))
     }
 
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
