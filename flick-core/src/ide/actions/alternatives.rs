@@ -180,11 +180,10 @@ impl Ide<'_> {
         // the signature's two parameter types, swapped when they differ
         if let Some(signature) = signature_before(&m.tree, decl, name, text) {
             let ty = signature.nodes().last()?;
-            let written = ty.text(text);
-            if written.contains("->{") {
+            if has_effect_annotation(ty) {
                 return None;
             }
-            let parts = arrows(&written);
+            let parts = arrows(&ty.text(text));
             if parts.len() < 3 {
                 return None;
             }
@@ -281,6 +280,10 @@ fn signature_before<'t>(tree: &'t Node, decl: &Node, name: &str, text: &str) -> 
     previous.filter(|p| {
         p.kind == K::Signature && super::super::tree::name_of(p, K::Ident, text) == Some(name)
     })
+}
+
+fn has_effect_annotation(node: &Node) -> bool {
+    node.kind == K::EffectAnnot || node.nodes().any(has_effect_annotation)
 }
 
 /// The parts of an arrow type `A -> B -> C` written at its top level.

@@ -223,6 +223,40 @@ impl Layout {
         Self::named_expression(head, "it", input, previous.filter(|_| mentions_it(input)))
     }
 
+    /// Expression evaluated inside a paused debugger frame, wrapped in a
+    /// generated parameter-binding lambda (`prefix` ... `suffix`) so only user
+    /// input lines map back to `<repl:view:N>` and warnings on unused synthetic
+    /// frame binders are dropped by [`super::Session::place`].
+    pub(super) fn frame_expression(
+        head: &str,
+        prefix: &str,
+        input: &str,
+        suffix: &str,
+        previous: Option<&str>,
+    ) -> Self {
+        let mut layout = Layout::default();
+        layout.generated(head);
+        layout.generated("let it =\n");
+        if let Some(previous) = previous.filter(|_| mentions_it(input)) {
+            layout.generated(&format!("  let it = {previous}.it\n"));
+        }
+        layout.generated("  ");
+        layout.generated(prefix);
+        layout.generated("\n");
+        let mut from = 0;
+        for line in input.split_inclusive('\n') {
+            let body = line.trim_end_matches(['\n', '\r']);
+            layout.generated("    ");
+            layout.input(body, from);
+            layout.generated("\n");
+            from += offset(line.len());
+        }
+        layout.generated("  ");
+        layout.generated(suffix);
+        layout.generated("\n");
+        layout
+    }
+
     /// Keeps the previous result available for completion and maps offset 0
     /// into the body even when the editor is empty.
     #[cfg(feature = "ide")]

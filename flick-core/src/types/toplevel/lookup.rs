@@ -5,6 +5,7 @@ use super::State;
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
+use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::convert::is_type;
@@ -38,15 +39,18 @@ impl Checker<'_> {
         self.top.items[i].sig.map(|sig| self.span(sig))
     }
 
-    /// The type the signature of the top-level value `name` writes, without
-    /// the parentheses a plugin's code puts around the user's.
-    pub fn signature_type_span(&self, name: &str) -> Option<Span> {
+    /// The first runtime arrow along the result of a signature. A server
+    /// function runs on its last arrow, independently of any callbacks.
+    pub(in crate::types) fn signature_effect(&self, name: &str) -> Option<&Node> {
         let i = *self.top.by_name.get(name)?;
         let mut ty = self.top.items[i].sig?.nodes().find(|n| is_type(n.kind))?;
-        while ty.kind == K::ParenType {
-            ty = ty.nodes().next()?;
+        while matches!(ty.kind, K::ParenType | K::ArrowType) {
+            if let Some(annot) = ty.nodes().find(|n| n.kind == K::EffectAnnot) {
+                return Some(annot);
+            }
+            ty = ty.nodes().last()?;
         }
-        Some(self.span(ty))
+        None
     }
 
     /// The type of a top-level value of this module at a use, along with its

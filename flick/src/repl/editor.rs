@@ -30,7 +30,9 @@ use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
 use super::measure::format_seconds;
 use super::validator::{FlickValidator, continuation_indent, validate_interactive_phrase};
 use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
-use super::{DispatchOutcome, DispatchState, InterruptHandle, dispatch_input};
+use super::{DispatchOutcome, DispatchState, InterruptHandle};
+
+use crate::args::DiagnosticsFormat;
 
 /// Runtime options for an interactive reedline REPL session.
 #[derive(Debug, Clone)]
@@ -38,6 +40,7 @@ pub struct InteractiveOptions {
     pub project_root: Option<PathBuf>,
     pub color: bool,
     pub watch: bool,
+    pub diagnostics: DiagnosticsFormat,
 }
 
 /// Runs the interactive TTY REPL loop using `reedline`.
@@ -58,6 +61,7 @@ where
     WErr: Write,
 {
     let (mut state, cfg_warn) = DispatchState::load(options.color, true, false, None);
+    state.diagnostics = options.diagnostics;
     if let Some(warning) = cfg_warn {
         writeln!(stderr, "{warning}")?;
     }
@@ -249,10 +253,8 @@ where
         return Ok(true);
     }
     let outcome = if trimmed == ":paste" {
-        if let Some(block) = read_paste_block_tty(stderr, interrupt)?
-            && !block.trim().is_empty()
-        {
-            dispatch_input(engine, &block, None, state, stdout, stderr, interrupt)?
+        if let Some(block) = read_paste_block_tty(stderr, interrupt)? {
+            dispatch_tty_paste_block(engine, &block, state, stdout, stderr, interrupt)?
         } else {
             DispatchOutcome::Continue
         }
@@ -261,6 +263,25 @@ where
     };
     let _ = editor.sync_history();
     Ok(apply_dispatch_outcome(editor, snapshot, outcome))
+}
+
+fn dispatch_tty_paste_block<E, WOut, WErr>(
+    engine: &mut E,
+    block: &str,
+    state: &mut DispatchState,
+    stdout: &mut WOut,
+    stderr: &mut WErr,
+    interrupt: &InterruptHandle,
+) -> io::Result<DispatchOutcome>
+where
+    E: ReplEngine,
+    WOut: Write,
+    WErr: Write,
+{
+    if block.trim().is_empty() {
+        return Ok(DispatchOutcome::Continue);
+    }
+    dispatch_terminal_input(engine, block, state, stdout, stderr, interrupt)
 }
 
 fn apply_dispatch_outcome(

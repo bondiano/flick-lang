@@ -1,6 +1,6 @@
 ---
 title: "Сервисы, слои и хост"
-source_hash: 34806a0212e2864e
+source_hash: "bd0156373b6b16bc"
 ---
 
 Сервис — набор операций, реализацию которых программа находит там, где
@@ -76,12 +76,19 @@ type alias Orders = {...Reads, Billing; OrderNotFound}
 
 type alias Quiet = {...Orders, -Log; -InvalidEmail}
 
-load : UserId ->{...Orders} User
+load : UserId ->Orders User
 let load = Users.get
 
 wider : UserId ->{...Orders, Async | r; Boom} User
 let wider = load
 ```
+
+Если один набор без аргументов задаёт всю строку, его имя можно написать
+вплотную к стрелке. `->Orders` означает `->{...Orders}`. Команда
+`flick check --fix --only T114` сокращает запись без изменения смысла.
+Для отдельного сервиса (`->{Log}`), набора с аргументами (`->{...Db s}`),
+добавления или исключения элементов, хвоста строки и явного списка ошибок
+нужны фигурные скобки.
 
 Набор раскрывается там, где назван: `->{...Reads}` — та же строка, что
 `->{Log, Users; UserNotFound, InvalidEmail}`. Поэтому композиции не нужно

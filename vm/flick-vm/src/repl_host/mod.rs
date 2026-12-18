@@ -31,7 +31,7 @@ pub use debug::{
 };
 pub use eval::{
     ActivePhrase, DEFAULT_DEBUG_SLICE, ExpressionRequest, LetBangRequest, ReplHostStep,
-    StartExpression, StartLetBang,
+    StartDeclarations, StartExpression, StartLetBang,
 };
 pub use image::{LoadedImageInfo, LoadedReplImage, SaveSummary, SavedReplImage};
 pub use measure::MeasureRequest;

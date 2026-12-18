@@ -9,7 +9,6 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
-#[cfg(feature = "vm")]
 use flick_core::project;
 use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
@@ -18,13 +17,13 @@ use signal_hook::flag;
 
 use crate::args::{Color, GlobalArguments, ReplArguments};
 use crate::repl::LoopOptions;
-use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+use crate::repl::backend_switch::{
+    BackendResolver, SwitchingReplEngine, resolve_cli_backend_with_project,
+};
+use crate::repl::config::ProjectContext;
 use crate::repl::output::current_terminal_width;
-#[cfg(feature = "vm")]
-use crate::repl::vm_project::ProjectContext;
 use crate::repl::{self};
 use crate::report;
-#[cfg(feature = "vm")]
 use crate::sources::FsHost;
 use crate::vm;
 
@@ -96,12 +95,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     let _ = flag::register(SIGINT, Arc::clone(&interrupt));
 
     if eval_mode {
-        let loop_opts = LoopOptions {
-            interactive: false,
-            keep_going: options.keep_going,
-            color,
-            timeout: Some(DEFAULT_EVAL_TIMEOUT),
-        };
+        let loop_opts = batch_loop_options(options, global, color, Some(DEFAULT_EVAL_TIMEOUT));
         return finish_repl_summary(repl::run_eval_phrases(
             &mut engine,
             &options.eval,
@@ -128,12 +122,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         );
     }
 
-    let loop_opts = LoopOptions {
-        interactive: false,
-        keep_going: options.keep_going,
-        color,
-        timeout: None,
-    };
+    let loop_opts = batch_loop_options(options, global, color, None);
     finish_repl_summary(repl::run_loop(
         &mut engine,
         stdin.lock(),
@@ -142,6 +131,21 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         &loop_opts,
         &interrupt,
     ))
+}
+
+fn batch_loop_options(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    color: bool,
+    timeout: Option<Duration>,
+) -> LoopOptions {
+    LoopOptions {
+        interactive: false,
+        keep_going: options.keep_going,
+        color,
+        timeout,
+        diagnostics: global.diagnostics,
+    }
 }
 
 /// Reports a flag combination `flick repl` cannot run and exits with 2.
@@ -172,6 +176,7 @@ fn run_interactive_mode(
         project_root,
         color,
         watch: options.watch,
+        diagnostics: global.diagnostics,
     };
     match repl::editor::run_interactive_loop(engine, stdout, stderr, interrupt, &interactive_opts) {
         Ok(()) => ExitCode::SUCCESS,
@@ -297,23 +302,50 @@ fn open_repl_engine(
     global: &GlobalArguments,
     print_options: PrintOptions,
 ) -> Result<SwitchingReplEngine, ExitCode> {
+    let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let project_context = ProjectContext::new(start_dir, explicit_project);
+    if let Some(explicit) = project_context.explicit_project.as_deref() {
+        let host = FsHost::without_backends_in(project_context.start_dir.clone());
+        let mut sources = SourceMap::default();
+        if let Err(diagnostic) = project::discover(
+            &host,
+            &mut sources,
+            &project_context.start_dir,
+            Some(explicit),
+        ) {
+            let diagnostics = [diagnostic];
+            report::render(global, &sources, &diagnostics);
+            return Err(report::exit_code(&diagnostics));
+        }
+    }
+    let resolver_ctx = project_context.clone();
+    let resolver: BackendResolver = Box::new(move |name, opts| {
+        resolve_cli_backend_with_project(name, opts, Some(&resolver_ctx))
+    });
+
     if target == "vm" {
-        start_vm_engine(explicit_project, options, global, print_options)
+        start_vm_engine(options, global, print_options, project_context, resolver)
     } else {
-        match resolve_cli_backend(target, print_options) {
+        match resolve_cli_backend_with_project(target, print_options, Some(&project_context)) {
             Ok(backend_engine) => {
-                let engine = SwitchingReplEngine::new_backend(
+                #[cfg(feature = "vm")]
+                let vm_context = vm_project_context(
+                    project_context.start_dir.clone(),
+                    project_context.explicit_project.clone(),
+                    options,
+                    &mut SourceMap::default(),
+                )
+                .map_err(|diag| diag.message);
+                let engine = SwitchingReplEngine::new_backend_with_project(
                     backend_engine,
                     print_options,
-                    Box::new(resolve_cli_backend),
+                    resolver,
+                    project_context,
                 );
                 // Defer VM configuration errors until a component session
                 // requests the VM via `:backend vm` or `:compare`.
                 #[cfg(feature = "vm")]
-                let engine = engine.with_vm_context(
-                    vm_project_context(explicit_project, options, &mut SourceMap::default())
-                        .map_err(|diag| diag.message),
-                );
+                let engine = engine.with_vm_context(vm_context);
                 Ok(engine)
             }
             Err(message) => {
@@ -326,14 +358,15 @@ fn open_repl_engine(
 }
 
 fn start_vm_engine(
-    explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
+    project_context: ProjectContext,
+    resolver: BackendResolver,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     #[cfg(not(feature = "vm"))]
     {
-        let _ = (explicit_project, options, print_options);
+        let _ = (options, print_options, project_context, resolver);
         let diag = vm::disabled_diagnostic();
         report::render(global, &SourceMap::default(), &[diag]);
         Err(ExitCode::from(2))
@@ -358,14 +391,19 @@ fn start_vm_engine(
             }
         }
         let mut sources = SourceMap::default();
-        let project_context =
-            vm_project_context(explicit_project, options, &mut sources).map_err(|diag| {
-                report::render(global, &sources, &[diag]);
-                ExitCode::from(2)
-            })?;
+        let project_context = vm_project_context(
+            project_context.start_dir,
+            project_context.explicit_project,
+            options,
+            &mut sources,
+        )
+        .map_err(|diag| {
+            report::render(global, &sources, &[diag]);
+            ExitCode::from(2)
+        })?;
         Ok(SwitchingReplEngine::new_vm_with_project(
             print_options,
-            Box::new(resolve_cli_backend),
+            resolver,
             project_context,
         ))
     }
@@ -373,11 +411,11 @@ fn start_vm_engine(
 
 #[cfg(feature = "vm")]
 fn vm_project_context(
+    start_dir: PathBuf,
     explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     sources: &mut SourceMap,
 ) -> Result<ProjectContext, Diagnostic> {
-    let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let host = FsHost::without_backends_in(start_dir.clone());
     let project = project::discover(&host, sources, &start_dir, explicit_project.as_deref());
     // Discovery errors are reported by the project loader, which keeps

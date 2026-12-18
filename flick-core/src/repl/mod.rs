@@ -86,6 +86,7 @@ pub use redef::{
     MigrateCellPlan, MigratedCellTarget, RedefPlan, ValueRedefTarget,
     format_redef_incompatible_report,
 };
+pub use redef_migrate::split_redef_migration;
 pub use reload::{
     DependentPhrase, HotSwapTarget, IncompatibleDef, ProjectRevision, ReloadPlan,
     format_incompatible_report,

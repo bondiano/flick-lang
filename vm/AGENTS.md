@@ -106,7 +106,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   (`host/http*.rs`, plus worker VM certification and execution in
   `http_certify.rs` and `http_worker.rs`), SQLite (`host/sqlite*.rs` under
   `sqlite`), persistent Node `HostBridge` (`host_bridge.rs`, `host_bridge/`),
-  and in-process Unix C FFI (`ffi/`, with `unsafe` isolated exclusively to
+  and in-process C FFI on Linux, macOS and Windows (`ffi/`, with `unsafe` isolated exclusively to
   `ffi/raw.rs` under `ffi`). Gated off on `wasm32` and non-`native-host`
   builds; wired into `flick-vm-stdlib` and `flick-vm-engine` via `install()`.
 - `flick-vm/` (`flick-vm`) — facade library re-exporting the exact public API
@@ -129,7 +129,7 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
     host and double-run verified preparation passes.
   - `tests/` — integration and audit suites (`kernel_primitives.rs`,
     `http_server.rs`, `http_limits.rs`, `engine_numeric.rs`, `native_loops.rs`,
-    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
+    `native_regions.rs`, `vm_plugins.rs`, `c_ffi_sample.rs`, `c_ffi_safety.rs`, `wasm_deps.rs`,
     `lean_rules_coverage.rs`, `debugger.rs`, `sqlite.rs`, `fuzz_vm.rs`).
 - `c/` (`flick-vm-c`) — thin C99 ABI wrapper (`cdylib`, `staticlib`, `rlib`)
   around `flick_vm::embed` (`include/flick_vm.h`, `src/{lib,handles,config,vm,call,values}.rs`,
@@ -140,6 +140,10 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   `WebAssembly` native regions (`src/regions.rs`), and JS host callback bridges.
 - `tests/http/` — loopback HTTP server project that VM, JS, and Go must answer
   alike (`flick-vm/tests/http_server.rs`, `flick/tests/cli/vm_http.rs`).
+- `tests/ffi-sample/` — `flick-test-ffi-sample`, a C-ABI library written in
+  Rust (`cdylib`, `extern "C"`) that `flick-vm/tests/c_ffi_sample.rs` builds
+  with cargo and calls on every tier; VM CI runs it on macOS and Windows,
+  `test (crates)` on Linux. Keep it free of dependencies.
 - `tests/plugin-fixture/` — Flick app and its path package `vm-fixture`
   (`plugin/`: `[package] vm-plugin`, bindings in `plugin/flick/`, pinned
   `flick-test-vm-fixture` component `plugin/package/{component.wasm,vm-plugin.json}`)

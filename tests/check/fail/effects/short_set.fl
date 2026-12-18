@@ -1,0 +1,15 @@
+// Only a complete set can be named directly after an arrow.
+module App.ShortSet exposing (..)
+
+service Log =
+  line : String ->{} Unit
+
+type alias Live = {Log}
+
+long : String ->{...Live} Unit
+//              ^^^^^^^^^ FLICK-T114 `Live` supplies the entire effect row
+let long msg = Log.line msg
+
+element : String ->Log Unit
+//                 ^^^ FLICK-T002 `Log` is not a set
+let element _ = ()

@@ -133,6 +133,7 @@
       ]
     },
     "effect-row": {
+      "comment": "Only braces open a row scope. In ->Sets.Held the operator and type names keep their ordinary scopes.",
       "begin": "(->)(\\{)",
       "beginCaptures": {
         "1": { "name": "keyword.operator.flick" },

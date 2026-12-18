@@ -410,7 +410,7 @@ impl Checker<'_> {
                     // shortcut: only a qualifier written in braces gets the edit, not `T` or `T^c`; upgrade when the type of a value leads to where it is written.
                     edits.extend(
                         self.local_place(&hold.bound)
-                            .adding(&region)
+                            .adding(&region, self.text)
                             .map(|(span, replacement)| Edit { span, replacement }),
                     );
                     format!("add the region to the qualifier: `T^{{{region}}}`")

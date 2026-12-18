@@ -52,7 +52,28 @@ test("WireValue plain-data classifier and Flick literal serializer enforce #1016
         ],
         truncated: 0,
       },
-      "{ x = 10, ok = false }",
+      "{ x = 10; ok = false }",
+    ],
+    [
+      {
+        kind: "record",
+        fields: [
+          [
+            "x",
+            {
+              kind: "record",
+              fields: [
+                ["a", { kind: "number", text: "1" }],
+                ["b", { kind: "number", text: "2" }],
+              ],
+              truncated: 0,
+            },
+          ],
+          ["y", { kind: "number", text: "3" }],
+        ],
+        truncated: 0,
+      },
+      "{ x = { a = 1; b = 2 }; y = 3 }",
     ],
     [
       {

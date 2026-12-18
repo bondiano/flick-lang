@@ -119,17 +119,22 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_mut().set_timeout(timeout);
     }
 
+    fn defers_timeout_until_execution(&self) -> bool {
+        self.active_ref().defers_timeout_until_execution()
+    }
+
     fn set_replay_effects(&mut self, policy: ReplayEffectsPolicy) {
         self.replay_effects = policy;
         self.active_mut().set_replay_effects(policy);
     }
 
     fn set_redef_mode(&mut self, mode: RedefMode) {
+        self.redef_mode = mode;
         self.active_mut().set_redef_mode(mode);
     }
 
     fn redef_mode(&self) -> RedefMode {
-        self.active_ref().redef_mode()
+        self.redef_mode
     }
 
     fn replay_notices(&self) -> &[String] {
@@ -146,7 +151,12 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn list_backends(&self) -> String {
         let (mode, version) = self.active_mode_and_version();
-        let entries = discover_backends(&self.active_name, mode, version);
+        let entries = discover_backends(
+            &self.active_name,
+            mode,
+            version,
+            self.project_context.as_ref(),
+        );
         format_backend_table(&entries)
     }
 
@@ -161,19 +171,25 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn compare(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         let config = CompareConfig {
             #[cfg(feature = "vm")]
-            runtime: self
-                .project_context
-                .as_ref()
-                .map(|ctx| {
-                    ctx.as_ref()
-                        .map_or_else(Runtime::compiled, |ctx| ctx.runtime)
-                })
-                .map_err(Clone::clone),
+            runtime: match &self.vm_context_error {
+                Some(err) => Err(err.clone()),
+                None => Ok(self
+                    .project_context
+                    .as_ref()
+                    .map_or_else(Runtime::compiled, |ctx| ctx.runtime)),
+            },
             print_options: self.print_options,
             max_value_bytes: self.max_value_bytes,
             timeout: self.timeout,
+            project_context: self.project_context.clone(),
         };
         let active: &mut dyn ReplEngine = match &mut self.active {
             #[cfg(feature = "vm")]
@@ -184,6 +200,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn switch_backend(&mut self, name: &str) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         self.combined_notices.clear();
         let name = name.trim();
         match self.open_and_restore(name, "switched backend to", false) {
@@ -207,6 +229,12 @@ impl ReplEngine for SwitchingReplEngine {
     }
 
     fn restart(&mut self) -> EngineResponse {
+        if self.active_ref().debug_location().is_some() {
+            return EngineResponse::Error {
+                stdout: String::new(),
+                message: super::engine_types::PAUSED_SESSION_REFUSAL.to_owned(),
+            };
+        }
         self.combined_notices.clear();
         let name = self.active_name.clone();
         let dropped = dropped_breakpoints(self.active_mut());
@@ -287,16 +315,35 @@ impl ReplEngine for SwitchingReplEngine {
         }))
     }
 
+    fn supports_redef(&self) -> bool {
+        self.active_ref().supports_redef()
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.active_mut().redef(decl)
+        self.run_tracked(|engine| engine.redef(decl))
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.active_mut().migrate(cell, expr)
+        self.run_tracked(|engine| engine.migrate(cell, expr))
+    }
+
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        let active = self.active_ref().resolve_load_path(path);
+        if active.exists() {
+            return active;
+        }
+        if let Some(ctx) = self.project_context.as_ref() {
+            return ctx.resolve_relative_path(path, None);
+        }
+        active
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {
         self.active_mut().take_startup_notice()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        self.active_mut().take_startup_error()
     }
 
     fn rerun(&mut self, phrase_id: usize, interrupt: Arc<AtomicBool>) -> EngineResponse {
@@ -304,6 +351,7 @@ impl ReplEngine for SwitchingReplEngine {
             return match entry.kind {
                 SessionPhraseKind::Handle => self.handle(&entry.source, interrupt),
                 SessionPhraseKind::Provide => self.provide(&entry.source, interrupt),
+                SessionPhraseKind::Redef => self.redef(&entry.source),
                 SessionPhraseKind::Import
                 | SessionPhraseKind::Declaration
                 | SessionPhraseKind::LetBang
@@ -353,7 +401,13 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
         self.combined_notices.clear();
-        self.active_mut().load_image(path)
+        let response = self.active_mut().load_image(path);
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(log) = self.active_ref().session_log_snapshot()
+        {
+            self.log = log;
+        }
+        response
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
@@ -382,6 +436,10 @@ impl ReplEngine for SwitchingReplEngine {
                 .map(|e| (e.id, e.source.clone()))
                 .collect()
         }
+    }
+
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.log.clone())
     }
 
     #[cfg(feature = "vm")]

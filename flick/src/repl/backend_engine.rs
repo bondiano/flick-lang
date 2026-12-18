@@ -27,7 +27,10 @@ use super::backend_types::{
     PhraseExec, encode_interface_summary, typed_error_response, unhandled_effect_response,
 };
 use super::compare::history::CompareHistory;
-use super::engine::{EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags};
+use super::engine::{
+    EngineResponse, PhraseTiming, StructuredDiag, extract_structured_diags_with_sources,
+    notify_execution_start,
+};
 use super::output::format_repl_value;
 use super::recovery::CommittedPhrase;
 use super::vm_errors;
@@ -107,11 +110,18 @@ impl BackendReplEngine {
     }
 
     pub(super) fn diag_error(&mut self, diagnostics: &[Diagnostic]) -> EngineResponse {
-        self.last_diagnostics = extract_structured_diags(diagnostics);
-        let session = self.session_lock();
+        let color = self.print_options.color;
+        let (structured, message) = {
+            let session = self.session_lock();
+            (
+                extract_structured_diags_with_sources(session.sources(), diagnostics),
+                vm_errors::render_diagnostics(&session, diagnostics, color),
+            )
+        };
+        self.last_diagnostics = structured;
         EngineResponse::Error {
             stdout: String::new(),
-            message: vm_errors::render_diagnostics(&session, diagnostics, self.print_options.color),
+            message,
         }
     }
 
@@ -320,6 +330,7 @@ impl BackendReplEngine {
             action: exec.action.clone(),
         };
 
+        notify_execution_start();
         match runner.eval(phrase_id, &eval_msg, interrupt) {
             EvalWaitOutcome::Result {
                 outcome,
@@ -393,8 +404,13 @@ impl BackendReplEngine {
                         typed_error_response(stdout, rendered, error_type, exec.err_type.as_ref())
                     }
                     EvalResult::UnhandledEffect { effect, op } => {
-                        self.session_lock().rollback_last();
-                        unhandled_effect_response(stdout, &effect, &op)
+                        let is_service = {
+                            let mut session = self.session_lock();
+                            let is_service = session.is_service(&effect);
+                            session.rollback_last();
+                            is_service
+                        };
+                        unhandled_effect_response(stdout, &effect, &op, is_service)
                     }
                     EvalResult::Fault { message } => {
                         self.session_lock().rollback_last();

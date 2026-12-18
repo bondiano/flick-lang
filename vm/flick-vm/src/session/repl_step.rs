@@ -2,12 +2,15 @@
 //! `step_repl_phrase`, `start_eval_repl_let_bang`, `step_repl_let_bang`) with
 //! structured [`PrintableValue`] extraction and explicit `Show` overrides.
 
+use std::mem;
+
 use flick_core::ir::memory::{Name, Program};
 use flick_core::repl::{PrintLimits, PrintableValue, TypePrintContext};
 use flick_core::types::Type;
 
 use super::format::{extract_string, extract_value};
 use super::{EvalOutcome, VmSession};
+use crate::debug::StepMode;
 use crate::reference::{ProgramOutcome, SessionStepStatus};
 
 /// Result of advancing a cooperative REPL phrase or `let!` evaluation by one
@@ -293,5 +296,130 @@ impl VmSession {
                 }
             }
         }
+    }
+
+    /// Starts a cooperative evaluation of a REPL declaration phrase, returning
+    /// the remaining entries to evaluate after the first (or `Ok(None)` when no
+    /// entry global is present to run).
+    ///
+    /// # Errors
+    /// Returns an [`EvalOutcome`] immediately if another evaluation is active,
+    /// if static capability checks deny any entry, or if root-layer setup fails.
+    pub fn start_eval_repl_declarations(
+        &mut self,
+        incoming: &Program,
+        module: &str,
+        entries: &[Name],
+        root: Option<&Name>,
+    ) -> Result<Option<Vec<Name>>, EvalOutcome> {
+        if self.active_eval.is_some() {
+            return Err(EvalOutcome::Fault {
+                message: "an evaluation is already in progress; call step() or abandon() first"
+                    .to_owned(),
+                stdout: String::new(),
+            });
+        }
+        let roots: Vec<Name> = if entries.is_empty() {
+            incoming
+                .globals
+                .iter()
+                .filter(|g| g.name.module == module)
+                .map(|g| g.name.clone())
+                .collect()
+        } else {
+            entries.to_vec()
+        };
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
+            return Err(denied);
+        }
+        self.program.load(incoming);
+        if let Some(err_outcome) = self.ensure_root_layer(root, None) {
+            self.rollback_module(module);
+            return Err(err_outcome);
+        }
+        let mut present: Vec<Name> = entries
+            .iter()
+            .filter(|entry| {
+                self.program
+                    .program()
+                    .globals
+                    .iter()
+                    .any(|g| &g.name == *entry)
+            })
+            .cloned()
+            .collect();
+        if present.is_empty() {
+            return Ok(None);
+        }
+        let first = present.remove(0);
+        self.start_eval_inner(&first, false, false, Some(module.to_owned()))?;
+        Ok(Some(present))
+    }
+
+    /// Advances an active cooperative declaration phrase by up to `fuel` steps,
+    /// chaining any remaining `entries` and accumulating stdout across them.
+    pub fn step_repl_declarations(
+        &mut self,
+        fuel: u64,
+        module: &str,
+        remaining: &mut Vec<Name>,
+        stdout: &mut String,
+        debug_mode: Option<StepMode>,
+    ) -> ReplStepOutcome {
+        match self.step_active_eval(fuel) {
+            SessionStepStatus::Yielded { fuel_used } => ReplStepOutcome::Yielded { fuel_used },
+            SessionStepStatus::Finished(report) => {
+                stdout.push_str(&report.stdout);
+                match report.outcome {
+                    ProgramOutcome::Returned(val) => {
+                        if let Err(err) = self.heap.drop_value(val) {
+                            self.rollback_module(module);
+                            return ReplStepOutcome::Other(EvalOutcome::Fault {
+                                message: err.to_string(),
+                                stdout: mem::take(stdout),
+                            });
+                        }
+                        if remaining.is_empty() {
+                            return ReplStepOutcome::Other(EvalOutcome::Declaration {
+                                stdout: mem::take(stdout),
+                            });
+                        }
+                        let next = remaining.remove(0);
+                        if let Err(mut outcome) =
+                            self.start_eval_inner(&next, false, false, Some(module.to_owned()))
+                        {
+                            self.rollback_module(module);
+                            let prior = mem::take(stdout);
+                            if !prior.is_empty() {
+                                prepend_outcome_stdout(&mut outcome, &prior);
+                            }
+                            return ReplStepOutcome::Other(outcome);
+                        }
+                        if let Some(mode) = debug_mode {
+                            self.debug_active_eval(mode);
+                        }
+                        ReplStepOutcome::Yielded { fuel_used: 0 }
+                    }
+                    other => {
+                        let outcome = self.classify_non_value_outcome(other, mem::take(stdout));
+                        self.rollback_module(module);
+                        ReplStepOutcome::Other(outcome)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn prepend_outcome_stdout(outcome: &mut EvalOutcome, prefix: &str) {
+    match outcome {
+        EvalOutcome::Value { stdout, .. }
+        | EvalOutcome::Declaration { stdout }
+        | EvalOutcome::TypedError { stdout, .. }
+        | EvalOutcome::UnhandledEffect { stdout, .. }
+        | EvalOutcome::Interrupted { stdout }
+        | EvalOutcome::CapabilityDenied { stdout, .. }
+        | EvalOutcome::LimitExceeded { stdout, .. }
+        | EvalOutcome::Fault { stdout, .. } => stdout.insert_str(0, prefix),
     }
 }

@@ -59,7 +59,7 @@ fn repl_connect_streams_broadcasts_runs_zed_tasks_and_survives_sigint() {
     fs::create_dir_all(&cache_dir).expect("mkdir cache");
     fs::write(
         tmp_dir.join("flick.toml"),
-        "[project]\nname = \"demo\"\nversion = \"0.1.0\"\n",
+        "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n",
     )
     .expect("write flick.toml");
 

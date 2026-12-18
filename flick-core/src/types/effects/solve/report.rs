@@ -64,7 +64,7 @@ impl Checker<'_> {
             (None, Site::Inferred | Site::DeferCleanup { .. } | Site::Pure(_)) => None,
         };
         let edits: Vec<Edit> = written
-            .and_then(|w| w.adding(&added))
+            .and_then(|w| w.adding(&added, self.text))
             .map(|(span, replacement)| Edit { span, replacement })
             .into_iter()
             .collect();
@@ -178,7 +178,7 @@ impl Checker<'_> {
             };
             // the services go after the `{`; the errors, after the `;`, are left to the user
             let edits: Vec<Edit> = (e.errors.is_empty())
-                .then(|| written.adding(&to_add.join(", ")))
+                .then(|| written.adding(&to_add.join(", "), self.text))
                 .flatten()
                 .map(|(span, replacement)| Edit { span, replacement })
                 .into_iter()

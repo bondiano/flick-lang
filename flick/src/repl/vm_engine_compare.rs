@@ -16,7 +16,7 @@ use super::compare::ComparePlan;
 use super::compare::history::{
     CAPTURE_LIMITS, LetBangBinder, build_compare_plan, let_bang_binders_from_accepted,
 };
-use super::engine::{EngineResponse, ReplEngine};
+use super::engine::{EngineResponse, ReplEngine, notify_execution_start};
 use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
 use super::recovery::{CommittedPhrase, build_cached_binders};
 use super::vm_engine::VmReplEngine;
@@ -107,6 +107,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_expression(
             &ExpressionRequest {
                 program: &lowered.program,
@@ -148,6 +149,9 @@ impl VmReplEngine {
                 result: None,
             };
         }
+        if self.host.debugging() {
+            return self.eval_debugged_declarations(plan, decl_kind, input, interrupt);
+        }
         let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
             Ok(lowered) => lowered,
             Err(err) => {
@@ -159,6 +163,7 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_declarations(
             &lowered.program,
             &plan.module,
@@ -205,8 +210,9 @@ impl VmReplEngine {
                 EngineResponse::TypedError { stdout, message }
             }
             PrintableEvalOutcome::Other(other) => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -218,10 +224,39 @@ impl VmReplEngine {
                 result: None,
             },
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
+    }
+
+    pub(super) fn eval_vm_let_bang(
+        &mut self,
+        plan: VmPhrasePlan,
+        lb: &LetBang,
+        input: &str,
+        interrupt: &Arc<AtomicBool>,
+    ) -> EngineResponse {
+        if self.host.debugging() {
+            return self.eval_debugged_let_bang(plan, lb, input, interrupt);
+        }
+        let resp = self.eval_let_bang(
+            &plan.module,
+            lb,
+            &plan.compilation,
+            plan.is_task,
+            plan.err_type,
+            interrupt,
+        );
+        if matches!(resp, EngineResponse::Output { .. }) {
+            self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
+            self.project_state
+                .let_bang_sources
+                .insert(plan.module.clone(), input.to_owned());
+            self.record_vm_let_bang(plan.module, input, &plan.type_ctx, plan.let_bang_binders);
+        }
+        resp
     }
 
     pub(super) fn eval_let_bang(
@@ -243,7 +278,7 @@ impl VmReplEngine {
         let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
         lower_entries.push(rhs_entry.clone());
         lower_entries.extend(binder_entries.iter().cloned());
-        let lowered = match lower::lower(compilation, &lower_entries, false) {
+        let mut lowered = match lower::lower(compilation, &lower_entries, false) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -253,6 +288,8 @@ impl VmReplEngine {
                 };
             }
         };
+        accelerate_list_range(&mut lowered.program);
+        notify_execution_start();
         let outcome = self.host.eval_let_bang(
             &LetBangRequest {
                 program: &lowered.program,
@@ -268,7 +305,7 @@ impl VmReplEngine {
         self.finish_let_bang_outcome(outcome, err_type)
     }
 
-    fn finish_let_bang_outcome(
+    pub(super) fn finish_let_bang_outcome(
         &mut self,
         outcome: EvalOutcome,
         err_type: Option<Type>,
@@ -287,8 +324,9 @@ impl VmReplEngine {
                 EngineResponse::TypedError { stdout, message }
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                map_vm_outcome(other)
+                resp
             }
         }
     }
@@ -399,8 +437,9 @@ impl VmReplEngine {
                 Ok(true)
             }
             other => {
+                let resp = map_vm_outcome(other, &self.session);
                 self.session.rollback_last();
-                match map_vm_outcome(other) {
+                match resp {
                     EngineResponse::TypedError { message, .. }
                     | EngineResponse::Error { message, .. } => Err(message),
                     EngineResponse::UnhandledEffect { hint, .. } => Err(hint),
@@ -433,6 +472,9 @@ impl VmReplEngine {
     }
 
     pub(super) fn prepare_vm_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        if self.host.is_paused() {
+            return Err(super::vm_breakpoints::PAUSED.to_owned());
+        }
         build_compare_plan(
             &mut self.session,
             &mut self.compare_history,

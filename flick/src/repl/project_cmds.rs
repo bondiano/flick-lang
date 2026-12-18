@@ -28,11 +28,11 @@ where
                 return Ok(record_error(state));
             }
             let response = engine.load_file(rest);
-            finish_response(response, None, state, stdout, stderr)
+            finish_response(engine, response, None, state, stdout, stderr)
         }
         ":module" => {
             let response = engine.set_module(rest);
-            finish_response(response, None, state, stdout, stderr)
+            finish_response(engine, response, None, state, stdout, stderr)
         }
         ":reload" => {
             let mode = if rest.trim() == "--force" || rest.trim() == "-f" {
@@ -61,7 +61,7 @@ where
                 return Ok(record_error(state));
             }
             let response = engine.redef(rest);
-            finish_response(response, None, state, stdout, stderr)
+            finish_response(engine, response, None, state, stdout, stderr)
         }
         ":migrate" => {
             let trimmed = rest.trim();
@@ -77,7 +77,7 @@ where
                 return Ok(record_error(state));
             }
             let response = engine.migrate(cell, expr);
-            finish_response(response, None, state, stdout, stderr)
+            finish_response(engine, response, None, state, stdout, stderr)
         }
         _ => Ok(DispatchOutcome::Continue),
     }

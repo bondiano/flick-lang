@@ -1,5 +1,6 @@
 //! Dedicated worker thread request loop and panic handling for [`super::worker`].
 
+use std::any::Any;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -17,9 +18,10 @@ use super::compare::ComparePlan;
 use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::DebugCommand;
 use super::engine::{
-    EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
+    EngineResponse, ExecutionStartGuard, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
+    StructuredDiag,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::worker_helpers::panic_message;
 
@@ -30,16 +32,19 @@ pub(super) enum WorkerRequest {
     Eval {
         input: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     Handle {
         expr: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     Provide {
         expr: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     SpawnBg {
@@ -102,6 +107,7 @@ pub(super) enum WorkerRequest {
     MeasureTime {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     RunTests {
@@ -112,11 +118,13 @@ pub(super) enum WorkerRequest {
     MeasureAlloc {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     MeasureProfile {
         args: String,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     PrepareFix {
@@ -158,6 +166,7 @@ pub(super) enum WorkerRequest {
     Debugger {
         command: DebugCommand,
         interrupt: Arc<AtomicBool>,
+        exec_started: Option<Sender<()>>,
         reply: Sender<Result<EngineResponse, String>>,
     },
     DebugLocation {
@@ -169,6 +178,16 @@ pub(super) enum WorkerRequest {
     TakeStartupNotice {
         reply: Sender<Result<Option<String>, String>>,
     },
+    TakeStartupError {
+        reply: Sender<Result<Option<(String, bool)>, String>>,
+    },
+    ResolveLoadPath {
+        path: PathBuf,
+        reply: Sender<Result<PathBuf, String>>,
+    },
+    SupportsRedef {
+        reply: Sender<Result<bool, String>>,
+    },
     Redef {
         decl: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -179,6 +198,9 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     SetRedefMode(RedefMode),
+    RedefMode {
+        reply: Sender<Result<RedefMode, String>>,
+    },
     SetReplayEffects(ReplayEffectsPolicy),
     TakeLastCommitted {
         reply: Sender<Result<Option<CommittedPhrase>, String>>,
@@ -229,6 +251,9 @@ pub(super) enum WorkerRequest {
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
     },
+    SessionLogSnapshot {
+        reply: Sender<Result<Option<SessionLog>, String>>,
+    },
     #[cfg(feature = "vm")]
     Debug {
         action: super::tui::DebugAction,
@@ -261,6 +286,16 @@ pub(super) fn worker_main<E, F>(
             WorkerRequest::SetMaxValueBytes(max_bytes) => engine.set_max_value_bytes(max_bytes),
             WorkerRequest::SetReplayEffects(policy) => engine.set_replay_effects(policy),
             WorkerRequest::SetRedefMode(mode) => engine.set_redef_mode(mode),
+            WorkerRequest::RedefMode { reply } => {
+                if send_guarded(&reply, || engine.redef_mode()) {
+                    return;
+                }
+            }
+            WorkerRequest::SupportsRedef { reply } => {
+                if send_guarded(&reply, || engine.supports_redef()) {
+                    return;
+                }
+            }
             WorkerRequest::Shutdown { reply } => {
                 let res = catch_unwind(AssertUnwindSafe(|| engine.shutdown()))
                     .unwrap_or_else(|p| Err(panic_message(&p)));
@@ -337,6 +372,16 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::TakeStartupError { reply } => {
+                if send_guarded(&reply, || engine.take_startup_error()) {
+                    return;
+                }
+            }
+            WorkerRequest::ResolveLoadPath { path, reply } => {
+                if send_guarded(&reply, || engine.resolve_load_path(&path)) {
+                    return;
+                }
+            }
             WorkerRequest::TakeLastCommitted { reply } => {
                 if send_guarded(&reply, || engine.take_last_committed_phrase()) {
                     return;
@@ -400,6 +445,11 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::SessionLogSnapshot { reply } => {
+                if send_guarded(&reply, || engine.session_log_snapshot()) {
+                    return;
+                }
+            }
             #[cfg(feature = "vm")]
             WorkerRequest::Debug { action, reply } => {
                 if send_guarded(&reply, || engine.debug_action(action)) {
@@ -424,34 +474,38 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::Eval {
             input,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.eval(&input, interrupt))),
+            run_timed(engine, exec_started, |eng| eng.eval(&input, interrupt)),
         ),
         WorkerRequest::Debugger {
             command,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.debugger(command, interrupt))),
+            run_timed(engine, exec_started, |eng| eng.debugger(command, interrupt)),
         ),
         WorkerRequest::Handle {
             expr,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.handle(&expr, interrupt))),
+            run_timed(engine, exec_started, |eng| eng.handle(&expr, interrupt)),
         ),
         WorkerRequest::Provide {
             expr,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.provide(&expr, interrupt))),
+            run_timed(engine, exec_started, |eng| eng.provide(&expr, interrupt)),
         ),
         WorkerRequest::SpawnBg { expr, reply } => (
             reply,
@@ -525,10 +579,13 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::MeasureTime {
             args,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.measure_time(&args, interrupt))),
+            run_timed(engine, exec_started, |eng| {
+                eng.measure_time(&args, interrupt)
+            }),
         ),
         WorkerRequest::RunTests {
             args,
@@ -541,20 +598,24 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::MeasureAlloc {
             args,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| engine.measure_alloc(&args, interrupt))),
+            run_timed(engine, exec_started, |eng| {
+                eng.measure_alloc(&args, interrupt)
+            }),
         ),
         WorkerRequest::MeasureProfile {
             args,
             interrupt,
+            exec_started,
             reply,
         } => (
             reply,
-            catch_unwind(AssertUnwindSafe(|| {
-                engine.measure_profile(&args, interrupt)
-            })),
+            run_timed(engine, exec_started, |eng| {
+                eng.measure_profile(&args, interrupt)
+            }),
         ),
         WorkerRequest::SaveImage { path, reply } => (
             reply,
@@ -570,6 +631,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)
         | WorkerRequest::SetRedefMode(_)
+        | WorkerRequest::RedefMode { .. }
+        | WorkerRequest::SupportsRedef { .. }
         | WorkerRequest::ListJobs { .. }
         | WorkerRequest::PrepareFix { .. }
         | WorkerRequest::PrepareCompare { .. }
@@ -581,6 +644,8 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }
         | WorkerRequest::TakeStartupNotice { .. }
+        | WorkerRequest::TakeStartupError { .. }
+        | WorkerRequest::ResolveLoadPath { .. }
         | WorkerRequest::TakeLastCommitted { .. }
         | WorkerRequest::ReplayDeclaration { .. }
         | WorkerRequest::RestoreLostLetBang { .. }
@@ -591,11 +656,29 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::CompletePending { .. }
         | WorkerRequest::HoverPending { .. }
         | WorkerRequest::SessionHistory { .. }
+        | WorkerRequest::SessionLogSnapshot { .. }
         | WorkerRequest::Shutdown { .. } => return false,
     };
     let failed = result.is_err();
     let _ = reply.send(result.map_err(|p| panic_message(&p)));
     failed
+}
+
+fn run_timed<E: ReplEngine>(
+    engine: &mut E,
+    exec_started: Option<Sender<()>>,
+    f: impl FnOnce(&mut E) -> EngineResponse,
+) -> Result<EngineResponse, Box<dyn Any + Send>> {
+    let guard_tx = if engine.defers_timeout_until_execution() {
+        exec_started
+    } else {
+        if let Some(tx) = exec_started {
+            let _ = tx.send(());
+        }
+        None
+    };
+    let _guard = ExecutionStartGuard::enter(guard_tx);
+    catch_unwind(AssertUnwindSafe(|| f(engine)))
 }
 
 fn send_guarded<T>(reply: &Sender<Result<T, String>>, f: impl FnOnce() -> T) -> bool {

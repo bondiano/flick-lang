@@ -9,6 +9,7 @@ mod coercions;
 
 use crate::diagnostics::{Code, Diagnostic, Edit, codes};
 use crate::source::Span;
+use crate::syntax::kind::SyntaxKind as K;
 use crate::types::lang::{self, Lang};
 
 impl Checker<'_> {
@@ -224,7 +225,7 @@ impl Checker<'_> {
             && let Some((at, text)) = (self.async_place(actual, expected))
                 .or_else(|| self.async_place(expected, actual))
                 .map(|w| self.editable_place(w, span))
-                .and_then(|w| w.adding("Async"))
+                .and_then(|w| w.adding("Async", self.text))
             && let Some(d) = self.diagnostics.pop()
         {
             let edits = vec![Edit {
@@ -435,30 +436,24 @@ impl Checker<'_> {
     }
 
     fn unauthorized_edit(&self, name: &str) -> Option<Edit> {
-        let sig = (self.signature_type_span(&format!("{name}$impl")))
-            .or_else(|| self.signature_span(name))?;
-        let text = &self.text[sig.start as usize..sig.end as usize];
-        let open = text.rfind("->{")?;
-        let close = open + text[open..].find('}')?;
-        let Some(semi) = text[open..close].find(';').map(|at| open + at) else {
-            let at = sig.start + u32::try_from(close).ok()?;
+        let annot = self
+            .signature_effect(&format!("{name}$impl"))
+            .or_else(|| self.signature_effect(name))?;
+        let Some(close) = annot.child_tokens().find(|t| t.kind == K::RBrace) else {
+            let set = self.source_of(annot);
             return Some(Edit {
-                span: Span::new(sig.file, at, at),
-                replacement: "; Server.Unauthorized".to_owned(),
+                span: self.span(annot),
+                replacement: format!("{{...{set}; Server.Unauthorized}}"),
             });
         };
-        let listed = !text[semi + 1..close].trim().is_empty();
-        let pos = if listed { close } else { semi + 1 };
-        let at = sig.start + u32::try_from(pos).ok()?;
-        let text = if listed {
-            ", Server.Unauthorized"
-        } else {
-            " Server.Unauthorized"
+        let (at, text) = match annot.child_tokens().find(|t| t.kind == K::Semi) {
+            None => (close.start, "; Server.Unauthorized"),
+            Some(semi) if annot.nodes().nth(1)?.nodes().next().is_none() => {
+                (semi.end, " Server.Unauthorized")
+            }
+            Some(_) => (close.start, ", Server.Unauthorized"),
         };
-        Some(Edit {
-            span: Span::new(sig.file, at, at),
-            replacement: text.to_owned(),
-        })
+        Some(self.edit(at, at, text))
     }
 }
 

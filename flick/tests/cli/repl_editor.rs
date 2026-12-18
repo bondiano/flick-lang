@@ -172,6 +172,25 @@ let sum = a + b
 }
 
 #[test]
+fn eval_paste_reports_clear_error_instead_of_unknown_command() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let out = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--eval", ":paste"])
+        .current_dir(&repo)
+        .env("PATH", "")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run flick repl --eval :paste");
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(
+        err.contains("`:paste` is only available in interactive terminal or piped sessions"),
+        "expected clear :paste error, got: {err}"
+    );
+    assert!(!err.contains("unknown command"), "{err}");
+}
+
+#[test]
 fn set_editmode_persists_across_restarts() {
     let cfg_dir = temp_dir("cfg");
 

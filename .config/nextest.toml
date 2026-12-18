@@ -19,5 +19,10 @@ success-output = "final"
 [profile.ci]
 fail-fast = false
 
+# Keep other compiler processes out of the one-second wall-clock measurement.
+[[profile.ci.overrides]]
+filter = "binary_id(flick::cli) & test(=repl_resilience::huge_list_truncates_within_one_second_and_respects_print_depth_and_width)"
+threads-required = "num-cpus"
+
 [profile.ci.junit]
 path = "junit.xml"
