@@ -32,7 +32,10 @@ pub fn notification(method: &str, params: &Value) -> Value {
 
 /// The LSP position of a byte offset.
 pub fn position(text: &str, offset: u32) -> Value {
-    let offset = (offset as usize).min(text.len());
+    let mut offset = (offset as usize).min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
     let before = &text[..offset];
     let line = before.matches('\n').count();
     let start = before.rfind('\n').map_or(0, |i| i + 1);

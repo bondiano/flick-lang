@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::connect::{ClientConn, parse_inspect_shortcut, send_request_sync};
+use super::connect::{ClientConn, ConnectCommandRoute, route_connect_line, send_request_sync};
 use super::connect_stream::format_diagnostic_line;
 use super::phrase::phrase_at_line;
 
@@ -235,14 +235,13 @@ fn run_one_line_sync(
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<bool> {
-    let (method, params) = if line == ":restart" {
-        ("restart", json!({}))
-    } else if let Some(rest) = line.strip_prefix(":backend ") {
-        ("setBackend", json!({ "backend": rest.trim() }))
-    } else if let Some((cmd, arg)) = parse_inspect_shortcut(line) {
-        ("inspect", json!({ "kind": cmd, "target": arg }))
-    } else {
-        ("eval", json!({ "text": line }))
+    let (method, params) = match route_connect_line(line, false) {
+        ConnectCommandRoute::LocalError(msg) => {
+            writeln!(stderr, "{msg}")?;
+            stderr.flush()?;
+            return Ok(false);
+        }
+        ConnectCommandRoute::Rpc { method, params, .. } => (method, params),
     };
 
     let resp = send_request_sync(writer, reader, method, &params)?;

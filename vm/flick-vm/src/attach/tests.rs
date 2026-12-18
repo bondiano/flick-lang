@@ -6,6 +6,7 @@ use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt as _;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -290,4 +291,57 @@ fn unix_socket_enforces_0600_mode_and_peer_uid_check() {
         !sock_path.exists(),
         "Unix socket file must be unlinked when server drops"
     );
+}
+
+#[test]
+fn attach_address_parse_accepts_tcp_colon_and_tcp_slash_slash() {
+    let tok = Some(PathBuf::from("/tmp/attach.token"));
+    assert_eq!(
+        AttachAddress::parse("tcp:127.0.0.1:9000", tok.clone()).expect("tcp:"),
+        AttachAddress::Tcp {
+            addr: "127.0.0.1:9000".to_owned(),
+            token_file: tok.clone(),
+        }
+    );
+    assert_eq!(
+        AttachAddress::parse("tcp://127.0.0.1:9000", tok.clone()).expect("tcp://"),
+        AttachAddress::Tcp {
+            addr: "127.0.0.1:9000".to_owned(),
+            token_file: tok,
+        }
+    );
+    assert_eq!(
+        AttachAddress::parse("127.0.0.1:9000", None).expect("bare host:port"),
+        AttachAddress::Tcp {
+            addr: "127.0.0.1:9000".to_owned(),
+            token_file: None,
+        }
+    );
+    assert!(matches!(
+        AttachAddress::parse("tcp:", None),
+        Err(AttachError::InvalidAddress(_))
+    ));
+    assert!(matches!(
+        AttachAddress::parse("tcp://", None),
+        Err(AttachError::InvalidAddress(_))
+    ));
+    assert!(matches!(
+        AttachAddress::parse("tcp:localhost", None),
+        Err(AttachError::InvalidAddress(_))
+    ));
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            AttachAddress::parse("auto", None).expect("auto"),
+            AttachAddress::UnixAuto
+        );
+        assert_eq!(
+            AttachAddress::parse("unix:///tmp/demo.sock", None).expect("unix://"),
+            AttachAddress::UnixPath(PathBuf::from("/tmp/demo.sock"))
+        );
+        assert_eq!(
+            AttachAddress::parse("/tmp/demo.sock", None).expect("unix path"),
+            AttachAddress::UnixPath(PathBuf::from("/tmp/demo.sock"))
+        );
+    }
 }
