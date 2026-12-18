@@ -1212,7 +1212,8 @@ python3 tools/semantic-identity/verify_vectors.py
 
 A compiler host keeps immutable objects by address. A `ContentId` accepts any
 typed address except `SpecializationKey`, `QueryKey` and `ActionKey`. These
-keys name computations, so their results belong in a separate action index.
+keys name computations, so their results belong in a separate action index
+(see [Action cache](#action-cache-caci-024-v1)).
 The host implements `StoreHost` with `contains`, `read` and `write` over a
 `ContentId` and the framed object bytes. Memory, a directory, a browser
 database or a peer can supply those operations. The trait names no file,
@@ -1397,6 +1398,106 @@ ms, and four writers 199–296 ms.
 ```sh
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::store_directory
+```
+
+### Action cache (CACI-02.4, v1)
+
+An `ActionKey` names a computation, so its result is a lookup entry, not an
+object: nothing converts an `ActionKey` to a `ContentId`. A host keeps one
+record per action through `ActionHost` (`read_action`, `write_action`), next
+to the objects it keeps through `StoreHost`. The record names the action's
+result manifest, an `ActionResult`: an ordinary object under a
+`ManifestHash` that names every output by its address.
+[Action API](../../flick-core/src/ir/identity/action.rs)
+
+```text
+result manifest = ["flick:action-result:v1", 1, [[name, output]...]]   // sorted by name, under a ManifestHash
+record          = ["flick:action-record:v1", 1, [action, result_manifest]]
+```
+
+The manifest holds no action key, so two actions that produce the same
+outputs share the manifest and every output, and keep a record each. A
+record names its own action, so a record kept under another key answers as
+a miss.
+
+- **Publish.** `ContentStore::publish_action(action, outputs)` keeps every
+  output, then the manifest, and writes the record last. An interruption at
+  any write leaves the earlier record, if any, or none, so a reader sees the
+  earlier complete result or a miss. A later complete publication replaces
+  the record. Telling two different results of one action apart, which the
+  RFC requires of a shared cache, belongs to the remote cache's trust policy.
+- **Resolve.** `ContentStore::resolve_action(action)` returns the manifest and
+  every output, each verified, or an `ActionError` naming the part that
+  missed. A missing or corrupt output is a miss for the whole result, never
+  part of one. Every error is a miss: the caller runs the action again.
+
+| `ActionError` | Meaning |
+| --- | --- |
+| `Unrecorded` | No record for the action |
+| `Invalid(Record, _)` | The record does not decode, has another version, or names another action |
+| `Invalid(Manifest, _)` | The record names a manifest of another kind, such as a package manifest |
+| `Missing(Manifest)`, `Missing(Output(name))` | The store lacks an object the record reaches |
+| `Store(part, error)` | The host failed, or held other bytes than the object named |
+
+`DirectoryHost` keeps each record as a file in its own versioned
+namespace, beside the objects:
+
+```text
+<root>/cas/v1/objects/<first digest byte>/<wire address>
+<root>/actions/v1/<first digest byte>/<action key>
+```
+
+A record is written the way an object is: staged in its shard directory,
+then renamed, without syncing and without an index (RFC Q5). A file longer
+than 1 KiB is no record, and a sweep also removes the staging files that
+killed publishers of records left. `MemoryHost` keeps records in a map beside
+its objects. The action cache needs `native-project`, as the manifests do.
+
+**Eviction.** Records and objects can disappear independently, for example
+when a collector removes objects or a user deletes one directory. Each case
+is a miss, and running the action again repairs it:
+
+| Gone | `resolve_action` | Running the action again |
+| --- | --- | --- |
+| The record | `Unrecorded` | Writes the record; the kept outputs and manifest are not written again |
+| One output | `Missing(Output(name))` | Writes that output and the record |
+| The manifest | `Missing(Manifest)` | Writes the manifest and the record |
+| Every object (`cas/`) | `Missing(Manifest)` for every record | Writes the objects and the record of each action that runs |
+| Every record (`actions/`) | `Unrecorded` for every action | Writes only records |
+| Nothing, but the action's inputs changed | `Unrecorded` for the new key | Writes the new result; the old record still answers the old inputs |
+
+Objects that no record reaches stay until a collector removes them.
+Reachability, budgets and leases that keep a collector from removing what a
+reader is resolving come with CACI-02.7 and CACI-02.8, and quarantine of
+corrupt bytes with CACI-02.6. No CLI or project path reads the action cache
+yet. The build cache would be its first consumer but needs three things
+first: a store shared across projects (CACI-02.9, which separates
+path-dependent actions from machine-independent ones), a collector to take
+the place of keeping the newest 16 entries, and objects above the 16 MiB
+read ceiling, since an executable may be up to 512 MiB.
+
+The tests run shared cases over both hosts and check:
+- reuse and misses for multi-output actions;
+- misses when a key changes only an input, the provider, the target or the
+  backend component;
+- every interruption point of a publication;
+- each eviction case;
+- a real compilation, whose action is the package manifests of a
+  three-package project keyed on the files the compilation reads.
+
+In a debug test build on the machine of the Q5 benchmark, the compilation's
+first run took 3.3 s, including loading the standard library. Running the
+action again after a change to the base source, the lib version or the app
+source took 6–8 ms, and a hit took 0.15–0.22 ms, also after editing a README
+the action does not read. Every hit was byte-equal to a clean run at the
+same snapshot. The formats are pinned by bytes that the independent encoder
+in `tools/semantic-identity` produces.
+[Action tests](../../flick-core/src/ir/identity/action_tests.rs)
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::action_tests -- --nocapture
+cargo test --locked -p flick-core --lib ir::identity::store
 ```
 
 ## Module manifests (CACI-08.1, v1)

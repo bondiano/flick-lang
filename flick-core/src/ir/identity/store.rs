@@ -21,6 +21,8 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
+#[cfg(feature = "native-project")]
+use super::action::MemoryActions;
 use super::address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
@@ -216,6 +218,9 @@ pub trait StoreHost {
 #[derive(Debug, Default)]
 pub struct MemoryHost {
     objects: RefCell<BTreeMap<ContentId, Box<[u8]>>>,
+    /// The record of each action, kept apart from the objects.
+    #[cfg(feature = "native-project")]
+    pub(super) actions: MemoryActions,
 }
 
 impl StoreHost for MemoryHost {
