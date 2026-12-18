@@ -3,14 +3,17 @@
 //!
 //! ```text
 //! <root>/cas/v1/objects/<first digest byte>/<wire address>
+//! <root>/actions/v1/<first digest byte>/<action key>
 //! ```
 //!
 //! Both names are lowercase hex: the file is named by the object's whole
 //! 36-byte wire address, so only a [`ContentId`] names a path, and its
 //! domain and schema are part of the name. `v1` is the layout's version; a
-//! later layout lives beside it.
+//! later layout lives beside it. The records of actions are no objects, so
+//! they live apart from them, in their own versioned directory, each named
+//! by its action's key.
 //!
-//! An object is written to a locked staging file in its own directory and
+//! An object or a record is written to a locked staging file in its own directory and
 //! renamed into place, so no process reads part of one; a rename within a
 //! directory does not wait on the filesystem-wide lock of a rename across
 //! directories. A killed writer leaves its staging file, which
@@ -28,7 +31,8 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
-use super::SemanticRef;
+use super::action::ActionHost;
+use super::address::{ActionKey, SemanticRef};
 use super::store::{ContentId, StoreHost};
 
 /// The prefix of a file being written. No object's name starts with it.
@@ -38,23 +42,31 @@ const STAGING: &str = ".staging-";
 /// also covers the moment between creating the file and locking it.
 const ABANDONED: Duration = Duration::from_hours(1);
 
+/// The size past which a file is no action record: a record holds two
+/// addresses.
+const RECORD_LIMIT: u64 = 1024;
+
 static NEXT_STAGING: AtomicU64 = AtomicU64::new(0);
 
-/// The objects of a directory, in layout `v1`.
+/// The objects of a directory, in layout `v1`, and the records of actions.
 #[derive(Clone, Debug)]
 pub struct DirectoryHost {
     objects: PathBuf,
+    actions: PathBuf,
 }
 
 impl DirectoryHost {
     /// The version of the layout, the directory under `<root>/cas`.
     pub const LAYOUT: &'static str = "v1";
+    /// The version of the records' layout, the directory under `<root>/actions`.
+    pub const ACTION_LAYOUT: &'static str = "v1";
 
     /// The store under `root`. Nothing is created until the first put.
     pub fn new(root: &Path) -> Self {
         Self {
             // `cas` keeps the objects apart from other caches under the root
             objects: root.join("cas").join(Self::LAYOUT).join("objects"),
+            actions: root.join("actions").join(Self::ACTION_LAYOUT),
         }
     }
 
@@ -62,10 +74,8 @@ impl DirectoryHost {
     /// on it; call it from time to time, for example when collecting garbage.
     /// Any failure leaves the file to the next sweep.
     pub fn sweep(&self) {
-        let Ok(shards) = fs::read_dir(&self.objects) else {
-            return;
-        };
-        for shard in shards.flatten() {
+        let shards = [&self.objects, &self.actions].into_iter();
+        for shard in shards.flat_map(fs::read_dir).flatten().flatten() {
             for entry in fs::read_dir(shard.path()).into_iter().flatten().flatten() {
                 let name = entry.file_name();
                 if name.as_encoded_bytes().starts_with(STAGING.as_bytes()) {
@@ -77,15 +87,25 @@ impl DirectoryHost {
 
     /// Where the object `id` names is kept.
     pub fn path(&self, id: ContentId) -> PathBuf {
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut name = String::with_capacity(72);
-        for byte in SemanticRef::from(id).to_wire() {
-            name.push(char::from(DIGITS[usize::from(byte >> 4)]));
-            name.push(char::from(DIGITS[usize::from(byte & 0xf)]));
-        }
-        // the first digest byte follows the protocol, algorithm, domain and schema
-        self.objects.join(&name[8..10]).join(name)
+        file(&self.objects, SemanticRef::from(id).to_wire())
     }
+
+    /// Where the record of `action` is kept.
+    pub fn action_path(&self, action: ActionKey) -> PathBuf {
+        file(&self.actions, action.to_wire())
+    }
+}
+
+/// The file in `dir` named by `wire`, in the shard of its first digest byte.
+fn file(dir: &Path, wire: [u8; 36]) -> PathBuf {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut name = String::with_capacity(72);
+    for byte in wire {
+        name.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        name.push(char::from(DIGITS[usize::from(byte & 0xf)]));
+    }
+    // the first digest byte follows the protocol, algorithm, domain and schema
+    dir.join(&name[8..10]).join(name)
 }
 
 /// Whether the file at `path` holds exactly `bytes`.
@@ -146,24 +166,46 @@ impl StoreHost for DirectoryHost {
     }
 
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
-        let path = self.path(id);
-        // another project or process may have kept it already
-        if holds(&path, bytes)? {
-            return Ok(());
-        }
-        let dir = path.parent().expect("an object has a shard directory");
-        let (staged, mut file) = staging(dir)?;
-        // a sweep leaves a locked file alone; without file locks the put goes
-        // on. The lock ends before the rename, since on Windows it would keep
-        // other processes from reading the object, and the file is then too
-        // young for a sweep.
-        let _ = file.lock();
-        let written = file.write_all(bytes);
-        drop(file);
-        let published = written.and_then(|()| fs::rename(&staged, &path));
-        if published.is_err() {
-            let _ = fs::remove_file(&staged);
-        }
-        published
+        publish(&self.path(id), bytes)
     }
+}
+
+impl ActionHost for DirectoryHost {
+    fn read_action(&self, action: ActionKey) -> io::Result<Option<Vec<u8>>> {
+        let file = match File::open(self.action_path(action)) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        // a longer file is no record; its first bytes fail to decode
+        let mut record = Vec::new();
+        file.take(RECORD_LIMIT).read_to_end(&mut record)?;
+        Ok(Some(record))
+    }
+
+    fn write_action(&self, action: ActionKey, record: &[u8]) -> io::Result<()> {
+        publish(&self.action_path(action), record)
+    }
+}
+
+/// Puts `bytes` at `path` through a staging file in its directory.
+fn publish(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // another project or process may have kept it already
+    if holds(path, bytes)? {
+        return Ok(());
+    }
+    let dir = path.parent().expect("a file has a shard directory");
+    let (staged, mut file) = staging(dir)?;
+    // a sweep leaves a locked file alone; without file locks the put goes
+    // on. The lock ends before the rename, since on Windows it would keep
+    // other processes from reading the file, and the file is then too
+    // young for a sweep.
+    let _ = file.lock();
+    let written = file.write_all(bytes);
+    drop(file);
+    let published = written.and_then(|()| fs::rename(&staged, path));
+    if published.is_err() {
+        let _ = fs::remove_file(&staged);
+    }
+    published
 }
