@@ -943,3 +943,18 @@ merged with other evidence, nor is a quantified superclass of a held plain
 constraint. When it and an assumption or an instance both serve one
 constraint, the branch reports `FLICK-T114`; keep only one of them, for
 example by dropping the assumption from the function's signature.
+
+The formal model proves that the choice of evidence cannot change what a
+program computes ([`docs/formal/elaboration.md`
+§4.3](https://github.com/bondiano/flick-lang/blob/main/docs/formal/elaboration.md#43-held-and-rank-2-quantified-constraints)).
+It takes a held dictionary to be the value its construction site built, and
+shows that two elaborations of the same constraints give related
+dictionaries: both evaluate to the same instance with related arguments,
+and dictionary functions agree on every argument. Code that treats related
+dictionaries alike gives the same result with either. Dictionaries without
+dictionary functions are equal outright. The proof assumes that every
+dictionary evaluates to an instance, structural or primitive dictionary;
+superclass acyclicity (`FLICK-C008`) and the termination rules
+(`FLICK-C007`) are meant to ensure that, but it is not proved. The model
+has no explicit dictionaries, which `FLICK-T114` guards against. These are
+proofs about the model, not about the checker.
