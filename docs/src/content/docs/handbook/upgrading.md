@@ -30,6 +30,19 @@ Four functions now group related parameters into records. Use the argument order
 
 In the SDK, pass a `BindingSpec` after the source span to `Plugin.Quote.binding` and a `BodyScope` before the fold function and initial value to `Plugin.Ir.fold_bodies`. Migrate [plugin hooks](../../reference/plugins/) to request records and regenerate the entry module. The WIT contract is unchanged. The linter now warns at the fifth parameter by default. Give the `derive` export a [limit by qualified name](../../reference/project/).
 
+A GADT constructor may now hold a quantified constraint, and a premise of a
+quantified constraint may itself be quantified once
+([classes](../../reference/classes/)), so a carrier class that only held
+`forall a. Eq a => Eq (f a)` is no longer needed. Evidence a matched value
+holds is never merged with other evidence: a branch on a constructor that
+holds a plain constraint with a quantified superclass, in a function whose
+signature assumes the same quantified constraint, now reports
+[`FLICK-T114`](../../reference/errors/flick-t114/); drop the assumption from
+the signature. `flick check --fix` rewrites a nested
+`forall a. P => forall b. Q => H` to `forall a b. (P, Q) => H`. The portable
+IR is now `0.27.0`, and backend components and plugins built for `0.26.0`
+are rejected by version: rebuild them with this compiler.
+
 ## How to upgrade
 
 Build the compiler from a checkout of `main` (see
