@@ -159,17 +159,19 @@ pub(super) fn check_signature(
 /// The types of a signature between its arrows; an empty effect row,
 /// `->{}`, belongs to its arrow, and a record's braces to the record.
 pub(super) fn arrow_parts(signature: &str) -> Vec<&str> {
+    // bytes, not chars: the ASCII separators keep every slice on a char boundary
+    let bytes = signature.as_bytes();
     let mut parts = Vec::new();
     let (mut depth, mut start, mut at) = (0_usize, 0, 0);
-    while at < signature.len() {
-        let rest = &signature[at..];
-        if depth == 0 && rest.starts_with("->") {
+    while at < bytes.len() {
+        let rest = &bytes[at..];
+        if depth == 0 && rest.starts_with(b"->") {
             parts.push(&signature[start..at]);
-            at += if rest.starts_with("->{}") { 4 } else { 2 };
+            at += if rest.starts_with(b"->{}") { 4 } else { 2 };
             start = at;
             continue;
         }
-        match rest.as_bytes()[0] {
+        match rest[0] {
             b'{' => depth += 1,
             b'}' => depth = depth.saturating_sub(1),
             _ => {}
@@ -280,5 +282,15 @@ mod tests {
         assert!(nested.to_string().contains("`name : String`"), "{nested}");
         let result = check_signature("p", "f", "Int -> { a : Int }").expect_err("a result");
         assert!(result.to_string().contains("record result"), "{result}");
+    }
+
+    #[test]
+    fn a_signature_of_any_text_is_split_or_refused_without_a_panic() {
+        assert_eq!(
+            arrow_parts("{ größe : Int } -> Int"),
+            ["{ größe : Int } ", " Int"]
+        );
+        assert!(check_signature("p", "f", "{ größe : Int } ->{} Int").is_ok());
+        assert!(check_signature("p", "f", "Größe -> Int").is_err());
     }
 }
