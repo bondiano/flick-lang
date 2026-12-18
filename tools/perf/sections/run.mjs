@@ -9,7 +9,7 @@
 //   2. the baseline compiler, which cannot parse a section, against this
 //      one on the explicit form.
 //
-// Every compiler has its own cache directory, prewarmed by a first run, so
+// Every compiler has its own caches, Flick's and Wasmtime's, prewarmed by a first run, so
 // other builds on the machine cannot evict what it cached. Process rows
 // alternate all their commands in one tools/bench/rusage group and keep the
 // least user+sys CPU time; language-server rows keep the least p50 and p95
@@ -115,6 +115,9 @@ const main = async () => {
   mkdirSync(work, { recursive: true });
   const rusage = buildRusage(path.join(work, "bin"));
 
+  // the caches of a compiler, the compiled backend components among them
+  // (the justfile exports one shared FLICK_WASMTIME_CACHE_DIR)
+  const caches = (dir) => ({ XDG_CACHE_HOME: dir, FLICK_WASMTIME_CACHE_DIR: path.join(dir, "wasmtime") });
   const compiler = (name, binary, checkout) => ({
     name,
     binary: path.resolve(binary),
@@ -122,7 +125,7 @@ const main = async () => {
     env: {
       FLICK_STD_PATH: path.join(checkout, "packages/std"),
       FLICK_BACKENDS_PATH: path.join(checkout, "backends"),
-      XDG_CACHE_HOME: path.join(work, "cache", name),
+      ...caches(path.join(work, "cache", name)),
     },
   });
   const baseCheckout = path.resolve(o.base);
@@ -208,7 +211,7 @@ const main = async () => {
 
   // cold: an empty cache for every run of every command; `sh` removes the
   // cache the last run of the command left, which its CPU time includes
-  const cold = (c, cache) => ({ ...c, compiler: { ...c.compiler, env: { ...c.compiler.env, XDG_CACHE_HOME: cache } } });
+  const cold = (c, cache) => ({ ...c, compiler: { ...c.compiler, env: { ...c.compiler.env, ...caches(cache) } } });
   const coldSource = SOURCES[0];
   const standalone = { compiler: main, form: "section", label: "main, section form, no project" };
   const coldConfigs = [configs.section, standalone, configs.explicit, configs.baseProject, configs.base].map((c, i) => cold(c, path.join(work, "cache", `cold-${i}`)));
