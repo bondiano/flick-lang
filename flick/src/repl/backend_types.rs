@@ -356,11 +356,13 @@ pub(super) fn typed_error_response(
     EngineResponse::TypedError { stdout, message }
 }
 
-pub(super) fn unhandled_effect_response(stdout: String, effect: &str, op: &str) -> EngineResponse {
-    let short = effect.rsplit('.').next().unwrap_or(effect).to_owned();
-    let hint = format!(
-        "unhandled effect `{short}` (operation `{op}`); install a handler with `:handle <expr>`"
-    );
+pub(super) fn unhandled_effect_response(
+    stdout: String,
+    effect: &str,
+    op: &str,
+    is_service: bool,
+) -> EngineResponse {
+    let (short, hint) = super::output::format_unhandled_capability(effect, op, is_service);
     EngineResponse::UnhandledEffect {
         stdout,
         effect: short,

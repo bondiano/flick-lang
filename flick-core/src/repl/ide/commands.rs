@@ -51,6 +51,13 @@ impl Session {
                 &[("--force", "confirm a full reload if types changed")],
             );
         }
+        if cmd == ":stack" {
+            return complete_flag_prefix(
+                arg,
+                clamped,
+                &[("--handlers", "show handlers installed around each frame")],
+            );
+        }
         if TYPE_COMMANDS.contains(&cmd) {
             return self.complete_type_names(arg, clamped, dotted);
         }

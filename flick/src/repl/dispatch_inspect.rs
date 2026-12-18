@@ -122,6 +122,7 @@ pub(super) fn open_inspector(
     match result {
         Ok(edit) => Ok(edit.map_or(DispatchOutcome::Continue, DispatchOutcome::EditInput)),
         Err(message) => finish_response(
+            engine,
             EngineResponse::Error {
                 stdout: String::new(),
                 message,
@@ -149,6 +150,7 @@ pub(super) fn browse_bytecode(
         Ok(view) => view,
         Err(message) => {
             return finish_response(
+                engine,
                 EngineResponse::Error {
                     stdout: String::new(),
                     message,

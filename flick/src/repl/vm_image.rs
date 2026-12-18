@@ -73,6 +73,9 @@ struct ReplImageMeta {
 
 impl VmReplEngine {
     pub(super) fn vm_render_saved_module(&self, module_name: &str) -> Result<String, String> {
+        if self.host.is_paused() {
+            return Err(super::vm_breakpoints::PAUSED.to_owned());
+        }
         self.session.render_saved_module(module_name)
     }
 

@@ -68,7 +68,13 @@ pub fn parse_time_args(rest: &str) -> Result<TimeArgs, String> {
     let mut cursor = rest.trim_start();
     while cursor.starts_with("--") {
         let (flag, after) = split_first_word(cursor);
-        if flag == "--runs" {
+        if flag == "--" {
+            if is_line_comment(after) {
+                break;
+            }
+            cursor = after.trim_start();
+            break;
+        } else if flag == "--runs" {
             let (val, tail) = split_first_word(after.trim_start());
             runs = parse_positive_usize(val, "--runs")?;
             cursor = tail.trim_start();
@@ -96,7 +102,13 @@ pub fn parse_alloc_args(rest: &str) -> Result<AllocArgs, String> {
     let mut cursor = rest.trim_start();
     while cursor.starts_with("--") {
         let (flag, after) = split_first_word(cursor);
-        if flag == "--check-leaks" {
+        if flag == "--" {
+            if is_line_comment(after) {
+                break;
+            }
+            cursor = after.trim_start();
+            break;
+        } else if flag == "--check-leaks" {
             check_leaks = true;
             cursor = after.trim_start();
         } else {
@@ -120,8 +132,23 @@ pub fn parse_profile_args(rest: &str) -> Result<ProfileArgs, String> {
     let mut folded = None;
     let mut cursor = rest.trim_start();
     while cursor.starts_with("--") {
+        if let Some(after_eq) = cursor.strip_prefix("--folded=") {
+            let (val, tail) = split_path_arg(after_eq)?;
+            if val.is_empty() {
+                return Err("`--folded` requires a file path".to_owned());
+            }
+            folded = Some(PathBuf::from(val));
+            cursor = tail.trim_start();
+            continue;
+        }
         let (flag, after) = split_first_word(cursor);
-        if flag == "--interval" {
+        if flag == "--" {
+            if is_line_comment(after) {
+                break;
+            }
+            cursor = after.trim_start();
+            break;
+        } else if flag == "--interval" {
             let (val, tail) = split_first_word(after.trim_start());
             interval = Some(parse_positive_u64(val, "--interval")?);
             cursor = tail.trim_start();
@@ -129,18 +156,12 @@ pub fn parse_profile_args(rest: &str) -> Result<ProfileArgs, String> {
             interval = Some(parse_positive_u64(val, "--interval")?);
             cursor = after.trim_start();
         } else if flag == "--folded" {
-            let (val, tail) = split_first_word(after.trim_start());
+            let (val, tail) = split_path_arg(after.trim_start())?;
             if val.is_empty() {
                 return Err("`--folded` requires a file path".to_owned());
             }
             folded = Some(PathBuf::from(val));
             cursor = tail.trim_start();
-        } else if let Some(val) = flag.strip_prefix("--folded=") {
-            if val.is_empty() {
-                return Err("`--folded` requires a file path".to_owned());
-            }
-            folded = Some(PathBuf::from(val));
-            cursor = after.trim_start();
         } else {
             return Err(format!(
                 "unknown `:profile` option `{flag}` (usage: :profile [--interval <N>] [--folded <file>] <expr>)"
@@ -165,7 +186,12 @@ pub fn expr_after_measure_flags<'a>(cmd: &str, rest: &'a str) -> Option<&'a str>
         ":time" => {
             while cursor.starts_with("--") {
                 let (flag, after) = split_first_word(cursor);
-                if flag == "--runs" {
+                if flag == "--" {
+                    if !is_line_comment(after) {
+                        cursor = after.trim_start();
+                    }
+                    break;
+                } else if flag == "--runs" {
                     let (_, tail) = split_first_word(after.trim_start());
                     cursor = tail.trim_start();
                 } else if flag.starts_with("--runs=") {
@@ -179,7 +205,12 @@ pub fn expr_after_measure_flags<'a>(cmd: &str, rest: &'a str) -> Option<&'a str>
         ":alloc" => {
             while cursor.starts_with("--") {
                 let (flag, after) = split_first_word(cursor);
-                if flag == "--check-leaks" {
+                if flag == "--" {
+                    if !is_line_comment(after) {
+                        cursor = after.trim_start();
+                    }
+                    break;
+                } else if flag == "--check-leaks" {
                     cursor = after.trim_start();
                 } else {
                     break;
@@ -189,11 +220,30 @@ pub fn expr_after_measure_flags<'a>(cmd: &str, rest: &'a str) -> Option<&'a str>
         }
         ":profile" => {
             while cursor.starts_with("--") {
+                if let Some(after_eq) = cursor.strip_prefix("--folded=") {
+                    match split_path_arg(after_eq) {
+                        Ok((_, tail)) => {
+                            cursor = tail.trim_start();
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                }
                 let (flag, after) = split_first_word(cursor);
-                if flag == "--interval" || flag == "--folded" {
+                if flag == "--" {
+                    if !is_line_comment(after) {
+                        cursor = after.trim_start();
+                    }
+                    break;
+                } else if flag == "--interval" {
                     let (_, tail) = split_first_word(after.trim_start());
                     cursor = tail.trim_start();
-                } else if flag.starts_with("--interval=") || flag.starts_with("--folded=") {
+                } else if flag == "--folded" {
+                    match split_path_arg(after.trim_start()) {
+                        Ok((_, tail)) => cursor = tail.trim_start(),
+                        Err(_) => break,
+                    }
+                } else if flag.starts_with("--interval=") {
                     cursor = after.trim_start();
                 } else {
                     break;
@@ -203,6 +253,45 @@ pub fn expr_after_measure_flags<'a>(cmd: &str, rest: &'a str) -> Option<&'a str>
         }
         _ => None,
     }
+}
+
+fn is_line_comment(after: &str) -> bool {
+    after
+        .split_once('\n')
+        .is_some_and(|(same_line, _)| !same_line.trim().is_empty())
+}
+
+fn split_path_arg(s: &str) -> Result<(String, &str), String> {
+    let mut chars = s.char_indices();
+    let Some((_, first)) = chars.next() else {
+        return Ok((String::new(), ""));
+    };
+    if first == '"' || first == '\'' {
+        let mut out = String::new();
+        let mut escaped = false;
+        for (idx, ch) in chars {
+            if escaped {
+                out.push(ch);
+                escaped = false;
+                continue;
+            }
+            if first == '"' && ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == first {
+                let rest = &s[idx + ch.len_utf8()..];
+                if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+                    return Err("`--folded` quoted path must be followed by whitespace".to_owned());
+                }
+                return Ok((out, rest));
+            }
+            out.push(ch);
+        }
+        return Err("unterminated quoted path for `--folded`".to_owned());
+    }
+    let (word, tail) = split_first_word(s);
+    Ok((word.to_owned(), tail))
 }
 
 fn split_first_word(s: &str) -> (&str, &str) {
@@ -427,6 +516,16 @@ pub fn render_profile_output(
     }
 
     if let Some(path) = folded_path {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent).map_err(|err| {
+                format!(
+                    "failed to create directory `{}` for folded profile: {err}",
+                    parent.display()
+                )
+            })?;
+        }
         let mut folded = String::new();
         for (stack, &count) in stacks {
             let _ = writeln!(folded, "{} {count}", stack.join(";"));

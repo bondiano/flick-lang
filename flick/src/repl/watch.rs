@@ -235,6 +235,7 @@ impl ReplWatcher {
     ) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
         let paths: WatchPathList = Arc::new(Mutex::new(initial_roots));
+        let initial_baseline = snapshot_paths(&paths);
         let thread_stop = Arc::clone(&stop);
         let thread_paths = Arc::clone(&paths);
         let handle = thread::Builder::new()
@@ -243,6 +244,7 @@ impl ReplWatcher {
                 watch_loop(
                     &thread_stop,
                     &thread_paths,
+                    initial_baseline,
                     &reload,
                     &session_epoch,
                     &printer,
@@ -282,6 +284,7 @@ type Snapshot = BTreeMap<PathBuf, (u64, SystemTime, u64)>;
 fn watch_loop(
     stop: &AtomicBool,
     paths: &WatchPathList,
+    mut baseline: Snapshot,
     reload: &WatchReloadHandle,
     session_epoch: &AtomicU64,
     printer: &WatchPrinter,
@@ -289,7 +292,6 @@ fn watch_loop(
     poll_interval: Duration,
     settle_window: Duration,
 ) {
-    let mut baseline = snapshot_paths(paths);
     while !stop.load(Ordering::Acquire) {
         thread::sleep(poll_interval);
         if stop.load(Ordering::Acquire) {
@@ -327,11 +329,11 @@ fn publish_watch_event(
             ..
         } => {
             let _ = (revision, kind);
-            session_epoch.fetch_add(1, Ordering::Release);
             for note in notices {
                 printer(note.clone());
             }
             printer(format!("[watch] {summary}"));
+            session_epoch.fetch_add(1, Ordering::Release);
         }
         WatchEvent::Incompatible {
             incompatible,

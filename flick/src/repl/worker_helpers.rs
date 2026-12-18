@@ -139,6 +139,7 @@ pub(super) fn replay_journal_on_worker(tx: &Sender<WorkerRequest>, journal: &Ses
                     .send(WorkerRequest::Handle {
                         expr: entry.source.clone(),
                         interrupt,
+                        exec_started: None,
                         reply: reply_tx,
                     })
                     .is_ok()
@@ -152,6 +153,7 @@ pub(super) fn replay_journal_on_worker(tx: &Sender<WorkerRequest>, journal: &Ses
                     .send(WorkerRequest::Provide {
                         expr: entry.source.clone(),
                         interrupt,
+                        exec_started: None,
                         reply: reply_tx,
                     })
                     .is_ok()
@@ -190,6 +192,7 @@ pub(super) fn replay_journal_on_worker(tx: &Sender<WorkerRequest>, journal: &Ses
                             .send(WorkerRequest::Eval {
                                 input: decl.clone(),
                                 interrupt: Arc::clone(&interrupt),
+                                exec_started: None,
                                 reply: reply_tx,
                             })
                             .is_ok()

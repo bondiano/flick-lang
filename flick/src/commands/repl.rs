@@ -95,12 +95,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     let _ = flag::register(SIGINT, Arc::clone(&interrupt));
 
     if eval_mode {
-        let loop_opts = LoopOptions {
-            interactive: false,
-            keep_going: options.keep_going,
-            color,
-            timeout: Some(DEFAULT_EVAL_TIMEOUT),
-        };
+        let loop_opts = batch_loop_options(options, global, color, Some(DEFAULT_EVAL_TIMEOUT));
         return finish_repl_summary(repl::run_eval_phrases(
             &mut engine,
             &options.eval,
@@ -127,12 +122,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         );
     }
 
-    let loop_opts = LoopOptions {
-        interactive: false,
-        keep_going: options.keep_going,
-        color,
-        timeout: None,
-    };
+    let loop_opts = batch_loop_options(options, global, color, None);
     finish_repl_summary(repl::run_loop(
         &mut engine,
         stdin.lock(),
@@ -141,6 +131,21 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         &loop_opts,
         &interrupt,
     ))
+}
+
+fn batch_loop_options(
+    options: &ReplArguments,
+    global: &GlobalArguments,
+    color: bool,
+    timeout: Option<Duration>,
+) -> LoopOptions {
+    LoopOptions {
+        interactive: false,
+        keep_going: options.keep_going,
+        color,
+        timeout,
+        diagnostics: global.diagnostics,
+    }
 }
 
 /// Reports a flag combination `flick repl` cannot run and exits with 2.
@@ -171,6 +176,7 @@ fn run_interactive_mode(
         project_root,
         color,
         watch: options.watch,
+        diagnostics: global.diagnostics,
     };
     match repl::editor::run_interactive_loop(engine, stdout, stderr, interrupt, &interactive_opts) {
         Ok(()) => ExitCode::SUCCESS,

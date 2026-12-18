@@ -419,8 +419,9 @@ pub enum Reporter {
     Json,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum DiagnosticsFormat {
+    #[default]
     Human,
     Json,
 }

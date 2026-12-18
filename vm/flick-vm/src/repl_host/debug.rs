@@ -328,6 +328,16 @@ impl ReplHost {
         input: &str,
         annotate: bool,
     ) -> Result<(String, Vec<String>), String> {
+        let (prefix, suffix, names) = self.debug_frame_wrapper(annotate)?;
+        Ok((format!("{prefix}{input}{suffix}"), names))
+    }
+
+    /// Returns `(prefix, suffix, local_names)` for wrapping an expression in a
+    /// function taking the selected paused frame's locals.
+    pub fn debug_frame_wrapper(
+        &self,
+        annotate: bool,
+    ) -> Result<(String, String, Vec<String>), String> {
         let snapshot = self
             .session
             .active_debug_snapshot(self.debugger.frame)
@@ -336,7 +346,7 @@ impl ReplHost {
             .frames
             .get(self.debugger.frame)
             .ok_or_else(|| "no frame is selected".to_owned())?;
-        Ok(report::frame_function(frame, input, annotate))
+        Ok(report::frame_wrapper(frame, annotate))
     }
 
     /// Evaluates a compiled frame function against copies of the selected

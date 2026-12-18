@@ -28,12 +28,12 @@ impl Session {
             let src = self.sources.get(*input_file);
             let line = layout
                 .place(Span::new(file_id, start, start), *input_file)
-                .map_or(1, |mapped| src.line_col(mapped.start).0);
+                .map_or(1, |mapped| src.line_col(mapped.start).0.saturating_add(1));
             return Some((src.path.clone(), line));
         }
         let src = self.sources.files().nth(file as usize)?;
         let (line, _) = src.line_col(start);
-        Some((src.path.clone(), line))
+        Some((src.path.clone(), line.saturating_add(1)))
     }
 
     /// Resolves a `Module.name` symbol to its source path and 1-based line number
