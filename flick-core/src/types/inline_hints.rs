@@ -5,6 +5,8 @@
 //! level, as before a module or an import, are syntax errors and are skipped
 //! here.
 
+use flick_ir::InlineHint;
+
 use super::Checker;
 use super::bindings::let_parts;
 use super::toplevel::next_non_attr;
@@ -45,6 +47,7 @@ impl Checker<'_> {
                     match let_parts(decl, self.text).name {
                         Some(name) if self.is_function_value(&name) => {
                             self.repeated_hints(&pending, &name);
+                            self.record_hint(pending[0], name);
                         }
                         Some(name) => {
                             self.misplaced_hints(&pending, &format!(": `{name}` is no function"));
@@ -125,6 +128,16 @@ impl Checker<'_> {
         self.env
             .value(&entity)
             .is_some_and(|t| self.is_function_or_error(t))
+    }
+
+    /// Keeps the first hint of a function for the lowering; a second one
+    /// is an error already.
+    fn record_hint(&mut self, hint: &Node, name: String) {
+        if let Some(Ok(argument)) = inline_hint(hint, self.text)
+            && let Some(hint) = InlineHint::from_argument(argument)
+        {
+            self.typing.inline_hints.push((name, hint));
+        }
     }
 
     fn misplaced_hints(&mut self, hints: &[&Node], what: &str) {

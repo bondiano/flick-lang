@@ -4,7 +4,7 @@ assertion_line: 351
 expression: json
 ---
 {
-  "iface-version": 52,
+  "iface-version": 53,
   "compiler": "0.3.0",
   "module": "App.Shapes",
   "exports": [

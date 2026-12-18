@@ -382,6 +382,7 @@ fn rewrite_let_bang(module: &mut Module, options: &[OptionValue]) -> LetBangBind
                         dicts: Vec::new(),
                         dict_constraints: Vec::new(),
                         ty: None,
+                        inline: None,
                         body: extract_body,
                     },
                     span,

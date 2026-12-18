@@ -381,6 +381,7 @@ fn published_memory_requirements_round_trip_and_change_the_fingerprint() {
             stages: String::new(),
             dicts: 0,
             partial: false,
+            inline: None,
         }],
         ..Abi::default()
     });

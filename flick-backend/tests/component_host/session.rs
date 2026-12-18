@@ -27,6 +27,7 @@ fn phrase_ir_cbor() -> Vec<u8> {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: None,
+                inline: None,
                 body: Expr::new(ExprKind::Lit(Lit::Int(99)), span),
             },
             span,

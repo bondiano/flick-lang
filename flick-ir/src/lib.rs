@@ -11,6 +11,7 @@ mod expr_serialize;
 mod float;
 mod foreign;
 mod handler;
+mod inline;
 mod instance;
 mod lang;
 pub mod memory;
@@ -40,6 +41,7 @@ pub use foreign::{
     ResultAdapter, Retention, Shape,
 };
 pub use handler::{Handled, Handler, OpArm};
+pub use inline::InlineHint;
 pub use instance::{GenericInfo, InstanceInfo, default_method};
 pub use lang::{Lang, LangItem, Namespace, STRUCTURAL};
 pub use num::{Arith, Num, NumKind};

@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use flick_ir::{Constraint, Dict, Expr, ExprKind, Item, ItemKind, Module};
+use flick_ir::{Constraint, Dict, Expr, ExprKind, InlineHint, Item, ItemKind, Module};
 
 use super::Generic;
 use super::normalize::count_expr_quant_nodes;
@@ -41,6 +41,7 @@ struct QuantPending {
     type_params: Vec<String>,
     dicts: Vec<String>,
     dict_constraints: Vec<Constraint>,
+    inline: Option<InlineHint>,
     body: Expr,
 }
 
@@ -114,6 +115,7 @@ pub(in crate::opt) fn specialize_quantified(
                 dicts: next.dicts,
                 dict_constraints: next.dict_constraints,
                 ty,
+                inline: next.inline,
                 body: next.body,
             },
             span,
@@ -328,6 +330,7 @@ fn get_or_build_copy(
         type_params,
         dicts: remaining_dicts,
         dict_constraints,
+        inline: generic.inline,
         body: trial_body,
     });
     Some(copy)

@@ -100,6 +100,7 @@ fn value_item(name: &str, params: Vec<Param>, body: Expr) -> Item {
             dicts: vec![],
             dict_constraints: vec![],
             ty: None,
+            inline: None,
             body: Expr::new(
                 ExprKind::Lambda {
                     params,

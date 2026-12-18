@@ -171,6 +171,7 @@ fn polymorphic_recursion_is_statically_classified_and_never_hits_budget() {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     ty: Some(fun(nested_a, int_t.clone())),
+                    inline: None,
                     body: depth_body,
                 },
                 span: span(),
@@ -182,6 +183,7 @@ fn polymorphic_recursion_is_statically_classified_and_never_hits_budget() {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     ty: Some(int_t),
+                    inline: None,
                     body: main_body,
                 },
                 span: span(),
@@ -259,6 +261,7 @@ fn exponential_instantiation_triggers_budget_error_naming_definition() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: Some(fun(a.clone(), int_t.clone())),
+            inline: None,
             body: lam(
                 "x",
                 a.clone(),
@@ -330,6 +333,7 @@ fn exponential_instantiation_triggers_budget_error_naming_definition() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(fun(a.clone(), int_t.clone())),
+                inline: None,
                 body: lam(
                     "x",
                     a.clone(),
@@ -355,6 +359,7 @@ fn exponential_instantiation_triggers_budget_error_naming_definition() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: Some(int_t.clone()),
+            inline: None,
             body: app(
                 Expr::with_ty(
                     ExprKind::Global {

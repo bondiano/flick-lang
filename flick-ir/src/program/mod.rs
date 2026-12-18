@@ -29,7 +29,7 @@ use crate::{FileId, LangItem, Module};
 mod reached;
 
 /// The version of the IR this crate reads and writes.
-pub const VERSION: &str = "0.26.0";
+pub const VERSION: &str = "0.28.0";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {

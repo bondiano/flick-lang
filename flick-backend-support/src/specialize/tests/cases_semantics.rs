@@ -2,8 +2,8 @@
 //! devirtualization vs. distinct local dictionaries.
 
 use flick_ir::{
-    Adapter, BinOp, Binding, Dict, Expr, ExprKind, Foreign, ForeignMode, InstanceInfo, Item,
-    ItemKind, Lit,
+    Adapter, BinOp, Binding, Dict, Expr, ExprKind, Foreign, ForeignMode, InlineHint, InstanceInfo,
+    Item, ItemKind, Lit,
 };
 
 use crate::layout::PrimitiveTable;
@@ -25,6 +25,7 @@ fn specialization_is_deterministic_across_runs_and_module_order() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(fun(a.clone(), a.clone())),
+                inline: Some(InlineHint::Never),
                 body: lam(
                     "x",
                     a.clone(),
@@ -44,6 +45,7 @@ fn specialization_is_deterministic_across_runs_and_module_order() {
                 dicts: Vec::new(),
                 dict_constraints: Vec::new(),
                 ty: Some(int_t.clone()),
+                inline: None,
                 body: app(
                     Expr::with_ty(
                         ExprKind::Global {
@@ -78,6 +80,18 @@ fn specialization_is_deterministic_across_runs_and_module_order() {
     assert_eq!(r1, r2);
     assert_eq!(r1, r3);
     assert_eq!(r1.stats.boxed_cells, 0);
+    // a copy keeps the hint of the definition it copies, and only that
+    let copies: Vec<_> = (r1.definitions.values())
+        .filter(|def| def.source.1 == "id")
+        .collect();
+    assert_eq!(copies.len(), 1);
+    assert!(
+        copies
+            .iter()
+            .all(|def| def.inline == Some(InlineHint::Never))
+    );
+    let main = (r1.definitions.values()).find(|def| def.source.1 == "main");
+    assert_eq!(main.expect("main").inline, None);
 }
 
 #[test]
@@ -161,6 +175,7 @@ fn polymorphic_foreign_boxes_at_boundary_while_monomorphic_foreign_does_not() {
                     dicts: Vec::new(),
                     dict_constraints: Vec::new(),
                     ty: Some(int_t),
+                    inline: None,
                     body: call_poly,
                 },
                 span: span(),
@@ -241,6 +256,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dicts: vec!["dTag".into()],
             dict_constraints: Vec::new(),
             ty: Some(fun(a.clone(), str_t.clone())),
+            inline: None,
             body: lam(
                 "x",
                 a.clone(),
@@ -269,6 +285,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body: Expr::new(
                 ExprKind::Dictionary(vec![(
                     "tag".into(),
@@ -332,6 +349,7 @@ fn equal_type_arguments_keep_static_evidence_and_share_runtime_dispatch() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: Some(str_t.clone()),
+            inline: None,
             body: concat(
                 concat(
                     concat(static_call("tag_first"), static_call("tag_second")),
@@ -465,6 +483,7 @@ fn specialization_preserves_storage_region_and_ordered_initializers() {
             dicts: vec![],
             dict_constraints: vec![],
             ty: Some(int),
+            inline: None,
             body: region,
         },
     };

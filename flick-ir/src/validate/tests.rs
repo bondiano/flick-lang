@@ -19,6 +19,7 @@ fn program(body: Expr) -> Program {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: None,
+            inline: None,
             body,
         },
         span: Span::new(FileId::new(0), 0, 0),
@@ -216,6 +217,7 @@ fn rejects_wrong_number_of_type_arguments() {
             dicts: Vec::new(),
             dict_constraints: Vec::new(),
             ty: Some(id_ty),
+            inline: None,
             body: Expr::with_ty(
                 ExprKind::Lambda {
                     params: vec![Param {

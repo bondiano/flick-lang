@@ -303,6 +303,7 @@ fn extract_item(
             dicts,
             dict_constraints,
             ty,
+            inline: _,
             body,
         } => {
             let Some(id) = resolver.value_id(module_name, name) else {
