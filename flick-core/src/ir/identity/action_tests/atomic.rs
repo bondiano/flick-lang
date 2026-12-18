@@ -348,3 +348,26 @@ fn a_peer_copy_held_open_at_the_destination_counts_as_published() {
     assert_eq!(store.get(object.id()).ok().flatten(), Some(object));
     assert!(staged(&root.0).is_empty());
 }
+
+/// A rename that fails while the destination does not hold these bytes stays
+/// an error, and the writer leaves no staging file behind.
+#[test]
+fn a_failed_rename_onto_other_contents_is_an_error() {
+    let root = TempDir::new("blocked");
+    let object = artifact(b"blocked by a directory");
+    let blocked = Rc::new(RefCell::new(None));
+    let keep = blocked.clone();
+    interrupt(move |at, path| {
+        if at == Point::Staged && keep.borrow().is_none() {
+            fs::create_dir(path).expect("a directory in the way");
+            *keep.borrow_mut() = Some(path.to_path_buf());
+        }
+    });
+    let store = ContentStore::new(DirectoryHost::new(&root.0));
+    assert!(store.put(&object).is_err(), "a directory is not the object");
+    assert!(staged(&root.0).is_empty());
+    let path = blocked.borrow().clone().expect("the rename was reached");
+    fs::remove_dir(path).expect("cleared");
+    store.put(&object).expect("published");
+    assert_eq!(store.get(object.id()).ok().flatten(), Some(object));
+}
