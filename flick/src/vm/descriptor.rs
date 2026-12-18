@@ -56,9 +56,9 @@ fn vm_options() -> Vec<OptionDescriptor> {
             ValueKind::Text,
             false,
             Some("dev"),
-            &["server", "client", "dev"],
+            &["server", "client", "mobile", "dev"],
             &[Verb::Build, Verb::Run, Verb::Test],
-            "VM distribution to require: server, client or dev (default).",
+            "VM distribution to require: server, client, mobile or dev (default).",
         ),
         opt(
             "exe",
@@ -254,13 +254,11 @@ pub(crate) fn descriptor() -> Descriptor {
 
 #[cfg(feature = "vm")]
 pub(super) fn parse_exec_tier(options: &ResolvedOptions) -> Result<VmExecTier, Diagnostic> {
-    Ok(
-        match super::tier_from_options(options.get("tier"), options.get("native"), None)? {
-            VmTier::Reference => VmExecTier::Reference,
-            VmTier::Engine => VmExecTier::Engine,
-            VmTier::EngineNative => VmExecTier::EngineNative,
-        },
-    )
+    Ok(match super::tier_from_options(options, None, None)? {
+        VmTier::Reference => VmExecTier::Reference,
+        VmTier::Engine => VmExecTier::Engine,
+        VmTier::EngineNative => VmExecTier::EngineNative,
+    })
 }
 
 #[cfg(feature = "vm")]

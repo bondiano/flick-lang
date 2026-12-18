@@ -148,16 +148,33 @@ fn invalid_tier(raw: &str, flag: &str, span: Option<Span>) -> Diagnostic {
 /// Resolves the `tier` and `native` options of `flick/vm`; `span` locates a
 /// tier written in `flick.toml`.
 #[cfg(any(test, feature = "vm"))]
-pub(crate) fn tier_from_options(
-    tier: Option<&str>,
-    native: Option<&str>,
+fn tier_from_options(
+    options: &options::ResolvedOptions,
+    cli_tier: Option<&str>,
     span: Option<Span>,
 ) -> Result<VmTier, Diagnostic> {
-    let native = native.map(|value| value == "on");
-    match tier {
-        None => Ok(native.map_or_else(VmTier::default_tier, VmTier::engine)),
-        Some(raw) => VmTier::select(raw, native).ok_or_else(|| invalid_tier(raw, "--tier", span)),
+    let native = options.get("native").map(|value| value == "on");
+    let tier = match cli_tier.or_else(|| options.get("tier")) {
+        None => native.map_or_else(VmTier::default_tier, VmTier::engine),
+        Some(raw) => VmTier::select(raw, native).ok_or_else(|| {
+            if cli_tier.is_some() {
+                invalid_tier(raw, "--vm-tier", None)
+            } else {
+                invalid_tier(raw, "--tier", span)
+            }
+        })?,
+    };
+    if tier == VmTier::EngineNative && options.get("runtime") == Some("mobile") {
+        if native == Some(true) {
+            return Err(Diagnostic::new(
+                codes::P012,
+                Severity::Error,
+                "VM runtime `mobile` does not support `--native on`; use `--native off`",
+            ));
+        }
+        return Ok(VmTier::Engine);
     }
+    Ok(tier)
 }
 
 /// Whether the effective target for this command is `vm`.
@@ -193,12 +210,6 @@ fn resolved_tier(
     project: Option<&Project>,
     resolved: &options::ResolvedOptions,
 ) -> Result<VmTier, Vec<Diagnostic>> {
-    let native = resolved.get("native");
-    if let Some(raw) = cli_tier {
-        let native = native.map(|value| value == "on");
-        return VmTier::select(raw, native)
-            .ok_or_else(|| vec![invalid_tier(raw, "--vm-tier", None)]);
-    }
     // A tier from `--tier` has no span; one from `flick.toml` points at its value.
     let span = if backend_options.contains_key("tier") {
         None
@@ -208,7 +219,7 @@ fn resolved_tier(
             .and_then(|table| table.get("tier"))
             .map(|entry| entry.value_span)
     };
-    tier_from_options(resolved.get("tier"), native, span).map_err(|diag| vec![diag])
+    tier_from_options(resolved, cli_tier, span).map_err(|diag| vec![diag])
 }
 
 #[cfg(feature = "vm")]

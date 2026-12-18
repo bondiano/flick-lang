@@ -17,6 +17,8 @@ default = ["dist-dev"]
 # Keep these additive so custom combinations and --all-features still work.
 dist-server = ["native-host", "record-shapes", "http", "ffi", "native-regions"]
 dist-client = ["native-host", "record-shapes", "ffi", "native-regions", "window"]
+# The embedding app owns the display, input and platform callbacks.
+dist-mobile = ["record-shapes"]
 dist-dev = ["native-host", "record-shapes", "http", "ffi", "native-regions", "window"]
 graphics = ["native-host", "flick-vm-host?/graphics"]
 window = ["graphics", "flick-vm-host?/window"]

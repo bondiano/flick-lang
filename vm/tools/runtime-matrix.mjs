@@ -55,7 +55,7 @@ async function probeListener(runtime, args) {
 
 async function probeImages(command, args, distribution, { pure, listener }) {
   assert.equal(run(command, [...args, pure]), "");
-  if (distribution !== "client") {
+  if (distribution === "server" || distribution === "dev") {
     await probeListener(command, [...args, listener]);
     return;
   }
@@ -63,7 +63,7 @@ async function probeImages(command, args, distribution, { pure, listener }) {
   assert.equal(denied.status, 1, denied.stderr);
   assert.equal(denied.stdout, "");
   assert.match(denied.stderr, /http-listener/);
-  assert.match(denied.stderr, /client/);
+  assert(denied.stderr.includes(distribution), denied.stderr);
 }
 
 // These probes stop at service or permission checks and need no display.
@@ -83,15 +83,21 @@ function inspect(runtime, distribution, features) {
   assert.deepEqual(info.tiers, ["reference", "engine"]);
   assert.equal(info.platform.os, { darwin: "macos", win32: "windows" }[process.platform] ?? process.platform);
   assert.equal(info.platform.arch, { arm64: "aarch64", x64: "x86_64" }[process.arch] ?? process.arch);
-  assert.equal(features.includes("http"), distribution !== "client");
+  const listener = distribution === "server" || distribution === "dev";
+  const window = distribution === "client" || distribution === "dev";
+  const mobile = distribution === "mobile";
+  assert.equal(features.includes("http"), listener);
+  assert.equal(features.includes("native-regions"), !mobile);
+  assert.equal(features.includes("native-host"), !mobile);
+  assert.equal(features.includes("ffi"), !mobile);
   assert.deepEqual(features.filter(f => f.startsWith("dist-")), ["dist-" + distribution]);
-  const services = ["native-host", "host-bridge"];
+  const services = mobile ? [] : ["native-host", "host-bridge"];
   for (const feature of ["graphics", "window"]) {
-    assert.equal(features.includes(feature), distribution !== "server");
+    assert.equal(features.includes(feature), window);
   }
-  if (distribution !== "server") services.push("graphics", "window", "input");
-  if (distribution !== "client") services.push("http-listener");
-  if (process.platform !== "win32") services.push("native-ffi");
+  if (window) services.push("graphics", "window", "input");
+  if (listener) services.push("http-listener");
+  if (!mobile && process.platform !== "win32") services.push("native-ffi");
   assert.deepEqual(info.services.sort(), services.sort());
   console.log(distribution, info.services.join(", "));
   return [info.host_abi, info.compiler_hash, info.image_format, info.memory_ir_hash];
@@ -134,13 +140,16 @@ try {
     assert(result.stderr.includes(dist));
   }
   let contract;
-  for (const dist of ["server", "client", "dev"]) {
+  for (const dist of ["server", "client", "mobile", "dev"]) {
     const { staged: runtime, features } = build("flick-vm", join(stage, "runtimes", dist),
       ["--no-default-features", "--features", "dist-" + dist]);
     const current = inspect(runtime, dist, features);
-    if (dist === "server") {
-      checkRefusal(runtime, ["run", windowImage], ["server", "does not provide service", "Vm."]);
-      checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], ["server", "Vm."], demo);
+    if (dist === "mobile") {
+      checkRefusal(runtime, ["run", "--native", "on", pure], [dist, "--native on"]);
+    }
+    if (dist === "server" || dist === "mobile") {
+      checkRefusal(runtime, ["run", windowImage], [dist, "does not provide service", "Vm."]);
+      checkRefusal(flick, ["build", "--offline", "--runtime", dist, "--exe"], [dist, "Vm."], demo);
     } else {
       for (const cap of ["graphics", "window", "input"]) {
         checkRefusal(runtime, ["run", "--deny", cap, windowImage], ["denied", cap]);

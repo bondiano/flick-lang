@@ -110,6 +110,33 @@ fn server_has_no_graphics_or_window_stack() {
 }
 
 #[test]
+fn mobile_embedding_uses_no_desktop_services_or_native_codegen() {
+    for target in [
+        "aarch64-apple-ios",
+        "aarch64-apple-ios-sim",
+        "aarch64-linux-android",
+    ] {
+        let deps = collect_runtime_deps(
+            "flick-vm-c",
+            &[
+                "--target",
+                target,
+                "--no-default-features",
+                "--features",
+                "dist-mobile",
+            ],
+        );
+        assert!(deps.contains("flick-vm"));
+        for &name in FORBIDDEN_WASM_DEPS.iter().chain(NATIVE_GRAPHICS) {
+            assert!(
+                !deps.contains(name),
+                "{target} unexpectedly depends on {name}"
+            );
+        }
+    }
+}
+
+#[test]
 fn graphics_and_window_stacks_are_feature_scoped() {
     for feature in ["graphics", "dist-client", "dist-dev"] {
         let deps = collect_runtime_deps(

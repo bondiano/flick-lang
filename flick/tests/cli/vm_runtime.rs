@@ -40,6 +40,59 @@ fn rejected(out: &Output) {
 }
 
 #[test]
+fn mobile_accepts_console_images_and_refuses_native_code_and_listeners() {
+    let manifest = format!("{APP}\n[build]\ntarget = \"vm\"\n[target.vm]\nruntime = \"mobile\"\n");
+    let dir = project(
+        "vm_mobile",
+        &[
+            ("flick.toml", &manifest),
+            (
+                "src/App/Main.fl",
+                r#"module App.Main exposing (main)
+import Host
+import Platform
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line "mobile"
+"#,
+            ),
+        ],
+    );
+    let built = flick_no_path(&dir, &["build", "--out-dir", "out"]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    for tier in ["engine", "reference"] {
+        let run = flick_no_path(
+            &dir,
+            &["run", "--vm-tier", tier, "--verbose", "out/main.fvm"],
+        );
+        assert!(run.status.success(), "{}", stderr(&run));
+        assert!(stderr(&run).contains("VM runtime: mobile"));
+        assert_eq!(stdout(&run), "mobile\n");
+    }
+    for verb in ["build", "run"] {
+        let result = flick_no_path(&dir, &[verb, "--native", "on"]);
+        assert!(!result.status.success());
+        assert!(
+            stderr(&result).contains("mobile") && stderr(&result).contains("--native on"),
+            "{}",
+            stderr(&result)
+        );
+    }
+    let dir = project(
+        "vm_mobile_listener",
+        &[("flick.toml", APP), ("src/App/Main.fl", LISTENER)],
+    );
+    let listener = flick_no_path(&dir, &["run", "--target", "vm", "--runtime", "mobile"]);
+    assert!(!listener.status.success());
+    assert_eq!(stdout(&listener), "");
+    assert!(
+        stderr(&listener).contains("http-listener") && stderr(&listener).contains("mobile"),
+        "{}",
+        stderr(&listener)
+    );
+}
+
+#[test]
 fn runtime_rejects_source_before_main() {
     let dir = project(
         "vm_client_standalone",

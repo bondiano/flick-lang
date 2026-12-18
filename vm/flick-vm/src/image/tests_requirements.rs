@@ -219,6 +219,29 @@ fn initialized_layers_and_snapshotted_closures_are_admission_roots() {
 }
 
 #[test]
+fn mobile_rejects_desktop_services_even_in_a_dev_build() {
+    use crate::runtime::{Distribution, Runtime, Service};
+    use HostServiceIntrinsic as H;
+    let mobile = Runtime::select(Distribution::Mobile).expect("mobile");
+    for (host, service) in [
+        (H::HttpClose, Service::HttpListener),
+        (H::GraphicsClose, Service::Graphics),
+        (H::WindowClose, Service::Window),
+        (H::InputPoll, Service::Input),
+    ] {
+        let image = image_with_service("tag", host);
+        image
+            .check_runtime(mobile, &Name::new("App", "tag"))
+            .expect("unreachable");
+        let err = image
+            .check_runtime(mobile, &Name::new("App", "make_adder"))
+            .expect_err("missing service");
+        assert_eq!(err.service, service);
+        assert_eq!(err.distribution, Distribution::Mobile);
+    }
+}
+
+#[test]
 fn graphics_requirements_survive_image_roundtrip_and_server_rejects_before_main() {
     use crate::runtime::{Distribution, Runtime, Service};
     use HostServiceIntrinsic as H;

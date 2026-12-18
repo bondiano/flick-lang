@@ -24,21 +24,22 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 ### Choosing a runtime
 
-The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. Choose the build profile, execution tier, native acceleration and sandbox grants independently.
+The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. The runtime limits the available services and acceleration. Select the build profile, execution tier and sandbox grants separately.
 
 | Runtime | Cargo feature | Services |
 | - | - | - |
 | `server` | `dist-server` | HTTP listener and worker threads. Runs without a display. |
 | `client` | `dist-client` | Graphics, windows, input and outbound networking. No HTTP listener. |
-| `dev` | `dist-dev` | Both service sets. The CLI provides the REPL, debugger, hot swap and opt-in attach. |
+| `mobile` | `dist-mobile` | Embedded VM for iOS and Android. The app supplies drawing and touch input. |
+| `dev` | `dist-dev` | Server and client services. The CLI provides the REPL, debugger, hot swap and opt-in attach. |
 
-All three builds include Reference, the Engine, native regions and, on Unix, C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach.
+All four builds include Reference and the Engine. The `server`, `client` and `dev` builds also include native regions and, on Unix, C FFI. SQLite is opt-in. Opening a database without SQLite returns `Unavailable`. The embedded CLI supports package plugins when running source in `dev`. Standard standalone builds omit `vm-plugins`, and images contain no package components. Runtime selection does not add plugin linking to tests, REPL or attach.
 
 Outbound `Http.FetchClient` calls use the existing Node.js 24 bridge and its worker files from the checkout. Run such an image with `flick-vm run --tier reference app.fvm` in an unrestricted sandbox. An explicit Engine selection never switches to Reference. A standalone Quickbin requires a program free of bridge dependencies. Pure applications and the native HTTP listener run without Node.js.
 
 The embedded VM also enforces the selected service set on image loads, REPL evaluation and hot swap. Granting `net` cannot add an HTTP listener to a client. A server still respects a sandbox denial of `net`. A device error occurs separately when an available service tries to open a device.
 
-Build each distribution in a separate Cargo invocation with one `dist-*` feature. Copy `flick-vm` into the selected distribution's directory before building the next one. Mixed features can yield a `custom` build. Run `just vm-runtime-matrix` to check all three. The `--runtime-info` flag prints version 1 JSON with the platform, image format, host ABI, compatibility hashes, services and execution modes. It does not start an application, probe hardware or inspect permissions.
+Build each distribution in a separate Cargo invocation with one `dist-*` feature. Copy `flick-vm` into the selected distribution's directory before building the next one. Mixed features can yield a `custom` build. Run `just vm-runtime-matrix` to check all four distributions on the build host. The `--runtime-info` flag prints version 1 JSON with the platform, image format, host ABI, compatibility hashes, services and execution modes. It does not start an application, probe hardware or inspect permissions.
 
 ```sh
 cargo build -p flick-vm --bin flick-vm --no-default-features --features dist-client
@@ -46,6 +47,24 @@ target/debug/flick-vm --runtime-info
 flick run --target vm --runtime client
 FLICK_VM_BIN="$PWD/target/debug/flick-vm" flick build --target vm --runtime client --exe
 ```
+
+### Embedding on iOS and Android
+
+[Starloom](https://github.com/bondiano/flick-lang/tree/main/examples/vm-mobile) is a game written entirely in Flick. You can connect the stars in one continuous stroke or tap them individually. One module exports `viewport`, `init`, `update` and `view`. The VM keeps the model and calls `view` to get a list of `Vm.Canvas` drawing commands. The iOS and Android views draw the cached frame with platform APIs.
+
+The [mobile host](https://github.com/bondiano/flick-lang/tree/main/vm/mobile) passes single-finger events from `Vm.Touch` to `update` in logical coordinates. A tap produces `Tap x y`. A drag starts with `DragStart x y` at the original press, continues with `DragMove x y` and finishes with `DragEnd x y` or `DragCancel`. The release position can differ from the last move. Check the segment between samples to catch targets crossed during fast drags.
+
+Run `just vm-mobile test` from the repository root to test all four levels and the host without mobile SDKs. After installing the platform toolchains, run `just vm-mobile both` to build an iOS Simulator app and an ARM64 Android APK under `target/mobile/starloom/`. The build verifies that both contain the same `main.fvm`. To package a different Flick library, pass its project directory and app name, for example `just vm-mobile both vm/mobile/tests/probe Counter`.
+
+To embed Flick in your own app, build the image once and compile the C library for each target you need. Install the corresponding Rust targets and configure Xcode or the Android NDK first. Use `aarch64-apple-ios` for a physical iPhone.
+
+```sh
+flick build --project examples/vm-mobile --target vm --runtime mobile --out-dir target/vm-mobile/image
+cargo rustc --locked -p flick-vm-c --lib --features dist-mobile --target aarch64-apple-ios-sim --crate-type staticlib
+cargo rustc --locked -p flick-vm-c --lib --features dist-mobile --target aarch64-linux-android --crate-type staticlib
+```
+
+`--runtime mobile` checks the image against the mobile service set. The Engine interprets bytecode and rejects `--native on`. Reference ignores the flag. The Cargo feature `dist-mobile` on `flick-vm-c` enables `flick-vm/dist-mobile` with `record-shapes`. It omits the native OS host, HTTP listener, Node.js bridge, VM plugins, dynamic C FFI and JIT. The C embedding API remains available. The app owns the window and input loop, so images that require `Vm.Window`, `Vm.Graphics` or `Vm.Input` fail the service check.
 
 ### Manifest options (`[target.vm]`)
 
@@ -79,9 +98,9 @@ deny-capability = []
 
 | Key | CLI flag (`verb`) | Values | Default |
 | - | - | - | - |
-| `runtime` | `--runtime` (`build`, `run`, `test`, `repl`) | `"server"`, `"client"`, `"dev"` | `"dev"` |
+| `runtime` | `--runtime` (`build`, `run`, `test`, `repl`) | `"server"`, `"client"`, `"mobile"`, `"dev"` | `"dev"` |
 | `tier` | `--tier` (`build`, `run`, `test`), `--vm-tier` (`run`, `test`, `repl`) | `"reference"`, `"engine"` | `"engine"` (`"reference"` in `repl`) |
-| `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `true` with `native-regions`, else `false` |
+| `native` | `--native on\|off` (`build`, `run`, `test`) | boolean; the Engine only, Reference ignores it | `false` for `mobile`, otherwise `true` with `native-regions` and `false` without it |
 | `exe` | `--exe` (`build`) | boolean | `false` |
 | `capabilities` | `--capabilities` (`build`, `run`) | `"all"`, `"pure"`, `"untrusted"` | `"all"` |
 | `allow-capability` | `--allow-capability` (`build`, `run`, repeatable) | list of `fs`, `net`, `process`, `env`, `clock`, `random`, `ffi`, `plugins`, `graphics`, `window`, `input` | `[]` |

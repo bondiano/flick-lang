@@ -334,6 +334,12 @@ vm-embed: e2e-compiler
     cc -std=c99 -Wall -Wextra -Werror -I vm/c/include examples/embed-c/main.c "${CARGO_TARGET_DIR:-target}/debug/libflick_vm_c.a" -lpthread -ldl -lm -o target/embed-examples/c/embed-c-host
     ./target/embed-examples/c/embed-c-host target/embed-examples/c/Game.Score.fvm
     cargo test -p flick-vm-c
+    FLICK_BIN="{{flick}}" vm/mobile/build.sh test examples/vm-mobile Starloom
+
+# Build any Flick mobile library with the common iOS and Android hosts.
+vm-mobile platform="both" project="examples/vm-mobile" name="Starloom":
+    cargo build --locked -p flick --bin flick
+    vm/mobile/build.sh {{quote(platform)}} {{quote(project)}} {{quote(name)}}
 
 # Verify `flick-vm-wasm` in Node: `tests/language` corpus parity against Reference,
 # cooperative stepping / abandon() (AC 3), JS host callbacks, and .fvm round-trip

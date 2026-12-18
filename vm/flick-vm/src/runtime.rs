@@ -15,6 +15,7 @@ pub enum Distribution {
     Server = 1,
     Client = 2,
     Dev = 3,
+    Mobile = 4,
 }
 
 impl fmt::Display for Distribution {
@@ -24,6 +25,7 @@ impl fmt::Display for Distribution {
             Self::Server => "server",
             Self::Client => "client",
             Self::Dev => "dev",
+            Self::Mobile => "mobile",
         })
     }
 }
@@ -36,8 +38,9 @@ impl FromStr for Distribution {
             "server" => Ok(Self::Server),
             "client" => Ok(Self::Client),
             "dev" => Ok(Self::Dev),
+            "mobile" => Ok(Self::Mobile),
             _ => Err(format!(
-                "invalid VM runtime `{name}`; expected server, client or dev"
+                "invalid VM runtime `{name}`; expected server, client, mobile or dev"
             )),
         }
     }
@@ -103,6 +106,14 @@ pub struct Runtime {
 }
 
 impl Runtime {
+    // Touch and drawing arrive through the embedding API. The mobile app
+    // does not supply the desktop VM's built-in window or input services.
+    const MOBILE: Self = Self {
+        distribution: Distribution::Mobile,
+        services: 0,
+        native_regions: false,
+    };
+
     #[must_use]
     pub const fn compiled() -> Self {
         #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
@@ -123,14 +134,20 @@ impl Runtime {
             cfg!(feature = "dist-server"),
             cfg!(feature = "dist-client"),
             cfg!(feature = "dist-dev"),
+            cfg!(feature = "dist-mobile"),
         ) {
-            (true, false, false) if http && !plugins && !graphics && !window => {
+            (true, false, false, false) if http && !plugins && !graphics && !window => {
                 Distribution::Server
             }
-            (false, true, false) if native && !http && !plugins && graphics && window => {
+            (false, true, false, false) if native && !http && !plugins && graphics && window => {
                 Distribution::Client
             }
-            (false, false, true) if http && graphics && window => Distribution::Dev,
+            (false, false, true, false) if http && graphics && window => Distribution::Dev,
+            (false, false, false, true)
+                if !native && !plugins && !native::is_native_regions_enabled() =>
+            {
+                Distribution::Mobile
+            }
             _ => Distribution::Custom,
         };
         let mut services = 0;
@@ -173,6 +190,9 @@ impl Runtime {
     /// Restrict the embedded runtime to a production surface. Never grant a
     /// service that this process cannot supply.
     pub fn select(distribution: Distribution) -> Result<Self, String> {
+        if distribution == Distribution::Mobile {
+            return Ok(Self::MOBILE);
+        }
         let mut runtime = Self::compiled();
         if distribution == Distribution::Custom {
             return Ok(runtime);
@@ -206,6 +226,9 @@ impl Runtime {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_stamp([id, lo, hi, native]: [u8; 4]) -> Option<Self> {
+        if id == Distribution::Mobile as u8 {
+            return ([id, lo, hi, native] == Self::MOBILE.stamp()).then_some(Self::MOBILE);
+        }
         let services = u16::from_le_bytes([lo, hi]);
         let distribution = [
             Distribution::Custom,
@@ -272,6 +295,28 @@ mod tests {
     use super::{Distribution, Runtime, Service};
 
     #[test]
+    fn mobile_has_no_builtin_services_or_native_regions() {
+        let mobile = Runtime::select("mobile".parse().expect("mobile name")).expect("mobile");
+        assert_eq!(mobile.distribution, Distribution::Mobile);
+        assert_eq!(mobile.distribution.to_string(), "mobile");
+        assert_eq!(mobile.inventory()["distribution"], "mobile");
+        assert_eq!(mobile.stamp(), [4, 0, 0, 0]);
+        #[cfg(all(
+            feature = "dist-mobile",
+            not(any(
+                feature = "native-host",
+                feature = "vm-plugins",
+                feature = "native-regions"
+            ))
+        ))]
+        assert_eq!(Runtime::compiled(), mobile);
+        assert_eq!(Runtime::from_stamp(mobile.stamp()), Some(mobile));
+        for invalid in [[4, 1, 0, 0], [4, 0, 1, 0], [4, 0, 0, 1]] {
+            assert_eq!(Runtime::from_stamp(invalid), None);
+        }
+    }
+
+    #[test]
     fn inventory_reports_compiled_services_and_select_never_adds_one() {
         let runtime = Runtime::compiled();
         assert_eq!(Runtime::from_stamp(runtime.stamp()), Some(runtime));
@@ -322,6 +367,9 @@ mod tests {
     }
 
     #[cfg(any(
+        all(feature = "dist-mobile", feature = "native-host"),
+        all(feature = "dist-mobile", feature = "native-regions"),
+        all(feature = "dist-mobile", feature = "vm-plugins"),
         all(feature = "dist-server", feature = "vm-plugins"),
         all(feature = "dist-server", feature = "graphics"),
         all(feature = "dist-client", feature = "vm-plugins"),

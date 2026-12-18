@@ -1,0 +1,166 @@
+module Game.StarloomTest
+
+import Test exposing (expect, to)
+import Vm.Canvas exposing (Command(..))
+import Vm.Touch exposing (Touch(..))
+import Game.Starloom exposing (Model, init, viewport, update, view)
+
+labels : List Command -> List String
+let labels commands =
+  List.filter_map
+    (fun command ->
+      match command with
+      | Label _ _ _ _ _ text -> Some text
+      | _ -> None
+    )
+    commands
+
+is_star : Command -> Bool
+let is_star command =
+  match command with
+  | Ring _ _ 19 _ _ -> true
+  | _ -> false
+
+has_preview : List Command -> Bool
+let has_preview commands =
+  List.any
+    (fun command ->
+      match command with
+      | Line 180 191 146 222 _ _ -> true
+      | _ -> false
+    )
+    commands
+
+/// One press and one release for the entire constellation.
+draw : Model -> List (Int, Int) -> Model
+let draw model path =
+  follow : Model -> List (Int, Int) -> Model
+  let rec follow current points =
+    match points with
+    | [] -> current
+    | [(x, y)] -> update (DragEnd x y) current
+    | [(x, y), ...rest] -> follow (update (DragMove x y) current) rest
+  match path with
+  | [] -> model
+  | [(x, y), ...rest] -> follow (update (DragStart x y) model) rest
+
+/// Drive only the public touch and drawing interface, including the advance button.
+solve : Model -> String -> List (Int, Int) -> String ->{; Test.AssertionFailed} Model
+let solve model title path button =
+  let total = List.length path
+  walk : Model -> Int -> List (Int, Int) ->{; Test.AssertionFailed} Model
+  let rec walk current count remaining =
+    let commands = view current
+    let text = labels commands
+    expect text |> to.contain title
+    expect text |> to.contain "\{count}  /  \{total}"
+    expect (List.length (List.filter is_star commands)) |> to.equal total
+    match remaining with
+    | [] ->
+      expect text |> to.contain button
+      update (Tap 180 653) current
+    | [(x, y), ...rest] -> walk (update (Tap x y) current) (count + 1) rest
+  let dragged = draw model path
+  expect (labels (view dragged)) |> to.contain button
+  let tapped = walk model 0 path
+  expect (labels (view (update (Tap 180 653) dragged))) |> to.equal (labels (view tapped))
+  tapped
+
+suite "Starloom" {
+  test "a live line follows the finger and disappears on lift or cancellation" {
+    let active = init () |> update (DragStart 180 191) |> update (DragMove 146 222)
+    expect (has_preview (view active)) |> to.equal true
+    expect (has_preview (view (update (DragEnd 146 222) active))) |> to.equal false
+    let cancelled = update DragCancel active |> update (DragMove 64 294) |> update (DragEnd 64 294)
+    expect (has_preview (view cancelled)) |> to.equal false
+    expect (labels (view cancelled)) |> to.contain "1  /  5"
+    let resumed = draw cancelled [(180, 191), (64, 294)]
+    expect (labels (view resumed)) |> to.contain "2  /  5"
+    expect (labels (view (update (Tap 106 653) resumed))) |> to.contain "1  /  5"
+  }
+
+  test "crossings count in travel order even when samples skip star centers" {
+    let hourglass = { ...init (); level = 3 }
+    let across = draw hourglass [(299, 201), (28, 201)]
+    expect across.trail |> to.equal [0, 1, 2]
+    let near_miss = draw hourglass [(299, 201), (299, 236), (28, 236)]
+    expect near_miss.trail |> to.equal [2]
+  }
+
+  test "dragging cannot revisit stars, jump gaps or trigger buttons" {
+    let one = draw (init ()) [(180, 191), (181, 190), (180, 191), (116, 500)]
+    expect one.trail |> to.equal [0]
+    let two = draw one [(180, 191), (64, 294), (180, 191)]
+    expect two.trail |> to.equal [1, 0]
+    expect (draw two [(106, 653), (254, 653)]).trail |> to.equal [1, 0]
+    expect (draw two [(64, 294), (64, 653), (106, 653)]).trail |> to.equal [1, 0]
+  }
+
+  test "finishing a stroke over Next requires a separate tap to advance" {
+    let done =
+      draw (init ()) [(180, 191), (64, 294), (296, 294), (180, 418), (116, 500), (180, 653)]
+    expect (labels (view done)) |> to.contain "5  /  5"
+    expect (labels (view (update (Tap 180 653) done))) |> to.contain "The Crown"
+  }
+
+  test "taps outside stars, repeated taps and disconnected moves never add a star" {
+    expect (viewport ()) |> to.equal (360, 720)
+    let empty = init () |> update (Tap (-1) 200) |> update (Tap 10 10)
+    expect (labels (view empty)) |> to.contain "0  /  5"
+    let one = empty |> update (Tap 180 191) |> update (Tap 180 191)
+    expect (labels (view one)) |> to.contain "1  /  5"
+    let missed = labels (view (update (Tap 116 500) one))
+    expect missed |> to.contain "Choose a connected, unlit star."
+    expect missed |> to.contain "1  /  5"
+  }
+
+  test "undo backs out of a dead end and restart clears the trail" {
+    let blocked =
+      init ()
+      |> update (Tap 180 191)
+      |> update (Tap 64 294)
+      |> update (Tap 180 418)
+      |> update (Tap 116 500)
+    expect (labels (view blocked)) |> to.contain "Dead end. Undo a move."
+    let undone = update (Tap 106 653) blocked
+    expect (labels (view undone)) |> to.contain "3  /  5"
+    expect (labels (view (update (Tap 254 653) undone))) |> to.contain "0  /  5"
+  }
+
+  test "every constellation can be completed and replayed" {
+    let next = "Next constellation"
+    let crown =
+      solve (init ()) "The Kite" [(180, 191), (64, 294), (296, 294), (180, 418), (116, 500)] next
+    let hourglass =
+      solve
+        crown
+        "The Crown"
+        [(51, 238), (108, 338), (180, 192), (252, 338), (309, 238), (249, 456), (111, 456)]
+        next
+    let swan =
+      solve
+        hourglass
+        "The Hourglass"
+        [(61, 201), (180, 201), (299, 201), (180, 341), (61, 481), (180, 481), (299, 481)]
+        next
+    let replay =
+      solve
+        swan
+        "The Swan"
+        [
+          (52, 200),
+          (134, 200),
+          (180, 317),
+          (61, 281),
+          (97, 397),
+          (180, 493),
+          (180, 395),
+          (262, 397),
+          (299, 255),
+        ]
+        "Play again"
+    let first = labels (view replay)
+    expect first |> to.contain "The Kite"
+    expect first |> to.contain "0  /  5"
+  }
+}

@@ -39,6 +39,40 @@ typedef struct flick_config flick_config_t;
 typedef struct flick_fn flick_fn_t;
 typedef struct flick_val flick_val_t;
 
+#ifdef FLICK_VM_MOBILE
+/* Available with flick-vm-c's dist-mobile feature. Use one handle per view
+ * on its UI thread. The image is borrowed only during construction. Exactly
+ * one module must export viewport, init, update and view. */
+typedef struct flick_mobile flick_mobile_t;
+flick_mobile_t *flick_mobile_new(const uint8_t *bytes, size_t length);
+/* An out-of-bounds tap is ignored. A failed update keeps the prior frame. */
+bool flick_mobile_tap(flick_mobile_t *game, int32_t x, int32_t y);
+/* Send one pointer in logical viewport units. Cancel on interruption,
+ * multitouch or a coordinate transform change. The VM recognizes taps
+ * and drags, so don't also call flick_mobile_tap for these contacts. */
+enum {
+    FLICK_MOBILE_DOWN = 0, FLICK_MOBILE_MOVE = 1,
+    FLICK_MOBILE_UP = 2, FLICK_MOBILE_CANCEL = 3
+};
+enum {
+    FLICK_MOBILE_ERROR = -1, FLICK_MOBILE_IDLE = 0,
+    FLICK_MOBILE_CHANGED = 1, FLICK_MOBILE_TAPPED = 2
+};
+int32_t flick_mobile_pointer(flick_mobile_t *game, int32_t phase, int32_t x, int32_t y);
+/* Borrowed until tap, a non-idle pointer result, or free. NULL on invalid arguments.
+ * The native views and runtime ship together. The buffer starts with the
+ * logical width and height, then commands until the end of the buffer.
+ * Each command contains op, x, y, a, b, size, ARGB, UTF-8 byte length,
+ * followed by exactly that many bytes without padding or terminator.
+ * All words are little-endian 32-bit integers, possibly unaligned.
+ *   0 disk   (x,y) radius a          1 ring   as disk, stroke size
+ *   2 line   (x,y) to (a,b), size    3 box    (x,y) w=a h=b radius=size
+ *   4 label  center (x,y), font size a, style b (regular, bold, serif bold)
+ *   5 sky    y to b, ARGB to RGB size   6 glow  (x,y) radius a */
+const uint8_t *flick_mobile_frame(const flick_mobile_t *game, size_t *len);
+void flick_mobile_free(flick_mobile_t *game);
+#endif
+
 /* Stable C status codes. */
 typedef enum flick_status {
     FLICK_OK = 0,

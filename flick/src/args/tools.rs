@@ -119,7 +119,7 @@ pub struct ReplArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
-    /// Restrict local VM services to `server`, `client` or `dev`.
+    /// Restrict local VM services to `server`, `client`, `mobile` or `dev`.
     #[arg(long, value_name = "RUNTIME", conflicts_with_all = ["attach", "connect"])]
     pub runtime: Option<String>,
 
