@@ -6,6 +6,14 @@ break programs.
 
 ## Unreleased
 
+- A hot intrinsic of a VM plugin may take records of `Int`s: a native
+  region passes each record's fields, in the order of their labels, as
+  `i32` parameters of the plugin's core wasm function, without crossing into
+  the component.
+- A VM plugin function may take a record whose fields are `Unit`, `Bool`,
+  integers or floats: the plugin declares it as the compiler shows it and
+  gets its fields one by one, sorted by label, on both tiers. The sample
+  `vm/tests/plugin-bytes` binds `mix : Mix -> Bytes -> Bytes` directly.
 - `flick build --target vm --store <dir>` pins each entry's program and its
   image in a content store and prints its root; `flick run --target vm
   --store <dir> --program <root>` runs that program from the store alone,

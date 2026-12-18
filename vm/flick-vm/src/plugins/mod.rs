@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use buffers::PluginBuffers;
 
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
-use crate::engine::native::region::hot::HotFunction;
+use crate::engine::native::region::hot::{HotFunction, HotParam};
 use crate::sandbox::{Capability, CapabilitySet};
 
 pub use flick_vm_core::plugins_abi::{
@@ -203,7 +203,8 @@ impl Plugins {
     }
 }
 
-/// The core wasm of each intrinsic over `Int`s that ships one.
+/// The core wasm of each intrinsic over `Int`s and records of them that
+/// ships one.
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 fn load_hot(
     descriptor: &Descriptor,
@@ -219,16 +220,52 @@ fn load_hot(
         let Some(module) = host.hot_intrinsic_wasm(&intrinsic.name).map_err(refuse)? else {
             continue;
         };
-        let types: Vec<&str> = intrinsic.signature.split("->").map(str::trim).collect();
-        if types.iter().any(|ty| *ty != "Int") {
-            return Err(refuse(format!(
-                "a native region calls it on `Int`s, and it has type `{}`",
-                intrinsic.signature
-            )));
-        }
-        let function =
-            HotFunction::validate(module, &intrinsic.name, types.len() - 1).map_err(refuse)?;
+        let types = value_abi::arrow_parts(&intrinsic.signature);
+        let (result, params) = types.split_last().expect("a type at least");
+        let params = (result.trim() == "Int")
+            .then(|| params.iter().map(|ty| hot_param(ty.trim())).collect())
+            .flatten()
+            .ok_or_else(|| {
+                refuse(format!(
+                    "a native region calls it on `Int`s and records of them, and it has type `{}`",
+                    intrinsic.signature
+                ))
+            })?;
+        let function = HotFunction::validate(module, &intrinsic.name, params).map_err(refuse)?;
         functions.push((intrinsic.name.clone(), Arc::new(function)));
     }
     Ok(functions)
+}
+
+/// An argument a native region passes a hot intrinsic: an `Int`, or a
+/// record of them, its labels sorted as the record's fields cross.
+#[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
+fn hot_param(ty: &str) -> Option<HotParam> {
+    if ty == "Int" {
+        return Some(HotParam::Int);
+    }
+    let fields = ty.strip_prefix('{')?.strip_suffix('}')?;
+    let mut labels = Vec::new();
+    for field in fields.split(';').filter(|f| !f.trim().is_empty()) {
+        let (label, ty) = field.split_once(':')?;
+        (ty.trim() == "Int").then_some(())?;
+        labels.push(label.trim().to_owned());
+    }
+    labels.sort_unstable();
+    Some(HotParam::Record(labels))
+}
+
+#[cfg(all(test, feature = "native-regions", not(target_arch = "wasm32")))]
+mod tests {
+    use super::{HotParam, hot_param};
+
+    #[test]
+    fn a_hot_intrinsic_takes_ints_and_records_of_ints() {
+        assert_eq!(hot_param("Int"), Some(HotParam::Int));
+        let labels = vec!["height".to_owned(), "width".to_owned()];
+        let area = hot_param("{ width : Int; height : Int }");
+        assert_eq!(area, Some(HotParam::Record(labels)));
+        assert_eq!(hot_param("{ name : String }"), None);
+        assert_eq!(hot_param("Float"), None);
+    }
 }

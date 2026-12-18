@@ -749,12 +749,16 @@ the plugin. A `.fvm` image keeps the interfaces of exported names only, so a
 binding an image calls is exported. Values cross the boundary in the value ABI `flick.vm-plugin`
 0.1.0, a table of the form a backend's `descriptor.value-abi` has: `Unit`,
 `Bool`, the integers and floats and `String`, copied in and out, and
-`Bytes`, as buffers in the plugin's memory. Lists, tuples, records, variants
-and functions do not cross; a plugin whose signature names one is refused
-when it loads. A record crosses as its fields: the sample
+`Bytes`, as buffers in the plugin's memory. A record whose fields are
+`Unit`, `Bool`, integers or floats crosses as a parameter: the plugin
+declares it as the compiler shows it, its fields sorted by label, and gets
+its fields one by one in that order. The sample
 [`vm/tests/plugin-bytes`](https://github.com/bondiano/flick-lang/tree/main/vm/tests/plugin-bytes)
-binds `mix_fields : Bytes -> Int -> Int -> Int -> Bytes` and wraps it in
-`mix : Mix -> Bytes -> Bytes`.
+binds `mix : Mix -> Bytes -> Bytes`, which its plugin declares as
+`{ offset : Int; scale : Int; stride : Int } -> Bytes -> Bytes` and gets as
+three `Int`s and a buffer. Lists, tuples, variants, functions, records of
+other fields and records as results do not cross; a plugin whose signature
+names one is refused when it loads.
 
 A buffer, `{ handle, len }`, names bytes the plugin keeps. A call gets
 `bytes(buffer)` when the VM lends it bytes the program still holds: the
@@ -792,12 +796,16 @@ twice on the same input, refuses it when the two outputs differ, and checks
 what it returns with the bytecode verifier; either refusal names the plugin
 and the pass. Passes run in the order the plugins were loaded.
 
-An intrinsic over `Int`s may also ship as a core wasm module that exports
-it, which a native region of the Engine takes in as one of its own functions
-instead of crossing into the component. The module may define types,
-functions and exports only, so it computes and does nothing else; each call
-has a budget, and a call that spends it bails out to the interpreted Engine,
-which calls the component.
+An intrinsic over `Int`s and records of `Int`s may also ship as a core wasm
+module that exports it, which a native region of the Engine takes in as one
+of its own functions instead of crossing into the component. Its `i32`
+parameters are the `Int`s and each record's fields, in the order of their
+labels: the fixture's `hot_area : { height : Int; width : Int } -> Int`
+exports `hot_area (param i32 i32) (result i32)`, height first. The module may
+define types, functions and exports only, so it computes and does nothing
+else; each call has a budget, and a call that spends it bails out to the
+interpreted Engine, which calls the component. Byte buffers do not reach a
+hot intrinsic yet (#2182).
 
 A component is pinned as an official backend is: `component.wasm` beside
 `vm-plugin.json`, which records its id, version, sha256 and the range of
