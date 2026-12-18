@@ -22,6 +22,7 @@ mod arrows;
 pub(super) mod callbacks;
 mod kinds;
 mod omit;
+mod quantified_head;
 mod rows;
 mod set_names;
 mod sets;
@@ -436,7 +437,7 @@ impl Checker<'_> {
         let implicit: Vec<TyVar> = self.cx.tyvars.drain(mark + vars.len()..).collect();
         self.cx.tyvars.truncate(mark);
         self.cx.tyvars.extend(implicit);
-        match body {
+        let ty = match body {
             Type::Forall {
                 vars: inner,
                 constraints,
@@ -451,6 +452,11 @@ impl Checker<'_> {
                 constraints: Vec::new(),
                 body: Box::new(body),
             },
+        };
+        if *expected == Kind::Constraint {
+            quantified_head::flat_quantified(ty)
+        } else {
+            ty
         }
     }
 }

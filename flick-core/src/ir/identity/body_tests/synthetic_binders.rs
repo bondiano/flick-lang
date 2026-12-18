@@ -176,6 +176,7 @@ fn region_param_linkage_and_polymorphic_local_fun_invariants() {
             module: "Synthetic".to_owned(),
             class: "Eq".to_owned(),
             args: vec![tv.clone()],
+            quantified: None,
         };
         mk_value(
             "pf",

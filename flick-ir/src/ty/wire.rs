@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de, ser};
 
-use super::{Constraint, IrType, TypeRef};
+use super::{Constraint, IrType, Quantified, TypeRef};
 use crate::{Module, Stage};
 
 /// Wire-encoded form of [`IrType`] where every child type is a `u32` index
@@ -62,6 +62,57 @@ pub(crate) struct WireConstraint {
     pub class: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantified: Option<Box<WireQuantified>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct WireQuantified {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub vars: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub premises: Vec<WireConstraint>,
+}
+
+fn wire_constraint(
+    c: &Constraint,
+    table: &mut Vec<WireIrType>,
+    ids: &mut BTreeMap<TypeRef, u32>,
+) -> WireConstraint {
+    WireConstraint {
+        module: c.module.clone(),
+        class: c.class.clone(),
+        args: c.args.iter().map(|a| intern_wire(a, table, ids)).collect(),
+        quantified: c.quantified.as_ref().map(|q| {
+            Box::new(WireQuantified {
+                vars: q.vars.clone(),
+                premises: (q.premises.iter())
+                    .map(|p| wire_constraint(p, table, ids))
+                    .collect(),
+            })
+        }),
+    }
+}
+
+fn constraint_from_wire<E>(
+    c: WireConstraint,
+    at: &dyn Fn(u32) -> Result<TypeRef, E>,
+) -> Result<Constraint, E> {
+    let quantified = match c.quantified {
+        Some(q) => Some(Box::new(Quantified {
+            vars: q.vars,
+            premises: (q.premises.into_iter())
+                .map(|p| constraint_from_wire(p, at))
+                .collect::<Result<_, _>>()?,
+        })),
+        None => None,
+    };
+    Ok(Constraint {
+        module: c.module,
+        class: c.class,
+        args: c.args.into_iter().map(at).collect::<Result<_, _>>()?,
+        quantified,
+    })
 }
 
 enum DecodeState {
@@ -79,7 +130,9 @@ thread_local! {
 
 /// Builds the deterministic bottom-up wire table and lookup map for all
 /// [`TypeRef`]s reachable from `modules`.
-pub(crate) fn collect_table(modules: &[Module]) -> (Vec<WireIrType>, BTreeMap<TypeRef, u32>) {
+pub(crate) fn collect_table<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+) -> (Vec<WireIrType>, BTreeMap<TypeRef, u32>) {
     let mut table = Vec::new();
     let mut ids = BTreeMap::new();
     for module in modules {
@@ -132,11 +185,7 @@ fn intern_wire(ty: &TypeRef, table: &mut Vec<WireIrType>, ids: &mut BTreeMap<Typ
             vars: vars.clone(),
             constraints: constraints
                 .iter()
-                .map(|c| WireConstraint {
-                    module: c.module.clone(),
-                    class: c.class.clone(),
-                    args: c.args.iter().map(|a| intern_wire(a, table, ids)).collect(),
-                })
+                .map(|c| wire_constraint(c, table, ids))
                 .collect(),
             body: intern_wire(body, table, ids),
         },
@@ -217,17 +266,7 @@ pub(crate) fn decode_table<E: de::Error>(wire_types: Vec<WireIrType>) -> Result<
                 vars,
                 constraints: constraints
                     .into_iter()
-                    .map(|c| {
-                        Ok(Constraint {
-                            module: c.module,
-                            class: c.class,
-                            args: c
-                                .args
-                                .into_iter()
-                                .map(|a| get(&out, a, i))
-                                .collect::<Result<_, _>>()?,
-                        })
-                    })
+                    .map(|c| constraint_from_wire(c, &|a| get(&out, a, i)))
                     .collect::<Result<_, _>>()?,
                 body: get(&out, body, i)?,
             },

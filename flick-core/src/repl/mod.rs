@@ -7,6 +7,7 @@
 //! keeps the binding it saw. An expression is the value `it`. A phrase that
 //! fails leaves the session as it was.
 
+mod accepted_tests;
 mod analysis;
 mod buffer_check;
 mod check;
@@ -207,6 +208,10 @@ pub struct Session {
     /// normal phrase checks so unsaved/unreloaded/broken disk edits never leak
     /// into the live session before `:reload` commits.
     pinned_modules: BTreeMap<PathBuf, String>,
+    /// Where the host found the project's test files, which `:test` runs.
+    test_roots: Vec<PathBuf>,
+    /// The test files of the accepted revision, their text in `pinned_modules`.
+    accepted_tests: Vec<PathBuf>,
     /// Active focused module set by `:module <M>` (exposes its privates read-only).
     active_module: Option<String>,
     /// Per-committed-phrase private-view grants (`Repl.P<n> -> focused_module`)
@@ -269,6 +274,8 @@ impl Session {
             loaded_modules: BTreeMap::new(),
             project_revision: ProjectRevision::NONE,
             pinned_modules: BTreeMap::new(),
+            test_roots: Vec::new(),
+            accepted_tests: Vec::new(),
             active_module: None,
             focused_phrases: BTreeMap::new(),
             last_failed_reload_fingerprint: None,

@@ -16,8 +16,9 @@ use flick_core::implicit_packages::IMPLICIT_PACKAGES;
 use flick_core::ir;
 use flick_core::types;
 use flick_core::world::PerWorld;
-use flick_ir::Program;
+use flick_ir::{FileMap, ModuleView, Program, ProgramView};
 use serde::{Deserialize, Serialize};
+use serde_bytes::{ByteBuf, Bytes};
 
 use crate::fetch;
 use crate::saved;
@@ -198,7 +199,7 @@ fn preflight_path(stages_by_class: bool) -> Option<PathBuf> {
 
 fn saved_preflight(stages_by_class: bool) -> Option<BuiltinPreflight> {
     let bytes = fs::read(preflight_path(stages_by_class)?).ok()?;
-    ciborium::from_reader(&bytes[..]).ok()
+    flick_ir::from_cbor(&bytes).ok()
 }
 
 /// A failure to save only means the next preflight reads the bundle again.
@@ -221,75 +222,216 @@ fn saved_modules(stages_by_class: bool) -> Option<BuiltinModules> {
     let started = Instant::now();
     let bytes = fs::read(modules_path(stages_by_class)?).ok()?;
     // a file of another version of the IR is lowered again and replaced
-    let cached: CachedModules = ciborium::from_reader(&bytes[..]).ok()?;
-    let bundle = cached.checked()?;
+    let bundle = decode_modules(&bytes)?;
     timings::phase("built-in modules read from their cache", started.elapsed());
     Some(bundle)
 }
 
+#[derive(Serialize)]
+struct CachedArchiveOut<'a> {
+    ir_version: &'a str,
+    compiler: &'a str,
+    count: usize,
+    chunks: Vec<ByteBuf>,
+}
+
+#[derive(Deserialize)]
+struct CachedArchiveIn<'a> {
+    ir_version: &'a str,
+    compiler: &'a str,
+    count: usize,
+    #[serde(borrow)]
+    chunks: Vec<&'a Bytes>,
+}
+
+#[derive(Serialize)]
+struct CachedChunkOut<'a> {
+    program: ProgramView<'a>,
+    sources: Vec<&'a str>,
+    alternatives: Vec<&'a [ir::NativeAlternative]>,
+    declarations: Vec<&'a Interface>,
+}
+
 #[derive(Serialize, Deserialize)]
-struct CachedModules {
+struct CachedChunk {
     program: Program,
     sources: Vec<String>,
     alternatives: Vec<Vec<ir::NativeAlternative>>,
     declarations: Vec<Interface>,
 }
 
-impl CachedModules {
-    fn new(bundle: &BuiltinModules) -> Self {
-        Self {
-            program: Program {
-                ir_version: flick_ir::VERSION.into(),
-                compiler: toolchain::COMPILER.into(),
-                files: bundle.sources.iter().map(|s| s.name.clone()).collect(),
-                modules: bundle.modules.clone(),
-                lang: ir::lang_items(),
-            },
-            sources: bundle.sources.iter().map(|s| s.text.clone()).collect(),
-            alternatives: bundle.alternatives.clone(),
-            declarations: bundle
-                .declarations
-                .iter()
-                .map(|d| Interface::clone(d))
-                .collect(),
-        }
-    }
-
-    fn checked(mut self) -> Option<BuiltinModules> {
+impl CachedChunk {
+    fn checked(self, stride: usize, offset: usize) -> Option<Self> {
         let declared = self.declarations.iter().map(|d| &d.module);
         if self.program.ir_version != flick_ir::VERSION
             || self.program.compiler != toolchain::COMPILER
             || self.program.files.len() != self.sources.len()
+            || self.program.files.len() != self.program.modules.len()
             || self.alternatives.len() != self.program.modules.len()
             || !declared.eq(self.program.modules.iter().map(|m| &m.name))
         {
             return None;
         }
-        for module in &mut self.program.modules {
+        for (local, module) in self.program.modules.iter().enumerate() {
+            let expected_file = local * stride + offset;
+            let text = self.sources.get(local)?;
             let mut valid = true;
-            module.each_span_mut(&mut |span| {
-                valid &= self
-                    .sources
-                    .get(span.file.index() as usize)
-                    .is_some_and(|text| span.start <= span.end && text.get(span.range()).is_some());
+            module.each_span(&mut |span| {
+                valid &= span.file.index() as usize == expected_file
+                    && span.start <= span.end
+                    && text.get(span.range()).is_some();
             });
             if !valid {
                 return None;
             }
         }
-        Some(BuiltinModules {
-            alternatives: self.alternatives,
-            declarations: self.declarations.into_iter().map(Arc::new).collect(),
-            modules: self.program.modules,
-            sources: self
-                .program
-                .files
-                .into_iter()
-                .zip(self.sources)
-                .map(|(name, text)| BuiltinSource { name, text })
-                .collect(),
-        })
+        Some(self)
     }
+}
+
+fn encode_modules(bundle: &BuiltinModules) -> Option<Vec<u8>> {
+    let count = bundle.modules.len();
+    let stride = count.clamp(1, READERS);
+    let lang = ir::lang_items();
+    let encode_chunk = |offset: usize| -> Option<ByteBuf> {
+        let mut files = Vec::new();
+        let mut modules = Vec::new();
+        let mut sources = Vec::new();
+        let mut alternatives = Vec::new();
+        let mut declarations = Vec::new();
+        for idx in (offset..count).step_by(stride) {
+            files.push(bundle.sources[idx].name.clone());
+            modules.push(ModuleView {
+                module: &bundle.modules[idx],
+                builtin: bundle.modules[idx].builtin,
+                files: FileMap::Identity,
+            });
+            sources.push(bundle.sources[idx].text.as_str());
+            alternatives.push(bundle.alternatives[idx].as_slice());
+            declarations.push(bundle.declarations[idx].as_ref());
+        }
+        let chunk = CachedChunkOut {
+            program: ProgramView {
+                ir_version: flick_ir::VERSION.into(),
+                compiler: toolchain::COMPILER.into(),
+                files,
+                modules,
+                lang: if offset == 0 {
+                    lang.clone()
+                } else {
+                    Vec::new()
+                },
+            },
+            sources,
+            alternatives,
+            declarations,
+        };
+        let mut bytes = Vec::new();
+        ciborium::into_writer(&chunk, &mut bytes).ok()?;
+        Some(ByteBuf::from(bytes))
+    };
+
+    let chunks = thread::scope(|scope| {
+        let handles: Vec<_> = (0..stride)
+            .map(|offset| {
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || encode_chunk(offset))
+                    .map_err(|_| offset)
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle {
+                Ok(reader) => reader.join().ok()?,
+                Err(offset) => encode_chunk(offset),
+            })
+            .collect::<Option<Vec<_>>>()
+    })?;
+
+    let archive = CachedArchiveOut {
+        ir_version: flick_ir::VERSION,
+        compiler: toolchain::COMPILER,
+        count,
+        chunks,
+    };
+    let mut bytes = Vec::new();
+    ciborium::into_writer(&archive, &mut bytes).ok()?;
+    Some(bytes)
+}
+
+fn decode_modules(bytes: &[u8]) -> Option<BuiltinModules> {
+    let archive: CachedArchiveIn<'_> = flick_ir::from_cbor_slice(bytes).ok()?;
+    if archive.ir_version != flick_ir::VERSION
+        || archive.compiler != toolchain::COMPILER
+        || archive.chunks.is_empty()
+    {
+        return None;
+    }
+    let stride = archive.chunks.len();
+    let count = archive.count;
+    let decode_chunk = |offset: usize, slice: &[u8]| -> Option<CachedChunk> {
+        let chunk: CachedChunk = flick_ir::from_cbor_slice(slice).ok()?;
+        chunk.checked(stride, offset)
+    };
+    let decoded: Vec<CachedChunk> = thread::scope(|scope| {
+        let handles: Vec<_> = archive
+            .chunks
+            .iter()
+            .enumerate()
+            .map(|(offset, slice)| {
+                let slice: &[u8] = slice.as_ref();
+                thread::Builder::new()
+                    .spawn_scoped(scope, move || decode_chunk(offset, slice))
+                    .map_err(|_| (offset, slice))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| match handle {
+                Ok(reader) => reader.join().ok()?,
+                Err((offset, slice)) => decode_chunk(offset, slice),
+            })
+            .collect::<Option<Vec<_>>>()
+    })?;
+
+    let total: usize = decoded.iter().map(|c| c.program.modules.len()).sum();
+    if total != count {
+        return None;
+    }
+
+    let mut modules = Vec::with_capacity(count);
+    let mut sources = Vec::with_capacity(count);
+    let mut alternatives = Vec::with_capacity(count);
+    let mut declarations = Vec::with_capacity(count);
+    let mut iters: Vec<_> = decoded
+        .into_iter()
+        .map(|chunk| {
+            (
+                chunk.program.modules.into_iter(),
+                chunk.program.files.into_iter(),
+                chunk.sources.into_iter(),
+                chunk.alternatives.into_iter(),
+                chunk.declarations.into_iter(),
+            )
+        })
+        .collect();
+    for idx in 0..count {
+        let slot = &mut iters[idx % stride];
+        modules.push(slot.0.next()?);
+        sources.push(BuiltinSource {
+            name: slot.1.next()?,
+            text: slot.2.next()?,
+        });
+        alternatives.push(slot.3.next()?);
+        declarations.push(Arc::new(slot.4.next()?));
+    }
+
+    Some(BuiltinModules {
+        modules,
+        sources,
+        alternatives,
+        declarations,
+    })
 }
 
 /// A failure to save only means the next build lowers them again.
@@ -297,9 +439,7 @@ fn save_modules(stages_by_class: bool, bundle: &BuiltinModules) {
     let Some(path) = modules_path(stages_by_class) else {
         return;
     };
-    let cached = CachedModules::new(bundle);
-    let mut bytes = Vec::new();
-    if ciborium::into_writer(&cached, &mut bytes).is_ok() {
+    if let Some(bytes) = encode_modules(bundle) {
         let _ = saved::write(&path, &bytes);
     }
 }

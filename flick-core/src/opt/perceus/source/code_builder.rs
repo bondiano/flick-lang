@@ -1,6 +1,8 @@
 //! ANF block and function builder with pre-order source span tracking.
 
 use flick_ir::MemoryEvidence;
+#[cfg(not(target_arch = "wasm32"))]
+use flick_ir::OwnershipEvidence;
 
 use crate::ir::memory::{Block, Exit, Instruction, Local, MemorySpan, Operation};
 use crate::source::Span;
@@ -12,6 +14,8 @@ pub(super) struct SpannedBlock {
     pub(super) block: Block,
     pub(super) spans: Vec<MemorySpan>,
     pub(super) evidence: Vec<(usize, MemoryEvidence)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) ownership: Vec<(usize, OwnershipEvidence)>,
     /// Source binders of parameters and of `emit`s, numbered as `spans`.
     pub(super) names: Vec<(NameSite, String)>,
 }
@@ -37,6 +41,8 @@ pub(super) struct Code {
     pub(super) instructions: Vec<Instruction>,
     pub(super) spans: Vec<MemorySpan>,
     pub(super) evidence: Vec<(usize, MemoryEvidence)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) ownership: Vec<(usize, OwnershipEvidence)>,
     names: Vec<(NameSite, String)>,
 }
 
@@ -53,6 +59,8 @@ impl Code {
             instructions: Vec::new(),
             spans: Vec::new(),
             evidence: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ownership: Vec::new(),
             names: Vec::new(),
         }
     }
@@ -92,6 +100,15 @@ impl Code {
         self.evidence.push((self.spans.len() - 1, evidence.clone()));
     }
 
+    /// Records validated ownership/exclusivity evidence attached to `local`'s emitting instruction.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn record_ownership(&mut self, local: Local, claim: &OwnershipEvidence) {
+        debug_assert!(
+            matches!(self.instructions.last(), Some(Instruction::Let { binding, .. }) if *binding == local)
+        );
+        self.ownership.push((self.spans.len() - 1, claim.clone()));
+    }
+
     pub(super) fn finish(self, value: Local) -> SpannedFunction {
         SpannedFunction {
             params: self.params,
@@ -102,6 +119,8 @@ impl Code {
                 },
                 spans: self.spans,
                 evidence: self.evidence,
+                #[cfg(not(target_arch = "wasm32"))]
+                ownership: self.ownership,
                 names: self.names,
             },
         }
@@ -126,6 +145,11 @@ impl Code {
             self.evidence
                 .extend(sites.into_iter().map(|(i, e)| (offset + i, e)));
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        for (offset, sites) in [(then_base, then_.ownership), (else_base, else_.ownership)] {
+            self.ownership
+                .extend(sites.into_iter().map(|(i, e)| (offset + i, e)));
+        }
         self.spans.extend(then_.spans);
         self.spans.extend(else_.spans);
         SpannedBlock {
@@ -139,6 +163,8 @@ impl Code {
             },
             spans: self.spans,
             evidence: self.evidence,
+            #[cfg(not(target_arch = "wasm32"))]
+            ownership: self.ownership,
             names: self.names,
         }
     }
@@ -152,6 +178,8 @@ impl Code {
             instructions: vec![],
             spans: vec![],
             evidence: vec![],
+            #[cfg(not(target_arch = "wasm32"))]
+            ownership: vec![],
             names: vec![],
         }
     }

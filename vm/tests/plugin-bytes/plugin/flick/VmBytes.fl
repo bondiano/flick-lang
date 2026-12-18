@@ -1,6 +1,6 @@
 // The functions of the VM plugin `vm_bytes`, which the VM links before the
 // program runs: this package ships them with its component.
-module VmBytes exposing (Mix, checksum, filled, mix, mix_fields)
+module VmBytes exposing (Mix, checksum, filled, mix)
 
 import Bytes exposing (Bytes)
 
@@ -19,13 +19,8 @@ filled : Int -> Int -> Bytes
 foreign pure filled from "plugin:vm_bytes" "filled"
   arity 2
 
-/// `mix` with the fields of its record as arguments, as they cross into the
-/// plugin.
-mix_fields : Bytes -> Int -> Int -> Int -> Bytes
-foreign pure mix_fields from "plugin:vm_bytes" "mix_fields"
-  arity 4
-
-/// The bytes changed as `settings` says. A record does not cross into a
-/// plugin, so its fields cross one by one.
+/// The bytes changed as `settings` says. The record crosses into the plugin
+/// as its fields, in the order of their labels.
 mix : Mix -> Bytes -> Bytes
-let mix settings bytes = mix_fields bytes settings.scale settings.offset settings.stride
+foreign pure mix from "plugin:vm_bytes" "mix"
+  arity 2

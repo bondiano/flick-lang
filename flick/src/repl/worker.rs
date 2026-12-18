@@ -15,6 +15,7 @@ use std::time::Duration;
 use flick_core::build;
 use flick_core::repl::PrintOptions;
 
+use super::compare::ComparePlan;
 use super::config::format_duration;
 use super::engine::{EngineResponse, ReplEngine};
 use super::recovery::{CommittedPhrase, SessionLog};
@@ -175,6 +176,38 @@ where
             Some(interrupt),
             exec_rx.as_ref(),
         )
+    }
+
+    /// Asks the worker for a `:compare` plan; a dead or panicking worker is
+    /// restarted and its declarations replayed.
+    pub(super) fn call_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
+        let Some(tx) = self.current_tx() else {
+            self.restart_and_replay();
+            return Err("REPL worker was unavailable and has been restarted".to_owned());
+        };
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req = WorkerRequest::PrepareCompare {
+            expr: expr.to_owned(),
+            reply: reply_tx,
+        };
+        if tx.send(req).is_err() {
+            self.restart_and_replay();
+            return Err(format_panic_report(
+                expr,
+                "worker thread exited unexpectedly",
+            ));
+        }
+        match reply_rx.recv() {
+            Ok(Ok(plan)) => plan,
+            Ok(Err(panic_msg)) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, &panic_msg))
+            }
+            Err(_) => {
+                self.restart_and_replay();
+                Err(format_panic_report(expr, "worker thread panicked"))
+            }
+        }
     }
 
     pub(super) fn pull_committed(&self) -> Option<CommittedPhrase> {

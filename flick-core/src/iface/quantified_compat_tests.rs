@@ -82,7 +82,7 @@ lin_check : Int -> String
 let lin_check n = lin_mark (LinBox n)
 ";
 
-fn check_and_lower(
+pub(super) fn check_and_lower(
     name: &str,
     text: &str,
     imports: &BTreeMap<String, Interface>,

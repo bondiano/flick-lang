@@ -441,7 +441,7 @@ pub(crate) fn definition_dependencies(definition: &TypeDef) -> BTreeSet<Entity> 
     collect(vec![Part::Definition(definition)])
 }
 
-pub(crate) fn dependencies(interface: &Interface) -> BTreeSet<Entity> {
+pub fn dependencies(interface: &Interface) -> BTreeSet<Entity> {
     let mut parts = Vec::new();
     for export in &interface.exports {
         parts.extend(export.scheme.iter().map(Part::Type));

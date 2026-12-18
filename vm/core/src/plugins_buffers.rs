@@ -135,6 +135,16 @@ impl BufferView {
         let taken = self.host.take(self.buffer)?;
         Ok(self.bytes.get_or_init(|| taken))
     }
+
+    /// The bytes, moved out of the view without a copy, so a buffer lent
+    /// out of it stays where it is.
+    ///
+    /// # Errors
+    /// When the plugin fails to give them.
+    pub fn take_bytes(&mut self) -> Result<Vec<u8>, Error> {
+        self.bytes()?;
+        Ok(self.bytes.take().unwrap_or_default())
+    }
 }
 
 impl Drop for BufferView {

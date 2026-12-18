@@ -3,11 +3,12 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Namespace, Projection, Span};
+use crate::{Namespace, OwnershipEvidence, OwnershipSummary, Projection, Span};
 
 /// The exports of a module: its own values, which other modules and the
-/// host call, what it exports of other modules, and functions explicitly
-/// exported under host names via `@export "name"`.
+/// host call, what it exports of other modules, functions explicitly exported
+/// under host names via `@export "name"`, and validated module ownership
+/// claims carried to backend optimizers.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exports {
     /// The exported values of the module itself.
@@ -17,23 +18,31 @@ pub struct Exports {
     /// Top-level functions explicitly exported under host names via `@export`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub host: Vec<HostExport>,
+    /// Validated per-site ownership, exclusivity, and loan claims for this module.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ownership_evidence: Vec<OwnershipEvidence>,
 }
 
 impl Exports {
     pub fn is_empty(&self) -> bool {
-        self.values.is_empty() && self.reexports.is_empty() && self.host.is_empty()
+        self.values.is_empty()
+            && self.reexports.is_empty()
+            && self.host.is_empty()
+            && self.ownership_evidence.is_empty()
     }
 }
 
 /// An exported value of a module itself: its name, the arrows a call
-/// supplies when its last stage is Sync, and the fields it reads when it
-/// is a projection.
+/// supplies when its last stage is Sync, the fields it reads when it
+/// is a projection, and its checked ownership/retention summary.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Exported {
     pub name: String,
     pub sync: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub projection: Option<Projection>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ownership: Option<OwnershipSummary>,
 }
 
 /// An entity of another module that a module exports.

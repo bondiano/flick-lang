@@ -163,14 +163,14 @@ impl Session {
         self.project_roots = roots.iter().map(|p| normalize(p)).collect();
     }
 
-    /// All tracked source file paths (project roots + `:load`ed files).
+    /// All tracked source file paths (project roots, `:load`ed and test files).
     #[must_use]
     pub fn tracked_file_paths(&self) -> Vec<PathBuf> {
         let mut all = BTreeSet::new();
         for p in &self.project_roots {
             all.insert(p.clone());
         }
-        for p in &self.loaded_files {
+        for p in self.loaded_files.iter().chain(&self.test_roots) {
             all.insert(p.clone());
         }
         for m in self.loaded_modules.values() {
@@ -377,6 +377,7 @@ impl Session {
                 },
             );
         }
+        self.pin_tests();
         self.rebuild_extra_interfaces();
         self.project_revision = self.project_revision.next();
         self.project_revision

@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 
+use super::canon::is_held;
 use super::{ClosedGivens, EvidenceTrust, Outcome, QuantGiven, QuantStep};
 use crate::diagnostics::codes;
 use crate::types::Checker;
@@ -24,6 +25,7 @@ impl Checker<'_> {
         }
         let signs = self.class_variances(class.0, class.1, args.len());
         let mut paths = Vec::new();
+        let mut held = false;
         let mut unknown = false;
         for q in &givens.quant {
             if split(&q.head).is_none_or(|(k, _)| k != class) {
@@ -32,6 +34,7 @@ impl Checker<'_> {
             let mut subst = Subst::new();
             match self.match_head_variance_with_signs(&signs, &q.vars, &q.head, args, &mut subst) {
                 Match::Yes => {
+                    held |= is_held(&q.base);
                     paths.push(format!("quantified constraint `{}`", self.show_quant(q)));
                 }
                 Match::Unknown => unknown = true,
@@ -50,7 +53,7 @@ impl Checker<'_> {
                 return Some(Outcome::Stuck);
             }
             paths.push(format!("built-in structural instance `{}`", self.show(c)));
-            return Some(Outcome::Conflict(c.clone(), paths));
+            return Some(Outcome::Conflict(c.clone(), paths, held));
         }
         if unknown {
             return Some(Outcome::Stuck);
@@ -127,7 +130,8 @@ impl Checker<'_> {
                 paths,
                 globals_only,
                 global_names,
-            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names),
+                held,
+            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names, held),
             FdAnalysis::Ok {
                 improvements,
                 unknown: fd_unknown,
@@ -201,7 +205,8 @@ impl Checker<'_> {
         );
         paths.sort();
         paths.dedup();
-        Outcome::Conflict(c.clone(), paths)
+        let held = quant_matched.iter().any(|(q, _)| is_held(&q.base));
+        Outcome::Conflict(c.clone(), paths, held)
     }
 
     fn fd_conflict_outcome(
@@ -210,6 +215,7 @@ impl Checker<'_> {
         paths: Vec<String>,
         globals_only: bool,
         global_names: &[String],
+        held: bool,
     ) -> Outcome {
         if globals_only
             && global_names.iter().any(|name| {
@@ -220,7 +226,7 @@ impl Checker<'_> {
         {
             return Outcome::Solved(Dict::Error);
         }
-        Outcome::Conflict(c.clone(), paths)
+        Outcome::Conflict(c.clone(), paths, held)
     }
 
     fn already_reported_overlap(&self, inst_matched: &[(&Instance, Subst)]) -> bool {

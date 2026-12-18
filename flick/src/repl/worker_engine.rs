@@ -23,8 +23,9 @@ use super::engine::{
 };
 use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 use super::worker::SessionWorker;
-use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
+use super::worker_helpers::{complete_via_slot, reload_via_slot};
 use super::worker_loop::WorkerRequest;
 
 impl<E, F> ReplEngine for SessionWorker<E, F>
@@ -224,33 +225,7 @@ where
     }
 
     fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
-        let Some(tx) = self.current_tx() else {
-            self.restart_and_replay();
-            return Err("REPL worker was unavailable and has been restarted".to_owned());
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::PrepareCompare {
-            expr: expr.to_owned(),
-            reply: reply_tx,
-        };
-        if tx.send(req).is_err() {
-            self.restart_and_replay();
-            return Err(format_panic_report(
-                expr,
-                "worker thread exited unexpectedly",
-            ));
-        }
-        match reply_rx.recv() {
-            Ok(Ok(plan)) => plan,
-            Ok(Err(panic_msg)) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, &panic_msg))
-            }
-            Err(_) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, "worker thread panicked"))
-            }
-        }
+        self.call_compare(expr)
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {
@@ -367,6 +342,15 @@ where
             .unwrap_or_default()
     }
 
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        self.call_query(|reply| WorkerRequest::Watch {
+            op,
+            interrupt,
+            reply,
+        })
+        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned()))
+    }
+
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
         let slot = Arc::clone(&self.tx);
         Some(Arc::new(move |mode| reload_via_slot(&slot, mode)))
@@ -471,6 +455,19 @@ where
             &format!(":time {args}"),
             &interrupt,
             |exec_started, reply| WorkerRequest::MeasureTime {
+                args: args.to_owned(),
+                interrupt: Arc::clone(&interrupt),
+                exec_started,
+                reply,
+            },
+        )
+    }
+
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.call_timed_response(
+            &format!(":test {args}"),
+            &interrupt,
+            |exec_started, reply| WorkerRequest::RunTests {
                 args: args.to_owned(),
                 interrupt: Arc::clone(&interrupt),
                 exec_started,

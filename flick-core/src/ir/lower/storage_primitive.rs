@@ -10,6 +10,7 @@ use flick_ir::{
 
 use super::Lower;
 use crate::source::Span;
+use crate::syntax::cst::Node;
 
 /// The region every primitive of `Local.Array` names in its signature.
 const REGION: &str = "s";
@@ -29,6 +30,59 @@ fn primitive(name: &str) -> Option<StorageOp> {
 }
 
 impl Lower<'_> {
+    /// Lowers a checked `borrow_owned` / `borrow_read` call into
+    /// `StorageOp::Borrow`, recording its ownership evidence (`#1678`).
+    pub(super) fn lower_storage_borrow(&mut self, start: u32, args: &[&Node]) -> Option<Expr> {
+        let key = (start, args[1].range().1);
+        let (region, exclusive) = self.typing.storage_borrows.get(&key).cloned()?;
+        let span = Span::new(self.file, key.0, key.1);
+        let owner = self.argument(args[0]);
+        let callback = self.argument(args[1]);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.record_borrow_evidence(&region, exclusive);
+        #[cfg(target_arch = "wasm32")]
+        let _ = exclusive;
+        let borrow = Expr::with_ty(
+            ExprKind::Storage(Box::new(StorageExpr {
+                evidence: None,
+                op: StorageOp::Borrow { region },
+                operands: vec![owner, callback],
+            })),
+            span,
+            self.ir_type(key),
+        );
+        Some(self.within(key, borrow))
+    }
+
+    /// Records lowered `borrow_owned` / `borrow_read` evidence for backend consumers (`#1678`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn record_borrow_evidence(&mut self, region: &str, exclusive: bool) {
+        if !self.current_item.is_empty() {
+            let fact = if exclusive {
+                flick_ir::OwnershipFact::ExclusiveAllocation {
+                    path: flick_ir::SubobjectPath::root(),
+                }
+            } else {
+                flick_ir::OwnershipFact::ReadOnlyLoan {
+                    path: flick_ir::SubobjectPath::root(),
+                    parent_may_be_shared: true,
+                }
+            };
+            self.borrow_evidence.push(flick_ir::OwnershipEvidence {
+                version: flick_ir::OWNERSHIP_EVIDENCE_VERSION,
+                item: self.current_item.clone(),
+                fact,
+                site: flick_ir::OwnershipSite::Storage {
+                    op: StorageOp::Borrow {
+                        region: region.to_owned(),
+                    },
+                    read_only: !exclusive,
+                },
+                required_capability: None,
+            });
+        }
+    }
+
     /// The value item of `foreign` when it is a storage primitive; `false`
     /// leaves it an ordinary foreign binding.
     pub(super) fn storage_primitive(

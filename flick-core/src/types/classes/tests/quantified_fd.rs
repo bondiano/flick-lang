@@ -124,7 +124,7 @@ fn probe_outcome_key(checker: &Checker<'_>, outcome: &Outcome) -> String {
         Outcome::Solved(dict) => format!("Solved({dict:?})"),
         Outcome::Stuck => "Stuck".to_owned(),
         Outcome::Missing(ty, reason) => format!("Missing({}, {reason:?})", checker.show(ty)),
-        Outcome::Conflict(ty, paths) => format!("Conflict({}, {paths:?})", checker.show(ty)),
+        Outcome::Conflict(ty, paths, _) => format!("Conflict({}, {paths:?})", checker.show(ty)),
         Outcome::Budget(chain) => format!("Budget({})", chain.len()),
     }
 }
@@ -155,7 +155,7 @@ pub(super) fn assert_symmetric_conflict(
     );
 
     assert!(
-        matches!(r1, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+        matches!(r1, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
         "{label}: expected Conflict, got {r1:?}"
     );
     assert_eq!(
@@ -202,7 +202,7 @@ fn quant_vs_quant_competing_fd_solver_is_order_independent() {
                 let r_pq = checker.entails(&wanted, &[has_p.clone(), has_q.clone()]);
                 let r_qp = checker.entails(&wanted, &[has_q.clone(), has_p.clone()]);
                 assert!(
-                    matches!(r_pq, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+                    matches!(r_pq, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
                     "{label}: explicit goal must reject FD conflict: {r_pq:?}"
                 );
                 assert_eq!(
@@ -339,7 +339,7 @@ instance Q User =
             [t_user.clone(), m.clone()],
         );
         let out = checker.entails(&w, &[has_p.clone(), has_sub_str]);
-        assert!(matches!(out, Outcome::Conflict(_, _)), "{out:?}");
+        assert!(matches!(out, Outcome::Conflict(..)), "{out:?}");
         assert_eq!(checker.canon(&m), m);
 
         // Distinct agreeing rules reject with Conflict and leave ?element unmutated.
@@ -410,7 +410,7 @@ fn quant_vs_global_direct_solver_rejects_consistently() {
             );
             let out = checker.entails(&w, slice::from_ref(&has_p));
             assert!(
-                matches!(out, Outcome::Conflict(_, ref paths) if paths.len() == 2),
+                matches!(out, Outcome::Conflict(_, ref paths, _) if paths.len() == 2),
                 "{label}: expected Conflict, got {out:?}"
             );
             assert_eq!(
@@ -426,7 +426,7 @@ fn quant_vs_global_direct_solver_rejects_consistently() {
             assert!(
                 matches!(
                     checker.entails(&explicit_int, slice::from_ref(&has_p)),
-                    Outcome::Conflict(_, _)
+                    Outcome::Conflict(..)
                 ),
                 "{label}: explicit Int must also reject"
             );

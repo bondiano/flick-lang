@@ -86,6 +86,8 @@ fn pinned_quantified_ir_compat_fixtures_match_expected_matrix() {
         ("ir_0_24_pre1965_plain.json", "0.24.0"),
         ("ir_0_25_1965_quantified.json", "0.25.0"),
         ("ir_0_26_quantified.json", "0.26.0"),
+        ("ir_0_27_quantified.json", "0.27.0"),
+        ("ir_0_27_quantified_gadt.json", "0.27.0"),
         ("ir_0_29_future_unknown_dict.json", "0.29.0"),
     ] {
         let text = read_fixture(name);
@@ -111,21 +113,24 @@ fn pinned_quantified_ir_compat_fixtures_match_expected_matrix() {
         }
     }
 
-    let current_text = read_fixture("ir_0_28_quantified.json");
-    let current = Program::from_json(&current_text).expect("current 0.28.0 quantified IR");
-    assert_eq!(current.ir_version, VERSION);
-    let files: BTreeSet<FileId> = (0..current.files.len())
-        .map(|i| FileId::new(u32::try_from(i).expect("file id")))
-        .collect();
-    assert_eq!(
-        crate::validate(&current, &|_| false, &files),
-        Vec::<String>::new()
-    );
-    assert_eq!(Program::from_json(&current.to_json()), Ok(current.clone()));
-    #[cfg(feature = "cbor")]
-    {
-        let cbor = current.to_cbor();
-        assert_eq!(Program::from_cbor(&cbor), Ok(current.clone()));
+    for name in ["ir_0_28_quantified.json", "ir_0_28_quantified_gadt.json"] {
+        let current_text = read_fixture(name);
+        let current = Program::from_json(&current_text).expect("current quantified IR");
+        assert_eq!(current.ir_version, VERSION);
+        let files: BTreeSet<FileId> = (0..current.files.len())
+            .map(|i| FileId::new(u32::try_from(i).expect("file id")))
+            .collect();
+        assert_eq!(
+            crate::validate(&current, &|m| m == "Prelude" || m == "Instances", &files),
+            Vec::<String>::new(),
+            "{name}"
+        );
+        assert_eq!(Program::from_json(&current.to_json()), Ok(current.clone()));
+        #[cfg(feature = "cbor")]
+        {
+            let cbor = current.to_cbor();
+            assert_eq!(Program::from_cbor(&cbor), Ok(current.clone()));
+        }
     }
 
     let malformed_text = read_fixture("ir_0_28_malformed_unknown_dict.json");

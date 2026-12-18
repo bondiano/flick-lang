@@ -24,6 +24,7 @@ use super::engine::{
     ReplEngine, StructuredDiag, WatchReloadHandle,
 };
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
 
 impl ReplEngine for SwitchingReplEngine {
     fn eval(&mut self, input: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
@@ -300,6 +301,10 @@ impl ReplEngine for SwitchingReplEngine {
         self.active_ref().tracked_watch_paths()
     }
 
+    fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
+        self.active_mut().watch(op, interrupt)
+    }
+
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
         let slot = Arc::clone(&self.watch_slot);
         Some(Arc::new(move |mode| {
@@ -369,6 +374,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn measure_time(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         self.run_tracked(|e| e.measure_time(args, interrupt))
+    }
+
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        self.run_tracked(|e| e.run_tests(args, interrupt))
     }
 
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {

@@ -1469,9 +1469,9 @@ is a miss, and running the action again repairs it:
 Objects that no record reaches stay until a collector removes them.
 Reachability, budgets and leases that keep a collector from removing what a
 reader is resolving come with CACI-02.7 and CACI-02.8, and quarantine of
-corrupt bytes with CACI-02.6. No CLI or project path reads the action cache
-yet. The build cache would be its first consumer but needs three things
-first: a store shared across projects (CACI-02.9, which separates
+corrupt bytes with CACI-02.6. Only the VM's `--store` builds and
+`--program` runs use the action cache (CACI-08.3). The build cache would be
+its next consumer but needs three things first: a store shared across projects (CACI-02.9, which separates
 path-dependent actions from machine-independent ones), a collector to take
 the place of keeping the newest 16 entries, and objects above the 16 MiB
 read ceiling, since an executable may be up to 512 MiB.
@@ -1498,6 +1498,119 @@ in `tools/semantic-identity` produces.
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::action_tests -- --nocapture
 cargo test --locked -p flick-core --lib ir::identity::store
+```
+
+### Atomic publication (CACI-02.5)
+
+`DirectoryHost` publishes every object and record the same way:
+
+1. Skip the write if the file already holds these exact bytes.
+2. Create a staging file in the destination's own shard directory and lock
+   it.
+3. Write the bytes, close the file, and rename it over the destination.
+
+`publish_action` puts the outputs, then the result manifest, and renames
+the record last. So the file under any name is either absent or the
+complete bytes of some publication. A reader verifies whatever it finds.
+[Directory host](../../flick-core/src/ir/identity/store_directory.rs)
+
+**Process crash versus machine failure.** Nothing is synced to the disk
+(RFC Q5), so the guarantee depends on what fails:
+
+| Platform, filesystem | Process killed (`kill -9`, abort, OOM, `TerminateProcess`) | Machine fails (power loss, kernel panic, OS crash) |
+| --- | --- | --- |
+| Linux, ext4 | `rename(2)` replaces the name in one step. Every write and rename the process finished stays visible. | Files renamed in during roughly the last 30 s may be missing, empty or short: ext4 commits its journal every 5 s and writes delayed data within about 30 s by default. |
+| macOS, APFS | `rename(2)` replaces the name in one step. Every write and rename the process finished stays visible. | Recent files may be missing or hold incomplete data. |
+| Windows, NTFS | `fs::rename` replaces the name in one step (`MoveFileExW`, falling back to POSIX semantics through `FileRenameInfoEx`). Every write and rename the process finished stays visible. | NTFS journals only metadata, so recent files may be missing or hold zeros. |
+
+**On every platform:**
+- **After a process crash** the reader sees the earlier complete result,
+  the new one, or a miss. The killed writer's staging file stays behind. Its
+  lock (`flock` on Linux and macOS, `LockFileEx` on Windows) ends with the
+  process.
+- **After a machine failure** every damaged file is still a miss, never a
+  wrong hit:
+
+  | Damage | Reads as |
+  | --- | --- |
+  | A missing object or record | `Ok(None)`, `Unrecorded` or `Missing` |
+  | A short or zeroed object | `Corrupt`: its digest no longer matches its name |
+  | A short or zeroed record | `Invalid(Record)` |
+  | A record whose objects were lost | `Missing` |
+
+  The next put of the same bytes repairs the file, because step 1 compares
+  bytes, not names.
+- **Supported filesystems** are the local ones the tests run on in CI:
+  ext4, APFS and NTFS. Network filesystems give no rename or lock guarantee
+  that the store relies on.
+
+**Peer writers.** Two writers of one address each stage their own file and
+both rename. The later rename replaces an identical file, so a reader opens
+one whole copy or the other.
+
+Windows refuses to replace a file another process has open without sharing
+its deletion, for example a scanner or an indexer. A rename that fails while
+the destination already holds these bytes counts as published: a peer
+published them. A destination with other bytes fails the put. That happens
+for a record that another publication replaced, or for an object damaged by
+a machine failure. The caller then computes without the store, and a later
+put repairs the file once nothing holds it.
+
+**Restart.** A killed writer can leave two kinds of debris:
+- a staging file, torn or whole;
+- objects that no record names yet.
+
+`DirectoryHost::sweep` removes a staging file only once it is older than an
+hour and no writer holds its lock. It never removes an object. An unnamed
+object is a valid object: the next publication of the same result finds its
+bytes in place and does not write it again. `flick build --target vm --store`
+sweeps the store before it pins, and is the CLI path that restores from it.
+
+**Evidence.** A test-only hook in the store stops a writer at a named point.
+Writers run as child processes of the test program, so a kill is a real
+process exit:
+
+| Point | Where the writer stops |
+| --- | --- |
+| `Torn` | Half its bytes are in the locked staging file |
+| `Staged` | The staging file is whole and closed but not yet renamed |
+
+Each case runs on Linux, macOS and Windows in the Semantic Identity Vectors
+workflow:
+
+| Case | Test |
+| --- | --- |
+| A writer killed at each point of each of the five files of a publication (three outputs, manifest, record). The store starts with no earlier result or with one. After a restart the action answers the earlier result or `Unrecorded`, and every object reads whole or missing. The next publication answers the new result. | `a_writer_killed_at_each_point_leaves_the_earlier_result_or_a_miss` |
+| Two writer processes stage every file of one result and rename each onto the same name together. A reader loops over `get` and `resolve_action` the whole time, and every read it completes is the whole object or result. | `two_writer_processes_race_on_each_address_while_a_reader_loops` |
+| A killed writer leaves one whole unnamed object and one torn staging file. A live writer is paused while it holds its staging file's lock, and every staging file is made two hours old. The sweep removes only the killed writer's file. The next publication leaves the whole object unwritten, and the live writer then finishes. | `a_restart_collects_orphans_and_keeps_whole_objects_and_live_writers` |
+| A peer's copy is held open at the destination: on Windows without delete sharing, so the rename fails. The put still succeeds. | `a_peer_copy_held_open_at_the_destination_counts_as_published` |
+| `flick build --store` after a lost image record, a torn interface and an old staging file: `--program` misses (`FLICK-P012`), and the next build prints the same root, repairs the interface, removes the staging file and runs the program. | `cli::vm_pinned::the_next_build_repairs_what_interrupted_ones_left` |
+
+Temporary mutations show each test catches the fault it guards:
+- writing objects in place fails the kill, race and restart tests (the
+  reader sees a torn object);
+- writing the record before its objects fails all three;
+- dropping the staging lock lets the sweep remove the live writer's file;
+- dropping the sweep from `flick build --store` leaves the old staging
+  file.
+
+**Measurements.** The bytes are now written in two halves so the hook can
+stop a writer between them, and the Windows fallback runs only after a
+failed rename. Measured in a release build on the Q5 machine, seven rounds
+each, against `main` at the same snapshot. Both are within noise:
+
+| Mix | Cold ingest, median | Putting the same objects again |
+| --- | --- | --- |
+| Small: 5,310 objects of 1.2 KiB | 164–179 ms before, 161–189 ms after | 22 ms both |
+| Large: seven artifacts, 27 MiB | 10–11 ms both | 3–4 ms both |
+
+Formats, keys and diagnostics are unchanged, so no compatibility impact.
+The model and Lean describe no store, so they are unaffected.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::action_tests::atomic
+cargo test --locked -p flick --test cli -- vm_pinned
 ```
 
 ## Module manifests (CACI-08.1, v1)

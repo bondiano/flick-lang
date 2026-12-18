@@ -45,13 +45,7 @@ impl QuantConstraint {
         let Type::Forall(scheme) = strip_outer_caps(t) else {
             return None;
         };
-        let mut premises = Vec::new();
-        let mut cur = &scheme.body;
-        while let Type::Fun(param, Stage::Pure, rest) = cur {
-            premises.push(Constraint::from_dict_type(param)?);
-            cur = rest;
-        }
-        let head = Constraint::from_dict_type(cur)?;
+        let (premises, head) = split_quant_body(&scheme.body)?;
         Some(Self {
             vars: scheme.vars.clone(),
             premises,
@@ -146,11 +140,16 @@ pub(super) struct QuantGiven {
     pub visited_classes: Vec<Path>,
 }
 
+/// The premises and head of a quantified dictionary type; a premise that is
+/// itself quantified is carried by [`Constraint::quantified_premise`].
 /// Structural coherence checks live in `quantified_check`.
 pub(super) fn split_quant_body(mut cur: &Type) -> Option<(Vec<Constraint>, Constraint)> {
     let mut premises = Vec::new();
     while let Type::Fun(param, Stage::Pure, rest) = cur {
-        premises.push(Constraint::from_dict_type(param)?);
+        let premise = Constraint::from_dict_type(param).or_else(|| {
+            QuantConstraint::from_dict_type(param).map(|q| Constraint::quantified_premise(&q))
+        })?;
+        premises.push(premise);
         cur = rest;
     }
     let head = Constraint::from_dict_type(cur)?;

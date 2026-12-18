@@ -428,10 +428,9 @@ impl BuildCommand {
             &output.entries,
             &emitted.artifacts,
         );
-        let extra = self
-            .options
-            .emit_ir
-            .map(|format| emit_ir::artifact(&compilation, &mut sources, &output, format));
+        let extra = self.options.emit_ir.map(|format| {
+            emit_ir::artifact(emit_project, &compilation, &mut sources, &output, format)
+        });
         self.publish(
             cache_project,
             &output,

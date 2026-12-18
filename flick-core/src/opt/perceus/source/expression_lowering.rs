@@ -176,15 +176,10 @@ impl Lower<'_> {
                 block.emit(Operation::Dictionary { entries }, span)
             }
             ExprKind::RecordOverlay(left, right) => {
-                self.record_overlay(left, right, env, block, span)
+                self.record_overlay(expr, left, right, env, block, span)
             }
             ExprKind::Update(object, fields) => {
-                let object = self.expr(object, env, block)?;
-                let fields = fields
-                    .iter()
-                    .map(|(label, value)| Ok((label.clone(), self.expr(value, env, block)?)))
-                    .collect::<Result<_, LowerError>>()?;
-                block.emit(Operation::Update { object, fields }, span)
+                self.lower_record_update(expr, object, fields, env, block, span)
             }
             ExprKind::Field(object, field) => {
                 let slot = if self.aggregates.specialize_record_reads {

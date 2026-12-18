@@ -22,7 +22,7 @@ use super::engine::{EngineResponse, ReloadMode, ReloadOutcome};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
-use crate::sources::FsHost;
+use crate::sources::{self, FsHost};
 use crate::vm::lower;
 
 /// Project, reload, and `let!` replay state owned by [`VmReplEngine`].
@@ -69,8 +69,10 @@ impl VmReplEngine {
         match discovered {
             Ok(Some(project)) => {
                 let roots = discover_project_roots(&project);
+                let tests = sources::test_files(&project);
                 let host_arc = Arc::new(host);
                 engine.session = Session::with_project(project, sources, host_arc, "vm");
+                engine.session.set_test_roots(&tests);
                 match engine.session.prepare_project_files(&roots) {
                     Ok(prepared) => {
                         if let Err(err) =
@@ -388,7 +390,7 @@ fn build_compiled_module_types(compiled: &Compiled) -> (Interface, Vec<(MemoryNa
     (view, schemes)
 }
 
-fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
+pub(super) fn register_compiled_module_types(host: &mut ReplHost, compiled: &Compiled) {
     let (view, schemes) = build_compiled_module_types(compiled);
     for (name, scheme) in schemes {
         host.register_binding_scheme(name, scheme);

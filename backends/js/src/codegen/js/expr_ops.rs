@@ -179,9 +179,65 @@ impl<'d> Gen<'_, 'd> {
         match &e.kind {
             ExprKind::Record(fields) => self.record(None, fields, true),
             ExprKind::Dictionary(fields) => self.record(None, fields, false),
-            ExprKind::Update(record, fields) => self.record(Some(record), fields, false),
+            ExprKind::Update(record, fields) => {
+                #[cfg(feature = "release-opt")]
+                if self.options.release
+                    && self.ownership_plan.exclusive_update(e).is_some()
+                    && let Some(js) = self.exclusive_record_update(record, fields)
+                {
+                    return js;
+                }
+                self.record(Some(record), fields, false)
+            }
             _ => unreachable!("record expression"),
         }
+    }
+
+    /// Mutates a proven-exclusive local record in place in release mode (`#1678`).
+    /// Evaluates every replacement RHS in source order and spills before the
+    /// first property write so read-before-write (`{ r | a = r.b; b = r.a }`)
+    /// and exception semantics remain exact.
+    #[cfg(feature = "release-opt")]
+    fn exclusive_record_update(
+        &mut self,
+        base: &Expr,
+        fields: &[(String, Expr)],
+    ) -> Option<Js<'d>> {
+        if !matches!(&base.kind, ExprKind::Local(_) | ExprKind::Var(_)) {
+            return None;
+        }
+        let a = self.a;
+        let mut all: Vec<&Expr> = Vec::with_capacity(fields.len() + 1);
+        all.push(base);
+        all.extend(fields.iter().map(|(_, v)| v));
+        let mut js = self.ordered(&all);
+        let base_js = js[0];
+        if fields.is_empty() {
+            return Some(base_js);
+        }
+        // Spill non-literal replacement expressions on multi-field updates before the
+        // first write so `{ r | a = r.b; b = r.a }` reads old fields before mutating.
+        if fields.len() > 1 {
+            for ((_, rhs_expr), val) in fields.iter().zip(&mut js[1..]) {
+                if !matches!(&rhs_expr.kind, ExprKind::Lit(_)) {
+                    *val = self.spill(*val);
+                }
+            }
+        }
+        for ((label, _), val) in fields.iter().zip(&js[1..]) {
+            let target = self.field(base_js, label);
+            self.buf.push(Stmt::new(
+                docvec![
+                    a,
+                    target.at(a, Before::Statement, After::Other),
+                    " = ",
+                    val.at(a, Before::Assign, After::Semicolon),
+                    ";"
+                ],
+                target.flags | val.flags,
+            ));
+        }
+        Some(base_js)
     }
 
     /// A record literal, a dictionary literal, or an internal same-shape update.
@@ -238,7 +294,15 @@ impl<'d> Gen<'_, 'd> {
         object(a, &entries, &js)
     }
 
-    pub(super) fn record_overlay(&mut self, left: &Expr, right: &Expr) -> Js<'d> {
+    pub(super) fn record_overlay(&mut self, expr: &Expr, left: &Expr, right: &Expr) -> Js<'d> {
+        #[cfg(feature = "release-opt")]
+        if self.options.release
+            && self.ownership_plan.exclusive_update(expr).is_some()
+            && let ExprKind::Record(fields) = &right.kind
+            && let Some(js) = self.exclusive_record_update(left, fields)
+        {
+            return js;
+        }
         #[cfg(feature = "release-opt")]
         if let Some(js) = self.closed_record_overlay(left, right) {
             return js;

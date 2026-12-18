@@ -525,6 +525,7 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
         name: name.to_owned(),
         sync,
         projection: None,
+        ownership: None,
     };
     p.modules[0].exports = crate::Exports {
         values: vec![value("parse", Some(2)), value("x", None)],
@@ -538,6 +539,7 @@ fn the_exports_of_a_module_survive_both_forms_as_a_reader_is_told() {
             export_name: "parseUrl".to_owned(),
             span: Span::new(FileId::new(0), 0, 18),
         }],
+        ownership_evidence: Vec::new(),
     };
     let written: serde_json::Value = serde_json::from_str(&p.to_json()).expect("JSON");
     assert_eq!(

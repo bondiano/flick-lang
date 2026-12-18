@@ -175,6 +175,8 @@ codes! {
     T112 = Types 112, "duplicate or conflicting `@inline` hints on one function";
     T113 = Types 113, "`@inline` on a declaration that is not a Flick function with a body";
     T114 = Types 114, "a single named effect set can follow the arrow directly";
+    T115 = Types 115, "evidence a matched constructor holds conflicts with other evidence";
+    T116 = Types 116, "a quantified constraint premise beyond rank 2";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

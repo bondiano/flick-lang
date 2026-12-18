@@ -21,6 +21,9 @@ use crate::repl::worker::SessionWorker;
 #[path = "watch_revision_tests.rs"]
 mod revision_tests;
 
+#[path = "vm_watch_tests.rs"]
+mod pinned_tests;
+
 static TEMP_WRITE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct TempProject {

@@ -53,17 +53,14 @@ impl Linked {
         let loaded = self.loaded(plugin, name, intrinsic)?;
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
-            match to_plugin(heap, arg, &*loaded.buffers) {
-                Ok(value) => values.push(value),
-                Err(err) => {
-                    // the buffers adopted for the call end with it
-                    for value in values {
-                        if let PluginValue::OwnedBytes(buffer) = value {
-                            loaded.buffers.discard(buffer.handle);
-                        }
+            if let Err(err) = to_plugin(heap, arg, &*loaded.buffers, &mut values) {
+                // the buffers adopted for the call end with it
+                for value in values {
+                    if let PluginValue::OwnedBytes(buffer) = value {
+                        loaded.buffers.discard(buffer.handle);
                     }
-                    return Err(err);
                 }
+                return Err(err);
             }
         }
         for len in values.iter().filter_map(PluginValue::payload_len) {

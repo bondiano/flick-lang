@@ -27,6 +27,14 @@ pub use super::engine_types::{
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
+use super::watches::{WatchOp, WatchReply};
+
+fn unavailable(backend: &str) -> EngineResponse {
+    EngineResponse::Error {
+        stdout: String::new(),
+        message: format!("not available on {backend}"),
+    }
+}
 
 /// Shared interface for REPL execution backends.
 pub trait ReplEngine {
@@ -285,6 +293,15 @@ pub trait ReplEngine {
         }
     }
 
+    /// Pins, lists or unpins pure project expressions (`:watch`,
+    /// `:watches`, `:unwatch`); accepted reloads refresh them.
+    fn watch(&mut self, _op: WatchOp, _interrupt: Arc<AtomicBool>) -> WatchReply {
+        WatchReply::Refused(format!(
+            "`:watch` is not supported by the {} REPL engine",
+            self.backend_name()
+        ))
+    }
+
     /// Returns the currently accepted project/`:load` revision (`0` when no
     /// project or file has been accepted).
     #[allow(dead_code)]
@@ -365,26 +382,22 @@ pub trait ReplEngine {
 
     /// Measures wall time (and VM counts or replay build/run split) for an expression (`:time`).
     fn measure_time(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
+    }
+
+    /// Runs the project's tests as the accepted revision has them (`:test`).
+    fn run_tests(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        unavailable(self.backend_name())
     }
 
     /// Measures exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
     fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
     }
 
     /// Runs a deterministic VM instruction-interval stack profile (`:profile`).
     fn measure_profile(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
     }
 
     /// Synthesizes a standalone `.fl` module from committed session declarations

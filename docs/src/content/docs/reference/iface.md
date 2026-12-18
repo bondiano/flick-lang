@@ -342,7 +342,7 @@ The verified cross-version compatibility matrix (pinned under
 | `.iface` v53 (quantified superclasses + ABI with inline hints + `type module`) | Current compiler (`iface-version: 53`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
 | `.iface` v54+ (future unknown `form`) | Future compilers (`iface-version > 53`) | Rejected by `iface-version` before full payload decode |
 | Portable IR `0.24.0` to `0.27.0` / `0.29.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
-| Portable IR `0.28.0` (`Dict::Lambda`, `Dict::Apply`, inline hints) | Current compiler (`0.28.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.28.0` fail with `Error::Format` |
+| Portable IR `0.28.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints) | Current compiler (`0.28.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.28.0` fail with `Error::Format` |
 | Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
 
 Compatibility outside this matrix (for example mixing pre-v53 `.iface` files or

@@ -36,6 +36,7 @@ pub(super) struct OwnershipPlan {
     unused_params: BTreeSet<String>,
     unused_bindings: BTreeMap<*const SpecStmt, BTreeSet<String>>,
     edge_drops: BTreeMap<Site, Vec<String>>,
+    read_loan_params: BTreeSet<String>,
 }
 
 impl OwnershipPlan {
@@ -100,6 +101,31 @@ impl OwnershipPlan {
     /// The emitter may take and clear an owned local slot at this read.
     pub fn takes(&self, read: &SpecExpr) -> bool {
         self.moves.contains(&ptr::from_ref(read))
+    }
+
+    /// Attaches validated cross-module [`flick_ir::OwnershipSummary`] facts
+    /// preserved across specialization (`#1678`).
+    pub fn apply_summary(
+        &mut self,
+        param_names: &[Option<&str>],
+        summary: Option<&flick_ir::OwnershipSummary>,
+    ) {
+        let Some(summary) = summary else {
+            return;
+        };
+        for (name, param) in param_names.iter().zip(&summary.params) {
+            let Some(name) = name else {
+                continue;
+            };
+            if param.retention == flick_ir::ParamRetention::ReadLoanOnly {
+                self.read_loan_params.insert((*name).to_owned());
+            }
+        }
+    }
+
+    /// True when `name` is a checked read-only loan parameter (`#1678`).
+    pub fn is_read_loan_param(&self, name: &str) -> bool {
+        self.read_loan_params.contains(name)
     }
 
     /// Perceus selected this input for the rebuilt record. The emitted code

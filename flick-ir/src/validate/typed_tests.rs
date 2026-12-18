@@ -505,6 +505,7 @@ fn curried_lambda_checks_types_and_stages_beyond_forall() {
 }
 
 mod open_records;
+mod ownership;
 mod record_overlay;
 mod record_overlay_polymorphic;
 mod storage;
@@ -512,7 +513,8 @@ mod storage;
 #[test]
 fn nested_visitor_instantiation_shares_its_outer_result() {
     let program = program(at(ExprKind::Lit(Lit::Unit)));
-    let index = super::decls::TypeIndex::build(&program);
+    let view = program.as_view();
+    let index = super::decls::TypeIndex::build_view(&view);
     let mut types = TypeInterner::new();
     let outer = types.var("out");
     let text = types.named("Prelude", "String", vec![]);
@@ -527,6 +529,7 @@ fn nested_visitor_instantiation_shares_its_outer_result() {
                 module: "App.Invoice".into(),
                 class: class.into(),
                 args: vec![field],
+                quantified: None,
             }],
             body,
         });

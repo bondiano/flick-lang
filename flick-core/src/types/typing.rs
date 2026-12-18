@@ -85,8 +85,9 @@ pub struct Typing {
     /// Local code in a pure or Sync context that raises or handles errors:
     /// a `mut` block, or a local arrow's function, that runs at once.
     pub storage_at_once: HashSet<Range>,
-    /// Bounded callback borrows `borrow_owned` / `borrow_read`, keyed by 2-arg call range.
-    pub storage_borrows: HashMap<Range, String>,
+    /// Bounded callback borrows `borrow_owned` (`exclusive = true`) / `borrow_read` (`false`),
+    /// keyed by 2-arg call range.
+    pub storage_borrows: HashMap<Range, (String, bool)>,
     /// Fresh skolem region names assigned to rank-2 callback borrows.
     pub borrow_regions: HashMap<u32, String>,
     /// The public runtime values captured by each `pack M as Sig`.

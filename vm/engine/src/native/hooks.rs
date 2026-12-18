@@ -77,6 +77,13 @@ pub struct ExecutionCounters {
     pub region_bailouts: u64,
     /// Per-reason breakdown of `region_bailouts`.
     pub region_bailouts_by_kind: BTreeMap<RegionBailoutKind, u64>,
+    /// Native C calls made through `foreign … from "<library>"` bindings.
+    pub ffi_calls: u64,
+    /// Values copied to make those calls: an exported or imported string,
+    /// struct or closure, a C string, a pinned byte buffer, and a string or
+    /// struct read back from C. Scalars, handles, pointers and `Bytes`, which
+    /// C borrows in place from the flat heap, cost none.
+    pub ffi_copies: u64,
 }
 
 impl ExecutionCounters {
@@ -116,6 +123,8 @@ impl ExecutionCounters {
         self.instructions_dispatched += other.instructions_dispatched;
         self.region_calls += other.region_calls;
         self.region_bailouts += other.region_bailouts;
+        self.ffi_calls += other.ffi_calls;
+        self.ffi_copies += other.ffi_copies;
         for (kind, count) in &other.bailouts_by_kind {
             *self.bailouts_by_kind.entry(*kind).or_insert(0) += count;
         }

@@ -71,6 +71,10 @@ pub mod repl_phrases;
 pub mod repl_project;
 pub mod repl_redef;
 pub mod repl_resilience;
+#[cfg(feature = "vm")]
+pub mod repl_test_command;
+#[cfg(feature = "vm")]
+pub mod repl_watches;
 pub mod rpc_cross;
 pub mod rpc_rt;
 pub mod rt_js_output;

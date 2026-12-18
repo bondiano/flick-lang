@@ -98,13 +98,14 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
     };
     let text = |_: &str| Some(common::TEXT.as_bytes().to_vec());
 
-    // Old backend components ([0.24.0, 0.25.0) pre-#1965, [0.25.0, 0.26.0) #1965 and
-    // [0.26.0, 0.27.0) before inline hints) must be rejected by handshake before
-    // reading inputs or invoking generate.
+    // Old backend components ([0.24.0, 0.25.0) pre-#1965, [0.25.0, 0.26.0) #1965,
+    // [0.26.0, 0.27.0) before quantified constructor constraints and [0.27.0, 0.28.0)
+    // before inline hints) must be rejected before reading inputs or invoking generate.
     for (min, max) in [
         ("0.24.0", "0.25.0"),
         ("0.25.0", "0.26.0"),
         ("0.26.0", "0.27.0"),
+        ("0.27.0", "0.28.0"),
     ] {
         let old_backend = FixedIrRange {
             minimum: min,
@@ -131,7 +132,7 @@ fn quantified_ir_version_handshake_matrix_and_cbor_roundtrip() {
     }
 
     // Current backend component ([0.28.0, 0.29.0)) rejects older/future target IR versions.
-    for target_ir in ["0.24.0", "0.25.0", "0.26.0", "0.29.0"] {
+    for target_ir in ["0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.29.0"] {
         let mut stale_request = request.clone();
         stale_request.target.ir_version = target_ir.into();
         let current_backend = FixedIrRange {

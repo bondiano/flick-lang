@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use flick_ir::{FileId, Program};
+use flick_ir::{FileId, Program, ProgramView};
 
 use crate::storage;
 use crate::validate::{Budget, Limits, id, runtime_dependency, string};
@@ -9,7 +9,7 @@ use crate::{BuildRequest, InputKind, Inputs, Mode, ModuleInput, ModuleRole, VERS
 mod graph;
 mod sources;
 
-pub use sources::validate_source_spans;
+pub use sources::{validate_source_spans, validate_source_spans_view};
 
 /// Validate the closed graph and all referenced side inputs before target
 /// preflight. This is structural validation, not a proof of IR semantics.
@@ -22,13 +22,19 @@ pub fn validate_request(
     validate_request_sized(request, inputs, limits)
 }
 
-/// [`validate_request`] when the caller has already verified the request's
-/// serialized size against `limits`.
-pub(crate) fn validate_request_sized(
+/// Same structural validation as [`validate_request`], checking a host-built
+/// [`ProgramView`] directly before encoding it into `request.program`.
+pub fn validate_request_program(
     request: &BuildRequest,
+    program: &ProgramView<'_>,
     inputs: &mut dyn Inputs,
     limits: Limits,
-) -> Result<Program, String> {
+) -> Result<(), String> {
+    validate_size(request, limits)?;
+    validate_request_program_sized(request, program, inputs, limits)
+}
+
+fn validate_header(request: &BuildRequest) -> Result<(), String> {
     if request.target.backend_api != VERSION {
         return Err("request is for another backend API".into());
     }
@@ -41,11 +47,44 @@ pub(crate) fn validate_request_sized(
     {
         return Err("backend component needs a lowercase SHA-256 pin".into());
     }
+    Ok(())
+}
+
+/// [`validate_request`] when the caller has already verified the request's
+/// serialized size against `limits`.
+pub(crate) fn validate_request_sized(
+    request: &BuildRequest,
+    inputs: &mut dyn Inputs,
+    limits: Limits,
+) -> Result<Program, String> {
+    validate_header(request)?;
     let program = Program::from_cbor(&request.program).map_err(|e| e.to_string())?;
+    validate_request_program_body(request, &program.as_view(), inputs, limits)?;
+    Ok(program)
+}
+
+/// [`validate_request_program`] when the caller handles the serialized request
+/// size check (for example, right after encoding `program` in the driver).
+pub(crate) fn validate_request_program_sized(
+    request: &BuildRequest,
+    program: &ProgramView<'_>,
+    inputs: &mut dyn Inputs,
+    limits: Limits,
+) -> Result<(), String> {
+    validate_header(request)?;
+    validate_request_program_body(request, program, inputs, limits)
+}
+
+fn validate_request_program_body(
+    request: &BuildRequest,
+    program: &ProgramView<'_>,
+    inputs: &mut dyn Inputs,
+    limits: Limits,
+) -> Result<(), String> {
     if request.target.ir_version != program.ir_version {
         return Err("request IR version differs from its program".into());
     }
-    if let Some(reason) = storage::undeclared(request, &program) {
+    if let Some(reason) = storage::undeclared_view(request, program) {
         return Err(reason);
     }
     let mut ids = BTreeSet::new();
@@ -64,18 +103,18 @@ pub(crate) fn validate_request_sized(
     let declared = inputs.declared().cloned();
     let owned_texts;
     let text_refs: Vec<&str> = if let Some(declared) = &declared {
-        sources::validate_declared(request, &program, &manifest, declared)?
+        sources::validate_declared(request, &program.files, &manifest, declared)?
     } else {
-        owned_texts = sources::validate(request, &program, &manifest, inputs)?;
+        owned_texts = sources::validate(request, &program.files, &manifest, inputs)?;
         owned_texts.iter().map(|s| s.as_str()).collect()
     };
-    let modules = graph::modules(request, &program, &manifest, limits)?;
+    let modules = graph::modules(request, program, &manifest, limits)?;
     let files: Result<BTreeSet<_>, _> = (0..program.files.len())
         .map(|i| u32::try_from(i).map(FileId::new))
         .collect();
     let files = files.map_err(|_| "too many program source files")?;
-    let problems = flick_ir::validate(
-        &program,
+    let problems = flick_ir::validate_view(
+        program,
         &|name| {
             modules
                 .get(name)
@@ -86,7 +125,7 @@ pub(crate) fn validate_request_sized(
     if !problems.is_empty() {
         return Err(format!("invalid backend IR: {}", problems.join("; ")));
     }
-    validate_source_spans(&program, &text_refs)?;
+    validate_source_spans_view(program, &text_refs)?;
     sources::validate_inline_spans(request, &text_refs)?;
     sources::validate_export_spans(request, &text_refs)?;
     match (&request.target.mode, &request.module_root) {
@@ -109,7 +148,7 @@ pub(crate) fn validate_request_sized(
     }
     graph::roots(request, &modules)?;
     side_data(request, &manifest, &modules, limits)?;
-    Ok(program)
+    Ok(())
 }
 
 /// Serializes all metadata of a [`BuildRequest`] while accounting for the raw

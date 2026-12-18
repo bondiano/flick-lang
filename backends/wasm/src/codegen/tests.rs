@@ -8,6 +8,8 @@ use flick_ir::{
 };
 use wasmtime::{Engine, Instance, Store};
 
+mod ownership_evidence;
+
 use super::emit;
 
 fn span() -> Span {
@@ -500,6 +502,7 @@ fn only_unused_unconstrained_sync_binders_are_erased_for_wasm_layout() {
         module: "Example".into(),
         class: "Write".into(),
         args: vec![bound.clone()],
+        quantified: None,
     };
     let open = TypeRef::new(IrType::Record {
         fields: vec![],
