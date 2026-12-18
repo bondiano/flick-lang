@@ -426,6 +426,11 @@ pub fn read(bytes: &[u8], module: &str) -> Result<Interface, String> {
                     format!("invalid memory requirement on '{}': {why}", value.name)
                 })?;
             }
+            if let Some(ownership) = &value.ownership {
+                ownership.validate_shape().map_err(|why| {
+                    format!("invalid ownership summary on '{}': {why}", value.name)
+                })?;
+            }
         }
     }
     support::validate(&file.interface)?;

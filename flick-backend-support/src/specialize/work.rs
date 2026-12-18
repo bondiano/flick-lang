@@ -132,6 +132,7 @@ impl Specializer<'_> {
         let rep = lowered_body.rep.clone();
         self.check_output_budget(&def, &lowered_body)?;
 
+        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -141,6 +142,7 @@ impl Specializer<'_> {
             runtime_dicts,
             ty: inst_ty,
             rep,
+            ownership,
             body: lowered_body,
             span,
         }))
@@ -172,6 +174,7 @@ impl Specializer<'_> {
             return Ok(None);
         }
 
+        let ownership = self.index.ownership_summaries.get(&def).map(|&s| s.clone());
         Ok(Some(SpecializedDef {
             symbol,
             source: def,
@@ -181,6 +184,7 @@ impl Specializer<'_> {
             runtime_dicts: dicts.to_vec(),
             ty: ty.cloned(),
             rep: ValueRep::Boxed,
+            ownership,
             body: boxed_body,
             span,
         }))
@@ -229,6 +233,7 @@ impl Specializer<'_> {
             runtime_dicts,
             ty: inst_ty,
             rep,
+            ownership: None,
             body: lowered,
             span,
         }))

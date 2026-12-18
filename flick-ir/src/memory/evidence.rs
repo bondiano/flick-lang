@@ -5,7 +5,7 @@
 use super::{
     Error, Exit, Instruction, Intrinsic, LocalArrayIntrinsic as Array, Operation, Program,
 };
-use crate::{MemoryProperty, StorageOp};
+use crate::{MemoryProperty, OwnershipEvidence, OwnershipFact, OwnershipSite, StorageOp};
 
 impl Program {
     /// Check all sites, including unselected branches and image fragments
@@ -48,7 +48,75 @@ impl Program {
                 return Err(invalid(capability));
             }
         }
+        current = None;
+        instructions.clear();
+        for (&(code, index), claim) in &self.op_ownership {
+            let invalid = |reason| Error::InvalidEvidence {
+                code,
+                index,
+                reason,
+            };
+            if current != Some(code) {
+                let function = self.functions.get(&code).ok_or(Error::UnknownCode(code))?;
+                current = Some(code);
+                instructions.clear();
+                let mut blocks = vec![&function.body];
+                while let Some(block) = blocks.pop() {
+                    instructions.extend(&block.instructions);
+                    if let Exit::Branch { then_, else_, .. } = &block.exit {
+                        blocks.push(else_);
+                        blocks.push(then_);
+                    }
+                }
+            }
+            let Some(instruction) = instructions.get(index) else {
+                return Err(invalid("ownership site index out of range"));
+            };
+            validate_memory_ownership(instruction, claim).map_err(invalid)?;
+        }
         Ok(())
+    }
+}
+
+fn validate_memory_ownership(
+    instruction: &Instruction,
+    claim: &OwnershipEvidence,
+) -> Result<(), &'static str> {
+    claim.validate_shape()?;
+    if let Some(cap) = claim.required_capability {
+        return Err(cap.as_str());
+    }
+    let Instruction::Let { value, .. } = instruction else {
+        return Err("expected a value instruction for ownership evidence");
+    };
+    match (&claim.fact, &claim.site, value) {
+        (
+            OwnershipFact::ExclusiveAllocation { .. } | OwnershipFact::ReadOnlyLoan { .. },
+            OwnershipSite::Storage { op, .. },
+            op_val,
+        ) if matches_storage(op_val, op) => Ok(()),
+        (
+            OwnershipFact::ExclusiveAllocation { .. },
+            OwnershipSite::RecordUpdate { .. } | OwnershipSite::AggregateSlot { .. },
+            Operation::Record { .. }
+            | Operation::ReuseRecord { .. }
+            | Operation::Update { .. }
+            | Operation::Construct { .. }
+            | Operation::Reuse { .. }
+            | Operation::ConstructWithDicts { .. }
+            | Operation::ReuseWithDicts { .. },
+        )
+        | (
+            OwnershipFact::ReadOnlyLoan { .. },
+            _,
+            Operation::Field { .. } | Operation::Project { .. } | Operation::FieldSlot { .. },
+        )
+        | (
+            OwnershipFact::NonDuplicableMove,
+            OwnershipSite::MoveLocal { .. } | OwnershipSite::CallArg { .. },
+            _,
+        ) => Ok(()),
+        _ => Err("ownership evidence does not match memory-IR instruction"),
     }
 }
 

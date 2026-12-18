@@ -162,6 +162,8 @@ mod tests_host_foreign;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 #[cfg(not(target_arch = "wasm32"))]
+use flick_backend_support::ownership::ModuleOwnershipPlan;
+#[cfg(not(target_arch = "wasm32"))]
 use flick_backend_support::specialize::SpecializedProgram;
 use flick_ir::{Constructor, Dict, Foreign, InstanceInfo, Shape, TypeRef};
 
@@ -489,7 +491,9 @@ fn lower_in<'a>(
     let mut sources = HashMap::new();
     let reached =
         flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
-    for (module, needed) in module_vec.into_iter().zip(reached) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
+    for (&module, needed) in module_vec.iter().zip(reached) {
         if needed {
             let mut missing = None;
             module.each_storage_requirement(|name, span| {
@@ -545,6 +549,8 @@ fn lower_in<'a>(
         allow_native_c_ffi,
         enable_reuse,
         aggregates,
+        #[cfg(not(target_arch = "wasm32"))]
+        ownership_plans,
         current_in_fallback: false,
         higher_rank_locals: HashMap::new(),
         bridge_families,
@@ -592,6 +598,8 @@ struct Lower<'a> {
     allow_native_c_ffi: bool,
     enable_reuse: bool,
     aggregates: AggregatePolicy,
+    #[cfg(not(target_arch = "wasm32"))]
+    ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
     current_in_fallback: bool,
     higher_rank_locals: HashMap<String, FallbackTarget>,
     bridge_families: foreign_bridge::BridgeFamilies,

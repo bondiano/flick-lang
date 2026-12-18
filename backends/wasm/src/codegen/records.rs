@@ -19,7 +19,8 @@ impl Body {
         field: &FieldLayout,
         span: Span,
     ) -> Result<()> {
-        // A scalar projection borrows its base until the load. A last read
+        // A scalar projection borrows its base until the load (including bounded
+        // read-only loans on potentially shared parents, `#1678`). A last read
         // releases the owning slot after the scalar is on the operand stack.
         if let E::Local(name) | E::Var(name) = &record.kind
             && !field.is_pointer()
@@ -30,6 +31,16 @@ impl Body {
             if self.ownership.plan.takes(record) {
                 self.drop_slot(genr, local);
             }
+            return Ok(());
+        }
+        if let E::Local(name) | E::Var(name) = &record.kind
+            && self.ownership.plan.is_read_loan_param(name)
+            && !self.ownership.plan.takes(record)
+        {
+            // `Body::expr` calls `own_borrowed` once on the returned borrowed
+            // field value; the parent stays live without a redundant retain/release.
+            let local = self.binding(name, record.span)?;
+            self.read_field(genr, local, field, span)?;
             return Ok(());
         }
         self.lower(genr, record)?;

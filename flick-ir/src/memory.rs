@@ -14,7 +14,7 @@ use std::{error, fmt, iter};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BinOp, Lit, MemoryEvidence, Num, Pat};
+use crate::{BinOp, Lit, MemoryEvidence, Num, OwnershipEvidence, Pat};
 
 mod pattern;
 pub use pattern::pattern_bindings;
@@ -120,6 +120,13 @@ pub struct Program {
         with = "op_metadata_serde"
     )]
     pub op_evidence: BTreeMap<(CodeId, usize), MemoryEvidence>,
+    /// Validated ownership/exclusivity/loan claims keyed like `op_spans`.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        with = "op_metadata_serde"
+    )]
+    pub op_ownership: BTreeMap<(CodeId, usize), OwnershipEvidence>,
     /// Optional source names for a debugger; see [`DebugInfo`].
     #[serde(default, skip_serializing_if = "DebugInfo::is_empty")]
     pub debug: DebugInfo,

@@ -1556,6 +1556,38 @@ that guard it in Rust (`flick-ir/src/memory/aggregate_tests.rs`,
 | **Generational handle provenance, stale-handle rejection, and machine integer / refcount overflow** | Lean uses unbounded `Nat` IDs and refcounts (`ObjId := Nat`) and does not model `usize` saturation or execution/generation tags on `Arena`/`Ref` handles. | `memory_arena_defects.rs`, `memory_retired_owner.rs`, `memory_m2_arenas.rs`, `flick-ir` `validation_tests.rs`. |
 | **Host/FFI `HostBridge` wire marshalling & cross-heap handle symmetry** | Foreign calls and localhost-TCP Node worker handle tables are outside Lean. | `memory_stage5_ffi.rs`, `memory_stage5_host.rs`, `memory_m2_host_bridge.rs`. |
 | **Target-specific physical ABI layout, niche packing, native/Wasm codegen, and OS allocator reclamation** | `CellLayout` is target-independent (`{ capacity, align, ownership }`); physical byte offsets, LLVM/Wasm lowering, and OS heap freeing belong to Phase W/N. | `flick-backend-support::layout` unit tests; Wasm/native codegen remains Phase W/N. |
+| **Ownership, loan, and storage-exclusivity evidence (`#1678`)** | `OwnershipEvidence`, `OwnershipSummary`, and `ModuleOwnershipPlan` carry checked non-duplicable moves (`NonDuplicableMove`), exclusive writable allocations (`ExclusiveAllocation` at `SubobjectPath`), and bounded read-only loans (`ReadOnlyLoan`, valid even when the parent is shared) across `.iface`, specialization, portable IR, and memory IR (`Program.op_ownership`). Lean's `Formal/MemoryReuse.lean` and `Formal/MemoryMachine.lean` prove token balance and dynamic uniqueness/alias preservation of `DropReuse`/`ReuseRecord` and `Update` in the abstract machine, while the Rust IR validator (`flick-ir/src/validate/ownership.rs`), `flick-backend` capability preflight (`P012`), `flick-backend-support::ownership`, and per-backend lowerings (JS, Go, direct Wasm, VM) lie outside Lean and are validated fail-closed by executable tests and `flick-model`. | `flick-ir` `validate::typed_tests::ownership`, `flick-backend-support::ownership::tests`, `flick-core/tests/ownership_evidence.rs`, `flick-backend/tests/contract/storage.rs`, `flick-model` ownership checks. |
+
+### 6.3 Checked moves, read-only loans, and storage-exclusivity boundary (`#1678`)
+
+Release lowering distinguishes three validated ownership facts independently of
+target representation (`flick-ir/src/ownership.rs`,
+`flick-backend-support/src/ownership/`):
+
+1. **`NonDuplicableMove`** — the source cannot duplicate the handle (`!Dup`,
+   `Owned`, `Local`, `Once`), preserving move transfer across module interfaces
+   and polymorphic specialization without introducing a runtime ownership box.
+   It does **not** by itself authorize destructive in-place writes.
+2. **`ExclusiveAllocation { path }`** — an exact writable allocation or
+   subobject path (`SubobjectPath`) is provably unaliased and dead after update
+   or confined to a private aggregate scratch slot across a loop. Any shared
+   subtree, retained slice (`List.slice`/`take`/`drop`/`tail`, `Bytes.slice`,
+   `[h, ...rest]`), captured closure/task/generator, pending `defer`/`errdefer`
+   cleanup, retaining foreign call (`retention != Call`), unknown callback, or
+   live old version invalidates exclusivity fail-closed.
+3. **`ReadOnlyLoan { path, parent_may_be_shared }`** — a field or handle may be
+   read for a bounded synchronous lifetime (`borrow_read` or non-escaping field
+   projection) even when its parent is shared, without authorizing writes.
+
+Validation is fail-closed at every boundary: `.iface` import (`iface::read`),
+portable IR validation (`flick-ir/src/validate/ownership.rs`), backend request
+preflight (`flick-backend::check_storage`, rejecting unsupported required
+`ownership.*` capabilities with `P012`), direct Wasm `Generator::build`, and
+memory-IR validation (`flick_ir::memory::Program::validate_evidence` over
+`op_ownership`). An optional optimization may always fall back to ordinary
+persistent storage; a mandatory capability (`required_capability: Some(...)`)
+that a backend cannot honor fails capability preflight rather than silently
+degrading.
 
 ## 7. Platform and completion gates
 

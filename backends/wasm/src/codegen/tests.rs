@@ -8,6 +8,8 @@ use flick_ir::{
 };
 use wasmtime::{Engine, Instance, Store};
 
+mod ownership_evidence;
+
 use super::emit;
 
 fn span() -> Span {

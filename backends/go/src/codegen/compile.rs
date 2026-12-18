@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{iter, mem, slice};
 
 use flick_backend_support::opt::{TransientCaps, TransientPlan};
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_backend_support::reach::{self, Key};
 use flick_backend_support::suites::suite_name;
 use flick_ir::{Expr, ExprKind, ItemKind, Module};
@@ -253,6 +254,20 @@ fn emit_module(
             ctx.input.lang,
             TransientCaps::ALL_GO,
         );
+        g.ownership_plan = ModuleOwnershipPlan::for_module(module, &|mod_name, item_name| {
+            ctx.input
+                .own
+                .iter()
+                .chain(ctx.input.builtins.iter())
+                .find(|m| m.name == mod_name)
+                .and_then(|m| {
+                    m.exports
+                        .values
+                        .iter()
+                        .find(|v| v.name == item_name)
+                        .and_then(|v| v.ownership.clone())
+                })
+        });
     }
     let code = g.module(module, order);
     // the spans of a built-in module are in no source of the build

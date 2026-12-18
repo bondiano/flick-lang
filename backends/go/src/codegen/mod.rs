@@ -159,6 +159,7 @@ use file_emit::{InitMode, emit_type_files};
 use flick_pretty::{Document, DocumentArena, Documentable};
 
 use flick_backend_support::opt::TransientPlan;
+use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_backend_support::reach::Key;
 use flick_ir::Span;
 use layout::{Code, StmtItem, directive, statement};
@@ -307,6 +308,8 @@ struct Gen<'a> {
     used_instance_dicts: HashSet<Key>,
     /// Approved automatic transient-session plan for the current module (`#1055`).
     transient_plan: TransientPlan,
+    /// Validated ownership, loan, and exclusivity plan for the current module (`#1678`).
+    ownership_plan: ModuleOwnershipPlan,
     /// Currently open `let mut` / alias transient sessions in lexical scope.
     active_sessions: HashMap<String, transient_emit::ActiveSession<'a>>,
     /// Function-local non-escaping scalar `Ref` bindings lowered to plain Go vars.
@@ -372,6 +375,7 @@ impl<'a> Gen<'a> {
             skip_instance_dicts: None,
             used_instance_dicts: HashSet::new(),
             transient_plan: TransientPlan::empty(),
+            ownership_plan: ModuleOwnershipPlan::empty(),
             active_sessions: HashMap::new(),
             scalar_refs: HashMap::new(),
             in_go_loop: false,

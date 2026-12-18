@@ -11,6 +11,8 @@ mod agree;
 mod decls;
 mod exprs;
 mod items;
+mod ownership;
+mod ownership_safety;
 mod patterns;
 mod records;
 mod scheme;
@@ -99,6 +101,7 @@ pub fn validate(
                 ItemKind::Service { .. } => {}
             }
         }
+        v.check_module_ownership(module);
     }
     v.problems
 }

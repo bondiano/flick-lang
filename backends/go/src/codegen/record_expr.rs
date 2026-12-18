@@ -172,6 +172,34 @@ impl<'a> Gen<'a> {
                 ty: Some(GoType::Record(shape)),
             };
         }
+        // Proven-exclusive local struct update (`#1678`): mutate the dead local
+        // struct directly without emitting a full struct copy (`var t = base`).
+        if self.specialized
+            && self.ownership_plan.exclusive_update(e).is_some()
+            && base_code.atomic
+            && !base_code.call_stmt
+            && let ExprKind::Local(local_name) | ExprKind::Var(local_name) = &base.kind
+            && self.go_types.get(local_name) == Some(&GoType::Record(shape.clone()))
+        {
+            let mut vals: Vec<Code<'a>> = go.collect();
+            if vals.len() > 1 {
+                for (((_, rhs_expr), val), &place) in
+                    fields.iter().zip(vals.iter_mut()).zip(&places)
+                {
+                    if !matches!(&rhs_expr.kind, ExprKind::Lit(_)) {
+                        let ty = shape.field_go_type(place);
+                        *val = self.spill_typed(Typed { code: *val, ty }).code;
+                    }
+                }
+            }
+            for (place, v) in places.into_iter().zip(vals) {
+                self.emit(docvec![a, base_code, ".f", place, " = ", v]);
+            }
+            return Typed {
+                code: base_code,
+                ty: Some(GoType::Record(shape)),
+            };
+        }
         let t = self.temp();
         let ty = a.alloc_str(&shape.go_type());
         self.emit(docvec![a, "var ", t, " ", ty, " = ", base_code]);
@@ -187,6 +215,12 @@ impl<'a> Gen<'a> {
 
     /// Emits a right-biased record union, preserving closed Go record layouts.
     pub(super) fn record_overlay(&mut self, expr: &Expr, left: &Expr, right: &Expr) -> Typed<'a> {
+        if self.specialized
+            && self.ownership_plan.exclusive_update(expr).is_some()
+            && let ExprKind::Record(fields) = &right.kind
+        {
+            return self.update_typed(expr, left, fields, Want::Any);
+        }
         let shapes = (
             self.record_shape_of(expr.ty.as_deref()),
             self.record_shape_of(left.ty.as_deref()).or_else(|| {

@@ -81,6 +81,7 @@ use std::time::Instant;
 use crate::dict_norm::{InstanceLookup, NoInstanceLookup};
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Module};
 pub use crate::js_fmt::{js_log, js_number, json_string};
+use crate::ownership::scalarize_private_scratch_slots;
 pub use simplify::simplify;
 use simplify::{atom, place_expr as place, simplify_with};
 #[cfg(test)]
@@ -323,6 +324,7 @@ fn optimize_inner(
             lazy::localize(body, ctx.lang);
         }
     }
+    let _ = scalarize_private_scratch_slots(module);
     dead::unused_items(module, ctx.exported);
     #[cfg(feature = "typed-ir")]
     variant_sroa::hoist_constants(module, state.preserve_types);

@@ -54,6 +54,11 @@ impl Lower<'_> {
                 .op_evidence
                 .insert((code, emits[*emit]), evidence.clone());
         }
+        for (emit, claim) in &spanned.body.ownership {
+            self.program
+                .op_ownership
+                .insert((code, emits[*emit]), claim.clone());
+        }
         self.record_debug_names(code, &spanned.body.names, &emits);
         self.program.functions.insert(code, function);
         Ok(())

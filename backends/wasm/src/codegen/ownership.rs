@@ -3,15 +3,36 @@
 use std::collections::BTreeMap;
 
 use flick_backend_support::layout::{Primitive, TypeLayout, TypeRepr};
-use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E};
-use flick_ir::{BinOp, Num, TypeRef};
+use flick_backend_support::specialize::{
+    SpecExpr, SpecExprKind as E, SpecParam, SpecPat, ValueRep,
+};
+use flick_ir::{BinOp, Num, OwnershipSummary, TypeRef};
 use wasm_encoder::{Instruction as I, ValType};
 
 use super::body::Body;
 use super::intrinsic::Intrinsic;
 use super::module::Generator;
 use super::ownership_plan::OwnershipPlan;
-use super::{Result, aggregate};
+use super::{CodegenError, Result, aggregate};
+
+/// Fails closed on malformed ownership claims or summaries before lowering (`#1678`).
+pub(super) fn validate_program_ownership(program: &flick_ir::Program) -> Result<()> {
+    for module in &program.modules {
+        for claim in &module.exports.ownership_evidence {
+            claim.validate_shape().map_err(|why| {
+                CodegenError::program(format!("invalid ownership evidence: {why}"))
+            })?;
+        }
+        for exported in &module.exports.values {
+            if let Some(summary) = &exported.ownership {
+                summary.validate_shape().map_err(|why| {
+                    CodegenError::program(format!("invalid ownership summary: {why}"))
+                })?;
+            }
+        }
+    }
+    Ok(())
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -254,8 +275,46 @@ impl Body {
         }
     }
 
+    pub(super) fn bind_lambda_params(
+        &mut self,
+        genr: &mut Generator<'_>,
+        params: &[SpecParam],
+        kinds: &[Kind],
+        result: &SpecExpr,
+        summary: Option<&OwnershipSummary>,
+    ) -> Result<()> {
+        for (i, p) in params.iter().enumerate() {
+            let ty = match &p.rep {
+                ValueRep::Unboxed(ty) => Some(ty),
+                ValueRep::Boxed => None,
+            };
+            let local = u32::try_from(i).expect("wasm32 function arity");
+            self.own(local, kinds[i]);
+            self.bind(genr, &p.pat, local, ty, result.span)?;
+        }
+        self.prepare_plan_with_ownership(genr, result, params, summary)
+    }
+
     pub(super) fn prepare_plan(&mut self, genr: &Generator<'_>, expr: &SpecExpr) -> Result<()> {
+        self.prepare_plan_with_ownership(genr, expr, &[], None)
+    }
+
+    pub(super) fn prepare_plan_with_ownership(
+        &mut self,
+        genr: &Generator<'_>,
+        expr: &SpecExpr,
+        params: &[SpecParam],
+        summary: Option<&OwnershipSummary>,
+    ) -> Result<()> {
+        let param_names: Vec<Option<&str>> = params
+            .iter()
+            .map(|p| match &p.pat {
+                SpecPat::Bind(n) => Some(n.as_str()),
+                _ => None,
+            })
+            .collect();
         self.ownership.plan = OwnershipPlan::for_body(expr, self.names.keys().map(String::as_str))?;
+        self.ownership.plan.apply_summary(&param_names, summary);
         let unused: Vec<_> = self
             .names
             .iter()
