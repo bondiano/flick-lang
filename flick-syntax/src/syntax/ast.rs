@@ -46,7 +46,8 @@ pub fn lower(node: &Node, src: &str, instead: &dyn Fn(&Node) -> Option<Ast>) -> 
         Element::Token(t) if t.kind == K::Semi && record => true,
         Element::Token(t) if t.kind == K::Semi && plugin && ends_line(solid[i].0) => true,
         Element::Token(t) if matches!(t.kind, K::Comma | K::Semi) => {
-            matches!(solid.get(i + 1), Some((_, Element::Token(t))) if t.kind.is_closer())
+            matches!(solid.get(i + 1), Some((_, Element::Token(next))) if next.kind.is_closer()
+                || node.kind == K::ProvideExpr && t.kind == K::Comma && next.kind == K::LBrace)
         }
         _ => false,
     };

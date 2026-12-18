@@ -47,6 +47,13 @@
   (should (eq (lookup-key flick-repl-mode-map (kbd "C-c C-k")) #'flick-repl-restart))
   (should (eq (lookup-key flick-repl-mode-map (kbd "C-c C-n")) #'flick-repl-send-phrase-and-next)))
 
+(ert-deftest flick-repl-phrase-keeps-provide-body-with-head ()
+  (dolist (comma '("" ","))
+    (let* ((phrase (format "let go () = provide\n  a,\n  S ({ op = f })%s\n{ run () }" comma))
+           (expected (list phrase "{ x = 1 }" "Layer.provide" "{ y = 2 }"))
+           (phrases (flick-repl--extract-phrases (string-join expected "\n"))))
+      (should (equal (mapcar (lambda (p) (plist-get p :text)) phrases) expected)))))
+
 (ert-deftest flick-repl-phrase-at-point-extracts-declarations-and-expressions ()
   "Phrase extractor groups docs/attrs/signatures, skips module headers, and computes next-pos."
   (let ((src (string-join

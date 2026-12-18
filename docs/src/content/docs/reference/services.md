@@ -206,11 +206,25 @@ let application id =
   provide users_live {
     load_name id
   }
+
+configured : Config.Impl -> UserId ->{Log; NotFound, ConnectError} String
+let configured config id =
+  provide
+    Config config,
+    users_live,
+  {
+    load_name id
+  }
 ```
 
 With `users_live : Layer {Config} {ConnectError} {Users}` and `load_name`
 needing `{Users, Log}` and `{NotFound}`, the block needs `{Config, Log}` and
 `{NotFound, ConnectError}`.
+
+`provide a, b { body }` means `provide a { provide b { body } }`. Each
+layer can use the services listed before it. In `configured`, the record
+`config` supplies `Config` while `users_live` builds `Users`, so the caller
+only needs to supply `Log`.
 
 `Layer.merge a b` builds the services of both layers; two layers that build
 the same service are `FLICK-E004`. `Layer.override a b` merges them too and

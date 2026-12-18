@@ -266,7 +266,7 @@ A loop may carry a label, `'outer: for x <- xs do …`, which `break` and
 | `scope` | runs its block in a fresh region and releases what the block acquired when it ends | `scope { File.read_all (File.open_scoped path) }` |
 | `defer` | contextual: registers cleanup on the nearest explicit enclosing `scope` to run on every close | `defer { close handle }` |
 | `errdefer` | contextual: registers cleanup on the nearest explicit enclosing `scope` to run only if the scope body fails | `errdefer { rollback tx }` |
-| `provide` | runs its block with the services a layer builds | `provide live { run user }` |
+| `provide` | runs a block with the listed services | `provide users, log { run user }` |
 | `ignore` | discards the value of an intermediate statement | `ignore (Store.save user)` |
 
 `ignore` evaluates its operand and throws the value away. An `Eff` it
@@ -925,7 +925,8 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | "task" "{" block "}" | "lazy" "{" block "}" | "ui" "{" block "}"
             | "do" "{" do_stmt { ";" | line break … } "}"
             | [label [":"]] "for" ("{" clause_list "}" | clause_list) ("yield" expr | "do" block)
-            | "scope" [name] "{" block "}" | "provide" expr "{" block "}"
+            | "scope" [name] "{" block "}"
+            | "provide" expr { "," expr } [","] "{" block "}"
             | "mut" [name] "{" block "}"
             | head { head_arg } ["{" { token } "}"]
                                             // a head an import exposes as `plugin head`, with an
@@ -1140,8 +1141,13 @@ let city_of user = user.address.?city
 
 `if` is an expression; without `else` it is `Unit`, and so must be its `then` branch (an `else ()` gets the warning `FLICK-T028`). A branch in braces holds statements: `if a > b then { low = b; high = a }`. `ignore e` discards a non-`Unit`
 result of an intermediate statement (see [Direct effectful calls](../../spec/01-direct-calls/)). `await e` calls `Awaitable.await e`.
-`task { … }` builds a deferred computation (see [Values of computations and their execution](../../spec/02-computations/)). In
-`provide e { … }` the `{` ends the head expression.
+`task { … }` builds a deferred computation (see [Values of computations and their execution](../../spec/02-computations/)).
+
+After `provide`, list one or more [layers or service implementations](../services/#layers-and-provide)
+separated by commas. You can put each item on its own indented line.
+The last comma is optional. The `{` starts the body, so wrap a record
+literal in parentheses, as in `provide S ({ op = … }), live { … }`.
+
 A plugin block keeps its arguments and body as tokens for its plugin, which
 reads them (see [plugins](../plugins/)). `cli "name" { … }` is the block of
 the plugin of `std`: it reads the clauses, and checks aliases on an `arg` and
