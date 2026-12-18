@@ -8,6 +8,7 @@ test("footer links reach /snippet/ on English landing and /ru/snippet/ on Russia
   await landingLink.click();
   await expect(page).toHaveURL(/\/snippet\/$/);
   await expect(page.getByRole("heading", { name: "Code image" })).toBeVisible();
+  await expect(page.locator("main h1")).toHaveCount(1);
 
   await page.goto("/ru/start/");
   const docsFooterLink = page.locator(".site-doc-footer").getByRole("link", { name: "Картинка с кодом" });
@@ -15,6 +16,7 @@ test("footer links reach /snippet/ on English landing and /ru/snippet/ on Russia
   await docsFooterLink.click();
   await expect(page).toHaveURL(/\/ru\/snippet\/$/);
   await expect(page.getByRole("heading", { name: "Картинка с кодом" })).toBeVisible();
+  await expect(page.locator("main h1")).toHaveCount(1);
 });
 
 test("snippet generator renders highlighted Flick code, switches fonts/themes, analyzes via WASM, and exports PNG", async ({ page }) => {

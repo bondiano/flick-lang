@@ -812,7 +812,8 @@ li[data-last] .learning-item-state::after { content: attr(data-label-last); colo
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-decoration: none;
-  transition: border-color 140ms ease-out, background-color 140ms ease-out, color 140ms ease-out;
+  /* Switch text and background together to preserve contrast across themes. */
+  transition: border-color 140ms ease-out;
 }
 .learning-steps-compact .learning-step { min-width: 1.75rem; height: 1.75rem; padding: 0 0.32rem; font-size: 0.75rem; }
 .learning-step:hover { border-color: var(--rail-accent); color: var(--sl-color-white); }
