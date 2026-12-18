@@ -5,6 +5,7 @@ mod commands;
 mod exports;
 mod fallback;
 mod foreign;
+mod interfaces;
 mod kernel;
 mod launches;
 mod layout_specialize;
@@ -26,6 +27,8 @@ use flick_backend::{
     Profile, ProjectFile, Severity, Span, TagAxis, TargetSupport, VersionRange,
 };
 use flick_ir::{ExprKind, ItemKind, Lit, Program, Stage};
+
+pub use interfaces::LiteralWithInterfaces;
 
 #[derive(Default)]
 pub struct Literal;
@@ -264,13 +267,22 @@ impl Backend for Literal {
         if case(request) == "reads" && request.sources.is_empty() {
             return Err(diagnostic(READ_SOURCE, None));
         }
+        if case(request) == "check-reads" {
+            let source = request
+                .sources
+                .first()
+                .ok_or_else(|| diagnostic(READ_SOURCE, None))?;
+            inputs
+                .read(&source.input)
+                .map_err(|_| diagnostic("source input is unavailable", None))?;
+        }
         let program =
             Program::from_cbor(&request.program).map_err(|e| diagnostic(&e.to_string(), None))?;
         foreign::validate_foreigns(&program, request, inputs)?;
         exports::validate_exports(&program, request)?;
         if is_check(request)
             || exports::is_library(request)
-            || matches!(case(request), "exports" | "library")
+            || matches!(case(request), "exports" | "library" | "interfaces")
         {
             return Ok(TargetSupport {
                 capabilities: self.describe().capabilities,
@@ -398,7 +410,7 @@ impl Backend for Literal {
             kind: ArtifactKind::Resource,
             bytes: vec![0, 255, 128],
         });
-        apply_case_artifacts(request, &mut artifacts)?;
+        apply_case_artifacts(request, inputs, &mut artifacts)?;
         let diagnostics = case_diagnostics(request);
         let mut launches = if exports::is_library(request) {
             Vec::new()
@@ -418,9 +430,13 @@ impl Backend for Literal {
 
 fn apply_case_artifacts(
     request: &BuildRequest,
+    inputs: &mut dyn Inputs,
     artifacts: &mut Vec<Artifact>,
 ) -> Result<(), Vec<Diagnostic>> {
     match case(request) {
+        "interfaces" => {
+            artifacts.push(interfaces::report_artifact(request, inputs)?);
+        }
         "typed-ir" => {
             let program = Program::from_cbor(&request.program)
                 .map_err(|e| diagnostic(&e.to_string(), None))?;

@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -138,6 +139,15 @@ where
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         self.call_response(&format!(":i {name}"), None, |reply| WorkerRequest::InfoOf {
+            name: name.to_owned(),
+            reply,
+        })
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let label = format!("{} {name}", query.command());
+        self.call_response(&label, None, |reply| WorkerRequest::Dependencies {
+            query,
             name: name.to_owned(),
             reply,
         })
@@ -304,6 +314,15 @@ where
     fn project_revision(&self) -> ProjectRevision {
         self.call_query(|reply| WorkerRequest::ProjectRevision { reply })
             .unwrap_or(ProjectRevision::NONE)
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        self.call_query(|reply| WorkerRequest::CheckBuffer {
+            path: path.to_path_buf(),
+            text: text.to_owned(),
+            reply,
+        })
+        .unwrap_or_else(|| Err("the REPL session worker did not answer".to_owned()))
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {

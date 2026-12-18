@@ -6,6 +6,8 @@
 /// each; every other module of `std` needs its `import`.
 module Std.Prelude exposing (
   Into(..),
+  From(..),
+  TryInto(..),
   Foldable(..),
   Traversable(..),
   Semigroup(..),

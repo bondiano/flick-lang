@@ -15,6 +15,8 @@ use crate::reference::{
 use crate::sandbox::{SandboxConfig, check_program_capabilities, verify_image};
 use crate::session::VmSession;
 use crate::stdlib::ConsoleSink;
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+use crate::stdlib::HostBridge;
 
 /// Summary returned by [`load_image_into_session`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,18 +28,43 @@ pub struct LoadReport {
 
 /// Validates hashes and imported interfaces, remaps `CodeId`s and `ObjectId`s
 /// monotonically, and links `image` into `session`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "sequential image verification, rollback-safe heap restore, and interface registration"
-)]
 pub fn load_image_into_session(
     session: &mut VmSession,
     image: &VmImage,
 ) -> Result<LoadReport, ImageError> {
+    load_selected(session, image, image.entry())
+}
+
+impl VmSession {
+    /// Load an application for an explicit entry, as for `run --entry --attach`.
+    pub fn load_image_for_entry(
+        &mut self,
+        image: &VmImage,
+        entry: &Name,
+    ) -> Result<LoadReport, ImageError> {
+        if !image.program.globals.iter().any(|g| &g.name == entry) {
+            return Err(ImageError::Vm(format!(
+                "unknown image entry `{}.{}`",
+                entry.module, entry.name
+            )));
+        }
+        load_selected(self, image, Some(entry))
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "sequential image verification, rollback-safe heap restore, and interface registration"
+)]
+fn load_selected(
+    session: &mut VmSession,
+    image: &VmImage,
+    entry: Option<&Name>,
+) -> Result<LoadReport, ImageError> {
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
-    let cap_roots = image_capability_roots(image);
+    let cap_roots = image_capability_roots(image, entry);
     check_program_capabilities(&image.program, cap_roots.as_deref(), session.capabilities())?;
 
     let already_loaded = session.loaded_modules();
@@ -64,6 +91,9 @@ pub fn load_image_into_session(
         let live_iface = canonical_closed_interface(session.modules.get(dep), dep)?;
         check_interfaces_identical(dep, expected_iface, &live_iface)?;
     }
+
+    // Check cross-module references before allocating any live code or heap slots.
+    image.check_linked_runtime(session, entry)?;
 
     // Validate heap snapshot indices before mutating `session`.
     for entry in &image.globals {
@@ -243,6 +273,27 @@ fn execute_image_main_opt_sink(
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
+    image.check_compiled_runtime(entry)?;
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+    let mut bridge = if image.needs_bridge(entry) {
+        if let Some(cfg) = sandbox {
+            let roots = [entry.clone()];
+            check_program_capabilities(image.program(), Some(&roots), cfg.capabilities)?;
+            if cfg != &SandboxConfig::unrestricted() {
+                return Err(ImageError::Vm(
+                    "sandbox policy denied the JS host bridge".into(),
+                ));
+            }
+        }
+        if host_mode != HostMode::LiveOs {
+            return Err(ImageError::Vm(
+                "the JS host bridge requires a live host".into(),
+            ));
+        }
+        Some(HostBridge::new().map_err(|err| ImageError::Vm(err.to_string()))?)
+    } else {
+        None
+    };
     let execution = allocate_execution_id();
     let persistent = restore_standalone_persistent(heap, image, execution)?;
     Ok(execute_main_with_persistent_state(
@@ -257,6 +308,8 @@ fn execute_image_main_opt_sink(
         program_args,
         console_sink,
         sandbox,
+        #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+        bridge.as_mut().map(|b| b as &mut _),
     ))
 }
 
@@ -273,6 +326,7 @@ pub fn execute_image_program(
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
+    image.check_compiled_runtime(entry)?;
     let execution = allocate_execution_id();
     let persistent = restore_standalone_persistent(heap, image, execution)?;
     Ok(execute_program_with_persistent_state(
@@ -327,8 +381,8 @@ pub(super) fn restore_standalone_persistent(
 /// globals for synthetic images without interfaces), prevents false denials on
 /// unused root-layer services while still statically rejecting any capability
 /// actually reachable from user code.
-fn image_capability_roots(image: &VmImage) -> Option<Vec<Name>> {
-    if let Some(entry) = &image.manifest.entry {
+fn image_capability_roots(image: &VmImage, entry: Option<&Name>) -> Option<Vec<Name>> {
+    if let Some(entry) = entry {
         return Some(vec![entry.clone()]);
     }
     // REPL snapshots and library images lowered with `Host.live` carry

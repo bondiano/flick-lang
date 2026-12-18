@@ -2,6 +2,7 @@
 //! `showValue`, and `eval`) on [`crate::session::VmSession`].
 
 use std::collections::BTreeSet;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
@@ -122,6 +123,9 @@ fn handle_show_value(
         return serde_json::to_value(resp).map_err(|e| (ERR_EXECUTION, e.to_string()));
     }
     if !session.persistent.globals.contains_key(&target) {
+        session
+            .check_services(session.program.program(), slice::from_ref(&target), None)
+            .map_err(|message| (ERR_EXECUTION, message))?;
         let init_err = with_attach_sandbox(session, attach_sandbox, |sess| {
             let report = sess.run_global_for_attach(&target, Some(Arc::clone(eval_interrupt)));
             match report.outcome {

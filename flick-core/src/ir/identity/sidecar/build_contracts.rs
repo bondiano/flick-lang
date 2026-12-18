@@ -17,7 +17,7 @@ use crate::ir::identity::cbor::{CborValue, encode_canonical};
 use crate::ir::identity::evidence::InstanceId;
 use crate::ir::identity::logical::{DefId, ModuleIdentity, TypeId, namespace_tag};
 use crate::ir::identity::types::{
-    canonical_export_with_provenance, canonical_instance_with_provenance,
+    canonical_export_reading, canonical_instance_with_provenance,
     canonical_module_signature_with_provenance, canonical_type_def_with_provenance,
     canonical_type_with_provenance,
 };
@@ -40,6 +40,7 @@ pub(super) fn build_module_contracts(
     interface: &Interface,
     declarations: &Interface,
     provenance: &BTreeMap<String, ModuleIdentity>,
+    read: &mut BTreeSet<String>,
 ) -> Result<(ModuleContracts, ModuleItemTables), SidecarError> {
     let module_signature = match &interface.parameterized {
         Some(sig) => {
@@ -59,6 +60,7 @@ pub(super) fn build_module_contracts(
         interface,
         declarations,
         provenance,
+        read,
     )?;
     let support_types = collect_support_types(interface, provenance)?;
     let (instances, instance_type_params) =
@@ -111,13 +113,21 @@ fn collect_declarations(
     interface: &Interface,
     declarations: &Interface,
     provenance: &BTreeMap<String, ModuleIdentity>,
+    read: &mut BTreeSet<String>,
 ) -> Result<(Vec<DeclarationContract>, BTreeMap<u32, DefId>), SidecarError> {
     let mut decl_map: BTreeMap<DefId, DeclarationContract> = BTreeMap::new();
     let mut exposed_keys: BTreeSet<(Namespace, String)> = BTreeSet::new();
     let mut item_defs: BTreeMap<u32, DefId> = BTreeMap::new();
 
+    // A consumer canonicalizes each export and names each re-exported
+    // module, so their modules stay in the sidecar's provenance.
+    read.extend(interface.qualifiers.iter().cloned());
     for export in &interface.exports {
         if export.entity.module != ir_module.name {
+            read.insert(export.entity.module.clone());
+            if let Ok((_, modules)) = canonical_export_reading(export, provenance) {
+                read.extend(modules);
+            }
             continue;
         }
         exposed_keys.insert((export.entity.namespace, export.entity.name.clone()));
@@ -128,6 +138,7 @@ fn collect_declarations(
             export,
             ContractVisibility::Exposed,
             provenance,
+            read,
         )?;
         if let Some(item_ref) = contract.item_ref {
             item_defs.insert(item_ref.item_index, contract.def_id.clone());
@@ -163,6 +174,7 @@ fn collect_declarations(
             effective,
             ContractVisibility::Private,
             provenance,
+            read,
         )?;
         if let Some(item_ref) = contract.item_ref {
             item_defs
@@ -270,6 +282,7 @@ fn build_declaration_contract(
     export: &Export,
     visibility: ContractVisibility,
     provenance: &BTreeMap<String, ModuleIdentity>,
+    read: &mut BTreeSet<String>,
 ) -> Result<DeclarationContract, SidecarError> {
     let def_id = DefId::from_export(export, provenance).ok_or(SidecarError::InvalidStructure(
         "unable to derive DefId from checked export",
@@ -277,7 +290,8 @@ fn build_declaration_contract(
     if !def_id_matches_module(&def_id, module_identity) {
         return Err(SidecarError::DanglingDefId(Box::new(def_id)));
     }
-    let canonical = canonical_export_with_provenance(export, provenance)?;
+    let (canonical, modules) = canonical_export_reading(export, provenance)?;
+    read.extend(modules);
     let type_hash: Option<TypeHash> = match &export.scheme {
         Some(scheme) => Some(canonical_type_with_provenance(scheme, provenance)?.hash()),
         None => None,
@@ -381,6 +395,21 @@ fn find_instance_item_ref(
     }
 }
 
+impl ModuleContracts {
+    /// The canonical octets [`exposed_interface_hash`](Self::exposed_interface_hash) addresses.
+    pub fn exposed_interface_payload(&self) -> Result<Vec<u8>, SidecarError> {
+        module_interface_payload(
+            &self.module_identity,
+            &self.declarations,
+            Some(ContractVisibility::Exposed),
+            &self.support_types,
+            &self.instances,
+            self.module_signature.as_ref(),
+            &self.suspended,
+        )
+    }
+}
+
 /// Deterministically derives a module's exposed or private [`InterfaceHash`] from its
 /// canonical contract entries, shared identically between builder and cross-validator.
 pub(super) fn compute_module_interface_hash(
@@ -392,6 +421,27 @@ pub(super) fn compute_module_interface_hash(
     module_signature: Option<&CanonicalContractBytes>,
     suspended: &BTreeMap<String, Vec<u32>>,
 ) -> Result<InterfaceHash, SidecarError> {
+    let payload = module_interface_payload(
+        module_identity,
+        declarations,
+        visibility_filter,
+        support_types,
+        instances,
+        module_signature,
+        suspended,
+    )?;
+    Ok(InterfaceHash::from_payload(&payload))
+}
+
+fn module_interface_payload(
+    module_identity: &ModuleIdentity,
+    declarations: &[DeclarationContract],
+    visibility_filter: Option<ContractVisibility>,
+    support_types: &[SupportTypeContract],
+    instances: &[InstanceContract],
+    module_signature: Option<&CanonicalContractBytes>,
+    suspended: &BTreeMap<String, Vec<u32>>,
+) -> Result<Vec<u8>, SidecarError> {
     let scope_tag = match visibility_filter {
         Some(ContractVisibility::Exposed) => MODULE_HASH_SCOPE_EXPOSED,
         Some(ContractVisibility::Private) | None => MODULE_HASH_SCOPE_PRIVATE,
@@ -457,7 +507,7 @@ pub(super) fn compute_module_interface_hash(
         encoded_sig,
         CborValue::Array(encoded_suspended),
     ]);
-    Ok(InterfaceHash::from_payload(&encode_canonical(&payload)))
+    Ok(encode_canonical(&payload))
 }
 
 pub(super) fn item_matches_def(item: &Item, def_id: &DefId) -> bool {

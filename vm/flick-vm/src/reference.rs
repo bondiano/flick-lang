@@ -378,6 +378,7 @@ use crate::plugins::Linked;
 use flick_vm_core::PluginInvoker;
 
 #[cfg(feature = "vm-plugins")]
+#[expect(clippy::too_many_arguments, reason = "plugin execution entrypoint")]
 pub fn execute_main_with_plugins(
     heap: &mut Heap,
     program: &Program,
@@ -386,20 +387,34 @@ pub fn execute_main_with_plugins(
     host_mode: HostMode,
     sandbox: &SandboxConfig,
     plugins: &Linked,
+    program_args: Vec<String>,
+    console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
 ) -> ExecutionReport {
     crate::ensure_host_installed();
     let invoker: Arc<dyn PluginInvoker> = plugins.as_invoker();
     flick_vm_reference::execute_main_with_plugins(
-        heap, program, entry, root, host_mode, sandbox, &invoker,
+        heap,
+        program,
+        entry,
+        root,
+        host_mode,
+        sandbox,
+        &invoker,
+        program_args,
+        console_sink,
     )
 }
 
 // Crate-internal session, image, attach, and embed hooks.
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+pub(crate) use flick_vm_reference::execute_image_main_with_bridge as execute_main_with_persistent_state;
+#[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
+pub(crate) use flick_vm_reference::execute_main_with_persistent_state;
 pub(crate) use flick_vm_reference::{
-    build_session_layer_value, execute_main_with_persistent_state,
-    execute_program_with_persistent_state, execute_session_apply, execute_session_apply_unary,
-    execute_session_step, execute_session_step_ephemeral, release_staged_cells_and_lazies,
-    start_reference_step, start_session_eval, step_reference_n, step_session_eval,
+    build_session_layer_value, execute_program_with_persistent_state, execute_session_apply,
+    execute_session_apply_unary, execute_session_step, execute_session_step_ephemeral,
+    release_staged_cells_and_lazies, start_reference_step, start_session_eval, step_reference_n,
+    step_session_eval,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use flick_vm_reference::{start_embed_call, step_embed_call};

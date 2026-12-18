@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::matching::{Match, Subst, match_type};
-use super::solve::{ClosedGivens, Outcome, QuantGiven};
+use super::solve::{ClosedGivens, Outcome, QuantGiven, QuantStep};
 use super::{Dict, split};
 use crate::types::Checker;
 use crate::types::env::Fundep;
@@ -82,14 +82,60 @@ impl Checker<'_> {
             .then_some(projected)
     }
 
-    /// Formats a quantified given for coherence diagnostics.
+    /// Formats a quantified given in its written premise order for coherence
+    /// diagnostics.
     pub(super) fn show_quant(&self, q: &QuantGiven) -> String {
+        let constraints = if q.premise_perm.len() == q.premises.len() {
+            let mut written = vec![Type::Error; q.premises.len()];
+            for (canon_idx, &orig_idx) in q.premise_perm.iter().enumerate() {
+                if let Some(slot) = written.get_mut(orig_idx) {
+                    *slot = q.premises[canon_idx].clone();
+                }
+            }
+            written
+        } else {
+            q.premises.clone()
+        };
         let ty = Type::Forall {
             vars: q.vars.clone(),
-            constraints: q.premises.clone(),
+            constraints,
             body: Box::new(q.head.clone()),
         };
         self.show(&ty)
+    }
+
+    /// Formats a quantified given together with its dictionary origin path when
+    /// reporting conflicts involving explicit dynamic dictionaries or duplicate
+    /// logical obligations.
+    pub(super) fn show_quant_conflict_path(&self, q: &QuantGiven) -> String {
+        fn describe_dict(dict: &Dict) -> String {
+            match dict {
+                Dict::Given(name) => format!("given `{name}`"),
+                Dict::Value { module, name } | Dict::Instance { module, name, .. } => {
+                    format!("{module}.{name}")
+                }
+                Dict::Opened { binder, field } => format!("{binder}.{field}"),
+                Dict::Field(name) => format!("field `{name}`"),
+                Dict::Super { dict, class } => format!("{}.${class}", describe_dict(dict)),
+                Dict::Apply { func, .. } => format!("{}(..)", describe_dict(func)),
+                Dict::Lambda { .. } => "quantified dictionary".to_owned(),
+                Dict::Structural { class, .. } => format!("structural `{class}`"),
+                Dict::Primitive { constraint, .. } => constraint.clone(),
+                Dict::Site { definition, .. } => definition.clone(),
+                Dict::Error => "error".to_owned(),
+            }
+        }
+        let mut origin = describe_dict(&q.base);
+        for step in &q.steps {
+            if let QuantStep::Super(class) = step {
+                origin.push_str(".$");
+                origin.push_str(class);
+            }
+        }
+        format!(
+            "quantified constraint `{}` (via {origin})",
+            self.show_quant(q)
+        )
     }
 
     /// Checks functional-dependency consistency across atomic givens and

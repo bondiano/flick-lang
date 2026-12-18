@@ -1,0 +1,67 @@
+-- flick-repl-stash v2
+
+-- The #1524 two-module edit: a live session keeps `total`, initialized
+-- once, while `quote` calls the edited `price`; a restarted VM sees both.
+
+-- file: flick.toml
+schema-version = 1
+
+[project]
+kind = "lib"
+source-dir = "src"
+
+-- file: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 2
+
+-- file: src/App/Cart.fl
+module App.Cart exposing (total, quote)
+
+import App.Calc
+
+total : Int
+let total = App.Calc.price 21
+
+quote : Int -> Int
+let quote x = App.Calc.price x
+
+-- phrase 1
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 42)
+-- expect type: (Int, Int)
+
+-- command:
+:t App.Cart.quote
+-- expect type: Int -> Int
+
+-- phrase 2
+App.Cart.quote "21"
+-- expect diagnostic: T003
+
+-- edit: src/App/Calc.fl
+module App.Calc exposing (price)
+
+price : Int -> Int
+let price x = x * 3
+
+-- command:
+:reload
+-- expect value: reloaded App.Calc (rev 2, 1 definition hot-swapped)
+
+-- phrase 3
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 63)
+
+-- command:
+:restart
+
+-- phrase 4
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (63, 63)
+-- expect type: (Int, Int)
+
+-- phrase 5
+App.Calc.missing 1
+-- expect failure

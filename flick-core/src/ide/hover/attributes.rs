@@ -23,6 +23,7 @@ const SYNC: &str = "Marks a service whose operations run at once, without a runt
 const IMPLICIT: &str = "Opts an instance into automatic conversion between two distinct ground nominal types when the expected type is known. The class must have two parameters and one pure method of type `a -> b`; the instance must have no context or type variables. Exactly one visible instance must match; conversions do not chain. Takes no argument and belongs before an instance declaration.";
 const WHEN: &str = "Restricts the module to environments whose active backend and host tags satisfy the boolean condition (`&&`, `||`, `!`, and parentheses), for example `@when \"js && !browser\"`. Unused imports of the module are allowed in other environments; reachable uses report `FLICK-P064`. Belongs before the module header.";
 const EXPORT: &str = "Exports a top-level function to the host under an explicit name, for example `@export \"addNumbers\"`. The target backend validates the host name, enforces uniqueness across the package, and rejects generic or dictionary-taking functions.";
+const INLINE: &str = "Hints how release builds treat calls of the top-level function declared next: `@inline` lets its body be expanded at calls in other modules where that pays, `@inline always` prefers expansion even where the size heuristic declines, and `@inline never` keeps calls of the body. A function takes one hint, before its signature or its `let`. The hint is checked but does not change generated code yet; a selected `@native` override still wins, and the hint promises nothing about purity, termination or a host compiler.";
 const NATIVE: &str = "Attaches a target-specific native binding override to a top-level Flick function while keeping the Flick body as its reference semantics and fallback. When multiple `@native` clauses match the active environment, the one whose `when` condition implies every other matching clause wins; incomparable or equivalent matching pairs report `FLICK-F012`.";
 
 impl Ide<'_> {
@@ -120,6 +121,7 @@ impl Ide<'_> {
             "sync" if !parts.namespaced => SYNC,
             "when" if !parts.namespaced => WHEN,
             "export" if !parts.namespaced => EXPORT,
+            "inline" if !parts.namespaced => INLINE,
             "lang"
                 if !parts.namespaced
                     && (on_name || Lang::from_name(token.text(text)).is_some()) =>

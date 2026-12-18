@@ -13,3 +13,4 @@ target = "vm"
 
 [dependencies]
 std = "0.3.0"
+vm-fixture = { path = "plugin" }

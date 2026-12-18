@@ -1,10 +1,13 @@
 //! [`ReplEngine`] trait implementation and recovery helpers for [`BackendReplEngine`].
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use flick_core::repl::{PrintOptions, PrintableValue, ReplCompletion, SearchLimit};
+use flick_core::repl::{
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ReplCompletion, SearchLimit,
+};
 use flick_core::types::show_signature;
 
 use super::backend_engine::BackendReplEngine;
@@ -153,6 +156,17 @@ impl ReplEngine for BackendReplEngine {
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         let res = self.session_lock().info_of(name);
+        match res {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(d) => self.diag_error(&d),
+        }
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let res = self.session_lock().dependencies(query, name);
         match res {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
@@ -428,6 +442,10 @@ impl ReplEngine for BackendReplEngine {
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
         self.last_diagnostics.clone()
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        Ok(self.session_lock().check_buffer(path, text))
     }
 
     fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {

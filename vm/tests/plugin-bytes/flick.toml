@@ -1,0 +1,14 @@
+schema-version = 1
+
+[project]
+kind = "app"
+entry = "App.Main"
+source-dir = "src"
+
+[build]
+out-dir = "dist"
+target = "vm"
+
+[dependencies]
+std = "0.3.0"
+vm-bytes = { path = "plugin" }

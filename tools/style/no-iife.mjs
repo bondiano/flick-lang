@@ -12,14 +12,19 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const skipDirs = new Set(["target", "node_modules", ".git", "dist", "vendor"]);
 
 export function rustFiles(dir = root, out = []) {
+  collectRustFiles(dir, out, path.join(dir, "docs", "research"));
+  return out;
+}
+
+function collectRustFiles(dir, out, research) {
   for (const name of readdirSync(dir)) {
     if (skipDirs.has(name)) continue;
     const full = path.join(dir, name);
+    if (full === research) continue;
     const st = statSync(full);
-    if (st.isDirectory()) rustFiles(full, out);
+    if (st.isDirectory()) collectRustFiles(full, out, research);
     else if (name.endsWith(".rs")) out.push(full);
   }
-  return out;
 }
 
 /** Strip line and block comments so string/`//` noise does not fake a hit. */

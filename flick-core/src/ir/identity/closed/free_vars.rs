@@ -8,7 +8,10 @@ use flick_ir::{
 
 /// Collects unbound `IrType::Var` names across a compiler-synthesized `$default_` class method
 /// (which lowers with empty `type_params`) in canonical first-appearance order.
-pub(super) fn collect_free_type_vars_for_value(ty: Option<&TypeRef>, body: &Expr) -> Vec<String> {
+pub(in crate::ir::identity) fn collect_free_type_vars_for_value(
+    ty: Option<&TypeRef>,
+    body: &Expr,
+) -> Vec<String> {
     let mut collector = FreeTypeVarCollector::default();
     if let Some(ty) = ty {
         collector.visit_type(ty);

@@ -8,6 +8,10 @@ import (
 	"sync"
 )
 
+// rng is a number in [0, 1); a gen draws a value from one.
+type rng func() float64
+type gen func(*Fiber, rng) Value
+
 // A Schema is the witness of a type: what its values are, and how its
 // canonical JSON form reads and writes them, as the JS runtime's schemas
 // do. Decoding stops at the first issue, except that an untagged union

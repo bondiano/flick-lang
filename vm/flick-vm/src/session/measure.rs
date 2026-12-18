@@ -72,7 +72,7 @@ impl VmSession {
         await_task: bool,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> AllocReport {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return AllocReport {
                 outcome: PrintableEvalOutcome::Other(denied),
                 stats: AllocStats::default(),
@@ -133,7 +133,7 @@ impl VmSession {
         await_task: bool,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> TimeReport {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return TimeReport {
                 outcome: PrintableEvalOutcome::Other(denied),
                 metrics: None,
@@ -205,7 +205,7 @@ impl VmSession {
         interval: Option<u64>,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> ProfileReport {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return ProfileReport {
                 outcome: PrintableEvalOutcome::Other(denied),
                 profile: ProfileData::default(),

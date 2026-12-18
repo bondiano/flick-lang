@@ -5,6 +5,7 @@ use flick_ir::{Arith, BinOp, Expr, ExprKind, Item, Lit, Module, Num};
 
 use super::{app, bin, empty_module, ex, ex_at, global, int, lam, local, sp, val_item};
 use crate::Known;
+use crate::dict_norm::NoInstanceLookup;
 use crate::opt::eval::{
     BodyKey, EvalConfig, EvalDecisionOutcome, InlineDecisionOutcome, InlinePolicy, NoPrimitives,
     StopReason,
@@ -31,6 +32,7 @@ fn run_telemetry(
         eval_config: config,
         primitives: &NoPrimitives,
         inline_cost,
+        instances: &NoInstanceLookup,
     };
     let report = optimize_with_telemetry(&mut module, &ctx);
     (module, report)

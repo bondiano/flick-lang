@@ -139,6 +139,25 @@ func OrdOptBool(a, b OptBool) int8 {
 	return 0
 }
 
+func OrdOptInt(a, b Opt[int32]) int8 {
+	if !a.Ok {
+		if !b.Ok {
+			return 0
+		}
+		return -1
+	}
+	if !b.Ok {
+		return 1
+	}
+	if a.Val < b.Val {
+		return -1
+	}
+	if a.Val > b.Val {
+		return 1
+	}
+	return 0
+}
+
 func OrdOpt[T any](a, b Opt[T], cmp func(T, T) int8) int8 {
 	if !a.Ok && !b.Ok {
 		return 0

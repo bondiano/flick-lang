@@ -66,13 +66,34 @@ func Concat(a, b Value) Value { return ConcatString(a.(string), b.(string)) }
 // ConcatString is Concat on unboxed Go strings, preserving WTF-8 surrogate
 // pair joining without boxing arguments or the result.
 func ConcatString(x, y string) string {
-	if len(x) >= 3 && len(y) >= 3 {
-		hi, n := decode(x[len(x)-3:])
-		lo, m := decode(y)
-		if n == 3 && m == 3 && hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF {
-			pair := 0x10000 + (hi-0xD800)<<10 + lo - 0xDC00
-			return x[:len(x)-3] + string(pair) + y[3:]
-		}
+	if len(x) >= 3 && len(y) >= 3 && x[len(x)-3] == 0xED && y[0] == 0xED {
+		return concatSurrogate(x, y)
+	}
+	if len(x)+len(y) < growFrom {
+		return x + y
+	}
+	return stringConcat(x, y)
+}
+
+// ConcatStringInt concatenates `prefix` with the decimal formatting of `n`
+// in a single allocation for short prefixes. Decimal digits are pure ASCII, so
+// they never join with a trailing surrogate in `prefix`.
+func ConcatStringInt(prefix string, n int32) string {
+	if len(prefix) <= 32 {
+		var buf [48]byte
+		k := copy(buf[:], prefix)
+		out := strconv.AppendInt(buf[:k], int64(n), 10)
+		return string(out)
+	}
+	return stringConcat(prefix, strconv.Itoa(int(n)))
+}
+
+func concatSurrogate(x, y string) string {
+	hi, n := decode(x[len(x)-3:])
+	lo, m := decode(y)
+	if n == 3 && m == 3 && hi >= 0xD800 && hi <= 0xDBFF && lo >= 0xDC00 && lo <= 0xDFFF {
+		pair := 0x10000 + (hi-0xD800)<<10 + lo - 0xDC00
+		return x[:len(x)-3] + string(pair) + y[3:]
 	}
 	return stringConcat(x, y)
 }
@@ -322,3 +343,5 @@ func Chars(s string) []string {
 func FromCharCode(code Value) Value {
 	return fromUnits([]uint16{uint16(code.(int32))})
 }
+
+func utf16Len(s string) int { return int(stringLength(s)) }

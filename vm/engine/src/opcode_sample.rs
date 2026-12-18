@@ -554,6 +554,13 @@ impl InstrKind {
                 eq_pc: pc2,
                 gt_pc: pc1,
             },
+            Self::SeqNextBranch => Instr::SeqNextBranch {
+                dst: if fuzz { Some(dst) } else { None },
+                iterator: s1,
+                some_pc: pc1,
+                none_pc: pc2,
+                fallback_pc: pc1,
+            },
         }
     }
 }

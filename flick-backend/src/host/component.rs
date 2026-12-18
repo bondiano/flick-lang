@@ -1,4 +1,3 @@
-use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
@@ -58,43 +57,92 @@ impl Default for Budget {
 }
 
 pub(super) struct State {
-    inputs: DeclaredInputs,
-    sizes: BTreeMap<String, u64>,
+    pub(super) inputs: DeclaredInputs,
     remaining: u64,
     calls: usize,
     pub(super) violation: Option<String>,
     pub(super) limits: MemoryLimits,
 }
 
+pub(super) struct PreparedState {
+    pub(super) state: State,
+    pub(super) input_digests: usize,
+    pub(super) request_size_checks: usize,
+}
+
 impl State {
-    pub(super) fn new(
-        request: Option<&BuildRequest>,
+    pub(super) fn from_verified(inputs: DeclaredInputs, budget: Budget) -> Self {
+        Self {
+            inputs,
+            remaining: u64::try_from(budget.inputs).unwrap_or(u64::MAX),
+            calls: budget.input_calls,
+            violation: None,
+            limits: memory_limits(budget.memory),
+        }
+    }
+
+    pub(super) fn empty(budget: Budget, cancellation: &Cancellation) -> Result<Self, String> {
+        cancellation.check()?;
+        Ok(Self::from_verified(DeclaredInputs::empty(), budget))
+    }
+
+    pub(super) fn prepare(
+        request: &BuildRequest,
         inputs: &mut dyn Inputs,
         budget: Budget,
         cancellation: &Cancellation,
-    ) -> Result<Self, String> {
+    ) -> Result<PreparedState, String> {
         cancellation.check()?;
-        let manifest = request.map_or(&[][..], |r| r.inputs.as_slice());
+        let manifest = request.inputs.as_slice();
         let limit = u64::try_from(budget.inputs).unwrap_or(u64::MAX);
+        if let Some(declared) = inputs.declared()
+            && declared.matches_manifest(manifest)
+        {
+            if declared.total_bytes() > limit || request.program.len() > budget.inputs {
+                return Err("component input exceeds its host limit".into());
+            }
+            let request_size_checks = if let Some(bytes) = declared.verified_request_bytes(request)
+            {
+                if bytes > budget.inputs {
+                    return Err("backend request exceeds its total input limit".into());
+                }
+                0
+            } else {
+                let sized = validate_size(
+                    request,
+                    Limits {
+                        request_bytes: budget.inputs,
+                        ..Limits::default()
+                    },
+                );
+                cancellation.check()?;
+                sized?;
+                1
+            };
+            cancellation.check()?;
+            return Ok(PreparedState {
+                state: Self::from_verified(declared.clone(), budget),
+                input_digests: 0,
+                request_size_checks,
+            });
+        }
         if manifest
             .iter()
             .try_fold(0_u64, |n, input| n.checked_add(input.size))
             .is_none_or(|n| n > limit)
-            || request.is_some_and(|r| r.program.len() > budget.inputs)
+            || request.program.len() > budget.inputs
         {
             return Err("component input exceeds its host limit".into());
         }
-        if let Some(request) = request {
-            let sized = validate_size(
-                request,
-                Limits {
-                    request_bytes: budget.inputs,
-                    ..Limits::default()
-                },
-            );
-            cancellation.check()?;
-            sized?;
-        }
+        let sized = validate_size(
+            request,
+            Limits {
+                request_bytes: budget.inputs,
+                ..Limits::default()
+            },
+        );
+        cancellation.check()?;
+        sized?;
         let contents = DeclaredInputs::new(manifest, |id| {
             if cancellation.is_cancelled() {
                 return None;
@@ -108,15 +156,11 @@ impl State {
         });
         cancellation.check()?;
         let contents = contents?;
-        let sizes = manifest.iter().map(|i| (i.id.clone(), i.size)).collect();
         cancellation.check()?;
-        Ok(Self {
-            inputs: contents,
-            sizes,
-            remaining: limit,
-            calls: budget.input_calls,
-            violation: None,
-            limits: memory_limits(budget.memory),
+        Ok(PreparedState {
+            input_digests: contents.digests(),
+            request_size_checks: 1,
+            state: Self::from_verified(contents, budget),
         })
     }
 }
@@ -134,7 +178,7 @@ impl bindings::flick::backend::inputs::Host for State {
             return Err(Error::msg("side-input call limit"));
         };
         self.calls = calls;
-        let Some(&size) = self.sizes.get(&id) else {
+        let Some(size) = self.inputs.size_of(&id) else {
             self.violation = Some(format!("read an undeclared side input `{id}`"));
             return Err(Error::msg("undeclared side input"));
         };
@@ -183,8 +227,7 @@ impl WasmBackend {
         verify_sha256_pin(bytes, &pin.sha256)
             .map_err(|_| "backend component digest does not match its project pin".to_owned())?;
         let image = Image::load(engine, &pin.sha256, bytes)?;
-        let mut no_inputs = DeclaredInputs::new(&[], |_| None)?;
-        let state = State::new(None, &mut no_inputs, budget, &cancellation)?;
+        let state = State::empty(budget, &cancellation)?;
         let descriptor =
             convert::descriptor(image.call(state, budget, &cancellation, |i, store| {
                 i.call_describe(store)
@@ -277,8 +320,7 @@ impl WasmBackend {
         cancel: &Cancellation,
         call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
     ) -> Result<T, String> {
-        let mut no_inputs = DeclaredInputs::new(&[], |_| None)?;
-        let state = State::new(None, &mut no_inputs, self.budget, cancel)?;
+        let state = State::empty(self.budget, cancel)?;
         self.image.call(state, self.budget, cancel, call)
     }
 
@@ -458,7 +500,7 @@ impl Backend for WasmBackend {
             ));
         }
         let started = Instant::now();
-        let state = State::new(Some(request), inputs, self.budget, &self.cancellation)
+        let prepared = State::prepare(request, inputs, self.budget, &self.cancellation)
             .map_err(|e| self.failure("preflight", &e))?;
         self.cancellation
             .check()
@@ -466,10 +508,12 @@ impl Backend for WasmBackend {
         let request = convert::request(request);
         let mut timed = CallTimings {
             prepare: started.elapsed(),
+            input_digests: prepared.input_digests,
+            request_size_checks: prepared.request_size_checks,
             ..CallTimings::default()
         };
         let outcome = self.image.call_timed(
-            state,
+            prepared.state,
             self.budget,
             &self.cancellation,
             |i, store| i.call_check_target(store, &request),
@@ -493,13 +537,15 @@ impl Backend for WasmBackend {
         inputs: &mut dyn Inputs,
     ) -> Result<BuildResult, Vec<Diagnostic>> {
         let started = Instant::now();
-        let state = self.prepare_generation(request, inputs)?;
+        let prepared = self.prepare_generation(request, inputs)?;
         let request = convert::request(request);
         let mut timed = CallTimings {
             prepare: started.elapsed(),
+            input_digests: prepared.input_digests,
+            request_size_checks: prepared.request_size_checks,
             ..CallTimings::default()
         };
-        let outcome = self.call_generation(&request, state, &mut timed);
+        let outcome = self.call_generation(&request, prepared.state, &mut timed);
         *self
             .last_call
             .lock()

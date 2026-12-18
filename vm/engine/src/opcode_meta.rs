@@ -274,6 +274,7 @@ define_opcode_table! {
     ListGetBranch => ("list_get_branch", Some("listGetBranch"), Pure, Local, Always, Fixed(1), Branch),
     StringCharCodeAtBranch => ("str_char_code_at_branch", Some("stringCharCodeAtBranch"), Pure, Local, Always, Fixed(1), Branch),
     CompareOrdBranch => ("cmp_ord_branch", Some("compareOrdBranch"), Pure, Local, Always, Dynamic, Branch),
+    SeqNextBranch => ("seq_next_branch", Some("seqNextBranch"), Pure, Local, Always, Fixed(1), Branch),
 }
 
 const _: () = assert!(

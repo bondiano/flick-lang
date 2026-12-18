@@ -508,6 +508,12 @@ pub(super) fn thread_jumps(instrs: &mut [Instr]) {
                 eq_pc,
                 gt_pc,
                 ..
+            }
+            | Instr::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
+                ..
             } => {
                 *lt_pc = resolve(*lt_pc);
                 *eq_pc = resolve(*eq_pc);

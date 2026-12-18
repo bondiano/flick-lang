@@ -17,6 +17,7 @@ vm-plugins = []
 
 [dependencies]
 flick-core = { path = "../../flick-core", default-features = false }
+flick-scalar = { path = "../../flick-scalar" }
 num-bigint = "0.5.1"
 regex-automata = "0.4.18"
 serde = { version = "1.0.229", features = ["derive"] }

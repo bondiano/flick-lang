@@ -147,6 +147,80 @@ fn golden_dictionary_evidence_covers_static_dynamic_and_nested_mutations() {
 }
 
 #[test]
+fn golden_quantified_evidence_covers_lambdas_abi_and_diamonds() {
+    let corpus = load_corpus();
+    let by_id = vectors_by_id(&corpus);
+    let provenance = std_provenance(&[]);
+
+    let quant_scope_a = EvidenceScope::new().with_givens(["$both"]);
+    let quant_scope_b = EvidenceScope::new().with_givens(["outer_dict"]);
+    for (scope, outer, p0, p1) in [
+        (&quant_scope_a, "$both", "$q0", "$q1"),
+        (&quant_scope_b, "outer_dict", "p_dict", "q_dict"),
+    ] {
+        let id_lam = Dict::Lambda {
+            params: vec![p0.into(), p1.into()],
+            body: Box::new(Dict::Apply {
+                func: Box::new(Dict::Super {
+                    dict: Box::new(Dict::Given(outer.into())),
+                    class: "R".into(),
+                }),
+                args: vec![Dict::Given(p0.into()), Dict::Given(p1.into())],
+            }),
+        };
+        let ev_id = canonical_dict_evidence(&id_lam, scope, &provenance).expect("quant id");
+        assert_vector_match(
+            by_id["evidence.quant_lambda_identity"],
+            ev_id.bytes(),
+            ev_id.hash().as_bytes(),
+            Some(ev_id.hash().to_wire()),
+        );
+
+        let swap_lam = Dict::Lambda {
+            params: vec![p0.into(), p1.into()],
+            body: Box::new(Dict::Apply {
+                func: Box::new(Dict::Super {
+                    dict: Box::new(Dict::Given(outer.into())),
+                    class: "R".into(),
+                }),
+                args: vec![Dict::Given(p1.into()), Dict::Given(p0.into())],
+            }),
+        };
+        let ev_swap = canonical_dict_evidence(&swap_lam, scope, &provenance).expect("quant swap");
+        assert_vector_match(
+            by_id["evidence.quant_lambda_swapped"],
+            ev_swap.bytes(),
+            ev_swap.hash().as_bytes(),
+            Some(ev_swap.hash().to_wire()),
+        );
+    }
+
+    let diamond_scope = EvidenceScope::new().with_givens(["$both", "$m"]);
+    for (id, slot) in [
+        ("evidence.quant_diamond_left", "LeftTrans"),
+        ("evidence.quant_diamond_right", "RightTrans"),
+    ] {
+        let dict = Dict::Apply {
+            func: Box::new(Dict::Super {
+                dict: Box::new(Dict::Super {
+                    dict: Box::new(Dict::Given("$both".into())),
+                    class: slot.into(),
+                }),
+                class: "Monad".into(),
+            }),
+            args: vec![Dict::Given("$m".into())],
+        };
+        let ev = canonical_dict_evidence(&dict, &diamond_scope, &provenance).expect("diamond");
+        assert_vector_match(
+            by_id[id],
+            ev.bytes(),
+            ev.hash().as_bytes(),
+            Some(ev.hash().to_wire()),
+        );
+    }
+}
+
+#[test]
 fn golden_explicit_dictionary_instances_match_corpus() {
     let corpus = load_corpus();
     let by_id = vectors_by_id(&corpus);

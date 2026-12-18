@@ -76,6 +76,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "_inline"
+        },
+        {
+          "type": "SYMBOL",
           "name": "attribute"
         },
         {
@@ -1395,6 +1399,46 @@
                   {
                     "type": "STRING",
                     "value": "inline"
+                  }
+                ]
+              },
+              "named": true,
+              "value": "keyword"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "_inline": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "@inline"
+          },
+          "named": true,
+          "value": "attribute"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "ALIAS",
+              "content": {
+                "type": "CHOICE",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "always"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "never"
                   }
                 ]
               },

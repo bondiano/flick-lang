@@ -1,6 +1,7 @@
 //! Shared De Bruijn binder state and module/kind encoders for canonical checker types.
 
-use std::collections::BTreeMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::iter;
 
 use crate::iface::Entity;
@@ -64,6 +65,8 @@ pub(super) enum ResolvedTypeVar<'a> {
 
 pub(super) struct Encoder<'a> {
     provenance: Option<&'a BTreeMap<String, ModuleIdentity>>,
+    /// The modules whose provenance an encoding has read.
+    read: RefCell<BTreeSet<String>>,
     type_vars: Vec<TypeVarBinding>,
     bound_kind_vars: Vec<String>,
     implicit_kind_vars: Vec<String>,
@@ -75,12 +78,18 @@ impl<'a> Encoder<'a> {
     pub(super) fn new(provenance: Option<&'a BTreeMap<String, ModuleIdentity>>) -> Self {
         Self {
             provenance,
+            read: RefCell::default(),
             type_vars: Vec::new(),
             bound_kind_vars: Vec::new(),
             implicit_kind_vars: Vec::new(),
             existentials: Vec::new(),
             module_binders: Vec::new(),
         }
+    }
+
+    /// The modules whose provenance the encoding so far has read.
+    pub(super) fn into_read(self) -> BTreeSet<String> {
+        self.read.into_inner()
     }
 
     pub(super) fn with_type_binders<T>(
@@ -214,6 +223,7 @@ impl<'a> Encoder<'a> {
                 let encoded = identity
                     .to_cbor()
                     .map_err(|_| NonCanonical::MissingProvenance(module.to_owned()))?;
+                self.read.borrow_mut().insert(module.to_owned());
                 Ok(node(1, [encoded]))
             }
         }

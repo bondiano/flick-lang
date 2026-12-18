@@ -3,14 +3,11 @@
 //! (`AC #2`), determinism, stats, and `#743` budgets (`AC #5`).
 
 use std::collections::BTreeMap;
-use std::env;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::tests::run_fixture;
+pub(super) use super::fixture_tests::run_emitted_go;
 use crate::build::{self, Artifact, Settings};
 use crate::codegen::go::specialize::{GoSpecializeReport, SpecializeConfig, specialize_program};
 use crate::codegen::go::{Input, go_release};
@@ -124,37 +121,6 @@ pub(super) fn fn_block<'a>(src: &'a str, header_prefix: &str) -> &'a str {
         .find("\n}\n")
         .map_or(rest.len(), |idx| idx + "\n}\n".len());
     &rest[..end]
-}
-
-struct TempGoDir(PathBuf);
-
-impl Drop for TempGoDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-pub(super) fn run_emitted_go(artifacts: &[Artifact]) -> String {
-    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = env::temp_dir().join(format!("flick-go-spec-{}-{id}", process::id()));
-    let _guard = TempGoDir(dir.clone());
-    for art in artifacts {
-        let full = dir.join(&art.path);
-        if let Some(parent) = full.parent() {
-            fs::create_dir_all(parent).expect("mkdir");
-        }
-        fs::write(&full, &art.contents).expect("write artifact");
-    }
-    let mod_dir = dir.join("go/main");
-    let out = run_fixture(&mod_dir, &[("GOTOOLCHAIN", "local"), ("CGO_ENABLED", "0")]);
-    assert!(
-        out.status.success(),
-        "Go fixture failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr),
-    );
-    String::from_utf8(out.stdout).expect("utf-8 stdout")
 }
 
 #[test]

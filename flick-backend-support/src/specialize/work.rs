@@ -17,6 +17,7 @@ use super::types::{
     CanonicalDict, CtorKey, DefKey, DefMode, DictSpec, DirectMethodReq, FallbackReason,
     SpecializedCtor, SpecializedDef, SpecializedInstance, SymbolId, ValueRep,
 };
+use crate::dict_norm::{NormLimits, normalize_dict};
 
 /// One pending work item processed deterministically in FIFO order.
 pub(crate) enum WorkItem {
@@ -249,9 +250,10 @@ impl Specializer<'_> {
 
         let mut spec_supers: Vec<(String, SpecDict)> = Vec::with_capacity(info.supers.len());
         for (class_name, super_dict) in &info.supers {
+            let norm = normalize_dict(super_dict, &self.index, NormLimits::default()).dict;
             let mut ctx =
                 LowerCtx::new(self, LowerMode::Fallback, BTreeMap::new(), BTreeMap::new());
-            let sd = ctx.lower_runtime_dict(super_dict)?;
+            let sd = ctx.lower_runtime_dict(&norm)?;
             spec_supers.push((class_name.clone(), sd));
         }
 
@@ -512,7 +514,10 @@ fn resolve_direct_method_body(
             .collect(),
     };
     let mut passed = vec![self_dict];
-    passed.extend(extra_dicts.iter().map(|d| subst_dict(d, dict_env)));
+    passed.extend(extra_dicts.iter().map(|d| {
+        let substituted = subst_dict(d, dict_env);
+        normalize_dict(&substituted, index, NormLimits::default()).dict
+    }));
     if passed.len() + req.method_dict_specs.len() != def_dicts.len() {
         return None;
     }

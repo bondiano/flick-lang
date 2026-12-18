@@ -25,6 +25,7 @@ check-component name: (backend-component name)
 # by default. Both runners need these images in a fresh checkout.
 backend-fixtures: js-component go-component
     cargo build -p flick-test-backend --features guest --target wasm32-wasip2 --release
+    cargo build -p flick-test-backend --example interfaces --target wasm32-wasip2 --release
     cargo build -p flick-test-wasm-peer --example peer --target wasm32-wasip2 --release
 
 backend-test-runtimes:
@@ -37,6 +38,7 @@ wasm-backends: wasm-backend-tests wasm-default-backend
 
 wasm-backend-tests: backend-fixtures backend-test-runtimes
     cargo clippy -p flick-test-backend --features guest --target wasm32-wasip2 -- -D warnings
+    cargo clippy -p flick-test-backend --example interfaces --target wasm32-wasip2 -- -D warnings
     just check-component js
     just check-component go
     just check-component wasm

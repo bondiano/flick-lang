@@ -40,8 +40,3 @@ func EffectZip(fb *Fiber, that, self Value) Value {
 	a := Run(fb, self)
 	return []Value{a, Run(fb, that)}
 }
-
-// EffectAll runs the tasks by the concurrency given, the results in order.
-func EffectAll(fb *Fiber, concurrency, tasks Value) Value {
-	return byConcurrency(fb, concurrency, List(tasks))
-}

@@ -21,7 +21,8 @@ mod doc_and_format;
 mod info;
 mod list;
 
-use doc_and_format::{format_doc_body, phrase_number_of};
+use doc_and_format::format_doc_body;
+pub(super) use doc_and_format::phrase_number_of;
 
 const TYPE_QUERY_BINDING: &str = "__repl_type";
 

@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(feature = "vm")]
+mod runtime;
+
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempProject {

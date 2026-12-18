@@ -262,6 +262,7 @@ impl<'a> Gen<'a> {
             .try_opt_con(e, want)
             .or_else(|| self.try_ord_con(e, want))
             .or_else(|| self.try_stream_or_runtime_call(e))
+            .or_else(|| self.try_transient_pipeline(e))
         {
             return early;
         }
@@ -289,8 +290,11 @@ impl<'a> Gen<'a> {
         let (head, args) = head.spine();
         if let Some(t) = self
             .try_elide_show_arg(head, &args, first.as_ref(), piped_expr)
+            .or_else(|| self.try_transient_fold(e, first.as_ref()))
             .or_else(|| self.try_typed_list_call(e, head, &args, first.as_ref()))
             .or_else(|| self.try_typed_hash_call(e, head, &args, first.as_ref(), piped_expr))
+            .or_else(|| self.try_typed_trie_call(e, head, &args, first.as_ref(), piped_expr))
+            .or_else(|| self.try_typed_hashring_call(e, head, &args, first.as_ref(), piped_expr))
             .or_else(|| {
                 self.specialized.then(|| {
                     self.try_specialized_rt_call(head, &args, first.as_ref(), e.ty.as_deref())

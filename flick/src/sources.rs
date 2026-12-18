@@ -213,7 +213,7 @@ impl Host for FsHost {
         stages_by_class: bool,
     ) -> Vec<Diagnostic> {
         if environment.backend_id == options::OFFICIAL_VM {
-            return vm::check::check_target(compilation);
+            return vm::check::check_target(project, compilation);
         }
         #[cfg(feature = "wasm-backends")]
         if self.load_backends {

@@ -235,7 +235,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn ref_elem_scalar(&self, ty: Option<&IrType>) -> Option<Native> {
+    pub(super) fn ref_elem_scalar(&self, ty: Option<&IrType>) -> Option<Native> {
         let decls = self.decls?;
         let unfolded = unfold_head(decls, ty?).ok()?;
         let IrType::Named { module, name, args } = unfolded.as_ref() else {
@@ -269,6 +269,9 @@ impl<'a> Gen<'a> {
             return None;
         }
         let (_, export) = self.foreign_module_export("Ref", name, 0)?;
+        if let Some(hit) = self.try_scalar_local_ref_op(export, &args) {
+            return Some(hit);
+        }
         let local = self.ref_sync == RefSync::SingleFiber;
         match (export, args.as_slice()) {
             ("refMake", [(val_expr, _, _)]) => self.try_typed_ref_make(expr, val_expr, local),

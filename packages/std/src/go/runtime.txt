@@ -29,6 +29,7 @@ schemaResult SchemaResult
 schemaRedacted SchemaRedacted
 schemaJsonCodec SchemaJsonCodec
 schemaFlnCodec SchemaFlnCodec
+schemaFlnEncodeText *SchemaFlnEncodeText
 markInert Identity
 codecDecode *CodecDecode
 codecEncode *CodecEncode
@@ -111,6 +112,38 @@ hashMapToList HashMapToList
 hashMapToSeq HashMapToSeq
 hashMapUnion *HashMapUnion
 hashMapRehash *HashMapRehash
+trieEmpty TrieEmpty
+trieFromList TrieFromList
+trieInsert TrieInsert(string, flickrt.Value, flickrt.Value) flickrt.Value
+trieInsertMany TrieInsertMany
+trieRemove TrieRemove(string, flickrt.Value) flickrt.Value
+trieRemoveMany TrieRemoveMany
+trieGet TrieGet(string, flickrt.Value) flickrt.Value
+trieHas TrieHas(string, flickrt.Value) bool
+trieSize TrieSize(flickrt.Value) int32
+trieIsEmpty TrieIsEmpty(flickrt.Value) bool
+trieKeys TrieKeys
+trieValues TrieValues
+trieEntries TrieEntries
+trieKeysWithPrefix TrieKeysWithPrefix(string, flickrt.Value) flickrt.Value
+trieValuesWithPrefix TrieValuesWithPrefix(string, flickrt.Value) flickrt.Value
+trieEntriesWithPrefix TrieEntriesWithPrefix(string, flickrt.Value) flickrt.Value
+trieLongestPrefixOf TrieLongestPrefixOf(string, flickrt.Value) flickrt.Value
+trieModify *TrieModify(string, flickrt.Value, flickrt.Value) flickrt.Value
+trieReduce *TrieReduce
+trieMap *TrieMap
+trieMapValues *TrieMapValues
+trieFilter *TrieFilter
+trieFilterMap *TrieFilterMap
+trieCompact TrieCompact
+trieToSeq TrieToSeq
+hashRingMake HashRingMake
+hashRingAdd *HashRingAdd
+hashRingAddMany *HashRingAddMany
+hashRingRemove *HashRingRemove
+hashRingHas *HashRingHas(flickrt.Value, flickrt.Value) bool
+hashRingGet HashRingGet(string, flickrt.Value) flickrt.Value
+hashRingGetShards HashRingGetShards(int32, flickrt.Value) flickrt.Value
 redactedMake RedactedMake
 redactedReveal RedactedReveal
 loop *Loop

@@ -1,11 +1,14 @@
 //! Shared host preparation of native and component frontend projections.
 
-use super::BuildPlan;
+use super::{BuildCommand, BuildPlan};
 use crate::args::ProfileArgument;
 use crate::artifact::Artifact;
 use crate::backends::Selected;
 use crate::backends::options::{self, ResolvedOptions, TargetChoice};
 use crate::sources::FsHost;
+#[cfg(feature = "vm")]
+use crate::vm;
+use flick_backend::Descriptor;
 use flick_core::build::{Backend, Settings};
 use flick_core::codegen::EffectBridge;
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
@@ -16,6 +19,33 @@ use flick_core::source::FileId;
 use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+
+/// Resolve target options and pin any external runtime before cache lookup.
+pub(super) fn resolve_options(
+    command: &BuildCommand,
+    host: &FsHost,
+    project: Option<&Project>,
+    backend: &Selected,
+    descriptor: Option<&Descriptor>,
+) -> Result<ResolvedOptions, Vec<Diagnostic>> {
+    let Some(descriptor) = descriptor else {
+        return Ok(ResolvedOptions::default());
+    };
+    let options = options::resolve(
+        descriptor,
+        command.verb(),
+        project,
+        &command.options.backend_options,
+    )?
+    .with_cli_fuel(command.options.backend_fuel);
+    #[cfg(feature = "vm")]
+    if matches!(backend, Selected::Vm) {
+        return vm::prepare_build(host, options).map_err(|diag| vec![diag]);
+    }
+    #[cfg(not(feature = "vm"))]
+    let _ = (host, backend);
+    Ok(options)
+}
 
 pub(crate) fn with_settings<R>(
     host: &FsHost,

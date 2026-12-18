@@ -5,7 +5,9 @@
 //! type: the copy is then as plain as code written for that type, and small
 //! enough to inline. The classes are closed, so the copies are finitely many.
 
+pub(super) mod normalize;
 mod operators;
+pub(super) mod quantified;
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,12 +19,15 @@ use flick_ir::{Constraint, Dict, Projection, Span, TypeRef};
 use operators::PRIMITIVE_TYPES;
 use operators::known_with;
 pub use operators::operator;
-pub(super) use operators::{binary, instantiate, numeric_method};
+pub(super) use operators::{binary, instantiate, instantiate_with_instances, numeric_method};
 
 use super::Generics;
 use super::types::subst_types;
 use super::walk::respan;
 use crate::Known;
+use crate::dict_norm::InstanceLookup;
+#[cfg(all(test, feature = "typed-ir"))]
+use crate::dict_norm::NoInstanceLookup;
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Lit, Module};
 
 /// A generic function or method offered across modules: its quantified type
@@ -53,17 +58,12 @@ struct Pending {
 /// own and those `generics` offers, until no call is left to copy for.
 #[cfg(all(test, feature = "typed-ir"))]
 pub(super) fn specialize(module: &mut Module, generics: Generics, lang: &Known<'_>) {
-    specialize_with_types(module, generics, lang, true, true);
+    let instances = normalize::CombinedInstanceLookup::new(module, &NoInstanceLookup);
+    specialize_with_types(module, generics, lang, &instances, true, true);
 }
 
-pub(super) fn specialize_with_types(
-    module: &mut Module,
-    generics: Generics,
-    lang: &Known<'_>,
-    preserve_types: bool,
-    prim_classes: bool,
-) {
-    let own: HashMap<String, Generic> = module
+fn collect_own_generics(module: &Module) -> HashMap<String, Generic> {
+    module
         .items
         .iter()
         .filter_map(|item| match &item.kind {
@@ -86,10 +86,22 @@ pub(super) fn specialize_with_types(
             )),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+pub(super) fn specialize_with_types(
+    module: &mut Module,
+    generics: Generics,
+    lang: &Known<'_>,
+    instances: &dyn InstanceLookup,
+    preserve_types: bool,
+    prim_classes: bool,
+) {
+    let own = collect_own_generics(module);
+    let this = module.name.clone();
     let mut found: HashMap<(String, String), Option<Generic>> = HashMap::new();
     let mut find = |m: &str, name: &str| -> Option<Generic> {
-        if m == module.name {
+        if m == this {
             return own.get(name).cloned();
         }
         found
@@ -99,7 +111,6 @@ pub(super) fn specialize_with_types(
     };
     let mut made: HashSet<String> = HashSet::new();
     let mut pending: Vec<Pending> = Vec::new();
-    let this = module.name.clone();
     for item in &mut module.items {
         for body in super::bodies(item) {
             calls(
@@ -138,7 +149,7 @@ pub(super) fn specialize_with_types(
             let pairs: Vec<(&str, &TypeRef)> = subst.iter().map(|(k, v)| (k.as_str(), v)).collect();
             subst_types(&mut body, &pairs);
         }
-        instantiate(&mut body, &given, lang, preserve_types);
+        instantiate_with_instances(&mut body, &given, lang, instances, preserve_types);
         calls(
             &mut body,
             &this,
@@ -162,6 +173,9 @@ pub(super) fn specialize_with_types(
             },
             span,
         });
+    }
+    if prim_classes {
+        quantified::specialize_quantified(module, &mut find, lang, instances, preserve_types);
     }
 }
 
@@ -234,13 +248,29 @@ pub fn names_only(module: &Module, name: &str, exported: &dyn Fn(&str) -> bool) 
                 _ => None,
             })?;
     let mut reachable = true;
-    visit(body, &mut |e| {
-        if let ExprKind::Global {
+    visit(body, &mut |e| match &e.kind {
+        ExprKind::Global {
             module: m, name, ..
-        } = &e.kind
-        {
+        } => {
             reachable &= *m != module.name || exported(name);
         }
+        ExprKind::Method { dict, .. } => {
+            dict.each_global(&mut |is_inst, m, n| {
+                if !is_inst && m == module.name {
+                    reachable &= exported(n);
+                }
+            });
+        }
+        ExprKind::Dicts(_, dicts) => {
+            for dict in dicts {
+                dict.each_global(&mut |is_inst, m, n| {
+                    if !is_inst && m == module.name {
+                        reachable &= exported(n);
+                    }
+                });
+            }
+        }
+        _ => {}
     });
     let projection = (module.exports.values.iter())
         .find(|e| e.name == name)

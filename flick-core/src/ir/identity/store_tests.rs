@@ -1,28 +1,26 @@
-use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::io;
+use std::iter;
 
-use super::cbor::{CborValue, FrameError, encode_frame};
+use super::cbor::{CborError, CborValue, FrameError, LimitKind, encode_canonical};
+use super::store::VERIFY;
+use super::store_conformance::{conformance, interface_id, type_frame, type_id, type_object, wire};
 use super::{
-    ContentId, ContentStore, InterfaceHash, Mismatch, StoreError, StoreHost, TypeHash,
-    VerifiedObject,
+    BodyHash, ContentId, ContentStore, MemoryHost, Mismatch, StoreError, StoreHost, VerifiedObject,
 };
 
-/// The smallest host: owned bytes in memory, with no file, socket or database.
-#[derive(Default)]
-struct Memory(RefCell<BTreeMap<ContentId, Vec<u8>>>);
+/// A host whose object is evicted between `contains` and `read`.
+struct Evicting;
 
-impl StoreHost for Memory {
-    fn contains(&self, id: ContentId) -> io::Result<bool> {
-        Ok(self.0.borrow().contains_key(&id))
+impl StoreHost for Evicting {
+    fn contains(&self, _: ContentId) -> io::Result<bool> {
+        Ok(true)
     }
 
-    fn read(&self, id: ContentId) -> io::Result<Option<Vec<u8>>> {
-        Ok(self.0.borrow().get(&id).cloned())
+    fn read(&self, _: ContentId) -> io::Result<Option<Vec<u8>>> {
+        Ok(None)
     }
 
-    fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
-        self.0.borrow_mut().insert(id, bytes.to_vec());
+    fn write(&self, _: ContentId, _: &[u8]) -> io::Result<()> {
         Ok(())
     }
 }
@@ -44,72 +42,9 @@ impl StoreHost for Failing {
     }
 }
 
-fn type_frame(schema: u8, payload: &[u8]) -> Vec<u8> {
-    encode_frame(
-        TypeHash::DOMAIN,
-        schema,
-        &CborValue::Bytes(payload.to_vec()),
-    )
-    .expect("a frame")
-}
-
-/// A canonical type object, addressed by the typed producer's own hash.
-fn type_object(payload: &[u8]) -> VerifiedObject {
-    let id = TypeHash::from_payload(payload).into();
-    VerifiedObject::new(id, type_frame(TypeHash::SCHEMA, payload)).expect("canonical bytes")
-}
-
-/// The v1 wire address of domain `tag` with the digest of `bytes`.
-fn wire(tag: u8, bytes: &[u8]) -> [u8; 36] {
-    let mut wire = [0; 36];
-    wire[..4].copy_from_slice(&[1, 1, tag, 1]);
-    wire[4..].copy_from_slice(blake3::hash(bytes).as_bytes());
-    wire
-}
-
-fn interface_id(bytes: &[u8]) -> ContentId {
-    let wire = wire(InterfaceHash::DOMAIN_TAG, bytes);
-    InterfaceHash::from_wire(&wire)
-        .expect("an interface address")
-        .into()
-}
-
-fn type_id(bytes: &[u8]) -> ContentId {
-    let wire = wire(TypeHash::DOMAIN_TAG, bytes);
-    TypeHash::from_wire(&wire).expect("a type address").into()
-}
-
-/// What every host must answer through a `ContentStore`, whatever keeps its bytes.
-fn conformance(store: &ContentStore<impl StoreHost>) {
-    let object = type_object(b"conformance");
-    let id = object.id();
-    assert!(
-        matches!(store.get(id), Ok(None)),
-        "an unknown object is a miss"
-    );
-    assert_eq!(store.put(&object).ok(), Some(id));
-    let again = type_object(b"conformance");
-    assert_eq!(
-        store.put(&again).ok(),
-        Some(id),
-        "equal content keeps its id"
-    );
-    assert!(matches!(store.contains(id), Ok(true)));
-    assert_eq!(store.get(id).ok().flatten(), Some(object.clone()));
-    let other = type_object(b"other");
-    assert_eq!(store.put(&other).ok(), Some(other.id()));
-    assert_eq!(store.get(id).ok().flatten(), Some(object.clone()));
-    assert_eq!(store.get(other.id()).ok().flatten(), Some(other));
-    let kind = interface_id(object.bytes());
-    assert!(
-        !matches!(store.get(kind), Ok(Some(_))),
-        "a digest of another kind never verifies"
-    );
-}
-
 #[test]
 fn a_memory_host_meets_the_conformance_cases() {
-    conformance(&ContentStore::new(Memory::default()));
+    conformance(MemoryHost::default);
 }
 
 #[test]
@@ -144,44 +79,61 @@ fn verified_objects_carry_the_bytes_their_address_names() {
 }
 
 #[test]
-fn a_host_returning_other_bytes_is_corrupt_not_verified() {
-    let store = ContentStore::new(Memory::default());
-    let object = type_object(b"kept");
+fn a_payload_object_is_verified_like_any_other() {
+    let object = type_object(b"payload");
     let id = object.id();
-    let mut flipped = object.bytes().to_vec();
-    flipped[4] ^= 1;
-    store.host().0.borrow_mut().insert(id, flipped);
+    assert_eq!(VerifiedObject::from_payload(id, b"payload"), Ok(object));
+    assert_eq!(
+        VerifiedObject::from_payload(id, b"other"),
+        Err(Mismatch::Digest)
+    );
+    // a body's address is the digest of its own structured frame
+    let body = BodyHash::from_wire(&wire(BodyHash::DOMAIN_TAG, b"payload")).expect("an address");
+    assert_eq!(
+        VerifiedObject::from_payload(body.into(), b"payload"),
+        Err(Mismatch::Digest)
+    );
+}
+
+/// A frame of the body domain `depth` arrays deep, itself one of them, and
+/// its address.
+fn nested_body(depth: usize) -> (ContentId, Vec<u8>) {
+    let mut bytes = encode_canonical(&CborValue::Array(vec![
+        CborValue::from(BodyHash::DOMAIN),
+        CborValue::Unsigned(1),
+        CborValue::Unsigned(0),
+    ]));
+    // the payload 0, inside arrays of one item
+    bytes.pop();
+    bytes.extend(iter::repeat_n(0x81, depth - 1));
+    bytes.push(0);
+    let wire = wire(BodyHash::DOMAIN_TAG, &bytes);
+    let id = BodyHash::from_wire(&wire).expect("a body address").into();
+    (id, bytes)
+}
+
+#[test]
+fn objects_as_deep_as_the_store_ceiling_verify() {
+    let store = ContentStore::new(MemoryHost::default());
+    let (id, bytes) = nested_body(VERIFY.max_depth);
+    let object = VerifiedObject::new(id, bytes).expect("a body at the ceiling");
+    assert_eq!(store.put(&object).ok(), Some(id));
+    assert_eq!(store.get(id).ok().flatten(), Some(object));
+    let (id, bytes) = nested_body(VERIFY.max_depth + 1);
+    store.host().write(id, &bytes).expect("a write");
     assert!(matches!(
         store.get(id),
-        Err(StoreError::Corrupt(Mismatch::Digest))
-    ));
-    assert_eq!(
-        store.put(&object).ok(),
-        Some(id),
-        "a put replaces bad bytes"
-    );
-    assert_eq!(store.get(id).ok().flatten(), Some(object.clone()));
-    let kind = interface_id(object.bytes());
-    store
-        .host()
-        .0
-        .borrow_mut()
-        .insert(kind, object.bytes().to_vec());
-    assert!(matches!(
-        store.get(kind),
-        Err(StoreError::Corrupt(Mismatch::Frame(
-            FrameError::UnknownDomain { .. }
-        )))
+        Err(StoreError::Corrupt(Mismatch::Frame(FrameError::Cbor(
+            CborError::LimitExceeded(LimitKind::Depth { .. })
+        ))))
     ));
 }
 
 #[test]
 fn eviction_between_contains_and_get_is_a_miss() {
-    let store = ContentStore::new(Memory::default());
-    let object = type_object(b"evicted");
-    let id = store.put(&object).expect("kept");
+    let store = ContentStore::new(Evicting);
+    let id = type_object(b"evicted").id();
     assert!(matches!(store.contains(id), Ok(true)));
-    store.host().0.borrow_mut().remove(&id);
     assert!(matches!(store.get(id), Ok(None)));
 }
 
@@ -221,6 +173,7 @@ fn the_store_source_names_no_file_socket_or_process() {
 #[cfg(feature = "native-project")]
 #[test]
 fn compiled_code_round_trips_through_a_host() {
+    use std::collections::BTreeMap;
     use std::slice;
 
     use super::{CodeGroup, DecodeLimits, canonical_body, visit_code_groups};
@@ -241,7 +194,7 @@ fn compiled_code_round_trips_through_a_host() {
         ("Prelude".to_owned(), "std".to_owned()),
         ("Calls".to_owned(), "workspace:calls".to_owned()),
     ]);
-    let store = ContentStore::new(Memory::default());
+    let store = ContentStore::new(MemoryHost::default());
     let mut groups = Vec::new();
     let refs = visit_code_groups(slice::from_ref(&module), &origins, |hash, bytes| {
         let object = VerifiedObject::new(hash.into(), bytes.to_vec()).expect("a canonical group");
@@ -265,4 +218,53 @@ fn compiled_code_round_trips_through_a_host() {
         let read = store.get(id).expect("a read").expect("a body");
         assert_eq!(read.bytes(), body.bytes());
     }
+}
+
+/// A compiled body deeper than the default decode limits, as some of the
+/// std's are, is kept and read back.
+#[cfg(feature = "native-project")]
+#[test]
+fn a_deeply_nested_body_round_trips() {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+
+    use super::{DecodeLimits, canonical_body, decode_frame};
+    use crate::ir::tests::lower_text;
+
+    let mut source = String::from("module Deep exposing (deep)\ndeep : Int -> Int\nlet deep n = ");
+    for k in 0..48 {
+        write!(source, "if n == {k} then {k} else ").expect("a string");
+    }
+    source.push_str("48\n");
+    let module = lower_text("Deep", &source).expect("a checked module");
+    let origins = BTreeMap::from([
+        ("Prelude".to_owned(), "std".to_owned()),
+        ("Deep".to_owned(), "workspace:deep".to_owned()),
+    ]);
+    let body = module
+        .items
+        .iter()
+        .find_map(|item| canonical_body(item, &origins))
+        .expect("a body");
+    let default = decode_frame(body.bytes(), BodyHash::DOMAIN, 1, DecodeLimits::DEFAULT);
+    assert!(
+        matches!(
+            default,
+            Err(FrameError::Cbor(CborError::LimitExceeded(
+                LimitKind::Depth { .. }
+            )))
+        ),
+        "the body is deeper than the default limits"
+    );
+    let object = VerifiedObject::new(body.hash().into(), body.bytes().to_vec());
+    let store = ContentStore::new(MemoryHost::default());
+    let id = store.put(&object.expect("a canonical body")).expect("kept");
+    assert_eq!(
+        store
+            .get(id)
+            .ok()
+            .flatten()
+            .map(|read| read.bytes().to_vec()),
+        Some(body.bytes().to_vec())
+    );
 }

@@ -212,6 +212,8 @@ pub struct Typing {
     /// Compiler-internal lowering plans for `deriving ... via ...` instances,
     /// keyed by `InstanceInfo::name`.
     pub via_instances: HashMap<String, ViaInstance>,
+    /// From dictionary name to the Into dictionary that projects its method.
+    pub from_companions: HashMap<String, String>,
     /// Compiler-generated `AllFields` visitors, with labels in dictionary argument order.
     pub all_fields_instances: BTreeMap<String, Vec<String>>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.
@@ -364,7 +366,7 @@ pub struct DeferInfo {
     pub is_errdefer: bool,
 }
 
-/// A class method selected without inference or dictionary search.
+/// A conversion selected for known endpoints, with its solved dictionary.
 #[derive(Debug, Clone)]
 pub struct Coercion {
     pub method: String,

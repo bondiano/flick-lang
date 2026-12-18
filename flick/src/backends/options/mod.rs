@@ -10,6 +10,8 @@ mod scan;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "vm")]
+use crate::vm::RuntimeBinary;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::num::NonZeroU64;
@@ -315,6 +317,9 @@ pub(crate) struct ResolvedOptions {
     pub values: BTreeMap<String, Vec<String>>,
     /// Host policy for this invocation. Never sent to the component as a target option.
     pub backend_fuel: Option<NonZeroU64>,
+    /// Verified host input for a Quickbin build. Never sent to a backend.
+    #[cfg(feature = "vm")]
+    pub vm_binary: Option<RuntimeBinary>,
 }
 
 impl ResolvedOptions {
@@ -388,6 +393,8 @@ impl ResolvedOptions {
         Self {
             values,
             backend_fuel: None,
+            #[cfg(feature = "vm")]
+            vm_binary: None,
         }
     }
 }

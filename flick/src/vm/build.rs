@@ -10,10 +10,11 @@ use flick_core::ir::memory::Name as MemoryName;
 use flick_core::project::{self, Compilation, Project};
 use flick_vm::image::build_static_image;
 use flick_vm::quickbin::{VmExecTier, pack_quickbin};
+use flick_vm::runtime::Runtime;
 use flick_vm::sandbox::SandboxConfig;
 
-use super::descriptor::{parse_exec_tier, parse_sandbox_config, read_runtime_binary};
-use super::lower;
+use super::descriptor::{parse_exec_tier, parse_sandbox_config};
+use super::{RuntimeBinary, lower};
 use crate::artifact::Artifact;
 use crate::commands::build::{BuildPlan, Emission};
 use crate::sources::FsHost;
@@ -47,17 +48,25 @@ pub(crate) fn artifacts(
             };
         }
     };
-    let build_exe = output.options.flag("exe");
-
     let interfaces: Vec<Interface> = compilation
         .modules
         .iter()
         .map(|m| m.interface.clone())
         .collect();
 
-    if build_exe {
-        return emit_executables(compilation, &interfaces, output, tier, &sandbox);
+    if let Some(binary) = &output.options.vm_binary {
+        return emit_executables(compilation, &interfaces, output, tier, &sandbox, binary);
     }
+
+    let runtime = match super::selected_runtime(&output.options) {
+        Ok(runtime) => runtime,
+        Err(diag) => {
+            return Emission {
+                artifacts: vec![],
+                diagnostics: vec![diag],
+            };
+        }
+    };
 
     if !output.entries.is_empty() {
         let mut built = Vec::with_capacity(output.entries.len());
@@ -70,6 +79,7 @@ pub(crate) fn artifacts(
                 Some(entry.clone()),
                 output.release,
                 &format!("{entry_name}.fvm"),
+                runtime,
             ) {
                 Ok(artifact) => built.push(artifact),
                 Err(diagnostic) => {
@@ -88,17 +98,7 @@ pub(crate) fn artifacts(
 
     // Library project or standalone file without `main`: emit one `.fvm` image
     // containing all compiled user module interfaces and exported value roots.
-    let mut roots = Vec::new();
-    for module in &compilation.modules {
-        for export in &module.interface.exports {
-            if export.entity.namespace == Namespace::Value
-                && export.entity.module == module.name
-                && matches!(export.decl, Decl::Let)
-            {
-                roots.push(MemoryName::new(&module.name, &export.entity.name));
-            }
-        }
-    }
+    let roots = library_roots(compilation);
     let file_stem = library_image_stem(project, compilation);
     match emit_one(
         compilation,
@@ -107,6 +107,7 @@ pub(crate) fn artifacts(
         None,
         output.release,
         &format!("{file_stem}.fvm"),
+        runtime,
     ) {
         Ok(artifact) => Emission {
             artifacts: vec![artifact],
@@ -125,6 +126,7 @@ fn emit_executables(
     output: &BuildPlan,
     tier: VmExecTier,
     sandbox: &SandboxConfig,
+    binary: &RuntimeBinary,
 ) -> Emission {
     if output.entries.is_empty() {
         return Emission {
@@ -137,15 +139,6 @@ fn emit_executables(
             )],
         };
     }
-    let (runtime_path, runtime_bytes) = match read_runtime_binary() {
-        Ok(loaded) => loaded,
-        Err(diagnostic) => {
-            return Emission {
-                artifacts: Vec::new(),
-                diagnostics: vec![diagnostic],
-            };
-        }
-    };
     let mut built = Vec::with_capacity(output.entries.len());
     for (entry_name, entry_module) in &output.entries {
         let entry = MemoryName::new(entry_module, "main");
@@ -155,6 +148,7 @@ fn emit_executables(
             slice::from_ref(&entry),
             Some(entry.clone()),
             output.release,
+            binary.runtime,
         ) {
             Ok(bytes) => bytes,
             Err(diagnostic) => {
@@ -164,7 +158,7 @@ fn emit_executables(
                 };
             }
         };
-        let exe_bytes = match pack_quickbin(&runtime_bytes, &image_bytes, tier, sandbox) {
+        let exe_bytes = match pack_quickbin(&binary.bytes, &image_bytes, tier, sandbox) {
             Ok(bytes) => bytes,
             Err(err) => {
                 return Emission {
@@ -174,7 +168,7 @@ fn emit_executables(
                         Severity::Error,
                         format!(
                             "`flick-vm` runtime binary at `{}` is incompatible with this compiler: {err}",
-                            runtime_path.display()
+                            binary.path.display()
                         ),
                     )],
                 };
@@ -198,9 +192,10 @@ fn encode_image(
     roots: &[MemoryName],
     entry: Option<MemoryName>,
     release: bool,
+    runtime: Runtime,
 ) -> Result<Vec<u8>, Diagnostic> {
     let lowered = timings::timed("vm lower & specialize", || {
-        lower::lower(compilation, roots, release)
+        lower::lower_for_run(compilation, roots, release, false)
     })
     .map_err(|err| {
         Diagnostic::new(
@@ -209,6 +204,7 @@ fn encode_image(
             format!("VM lowering failed: {err}"),
         )
     })?;
+    super::check::check_lowered(runtime, &lowered, roots, &compilation.modules)?;
     let declarations: Vec<&Interface> = compilation
         .modules
         .iter()
@@ -241,8 +237,9 @@ fn emit_one(
     entry: Option<MemoryName>,
     release: bool,
     path: &str,
+    runtime: Runtime,
 ) -> Result<Artifact, Diagnostic> {
-    let bytes = encode_image(compilation, interfaces, roots, entry, release)?;
+    let bytes = encode_image(compilation, interfaces, roots, entry, release, runtime)?;
     Ok(Artifact {
         path: path.to_owned(),
         contents: bytes,
@@ -270,4 +267,19 @@ fn library_image_stem(project: Option<&Project>, compilation: &Compilation) -> S
     } else {
         sanitized
     }
+}
+
+pub(super) fn library_roots(compilation: &Compilation) -> Vec<MemoryName> {
+    let mut roots = Vec::new();
+    for module in &compilation.modules {
+        for export in &module.interface.exports {
+            if export.entity.namespace == Namespace::Value
+                && export.entity.module == module.name
+                && matches!(export.decl, Decl::Let)
+            {
+                roots.push(MemoryName::new(&module.name, &export.entity.name));
+            }
+        }
+    }
+    roots
 }

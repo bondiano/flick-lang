@@ -8,10 +8,13 @@
 //! fails leaves the session as it was.
 
 mod analysis;
+mod buffer_check;
 mod check;
 mod commands;
 pub mod debug_command;
 mod debug_lookup;
+mod deps;
+mod deps_report;
 mod doc_render;
 mod errors;
 mod fix;
@@ -52,9 +55,12 @@ use std::sync::Arc;
 
 pub use analysis::HandlerStyle;
 use analysis::inspect_task;
+pub use buffer_check::{BufferDiagnostic, CheckedBuffer};
 use check::PhraseOwn;
 pub use commands::{AcceptedBg, AcceptedHandle, AcceptedProvide};
 pub use debug_lookup::DebugSource;
+pub use deps::{Via, each_reference, item_names};
+pub use deps_report::DependencyQuery;
 pub use doc_render::render_doc_markdown;
 use errors::collect_def_spans;
 pub use errors::{collapse_repeated_notes, render_diagnostics};
@@ -118,6 +124,8 @@ pub struct Phrase {
     def_spans: BTreeMap<Name, Span>,
     /// External `(module, name)` global dependencies referenced by this phrase's IR.
     deps: BTreeSet<(String, String)>,
+    /// The instances of other modules the checker chose for its constraints.
+    evidence: BTreeSet<(String, String)>,
 }
 
 /// What entering a phrase gave.

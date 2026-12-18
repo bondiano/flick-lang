@@ -13,9 +13,9 @@ use flick_core::repl::split_fl_declarations;
 
 use super::dispatch::{dispatch_input, finish_response};
 use super::engine::{EngineResponse, ReplEngine};
+use super::transcript::{STASH_HEADER, is_directive, parse_transcript};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
-const STASH_HEADER: &str = "-- flick-repl-stash v1";
 static EDIT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// One raw submitted phrase or command captured for `:stash <path>`.
@@ -107,94 +107,33 @@ pub(crate) fn format_stash(entries: &[TranscriptEntry]) -> String {
     let mut phrase_num = 0usize;
     for entry in entries {
         out.push('\n');
-        if !entry.succeeded {
-            out.push_str("-- failed:\n");
-            for line in entry.input.lines() {
-                let _ = writeln!(out, "-- {line}");
+        let lines: Vec<&str> = entry.input.trim_end().lines().collect();
+        let (prefix, counted) = if entry.succeeded {
+            if entry.is_command {
+                out.push_str("-- command:");
+            } else {
+                phrase_num += 1;
+                let _ = write!(out, "-- phrase {phrase_num}");
             }
-        } else if entry.is_command {
-            out.push_str("-- command:\n");
-            let _ = writeln!(out, "{}", entry.input.trim_end());
+            ("", lines.len() > 1)
         } else {
-            phrase_num += 1;
-            let _ = writeln!(out, "-- phrase {phrase_num}");
-            let _ = writeln!(out, "{}", entry.input.trim_end());
+            out.push_str("-- failed:");
+            ("-- ", false)
+        };
+        // A counted section is read as text, so lines that look like sections stay text.
+        if counted
+            || lines
+                .iter()
+                .any(|line| is_directive(&format!("{prefix}{line}")))
+        {
+            let _ = write!(out, " (lines: {})", lines.len());
+        }
+        out.push('\n');
+        for line in lines {
+            let _ = writeln!(out, "{prefix}{line}");
         }
     }
     out
-}
-
-/// Parses a `:stash` transcript into replayable phrases and commands, skipping
-/// failed entries and non-replayable meta-commands (`:stash`, `:save`, `:load`,
-/// `:edit`, `:quit`). Returns `None` when `text` is not a stash transcript.
-#[must_use]
-pub fn parse_stash(text: &str) -> Option<Vec<String>> {
-    #[derive(Clone, Copy, PartialEq, Eq)]
-    enum Section {
-        None,
-        Phrase,
-        Command,
-        Failed,
-    }
-
-    let first_non_empty = text.lines().find(|l| !l.trim().is_empty())?.trim();
-    if first_non_empty != STASH_HEADER {
-        return None;
-    }
-
-    let mut out = Vec::new();
-    let mut section = Section::None;
-    let mut buf = String::new();
-
-    let flush = |sec: Section, buf: &mut String, out: &mut Vec<String>| {
-        let trimmed = buf.trim();
-        if !trimmed.is_empty()
-            && matches!(sec, Section::Phrase | Section::Command)
-            && !is_non_replayable_command(trimmed)
-        {
-            out.push(trimmed.to_owned());
-        }
-        buf.clear();
-    };
-
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed == STASH_HEADER {
-            continue;
-        }
-        if trimmed.starts_with("-- phrase ") {
-            flush(section, &mut buf, &mut out);
-            section = Section::Phrase;
-            continue;
-        }
-        if trimmed == "-- command:" {
-            flush(section, &mut buf, &mut out);
-            section = Section::Command;
-            continue;
-        }
-        if trimmed == "-- failed:" {
-            flush(section, &mut buf, &mut out);
-            section = Section::Failed;
-            continue;
-        }
-        if section == Section::Failed {
-            continue;
-        }
-        if !buf.is_empty() {
-            buf.push('\n');
-        }
-        buf.push_str(line);
-    }
-    flush(section, &mut buf, &mut out);
-    Some(out)
-}
-
-fn is_non_replayable_command(input: &str) -> bool {
-    let cmd = input.split_whitespace().next().unwrap_or("");
-    matches!(
-        cmd,
-        ":stash" | ":save" | ":load" | ":edit" | ":quit" | ":q" | ":help" | ":h" | ":image"
-    )
 }
 
 /// Opens `initial` in a temp `.fl` file using `$VISUAL` then `$EDITOR`
@@ -408,9 +347,25 @@ where
             return Ok(record_err(state));
         }
     };
-    if let Some(stashed) = parse_stash(&content) {
+    if let Some(parsed) = parse_transcript(&content) {
+        let stashed = match parsed {
+            Ok(transcript) if transcript.writes_files() => {
+                writeln!(
+                    stderr,
+                    "`{}` sets up project files, which `:load` does not write; run it with `flick repl --replay {}`",
+                    path.display(),
+                    path.display()
+                )?;
+                return Ok(record_err(state));
+            }
+            Ok(transcript) => transcript,
+            Err(err) => {
+                writeln!(stderr, "{}", err.describe(&path))?;
+                return Ok(record_err(state));
+            }
+        };
         let mut loaded = 0usize;
-        for entry in &stashed {
+        for entry in stashed.inputs() {
             let reader = confirm_reader
                 .as_mut()
                 .map(|r| &mut **r as &mut dyn BufRead);

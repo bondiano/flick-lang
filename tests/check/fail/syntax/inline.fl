@@ -1,0 +1,49 @@
+@inline
+module App.InlineSyntax exposing (..)
+//~ FLICK-S032 @1:1-1:8 `@inline` belongs before a top-level function
+
+@inline sometimes
+twice : Int -> Int
+let twice x = x * 2
+//~ FLICK-S032 @5:1-5:18 `@inline` takes `always`, `never` or nothing
+
+@inline always never
+thrice : Int -> Int
+let thrice x = x * 3
+//~ FLICK-S032 @10:1-10:21 `@inline` takes `always`, `never` or nothing
+
+@inline "always"
+quad : Int -> Int
+let quad x = x * 4
+//~ FLICK-S032 @15:1-15:17 `@inline` takes `always`, `never` or nothing
+
+@inline -1
+half : Int -> Int
+let half x = x / 2
+//~ FLICK-S032 @20:1-20:11 `@inline` takes `always`, `never` or nothing
+
+class Sized a =
+  @inline
+  size : a -> Int
+
+instance Sized Int =
+  @inline never
+  let size n = n
+
+service Clock =
+  @inline
+  now : Unit ->{} Int
+//~ FLICK-S032 @26:3-26:10 `@inline` belongs before a top-level function
+//~ FLICK-S032 @30:3-30:16 `@inline` belongs before a top-level function
+//~ FLICK-S032 @34:3-34:10 `@inline` belongs before a top-level function
+
+// a hint before a module stays there: it does not reach the function below
+@inline
+module Inner exposing (cube) =
+  cube : Int -> Int
+  let cube x = x * x * x
+
+@inline never
+after_module : Int -> Int
+let after_module x = x + x
+//~ FLICK-S032 @41:1-41:8 `@inline` belongs before a top-level function

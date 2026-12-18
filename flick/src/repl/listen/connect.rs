@@ -527,7 +527,8 @@ pub(super) fn parse_inspect_shortcut(line: &str) -> Option<(&str, &str)> {
     };
     match cmd {
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
-        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => Some((cmd, rest)),
+        | ":search" | ":deps" | ":dependents" | ":impact" | ":js" | ":go" | ":ir" | ":bc"
+        | ":bytecode" => Some((cmd, rest)),
         ":env" => Some((":ls", rest)),
         ":help" | ":h" | ":?" => Some((":help", "")),
         ":backend" if rest.is_empty() => Some((":backend", "")),

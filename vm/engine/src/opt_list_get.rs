@@ -88,7 +88,7 @@ struct FusedPlan {
     none_body_pc: usize,
 }
 
-fn scan_drop_opt_prefix(
+pub(super) fn scan_drop_opt_prefix(
     instrs: &[Instr],
     mut pc: usize,
     opt: usize,
@@ -107,7 +107,7 @@ fn scan_drop_opt_prefix(
     None
 }
 
-fn scan_some_bind_prefix(
+pub(super) fn scan_some_bind_prefix(
     instrs: &[Instr],
     mut pc: usize,
     opt: usize,
@@ -133,7 +133,7 @@ fn scan_some_bind_prefix(
     (dropped_opt && !drops.contains(&dst)).then_some((dst, drops, pc))
 }
 
-fn scan_else_none_arm(
+pub(super) fn scan_else_none_arm(
     instrs: &[Instr],
     mut pc: usize,
     opt: usize,
@@ -427,7 +427,7 @@ fn match_list_get_site(
     })
 }
 
-fn emit_drop_pad(
+pub(super) fn emit_drop_pad(
     orig_instrs: &[Instr],
     orig_spans: &[Option<MemorySpan>],
     drops: &[usize],

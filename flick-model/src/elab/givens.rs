@@ -5,9 +5,10 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use super::quantified::{
-    QuantGiven, QuantStep, canonical_quant, collect_constraint_vars, expand_quant_givens,
+    QuantGiven, QuantStep, collect_constraint_vars, expand_quant_givens, record_quant_given,
     subst_quant_scheme,
 };
+use super::quantified_canon::{EvidenceTrust, same_evidence_term};
 use super::{Constraint, ContextConstraint, SubstVal, TypeSubst, subst_type};
 use crate::decls::Decls;
 use crate::syntax::{Name, Path, Term};
@@ -18,55 +19,83 @@ pub(super) struct ClosedGivens {
     pub(super) quant: Vec<QuantGiven>,
 }
 
-/// Transitive superclass closure `Clo` of the given constraints, including
-/// direct quantified givens, quantified superclasses, and their transitive
-/// superclasses, with a superclass-path cycle guard matching `flick-core`.
+/// Transitive superclass closure `Clo` of coherent given constraints.
 pub(super) fn expand_givens(decls: &Decls, givens: &[(Name, ContextConstraint)]) -> ClosedGivens {
-    let mut atomic: Vec<(Term, Constraint)> = Vec::new();
+    let trusted: Vec<(Name, ContextConstraint, EvidenceTrust)> = givens
+        .iter()
+        .map(|(n, c)| (n.clone(), c.clone(), EvidenceTrust::Coherent))
+        .collect();
+    expand_givens_with_trust(decls, &trusted)
+}
+
+/// Transitive superclass closure `Clo` distinguishing coherent vs explicit
+/// first-class dictionary assumptions.
+pub(super) fn expand_givens_with_trust(
+    decls: &Decls,
+    givens: &[(Name, ContextConstraint, EvidenceTrust)],
+) -> ClosedGivens {
+    let mut atomic: Vec<(Term, Constraint, EvidenceTrust)> = Vec::new();
     let mut quant: Vec<QuantGiven> = Vec::new();
-    for (x, g) in givens {
+    for (x, g, trust) in givens {
         match g {
-            ContextConstraint::Atomic(c) => atomic.push((Term::Var(x.clone()), c.clone())),
+            ContextConstraint::Atomic(c) => {
+                atomic.push((Term::Var(x.clone()), c.clone(), *trust));
+            }
             ContextConstraint::Quant(q) => {
-                let canonical = canonical_quant(decls, &q.vars, &q.premises, &q.head);
-                if !quant.iter().any(|existing| existing.canonical == canonical) {
-                    let steps = if q.premises.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![QuantStep::Apply((0..q.premises.len()).collect())]
-                    };
-                    quant.push(QuantGiven {
-                        vars: q.vars.clone(),
-                        premises: q.premises.clone(),
-                        head: q.head.clone(),
-                        base: Term::Var(x.clone()),
-                        steps,
-                        canonical,
-                        visited_classes: vec![q.head.class.clone()],
-                    });
-                }
+                let raw_steps = if q.premises.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![QuantStep::Apply((0..q.premises.len()).collect())]
+                };
+                record_quant_given(
+                    decls,
+                    &mut quant,
+                    q.vars.clone(),
+                    &q.premises,
+                    q.head.clone(),
+                    Term::Var(x.clone()),
+                    &raw_steps,
+                    *trust,
+                    &[],
+                );
             }
         }
     }
-    expand_closure(decls, atomic, quant)
+    expand_closure_with_trust(decls, atomic, quant)
 }
 
 pub(super) fn expand_closure(
     decls: &Decls,
     atomic: Vec<(Term, Constraint)>,
+    quant: Vec<QuantGiven>,
+) -> ClosedGivens {
+    let trusted = atomic
+        .into_iter()
+        .map(|(t, c)| (t, c, EvidenceTrust::Coherent))
+        .collect();
+    expand_closure_with_trust(decls, trusted, quant)
+}
+
+fn expand_closure_with_trust(
+    decls: &Decls,
+    atomic: Vec<(Term, Constraint, EvidenceTrust)>,
     mut quant: Vec<QuantGiven>,
 ) -> ClosedGivens {
-    let mut atomic_paths: Vec<(Term, Constraint, Vec<Path>)> = atomic
+    let mut atomic_paths: Vec<(Term, Constraint, Vec<Path>, EvidenceTrust)> = atomic
         .into_iter()
-        .map(|(term, c)| {
+        .map(|(term, c, trust)| {
             let cls = c.class.clone();
-            (term, c, vec![cls])
+            (term, c, vec![cls], trust)
         })
         .collect();
+    let mut out_atomic: Vec<(Term, Constraint)> = Vec::new();
     let mut i = 0;
     while i < atomic_paths.len() {
-        let (term, c, path) = atomic_paths[i].clone();
+        let (term, c, path, trust) = atomic_paths[i].clone();
         i += 1;
+        if !out_atomic.iter().any(|(_, existing)| existing == &c) {
+            out_atomic.push((term.clone(), c.clone()));
+        }
         let Some(class) = decls.classes.get(&c.class) else {
             continue;
         };
@@ -94,25 +123,14 @@ pub(super) fn expand_closure(
                     if path.contains(&head.class) {
                         continue;
                     }
-                    let canonical = canonical_quant(decls, &vars, &premises, &head);
-                    if !quant.iter().any(|existing| existing.canonical == canonical) {
-                        let steps = if premises.is_empty() {
-                            Vec::new()
-                        } else {
-                            vec![QuantStep::Apply((0..premises.len()).collect())]
-                        };
-                        let mut visited_classes = path.clone();
-                        visited_classes.push(head.class.clone());
-                        quant.push(QuantGiven {
-                            vars,
-                            premises,
-                            head,
-                            base: proj,
-                            steps,
-                            canonical,
-                            visited_classes,
-                        });
-                    }
+                    let raw_steps = if premises.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![QuantStep::Apply((0..premises.len()).collect())]
+                    };
+                    record_quant_given(
+                        decls, &mut quant, vars, &premises, head, proj, &raw_steps, trust, &path,
+                    );
                 }
                 continue;
             }
@@ -122,21 +140,27 @@ pub(super) fn expand_closure(
             if path.contains(&sup_c.class) {
                 continue;
             }
-            if !atomic_paths
-                .iter()
-                .any(|(_, existing, _)| existing == &sup_c)
-            {
+            let already_queued = match trust {
+                EvidenceTrust::Coherent => atomic_paths
+                    .iter()
+                    .any(|(_, existing, _, t)| *t == EvidenceTrust::Coherent && existing == &sup_c),
+                EvidenceTrust::Explicit => {
+                    atomic_paths.iter().any(|(existing_t, existing, _, _)| {
+                        existing == &sup_c && same_evidence_term(existing_t, &proj)
+                    })
+                }
+            };
+            if !already_queued {
                 let mut next_path = path.clone();
                 next_path.push(sup_c.class.clone());
-                atomic_paths.push((proj, sup_c, next_path));
+                atomic_paths.push((proj, sup_c, next_path, trust));
             }
         }
     }
 
     expand_quant_givens(decls, &mut quant);
-    let atomic = atomic_paths
-        .into_iter()
-        .map(|(term, c, _)| (term, c))
-        .collect();
-    ClosedGivens { atomic, quant }
+    ClosedGivens {
+        atomic: out_atomic,
+        quant,
+    }
 }

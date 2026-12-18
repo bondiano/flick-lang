@@ -16,6 +16,8 @@ type Queue struct {
 	capacity int
 	strategy queueStrategy
 	messages []Value
+	intMode  bool
+	intMsgs  []int32
 	state    queueState
 	exit     *Cause // what takes fail with, once closing
 	takers   []*queueTaker
@@ -51,13 +53,16 @@ type queueTaker struct {
 // of `remaining` from `offset` on. Settling it sets `accepted` or `left`
 // and closes `wake`.
 type queueOffer struct {
-	single    bool
-	message   Value
-	remaining []Value
-	offset    int
-	accepted  bool
-	left      []Value
-	wake      chan struct{}
+	single       bool
+	isInt        bool
+	message      Value
+	remaining    []Value
+	intRemaining []int32
+	offset       int
+	accepted     bool
+	left         []Value
+	intLeft      []int32
+	wake         chan struct{}
 }
 
 func newQueue(capacity int, strategy queueStrategy) *Queue {
@@ -66,12 +71,46 @@ func newQueue(capacity int, strategy queueStrategy) *Queue {
 
 func queueOf(v Value) *Queue { return v.(*Queue) }
 
+func (q *Queue) msgLen() int {
+	if q.intMode {
+		return len(q.intMsgs)
+	}
+	return len(q.messages)
+}
+
+func (q *Queue) promoteLocked() {
+	if !q.intMode {
+		return
+	}
+	if len(q.intMsgs) > 0 {
+		q.messages = slices.Grow(q.messages, len(q.intMsgs))
+		for _, x := range q.intMsgs {
+			q.messages = append(q.messages, x)
+		}
+		q.intMsgs = nil
+	}
+	for _, o := range q.offers {
+		if o.isInt {
+			rem := o.intRemaining[o.offset:]
+			o.remaining = make([]Value, len(rem))
+			for i, x := range rem {
+				o.remaining[i] = x
+			}
+			o.intRemaining = nil
+			o.offset = 0
+			o.isInt = false
+		}
+	}
+	q.intMode = false
+}
+
 // offerLocked offers a message; the caller holds the lock, as for every
 // method ending in Locked and those it calls.
 func (q *Queue) offerLocked(x Value) bool {
 	if q.state != queueOpen {
 		return false
 	}
+	q.promoteLocked()
 	if len(q.messages) >= q.capacity {
 		switch {
 		case q.strategy == queueSliding:
@@ -114,6 +153,7 @@ func (q *Queue) offerAllLocked(xs []Value) []Value {
 	if q.state != queueOpen {
 		return append([]Value{}, xs...)
 	}
+	q.promoteLocked()
 	if q.capacity == unboundedCapacity || q.strategy == queueSliding {
 		q.messages = append(q.messages, xs...)
 		if over := len(q.messages) - q.capacity; q.strategy == queueSliding && over > 0 {
@@ -160,16 +200,16 @@ func (q *Queue) offerAll(fb *Fiber, xs []Value) []Value {
 // waitOffer waits for the offer to settle; an interrupted one is
 // withdrawn.
 func (q *Queue) waitOffer(fb *Fiber, o *queueOffer) {
-	if _, c := catch(func() Value { wait(fb, o.wake); return nil }); c != nil {
+	if fail := waitOrFailure(fb, o.wake); fail != nil {
 		q.mu.Lock()
 		if q.state != queueDone {
 			q.offers = withoutOne(q.offers, o)
-			if q.state == queueClosing && len(q.offers) == 0 && len(q.messages) == 0 {
+			if q.state == queueClosing && len(q.offers) == 0 && q.msgLen() == 0 {
 				q.finalize(q.exit)
 			}
 		}
 		q.mu.Unlock()
-		panic(&Failure{c})
+		panic(fail)
 	}
 }
 
@@ -190,7 +230,7 @@ func (q *Queue) failCause(c *Cause) bool {
 	if q.state != queueOpen {
 		return false
 	}
-	if len(q.offers) == 0 && len(q.messages) == 0 {
+	if len(q.offers) == 0 && q.msgLen() == 0 {
 		q.finalize(c)
 		return true
 	}
@@ -209,6 +249,7 @@ func (q *Queue) shutdown() bool {
 		return false
 	}
 	q.messages = nil
+	q.intMsgs = nil
 	offers := q.offers
 	exit := q.exit
 	if q.state == queueOpen {
@@ -223,7 +264,11 @@ func (q *Queue) shutdown() bool {
 
 func (o *queueOffer) unoffered() {
 	if !o.single {
-		o.left = o.remaining[o.offset:]
+		if o.isInt {
+			o.intLeft = o.intRemaining[o.offset:]
+		} else {
+			o.left = o.remaining[o.offset:]
+		}
 	}
 	close(o.wake)
 }
@@ -236,13 +281,19 @@ func (q *Queue) releaseTakers() {
 	}
 	for i := 0; i < len(q.takers); {
 		t := q.takers[i]
-		if !t.ready() {
+		ready := false
+		if t.ready == nil {
+			ready = q.canTake(1)
+		} else {
+			ready = t.ready()
+		}
+		if !ready {
 			i++
 			continue
 		}
 		q.takers = append(q.takers[:i], q.takers[i+1:]...)
 		close(t.wake)
-		if len(q.messages) == 0 {
+		if q.msgLen() == 0 {
 			break
 		}
 	}
@@ -257,7 +308,7 @@ func (q *Queue) canTake(lo int) bool {
 	if q.state == queueClosing {
 		need = 1
 	}
-	return len(q.messages) >= need || (q.capacity <= 0 && q.state != queueDone && len(q.offers) > 0)
+	return q.msgLen() >= need || (q.capacity <= 0 && q.state != queueDone && len(q.offers) > 0)
 }
 
 // awaitTake waits until `ready`, or fails as the queue ended.
@@ -314,10 +365,39 @@ func (q *Queue) releaseCapacity() {
 		return
 	}
 	if len(q.offers) == 0 {
-		if q.state == queueClosing && len(q.messages) == 0 {
+		if q.state == queueClosing && q.msgLen() == 0 {
 			q.finalize(q.exit)
 		}
 		return
+	}
+	if q.intMode {
+		for len(q.offers) > 0 {
+			o := q.offers[0]
+			n := q.capacity - len(q.intMsgs)
+			if n <= 0 {
+				return
+			}
+			if !o.isInt {
+				q.promoteLocked()
+				break
+			}
+			avail := len(o.intRemaining) - o.offset
+			take := min(n, avail)
+			q.intMsgs = append(q.intMsgs, o.intRemaining[o.offset:o.offset+take]...)
+			o.offset += take
+			if o.offset < len(o.intRemaining) {
+				return
+			}
+			o.intLeft = []int32{}
+			q.offers = q.offers[1:]
+			close(o.wake)
+		}
+		if len(q.offers) == 0 && q.state == queueClosing && q.msgLen() == 0 {
+			q.finalize(q.exit)
+		}
+		if q.intMode {
+			return
+		}
 	}
 	for len(q.offers) > 0 {
 		o := q.offers[0]
@@ -361,6 +441,7 @@ func (q *Queue) takeLocked() (Value, *Cause, bool) {
 	if q.state == queueDone {
 		return nil, q.exit, true
 	}
+	q.promoteLocked()
 	var x Value
 	switch {
 	case len(q.messages) > 0:
@@ -414,6 +495,7 @@ func (q *Queue) takeBetweenLocked(lo, hi int) ([]Value, *Cause, bool) {
 	if !q.canTake(lo) {
 		return nil, nil, false
 	}
+	q.promoteLocked()
 	var xs []Value
 	if len(q.messages) > 0 {
 		n := min(hi, len(q.messages))
@@ -486,169 +568,6 @@ func (q *Queue) takeAllChunk(fb *Fiber) ([]Value, bool) {
 	}
 }
 
-func intRangeSlice(lo, hi int64) []int32 {
-	if lo >= hi {
-		return []int32{}
-	}
-	n := int(hi - lo)
-	out := make([]int32, n)
-	for i := range n {
-		out[i] = int32(lo + int64(i))
-	}
-	return out
-}
-
-// offerAllSlice adds the typed elements of `xs` without an intermediate
-// `[]Value` buffer in the common case, returning any elements not added.
-func offerAllSlice[T any](q *Queue, fb *Fiber, xs []T) []T {
-	q.mu.Lock()
-	if q.state != queueOpen {
-		q.mu.Unlock()
-		out := make([]T, len(xs))
-		copy(out, xs)
-		return out
-	}
-	if q.capacity == unboundedCapacity || q.strategy == queueSliding {
-		if len(xs) > 0 {
-			q.messages = slices.Grow(q.messages, len(xs))
-			for _, x := range xs {
-				q.messages = append(q.messages, x)
-			}
-			if cap := max(0, q.capacity); q.strategy == queueSliding && len(q.messages) > cap {
-				over := len(q.messages) - cap
-				clear(q.messages[:over])
-				q.messages = q.messages[over:]
-			}
-			q.releaseTakers()
-		}
-		q.mu.Unlock()
-		return []T{}
-	}
-	free := q.capacity - len(q.messages)
-	if q.capacity <= 0 {
-		free = len(q.takers)
-	}
-	if free >= len(xs) {
-		if len(xs) > 0 {
-			q.messages = slices.Grow(q.messages, len(xs))
-			for _, x := range xs {
-				q.messages = append(q.messages, x)
-			}
-			q.releaseTakers()
-		}
-		q.mu.Unlock()
-		return []T{}
-	}
-	if free > 0 {
-		q.messages = slices.Grow(q.messages, free)
-		for _, x := range xs[:free] {
-			q.messages = append(q.messages, x)
-		}
-		q.releaseTakers()
-	}
-	rest := xs[free:]
-	if q.strategy == queueDropping {
-		q.mu.Unlock()
-		out := make([]T, len(rest))
-		copy(out, rest)
-		return out
-	}
-	remaining := make([]Value, len(rest))
-	for i, x := range rest {
-		remaining[i] = x
-	}
-	o := &queueOffer{remaining: remaining, wake: make(chan struct{})}
-	q.offers = append(q.offers, o)
-	q.mu.Unlock()
-	q.waitOffer(fb, o)
-	if len(o.left) == 0 {
-		return []T{}
-	}
-	out := make([]T, len(o.left))
-	for i, v := range o.left {
-		out[i] = v.(T)
-	}
-	return out
-}
-
-// offerAllRange adds the half-open int32 range [lo, hi) directly to `q`,
-// avoiding both `[]int32` and `[]Value` batch allocations in the common case.
-func (q *Queue) offerAllRange(fb *Fiber, lo, hi int32) []int32 {
-	if lo >= hi {
-		return []int32{}
-	}
-	count := int(int64(hi) - int64(lo))
-	q.mu.Lock()
-	if q.state != queueOpen {
-		q.mu.Unlock()
-		return intRangeSlice(int64(lo), int64(hi))
-	}
-	if q.capacity == unboundedCapacity || q.strategy == queueSliding {
-		start := int64(lo)
-		n := count
-		if cap := max(0, q.capacity); q.strategy == queueSliding && n > cap {
-			start += int64(n - cap)
-			n = cap
-		}
-		if n > 0 {
-			q.messages = slices.Grow(q.messages, n)
-			for i := range n {
-				q.messages = append(q.messages, int32(start+int64(i)))
-			}
-			if cap := max(0, q.capacity); q.strategy == queueSliding && len(q.messages) > cap {
-				over := len(q.messages) - cap
-				clear(q.messages[:over])
-				q.messages = q.messages[over:]
-			}
-			q.releaseTakers()
-		}
-		q.mu.Unlock()
-		return []int32{}
-	}
-	free := q.capacity - len(q.messages)
-	if q.capacity <= 0 {
-		free = len(q.takers)
-	}
-	if free >= count {
-		q.messages = slices.Grow(q.messages, count)
-		for x := int64(lo); x < int64(hi); x++ {
-			q.messages = append(q.messages, int32(x))
-		}
-		q.releaseTakers()
-		q.mu.Unlock()
-		return []int32{}
-	}
-	if free > 0 {
-		q.messages = slices.Grow(q.messages, free)
-		for i := range free {
-			q.messages = append(q.messages, int32(int64(lo)+int64(i)))
-		}
-		q.releaseTakers()
-	}
-	restLo := int64(lo) + int64(free)
-	restLen := count - free
-	if q.strategy == queueDropping {
-		q.mu.Unlock()
-		return intRangeSlice(restLo, int64(hi))
-	}
-	remaining := make([]Value, restLen)
-	for i := range restLen {
-		remaining[i] = int32(restLo + int64(i))
-	}
-	o := &queueOffer{remaining: remaining, wake: make(chan struct{})}
-	q.offers = append(q.offers, o)
-	q.mu.Unlock()
-	q.waitOffer(fb, o)
-	if len(o.left) == 0 {
-		return []int32{}
-	}
-	out := make([]int32, len(o.left))
-	for i, v := range o.left {
-		out[i] = v.(int32)
-	}
-	return out
-}
-
 func (q *Queue) peek(fb *Fiber) Value {
 	for {
 		q.mu.Lock()
@@ -657,13 +576,14 @@ func (q *Queue) peek(fb *Fiber) Value {
 			q.mu.Unlock()
 			panic(&Failure{c})
 		}
-		if len(q.messages) > 0 {
+		if q.msgLen() > 0 {
+			q.promoteLocked()
 			x := q.messages[0]
 			q.mu.Unlock()
 			return x
 		}
 		q.mu.Unlock()
-		q.awaitTake(fb, func() bool { return len(q.messages) > 0 })
+		q.awaitTake(fb, func() bool { return q.msgLen() > 0 })
 	}
 }
 
@@ -678,6 +598,7 @@ func (q *Queue) clear() []Value {
 		}
 		return []Value{}
 	}
+	q.promoteLocked()
 	var xs []Value
 	switch {
 	case len(q.messages) > 0:
@@ -709,5 +630,5 @@ func (q *Queue) size() int {
 	if q.state == queueDone {
 		return 0
 	}
-	return len(q.messages)
+	return q.msgLen()
 }

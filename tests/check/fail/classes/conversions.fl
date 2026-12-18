@@ -1,0 +1,64 @@
+module App.ConversionFailures exposing (..)
+
+// Each pair of endpoint types determines just one error type.
+
+type Source = Source
+type Destination = Destination
+type Problem = Problem
+type Different = Different
+
+instance TryInto Source Destination Problem =
+  let try_into _ = Err Problem
+
+instance TryInto Source Destination Different =
+  let try_into _ = Err Different
+
+instance Into Source Source =
+  let into _ = Source
+
+instance From Destination Source =
+  let from_value _ = Destination
+
+instance Into Source Destination =
+  let into _ = Destination
+
+lossy : Int -> UInt8
+let lossy = into
+
+parsed : String -> Int
+let parsed = into
+
+unrequested : UInt8
+let unrequested = (256 : Int)
+
+missing : Int -> Result Problem String
+let missing = try_into
+
+let no_target = show (try_into "12")
+
+instance From Problem Problem =
+  let from_value _ = Problem
+
+instance Into a b => From (List b) (Holder a) =
+  let from_value (Holder x) = [into x]
+
+type Holder a = Holder a
+
+instance Into (Holder Int) (List Float) =
+  let into (Holder n) = [into n]
+
+unconverted : Int
+let unconverted = "12"
+
+//~ FLICK-C004 @13:1-14:33 break the functional dependency `a b -> e`
+//~ FLICK-C003 @16:1-17:22 reserved for returning the input unchanged
+//~ FLICK-C003 @22:1-23:27 overlaps `Into Source Destination`
+//~ FLICK-C001 @26:13-26:17 no instance for `Into Int UInt8`
+//~ FLICK-C001 @29:14-29:18 no instance for `Into String Int`
+//~ FLICK-T003 @32:19-32:30 expected `UInt8`, found `Int`
+//~ FLICK-C001 @35:15-35:23 no instance for `TryInto Int String Problem`
+//~ FLICK-C002 @37:17-37:21 cannot choose an instance for `Show (Result _ _)`
+//~ FLICK-C002 @37:23-37:31 cannot choose an instance for `TryInto String _ _`
+//~ FLICK-C003 @39:1-40:29 reserved for returning the input unchanged
+//~ FLICK-C003 @47:1-48:33 overlaps
+//~ FLICK-T003 @51:19-51:23 expected `Int`, found `String`

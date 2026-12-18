@@ -1,0 +1,295 @@
+//! Compiled VM services, independent of permissions, devices and installed packages.
+use std::{fmt, str::FromStr};
+
+use serde::Serialize;
+
+use crate::engine::native;
+
+pub mod requirements;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u8)]
+pub enum Distribution {
+    Custom = 0,
+    Server = 1,
+    Client = 2,
+    Dev = 3,
+}
+
+impl fmt::Display for Distribution {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Custom => "custom",
+            Self::Server => "server",
+            Self::Client => "client",
+            Self::Dev => "dev",
+        })
+    }
+}
+
+impl FromStr for Distribution {
+    type Err = String;
+
+    fn from_str(name: &str) -> Result<Self, String> {
+        match name {
+            "server" => Ok(Self::Server),
+            "client" => Ok(Self::Client),
+            "dev" => Ok(Self::Dev),
+            _ => Err(format!(
+                "invalid VM runtime `{name}`; expected server, client or dev"
+            )),
+        }
+    }
+}
+
+/// Bit positions are part of the native executable stamp. Record only
+/// implemented services. A device or optional package can still be absent.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[serde(rename_all = "kebab-case")]
+#[repr(u8)]
+pub enum Service {
+    NativeHost = 0,
+    HttpListener = 1,
+    NativeFfi = 2,
+    VmPlugins = 3,
+    Sqlite = 4,
+    HostBridge = 5,
+}
+
+impl Service {
+    #[cfg(not(target_arch = "wasm32"))]
+    const ALL: [Self; 6] = [
+        Self::NativeHost,
+        Self::HttpListener,
+        Self::NativeFfi,
+        Self::VmPlugins,
+        Self::Sqlite,
+        Self::HostBridge,
+    ];
+
+    const fn bit(self) -> u8 {
+        1 << (self as u8)
+    }
+}
+
+impl fmt::Display for Service {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NativeHost => "native-host",
+            Self::HttpListener => "http-listener",
+            Self::NativeFfi => "native-ffi",
+            Self::VmPlugins => "vm-plugins",
+            Self::Sqlite => "sqlite",
+            Self::HostBridge => "host-bridge",
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Runtime {
+    pub distribution: Distribution,
+    services: u8,
+    pub native_regions: bool,
+}
+
+impl Runtime {
+    #[must_use]
+    pub const fn compiled() -> Self {
+        #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+        let (native, http, sqlite, bridge) = (
+            true,
+            flick_vm_host::HTTP_ENABLED,
+            flick_vm_host::SQLITE_ENABLED,
+            flick_vm_host::BRIDGE_ENABLED,
+        );
+        #[cfg(not(all(feature = "native-host", not(target_arch = "wasm32"))))]
+        let (native, http, sqlite, bridge) = (false, false, false, false);
+
+        let plugins = cfg!(feature = "vm-plugins");
+        let distribution = match (
+            cfg!(feature = "dist-server"),
+            cfg!(feature = "dist-client"),
+            cfg!(feature = "dist-dev"),
+        ) {
+            (true, false, false) if http && !plugins => Distribution::Server,
+            (false, true, false) if native && !http && !plugins => Distribution::Client,
+            (false, false, true) if http => Distribution::Dev,
+            _ => Distribution::Custom,
+        };
+        let mut services = 0;
+        if native {
+            services |= Service::NativeHost.bit();
+        }
+        if http {
+            services |= Service::HttpListener.bit();
+        }
+        if bridge {
+            services |= Service::HostBridge.bit();
+        }
+        if bridge && cfg!(unix) {
+            services |= Service::NativeFfi.bit();
+        }
+        if plugins {
+            services |= Service::VmPlugins.bit();
+        }
+        if sqlite {
+            services |= Service::Sqlite.bit();
+        }
+        Self {
+            distribution,
+            services,
+            native_regions: native::is_native_regions_enabled(),
+        }
+    }
+
+    #[must_use]
+    pub const fn has(self, service: Service) -> bool {
+        self.services & service.bit() != 0
+    }
+
+    /// Restrict the embedded runtime to a production surface. Never grant a
+    /// service that this process cannot supply.
+    pub fn select(distribution: Distribution) -> Result<Self, String> {
+        let mut runtime = Self::compiled();
+        if distribution == Distribution::Custom {
+            return Ok(runtime);
+        }
+        if !runtime.has(Service::NativeHost)
+            || (distribution != Distribution::Client && !runtime.has(Service::HttpListener))
+        {
+            return Err(format!(
+                "VM runtime `{distribution}` is unavailable in this build; install the full dev CLI or rebuild with the native host and `http` feature"
+            ));
+        }
+        runtime.distribution = distribution;
+        if distribution == Distribution::Client {
+            runtime.services &= !Service::HttpListener.bit();
+        }
+        if distribution != Distribution::Dev {
+            runtime.services &= !Service::VmPlugins.bit();
+        }
+        Ok(runtime)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) const fn stamp(self) -> [u8; 3] {
+        [
+            self.distribution as u8,
+            self.services,
+            self.native_regions as u8,
+        ]
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn from_stamp([id, services, native]: [u8; 3]) -> Option<Self> {
+        let distribution = [
+            Distribution::Custom,
+            Distribution::Server,
+            Distribution::Client,
+            Distribution::Dev,
+        ]
+        .into_iter()
+        .find(|dist| *dist as u8 == id)?;
+        if native > 1 || services >> Service::ALL.len() != 0 {
+            return None;
+        }
+        let runtime = Self {
+            distribution,
+            services,
+            native_regions: native == 1,
+        };
+        if distribution != Distribution::Custom
+            && (!runtime.has(Service::NativeHost)
+                || runtime.has(Service::HttpListener) != (distribution != Distribution::Client)
+                || (distribution != Distribution::Dev && runtime.has(Service::VmPlugins)))
+        {
+            return None;
+        }
+        Some(runtime)
+    }
+
+    /// Machine-readable inventory for packaging and diagnostics, without any
+    /// host initialization or hardware probe.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn inventory(self) -> serde_json::Value {
+        use crate::image::{IMAGE_FORMAT_VERSION, compiler_hash, format_hash, memory_ir_hash};
+        use std::env::consts::{ARCH, OS};
+        let services: Vec<_> = Service::ALL.into_iter().filter(|s| self.has(*s)).collect();
+        serde_json::json!({
+            "schema": 1,
+            "version": env!("CARGO_PKG_VERSION"),
+            "distribution": self.distribution,
+            "platform": {"os": OS, "arch": ARCH},
+            "image_format": IMAGE_FORMAT_VERSION,
+            "host_abi": HOST_ABI,
+            "compiler_hash": format_hash(&compiler_hash()),
+            "memory_ir_hash": format_hash(&memory_ir_hash()),
+            "services": services,
+            "tiers": ["reference", "engine"],
+            "native_regions": self.native_regions,
+        })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const HOST_ABI: &str = "flick-vm-host/1";
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::{Distribution, Runtime, Service};
+
+    #[test]
+    fn inventory_reports_compiled_services_and_select_never_adds_one() {
+        let runtime = Runtime::compiled();
+        assert_eq!(Runtime::from_stamp(runtime.stamp()), Some(runtime));
+        let inventory = runtime.inventory();
+        assert_eq!(inventory["distribution"], runtime.distribution.to_string());
+        for service in Service::ALL {
+            assert_eq!(
+                serde_json::to_value(service).expect("service"),
+                service.to_string()
+            );
+        }
+        let native = runtime.has(Service::NativeHost);
+        for dist in [
+            Distribution::Server,
+            Distribution::Client,
+            Distribution::Dev,
+        ] {
+            let selected = Runtime::select(dist);
+            let needs_http = dist != Distribution::Client;
+            assert_eq!(
+                selected.is_ok(),
+                native && (!needs_http || runtime.has(Service::HttpListener))
+            );
+            if let Ok(selected) = selected {
+                assert_eq!(selected.services & !runtime.services, 0);
+                assert_eq!(selected.has(Service::HttpListener), needs_http);
+                assert_eq!(
+                    selected.has(Service::HostBridge),
+                    runtime.has(Service::HostBridge)
+                );
+                assert_eq!(
+                    selected.has(Service::VmPlugins),
+                    dist == Distribution::Dev && runtime.has(Service::VmPlugins)
+                );
+            }
+        }
+        assert!("custom".parse::<Distribution>().is_err());
+    }
+
+    #[cfg(any(
+        all(feature = "dist-server", feature = "vm-plugins"),
+        all(feature = "dist-client", feature = "vm-plugins"),
+        all(feature = "dist-server", feature = "dist-client"),
+        all(feature = "dist-server", feature = "dist-dev"),
+        all(feature = "dist-client", feature = "dist-dev"),
+        all(feature = "dist-client", feature = "http"),
+    ))]
+    #[test]
+    fn mixed_features_do_not_claim_a_named_distribution() {
+        assert_eq!(Runtime::compiled().distribution, Distribution::Custom);
+    }
+}

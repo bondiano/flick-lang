@@ -31,7 +31,7 @@ impl VmSession {
         let mut roots = Vec::with_capacity(1 + binders.len());
         roots.push(rhs_entry.clone());
         roots.extend(binders.iter().cloned());
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return denied;
         }
         self.program.load(incoming);

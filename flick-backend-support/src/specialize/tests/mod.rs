@@ -1,6 +1,7 @@
 //! Unit test harness and builders for polymorphic specialization (#743).
 
 mod cases_budget;
+mod cases_quantified;
 mod cases_semantics;
 mod eval;
 mod eval_ops;

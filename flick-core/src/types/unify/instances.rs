@@ -145,55 +145,81 @@ impl Checker<'_> {
         }
     }
 
-    /// The name of the rigid variable for `name` bound with `constraints`:
-    /// numbered when an assumption in scope that passes a dictionary uses it
-    /// too, since code generation finds a dictionary by its constraint as shown.
-    fn unshadowed(&self, name: &str, constraints: &[Type]) -> String {
-        let is_var = |t: &Type| matches!(t, Type::Var(n) if n == name);
-        if !constraints
-            .iter()
-            .any(|c| passes_dictionary(c) && c.contains(&mut |t| is_var(t)))
-        {
-            return name.to_owned();
-        }
+    /// Rigid variable names currently in scope or appearing in `t`, plus
+    /// variables named in dictionary-passing assumptions. Fresh skolems avoid
+    /// these names so lowered IR types and dictionary names never conflate
+    /// distinct rigid variables.
+    fn used_skolem_names(&self, t: &Type) -> HashSet<String> {
         let mut used = HashSet::new();
         for g in self.classes.givens.iter().filter(|g| passes_dictionary(g)) {
-            g.visit(&mut |t| match t {
-                Type::Var(n) => drop(used.insert(n.clone())),
-                Type::Skolem(s) => drop(used.insert(self.store.skolem_name(*s).to_owned())),
+            g.visit(&mut |ty| match self.store.resolve(ty) {
+                Type::Var(n) => drop(used.insert(n)),
+                Type::Skolem(s) => drop(used.insert(self.store.skolem_name(s).to_owned())),
                 _ => {}
             });
         }
+        for tv in &self.cx.tyvars {
+            match self.store.resolve(&tv.ty) {
+                Type::Skolem(s) => drop(used.insert(self.store.skolem_name(s).to_owned())),
+                Type::Var(n) => drop(used.insert(n)),
+                _ => {}
+            }
+        }
+        t.visit(&mut |ty| {
+            if let Type::Skolem(s) = self.store.resolve(ty) {
+                used.insert(self.store.skolem_name(s).to_owned());
+            }
+        });
+        used
+    }
+
+    /// The name of the rigid variable for `name`: numbered when a rigid
+    /// variable or dictionary assumption already in scope uses that name.
+    fn unshadowed(name: &str, used: &HashSet<String>, reserved: &HashSet<String>) -> String {
         if !used.contains(name) {
             return name.to_owned();
         }
-        // `used` is finite: one of its length + 1 numbers is free
-        (1..=used.len() + 1)
+        // `used ∪ reserved` is finite: one of its length + 1 numbers is free.
+        let limit = used.len() + reserved.len() + 1;
+        (1..=limit)
             .map(|i| format!("{name}{i}"))
-            .find(|n| !used.contains(n))
+            .find(|n| !used.contains(n) && !reserved.contains(n))
             .expect("a free number")
     }
 
     /// The body of a polymorphic type with fresh skolems at the current
     /// level, the skolems by name, and its class constraints over them.
     pub fn skolemize(&mut self, t: &Type) -> (Type, Vec<(String, Type)>, Vec<Type>) {
+        let mut used = self.used_skolem_names(t);
+        self.skolemize_with(t, &mut used)
+    }
+
+    fn skolemize_with(
+        &mut self,
+        t: &Type,
+        used: &mut HashSet<String>,
+    ) -> (Type, Vec<(String, Type)>, Vec<Type>) {
         match self.store.resolve(t) {
             Type::Forall {
                 vars,
                 constraints,
                 body,
             } => {
+                let reserved: HashSet<String> = vars.iter().map(|v| v.name.clone()).collect();
                 let subst: Vec<(String, Type)> = vars
                     .iter()
                     .map(|v| {
-                        let ty = self.store.skolem(&self.unshadowed(&v.name, &constraints));
+                        let fresh = Self::unshadowed(&v.name, used, &reserved);
+                        used.insert(fresh.clone());
+                        let ty = self.store.skolem(&fresh);
                         if let Type::Skolem(s) = &ty {
                             self.cx.regions.rigid_kinds.push((*s, v.kind.clone()));
                         }
                         (v.name.clone(), ty)
                     })
                     .collect();
-                let (body, mut more, mut givens) = self.skolemize(&body.substitute(&subst));
+                let (body, mut more, mut givens) =
+                    self.skolemize_with(&body.substitute(&subst), used);
                 let skolem_types: Vec<Type> = subst.iter().map(|(_, t)| t.clone()).collect();
                 let implicit = binder_implicit_constraints(&vars, &skolem_types);
                 more.splice(0..0, subst.iter().cloned());

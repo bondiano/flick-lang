@@ -7,6 +7,7 @@ use flick_core::ir::memory::{
 
 use super::*;
 use crate::image::build_static_image;
+use crate::runtime::Runtime;
 use crate::sandbox::Capability;
 
 fn sample_image_bytes() -> Vec<u8> {
@@ -129,4 +130,24 @@ fn quickbin_tiers_keep_the_encoding_from_before_the_rename() {
         let decoded: VmExecTier = ciborium::from_reader(old.as_slice()).expect("decode tier");
         assert_eq!(decoded, tier);
     }
+}
+
+#[test]
+fn runtime_identity_rejects_bad_platform_or_conflicting_stamps() {
+    let rt = fake_runtime_bytes();
+    assert_eq!(
+        runtime_from_binary(&rt).expect("identity"),
+        Runtime::compiled()
+    );
+    let mut stamp = build_runtime_stamp();
+    stamp[80] ^= 0x80;
+    assert!(
+        runtime_from_binary(&stamp)
+            .expect_err("wrong platform")
+            .to_string()
+            .contains("platform")
+    );
+    let mut conflicting = rt;
+    conflicting.extend_from_slice(&stamp);
+    assert!(runtime_from_binary(&conflicting).is_err());
 }
