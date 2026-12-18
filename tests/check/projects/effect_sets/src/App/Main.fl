@@ -3,10 +3,10 @@ module App.Main exposing (holds, outside, narrow, errors_too, paused)
 
 import App.Sets as Sets
 
-holds : Unit ->{...Sets.Held} Int
+holds : Unit ->Sets.Held Int
 let holds () = Sets.boom ()
 
-outside : Unit ->{...Sets.Held} Int
+outside : Unit ->Sets.Held Int
 let outside () = Sets.other ()
 //~ FLICK-E002 @10:18-10:31 does not allow error `Other`
 
@@ -17,5 +17,5 @@ let narrow () = Sets.boom ()
 errors_too : Unit ->{; ...Sets.OnlyErrors} Int
 let errors_too () = Sets.boom ()
 
-paused : Unit ->{...Sets.Paused} Unit
+paused : Unit ->Sets.Paused Unit
 let paused () = Sets.wait ()

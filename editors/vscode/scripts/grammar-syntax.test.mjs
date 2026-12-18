@@ -73,12 +73,25 @@ test("`_` and numbered placeholders are placeholders; `_0`, `_01` and `_name` st
   }
 });
 
-test("an effect row begins only where `{` touches `->`, as the compiler reads it", () => {
+test("a braced effect row begins only where `{` touches `->`", () => {
   const begin = new RegExp(grammar.repository["effect-row"].begin);
   assert.ok(begin.test("f : A ->{Log; E} B"));
   assert.ok(begin.test("f : A ->{} B"));
   assert.ok(!begin.test("f : A -> { x : Int }"));
   assert.ok(!begin.test("let g = fun x -> { a = 1 }"));
+});
+
+test("an arrow touching a named effect set or a term constructor stays an operator", () => {
+  for (const [line, names] of [
+    ["special_car : List Value ->EvalEffects Value", ["EvalEffects", "Value"]],
+    ["f : A ->Sets.Held (List B)", ["Sets", "Held", "List", "B"]],
+    ["let wrap = fun x ->Some x", ["Some"]],
+  ]) {
+    assert.ok(scopesFor(line, "->").includes("keyword.operator.flick"), line);
+    for (const name of names) {
+      assert.ok(scopesFor(line, name).includes("entity.name.type.flick"), name);
+    }
+  }
 });
 
 test("REPL-only `let!` highlights as a keyword for variable and pattern bindings", () => {

@@ -3,8 +3,15 @@
 //! operators, `fun`, `if`, `match` and local `let`s, allowed wherever a
 //! type is.
 
-use super::{Ctx, Done, K, Parser, Sep, Tok, decl, expr, pattern};
+use super::{Ctx, Done, K, Parser, Sep, Tok, TypeContext, decl, expr, pattern};
 use crate::diagnostics::{Diagnostic, Edit, codes};
+
+pub(super) fn kind(p: &mut Parser) {
+    let enclosing = p.type_context;
+    p.type_context = TypeContext::Kind;
+    type_(p);
+    p.type_context = enclosing;
+}
 
 /// `forall a b. T`, `C => T` or an arrow type.
 pub(super) fn type_(p: &mut Parser) -> Option<Done> {
@@ -62,7 +69,7 @@ pub(super) fn type_(p: &mut Parser) -> Option<Done> {
     done
 }
 
-/// `A -> B`, `A ->{r; e} B`, `A ->{} B`; right associative.
+/// `A -> B`, `A ->{r; e} B`, `A ->{} B`, `A ->Set B`; right associative.
 fn arrow(p: &mut Parser) -> Option<Done> {
     let lhs = if p.at(K::Tilde) {
         let m = p.start();
@@ -82,16 +89,49 @@ fn arrow(p: &mut Parser) -> Option<Done> {
     }
     let m = p.precede(lhs);
     p.bump();
-    // `->{` written without a space is the effect annotation; `-> {…}` is a type
+    // An annotation touches its arrow. With a space the result starts here.
     if p.raw().kind == K::LBrace && p.adjacent() {
         if record_ahead(p) {
             spaceless_record(p);
         } else {
             effect_annot(p);
         }
+    } else if p.type_context == TypeContext::Type
+        && p.at(K::Con)
+        && p.adjacent()
+        && named_effect_ahead(p)
+    {
+        // The same spread as `->{...Set}`, with only the name in the source.
+        let annot = p.start();
+        let row = p.start();
+        let spread = p.start();
+        atom(p);
+        p.complete(spread, K::RowSpread);
+        p.complete(row, K::Row);
+        p.complete(annot, K::EffectAnnot);
     }
     type_(p);
     Some(p.complete(m, K::ArrowType))
+}
+
+/// A separate result must follow the qualified name. In `A->B` or
+/// `A->M.B->C` the name itself is still the result.
+fn named_effect_ahead(p: &Parser) -> bool {
+    let mut i = p.pos + 1;
+    while let [dot, name, ..] = &p.toks[i..]
+        && dot.kind == K::Dot
+        && name.kind == K::Con
+        && dot.start == p.toks[i - 1].end
+        && name.start == dot.end
+    {
+        i += 2;
+    }
+    let offset = i - p.pos;
+    at_type_arg(p, offset)
+        || matches!(
+            p.nth(offset),
+            K::ForallKw | K::Tilde | K::FunKw | K::IfKw | K::MatchKw
+        )
 }
 
 fn starts_erased_type(p: &Parser) -> bool {
@@ -268,8 +308,12 @@ fn binary(p: &mut Parser, min_bp: u8) -> Option<Done> {
 }
 
 pub(super) fn at_atom_start(p: &Parser) -> bool {
+    starts_atom(p.current())
+}
+
+fn starts_atom(kind: K) -> bool {
     matches!(
-        p.current(),
+        kind,
         K::Ident
             | K::Con
             | K::NoneKw
@@ -283,17 +327,21 @@ pub(super) fn at_atom_start(p: &Parser) -> bool {
     )
 }
 
+/// A hole can be an argument (`List _`), but `and type` starts the next
+/// equality in a module signature.
+fn at_type_arg(p: &Parser, offset: usize) -> bool {
+    let kind = p.nth(offset);
+    (starts_atom(kind) || kind == K::Underscore)
+        && !(kind == K::Ident && decl::word_at(p, offset, "and") && p.nth(offset + 1) == K::TypeKw)
+}
+
 fn app(p: &mut Parser) -> Option<Done> {
     let head = capture(p)?;
-    // `List _`: a hole is an argument too, though not a constructor field
-    let at_arg = |p: &Parser| {
-        (at_atom_start(p) || p.at(K::Underscore)) && !(p.at_word("and") && p.nth(1) == K::TypeKw)
-    };
-    if !at_arg(p) {
+    if !at_type_arg(p, 0) {
         return Some(head);
     }
     let m = p.precede(head);
-    while at_arg(p) {
+    while at_type_arg(p, 0) {
         capture(p);
     }
     Some(p.complete(m, K::AppType))

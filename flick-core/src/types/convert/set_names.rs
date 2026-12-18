@@ -2,7 +2,7 @@
 //! the other thing: a set without `...`, or one element with it.
 
 use super::Free;
-use crate::diagnostics::{Diagnostic, Edit, codes};
+use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::iface::Namespace;
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -13,6 +13,58 @@ use crate::types::kinds::Kind;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
+    /// The one set supplying an entire arrow, written as `->Set` or `->{...Set}`.
+    pub(super) fn sole_effect_set<'a>(&self, node: &'a Node) -> Option<&'a Node> {
+        let mut rows = node.nodes();
+        let mut items = rows.next()?.nodes();
+        let spread = items.next()?;
+        if spread.kind != K::RowSpread || items.next().is_some() {
+            return None;
+        }
+        if let Some(errors) = rows.next()
+            && !matches!(self.source_of(errors), "" | "none")
+        {
+            return None;
+        }
+        let name = spread.nodes().next().filter(|n| n.kind == K::NameType)?;
+        let def = self.declared(name)?;
+        (matches!(def.form, Form::Alias { .. })
+            && matches!(
+                self.kinds.resolve(&def.kind),
+                Kind::ServiceRow | Kind::ErrorRow
+            ))
+        .then_some(name)
+    }
+
+    /// T114: prefer the name alone, without dropping comments in the braces.
+    pub(in crate::types) fn short_effect_set(&mut self, node: &Node) {
+        if !node.has_token(K::RBrace) {
+            return;
+        }
+        let Some(name) = self.sole_effect_set(node) else {
+            return;
+        };
+        if node.tokens().iter().any(|t| t.kind.is_comment()) {
+            return;
+        }
+        let span = self.span(node);
+        let set = self.source_of(name);
+        let warning = Diagnostic::new(
+            codes::T114,
+            Severity::Warning,
+            format!("`{set}` supplies the entire effect row"),
+        )
+        .with_span(span);
+        self.diagnostic(warning.with_safe_fix(|| {
+            // `->{...Set}Result` needs a separator once the braces go.
+            let mut replacement = set.to_owned();
+            if !self.text[span.range().end..].starts_with(char::is_whitespace) {
+                replacement.push(' ');
+            }
+            (format!("write `->{set}`"), vec![Edit { span, replacement }])
+        }));
+    }
+
     pub(super) fn not_a_set(&mut self, node: &Node, item: &Node, free: Free) {
         // an alias whose kind is still unknown is in a cycle, which name resolution reports
         if let Some(TypeDef {
@@ -43,13 +95,36 @@ impl Checker<'_> {
         }
         let dots = node.child_tokens().find(|t| t.kind == K::DotDotDot);
         let Some(dots) = dots.filter(|_| self.row_side(item).is_some()) else {
-            self.error(
+            let mut diagnostic = Diagnostic::error(
                 codes::T002,
-                span,
                 format!(
                     "`{text}` is not a set: a set is a `type alias` of a row of services and errors"
                 ),
+                span,
             );
+            if node.kind == K::RowSpread && dots.is_none() {
+                // A service still needs braces. A result constructor such as
+                // `List` must be separated from a pure arrow by a space.
+                let replacement = match self.kinds.resolve(&unknown) {
+                    Kind::Service => Some(format!("{{{text}}}")),
+                    Kind::Type if self.row_side(item) == Some(Kind::ErrorRow) => {
+                        Some(format!("{{; {text}}}"))
+                    }
+                    Kind::Arrow(..) | Kind::Fun(..) if self.row_side(item).is_none() => {
+                        Some(format!(" {text}"))
+                    }
+                    _ => None,
+                };
+                if let Some(replacement) = replacement {
+                    diagnostic = diagnostic.with_safe_fix(|| {
+                        (
+                            format!("write `->{replacement}`"),
+                            vec![Edit { span, replacement }],
+                        )
+                    });
+                }
+            }
+            self.diagnostic(diagnostic);
             return;
         };
         let edits = vec![Edit {

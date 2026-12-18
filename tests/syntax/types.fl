@@ -13,6 +13,10 @@ pure_runtime : Unit ->{} Unit
 
 services_only : Unit ->{Async, Log} Unit
 
+special_car : Env -> List Value ->EvalEffects Value
+
+callback : (A ->Sets.Held B) -> A ->Sets.Held B
+
 open_services : Unit ->{Log | r} Unit
 
 row_variable : Unit ->{r} Unit

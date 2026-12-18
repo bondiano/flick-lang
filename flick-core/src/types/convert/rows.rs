@@ -16,7 +16,7 @@ use crate::types::ty::{Effects, Row, Shape, Type, Written};
 use crate::types::{Checker, ty};
 
 impl Checker<'_> {
-    /// `{r; e}` of a runtime arrow; `{}` leaves both rows empty.
+    /// The annotation of a runtime arrow, including a single named set.
     pub(super) fn effects(&mut self, node: &Node, free: Free) -> Effects {
         let mut rows = node.nodes().filter(|n| n.kind == K::Row);
         let (services, errors) = (rows.next(), rows.next());
@@ -52,7 +52,11 @@ impl Checker<'_> {
     /// to its services; none for `none` and `r1 + r2`.
     fn row_written(&self, node: &Node) -> Written {
         let Some(brace) = node.child_tokens().find(|t| t.kind == K::LBrace) else {
-            return Written::default();
+            // An invalid shorthand already has a diagnostic of its own.
+            return Written(
+                self.sole_effect_set(node)
+                    .map(|name| (self.span(name), Shape::NamedSet)),
+            );
         };
         let shape = match node.nodes().find(|n| n.kind == K::Row) {
             None => Shape::Empty,
