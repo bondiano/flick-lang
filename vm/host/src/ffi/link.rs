@@ -1,21 +1,22 @@
-//! Load-time `dlopen`/`dlsym` resolution and capability gating for native C FFI.
+//! Load-time library and symbol resolution (`dlopen`/`dlsym` on Unix,
+//! `LoadLibraryExW`/`GetProcAddress` on Windows) and capability gating for native C FFI.
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::collections::BTreeMap;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::env;
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::path::{Path, PathBuf};
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use std::sync::Arc;
 
 use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operation, Program};
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use flick_core::ir::memory::{CCallAbi, CFinalizer, CType};
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::raw::{LoadedLibrary, RawFinalizer, build_cif_for_abi};
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::{FfiCallKey, LinkedCall, LinkedFfiInner};
 use super::{FfiLinkError, FfiLinkErrorKind, LinkedFfi};
 use flick_vm_core::sandbox::{Capability, CapabilitySet};
@@ -37,7 +38,7 @@ fn collect_native_specs<'a>(block: &'a Block, out: &mut Vec<&'a ForeignCallSpec>
     }
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 fn collect_finalizers<'a>(ty: &'a CType, out: &mut Vec<&'a CFinalizer>) {
     match ty {
         CType::OpaqueHandle {
@@ -60,23 +61,37 @@ fn collect_finalizers<'a>(ty: &'a CType, out: &mut Vec<&'a CFinalizer>) {
     }
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+/// The file a relative library specifier names: the path itself, then with the
+/// platform's extension, then also with its prefix, so `./geom` finds
+/// `libgeom.so`, `libgeom.dylib` or `geom.dll`. Rebuilding the path from its
+/// components gives it native separators, which `LoadLibraryExW` requires.
 fn resolve_library_path(specifier: &str, source_dir: Option<&str>) -> PathBuf {
-    let raw = if specifier.starts_with("./") || specifier.starts_with("../") {
+    let raw: PathBuf = if specifier.starts_with("./") || specifier.starts_with("../") {
         match source_dir {
             Some(dir) => Path::new(dir).join(specifier),
             None => PathBuf::from(specifier),
         }
+        .components()
+        .collect()
     } else {
         return PathBuf::new();
     };
-    if raw.exists() {
+    if raw.exists() || raw.extension().is_some() {
         return raw;
     }
-    if raw.extension().is_none() {
-        let with_ext = raw.with_extension(env::consts::DLL_EXTENSION);
-        if with_ext.exists() {
-            return with_ext;
+    let with_ext = raw.with_extension(env::consts::DLL_EXTENSION);
+    if with_ext.exists() {
+        return with_ext;
+    }
+    if let Some(name) = raw.file_name().and_then(|name| name.to_str()) {
+        let prefixed = raw.with_file_name(format!(
+            "{}{name}.{}",
+            env::consts::DLL_PREFIX,
+            env::consts::DLL_EXTENSION
+        ));
+        if prefixed.exists() {
+            return prefixed;
         }
     }
     raw
@@ -94,7 +109,7 @@ fn binding_label(spec: &ForeignCallSpec) -> String {
     }
 }
 
-#[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 pub(super) fn call_key(spec: &ForeignCallSpec, abi: &CCallAbi) -> FfiCallKey {
     let flick_name = if abi.flick_name.is_empty() {
         spec.name.clone()
@@ -154,7 +169,7 @@ pub fn link_specs<'a>(
         });
     }
 
-    #[cfg(not(all(feature = "ffi", unix, not(target_arch = "wasm32"))))]
+    #[cfg(not(all(feature = "ffi", not(target_arch = "wasm32"))))]
     {
         Err(FfiLinkError {
             binding: binding_label(first),
@@ -163,7 +178,7 @@ pub fn link_specs<'a>(
         })
     }
 
-    #[cfg(all(feature = "ffi", unix, not(target_arch = "wasm32")))]
+    #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
     {
         let mut loaded_libs: BTreeMap<(Option<String>, String), LoadedLibrary> = BTreeMap::new();
         let mut calls: BTreeMap<FfiCallKey, LinkedCall> = BTreeMap::new();

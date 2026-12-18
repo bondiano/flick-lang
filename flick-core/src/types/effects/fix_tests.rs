@@ -1,5 +1,7 @@
 //! The fix of an E002 adds what a written row lacks right after its `{`.
 
+mod shorthand;
+
 use std::cmp::Reverse;
 
 use crate::diagnostics::codes;
@@ -215,15 +217,6 @@ fn a_row_given_to_an_alias_gets_it_where_it_is_given() {
     let program = "type alias Handlers r = { run : Unit ->{r;} Unit }\n\
                    let f = { run = fun () -> Log.line \"x\" }";
     assert_eq!(fixed("f : Handlers none", program), "f : Handlers {Log}");
-}
-
-#[test]
-fn a_set_gets_what_it_lacks_beside_it() {
-    let program = "type alias Env = {Users; NotFound}\nlet f x = Log.line x";
-    assert_eq!(
-        fixed("f : String ->{...Env} Unit", program),
-        "f : String ->{Log, ...Env} Unit"
-    );
 }
 
 /// `signature` after the fix of its T002, in the text of `program`.

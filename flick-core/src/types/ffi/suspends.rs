@@ -43,7 +43,7 @@ impl Checker<'_> {
                     replacement: String::new(),
                 }];
                 if old == "async" && !has_async {
-                    let adding = effects.and_then(|e| e.written.adding("Async"));
+                    let adding = effects.and_then(|e| e.written.adding("Async", self.text));
                     edits.extend(adding.map(|(span, replacement)| Edit { span, replacement }));
                 }
                 let message = format!(

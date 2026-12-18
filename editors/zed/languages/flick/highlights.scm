@@ -12,6 +12,7 @@
 ((keyword) @_op
   (#any-of? @_op "not" "orelse")) @keyword.operator
 ; `...` keeps the same operator scope in record spreads and list rest patterns.
+; In `->Sets.Held`, `->` and `.` are operators and both names are constructors.
 (operator) @operator
 
 (attribute) @attribute

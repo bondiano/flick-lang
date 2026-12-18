@@ -67,7 +67,7 @@ let own what author =
     Fail.fail (Forbidden (Problem.problem what "forbidden"))
 
 /// A page of the articles `filter` keeps, and how many it keeps in all.
-listed : Articles.Filter -> Option Float -> Option Float ->{...InSession} ArticlesBody
+listed : Articles.Filter -> Option Float -> Option Float ->InSession ArticlesBody
 let listed filter limit offset =
   let (rows, total) = Articles.page (Auth.reader ()) filter (Slug.page limit offset)
   { articles = List.map Model.preview (List.map_effect shown rows); articlesCount = total }

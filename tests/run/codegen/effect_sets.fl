@@ -19,20 +19,20 @@ type alias All = {...Reads; Late}
 
 type alias Quiet = {...All, -Greeter; -Late}
 
-speak : String ->{...Reads} String
+speak : String ->Reads String
 let speak name = if name == "gone" then Fail.fail (Gone name) else Greeter.greet name
 
-late : Unit ->{...All} String
+late : Unit ->All String
 let late () = Fail.fail Late
 
-silent : Unit ->{...Quiet} String
+silent : Unit ->Quiet String
 let silent () = Fail.fail (Gone "silent")
 
 // a function of a smaller set runs where a larger one is allowed
-either : String ->{...All} String
+either : String ->All String
 let either name = if name == "late" then late () else speak name
 
-heard : String ->{...Services} String
+heard : String ->Services String
 let heard name =
   try either name with
   | Gone why -> "gone " ++ why

@@ -304,7 +304,7 @@ fn a_set_of_services_and_errors_has_no_declaration() {
          type alias Env = {Log; Boom}\n\
          type alias Errs = {Boom}\n\
          type alias Db s = {Scope s, Log}\n\
-         run : String ->{...Env} Unit\nlet run line = Log.line line\n",
+         run : String ->Env Unit\nlet run line = Log.line line\n",
     );
     let package = |_: &str| Some("@acme/sets".to_owned());
     let projection = Projection::new("App.Sets", &lookup, &package);
