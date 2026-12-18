@@ -72,6 +72,9 @@ Files and session settings
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :watch <expr>          Pin a pure project expression, refreshed on reload
+  :watches / :unwatch <n>
+                         List pinned expressions or unpin one
   :module [M|-]          Focus a module or reset focus
   :redef <decl>          Hot-swap an existing definition
   :migrate <cell> <fn>   Atomically migrate the contents of a live cell
