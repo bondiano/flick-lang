@@ -33,7 +33,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: just language-vm
       - run: just vm-cases
-      - run: just vm-runtime-matrix
       # VM plugins: the pinned fixture on every tier, link, pass and sandbox checks;
       # the bytes sample: boundary calls and payload copies of each call
       - run: cargo test -p flick-vm --features vm-plugins --lib --test vm_plugins --test vm_bytes_plugin
@@ -42,6 +41,26 @@ jobs:
       - run: cargo test -p flick-vm --features sqlite --test sqlite
       # Rust and C VM embedding API, non-blocking scheduler, C99 header ABI, and examples
       - run: just vm-embed
+
+  # The distribution checks build two CLIs and four standalone runtimes in
+  # the dev profile. Run them in parallel with the e2e language corpus.
+  vm-runtime-matrix:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: just vm-runtime-matrix
 
   vm-graphics:
     strategy:
