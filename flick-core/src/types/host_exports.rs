@@ -104,7 +104,7 @@ impl<'a> Checker<'a> {
             );
         }
     }
-    fn is_function_or_error(&self, ty: &Type) -> bool {
+    pub(super) fn is_function_or_error(&self, ty: &Type) -> bool {
         let mut current = self.whnf(ty);
         for _ in 0..64 {
             match current {

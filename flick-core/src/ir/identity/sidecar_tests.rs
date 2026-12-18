@@ -2,6 +2,7 @@
 
 mod erasure;
 mod measurements;
+mod quantified;
 mod round_trip;
 mod validation;
 

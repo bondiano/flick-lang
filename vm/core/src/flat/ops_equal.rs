@@ -167,7 +167,7 @@ impl FlatHeap {
                 ) else {
                     return Err(Error::ExpectedObject);
                 };
-                Ok(ba == bb)
+                Ok(ba.len() == bb.len() && ba.bytes()? == bb.bytes()?)
             }
             OBJ_BIGINT => {
                 let (Some(ColdObject::BigInt(ba)), Some(ColdObject::BigInt(bb))) = (

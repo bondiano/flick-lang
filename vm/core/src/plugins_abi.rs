@@ -1,10 +1,14 @@
 //! Pure-Rust VM plugin boundary types shared across Reference, the Engine,
 //! and the `flick-vm::plugins` component host.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::{error, fmt};
 
-use crate::heap::{Data, Error, Heap, Value};
+use serde::{Deserialize, Serialize};
+
+use crate::heap::{Error, Heap, Value};
+use crate::plugins_buffers::{Buffer, BufferHost};
 
 /// Lets the browser's host, a JS object, stand for a plugin: wasm32 runs
 /// one thread, and a native host is shared between threads.
@@ -144,6 +148,42 @@ impl fmt::Display for PluginError {
 
 impl error::Error for PluginError {}
 
+/// A value crossing the boundary, the WIT variant `value`; its JSON form is
+/// the one jco gives that variant, `{"tag": "int", "val": 1}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "tag", content = "val", rename_all = "kebab-case")]
+pub enum PluginValue {
+    Unit,
+    Bool(bool),
+    Int(i32),
+    Int8(i8),
+    Int16(i16),
+    Int64(i64),
+    Uint8(u8),
+    Uint16(u16),
+    Uint32(u32),
+    Uint64(u64),
+    Float(f64),
+    Float32(f32),
+    String(String),
+    /// `Bytes` lent for the call, which the caller keeps.
+    Bytes(Buffer),
+    /// `Bytes` moved to the callee; a result's are always the caller's.
+    OwnedBytes(Buffer),
+}
+
+impl PluginValue {
+    /// The length of a `String` payload, which a call copies; `Bytes`
+    /// cross as buffers.
+    #[must_use]
+    pub const fn payload_len(&self) -> Option<usize> {
+        match self {
+            Self::String(text) => Some(text.len()),
+            _ => None,
+        }
+    }
+}
+
 /// Runtime invocation seam implemented by `flick_vm::plugins::Linked` so
 /// Reference and the Engine can invoke linked plugins without depending on
 /// Wasmtime or the plugin loader.
@@ -157,8 +197,33 @@ pub trait PluginInvoker: fmt::Debug + HostBound {
         args: &[Value],
     ) -> Result<Value, Error>;
 
+    /// The buffers of `plugin`, whose function `name` the Engine is about
+    /// to call with its `Bytes` as views.
+    ///
+    /// # Errors
+    /// When `plugin` is not loaded or declares no such function.
+    fn buffers(
+        &self,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+    ) -> Result<Arc<dyn BufferHost>, Error>;
+
+    /// Calls a function of `plugin` with `args`, which the Engine made of
+    /// its own values; a buffer of the result is the caller's.
+    ///
+    /// # Errors
+    /// When `plugin` declares no such function, or the call fails.
+    fn invoke(
+        &self,
+        plugin: &str,
+        name: &str,
+        intrinsic: bool,
+        args: &[PluginValue],
+    ) -> Result<PluginValue, Error>;
+
     /// Counts a payload of `len` bytes copied for a call outside the
-    /// invoker, as the Engine copies one out of its flat heap and back.
+    /// invoker, as the Engine copies a `String` out of its flat heap.
     fn copied(&self, len: usize) {
         let _ = len;
     }
@@ -207,47 +272,8 @@ impl CopyCounter {
     }
 }
 
-/// The length of `value` when it is a `Bytes` or `String` payload, which
-/// a call copies.
-#[must_use]
-pub fn payload_len(heap: &Heap, value: &Value) -> Option<usize> {
-    let Value::Object(id) = value else {
-        return None;
-    };
-    match &heap.object(id.id).ok()?.data {
-        Data::String(text) => Some(text.len()),
-        Data::Utf16(units) => Some(units.len() * 2),
-        Data::Bytes(bytes) => Some(bytes.len()),
-        _ => None,
-    }
-}
-
 /// The plugin a `foreign` binds, `<id>` of `from "plugin:<id>"`.
 #[must_use]
 pub fn plugin_of(from: Option<&str>) -> Option<&str> {
     from?.strip_prefix("plugin:").filter(|id| !id.is_empty())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_payload_is_bytes_or_a_string() {
-        let mut heap = Heap::new();
-        let payloads = [
-            (Data::Bytes(vec![1, 2, 3]), Some(3)),
-            // UTF-8 bytes, not characters
-            (Data::String("héllo".to_owned()), Some(6)),
-            (Data::Utf16(vec![104, 105]), Some(4)),
-            (Data::BigInt("12".to_owned()), None),
-        ];
-        for (data, len) in payloads {
-            let value = heap.allocate(data);
-            assert_eq!(payload_len(&heap, &value), len);
-            heap.drop_value(value).expect("drop it");
-        }
-        assert_eq!(payload_len(&heap, &Value::Int(7)), None);
-        heap.finish().expect("no live objects");
-    }
 }

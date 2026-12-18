@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::analysis::{HandlerStyle, format_type, inspect_handler, inspect_layer, inspect_task};
 use super::phrase_log::SessionPhraseKind;
-use super::project_scope::{collect_ir_global_deps, find_compiled_module};
+use super::project_scope::{collect_ir_evidence, collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, Space};
 use super::{Phrase, Session};
 
@@ -112,6 +112,7 @@ impl Session {
             |m| m.interface.clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
         if let Some(focus) = self.active_module.clone() {
             self.focused_phrases.insert(module.clone(), focus);
         }
@@ -123,6 +124,7 @@ impl Session {
             interface,
             def_spans: BTreeMap::new(),
             deps,
+            evidence,
         });
         self.push_phrase_log(
             log_module,
@@ -183,6 +185,7 @@ impl Session {
             |m| m.interface.clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
         if let Some(focus) = self.active_module.clone() {
             self.focused_phrases.insert(module.clone(), focus);
         }
@@ -194,6 +197,7 @@ impl Session {
             interface,
             def_spans: BTreeMap::new(),
             deps,
+            evidence,
         });
         self.push_phrase_log(
             log_module,
@@ -259,6 +263,7 @@ impl Session {
             |m| m.interface.clone(),
         );
         let deps = compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
         if let Some(focus) = self.active_module.clone() {
             self.focused_phrases.insert(module.clone(), focus);
         }
@@ -269,6 +274,7 @@ impl Session {
             interface,
             def_spans: BTreeMap::new(),
             deps,
+            evidence,
         });
         Ok(AcceptedBg {
             phrase: self.phrases.last().expect("the bg phrase just entered"),

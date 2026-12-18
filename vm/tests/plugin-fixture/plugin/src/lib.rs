@@ -76,11 +76,8 @@ fn replace_text(value: &mut Value) {
 
 #[cfg(feature = "guest")]
 mod guest {
-    use flick_plugin::vm_guest::bindings::export_component;
-    use flick_plugin::vm_guest::bindings::exports::flick::vm_plugin::runtime::{
-        Descriptor, Guest, Value,
-    };
-    use flick_plugin::vm_guest::bindings::flick::vm_plugin::types::Function;
+    use flick_plugin::export_vm_plugin;
+    use flick_plugin::vm_guest::{Descriptor, Function, Plugin, Value};
     use std::sync::atomic::{AtomicI32, Ordering};
 
     struct Fixture;
@@ -95,7 +92,7 @@ mod guest {
         }
     }
 
-    impl Guest for Fixture {
+    impl Plugin for Fixture {
         fn describe() -> Descriptor {
             Descriptor {
                 id: super::ID.to_owned(),
@@ -109,8 +106,8 @@ mod guest {
             }
         }
 
-        fn invoke_intrinsic(name: String, args: Vec<Value>) -> Result<Value, String> {
-            match (name.as_str(), args.as_slice()) {
+        fn invoke_intrinsic(name: &str, args: Vec<Value<'_>>) -> Result<Value<'static>, String> {
+            match (name, args.as_slice()) {
                 (super::HOT_MIX, [Value::Int(a), Value::Int(b)]) => {
                     Ok(Value::Int(super::hot_mix(*a, *b)))
                 }
@@ -118,8 +115,11 @@ mod guest {
             }
         }
 
-        fn invoke_host_function(name: String, args: Vec<Value>) -> Result<Value, String> {
-            match (name.as_str(), args.as_slice()) {
+        fn invoke_host_function(
+            name: &str,
+            args: Vec<Value<'_>>,
+        ) -> Result<Value<'static>, String> {
+            match (name, args.as_slice()) {
                 (super::HOST_GREET, [Value::String(who)]) => {
                     Ok(Value::String(super::host_greet(who)))
                 }
@@ -130,7 +130,7 @@ mod guest {
             }
         }
 
-        fn run_pass(name: String, bytecode: Vec<u8>) -> Result<Vec<u8>, String> {
+        fn run_pass(name: &str, bytecode: Vec<u8>) -> Result<Vec<u8>, String> {
             if name == super::MARK_PREPARED {
                 super::mark_prepared(&bytecode)
             } else {
@@ -138,10 +138,10 @@ mod guest {
             }
         }
 
-        fn hot_intrinsic_wasm(name: String) -> Option<Vec<u8>> {
+        fn hot_intrinsic_wasm(name: &str) -> Option<Vec<u8>> {
             (name == super::HOT_MIX).then(|| super::HOT_MIX_WASM.to_vec())
         }
     }
 
-    export_component!(Fixture);
+    export_vm_plugin!(Fixture);
 }

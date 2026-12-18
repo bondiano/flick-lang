@@ -1,6 +1,8 @@
 mod common;
 #[path = "contract/launch.rs"]
 mod launch;
+#[path = "contract/quantified.rs"]
+mod quantified;
 #[path = "contract/replay.rs"]
 mod replay;
 #[path = "contract/storage.rs"]

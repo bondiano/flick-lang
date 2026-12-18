@@ -22,6 +22,19 @@ Select the VM target with `--target vm`, `[build] target = "vm"`, or `[build] en
 
 `flick dev --target vm` and `flick inspect --emit output --target vm` are not supported and exit with `FLICK-P012`.
 
+### Pinned programs
+
+`flick build --target vm --store <dir>` also pins each entry's program in the content store `<dir>` and prints one `<entry> <root>` line per entry. The root, 72 hexadecimal digits, names the program's manifest: the snapshot of every package it loads, the manifest of every module in initialization order and the entry point. The `.fvm` image is stored beside it as the result of that root built by this VM and profile. Pinning needs a project with a `[package]` name and version; a build with `--store` always compiles, without the build cache.
+
+`flick run --target vm --store <dir> --program <root>` runs that program from the store alone, whatever the checkout holds now or after it is gone. It first checks the whole closure of the root; a missing object or an object of another kind is a `FLICK-P012` error that names it, and nothing runs. A root pinned by another VM build or profile has no image for this one; build it again with `--store`.
+
+```sh
+flick build --target vm --store ../pins      # main 01010f01…
+flick run --target vm --store ../pins --program 01010f01…
+```
+
+The same edit always gives the same root, and an edit outside the sources (a README) keeps it. Any source edit, comments included, a changed dependency or a new `[package]` version gives a new root.
+
 ### Choosing a runtime
 
 The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. Choose the build profile, execution tier, native acceleration and sandbox grants independently.
@@ -491,7 +504,7 @@ session.shutdown();
 
 VM plugins extend `--target vm` with custom intrinsics, host functions, and Engine preparation passes by implementing the WebAssembly Component Model world `flick:vm-plugin/vm-plugin@0.1.0` ([`flick-plugin/wit/vm/vm-plugin.wit`](https://github.com/bondiano/flick-lang/blob/main/flick-plugin/wit/vm/vm-plugin.wit)):
 
-- **Value ABI (`flick.vm-plugin@0.1.0`):** exchanges `Unit`, `Bool`, signed/unsigned 8–64-bit integers, `Float32`, `Float`, `String`, and `Bytes` by copy; lists, tuples, records, variants, and closures are rejected at plugin load time. Flick code binds intrinsics with `foreign pure … from "plugin:<id>" "<name>"` and host functions with `foreign … from "plugin:<id>" "<name>"`.
+- **Value ABI (`flick.vm-plugin@0.1.0`):** exchanges `Unit`, `Bool`, signed/unsigned 8–64-bit integers, `Float32`, `Float` and `String` by copy, and `Bytes` as buffers in the plugin's memory, which the Engine lends or moves to a call without copying them; lists, tuples, records, variants, and closures are rejected at plugin load time. Flick code binds intrinsics with `foreign pure … from "plugin:<id>" "<name>"` and host functions with `foreign … from "plugin:<id>" "<name>"`.
 - **Double-run verified passes:** each preparation pass receives and returns the CBOR encoding of `engine::Prepared`. The VM runs every pass twice on the same input, rejects non-deterministic outputs where the two byte streams differ, and checks the result with `verify_bytecode`.
 - **Hot intrinsics:** an `Int` intrinsic may supply a pure core WebAssembly module (types, functions, and exports only) spliced into the Engine's native regions under a per-call budget, bailing out to the interpreted Engine on exhaustion.
 - **Sandboxing and hosts:** loading or invoking any VM plugin requires `Capability::Plugins`; each component runs in an isolated instance capped at `64 MiB` memory with per-call fuel. Embedders link plugins via `flick_vm::plugins` (native `vm-plugins` feature) or `flick-vm-wasm`'s `run_image_with_plugins` (`vm-plugins` feature, Reference and the interpreted Engine). See [Plugins of the VM](../plugins/#plugins-of-the-vm) for authoring and component pinning details.

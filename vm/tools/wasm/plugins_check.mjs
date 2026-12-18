@@ -3,7 +3,8 @@
 // pinned component of vm/tests/plugin-fixture, transpiled, runs the
 // fixture's image on Reference and the Engine with the results the native VM gives
 // (vm/flick-vm/tests/vm_plugins.rs), and a sandbox without `plugins` loads
-// none of it. Both runs call one instance, so the second counts on.
+// none of it. Both runs call one instance, so the second counts on. The
+// bytes sample of vm/tests/plugin-bytes passes its buffers by handle.
 //
 // Usage: node vm/tools/wasm/plugins_check.mjs <flick> <flick_vm_wasm.wasm> [wasm-bindgen]
 // where the VM is built with `--features vm-plugins`.
@@ -22,7 +23,6 @@ import { findSingleFvm } from "./checks.mjs";
 import { vmPlugin } from "./plugin_bridge.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const fixture = path.join(root, "vm/tests/plugin-fixture");
 const [flick, wasm, wasmBindgen = "wasm-bindgen"] = process.argv.slice(2);
 assert.ok(flick && wasm, "usage: plugins_check.mjs <flick> <flick_vm_wasm.wasm> [wasm-bindgen]");
 
@@ -33,28 +33,33 @@ function run(cmd, args, options = {}) {
 }
 
 const work = mkdtempSync(path.join(tmpdir(), "flick-vm-plugins-"));
-try {
-  const app = path.join(work, "app");
-  cpSync(path.join(fixture, "src"), path.join(app, "src"), { recursive: true });
-  cpSync(path.join(fixture, "flick.toml"), path.join(app, "flick.toml"));
+const env = { ...process.env, FLICK_STD_PATH: process.env.FLICK_STD_PATH ?? path.join(root, "packages/std") };
+
+// The image of the app of `vm/tests/<project>` and its plugin through jco.
+async function prepare(project, name) {
+  const source = path.join(root, "vm/tests", project);
+  const app = path.join(work, project);
+  cpSync(path.join(source, "src"), path.join(app, "src"), { recursive: true });
+  cpSync(path.join(source, "flick.toml"), path.join(app, "flick.toml"));
   // the package the app depends on by path: its bindings and component
   for (const part of ["flick.toml", "flick", "package"]) {
-    cpSync(path.join(fixture, "plugin", part), path.join(app, "plugin", part), { recursive: true });
+    cpSync(path.join(source, "plugin", part), path.join(app, "plugin", part), { recursive: true });
   }
-  const env = { ...process.env, FLICK_STD_PATH: process.env.FLICK_STD_PATH ?? path.join(root, "packages/std") };
   run(flick, ["build", "--target", "vm", "--out-dir", "dist"], { cwd: app, env });
   const image = readFileSync(findSingleFvm(path.join(app, "dist")));
+  const jco = path.join(work, `${project}-jco`);
+  const component = path.join(source, "plugin/package/component.wasm");
+  const { files } = await transpile(component, { outDir: jco, name, noTypescript: true });
+  await writeFiles(files);
+  const { runtime } = await import(pathToFileURL(path.join(jco, `${name}.js`)).href);
+  return { image, plugin: vmPlugin(runtime) };
+}
 
+try {
   const pkg = path.join(work, "pkg");
   run(wasmBindgen, ["--target", "nodejs", "--out-dir", pkg, wasm]);
   const vm = createRequire(import.meta.url)(path.join(pkg, "flick_vm_wasm.js"));
-
-  const component = path.join(fixture, "plugin/package/component.wasm");
-  const jco = path.join(work, "jco");
-  const { files } = await transpile(component, { outDir: jco, name: "vm_fixture", noTypescript: true });
-  await writeFiles(files);
-  const { runtime } = await import(pathToFileURL(path.join(jco, "vm_fixture.js")).href);
-  const plugin = vmPlugin(runtime);
+  const { image, plugin } = await prepare("plugin-fixture", "vm_fixture");
 
   const config = JSON.stringify({ capabilities: ["plugins"], hostMode: "deterministic" });
   const expected = {
@@ -69,7 +74,15 @@ try {
   const denied = JSON.parse(vm.run_image_with_plugins(image, 1, [plugin], JSON.stringify({ capabilities: [] })));
   assert.equal(denied.ok, false);
   assert.match(denied.message, /does not grant the capability `plugins`/);
-  console.log("vm-wasm plugins: the fixture plugin through jco on Reference and the Engine, and the sandbox denying it: passed");
+
+  // with no arguments, which it reads, the sample mixes 1 KiB three times
+  const bytes = await prepare("plugin-bytes", "vm_bytes");
+  const withArgs = JSON.stringify({ capabilities: ["plugins", "env"], hostMode: "deterministic" });
+  for (const tier of [0, 1]) {
+    const result = JSON.parse(vm.run_image_with_plugins(bytes.image, tier, [bytes.plugin], withArgs));
+    assert.deepEqual(result, { ok: true, stdout: "mix 1024 x3: 1024 bytes, Some 72 Some 97\n" }, `bytes, tier ${tier}`);
+  }
+  console.log("vm-wasm plugins: the fixture and bytes plugins through jco on Reference and the Engine, and the sandbox denying them: passed");
 } finally {
   rmSync(work, { recursive: true, force: true });
 }

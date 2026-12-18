@@ -1,6 +1,6 @@
 // The functions of the VM plugin `vm_bytes`, which the VM links before the
 // program runs: this package ships them with its component.
-module VmBytes exposing (Mix, checksum, mix, mix_fields)
+module VmBytes exposing (Mix, checksum, filled, mix, mix_fields)
 
 import Bytes exposing (Bytes)
 
@@ -12,6 +12,12 @@ type alias Mix = { scale : Int; offset : Int; stride : Int }
 checksum : Bytes -> Int
 foreign pure checksum from "plugin:vm_bytes" "checksum"
   arity 1
+
+/// `size` bytes, each `byte` modulo 256, made in the plugin's memory: they
+/// stay there as the program passes them back.
+filled : Int -> Int -> Bytes
+foreign pure filled from "plugin:vm_bytes" "filled"
+  arity 2
 
 /// `mix` with the fields of its record as arguments, as they cross into the
 /// plugin.

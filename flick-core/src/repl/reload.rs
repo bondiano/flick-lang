@@ -492,7 +492,7 @@ fn non_value_exports(iface: &Interface) -> BTreeMap<(Namespace, String), Export>
     map
 }
 
-fn first_line_preview(raw: &str) -> String {
+pub(super) fn first_line_preview(raw: &str) -> String {
     let line = raw
         .lines()
         .map(str::trim)

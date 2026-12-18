@@ -15,7 +15,9 @@ use serde::Deserialize;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
-use super::{Copies, CopyCounter, Descriptor, Function, PluginError, PluginHost, PluginValue};
+use super::{
+    Buffer, Copies, CopyCounter, Descriptor, Function, PluginError, PluginHost, PluginValue,
+};
 
 mod wit {
     wasmtime::component::bindgen!({
@@ -201,7 +203,22 @@ fn to_wit(value: &PluginValue) -> types::Value {
         PluginValue::Float(v) => types::Value::Float(v),
         PluginValue::Float32(v) => types::Value::Float32(v),
         PluginValue::String(v) => types::Value::String(v),
-        PluginValue::Bytes(v) => types::Value::Bytes(v),
+        PluginValue::Bytes(v) => types::Value::Bytes(to_wit_buffer(v)),
+        PluginValue::OwnedBytes(v) => types::Value::OwnedBytes(to_wit_buffer(v)),
+    }
+}
+
+const fn to_wit_buffer(buffer: Buffer) -> types::Buffer {
+    types::Buffer {
+        handle: buffer.handle,
+        len: buffer.len,
+    }
+}
+
+const fn from_wit_buffer(buffer: types::Buffer) -> Buffer {
+    Buffer {
+        handle: buffer.handle,
+        len: buffer.len,
     }
 }
 
@@ -220,7 +237,8 @@ fn from_wit(value: types::Value) -> PluginValue {
         types::Value::Float(v) => PluginValue::Float(v),
         types::Value::Float32(v) => PluginValue::Float32(v),
         types::Value::String(v) => PluginValue::String(v),
-        types::Value::Bytes(v) => PluginValue::Bytes(v),
+        types::Value::Bytes(v) => PluginValue::Bytes(from_wit_buffer(v)),
+        types::Value::OwnedBytes(v) => PluginValue::OwnedBytes(from_wit_buffer(v)),
     }
 }
 
@@ -260,14 +278,28 @@ impl PluginHost for WasmtimePlugin {
         self.call(|r, s| r.call_hot_intrinsic_wasm(s, name))
     }
 
+    fn adopt(&self, bytes: &[u8]) -> Result<Buffer, String> {
+        self.call(|r, s| r.call_adopt(s, bytes))
+            .map(from_wit_buffer)
+    }
+
+    fn take(&self, handle: u32) -> Result<Vec<u8>, String> {
+        self.call(|r, s| r.call_take(s, handle))?
+    }
+
+    fn release(&self, handles: &[u32]) -> Result<(), String> {
+        self.call(|r, s| r.call_release(s, handles))
+    }
+
     fn copies(&self) -> Copies {
         self.copies.get()
     }
 }
 
 impl WasmtimePlugin {
-    /// The arguments of a call as WIT values: each payload is copied here
-    /// and again by the canonical ABI into the component's memory.
+    /// The arguments of a call as WIT values: each `String` is copied here
+    /// and again by the canonical ABI into the component's memory; `Bytes`
+    /// are already there.
     fn lower(&self, args: &[PluginValue]) -> Vec<types::Value> {
         for len in args.iter().filter_map(PluginValue::payload_len) {
             self.copies.add(2, len);
@@ -275,7 +307,7 @@ impl WasmtimePlugin {
         args.iter().map(to_wit).collect()
     }
 
-    /// A result, whose payload the canonical ABI copied out of the
+    /// A result, whose `String` the canonical ABI copied out of the
     /// component's memory.
     fn lift(&self, result: types::Value) -> PluginValue {
         let value = from_wit(result);

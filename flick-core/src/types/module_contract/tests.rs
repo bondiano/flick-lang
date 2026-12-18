@@ -354,3 +354,111 @@ fn literal_field_tail_labels_do_not_count_as_witness_dependencies() {
     assert!(!witness_scope_occurs(&literal, "$exists:K"));
     assert_eq!(open_existential_type(&literal, "K", "Fresh"), literal);
 }
+
+#[test]
+fn class_contract_with_quantified_superclass_matches_renamed_params_and_checks_ownership() {
+    use crate::types::Binder;
+
+    let unary_con_kind = Kind::arrow(Kind::Type, Kind::Type);
+    let trans_kind = Kind::arrow(unary_con_kind.clone(), unary_con_kind.clone());
+    let monad = |arg: Type| Type::app(Type::con("Prelude", "Monad"), arg);
+    let quant_super = |class_param: &str, binder: &str| Type::Forall {
+        vars: vec![Binder::new(binder.into(), unary_con_kind.clone())],
+        constraints: vec![monad(Type::Var(binder.into()))],
+        body: Box::new(monad(Type::app(
+            Type::Var(class_param.into()),
+            Type::Var(binder.into()),
+        ))),
+    };
+
+    let class_def = |param: &str, binder: &str, ownership: Vec<Ownership>| TypeDef {
+        kind: Kind::arrow(trans_kind.clone(), Kind::Constraint),
+        form: Form::Class {
+            params: vec![param.into()],
+            param_ownership: ownership,
+            supers: vec![quant_super(param, binder)],
+            fundeps: Vec::new(),
+            methods: Vec::new(),
+            defaults: Vec::new(),
+            default_sigs: Vec::new(),
+            derive: false,
+        },
+        variance: Vec::new(),
+        native: None,
+        stores: false,
+        waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
+    };
+
+    let contract = TypeDef {
+        kind: Kind::Module,
+        form: Form::ModuleContract {
+            requirements: vec![ModuleRequirement::Nominal {
+                name: "Lift".into(),
+                category: super::super::env::ModuleNominalKind::Class,
+                identity: None,
+                definition: Some(Box::new(class_def("t", "m", Vec::new()))),
+                methods: Vec::new(),
+            }],
+        },
+        variance: Vec::new(),
+        native: None,
+        stores: false,
+        waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
+    };
+
+    let actual_with = |param: &str, binder: &str, ownership: Vec<Ownership>| Interface {
+        module: "Impl".into(),
+        exports: vec![Export {
+            entity: Entity {
+                module: "Impl".into(),
+                namespace: Namespace::Type,
+                name: "Lift".into(),
+            },
+            decl: Decl::Class,
+            parent: None,
+            scheme: None,
+            definition: Some(class_def(param, binder, ownership)),
+            blocked: None,
+            at: None,
+            via: Vec::new(),
+        }],
+        ..Interface::default()
+    };
+
+    // Renaming both the class parameter (`t` -> `u`) and the quantified binder (`m` -> `n`,
+    // even shadowing `t`) satisfies the contract.
+    assert_eq!(check(&contract, &actual_with("u", "n", Vec::new())), []);
+    assert_eq!(check(&contract, &actual_with("u", "t", Vec::new())), []);
+
+    // Mismatched class parameter ownership is rejected.
+    let linear_contract = TypeDef {
+        kind: Kind::Module,
+        form: Form::ModuleContract {
+            requirements: vec![ModuleRequirement::Nominal {
+                name: "Lift".into(),
+                category: super::super::env::ModuleNominalKind::Class,
+                identity: None,
+                definition: Some(Box::new(class_def("t", "m", vec![Ownership::Linear]))),
+                methods: Vec::new(),
+            }],
+        },
+        variance: Vec::new(),
+        native: None,
+        stores: false,
+        waits: Vec::new(),
+        ownership: Ownership::Unrestricted,
+    };
+    assert_eq!(
+        check(
+            &linear_contract,
+            &actual_with("u", "n", vec![Ownership::Linear])
+        ),
+        []
+    );
+    assert!(
+        check(&linear_contract, &actual_with("u", "n", Vec::new()))
+            .contains(&Mismatch::Shape("Lift".into()))
+    );
+}
