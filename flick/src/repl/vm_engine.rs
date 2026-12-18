@@ -9,7 +9,8 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit, Session,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion,
+    SearchLimit, Session,
 };
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
@@ -247,6 +248,17 @@ impl ReplEngine for VmReplEngine {
         }
     }
 
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
+        match self.session.dependencies(query, name) {
+            Ok(text) => EngineResponse::Output {
+                stdout: String::new(),
+                result: Some(text),
+            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
+        }
+    }
+
     fn browse(&mut self, module: &str) -> EngineResponse {
         self.last_diagnostics.clear();
         match self.session.browse_module(module) {
@@ -377,6 +389,10 @@ impl ReplEngine for VmReplEngine {
         self.session.project_revision()
     }
 
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        Ok(self.session.check_buffer(path, text))
+    }
+
     fn set_module(&mut self, module: &str) -> EngineResponse {
         self.set_module_impl(module)
     }
@@ -387,6 +403,10 @@ impl ReplEngine for VmReplEngine {
 
     fn tracked_watch_paths(&self) -> Vec<PathBuf> {
         self.session.tracked_file_paths()
+    }
+
+    fn supports_redef(&self) -> bool {
+        true
     }
 
     fn redef(&mut self, decl: &str) -> EngineResponse {
@@ -403,8 +423,19 @@ impl ReplEngine for VmReplEngine {
         self.migrate_impl(cell, expr)
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.resolve_load_path_buf(path)
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.project_state.startup_notice.take()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        let msg = self.project_state.startup_error.take()?;
+        let fatal = self.project_state.startup_fatal;
+        self.project_state.startup_fatal = false;
+        Some((msg, fatal))
     }
 
     fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {
@@ -480,12 +511,22 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let dotted = input[..(at as usize).min(input.len())].ends_with('.');
-        self.session.complete_pending(input, at, dotted)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        let dotted = input[..idx].ends_with('.');
+        self.session
+            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
-        self.session.hover_pending(input, at)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        self.session
+            .hover_pending(input, u32::try_from(idx).unwrap_or(u32::MAX))
     }
 
     fn session_history(&self) -> Vec<(usize, String)> {
@@ -494,6 +535,10 @@ impl ReplEngine for VmReplEngine {
             .iter()
             .map(|p| (p.id, p.source.clone()))
             .collect()
+    }
+
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.vm_session_log_snapshot())
     }
 
     fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {

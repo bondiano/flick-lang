@@ -250,7 +250,9 @@ impl ReplHost {
     }
 
     pub(super) fn fresh_session(&self) -> VmSession {
-        build_session(&self.config)
+        let mut session = build_session(&self.config);
+        session.set_runtime(self.session.runtime());
+        session
     }
 }
 

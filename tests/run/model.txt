@@ -86,6 +86,7 @@ codegen/numbers
 codegen/do_notation
 codegen/applicative_do
 codegen/classes
+codegen/quantified_canonicalization
 codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_compose_t
@@ -113,6 +114,8 @@ codegen/category_classes
 codegen/effect_sets
 codegen/given_shadow
 codegen/implicit
+codegen/conversions
+codegen/result_from_question
 codegen/instance_names
 codegen/known_contexts
 codegen/known_defaults
@@ -152,3 +155,6 @@ codegen/known_projections
 codegen/record_spread
 codegen/use_callbacks
 codegen/operation_hoist_providers
+codegen/fusion
+codegen/transient_sessions
+stdlib/effect/trie

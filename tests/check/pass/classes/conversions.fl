@@ -1,0 +1,88 @@
+module App.Conversions exposing (..)
+
+import UInt8
+
+unboxed type UserId = UserId String
+
+instance Into String UserId =
+  let into = UserId
+
+type Minutes = Minutes Int
+type Seconds = Seconds Int
+
+instance From Seconds Minutes =
+  let from_value (Minutes n) = Seconds (n * 60)
+
+type Box a = Box a
+
+instance Into a b => Into (Box a) (Box b) =
+  let into (Box x) = Box (into x)
+
+same : a -> a
+let same = into
+
+type alias Duration = Seconds
+
+with_alias : Duration -> Seconds
+let with_alias = into
+
+boxed_same : Box Seconds -> Box Seconds
+let boxed_same = into
+
+boxed_different : Box Minutes -> Box Seconds
+let boxed_different = into
+
+timeout : Into a Seconds => a -> Int
+let timeout x =
+  let (Seconds n) = into x
+  n
+
+let ten = timeout (Seconds 10)
+let minute = timeout (Minutes 1)
+
+byte : Int -> Result UInt8.NarrowError UInt8
+let byte = try_into
+
+decimal : String -> Result Int.ParseError Int
+let decimal = try_into
+
+checked : TryInto a b e => a -> Result e b
+let checked = try_into
+
+type Port = Port Int
+type PortError = InvalidPort Int
+  deriving Show
+
+instance TryInto Int Port PortError =
+  let try_into n = if n > 0 then Ok (Port n) else Err (InvalidPort n)
+
+port : Result PortError Port
+let port = checked 80
+
+// An unsuffixed fractional literal still defaults to Float.
+fraction : Float
+let fraction = into 0.1
+
+type Holder a = Holder a
+
+instance Into a b => From (List b) (Holder a) =
+  let from_value (Holder x) = [into x]
+
+lifted : List Seconds
+let lifted = into (Holder (Minutes 2))
+
+// An unknown element cannot make these distinct outer constructors equal.
+type Token = Token
+
+instance Into (Box a) Token =
+  let into _ = Token
+
+token : Token
+let token = into (Box None)
+
+// The success pattern fixes the destination. The dependency fixes e.
+describe_port : Int -> String
+let describe_port n =
+  match checked n with
+  | Ok (Port value) -> show value
+  | Err problem -> show problem

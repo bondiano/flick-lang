@@ -60,7 +60,7 @@ impl Lower<'_> {
                 };
                 let body = rest.first().and_then(|s| pure_argument(s)).map_or_else(
                     || Expr::new(ExprKind::Lit(Lit::Unit), span),
-                    |e| self.expr(e),
+                    |e| self.result_boundary(|lower| lower.expr(e)),
                 );
                 self.scope.truncate(mark);
                 lambda(vec![first, newest.clone()], body, at)
@@ -87,7 +87,7 @@ impl Lower<'_> {
         let flat_map = self.prelude_method(key, Lang::FlatMap);
         let mark = self.scope.len();
         let patterns: Vec<Pat> = binds.iter().map(|(p, _)| self.bind_pattern(*p)).collect();
-        let body = self.do_rest(rest, span);
+        let body = self.result_boundary(|lower| lower.do_rest(rest, span));
         self.scope.truncate(mark);
         let continuation = lambda(vec![Pat::Tuple(patterns)], body, at);
         apply(apply(flat_map, continuation, at), acc, at)

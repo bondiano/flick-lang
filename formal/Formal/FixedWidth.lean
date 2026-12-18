@@ -1,4 +1,5 @@
 import Formal.Refine.Numbers
+import Formal.NumericPolicy
 
 /-!
 # Fixed-width integers and binary32 ordering (`docs/backends/numeric-policy.md`)
@@ -24,18 +25,6 @@ specification model, not the Rust compiler or JS/Go runtime implementations.
 
 namespace Flick.FixedWidth
 
-/-- Minimum representable integer for width `w` and signedness `signed`. -/
-def minVal (w : Nat) (signed : Bool) : Int :=
-  if signed then -((2 : Int) ^ (w - 1)) else 0
-
-/-- Maximum representable integer for width `w` and signedness `signed`. -/
-def maxVal (w : Nat) (signed : Bool) : Int :=
-  if signed then (2 : Int) ^ (w - 1) - 1 else (2 : Int) ^ w - 1
-
-/-- Representability predicate for a fixed-width integer of width `w`. -/
-def inRange (w : Nat) (signed : Bool) (n : Int) : Prop :=
-  minVal w signed ≤ n ∧ n ≤ maxVal w signed
-
 private theorem pow2_pos (k : Nat) : (0 : Int) < (2 : Int) ^ k := by
   have h : (0 : Int) < ((2 ^ k : Nat) : Int) := by exact_mod_cast Nat.two_pow_pos k
   simpa using h
@@ -59,16 +48,6 @@ theorem minVal_le_maxVal {w : Nat} (signed : Bool) :
   have hp := pow2_pos (w - 1)
   have hpw := pow2_pos w
   cases signed <;> simp only [minVal, maxVal, ↓reduceIte, Bool.false_eq_true] <;> omega
-
-/-- Two's-complement wrapping reduction into `[minVal w signed, maxVal w signed]`. -/
-def wrap (w : Nat) (signed : Bool) (n : Int) : Int :=
-  let m : Int := (2 : Int) ^ w
-  let u := n % m
-  if signed then
-    let half : Int := (2 : Int) ^ (w - 1)
-    if u < half then u else u - m
-  else
-    u
 
 theorem wrap_inRange {w : Nat} (hw : 1 ≤ w) (signed : Bool) (n : Int) :
     inRange w signed (wrap w signed n) := by
@@ -134,14 +113,6 @@ theorem wrap_neg_add_cancel {w : Nat} (signed : Bool) (n : Int) :
     simp only [wrap, ↓reduceIte]
     rw [hmod]
     simp [hp]
-
-/-- Total wrapping division: division by zero returns `0`; signed `min / -1` wraps to `min`. -/
-def safeDiv (w : Nat) (signed : Bool) (a b : Int) : Int :=
-  if b = 0 then 0 else wrap w signed (Int.tdiv a b)
-
-/-- Total wrapping remainder: remainder by zero returns `0`; signed `min % -1 = 0`. -/
-def safeRem (w : Nat) (signed : Bool) (a b : Int) : Int :=
-  if b = 0 then 0 else wrap w signed (Int.tmod a b)
 
 theorem safeDiv_zero (w : Nat) (signed : Bool) (a : Int) :
     safeDiv w signed a 0 = 0 := by
@@ -219,10 +190,6 @@ theorem checkedDiv_min_neg_one_none (w : Nat) :
     omega
   simp only [checkedDiv, show (-1 : Int) ≠ 0 by omega, ↓reduceIte, htd]
   rw [ite_eq_right hnot]
-
-/-- Shift count masked modulo bit-width `w`. -/
-def maskShift (w : Nat) (n : Int) : Nat :=
-  (n % (w : Int)).toNat
 
 theorem maskShift_lt {w : Nat} (hw : 0 < w) (n : Int) : maskShift w n < w := by
   have hwi : (0 : Int) < (w : Int) := by exact_mod_cast hw

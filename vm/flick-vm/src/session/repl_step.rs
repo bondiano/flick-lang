@@ -63,7 +63,7 @@ impl VmSession {
         if let Some(show_name) = show_fn {
             roots.push(show_name.clone());
         }
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return Err(denied);
         }
         self.program.load(incoming);
@@ -204,7 +204,7 @@ impl VmSession {
         let mut roots = Vec::with_capacity(1 + binders.len());
         roots.push(rhs_entry.clone());
         roots.extend(binders.iter().cloned());
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return Err(denied);
         }
         self.program.load(incoming);
@@ -329,7 +329,7 @@ impl VmSession {
         } else {
             entries.to_vec()
         };
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return Err(denied);
         }
         self.program.load(incoming);

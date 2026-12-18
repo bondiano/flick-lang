@@ -1,6 +1,9 @@
 //! Dictionary emission and module-level hoisting for closed dictionaries,
 //! direct instance methods, and service operations (#1071, #1076).
 
+use std::mem;
+
+use flick_backend_support::dict_norm::{self, SitePolicy};
 use flick_ir::Dict;
 use flick_pretty::docvec;
 
@@ -98,7 +101,9 @@ impl<'d> Gen<'_, 'd> {
             };
         }
         let eager = self.dict_eager_safe(dict);
+        let saved_givens = mem::take(&mut self.givens);
         let init = self.dict_inline(dict);
+        self.givens = saved_givens;
         let id = self.dict_helpers.len();
         let name = format!("$dc_{id}");
         self.emit_hoisted_binding(&name, init, eager);
@@ -191,51 +196,43 @@ impl<'d> Gen<'_, 'd> {
             }
             Dict::Super { dict, .. } => self.dict_eager_safe(dict),
             Dict::Structural { fields, .. } => fields.iter().all(|f| self.dict_eager_safe(f)),
-            Dict::Primitive { .. } => true,
+            Dict::Lambda { .. } | Dict::Primitive { .. } => true,
             _ => false,
         }
     }
 }
 
-/// Whether `dict` depends on no `Given`, `Opened`, `Field`, or module `Value`
-/// (#1071).
+/// Whether `dict` depends on no free `Given`, `Opened`, `Field`, `Site`, or
+/// module `Value` (#1071, #1977), respecting lexical `Dict::Lambda` binders.
 pub(super) fn is_closed_dict(dict: &Dict) -> bool {
-    match dict {
-        Dict::Instance { args, .. } => args.iter().all(is_closed_dict),
-        Dict::Super { dict, .. } => is_closed_dict(dict),
-        Dict::Structural { fields, .. } => fields.iter().all(is_closed_dict),
-        Dict::Primitive { .. } => true,
-        Dict::Given(_)
-        | Dict::Value { .. }
-        | Dict::Opened { .. }
-        | Dict::Field(_)
-        | Dict::Lambda { .. }
-        | Dict::Apply { .. }
-        | Dict::Site { .. }
-        | Dict::Error => false,
-    }
+    dict_norm::is_closed_dict(dict, SitePolicy::DisallowSite)
 }
 
-/// Whether emitting `dict` allocates an object/array or invokes a constructor
-/// function (and therefore benefits from hoisting once per module, #1071).
+/// Whether emitting `dict` allocates an object/array/closure or invokes a
+/// constructor/dictionary function (and therefore benefits from hoisting once
+/// per module, #1071, #1977).
 #[cfg(feature = "release-opt")]
 fn dict_needs_hoist(dict: &Dict) -> bool {
     match dict {
         Dict::Instance { args, .. } => !args.is_empty(),
         Dict::Super { dict, .. } => dict_needs_hoist(dict),
-        Dict::Structural { .. } => true,
+        Dict::Structural { .. } | Dict::Lambda { .. } | Dict::Apply { .. } => true,
         _ => false,
     }
 }
 
-/// Canonical deduplication key for a closed [`Dict`].
+/// Alpha-canonical deduplication key for a closed [`Dict`], encoding
+/// `Dict::Lambda` parameters with innermost-rightmost De Bruijn indices so
+/// distinct bound parameters never collide and alpha-equivalent lambdas share
+/// one hoisted helper.
 pub(super) fn dict_key(dict: &Dict) -> String {
     let mut out = String::new();
-    write_dict_key(dict, &mut out);
+    let mut bound = Vec::new();
+    write_dict_key(dict, &mut bound, &mut out);
     out
 }
 
-fn write_dict_key(dict: &Dict, out: &mut String) {
+fn write_dict_key<'a>(dict: &'a Dict, bound: &mut Vec<&'a str>, out: &mut String) {
     match dict {
         Dict::Instance { module, name, args } => {
             out.push_str("I(");
@@ -244,44 +241,53 @@ fn write_dict_key(dict: &Dict, out: &mut String) {
             out.push_str(name);
             for arg in args {
                 out.push(',');
-                write_dict_key(arg, out);
+                write_dict_key(arg, bound, out);
             }
             out.push(')');
         }
         Dict::Super { dict, class } => {
             out.push_str("S(");
-            write_dict_key(dict, out);
+            write_dict_key(dict, bound, out);
             out.push(':');
             out.push_str(class);
             out.push(')');
         }
         Dict::Lambda { params, body } => {
             out.push_str("L(");
-            for (i, p) in params.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(p);
-            }
+            out.push_str(&params.len().to_string());
             out.push(';');
-            write_dict_key(body, out);
+            let mark = bound.len();
+            bound.extend(params.iter().map(String::as_str));
+            write_dict_key(body, bound, out);
+            bound.truncate(mark);
             out.push(')');
         }
         Dict::Apply { func, args } => {
             out.push_str("A(");
-            write_dict_key(func, out);
+            write_dict_key(func, bound, out);
             for arg in args {
                 out.push(',');
-                write_dict_key(arg, out);
+                write_dict_key(arg, bound, out);
             }
             out.push(')');
+        }
+        Dict::Given(name) => {
+            if let Some(idx) = bound.iter().rev().position(|b| *b == name.as_str()) {
+                out.push_str("B(");
+                out.push_str(&idx.to_string());
+                out.push(')');
+            } else {
+                out.push_str("G(");
+                out.push_str(name);
+                out.push(')');
+            }
         }
         Dict::Structural { class, fields } => {
             out.push_str("R(");
             out.push_str(class);
             for f in fields {
                 out.push(',');
-                write_dict_key(f, out);
+                write_dict_key(f, bound, out);
             }
             out.push(')');
         }
@@ -296,5 +302,57 @@ fn write_dict_key(dict: &Dict, out: &mut String) {
             out.push(')');
         }
         _ => out.push('?'),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dict_key_distinguishes_bound_params_and_dedups_alpha_equivalent_lambdas() {
+        let lam_first = Dict::Lambda {
+            params: vec!["$q0".into(), "$q1".into()],
+            body: Box::new(Dict::Instance {
+                module: "M".into(),
+                name: "F".into(),
+                args: vec![Dict::Given("$q0".into())],
+            }),
+        };
+        let lam_second = Dict::Lambda {
+            params: vec!["$q0".into(), "$q1".into()],
+            body: Box::new(Dict::Instance {
+                module: "M".into(),
+                name: "F".into(),
+                args: vec![Dict::Given("$q1".into())],
+            }),
+        };
+        let lam_first_alpha = Dict::Lambda {
+            params: vec!["a".into(), "b".into()],
+            body: Box::new(Dict::Instance {
+                module: "M".into(),
+                name: "F".into(),
+                args: vec![Dict::Given("a".into())],
+            }),
+        };
+        assert_ne!(
+            dict_key(&lam_first),
+            dict_key(&lam_second),
+            "distinct bound params must not collide"
+        );
+        assert_eq!(
+            dict_key(&lam_first),
+            dict_key(&lam_first_alpha),
+            "alpha-equivalent lambdas should share one hoisted key"
+        );
+        assert!(is_closed_dict(&lam_first));
+        assert!(!is_closed_dict(&Dict::Lambda {
+            params: vec!["$q0".into()],
+            body: Box::new(Dict::Given("outer".into())),
+        }));
+        assert!(!is_closed_dict(&Dict::Value {
+            module: "M".into(),
+            name: "dyn_d".into(),
+        }));
     }
 }

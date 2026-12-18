@@ -12,7 +12,8 @@ use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, PrintableValue, ProjectRevision, ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion,
+    SearchLimit,
 };
 
 #[cfg(feature = "vm")]
@@ -22,7 +23,7 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::{DebugCommand, NEEDS_VM};
 pub use super::engine_types::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    StructuredDiag, WatchReloadHandle, extract_structured_diags_with_sources,
+    StructuredDiag, WatchReloadHandle, extract_structured_diags_with_sources, severity_name,
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
@@ -55,6 +56,19 @@ pub trait ReplEngine {
 
     /// Describes a symbol, its definition site, shadowing, and instances (`:i <name>`).
     fn info_of(&mut self, name: &str) -> EngineResponse;
+
+    /// Answers `:deps`, `:dependents` or `:impact` about the value `name`.
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let _ = name;
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: format!(
+                "`{}` is not supported by the {} REPL engine",
+                query.command(),
+                self.backend_name()
+            ),
+        }
+    }
 
     /// Lists exports of `module` (or the current session when empty) (`:browse [Module]`).
     fn browse(&mut self, module: &str) -> EngineResponse;
@@ -278,6 +292,15 @@ pub trait ReplEngine {
         ProjectRevision::NONE
     }
 
+    /// Checks an unsaved buffer as the module file at `path` against the
+    /// accepted project revision, committing and running nothing.
+    fn check_buffer(&mut self, _path: &Path, _text: &str) -> Result<CheckedBuffer, String> {
+        Err(format!(
+            "checking a buffer is not supported by the {} REPL engine",
+            self.backend_name()
+        ))
+    }
+
     /// Focuses a loaded module's scope including non-exported names (`:module <M>`),
     /// or clears focus when `module` is empty, `"-"`, or `"Repl"`.
     fn set_module(&mut self, module: &str) -> EngineResponse {
@@ -302,6 +325,11 @@ pub trait ReplEngine {
         None
     }
 
+    /// Returns `true` when this engine natively supports live `:redef` swaps.
+    fn supports_redef(&self) -> bool {
+        false
+    }
+
     /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
     fn redef(&mut self, decl: &str) -> EngineResponse {
         EngineResponse::Error {
@@ -318,8 +346,20 @@ pub trait ReplEngine {
         }
     }
 
+    /// Resolves a user-supplied `:load <path>` against the active project root
+    /// and launch working directory.
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+
     /// Optional one-line startup banner or warning produced when auto-loading a project.
     fn take_startup_notice(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Optional startup error diagnostic `(rendered, fatal)` produced when
+    /// project manifest discovery or initial project compilation failed.
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
         None
     }
 
@@ -401,6 +441,12 @@ pub trait ReplEngine {
     /// Returns committed session phrases `(id, source)` in chronological order.
     fn session_history(&self) -> Vec<(usize, String)> {
         Vec::new()
+    }
+
+    /// Returns a full replayable [`super::recovery::SessionLog`] snapshot of
+    /// the active engine (used to resync host/worker journals after `:image load`).
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        None
     }
 
     /// Performs one bounded operation on the interactive bytecode debugger.

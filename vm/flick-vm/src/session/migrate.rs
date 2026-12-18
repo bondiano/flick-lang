@@ -85,7 +85,10 @@ impl VmSession {
         to: &Name,
         new_scheme: Option<Type>,
     ) -> Result<(), HotSwapError> {
-        self.program.load(incoming);
+        self.check_services(incoming, slice::from_ref(to), None)
+            .map_err(HotSwapError::Vm)?;
+        check_program_capabilities(incoming, Some(slice::from_ref(to)), self.capabilities())
+            .map_err(|err| HotSwapError::Vm(err.to_string()))?;
         let live_val = self
             .persistent
             .globals
@@ -95,6 +98,7 @@ impl VmSession {
             .heap
             .dup(live_val)
             .map_err(|err| HotSwapError::Vm(err.to_string()))?;
+        self.program.load(incoming);
         if let Some(old_val) = self.persistent.globals.insert(to.clone(), duped) {
             self.heap
                 .drop_value(old_val)
@@ -162,6 +166,12 @@ impl VmSession {
                     compatibility: Box::new(compatibility),
                 });
             }
+            self.check_services(
+                &mig.migrate_program,
+                slice::from_ref(&mig.migrate_entry),
+                None,
+            )
+            .map_err(HotSwapError::Vm)?;
             if let Err(err) = check_program_capabilities(
                 &mig.migrate_program,
                 Some(slice::from_ref(&mig.migrate_entry)),

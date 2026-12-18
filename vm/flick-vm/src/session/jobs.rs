@@ -200,6 +200,7 @@ impl VmSession {
         root: Option<&Name>,
         label: String,
     ) -> Result<JobId, String> {
+        self.check_services(incoming, slice::from_ref(entry), root)?;
         check_program_capabilities(
             incoming,
             Some(slice::from_ref(entry)),

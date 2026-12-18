@@ -401,6 +401,7 @@ impl Session {
         SessionHost {
             files: &self.files,
             pinned: None,
+            buffer: None,
             source_root: self.project.source_root(),
             external: self.external_host.as_deref(),
             packages: self.selected_packages(),

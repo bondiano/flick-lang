@@ -229,29 +229,9 @@ impl Machine<'_, '_> {
                         Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                     }
                 }
-                Instr::ListGetBranch {
-                    dst,
-                    index,
-                    list,
-                    some_pc,
-                    none_pc,
-                } => match self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc)
-                {
-                    Ok(next_pc) => {
-                        pc = next_pc;
-                        continue;
-                    }
-                    Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
-                },
-                Instr::StringCharCodeAtBranch {
-                    dst,
-                    index,
-                    string,
-                    some_pc,
-                    none_pc,
-                } => match self.exec_string_char_code_at_branch(
-                    base, *dst, *index, *string, *some_pc, *none_pc,
-                ) {
+                Instr::ListGetBranch { .. }
+                | Instr::StringCharCodeAtBranch { .. }
+                | Instr::SeqNextBranch { .. } => match self.exec_fused_branch(base, instr) {
                     Ok(next_pc) => {
                         pc = next_pc;
                         continue;

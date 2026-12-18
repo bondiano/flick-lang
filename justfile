@@ -34,6 +34,7 @@ lint:
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
     cargo machete
+    node --test tools/style/*.test.mjs
     node tools/style/no-iife.mjs
 
 # Format everything
@@ -112,6 +113,12 @@ model-certs: lean
 # Build the Lean 4 mechanization of λFlick in formal/ as CI does; --wfail fails on a `sorry`
 lean:
     cd formal && lake build --wfail
+
+# Verify flick-scalar with Anneal against its Lean specifications and write the
+# receipt to target/anneal/; needs x86-64 Linux and `cargo anneal setup` (see flick-scalar/AGENTS.md)
+anneal:
+    mkdir -p target/anneal
+    cd flick-scalar/proof && cargo anneal verify --request request.json --shard-min-bodies 100 --receipt-out ../../target/anneal/receipt.json
 
 # Check each capability independently, without workspace feature unification
 feature-check:
@@ -304,6 +311,13 @@ language-vm seed="42": e2e-compiler
     cd tests/language && {{flick}} test --target vm --seed {{seed}} --reporter json > ../../target/language-vm.txt || { cat ../../target/language-vm.txt; exit 1; }
     diff -u target/language-js.txt target/language-vm.txt
     cat target/language-vm.txt
+
+# Stage isolated native VM distributions and exercise shared images on both tiers
+vm-runtime-matrix:
+    pnpm -C runtime build
+    pnpm -C packages/effect-ts build
+    cargo test --locked -p flick-vm --test wasm_deps
+    node vm/tools/runtime-matrix.mjs
 
 # The tests/run/model.txt corpus executed in process via `flick run --target vm`
 # in debug and release profiles with empty PATH (no node or go spawned)
@@ -527,6 +541,7 @@ wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
 # The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
 wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
     just check-component vm-fixture
+    just check-component vm-bytes
     cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
     cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings

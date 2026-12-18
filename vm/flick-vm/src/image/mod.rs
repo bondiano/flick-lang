@@ -12,12 +12,15 @@ pub(crate) use flick_vm_core::heap_snap;
 pub(crate) use flick_vm_core::heap_snap as heap_types;
 mod load;
 mod save;
+mod services;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod tests_hamt;
 #[cfg(test)]
 mod tests_modules;
+#[cfg(test)]
+mod tests_requirements;
 mod tier_run;
 mod unload;
 

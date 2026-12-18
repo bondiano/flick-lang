@@ -2,6 +2,7 @@
 //!
 //! A host keeps bytes by address through [`StoreHost`]: in memory, in a
 //! directory, in a browser database or at a peer. Its answers are untrusted.
+//! [`MemoryHost`] is the reference host, which the browser and tests use.
 //! [`ContentStore`] verifies every object it reads against the digest, domain
 //! and schema of the requested address, so a [`VerifiedObject`] holds only the
 //! bytes its address names. Queries, specialization requests and actions name
@@ -14,15 +15,20 @@
 //!     ContentId::from(action)
 //! }
 //! ```
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::io;
 
+#[cfg(feature = "native-project")]
+use super::action::MemoryActions;
 use super::address::{
-    ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash, InstanceHash, InterfaceHash,
-    LayoutHash, ManifestHash, ProofHash, SemanticRef, SourceHash, TypeHash, domain_name,
+    ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
+    InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
+    SourceHash, SpecializationKey, TypeHash, domain_name,
 };
-use super::cbor::{DecodeLimits, FrameError, decode_frame};
+use super::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame, verify_frame};
 
 /// The address of an immutable object: a typed address of any domain except
 /// the keys of computations.
@@ -54,11 +60,36 @@ content!(
     ManifestHash
 );
 
+impl ContentId {
+    /// The address `wire` names, checked before it can name a place in a
+    /// store: a malformed address and the key of a computation are refused.
+    pub fn from_wire(wire: &[u8]) -> Result<Self, AddressError> {
+        let address = SemanticRef::from_wire(wire)?;
+        match address.domain() {
+            SpecializationKey::DOMAIN_TAG | QueryKey::DOMAIN_TAG | ActionKey::DOMAIN_TAG => {
+                Err(AddressError::UnknownDomain(address.domain()))
+            }
+            _ => Ok(Self(address)),
+        }
+    }
+}
+
 impl From<ContentId> for SemanticRef {
     fn from(id: ContentId) -> Self {
         id.0
     }
 }
+
+/// The ceilings of a verifying read, which walks the frame without building
+/// its values. The default depth of 64 is shallower than real bodies (the
+/// std's reach 86).
+// shortcut: an object deeper than 1024 levels, of more than 1,000,000 items or
+// larger than 16 MiB reads as corrupt and is recomputed; raise the ceilings
+// once a producer needs more.
+pub(super) const VERIFY: DecodeLimits = DecodeLimits {
+    max_depth: 1024,
+    ..DecodeLimits::DEFAULT
+};
 
 /// The canonical bytes of the object an address names.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -76,13 +107,24 @@ impl VerifiedObject {
             return Err(Mismatch::Digest);
         }
         let domain = domain_name(address.domain()).expect("an address has a known domain");
-        // The domain string names its schema version; `decode_frame` also
-        // bounds the schema field by it.
-        // shortcut: the default limits cap an object at 16 MiB; give the store
-        // its own limits once it keeps artifacts.
-        decode_frame(&bytes, domain, address.schema(), DecodeLimits::DEFAULT)
-            .map_err(Mismatch::Frame)?;
+        // The domain string names its schema version; the frame's schema
+        // field is also bounded by it.
+        verify_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
         Ok(Self { id, bytes })
+    }
+
+    /// The object of a domain whose producer hashes its canonical octets:
+    /// every domain except bodies and code groups.
+    pub fn from_payload(id: ContentId, payload: &[u8]) -> Result<Self, Mismatch> {
+        let address = id.0;
+        let domain = domain_name(address.domain()).expect("an address has a known domain");
+        let bytes = encode_frame(
+            domain,
+            address.schema(),
+            &CborValue::Bytes(payload.to_vec()),
+        )
+        .expect("a known domain and schema frame");
+        Self::new(id, bytes)
     }
 
     /// The address the bytes were verified against.
@@ -93,6 +135,16 @@ impl VerifiedObject {
     /// The framed canonical CBOR `[domain, schema, payload]`.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
+    }
+
+    /// The octets a [`from_payload`](Self::from_payload) object wraps, or
+    /// `None` for an object whose payload is not a byte string.
+    #[must_use]
+    pub fn payload(&self) -> Option<Vec<u8>> {
+        let address = self.id.0;
+        let domain = domain_name(address.domain()).expect("an address has a known domain");
+        let frame = decode_frame(&self.bytes, domain, address.schema(), VERIFY).ok()?;
+        frame.payload.as_bytes().map(<[u8]>::to_vec)
     }
 }
 
@@ -169,6 +221,35 @@ pub trait StoreHost {
     /// Keeps the verified `bytes` of `id` in place of any other bytes kept for
     /// it. Equal objects have equal bytes, so writing them again is harmless.
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()>;
+}
+
+/// The reference host: the bytes of each object, owned and immutable, in
+/// memory for as long as the host lives. Two hosts share no objects.
+#[derive(Debug, Default)]
+pub struct MemoryHost {
+    objects: RefCell<BTreeMap<ContentId, Box<[u8]>>>,
+    /// The record of each action, kept apart from the objects.
+    #[cfg(feature = "native-project")]
+    pub(super) actions: MemoryActions,
+}
+
+impl StoreHost for MemoryHost {
+    fn contains(&self, id: ContentId) -> io::Result<bool> {
+        Ok(self.objects.borrow().contains_key(&id))
+    }
+
+    fn read(&self, id: ContentId) -> io::Result<Option<Vec<u8>>> {
+        Ok(self.objects.borrow().get(&id).map(|bytes| bytes.to_vec()))
+    }
+
+    fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()> {
+        let mut objects = self.objects.borrow_mut();
+        // equal bytes are the object already kept: keep its copy
+        if objects.get(&id).is_none_or(|kept| **kept != *bytes) {
+            objects.insert(id, bytes.into());
+        }
+        Ok(())
+    }
 }
 
 /// Verified access to the objects a host keeps.

@@ -46,6 +46,9 @@ Each backend declares its own CLI and `[target.<name>]` options in
 `stages-by-class-option`, `foreign-extension`, `foreign-suffixes`,
 `handled-services`, `foreign-adapters`, `type-form-attributes`, and `value-abi`), cached by component digest in
 `<store>/descriptors/<sha256>.cbor` so `--help` never reaches the network.
+`projections` names the frontend projections a backend consumes (such as
+`flick.javascript@0.2.0`, `flick.typescript@0.2.0`, `flick.go@0.1.0`, or
+`flick.interface@0.1.0` for own and built-in module interface side inputs).
 `foreign-adapters` (`adapter-word`: `name`, `args`, `repeatable`, `doc`) and
 `type-form-attributes` (`type-form-attribute`: `name`, `doc`) let each backend
 declare its own foreign adapter words (such as JS `this`, `cancel signal`,
@@ -97,7 +100,7 @@ A `BuildRequest` carries these independent facts:
 | Runtime ABI and toolchain pins | Host/project; independent of backend API and IR |
 | Portable program | Versioned CBOR `flick_ir::Program`, including declared lang items |
 | Compilation mode | Whole program, or explicit module root with the surrounding graph and external interfaces |
-| Module layout and package ownership | Plain module metadata; external interfaces are declared side inputs |
+| Module layout and package ownership | Plain module metadata; external modules always carry declared interface side inputs; own and built-in modules carry interface side inputs (`InputKind::Interface`) only when the descriptor declares `flick.interface@0.1.0` in `projections` (and `interface: None` otherwise, while compiler-owned `.iface` build artifacts are still emitted) |
 | Sources | Same order as `Program.files`; UTF-8 content input and byte line index |
 | Entry/test roots and runners | Explicit symbols and entry names |
 | Foreign bindings | Resolved specifier, ABI and declared content inputs |
@@ -108,12 +111,20 @@ A `BuildRequest` carries these independent facts:
 | Package targets and root handlers | Environments rather than backend names alone |
 | Remaining dependencies | Content-addressed resources and lockfiles in the input manifest |
 
-The driver requires every declared input to be available and verifies its
-size and digest before preflight, including inputs the backend never reads.
-It bounds the complete serialized request before loading those inputs,
-including the inline program, options and zero-byte input declarations.
-Missing content rejects the request: a fallback result must not become
-cacheable under a key that would also describe the content once available.
+The driver requires every declared input to be available and snapshots and
+verifies its size and digest once per generation before preflight, including
+inputs the backend never reads. It bounds the complete serialized request once
+per generation before loading those inputs, including the inline program,
+options and zero-byte input declarations. Own and built-in module interfaces
+are included in the request only when the backend's descriptor declares
+`flick.interface@0.1.0` in `projections`; `flick/js`, `flick/go`, and
+`flick/wasm` omit it and receive `interface: None` for own and built-in modules
+(external modules still require an explicit interface input, and own `.iface`
+artifacts are still published by the compiler). When a backend declares
+`flick.interface@0.1.0`, built-in interfaces and their digests are serialized
+once per process. Missing content rejects the request: a fallback result must
+not become cacheable under a key that would also describe the content once
+available.
 Runtime dependency pins require a package and a valid SHA-256 in both the
 request and result; request membership alone does not validate a pin.
 The complete module layout is checked for portable paths and collisions in
@@ -578,9 +589,14 @@ seconds is not kept. Steps and launches still hash a tool before they run it.
 
 The host grants only declared, digest-checked `inputs.read` data. Other
 imports, including WASI filesystem, clock, random and process operations,
-trap when called. The complete serialized request is bounded before input
-snapshots or conversion, including metadata on direct calls. Input transfer
-and call-count limits trap even if a guest
+trap when called. During driver-managed generation, the driver verifies every
+declared input and bounds the complete serialized request once per generation,
+and each component call (`check-target`, `generate`, and the determinism
+replay) borrows that immutable snapshot while keeping its own per-call
+read-count and transfer-byte limits; bytes are copied out of the snapshot only
+when a guest calls `inputs.read`. Direct calls without a matching verified
+snapshot still bound metadata and verify every declared input before
+conversion. Input transfer and call-count limits trap even if a guest
 tries to ignore a read error. Instruction fuel, aggregate linear-memory and
 table storage, and the budget for lifting output into host-owned values are
 configured by the host. Output accounting runs during canonical ABI lifting,

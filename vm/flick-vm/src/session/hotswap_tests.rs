@@ -302,3 +302,112 @@ fn mixed_swap_and_failing_added_initializer_rolls_back_atomically_without_leaks(
     );
     assert_eq!(session.shutdown(), Ok(()));
 }
+
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+fn listener_program() -> Program {
+    use flick_core::ir::memory::HostServiceIntrinsic;
+    let mut lib = int_program("Lib", "close", 1);
+    let body = &mut lib.functions.get_mut(&0).expect("initializer").body;
+    body.instructions.push(Instruction::Let {
+        binding: 1,
+        value: Operation::Intrinsic {
+            kind: Intrinsic::HostService(HostServiceIntrinsic::HttpClose),
+            args: vec![0],
+        },
+    });
+    body.exit = Exit::Return(1);
+    lib
+}
+
+#[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
+#[test]
+fn client_rejects_linked_listener_on_both_tiers_and_swap_before_mutation() {
+    use crate::runtime::{Distribution, Runtime};
+    use crate::session::ExecutionTier;
+
+    let mut session = VmSession::new();
+    session.set_runtime(Runtime::select(Distribution::Client).expect("client"));
+    let entry = Name::new("App", "answer");
+    let helper = Name::new("Lib", "close");
+    session.load_program(&listener_program());
+    session.load_program(&int_program("App", "answer", 42));
+    for tier in [ExecutionTier::Reference, ExecutionTier::Engine] {
+        let phrase = Name::new("Repl.P1", "it");
+        let denied = session.eval_phrase_on_tier(
+            tier,
+            &read_global_program("Repl.P1", helper.clone()),
+            &phrase,
+        );
+        assert!(
+            matches!(denied, EvalOutcome::Fault { ref message, ref stdout } if message.contains("client") && stdout.is_empty()),
+            "{denied:?}"
+        );
+        assert!(!session.has_global(&phrase));
+    }
+    let mut swap = read_global_program("App", helper);
+    swap.globals[0].name = entry.clone();
+    let err = session
+        .swap_definitions_ir(SwapDefinitionsRequest::new(
+            swap,
+            vec![SwapBinding {
+                name: entry.clone(),
+                new_scheme: None,
+            }],
+        ))
+        .expect_err("must reject linked listener");
+    assert!(err.to_string().contains("client"), "{err}");
+    assert_eq!(
+        session.eval_existing_on_tier(ExecutionTier::Reference, &entry),
+        EvalOutcome::Value {
+            rendered: "42".to_owned(),
+            stdout: String::new()
+        }
+    );
+    session.shutdown().expect("balanced");
+}
+
+#[test]
+fn loaded_suite_reports_engine_preparation_error() {
+    use crate::reference::Error;
+    use crate::session::ExecutionTier;
+    let mut session = VmSession::new();
+    for tier in [ExecutionTier::Engine, ExecutionTier::EngineNative] {
+        session.set_tier(tier);
+        let err = session
+            .run_loaded_test_suite(&Name::new("App", "tests"), 0, 100, &[])
+            .expect_err("missing suite");
+        assert!(
+            matches!(err, Error::VerificationFailed(ref message) if message.contains("unknown entry App.tests")),
+            "{err:?}"
+        );
+    }
+}
+
+#[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+#[test]
+fn loaded_suite_checks_net_on_linked_root_before_execution() {
+    use crate::reference::Error;
+    use crate::sandbox::{Capability, CapabilitySet};
+    use crate::session::ExecutionTier;
+
+    let mut session = VmSession::new();
+    session.set_capabilities(CapabilitySet::all().deny(Capability::Net));
+    let entry = Name::new("App", "tests");
+    session.load_program(&listener_program());
+    session.load_program(&int_program("App", "tests", 42));
+    session.root_layer_name = Some(Name::new("Lib", "close"));
+    for tier in [
+        ExecutionTier::Reference,
+        ExecutionTier::Engine,
+        ExecutionTier::EngineNative,
+    ] {
+        session.set_tier(tier);
+        assert!(matches!(
+            session.run_loaded_test_suite(&entry, 0, 100, &[]),
+            Err(Error::CapabilityDenied {
+                capability: Capability::Net,
+                ..
+            })
+        ));
+    }
+}

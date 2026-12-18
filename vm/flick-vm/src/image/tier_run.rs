@@ -200,6 +200,7 @@ fn execute_image_main_bytecode_measured(
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
+    image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox
         && let Err(err) = check_program_capabilities(
             image.program(),
@@ -337,6 +338,7 @@ fn execute_image_main_bytecode(
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
+    image.check_compiled_runtime(entry)?;
     if let Some(cfg) = sandbox
         && let Err(err) = check_program_capabilities(
             image.program(),

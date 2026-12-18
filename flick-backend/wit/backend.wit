@@ -117,6 +117,8 @@ interface types {
         /// Host tool ids used in steps or `doctor` inspection.
         host-tools: list<string>,
         /// Compiler frontend projection schemas this backend consumes.
+        /// Include `flick.interface@0.1.0` to receive own and built-in module
+        /// interface side inputs (`module-input.interface`).
         projections: list<abi>,
         /// Option key/value that selects class-derived effect stages, if any.
         stages-by-class-option: option<option-value>,

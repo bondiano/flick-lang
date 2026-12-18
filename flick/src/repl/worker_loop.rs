@@ -8,7 +8,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use flick_core::repl::{PrintOptions, ProjectRevision, ReplCompletion, SearchLimit};
+use flick_core::repl::{
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+};
 
 #[cfg(feature = "vm")]
 use super::bytecode::BytecodeView;
@@ -19,7 +21,7 @@ use super::engine::{
     EngineResponse, ExecutionStartGuard, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
     StructuredDiag,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::worker_helpers::panic_message;
 
@@ -65,6 +67,11 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     InfoOf {
+        name: String,
+        reply: Sender<Result<EngineResponse, String>>,
+    },
+    Dependencies {
+        query: DependencyQuery,
         name: String,
         reply: Sender<Result<EngineResponse, String>>,
     },
@@ -139,6 +146,11 @@ pub(super) enum WorkerRequest {
     ProjectRevision {
         reply: Sender<Result<ProjectRevision, String>>,
     },
+    CheckBuffer {
+        path: PathBuf,
+        text: String,
+        reply: Sender<Result<Result<CheckedBuffer, String>, String>>,
+    },
     SetModule {
         module: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -161,6 +173,16 @@ pub(super) enum WorkerRequest {
     TakeStartupNotice {
         reply: Sender<Result<Option<String>, String>>,
     },
+    TakeStartupError {
+        reply: Sender<Result<Option<(String, bool)>, String>>,
+    },
+    ResolveLoadPath {
+        path: PathBuf,
+        reply: Sender<Result<PathBuf, String>>,
+    },
+    SupportsRedef {
+        reply: Sender<Result<bool, String>>,
+    },
     Redef {
         decl: String,
         reply: Sender<Result<EngineResponse, String>>,
@@ -171,6 +193,9 @@ pub(super) enum WorkerRequest {
         reply: Sender<Result<EngineResponse, String>>,
     },
     SetRedefMode(RedefMode),
+    RedefMode {
+        reply: Sender<Result<RedefMode, String>>,
+    },
     SetReplayEffects(ReplayEffectsPolicy),
     TakeLastCommitted {
         reply: Sender<Result<Option<CommittedPhrase>, String>>,
@@ -221,6 +246,9 @@ pub(super) enum WorkerRequest {
     SessionHistory {
         reply: Sender<Result<Vec<(usize, String)>, String>>,
     },
+    SessionLogSnapshot {
+        reply: Sender<Result<Option<SessionLog>, String>>,
+    },
     #[cfg(feature = "vm")]
     Debug {
         action: super::tui::DebugAction,
@@ -253,6 +281,16 @@ pub(super) fn worker_main<E, F>(
             WorkerRequest::SetMaxValueBytes(max_bytes) => engine.set_max_value_bytes(max_bytes),
             WorkerRequest::SetReplayEffects(policy) => engine.set_replay_effects(policy),
             WorkerRequest::SetRedefMode(mode) => engine.set_redef_mode(mode),
+            WorkerRequest::RedefMode { reply } => {
+                if send_guarded(&reply, || engine.redef_mode()) {
+                    return;
+                }
+            }
+            WorkerRequest::SupportsRedef { reply } => {
+                if send_guarded(&reply, || engine.supports_redef()) {
+                    return;
+                }
+            }
             WorkerRequest::Shutdown { reply } => {
                 let res = catch_unwind(AssertUnwindSafe(|| engine.shutdown()))
                     .unwrap_or_else(|p| Err(panic_message(&p)));
@@ -304,6 +342,11 @@ pub(super) fn worker_main<E, F>(
                     return;
                 }
             }
+            WorkerRequest::CheckBuffer { path, text, reply } => {
+                if send_guarded(&reply, || engine.check_buffer(&path, &text)) {
+                    return;
+                }
+            }
             WorkerRequest::ActiveModule { reply } => {
                 if send_guarded(&reply, || engine.active_module()) {
                     return;
@@ -321,6 +364,16 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::TakeStartupNotice { reply } => {
                 if send_guarded(&reply, || engine.take_startup_notice()) {
+                    return;
+                }
+            }
+            WorkerRequest::TakeStartupError { reply } => {
+                if send_guarded(&reply, || engine.take_startup_error()) {
+                    return;
+                }
+            }
+            WorkerRequest::ResolveLoadPath { path, reply } => {
+                if send_guarded(&reply, || engine.resolve_load_path(&path)) {
                     return;
                 }
             }
@@ -384,6 +437,11 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::SessionHistory { reply } => {
                 if send_guarded(&reply, || engine.session_history()) {
+                    return;
+                }
+            }
+            WorkerRequest::SessionLogSnapshot { reply } => {
+                if send_guarded(&reply, || engine.session_log_snapshot()) {
                     return;
                 }
             }
@@ -463,6 +521,10 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         WorkerRequest::InfoOf { name, reply } => (
             reply,
             catch_unwind(AssertUnwindSafe(|| engine.info_of(&name))),
+        ),
+        WorkerRequest::Dependencies { query, name, reply } => (
+            reply,
+            catch_unwind(AssertUnwindSafe(|| engine.dependencies(query, &name))),
         ),
         WorkerRequest::Browse { module, reply } => (
             reply,
@@ -556,16 +618,21 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::SetMaxValueBytes(_)
         | WorkerRequest::SetReplayEffects(_)
         | WorkerRequest::SetRedefMode(_)
+        | WorkerRequest::RedefMode { .. }
+        | WorkerRequest::SupportsRedef { .. }
         | WorkerRequest::ListJobs { .. }
         | WorkerRequest::PrepareFix { .. }
         | WorkerRequest::PrepareCompare { .. }
         | WorkerRequest::Complete { .. }
         | WorkerRequest::Reload { .. }
         | WorkerRequest::ProjectRevision { .. }
+        | WorkerRequest::CheckBuffer { .. }
         | WorkerRequest::ActiveModule { .. }
         | WorkerRequest::DebugLocation { .. }
         | WorkerRequest::TrackedWatchPaths { .. }
         | WorkerRequest::TakeStartupNotice { .. }
+        | WorkerRequest::TakeStartupError { .. }
+        | WorkerRequest::ResolveLoadPath { .. }
         | WorkerRequest::TakeLastCommitted { .. }
         | WorkerRequest::ReplayDeclaration { .. }
         | WorkerRequest::RestoreLostLetBang { .. }
@@ -576,6 +643,7 @@ fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerRequest) -> bo
         | WorkerRequest::CompletePending { .. }
         | WorkerRequest::HoverPending { .. }
         | WorkerRequest::SessionHistory { .. }
+        | WorkerRequest::SessionLogSnapshot { .. }
         | WorkerRequest::Shutdown { .. } => return false,
     };
     let failed = result.is_err();

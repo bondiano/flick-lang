@@ -93,6 +93,7 @@ pub(super) fn is_owned_adt_builtin(module: &str, _ty: &str) -> bool {
             | "PriorityQueue"
             | "String.Text"
             | "Trie"
+            | "Trie.Node"
     ) || module.starts_with("Fln.")
 }
 

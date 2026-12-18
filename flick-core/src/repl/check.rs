@@ -4,7 +4,7 @@ use std::path::Path;
 use super::analysis::has_explicit_show;
 use super::errors::declared_modules;
 use super::let_bang::is_internal_binding;
-use super::project_scope::{collect_ir_global_deps, find_compiled_module};
+use super::project_scope::{collect_ir_evidence, collect_ir_global_deps, find_compiled_module};
 use super::render::{Layout, Name, Space, imported, name_of};
 use super::value::TypePrintContext;
 use super::{Phrase, Session, UndoState};
@@ -58,7 +58,7 @@ impl Session {
             }
         }
         let (mut diagnostics, compilation) = if let Some(cache) = external_cache {
-            self.compile_roots_with(&roots, target_override, cache, true)
+            self.compile_roots_with(&roots, target_override, cache, true, None)
         } else {
             self.compile_roots(&roots, true, true)
         };
@@ -288,6 +288,7 @@ impl Session {
         let interface = compiled.map_or_default(|m| m.interface.clone());
         let deps: BTreeSet<(String, String)> =
             compiled.map_or_default(|m| collect_ir_global_deps(&m.ir));
+        let evidence = compiled.map_or_default(|m| collect_ir_evidence(&m.ir));
         let mut names: Vec<Export> = interface
             .exports
             .iter()
@@ -343,6 +344,7 @@ impl Session {
             interface,
             def_spans,
             deps,
+            evidence,
         });
     }
 

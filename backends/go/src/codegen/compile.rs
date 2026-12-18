@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{iter, mem, slice};
 
+use flick_backend_support::opt::{TransientCaps, TransientPlan};
 use flick_backend_support::reach::{self, Key};
 use flick_backend_support::suites::suite_name;
 use flick_ir::{Expr, ExprKind, ItemKind, Module};
@@ -245,6 +246,14 @@ fn emit_module(
     g.derived = Some(ctx.derived);
     g.init_mode = ctx.init_mode;
     g.skip_instance_dicts = skip_instance_dicts;
+    if ctx.specialized {
+        g.transient_plan = TransientPlan::for_module(
+            module,
+            ctx.input.builtins,
+            ctx.input.lang,
+            TransientCaps::ALL_GO,
+        );
+    }
     let code = g.module(module, order);
     // the spans of a built-in module are in no source of the build
     let diagnostics = mem::take(&mut g.errors)

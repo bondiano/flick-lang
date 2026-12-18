@@ -171,8 +171,8 @@ let main () =
     assert!(dbg.diagnostics.is_empty(), "{:?}", dbg.diagnostics);
 
     let owned = file(&dbg, "own_types.go");
-    assert!(owned.contains("type T_Trie__Tip struct{}"), "{owned}");
-    assert!(owned.contains("type T_Trie__Node struct {"), "{owned}");
+    assert!(owned.contains("type T_Trie_Node__Tip struct{}"), "{owned}");
+    assert!(owned.contains("type T_Trie_Node__Node struct {"), "{owned}");
     assert!(owned.contains("type T_Trie__Trie struct {"), "{owned}");
 
     let trie_go = file(&dbg, "m_Trie.go");

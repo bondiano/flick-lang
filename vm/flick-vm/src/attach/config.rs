@@ -32,7 +32,7 @@ pub enum AttachAddress {
 
 impl AttachAddress {
     /// Parses an attach endpoint string (`"auto"`, `"/path/to.sock"`, `"unix:///path"`,
-    /// `"127.0.0.1:9000"`, or `"tcp://127.0.0.1:9000"`).
+    /// `"127.0.0.1:9000"`, `"tcp://127.0.0.1:9000"`, or `"tcp:127.0.0.1:9000"`).
     ///
     /// # Errors
     ///
@@ -68,6 +68,7 @@ impl AttachAddress {
             .strip_prefix("tcp://")
             .or_else(|| trimmed.strip_prefix("tcp:"))
         {
+            let rest = rest.trim();
             if rest.is_empty() || !rest.contains(':') {
                 return Err(AttachError::InvalidAddress(format!(
                     "expected `host:port` after `tcp:`, got `{trimmed}`"

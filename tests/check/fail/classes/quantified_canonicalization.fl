@@ -1,0 +1,99 @@
+// Negative tests for quantified canonicalization: duplicate premise arity
+// mismatch, distinct premise sets, and explicit-dictionary diamonds (which
+// carry distinct dynamic evidence outside K1'/K7 coherence and must reject
+// with FLICK-C003 regardless of traversal or unpack order).
+module App.QuantifiedCanonicalizationFail exposing (..)
+
+class P a =
+  p_num : a -> Int
+
+class Q a =
+  q_tag : a -> String
+
+class R (f : Type -> Type) =
+  r_run : forall a. f a -> String
+
+class (forall a. (P a, P a) => R (t a)) => DupPrem (t : Type -> Type -> Type) =
+  dup_tag : String
+
+class (forall b. P b => R (t b)) => SinglePrem (t : Type -> Type -> Type) =
+  single_tag : String
+
+class (forall a. (P a, Q a) => R (t a)) => PairPrem (t : Type -> Type -> Type) =
+  pair_tag : String
+
+// Duplicate premise arity mismatch `(P a, P a)` vs `(P b)` rejects in both orders.
+bad_dup_lr : (DupPrem t, SinglePrem t, P a) => t a a -> String
+let bad_dup_lr x = r_run x
+
+bad_dup_rl : (SinglePrem t, DupPrem t, P a) => t a a -> String
+let bad_dup_rl x = r_run x
+
+// Genuinely distinct obligations `(P a, Q a)` vs `(P b)` reject in both orders.
+bad_distinct_lr : (PairPrem t, SinglePrem t, P a, Q a) => t a a -> String
+let bad_distinct_lr x = r_run x
+
+bad_distinct_rl : (SinglePrem t, PairPrem t, P a, Q a) => t a a -> String
+let bad_distinct_rl x = r_run x
+
+// Explicit dictionary diamonds via unpacked module contracts must NOT merge.
+module Defs exposing (LeftTrans(..), RightTrans(..), BothTrans(..), BoxT(..)) =
+  class (forall m. Monad m => Monad (t m)) => LeftTrans (t : (Type -> Type) -> Type -> Type) =
+    left_lift : forall m a. Monad m => m a -> t m a
+
+  class (forall n. Monad n => Monad (t n)) => RightTrans (t : (Type -> Type) -> Type -> Type) =
+    right_lift : forall n a. Monad n => n a -> t n a
+
+  class (LeftTrans t, RightTrans t) => BothTrans (t : (Type -> Type) -> Type -> Type) =
+    both_tag : String
+
+  type BoxT (m : Type -> Type) a = BoxT (m a)
+
+type module LeftBox =
+  class LeftTrans = Defs.LeftTrans
+  left : LeftTrans.Dict Defs.BoxT
+  instance LeftTrans Defs.BoxT from left
+
+type module RightBox =
+  class RightTrans = Defs.RightTrans
+  right : RightTrans.Dict Defs.BoxT
+  instance RightTrans Defs.BoxT from right
+
+type module BothBox =
+  class BothTrans = Defs.BothTrans
+  both : BothTrans.Dict Defs.BoxT
+  instance BothTrans Defs.BoxT from both
+
+// Two separate explicit dictionaries unpacked in both orders.
+bad_explicit_lr : Monad m => Module LeftBox -> Module RightBox -> m Int -> Defs.BoxT m Int
+let bad_explicit_lr ml mr ma =
+  unpack ml as K1 in
+    unpack mr as K2 in
+      map (+ 1) (Defs.left_lift ma)
+
+bad_explicit_rl : Monad m => Module LeftBox -> Module RightBox -> m Int -> Defs.BoxT m Int
+let bad_explicit_rl ml mr ma =
+  unpack mr as K2 in
+    unpack ml as K1 in
+      map (+ 1) (Defs.left_lift ma)
+
+// Single explicit `BothTrans.Dict` diamond (transitive `Functor` rejects too).
+bad_explicit_both : Monad m => Module BothBox -> m Int -> Defs.BoxT m Int
+let bad_explicit_both mb ma =
+  unpack mb as K in
+    map (+ 1) (Defs.left_lift ma)
+
+// Explicit dictionary alongside coherent given.
+bad_explicit_mixed : (Defs.RightTrans Defs.BoxT, Monad m) => Module LeftBox -> m Int -> Defs.BoxT m Int
+let bad_explicit_mixed ml ma =
+  unpack ml as K in
+    map (+ 1) (Defs.right_lift ma)
+
+//~ FLICK-C003 @27:20-27:25 conflicting evidence for `R (t a)`
+//~ FLICK-C003 @30:20-30:25 conflicting evidence for `R (t a)`
+//~ FLICK-C003 @34:25-34:30 conflicting evidence for `R (t a)`
+//~ FLICK-C003 @37:25-37:30 conflicting evidence for `R (t a)`
+//~ FLICK-C003 @72:7-72:10 conflicting evidence for `Functor (BoxT m)`
+//~ FLICK-C003 @78:7-78:10 conflicting evidence for `Functor (BoxT m)`
+//~ FLICK-C003 @84:5-84:8 conflicting evidence for `Functor (BoxT m)`
+//~ FLICK-C003 @90:5-90:8 conflicting evidence for `Functor (BoxT m)`

@@ -4,15 +4,17 @@
 //! `flick-vm` runtime binary matches the exact `compiler_hash` and
 //! `memory_ir_hash` of the current toolchain without spawning a subprocess.
 
+use crate::runtime::{HOST_ABI, Runtime};
 use flick_core::iface::IFACE_VERSION;
+use std::env::consts::{ARCH, OS};
 
 use crate::image::{IMAGE_FORMAT_VERSION, ImageError, ImageHash, compiler_hash, memory_ir_hash};
 
 /// Total byte length of an embedded `flick-vm` runtime compatibility stamp.
-pub const RUNTIME_STAMP_BYTES: usize = 88;
+pub const RUNTIME_STAMP_BYTES: usize = 123;
 
 const STAMP_PREFIX_A: &[u8; 8] = b"FLKVM_RT";
-const STAMP_PREFIX_B: &[u8; 8] = b"_STMP_V1";
+const STAMP_PREFIX_B: &[u8; 8] = b"_STMP_V2";
 const STAMP_SUFFIX_A: &[u8; 4] = b"END_";
 const STAMP_SUFFIX_B: &[u8; 4] = b"FLKV";
 
@@ -236,13 +238,13 @@ pub const fn const_memory_ir_hash() -> ImageHash {
     ])
 }
 
-/// Builds the 88-byte compatibility stamp embedded in the `flick-vm` binary.
+/// Builds the compatibility stamp embedded in the `flick-vm` binary.
 #[must_use]
 pub const fn build_runtime_stamp() -> [u8; RUNTIME_STAMP_BYTES] {
     build_runtime_stamp_with_hashes(const_compiler_hash(), const_memory_ir_hash())
 }
 
-/// Builds an 88-byte runtime compatibility stamp with explicit hashes.
+/// Builds a runtime compatibility stamp with explicit hashes.
 #[must_use]
 pub const fn build_runtime_stamp_with_hashes(
     compiler: ImageHash,
@@ -261,18 +263,46 @@ pub const fn build_runtime_stamp_with_hashes(
         out[48 + j] = memory_ir[j];
         j += 1;
     }
+    // A runtime stamp is a compatibility check, not an authenticity proof.
+    // Bind the distribution and service flags to the platform/host ABI.
+    let identity = Runtime::compiled().stamp();
+    let digest = platform_digest(identity);
     let mut k = 0;
+    while k < 32 {
+        out[80 + k] = digest[k];
+        k += 1;
+    }
+    out[112] = identity[0];
+    out[113] = identity[1];
+    out[114] = identity[2];
+    k = 0;
     while k < 4 {
-        out[80 + k] = STAMP_SUFFIX_A[k];
-        out[84 + k] = STAMP_SUFFIX_B[k];
+        out[115 + k] = STAMP_SUFFIX_A[k];
+        out[119 + k] = STAMP_SUFFIX_B[k];
         k += 1;
     }
     out
 }
 
-/// Scans `runtime_bytes` for an embedded `flick-vm` compatibility stamp and
-/// verifies both `compiler_hash` and `memory_ir_hash` against this build.
+const fn platform_digest(identity: [u8; 3]) -> ImageHash {
+    const_sha256(&[
+        OS.as_bytes(),
+        b"\0",
+        ARCH.as_bytes(),
+        b"\0",
+        HOST_ABI.as_bytes(),
+        &identity,
+    ])
+}
+
+/// Verifies the embedded platform, runtime identity and compiler ABI.
 pub fn verify_runtime_binary_stamp(runtime_bytes: &[u8]) -> Result<(), ImageError> {
+    runtime_from_binary(runtime_bytes).map(|_| ())
+}
+
+/// Reads the inventory from the same binary snapshot that will be packed,
+/// without launching a binary supplied through the environment.
+pub fn runtime_from_binary(runtime_bytes: &[u8]) -> Result<Runtime, ImageError> {
     if runtime_bytes.len() < RUNTIME_STAMP_BYTES {
         return Err(ImageError::Corrupt(
             "runtime binary is too small to contain a flick-vm revision stamp".into(),
@@ -285,45 +315,51 @@ pub fn verify_runtime_binary_stamp(runtime_bytes: &[u8]) -> Result<(), ImageErro
     suffix[..4].copy_from_slice(STAMP_SUFFIX_A);
     suffix[4..].copy_from_slice(STAMP_SUFFIX_B);
 
-    let expected_compiler = compiler_hash();
-    let expected_ir = memory_ir_hash();
-    let mut mismatch: Option<ImageError> = None;
-
-    let last_start = runtime_bytes.len() - RUNTIME_STAMP_BYTES;
-    let mut pos = 0usize;
-    while pos <= last_start {
-        let Some(rel) = runtime_bytes[pos..last_start + 16]
-            .windows(16)
-            .position(|w| w == prefix)
-        else {
+    let mut runtime = None;
+    let mut remaining = runtime_bytes;
+    while let Some(at) = remaining.iter().position(|&b| b == prefix[0]) {
+        let Some(stamp) = remaining[at..].first_chunk::<RUNTIME_STAMP_BYTES>() else {
             break;
         };
-        let at = pos + rel;
-        if runtime_bytes[at + 80..at + 88] == suffix {
-            let found_compiler: ImageHash = runtime_bytes[at + 16..at + 48]
-                .try_into()
-                .expect("32-byte compiler hash slice");
-            let found_ir: ImageHash = runtime_bytes[at + 48..at + 80]
-                .try_into()
-                .expect("32-byte memory-IR hash slice");
-            if found_compiler != expected_compiler {
-                mismatch = Some(ImageError::CompilerHashMismatch {
-                    expected: expected_compiler,
-                    found: found_compiler,
-                });
-            } else if found_ir != expected_ir {
-                mismatch = Some(ImageError::MemoryIrHashMismatch {
-                    expected: expected_ir,
-                    found: found_ir,
-                });
-            } else {
-                return Ok(());
-            }
+        remaining = &remaining[at + 1..];
+        if !stamp.starts_with(&prefix) || !stamp.ends_with(&suffix) {
+            continue;
         }
-        pos = at + 1;
+        let found = parse_stamp(stamp)?;
+        if runtime.is_some_and(|previous| previous != found) {
+            return Err(ImageError::Corrupt(
+                "conflicting flick-vm runtime stamps".into(),
+            ));
+        }
+        runtime = Some(found);
     }
 
-    Err(mismatch.unwrap_or_else(|| {
+    runtime.ok_or_else(|| {
         ImageError::Corrupt("runtime binary does not contain a flick-vm revision stamp".into())
-    }))
+    })
+}
+
+fn parse_stamp(stamp: &[u8; RUNTIME_STAMP_BYTES]) -> Result<Runtime, ImageError> {
+    let compiler = compiler_hash();
+    let ir = memory_ir_hash();
+    if stamp[16..48] != compiler {
+        return Err(ImageError::CompilerHashMismatch {
+            expected: compiler,
+            found: stamp[16..48].try_into().expect("compiler hash"),
+        });
+    }
+    if stamp[48..80] != ir {
+        return Err(ImageError::MemoryIrHashMismatch {
+            expected: ir,
+            found: stamp[48..80].try_into().expect("memory IR hash"),
+        });
+    }
+    let identity = stamp[112..115].try_into().expect("runtime identity");
+    if stamp[80..112] != platform_digest(identity) {
+        return Err(ImageError::Corrupt(format!(
+            "incompatible flick-vm platform, host ABI or runtime identity (expected {ARCH}-{OS}, {HOST_ABI})"
+        )));
+    }
+    Runtime::from_stamp(identity)
+        .ok_or_else(|| ImageError::Corrupt("invalid flick-vm runtime identity".into()))
 }

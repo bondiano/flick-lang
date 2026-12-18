@@ -19,9 +19,7 @@ import (
 // error, tagged by the errno Node reports.
 
 var (
-	platformErrorTag = Tag("PlatformError.PlatformError.PlatformError")
-	systemReasonTag  = Tag("PlatformError.Reason.System")
-	fileTypeTags     = map[fs.FileMode]string{
+	fileTypeTags = map[fs.FileMode]string{
 		0:                                 "RegularFile",
 		fs.ModeDir:                        "Directory",
 		fs.ModeSymlink:                    "SymbolicLink",

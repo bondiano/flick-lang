@@ -22,6 +22,7 @@ mod cli {
         RUNTIME_STAMP_BYTES, VmExecTier, build_runtime_stamp, read_quickbin_from_file,
     };
     use flick_vm::runner::{StatsTarget, run_standalone_image, run_standalone_image_with_stats};
+    use flick_vm::runtime::Runtime;
     use flick_vm::sandbox::{Capability, SandboxConfig};
 
     #[used]
@@ -32,6 +33,7 @@ The standalone Flick virtual machine runtime
 
 Usage:
   flick-vm run [OPTIONS] <IMAGE> [-- <ARGS>...]
+  flick-vm --runtime-info   Print the compiled runtime inventory as JSON
   flick-vm --version
   flick-vm --help
 
@@ -81,6 +83,10 @@ Options for `run`:
             }
             Some("-V" | "--version") => {
                 println!("flick-vm {}", env!("CARGO_PKG_VERSION"));
+                ExitCode::SUCCESS
+            }
+            Some("--runtime-info") => {
+                println!("{}", Runtime::compiled().inventory());
                 ExitCode::SUCCESS
             }
             Some("run") => run_command(&raw_args[1..]),

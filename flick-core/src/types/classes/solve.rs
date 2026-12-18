@@ -2,6 +2,7 @@
 //! and coherence-checked instances under a per-definition step budget.
 
 mod cache;
+mod canon;
 mod closure;
 mod instances;
 mod overlay;
@@ -20,18 +21,19 @@ pub(super) use cache::SolverCache;
 use cache::{ContextSummary, EntailCacheBegin};
 #[cfg(test)]
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
+pub use canon::{EvidenceTrust, QuantObligation};
 
 use super::matching::{Match, Subst};
-use super::{Dict, RECORD_CLASSES, Wanted, has_metas, split, which};
+use super::{Dict, RECORD_CLASSES, Wanted, WantedSite, has_metas, split, which};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::clock::micros;
 use crate::numeric::{Num, default_num};
-use crate::types::Checker;
 use crate::types::env::Instance;
 use crate::types::generalize::replace_metas;
 use crate::types::lang::{self, Lang};
 use crate::types::passes_dictionary;
 use crate::types::ty::{Binder, Type};
+use crate::types::{Checker, Question};
 
 #[derive(Debug, Clone)]
 pub enum Outcome {
@@ -66,12 +68,19 @@ pub enum QuantStep {
 #[derive(Debug, Clone)]
 pub struct QuantGiven {
     pub vars: Vec<Binder>,
+    /// Premises in canonical obligation order; [`QuantStep::Apply`] indices
+    /// address this slice and preserve the original callee slot ABI order.
     pub premises: Vec<Type>,
     pub head: Type,
     pub base: Dict,
     pub steps: Vec<QuantStep>,
-    /// Alpha-canonical `Type::Forall` used to deduplicate superclass diamonds.
-    pub canonical: Type,
+    /// Maps canonical premise slot `i` to the original written premise index.
+    pub premise_perm: Vec<usize>,
+    /// Capture-avoiding alpha-normalized logical obligation (separate from
+    /// executable evidence identity).
+    pub obligation: QuantObligation,
+    /// Coherence trust classification of `base`.
+    pub trust: EvidenceTrust,
 }
 
 /// Superclass-closed assumptions in scope: atomic givens and quantified givens.
@@ -159,25 +168,17 @@ impl Checker<'_> {
             let mut left = Vec::new();
             let mut progress = self.improve_pending_overlays(&pending);
             for mut w in pending {
-                // under the equalities of the GADT branches it is from
-                let outcome = self.under(&w.givens, |this| {
-                    let previous = mem::replace(&mut this.classes.local, w.local.clone());
-                    let givens = this.closure_cached(&w.givens);
-                    let c = this.canon(&w.constraint);
-                    progress |= c != w.constraint;
-                    w.constraint = c;
-                    let site = this.call_site(&w.constraint, &givens.atomic, w.span);
-                    let outcome = site.map_or_else(
-                        || this.entail(&w.constraint, &givens, &mut Vec::new()),
-                        Outcome::Solved,
-                    );
-                    this.classes.local = previous;
-                    outcome
-                });
+                let (constraint, outcome) = self.solve_wanted(&w);
+                progress |= w.constraint != constraint;
+                w.constraint = constraint;
+                let Some(outcome) = outcome else {
+                    progress = true;
+                    continue;
+                };
                 match outcome {
                     Outcome::Solved(dict) => {
                         progress = true;
-                        if w.await_operand.is_some()
+                        if matches!(w.site, WantedSite::Await(_))
                             && let Some(args) = super::args_of(&w.constraint, Lang::Awaitable)
                             && let [_, _, _, result] = args[..]
                         {
@@ -217,6 +218,39 @@ impl Checker<'_> {
             }
             pending = left.into_iter().map(|(w, _)| w).collect();
         }
+    }
+
+    /// Resolve under the equalities of the GADT branch that introduced the
+    /// constraint. A question mark whose errors now agree needs no dictionary.
+    fn solve_wanted(&mut self, w: &Wanted) -> (Type, Option<Outcome>) {
+        self.under(&w.givens, |this| {
+            let c = this.canon(&w.constraint);
+            if let WantedSite::ReturnResult(node) = w.site
+                && let Some(args) = super::args_of(&c, Lang::From)
+                && let [target, source] = args[..]
+            {
+                if source == target {
+                    this.typing
+                        .questions
+                        .insert(node, Question::ReturnResult(None));
+                    return (c, None);
+                }
+                // A generic From instance must not preempt the identity
+                // case while TryInto is still determining the source error.
+                if source.inference_meta_root().is_some() {
+                    return (c, Some(Outcome::Stuck));
+                }
+            }
+            let previous = mem::replace(&mut this.classes.local, w.local.clone());
+            let givens = this.closure_cached(&w.givens);
+            let site = this.call_site(&c, &givens.atomic, w.span);
+            let outcome = site.map_or_else(
+                || this.entail(&c, &givens, &mut Vec::new()),
+                Outcome::Solved,
+            );
+            this.classes.local = previous;
+            (c, Some(outcome))
+        })
     }
 
     /// Supplies the runtime argument required by the callee's scheme.
@@ -284,6 +318,9 @@ impl Checker<'_> {
         let Some(((cm, cn), args)) = split(c) else {
             return true;
         };
+        if lang::is(Lang::Into, cm, cn) && matches!(&args[..], [a, b] if a == b) {
+            return true;
+        }
         let class = (cm.to_owned(), cn.to_owned());
         let args: Vec<Type> = args.into_iter().cloned().collect();
         let instances: Vec<Instance> = self
@@ -419,6 +456,11 @@ impl Checker<'_> {
             if is_all_fields {
                 self.classes.ground_trace_tainted = true;
             }
+        }
+        if lang::is(Lang::Into, &module, &name)
+            && let Some(result) = super::conversions::identity(&args)
+        {
+            return result;
         }
         if let Some((_, dict)) = givens
             .atomic

@@ -56,6 +56,7 @@ mod hash_ops;
 mod hash_ops_bulk;
 mod hash_ops_mut;
 mod hash_spec;
+mod hashring_ops;
 mod input;
 mod inspect;
 mod items;
@@ -71,6 +72,7 @@ mod list_ops_get;
 mod list_ops_more;
 mod list_ops_search;
 mod list_spec;
+mod list_tail;
 mod list_typed;
 mod list_typed_loops;
 mod list_typed_range;
@@ -97,6 +99,7 @@ mod record_emit;
 mod record_expr;
 #[cfg(test)]
 mod record_overlay_tests;
+mod ref_local;
 mod runtime;
 mod runtime_fast;
 mod scalar_ops;
@@ -122,6 +125,11 @@ mod stream_fuse;
 mod stream_fuse_cb;
 mod stream_fuse_emit;
 mod string_chars;
+mod transient;
+mod transient_emit;
+mod transient_ops;
+mod trie_ops;
+mod trie_ops_cb;
 mod tuple;
 mod tuple_emit;
 mod typed;
@@ -150,6 +158,7 @@ use std::mem;
 use file_emit::{InitMode, emit_type_files};
 use flick_pretty::{Document, DocumentArena, Documentable};
 
+use flick_backend_support::opt::TransientPlan;
 use flick_backend_support::reach::Key;
 use flick_ir::Span;
 use layout::{Code, StmtItem, directive, statement};
@@ -199,6 +208,10 @@ pub(super) enum RefSync {
 }
 
 /// The code generator of one module, building documents in `a`.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent module and loop codegen mode flags"
+)]
 struct Gen<'a> {
     a: &'a DocumentArena<'a>,
     module: &'a str,
@@ -292,6 +305,14 @@ struct Gen<'a> {
     /// Zero-context instance dictionaries `(module, name)` referenced by
     /// emitted Go code in `self.module`.
     used_instance_dicts: HashSet<Key>,
+    /// Approved automatic transient-session plan for the current module (`#1055`).
+    transient_plan: TransientPlan,
+    /// Currently open `let mut` / alias transient sessions in lexical scope.
+    active_sessions: HashMap<String, transient_emit::ActiveSession<'a>>,
+    /// Function-local non-escaping scalar `Ref` bindings lowered to plain Go vars.
+    scalar_refs: HashMap<String, arith::Native>,
+    /// Whether emission is currently inside a Go `for` loop body.
+    in_go_loop: bool,
 }
 
 impl<'a> Gen<'a> {
@@ -350,6 +371,10 @@ impl<'a> Gen<'a> {
             list_conversions: Vec::new(),
             skip_instance_dicts: None,
             used_instance_dicts: HashSet::new(),
+            transient_plan: TransientPlan::empty(),
+            active_sessions: HashMap::new(),
+            scalar_refs: HashMap::new(),
+            in_go_loop: false,
         }
     }
 

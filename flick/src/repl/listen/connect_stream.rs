@@ -14,7 +14,7 @@ use signal_hook::consts::SIGINT;
 #[cfg(unix)]
 use signal_hook::iterator::{Handle as SignalHandle, Signals};
 
-use super::connect::{ClientConn, next_request_id, parse_inspect_shortcut};
+use super::connect::{ClientConn, ConnectCommandRoute, next_request_id, route_connect_line};
 use crate::lsp::protocol;
 use crate::repl::validator;
 
@@ -265,18 +265,19 @@ fn install_sigint_forwarder(writer: Arc<Mutex<ClientConn>>) -> io::Result<Sigint
 }
 
 fn submit_stream_line(session: &StreamSession, line: &str) -> io::Result<bool> {
-    let (method, params, broadcasts_output) = if line == ":restart" {
-        ("restart", json!({}), true)
-    } else if line == ":interrupt" {
-        ("interrupt", json!({}), true)
-    } else if line == ":status" {
-        ("describe", json!({}), false)
-    } else if let Some(rest) = line.strip_prefix(":backend ") {
-        ("setBackend", json!({ "backend": rest.trim() }), true)
-    } else if let Some((cmd, arg)) = parse_inspect_shortcut(line) {
-        ("inspect", json!({ "kind": cmd, "target": arg }), false)
-    } else {
-        ("eval", json!({ "text": line }), true)
+    let (method, params, broadcasts_output) = match route_connect_line(line, true) {
+        ConnectCommandRoute::LocalError(msg) => {
+            let _out_guard = session.output_lock.lock();
+            let mut stderr = io::stderr();
+            writeln!(stderr, "{msg}")?;
+            stderr.flush()?;
+            return Ok(false);
+        }
+        ConnectCommandRoute::Rpc {
+            method,
+            params,
+            broadcasts_output,
+        } => (method, params, broadcasts_output),
     };
 
     let resp = session.send_request(method, &params)?;

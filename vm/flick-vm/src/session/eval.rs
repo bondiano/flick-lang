@@ -19,11 +19,38 @@ use crate::reference::{
 use crate::sandbox::{SandboxError, check_program_capabilities};
 
 impl VmSession {
-    pub(super) fn check_link_capabilities(
+    /// Match `SessionProgram::load`. existing globals win when a phrase
+    /// brings another copy of a previously loaded dependency.
+    pub(crate) fn check_services(
         &self,
         incoming: &Program,
         roots: &[Name],
+        root_layer: Option<&Name>,
+    ) -> Result<(), String> {
+        let with_layer;
+        let roots = if let Some(layer) = root_layer.filter(|_| self.root_layer.is_none()) {
+            with_layer = roots.iter().chain([layer]).cloned().collect::<Vec<_>>();
+            &with_layer[..]
+        } else {
+            roots
+        };
+        self.runtime
+            .check_linked(incoming, self.program.program(), Some(roots))
+            .map_err(|err| err.to_string())
+    }
+
+    pub(super) fn check_link(
+        &self,
+        incoming: &Program,
+        roots: &[Name],
+        root_layer: Option<&Name>,
     ) -> Option<EvalOutcome> {
+        if let Err(message) = self.check_services(incoming, roots, root_layer) {
+            return Some(EvalOutcome::Fault {
+                message,
+                stdout: String::new(),
+            });
+        }
         match check_program_capabilities(incoming, Some(roots), self.sandbox.capabilities) {
             Ok(()) => None,
             Err(SandboxError::CapabilityDenied {
@@ -53,7 +80,7 @@ impl VmSession {
         await_task: bool,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> EvalOutcome {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return denied;
         }
         self.program.load(incoming);
@@ -98,7 +125,7 @@ impl VmSession {
         if let Some(show_name) = show_fn {
             roots.push(show_name.clone());
         }
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return PrintableEvalOutcome::Other(denied);
         }
         self.program.load(incoming);
@@ -187,7 +214,7 @@ impl VmSession {
         } else {
             entries.to_vec()
         };
-        if let Some(denied) = self.check_link_capabilities(incoming, &roots) {
+        if let Some(denied) = self.check_link(incoming, &roots, root) {
             return denied;
         }
         self.program.load(incoming);
@@ -238,7 +265,7 @@ impl VmSession {
         handled_effects: Vec<String>,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> EvalOutcome {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return denied;
         }
         self.program.load(incoming);
@@ -274,7 +301,7 @@ impl VmSession {
         provided_services: Vec<String>,
         interrupt: Option<Arc<AtomicBool>>,
     ) -> EvalOutcome {
-        if let Some(denied) = self.check_link_capabilities(incoming, slice::from_ref(entry)) {
+        if let Some(denied) = self.check_link(incoming, slice::from_ref(entry), root) {
             return denied;
         }
         self.program.load(incoming);

@@ -8,6 +8,7 @@ mod portable {
     use crate::codegen::Known;
     use crate::ir::{self, Expr, Module};
     use crate::types;
+    use flick_backend_support::dict_norm::{InstanceLookup, NoInstanceLookup};
     use flick_backend_support::opt as portable;
     pub use flick_backend_support::opt::tuple_match;
     pub use flick_backend_support::opt::{
@@ -71,6 +72,33 @@ mod portable {
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
     ) -> OptimizeReport {
+        optimize_with_cost_and_instances(
+            module,
+            own,
+            exported,
+            generics,
+            definitions,
+            arity,
+            primitives,
+            inline_cost,
+            &NoInstanceLookup,
+        )
+    }
+
+    /// [`optimize_with_cost`] with an explicit cross-module [`InstanceLookup`]
+    /// for quantified dictionary normalization and specialization.
+    #[allow(clippy::too_many_arguments)]
+    pub fn optimize_with_cost_and_instances(
+        module: &mut Module,
+        own: &[&str],
+        exported: &dyn Fn(&str) -> bool,
+        generics: Generics,
+        definitions: Generics,
+        arity: Arity,
+        primitives: &dyn portable::eval::PrimitiveEval,
+        inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
+    ) -> OptimizeReport {
         let mut own = own.to_vec();
         let name = module.name.clone();
         own.push(&name);
@@ -82,6 +110,7 @@ mod portable {
             arity,
             primitives,
             inline_cost,
+            instances,
             &own,
         )
     }
@@ -98,6 +127,33 @@ mod portable {
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
     ) -> OptimizeReport {
+        optimize_builtin_with_cost_and_instances(
+            module,
+            own,
+            exported,
+            generics,
+            definitions,
+            arity,
+            primitives,
+            inline_cost,
+            &NoInstanceLookup,
+        )
+    }
+
+    /// [`optimize_builtin_with_cost`] with an explicit cross-module
+    /// [`InstanceLookup`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn optimize_builtin_with_cost_and_instances(
+        module: &mut Module,
+        own: &[&str],
+        exported: &dyn Fn(&str) -> bool,
+        generics: Generics,
+        definitions: Generics,
+        arity: Arity,
+        primitives: &dyn portable::eval::PrimitiveEval,
+        inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
+    ) -> OptimizeReport {
         optimize_with_cost_mode(
             module,
             exported,
@@ -106,6 +162,7 @@ mod portable {
             arity,
             primitives,
             inline_cost,
+            instances,
             own,
         )
     }
@@ -141,6 +198,7 @@ mod portable {
             eval_config,
             primitives,
             inline_cost,
+            instances: &NoInstanceLookup,
         };
         portable::optimize_with_telemetry(module, &ctx)
     }
@@ -154,6 +212,7 @@ mod portable {
         arity: Arity,
         primitives: &dyn portable::eval::PrimitiveEval,
         inline_cost: &dyn InlineCost,
+        instances: &dyn InstanceLookup,
         own: &[&str],
     ) -> OptimizeReport {
         let table = ir::lang_items();
@@ -172,6 +231,7 @@ mod portable {
             eval_config: &config,
             primitives,
             inline_cost,
+            instances,
         };
         portable::optimize_with_cost(module, &ctx)
     }

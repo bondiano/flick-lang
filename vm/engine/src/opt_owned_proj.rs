@@ -434,6 +434,12 @@ fn jumps_into_range(instr: &Instr, lo: usize, hi: usize) -> bool {
             eq_pc,
             gt_pc,
             ..
+        }
+        | Instr::SeqNextBranch {
+            some_pc: lt_pc,
+            none_pc: eq_pc,
+            fallback_pc: gt_pc,
+            ..
         } => in_r(*lt_pc) || in_r(*eq_pc) || in_r(*gt_pc),
         Instr::LoadPool { hit_pc, .. } | Instr::UnpackOwned { hit_pc, .. } => in_r(*hit_pc),
         Instr::ClosureSpec(op) => op.hit_pc != 0 && in_r(op.hit_pc),

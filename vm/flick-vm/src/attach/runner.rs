@@ -1,6 +1,7 @@
 //! Safe-point `main` driver integrating [`super::AttachServer`] with [`crate::session::VmSession`].
 
 use std::collections::BTreeSet;
+use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
@@ -264,6 +265,17 @@ impl VmSession {
         mut console_sink: Option<&mut (dyn ConsoleSink + 'static)>,
         process_interrupt: Option<Arc<AtomicBool>>,
     ) -> AttachMainOutcome {
+        if let Err(message) =
+            self.check_services(self.program.program(), slice::from_ref(entry), root)
+        {
+            return AttachMainOutcome {
+                report: ExecutionReport {
+                    outcome: ProgramOutcome::Fault(Error::VerificationFailed(message)),
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+            };
+        }
         self.root_layer_name = root.cloned();
         let entry_module = entry.module.clone();
         let started = match self.start_active_main_task(

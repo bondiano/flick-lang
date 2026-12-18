@@ -2,19 +2,32 @@
 title: "FLICK-C014"
 ---
 
-`@implicit` marks a one-step conversion instance. Its class must have exactly
-two parameters and one pure method `a -> b`, with no additional constraints.
-The instance must have no context or type variables, and its two ground types
-must differ.
+`@implicit` requires a class with two parameters and a single pure method
+`a -> b`. Use two distinct concrete types with no instance context, or a
+container rule of the form `C a b => C (F a) (F b)`. Here `F` is the same
+nominal type constructor on both sides. Each premise removes one layer.
+
+The compiler inserts one call only when the source and target are known,
+ordinary checking fails and exactly one conversion applies. Only the outer
+instance needs `@implicit`. To keep a conversion explicit, remove the
+attribute and call the method directly.
 
 ```flick
 class Convert a b =
   convert : a -> b
 
-type Meters = Meters Float
-type Feet = Feet Float
+type Minutes = Minutes Int
+type Seconds = Seconds Int
+
+instance Convert Minutes Seconds =
+  let convert (Minutes n) = Seconds (60 * n)
+
+type Box a = Box a
 
 @implicit
-instance Convert Meters Feet =
-  let convert (Meters n) = Feet n
+instance Convert a b => Convert (Box a) (Box b) =
+  let convert (Box x) = Box (convert x)
+
+duration : Box Seconds
+let duration = Box (Minutes 2)
 ```

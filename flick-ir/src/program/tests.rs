@@ -10,6 +10,7 @@ use crate::{
     TypeInterner,
 };
 
+mod quantified_compat;
 #[cfg(feature = "cbor")]
 mod serialization_depth;
 

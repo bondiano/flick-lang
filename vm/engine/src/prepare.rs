@@ -26,6 +26,7 @@ use super::opt_owned_proj::optimize_owned_projections;
 use super::opt_pc::renumber_field_sites;
 use super::opt_scalar_pass::optimize_scalar_handlers;
 use super::opt_scalarize_call::optimize_scalarized_calls;
+use super::opt_seq_next::optimize_seq_next;
 use super::opt_short_apply::optimize_short_applies;
 use super::opt_unit_memo::optimize_try_unit_arm;
 use super::prepare_fuse;
@@ -225,6 +226,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.list_get_fuse {
         optimize_list_get(prepared, session_mode);
+    }
+    if opts.seq_next_fuse {
+        optimize_seq_next(prepared);
     }
     if opts.dict_spec {
         optimize_dict_specs(prepared, session_mode);

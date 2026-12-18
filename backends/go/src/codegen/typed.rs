@@ -127,6 +127,7 @@ impl<'a> Gen<'a> {
         self.raw_origins.remove(name);
         self.forget_schema_local(name);
         self.local_funcs.remove(name);
+        self.scalar_refs.remove(name);
         match ty {
             Some(gt) => {
                 self.go_types.insert(name.to_owned(), gt);
@@ -241,6 +242,7 @@ impl<'a> Gen<'a> {
         if let Some(lw) = self
             .list_piped_arg_want(head, total, arg)
             .or_else(|| self.hash_piped_arg_want(head, total, arg))
+            .or_else(|| self.trie_piped_arg_want(head, total, arg))
         {
             return Some(lw);
         }
@@ -372,6 +374,8 @@ impl<'a> Gen<'a> {
         if let Some(lt) = self
             .list_call_result_ty(e, head, given, last_arg, extra)
             .or_else(|| self.hash_call_result_ty(e, head, given))
+            .or_else(|| self.trie_call_result_ty(e, head, given))
+            .or_else(|| self.hashring_call_result_ty(e, head, given))
         {
             return Some(lt);
         }

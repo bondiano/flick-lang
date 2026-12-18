@@ -431,7 +431,10 @@ fn build_query(line: &str, pos: usize) -> CompletionQuery {
                 fallback_word_start: None,
             };
         }
-        let allow_module_fallback = matches!(cmd, ":i" | ":info" | ":doc" | ":ls" | ":k" | ":kind");
+        let allow_module_fallback = matches!(
+            cmd,
+            ":i" | ":info" | ":doc" | ":ls" | ":k" | ":kind" | ":deps" | ":dependents" | ":impact"
+        );
         return build_flick_query(line, pos, arg_start, allow_module_fallback);
     }
 

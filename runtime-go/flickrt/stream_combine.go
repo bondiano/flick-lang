@@ -343,3 +343,9 @@ func StreamTimeout(d, s Value) Value {
 func StreamTimeoutOrElse(d, fallback, s Value) Value {
 	return streamTimeoutOrElse(streamOf(s), dur(d), func(*Fiber) *Stream { return streamOf(fallback) })
 }
+
+// StreamMergeEffect runs the task beside the stream; its failure fails the
+// stream, and the stream's end interrupts it.
+func StreamMergeEffect(task, s Value) Value {
+	return streamMergeEffect(streamOf(s), func(fb *Fiber) { Run(fb, task) })
+}

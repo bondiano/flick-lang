@@ -43,6 +43,7 @@ pub struct MigratedCellTarget {
 pub enum RedefPlan {
     /// Compatible value/function redefinition ready for `VmSession::swap_definitions`.
     ValueSwap {
+        new_decl_source: String,
         compilation: Compilation,
         check_module: String,
         targets: Vec<ValueRedefTarget>,
@@ -327,6 +328,7 @@ impl Session {
         all_deps.sort_by_key(|d| d.phrase_number);
 
         Ok(RedefPlan::ValueSwap {
+            new_decl_source: decl_src.to_owned(),
             compilation,
             check_module,
             targets,
@@ -336,7 +338,7 @@ impl Session {
     }
 
     /// Updates committed session metadata after a live `:redef` value swap succeeds.
-    pub fn commit_redef_value(&mut self, targets: &[ValueRedefTarget]) {
+    pub fn commit_redef_value(&mut self, targets: &[ValueRedefTarget], new_decl_source: &str) {
         let mut touched_loaded = false;
         for t in targets {
             for phrase in &mut self.phrases {
@@ -377,6 +379,13 @@ impl Session {
         if touched_loaded {
             self.rebuild_extra_interfaces();
         }
+        let target_module = targets.first().map_or_default(|t| t.target_module.clone());
+        self.push_phrase_log(
+            target_module,
+            super::phrase_log::SessionPhraseKind::Redef,
+            new_decl_source.to_owned(),
+            Vec::new(),
+        );
     }
 
     pub(super) fn lookup_existing_value(&self, name: &str) -> Option<(String, Type)> {

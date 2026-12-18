@@ -239,8 +239,17 @@ impl Program {
 
     #[cfg(feature = "json")]
     pub fn from_json(text: &str) -> Result<Program, Error> {
-        let program: Program =
-            serde_json::from_str(text).map_err(|e| Error::Format(e.to_string()))?;
+        let program: Program = match serde_json::from_str(text) {
+            Ok(program) => program,
+            Err(error) => {
+                if let Some(found) = peek_json_version(text)
+                    && !compatible(&found)
+                {
+                    return Err(Error::Version { found });
+                }
+                return Err(Error::Format(error.to_string()));
+            }
+        };
         program.checked()
     }
 
@@ -258,8 +267,17 @@ impl Program {
         // outside the slice decoder's Serde representation.
         let program: Program = match from_slice(bytes) {
             Ok(program) => program,
-            Err(_) => from_reader_with_recursion_limit(bytes, DEPTH)
-                .map_err(|e| Error::Format(e.to_string()))?,
+            Err(_) => match from_reader_with_recursion_limit(bytes, DEPTH) {
+                Ok(program) => program,
+                Err(error) => {
+                    if let Some(found) = peek_cbor_version(bytes)
+                        && !compatible(&found)
+                    {
+                        return Err(Error::Version { found });
+                    }
+                    return Err(Error::Format(error.to_string()));
+                }
+            },
         };
         program.checked()
     }
@@ -274,6 +292,27 @@ impl Program {
             })
         }
     }
+}
+
+#[cfg(any(feature = "json", feature = "cbor"))]
+#[derive(Deserialize)]
+struct VersionHeader {
+    ir_version: String,
+}
+
+#[cfg(feature = "json")]
+fn peek_json_version(text: &str) -> Option<String> {
+    serde_json::from_str::<VersionHeader>(text)
+        .ok()
+        .map(|header| header.ir_version)
+}
+
+#[cfg(feature = "cbor")]
+fn peek_cbor_version(bytes: &[u8]) -> Option<String> {
+    from_slice::<VersionHeader>(bytes)
+        .ok()
+        .or_else(|| from_reader_with_recursion_limit::<VersionHeader, _>(bytes, DEPTH).ok())
+        .map(|header| header.ir_version)
 }
 
 /// Whether a reader of [`VERSION`] reads the IR of version `found`.

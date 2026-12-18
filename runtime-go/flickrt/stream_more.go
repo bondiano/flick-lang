@@ -1,14 +1,10 @@
 package flickrt
 
-// More of Stream: constructors, transformations and runs of elements, and
-// the byte streams of files and stdin.
+// More of Stream: constructors, transformations and runs of elements.
 
 import (
-	"io"
 	"math/big"
-	"os"
 	"strings"
-	"sync"
 )
 
 func StreamSucceed(x Value) Value { return chunkStream([]Value{x}) }
@@ -44,12 +40,6 @@ func StreamTake(n, s Value) Value {
 		return streamEmpty
 	}
 	return newPlanStream(&streamPlan{kind: planTake, src: streamOf(s), n: left})
-}
-
-// StreamMergeEffect runs the task beside the stream; its failure fails the
-// stream, and the stream's end interrupts it.
-func StreamMergeEffect(task, s Value) Value {
-	return streamMergeEffect(streamOf(s), func(fb *Fiber) { Run(fb, task) })
 }
 
 func StreamRunCount(fb *Fiber, s Value) Value {
@@ -149,106 +139,3 @@ func StreamLimitBytes(limit, onLimit, s Value) Value {
 		}
 	})
 }
-
-// byteSizeOption is a ByteSize option as a count, or `fallback`.
-func byteSizeOption(o Value, fallback int64) int64 {
-	if n, ok := some(o); ok {
-		return n.(*big.Int).Int64()
-	}
-	return fallback
-}
-
-var streamReadFileOnClose func()
-
-// StreamReadFile is the bytes of the file in chunks, closed when the
-// stream ends.
-func StreamReadFile(options, path Value) Value {
-	o, p := record(options), path.(string)
-	offset := byteSizeOption(o.Get("offset"), 0)
-	left := byteSizeOption(o.Get("bytesToRead"), -1)
-	size := int64(64 << 10)
-	if n, ok := some(o.Get("chunkSize")); ok {
-		size = int64(n.(int32))
-	}
-	return streamOpen(func(fb *Fiber) pull {
-		f, err := os.Open(p)
-		if err != nil {
-			Fail(systemError(err, "readFile", "open", p))
-		}
-		fb.owner.add(fb, func(*Fiber, *Cause) Value {
-			f.Close()
-			if streamReadFileOnClose != nil {
-				streamReadFileOnClose()
-			}
-			return Unit
-		})
-		pos := offset
-		return func(fb *Fiber) ([]Value, bool) {
-			want := size
-			if left >= 0 {
-				want = min(want, left)
-			}
-			if want <= 0 {
-				return nil, false
-			}
-			buf := make([]byte, want)
-			n, err := f.ReadAt(buf, pos)
-			if err != nil && err != io.EOF {
-				Fail(systemError(err, "readFile", "read", p))
-			}
-			if n == 0 {
-				return nil, false
-			}
-			pos += int64(n)
-			if left >= 0 {
-				left -= int64(n)
-			}
-			return []Value{byteList(buf[:n])}, true
-		}
-	})
-}
-
-var (
-	nodesMu sync.Mutex
-	nodes   = map[*Record]bool{} // the services `Stdio.node` and `FileSystem.node` made
-)
-
-// markNode records a service of `Stdio.node` or `FileSystem.node`.
-func markNode(impl Value) Value {
-	nodesMu.Lock()
-	nodes[impl.(*Record)] = true
-	nodesMu.Unlock()
-	return impl
-}
-
-// requireNode fails with NotFound, as the js platform does, when the
-// service of `key` is not node's and so has no native streams.
-func requireNode(fb *Fiber, key, module, method, path string) {
-	impl, ok := fb.env.get(key)
-	rec, isRec := impl.(*Record)
-	nodesMu.Lock()
-	native := ok && isRec && nodes[rec]
-	nodesMu.Unlock()
-	if !native {
-		Fail(NewData(platformErrorTag, NewData(systemReasonTag, Rec(
-			"tag", Nullary(Tag("PlatformError.SystemErrorTag.NotFound")), "module_", module, "method", method,
-			"description", Some("the implementation of the service has no native streams"),
-			"syscall", None, "pathOrDescriptor", Some(path)))))
-	}
-}
-
-// StreamStdin is the bytes of stdin in chunks; it needs the Stdio of
-// `Stdio.node`, and fails with NotFound under another.
-var StreamStdin Value = streamOpen(func(fb *Fiber) pull {
-	requireNode(fb, "Stdio.Stdio", "Stdio", "stdin", "stdin")
-	return func(fb *Fiber) ([]Value, bool) {
-		chunk, err := processStdin().chunk(fb)
-		if err != nil {
-			Fail(systemError(err, "stdin", "read", "stdin"))
-		}
-		if chunk == nil {
-			return nil, false
-		}
-		return []Value{byteList(chunk)}, true
-	}
-})

@@ -25,6 +25,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "native-project")]
 use flick_ir::{Item, ItemKind};
 
+#[cfg(feature = "native-project")]
+mod action;
 mod address;
 #[cfg(feature = "native-project")]
 mod body;
@@ -36,14 +38,27 @@ mod evidence;
 #[cfg(feature = "native-project")]
 mod logical;
 #[cfg(feature = "native-project")]
+mod manifest;
+#[cfg(feature = "native-project")]
 mod metadata;
+#[cfg(feature = "native-project")]
+mod package;
+#[cfg(feature = "native-project")]
+mod program;
 #[cfg(feature = "native-project")]
 mod provenance;
 #[cfg(feature = "native-project")]
 mod sidecar;
 mod store;
 #[cfg(feature = "native-project")]
+mod store_directory;
+#[cfg(feature = "native-project")]
 mod types;
+#[cfg(feature = "native-project")]
+pub use action::{
+    ACTION_RECORD_DOMAIN, ACTION_RECORD_SCHEMA, ACTION_RESULT_DOMAIN, ACTION_RESULT_SCHEMA,
+    ActionError, ActionHit, ActionHost, ActionPart, ActionResult,
+};
 pub use address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
@@ -75,12 +90,30 @@ pub use evidence::{
 #[cfg(feature = "native-project")]
 pub use logical::{DefId, ModuleId, ModuleIdentity, TypeId, is_valid_logical_package};
 #[cfg(feature = "native-project")]
+pub use manifest::{
+    DeclarationEntry, InitStep, InstanceEntry, MODULE_MANIFEST_DOMAIN, MODULE_MANIFEST_SCHEMA,
+    MODULE_SIGNATURE_DOMAIN, ManifestBuild, ManifestError, ManifestExport, ManifestLocation,
+    MaterializedModule, ModuleManifest, Resource, build_module_manifest,
+};
+#[cfg(feature = "native-project")]
 pub use metadata::{
     ByteRange, ExpansionProvenance, MetadataError, ModuleMetadataInput, NodePath,
     RemappedDebugLocations, RemappedExpansion, RemappedLocation, SOURCE_METADATA_DOMAIN,
     SOURCE_METADATA_SCHEMA, SourceLocation, SourceMetadata, SourceMetadataKey, SourcePosition,
     TextInputKind, TextObservation, debug_output_action_key, expansion_action_key,
     semantic_query_key,
+};
+#[cfg(feature = "native-project")]
+pub use package::{
+    ForeignResource, Lineage, PACKAGE_MANIFEST_DOMAIN, PACKAGE_MANIFEST_SCHEMA, PackageBuild,
+    PackageClosure, PackageError, PackageIdentity, PackageLocation, PackageManifest, PluginPin,
+    SemanticProfile, reconstruct_package,
+};
+#[cfg(feature = "native-project")]
+pub use program::{
+    Entrypoint, PROGRAM_MANIFEST_DOMAIN, PROGRAM_MANIFEST_SCHEMA, ProgramBuild, ProgramClosure,
+    ProgramError, ProgramManifest, ProgramPlace, parse_root, publish_program, resolve_program,
+    root_text,
 };
 #[cfg(feature = "native-project")]
 pub use provenance::{
@@ -96,7 +129,11 @@ pub use sidecar::{
     SIDECAR_SCHEMA, SemanticSidecar, SidecarError, SidecarModuleInput, SupportTypeContract,
     TypeDeclRef, build_sidecar, validate_sidecar,
 };
-pub use store::{ContentId, ContentStore, Mismatch, StoreError, StoreHost, VerifiedObject};
+pub use store::{
+    ContentId, ContentStore, MemoryHost, Mismatch, StoreError, StoreHost, VerifiedObject,
+};
+#[cfg(feature = "native-project")]
+pub use store_directory::DirectoryHost;
 #[cfg(feature = "native-project")]
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -210,4 +247,22 @@ mod sidecar_tests;
 mod types_tests;
 
 #[cfg(test)]
+pub(crate) mod store_conformance;
+
+#[cfg(test)]
 mod store_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod store_directory_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod manifest_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod package_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod action_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod program_tests;

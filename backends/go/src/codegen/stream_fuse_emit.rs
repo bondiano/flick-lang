@@ -271,12 +271,18 @@ impl<'a> Gen<'a> {
         let fb = self.fiber.expect("fiber");
         let q = vals.queue_src.expect("queue src");
         let (t_chunk, t_ok, t_raw, t_el) = (self.temp(), self.temp(), self.temp(), self.temp());
-        let rhs = match elem_ty {
-            Some(gt) => {
-                self.register_go_type(gt);
-                gt.unbox_doc(a, a.text(t_raw))
-            }
-            None => a.text(t_raw),
+        let is_int = elem_ty == Some(&GoType::Scalar(Native::Int));
+        let (take_fn, rhs) = if is_int {
+            ("flickrt.QueueTakeAllChunkInt", a.text(t_raw))
+        } else {
+            let unboxed = match elem_ty {
+                Some(gt) => {
+                    self.register_go_type(gt);
+                    gt.unbox_doc(a, a.text(t_raw))
+                }
+                None => a.text(t_raw),
+            };
+            ("flickrt.QueueTakeAllChunk", unboxed)
         };
         let go_ty = self.go_type_name(elem_ty);
         let mut inner: Vec<StmtItem<'a>> = vec![
@@ -294,7 +300,7 @@ impl<'a> Gen<'a> {
                     ", ",
                     t_ok,
                     " := ",
-                    call(a, "flickrt.QueueTakeAllChunk", [a.text(fb), a.text(q)])
+                    call(a, take_fn, [a.text(fb), a.text(q)])
                 ],
             )
             .into(),
@@ -359,14 +365,10 @@ impl<'a> Gen<'a> {
         stmts: &mut Vec<StmtItem<'a>>,
     ) -> (&'a str, Option<GoType>) {
         let a = self.a;
-        let fb = self.fiber.expect("fiber");
         match &stage.kind {
             StreamStageKind::Map { cb, out_ty } | StreamStageKind::MapEffect { cb, out_ty } => {
                 if let Some(gt) = out_ty {
                     self.register_go_type(gt);
-                }
-                if matches!(stage.kind, StreamStageKind::MapEffect { .. }) {
-                    stmts.push(statement(a, call(a, "flickrt.Check", [a.text(fb)])).into());
                 }
                 let next_var = self.temp();
                 let next_ty_s = self.go_type_name(out_ty.as_ref());

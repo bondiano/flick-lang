@@ -54,6 +54,10 @@ func QueueTakeAllChunk(fb *Fiber, q Value) ([]Value, bool) {
 	return queueOf(q).takeAllChunk(fb)
 }
 
+func QueueTakeAllChunkInt(fb *Fiber, q Value) ([]int32, bool) {
+	return queueOf(q).takeAllChunkInt(fb)
+}
+
 func QueueFail(err, q Value) Value { return queueOf(q).failCause(&Cause{kind: causeFail, err: err}) }
 
 func QueueFailCause(failure, q Value) Value { return queueOf(q).failCause(causeOfFailure(failure)) }

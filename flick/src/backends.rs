@@ -300,13 +300,10 @@ impl Selected {
                 let _ = resolved;
                 "native-baseline".into()
             }
-            Self::Vm => {
-                if resolved.flag("exe") {
-                    format!("flick/vm:exe:{}", vm::runtime_cache_fingerprint())
-                } else {
-                    "flick/vm".into()
-                }
-            }
+            #[cfg(feature = "vm")]
+            Self::Vm => vm::cache_identity(resolved),
+            #[cfg(not(feature = "vm"))]
+            Self::Vm => "flick/vm:disabled".into(),
             #[cfg(feature = "wasm-backends")]
             Self::Component(package) => package.cache_identity(&resolved.to_wire()),
         };

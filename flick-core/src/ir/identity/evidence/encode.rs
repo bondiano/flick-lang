@@ -273,6 +273,7 @@ fn canonicalize_lambda(
     scope: &EvidenceScope,
     provenance: &BTreeMap<String, ModuleIdentity>,
 ) -> Result<CanonicalEvidenceNode, NonCanonical> {
+    validate_lambda_params(params)?;
     let mut inner_scope = scope.clone();
     inner_scope.givens.extend(params.iter().cloned());
     Ok(CanonicalEvidenceNode::Lambda {
@@ -281,6 +282,22 @@ fn canonicalize_lambda(
         })?,
         body: Box::new(canonicalize_node(body, &inner_scope, provenance)?),
     })
+}
+
+pub(super) fn validate_lambda_params(params: &[String]) -> Result<(), NonCanonical> {
+    for (idx, param) in params.iter().enumerate() {
+        if param.is_empty() {
+            return Err(NonCanonical::InvalidIdentity(
+                "empty quantified dictionary parameter name".into(),
+            ));
+        }
+        if params[..idx].iter().any(|prev| prev == param) {
+            return Err(NonCanonical::InvalidIdentity(format!(
+                "duplicate quantified dictionary parameter `{param}`"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn canonicalize_apply(

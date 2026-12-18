@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 use std::iter;
+use std::mem;
 
 use flick_pretty::{Document, docvec};
 
@@ -12,6 +13,7 @@ use super::expr::literal;
 use super::layout::{Code, call};
 use super::shape::builds_settled;
 use super::{Gen, names};
+use flick_backend_support::dict_norm::{self, SitePolicy};
 use flick_ir::Dict;
 use flick_ir::{Expr, Lit};
 
@@ -137,15 +139,17 @@ impl<'a> Gen<'a> {
     /// made before them as a literal is.
     pub(super) fn dict_once(&mut self, dict: &Dict) -> Option<Code<'a>> {
         let built = matches!(dict, Dict::Instance { args, .. } if !args.is_empty())
-            || matches!(dict, Dict::Structural { .. });
+            || matches!(dict, Dict::Structural { .. } | Dict::Lambda { .. });
         let settled = self.settled?;
         if !built || !closed(dict) || !builds_settled(dict, settled, self.shapes) {
             return None;
         }
-        // printed as any dictionary is, with no fiber to build it in
+        // printed as any dictionary is, with no fiber or outer givens
         let fiber = self.context.replace("nil");
         let prev_uses = self.uses_context.replace(false);
+        let saved_givens = mem::take(&mut self.givens);
         let made = self.dict_made(dict).doc.to_pretty_string(usize::MAX / 2);
+        self.givens = saved_givens;
         self.context = fiber;
         self.uses_context.set(prev_uses);
         let lazy = format!("{LAZY}func() flickrt.Value {{ return {made} }})");
@@ -154,16 +158,10 @@ impl<'a> Gen<'a> {
     }
 }
 
-/// Whether `dict` names no dictionary given to the code around it and no
+/// Whether `dict` names no free dictionary given to the code around it and no
 /// local of that code, so that it can be made outside it.
 fn closed(dict: &Dict) -> bool {
-    match dict {
-        Dict::Instance { args, .. } => args.iter().all(closed),
-        Dict::Structural { fields, .. } => fields.iter().all(closed),
-        Dict::Super { dict, .. } => closed(dict),
-        Dict::Primitive { .. } | Dict::Site { .. } => true,
-        _ => false,
-    }
+    dict_norm::is_closed_dict(dict, SitePolicy::AllowSite)
 }
 
 /// Canonical structural record key order: JS array indices first in ascending

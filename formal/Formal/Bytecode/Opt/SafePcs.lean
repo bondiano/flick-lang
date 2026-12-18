@@ -50,7 +50,7 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
   | .listGetBranch _ _ _ t e | .stringCharCodeAtBranch _ _ _ t e => [t, e]
-  | .compareOrdBranch _ _ l e g => [l, e, g]
+  | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g => [l, e, g]
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
@@ -382,6 +382,11 @@ theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
     simp only [stepFused]
     exact compareOrdBranch_step_safe_in hfpc
       (htgts coLt (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · -- seqNextBranch
+    rename_i snDst snIter snSome snNone snFb
+    simp only [stepFused]
+    exact seqNextBranch_step_safe_in hfpc
+      (htgts snSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
 
 theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}

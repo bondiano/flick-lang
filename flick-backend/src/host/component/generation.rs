@@ -7,16 +7,16 @@ use std::{panic, thread};
 use flick_wasmtime_host::describe_trap;
 use wasmtime::Trap;
 
-use super::{Budget, State, WasmBackend, bindings, convert};
+use super::{Budget, PreparedState, State, WasmBackend, bindings, convert};
 use crate::{BuildRequest, BuildResult, CallTimings, Diagnostic, GenerateCall, Inputs};
 
 /// A call's stack, as large as the main thread's: Wasm may use 4 MiB of it.
 const CALL_STACK: usize = 8 << 20;
 
 impl WasmBackend {
-    /// `generate` twice for the determinism replay. The first call starts
-    /// as soon as its store is ready and the replay's is prepared meanwhile;
-    /// each runs in a store of its own, and a cancellation stops both.
+    /// `generate` twice for the determinism replay. Both calls share one
+    /// verified input snapshot while keeping independent stores and per-call
+    /// read/transfer limits, and a cancellation stops both.
     pub(super) fn generate_at_once(
         &self,
         request: &BuildRequest,
@@ -29,13 +29,16 @@ impl WasmBackend {
             parts: None,
         };
         let first = match self.prepare_generation(request, inputs) {
-            Ok(state) => state,
+            Ok(prepared) => prepared,
             Err(diagnostics) => return (failed(diagnostics), None),
         };
+        let shared_inputs = first.state.inputs.clone();
         let wire = convert::request(request);
-        let call = |state, prepare| {
+        let call = |state, prepare, input_digests, request_size_checks| {
             let mut parts = CallTimings {
                 prepare,
+                input_digests,
+                request_size_checks,
                 ..CallTimings::default()
             };
             let outcome = self.call_generation(&wire, state, &mut parts);
@@ -49,11 +52,25 @@ impl WasmBackend {
         let (first, replay) = thread::scope(|scope| {
             let first = thread::Builder::new()
                 .stack_size(CALL_STACK)
-                .spawn_scoped(scope, || call(first, prepared))
+                .spawn_scoped(scope, || {
+                    call(
+                        first.state,
+                        prepared,
+                        first.input_digests,
+                        first.request_size_checks,
+                    )
+                })
                 .expect("a thread for the first generation");
             let replay_started = Instant::now();
-            let replay = match self.prepare_generation(request, inputs) {
-                Ok(state) => call(state, replay_started.elapsed()),
+            let replay = match self
+                .cancellation
+                .check()
+                .map_err(|e| self.failure("generation", &e))
+            {
+                Ok(()) => {
+                    let state = State::from_verified(shared_inputs, self.budget);
+                    call(state, replay_started.elapsed(), 0, 0)
+                }
                 Err(diagnostics) => failed(diagnostics),
             };
             (first.join(), replay)
@@ -66,25 +83,25 @@ impl WasmBackend {
         (first, Some(replay))
     }
 
-    /// The store state of one `generate` of `request`, with its own copy of
-    /// the inputs.
+    /// The store state of one `generate` of `request`, borrowing `inputs` when
+    /// it is already a verified snapshot matching `request.inputs`.
     pub(super) fn prepare_generation(
         &self,
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
-    ) -> Result<State, Vec<Diagnostic>> {
+    ) -> Result<PreparedState, Vec<Diagnostic>> {
         if request.backend != self.pin {
             return Err(self.failure(
                 "generation",
                 "request backend pin differs from the loaded component",
             ));
         }
-        let state = State::new(Some(request), inputs, self.budget, &self.cancellation)
+        let prepared = State::prepare(request, inputs, self.budget, &self.cancellation)
             .map_err(|e| self.failure("generation", &e))?;
         self.cancellation
             .check()
             .map_err(|e| self.failure("generation", &e))?;
-        Ok(state)
+        Ok(prepared)
     }
 
     pub(super) fn call_generation(

@@ -119,6 +119,10 @@ pub struct ReplArguments {
     #[arg(long, value_name = "NAME")]
     pub target: Option<String>,
 
+    /// Restrict local VM services to `server`, `client` or `dev`.
+    #[arg(long, value_name = "RUNTIME", conflicts_with_all = ["attach", "connect"])]
+    pub runtime: Option<String>,
+
     /// VM execution tier for `--target vm`: only `reference`, the default.
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,
@@ -134,6 +138,14 @@ pub struct ReplArguments {
     /// Watch project and loaded `.fl` files and hot-swap compatible edits automatically.
     #[arg(long)]
     pub watch: bool,
+
+    /// Replay a REPL transcript in a fresh temporary project and check its expectations (exits 1 naming the first failing step).
+    #[arg(
+        long = "replay",
+        value_name = "FILE",
+        conflicts_with_all = ["eval", "keep_going", "watch", "listen", "connect", "attach"]
+    )]
+    pub replay: Option<PathBuf>,
 
     /// Serve this REPL session over JSON-RPC (`stdio`, `<socket-path>`, `tcp`, or default project socket).
     #[arg(

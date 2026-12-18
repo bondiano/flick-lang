@@ -89,6 +89,8 @@ codegen/operation_hoist_providers
 codegen/prototype_operation
 codegen/higher_rank
 codegen/implicit
+codegen/conversions
+codegen/result_from_question
 codegen/instance_names
 codegen/interpolation
 codegen/ints
@@ -121,6 +123,7 @@ codegen/numeric_classes
 codegen/orelse
 codegen/patterns
 codegen/pure_main
+codegen/quantified_canonicalization
 codegen/quantified_structural
 codegen/quantified_superclasses
 codegen/quantified_compose_t
@@ -452,4 +455,5 @@ codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
 codegen/record_spread
+codegen/transient_sessions
 runtime/resource_report

@@ -52,6 +52,8 @@ CORPUS_SLICE_FILES = (
     "corpus-v1-nominal.json",
     "corpus-v1-evidence.json",
     "corpus-v1-groups.json",
+    "corpus-v1-manifests.json",
+    "corpus-v1-packages.json",
 )
 
 CORPUS_COMPAT_FILE = "corpus-v1-compat.json"
@@ -263,6 +265,8 @@ def _verify_one_vector(
         assert digest.hex() == vec["digest_hex"], f"{vid}: digest_hex mismatch"
         assert wire.hex() == vec["wire_hex"], f"{vid}: wire_hex mismatch"
         assert decode_wire_address(wire, domain_tag)[0] == "ok"
+        if "projections" in vec:
+            _verify_manifest_projections(vid, payload_bytes, vec["projections"])
         resolved[vid] = {
             "digest_hex": digest.hex(),
             "wire_hex": wire.hex(),
@@ -313,6 +317,31 @@ def _verify_one_vector(
         return
 
     raise ValueError(f"{vid}: unknown hash_mode {mode!r}")
+
+
+def _verify_manifest_projections(
+    vid: str, manifest: bytes, projections: dict[str, str]
+) -> None:
+    """Derives a module or package manifest's `FactHash` projections from its frame."""
+    domain, schema, payload = cbor_decode_strict(manifest)
+    assert schema == 1 and isinstance(payload, list), f"{vid}: manifest frame"
+    if domain == "flick:package-manifest:v1":
+        assert len(payload) == 6, f"{vid}: package manifest payload"
+        # everything but the package's own identity, the first element
+        derived = {"root_wire_hex": [domain, schema, [None] + payload[1:]]}
+    else:
+        assert domain == "flick:module-manifest:v1", f"{vid}: manifest frame"
+        assert len(payload) == 8, f"{vid}: manifest payload"
+        derived = {
+            # everything but the metadata reference, the last element
+            "semantic_wire_hex": [domain, schema, payload[:7] + [None]],
+            # the module, its exposed contract and its exports
+            "signature_wire_hex": ["flick:module-signature:v1", 1, payload[:3]],
+        }
+    assert set(projections) == set(derived), f"{vid}: projection names"
+    for name, frame in derived.items():
+        digest = blake3_256(cbor_bytes_frame("flick:fact:v1", 1, cbor_encode(frame)))
+        assert wire_envelope(8, 1, digest).hex() == projections[name], f"{vid}: {name}"
 
 
 def verify_corpus_v1(vec_dir: Path) -> dict[str, int]:

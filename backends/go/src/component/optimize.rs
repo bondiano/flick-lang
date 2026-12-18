@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use flick_backend::{BuildRequest, ModuleRole};
 use flick_backend_support::Known;
+use flick_backend_support::dict_norm::{InstanceLookup, InstanceSummary, instance_summary};
 use flick_backend_support::opt;
 use flick_ir::Module;
 
@@ -133,6 +134,10 @@ pub(super) fn module(
     let definitions = |owner: &str, name: &str| index.lookup_definition(owner, name);
     let arity = |owner: &str, name: &str| index.arities.get(&(owner, name)).copied();
     let builtin = |owner: &str| index.builtin_set.contains(owner);
+    let instances = GoInstanceLookup {
+        index,
+        current_module: &module.name,
+    };
     let config = opt::eval::EvalConfig::default();
     let ctx = opt::OptimizeContext {
         exported: &exported,
@@ -144,7 +149,29 @@ pub(super) fn module(
         eval_config: &config,
         primitives,
         inline_cost,
+        instances: &instances,
     };
     let report = opt::optimize_with_cost(&mut result, &ctx);
     (result, report.inline)
+}
+
+struct GoInstanceLookup<'a> {
+    index: &'a OptimizeIndex<'a>,
+    current_module: &'a str,
+}
+
+impl InstanceLookup for GoInstanceLookup<'_> {
+    fn lookup_instance(&self, module: &str, name: &str) -> Option<InstanceSummary> {
+        let target = self.index.modules_by_name.get(module)?;
+        instance_summary(target, name)
+    }
+
+    fn is_value_reachable(&self, module: &str, name: &str) -> bool {
+        module == self.current_module
+            || self
+                .index
+                .exports_by_mod
+                .get(module)
+                .is_some_and(|exports| exports.contains(name))
+    }
 }

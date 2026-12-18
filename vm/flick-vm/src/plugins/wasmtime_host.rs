@@ -1,8 +1,9 @@
 //! Plugins as WebAssembly components in wasmtime. A component is pinned as
 //! a backend component is: the sha256 of its bytes, its id and version,
 //! and the range of `flick:vm-plugin` it speaks, checked before it runs.
-//! It imports nothing; each call gets a budget of fuel, and the instance a
-//! bounded memory, which keeps its state from call to call.
+//! It must export the world's interface with its types and import nothing,
+//! both checked before it runs; each call gets a budget of fuel, and the
+//! instance a bounded memory, which keeps its state from call to call.
 
 use std::sync::{Mutex, OnceLock, PoisonError};
 
@@ -14,7 +15,9 @@ use serde::Deserialize;
 use wasmtime::component::{Component, Linker};
 use wasmtime::{Engine, Store};
 
-use super::{Descriptor, Function, PluginError, PluginHost, PluginValue};
+use super::{
+    Buffer, Copies, CopyCounter, Descriptor, Function, PluginError, PluginHost, PluginValue,
+};
 
 mod wit {
     wasmtime::component::bindgen!({
@@ -66,6 +69,7 @@ impl ComponentPin {
 /// An instance of a pinned component.
 pub struct WasmtimePlugin {
     instance: Mutex<(Store<MemoryLimits>, wit::VmPlugin)>,
+    copies: CopyCounter,
 }
 
 fn engine() -> Result<&'static Engine, String> {
@@ -103,18 +107,16 @@ impl WasmtimePlugin {
         }
         let engine = engine().map_err(&refuse)?;
         let component = Component::new(engine, bytes).map_err(|e| refuse(e.to_string()))?;
-        let mut linker = Linker::new(engine);
-        // a VM plugin gets no host authority: any import traps
-        linker
-            .define_unknown_imports_as_traps(&component)
-            .map_err(|e| refuse(e.to_string()))?;
+        let pre = check_world(&pin.identity.id, engine, &component)?;
         let mut store = Store::new(engine, memory_limits(MEMORY));
         store.limiter(|limits| limits);
         prepare_fuel(&mut store, FUEL).map_err(|e| refuse(e.to_string()))?;
-        let bindings = wit::VmPlugin::instantiate(&mut store, &component, &linker)
+        let bindings = pre
+            .instantiate(&mut store)
             .map_err(|e| refuse(describe_trap(&e)))?;
         let plugin = Self {
             instance: Mutex::new((store, bindings)),
+            copies: CopyCounter::default(),
         };
         let descriptor = plugin.describe().map_err(&refuse)?;
         if descriptor.id != pin.identity.id || descriptor.version != pin.identity.version {
@@ -135,6 +137,48 @@ impl WasmtimePlugin {
         prepare_fuel(store, FUEL).map_err(|e| e.to_string())?;
         f(bindings.flick_vm_plugin_runtime(), store).map_err(|e| describe_trap(&e))
     }
+}
+
+/// Checks, before any of its code runs, that `component` exports the
+/// interface of the world this VM speaks with its types and imports
+/// nothing but that world's types: a VM plugin gets no host authority.
+fn check_world(
+    plugin: &str,
+    engine: &Engine,
+    component: &Component,
+) -> Result<wit::VmPluginPre<MemoryLimits>, PluginError> {
+    let world = |reason: String| PluginError::World {
+        plugin: plugin.to_owned(),
+        reason,
+    };
+    let runtime = format!("flick:vm-plugin/runtime@{INTERFACE_VERSION}");
+    let ty = component.component_type();
+    if ty.get_export(engine, &runtime).is_none() {
+        let exports: Vec<_> = ty
+            .exports(engine)
+            .map(|(name, _)| format!("`{name}`"))
+            .collect();
+        return Err(world(format!(
+            "it exports no `{runtime}`, only [{}]",
+            exports.join(", ")
+        )));
+    }
+    // the world's own types, an interface of no functions, grant nothing
+    let types = format!("flick:vm-plugin/types@{INTERFACE_VERSION}");
+    if let Some((import, _)) = ty.imports(engine).find(|(name, _)| *name != types) {
+        return Err(PluginError::Import {
+            plugin: plugin.to_owned(),
+            import: import.to_owned(),
+        });
+    }
+    let mut linker = Linker::new(engine);
+    linker
+        .instance(&types)
+        .map_err(|e| world(format!("{e:#}")))?;
+    linker
+        .instantiate_pre(component)
+        .and_then(wit::VmPluginPre::new)
+        .map_err(|e| world(format!("{e:#}")))
 }
 
 fn function(f: types::Function) -> Function {
@@ -159,7 +203,22 @@ fn to_wit(value: &PluginValue) -> types::Value {
         PluginValue::Float(v) => types::Value::Float(v),
         PluginValue::Float32(v) => types::Value::Float32(v),
         PluginValue::String(v) => types::Value::String(v),
-        PluginValue::Bytes(v) => types::Value::Bytes(v),
+        PluginValue::Bytes(v) => types::Value::Bytes(to_wit_buffer(v)),
+        PluginValue::OwnedBytes(v) => types::Value::OwnedBytes(to_wit_buffer(v)),
+    }
+}
+
+const fn to_wit_buffer(buffer: Buffer) -> types::Buffer {
+    types::Buffer {
+        handle: buffer.handle,
+        len: buffer.len,
+    }
+}
+
+const fn from_wit_buffer(buffer: types::Buffer) -> Buffer {
+    Buffer {
+        handle: buffer.handle,
+        len: buffer.len,
     }
 }
 
@@ -178,7 +237,8 @@ fn from_wit(value: types::Value) -> PluginValue {
         types::Value::Float(v) => PluginValue::Float(v),
         types::Value::Float32(v) => PluginValue::Float32(v),
         types::Value::String(v) => PluginValue::String(v),
-        types::Value::Bytes(v) => PluginValue::Bytes(v),
+        types::Value::Bytes(v) => PluginValue::Bytes(from_wit_buffer(v)),
+        types::Value::OwnedBytes(v) => PluginValue::OwnedBytes(from_wit_buffer(v)),
     }
 }
 
@@ -195,9 +255,9 @@ impl PluginHost for WasmtimePlugin {
     }
 
     fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        let args: Vec<_> = args.iter().map(to_wit).collect();
-        self.call(|r, s| r.call_invoke_intrinsic(s, name, &args))?
-            .map(from_wit)
+        let wit_args = self.lower(args);
+        let result = self.call(|r, s| r.call_invoke_intrinsic(s, name, &wit_args))?;
+        Ok(self.lift(result?))
     }
 
     fn invoke_host_function(
@@ -205,9 +265,9 @@ impl PluginHost for WasmtimePlugin {
         name: &str,
         args: &[PluginValue],
     ) -> Result<PluginValue, String> {
-        let args: Vec<_> = args.iter().map(to_wit).collect();
-        self.call(|r, s| r.call_invoke_host_function(s, name, &args))?
-            .map(from_wit)
+        let wit_args = self.lower(args);
+        let result = self.call(|r, s| r.call_invoke_host_function(s, name, &wit_args))?;
+        Ok(self.lift(result?))
     }
 
     fn run_pass(&self, name: &str, bytecode: &[u8]) -> Result<Vec<u8>, String> {
@@ -216,5 +276,44 @@ impl PluginHost for WasmtimePlugin {
 
     fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
         self.call(|r, s| r.call_hot_intrinsic_wasm(s, name))
+    }
+
+    fn adopt(&self, bytes: &[u8]) -> Result<Buffer, String> {
+        self.call(|r, s| r.call_adopt(s, bytes))
+            .map(from_wit_buffer)
+    }
+
+    fn take(&self, handle: u32) -> Result<Vec<u8>, String> {
+        self.call(|r, s| r.call_take(s, handle))?
+    }
+
+    fn release(&self, handles: &[u32]) -> Result<(), String> {
+        self.call(|r, s| r.call_release(s, handles))
+    }
+
+    fn copies(&self) -> Copies {
+        self.copies.get()
+    }
+}
+
+impl WasmtimePlugin {
+    /// The arguments of a call as WIT values: each `String` is copied here
+    /// and again by the canonical ABI into the component's memory; `Bytes`
+    /// are already there.
+    fn lower(&self, args: &[PluginValue]) -> Vec<types::Value> {
+        for len in args.iter().filter_map(PluginValue::payload_len) {
+            self.copies.add(2, len);
+        }
+        args.iter().map(to_wit).collect()
+    }
+
+    /// A result, whose `String` the canonical ABI copied out of the
+    /// component's memory.
+    fn lift(&self, result: types::Value) -> PluginValue {
+        let value = from_wit(result);
+        if let Some(len) = value.payload_len() {
+            self.copies.add(1, len);
+        }
+        value
     }
 }

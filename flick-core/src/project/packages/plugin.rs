@@ -5,7 +5,17 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::{Dependency, Fetched, Host, Lock, Source, config, store};
+use super::{Dependency, Fetched, Host, Lock, Packages, Source, config, store};
+
+impl Packages {
+    /// Each library that ships a VM plugin, with its directory, in the
+    /// order of the dependencies.
+    pub fn vm_plugins(&self) -> Vec<(String, PathBuf)> {
+        (self.packages.iter())
+            .filter_map(|p| Some((p.name.clone(), p.vm_plugin.clone()?)))
+            .collect()
+    }
+}
 
 impl Fetched {
     pub(super) fn plugin(

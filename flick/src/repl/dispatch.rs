@@ -103,11 +103,14 @@ where
     // Refresh live terminal width and settings before every phrase.
     state.sync_engine(engine);
     state.last_failed = false;
+    state.last_result = None;
     if trimmed.starts_with(':') {
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
         let outcome = dispatch_command(engine, trimmed, origin, state, stdout, stderr, interrupt)?;
         let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q" | ":tui" | ":debug")
-            && (!matches!(cmd, ":load" | ":edit") || state.last_failed);
+            && (state.last_failed
+                || (!matches!(cmd, ":load" | ":edit")
+                    && session_io::is_replayable_command(trimmed)));
         if record_cmd {
             state.transcript.push(TranscriptEntry {
                 input: trimmed.to_owned(),
@@ -217,25 +220,21 @@ where
             browse_bytecode(engine, rest, state, stdout, stderr, interrupt)
         }
         ":t" | ":type" | ":k" | ":kind" | ":i" | ":info" | ":browse" | ":b" | ":ls" | ":doc"
-        | ":search" | ":js" | ":go" | ":ir" | ":bc" | ":bytecode" => {
+        | ":search" | ":deps" | ":dependents" | ":impact" | ":js" | ":go" | ":ir" | ":bc"
+        | ":bytecode" => {
             let outcome = inspect_command(engine, cmd, rest);
             if screen && page_inspection(&outcome, cmd, state, stdout, stderr, interrupt)? {
                 return Ok(DispatchOutcome::Continue);
             }
             finish_response(engine, outcome, None, state, stdout, stderr)
         }
-        ":fix" => dispatch_fix_command(
+        ":fix" | ":fix!" => dispatch_fix_command(
             engine,
-            FixMode::Confirm,
-            confirm_reader,
-            state,
-            stdout,
-            stderr,
-            interrupt,
-        ),
-        ":fix!" => dispatch_fix_command(
-            engine,
-            FixMode::Force,
+            if cmd == ":fix!" {
+                FixMode::Force
+            } else {
+                FixMode::Confirm
+            },
             confirm_reader,
             state,
             stdout,
@@ -606,6 +605,9 @@ where
             | EngineResponse::UnhandledEffect { .. }
             | EngineResponse::Error { .. }
     );
+    if let EngineResponse::Output { result, .. } = &response {
+        state.last_result.clone_from(result);
+    }
     let last_diags = if state.diagnostics == DiagnosticsFormat::Json
         && matches!(response, EngineResponse::Error { .. })
     {

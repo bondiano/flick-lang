@@ -116,14 +116,9 @@ pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDia
         .iter()
         .map(|d| {
             let (start, end) = d.span.map_or((0, 0), |s| (s.start, s.end));
-            let severity = match d.severity {
-                Severity::Error => "error",
-                Severity::Warning => "warning",
-                Severity::Note => "note",
-            };
             StructuredDiag {
                 code: d.code.to_string(),
-                severity,
+                severity: severity_name(d.severity),
                 message: d.message.clone(),
                 start,
                 end,
@@ -131,6 +126,16 @@ pub fn extract_structured_diags(diagnostics: &[Diagnostic]) -> Vec<StructuredDia
             }
         })
         .collect()
+}
+
+/// The protocol name of a diagnostic severity.
+#[must_use]
+pub const fn severity_name(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+        Severity::Note => "note",
+    }
 }
 
 /// Wall-clock timing breakdown reported for the most recent evaluated phrase.

@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use flick_backend_support::opt::{TransientCaps, TransientPlan};
 use flick_backend_support::reach::{self, Key};
 use flick_ir::Module;
 use flick_pretty::DocumentArena;
@@ -85,6 +86,10 @@ fn go_module_with_mode(input: &Input, module_name: &str, specialized: bool) -> O
     } else {
         super::InitMode::ModuleWhenNonEmpty
     };
+    if specialized {
+        g.transient_plan =
+            TransientPlan::for_module(module, input.builtins, input.lang, TransientCaps::ALL_GO);
+    }
     let order = item_order(module, &items, &index);
     let code = g.module(module, &order);
     diagnostics.extend(g.errors.into_iter().map(|(message, span)| Unsupported {

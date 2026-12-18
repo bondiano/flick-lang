@@ -1,0 +1,3 @@
+(Some 15, Some 3, 3, Some 3, Some 10, None, 3, None, Some 20)
+(None, None, None, None, None, Some 20)
+(-1, 1, None, true, false, -1, true, false)

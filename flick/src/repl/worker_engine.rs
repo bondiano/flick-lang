@@ -8,7 +8,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use flick_core::repl::{
-    PrintOptions, ProjectRevision, ReplCompletion, SearchLimit, SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    SessionPhraseKind,
 };
 
 #[cfg(feature = "vm")]
@@ -20,7 +21,7 @@ use super::engine::{
     CompletionHandle, EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine,
     StructuredDiag, WatchReloadHandle,
 };
-use super::recovery::CommittedPhrase;
+use super::recovery::{CommittedPhrase, SessionLog};
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::worker::SessionWorker;
 use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
@@ -140,6 +141,15 @@ where
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
         self.call_response(&format!(":i {name}"), |reply| WorkerRequest::InfoOf {
+            name: name.to_owned(),
+            reply,
+        })
+    }
+
+    fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        let label = format!("{} {name}", query.command());
+        self.call_response(&label, |reply| WorkerRequest::Dependencies {
+            query,
             name: name.to_owned(),
             reply,
         })
@@ -273,6 +283,11 @@ where
         }
     }
 
+    fn redef_mode(&self) -> RedefMode {
+        self.call_query(|reply| WorkerRequest::RedefMode { reply })
+            .unwrap_or(RedefMode::Shadow)
+    }
+
     fn complete(&self, input: &str, at: u32, dotted: bool) -> Vec<ReplCompletion> {
         complete_via_slot(&self.tx, input, at, dotted)
     }
@@ -298,6 +313,15 @@ where
     fn project_revision(&self) -> ProjectRevision {
         self.call_query(|reply| WorkerRequest::ProjectRevision { reply })
             .unwrap_or(ProjectRevision::NONE)
+    }
+
+    fn check_buffer(&mut self, path: &Path, text: &str) -> Result<CheckedBuffer, String> {
+        self.call_query(|reply| WorkerRequest::CheckBuffer {
+            path: path.to_path_buf(),
+            text: text.to_owned(),
+            reply,
+        })
+        .unwrap_or_else(|| Err("the REPL session worker did not answer".to_owned()))
     }
 
     fn set_module(&mut self, module: &str) -> EngineResponse {
@@ -348,25 +372,60 @@ where
         Some(Arc::new(move |mode| reload_via_slot(&slot, mode)))
     }
 
+    fn supports_redef(&self) -> bool {
+        self.call_query(|reply| WorkerRequest::SupportsRedef { reply })
+            .unwrap_or(false)
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
-        self.call_response(&format!(":redef {decl}"), |reply| WorkerRequest::Redef {
-            decl: decl.to_owned(),
-            reply,
-        })
+        self.last_committed = None;
+        let response =
+            self.call_response(&format!(":redef {decl}"), |reply| WorkerRequest::Redef {
+                decl: decl.to_owned(),
+                reply,
+            });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
     }
 
     fn migrate(&mut self, cell: &str, expr: &str) -> EngineResponse {
-        self.call_response(&format!(":migrate {cell}"), |reply| {
+        self.last_committed = None;
+        let response = self.call_response(&format!(":migrate {cell}"), |reply| {
             WorkerRequest::Migrate {
                 cell: cell.to_owned(),
                 expr: expr.to_owned(),
                 reply,
             }
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(phrase) = self.pull_committed()
+        {
+            self.journal.record(phrase.clone());
+            self.last_committed = Some(phrase);
+        }
+        response
+    }
+
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.call_query(|reply| WorkerRequest::ResolveLoadPath {
+            path: path.to_path_buf(),
+            reply,
         })
+        .unwrap_or_else(|| path.to_path_buf())
     }
 
     fn take_startup_notice(&mut self) -> Option<String> {
         self.call_query(|reply| WorkerRequest::TakeStartupNotice { reply })
+            .flatten()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        self.call_query(|reply| WorkerRequest::TakeStartupError { reply })
             .flatten()
     }
 
@@ -469,12 +528,18 @@ where
     }
 
     fn load_image(&mut self, path: &Path) -> EngineResponse {
-        self.call_response(&format!(":image load {}", path.display()), |reply| {
+        let response = self.call_response(&format!(":image load {}", path.display()), |reply| {
             WorkerRequest::LoadImage {
                 path: path.to_path_buf(),
                 reply,
             }
-        })
+        });
+        if matches!(response, EngineResponse::Output { .. })
+            && let Some(log) = self.session_log_snapshot()
+        {
+            self.sync_journal(log);
+        }
+        response
     }
 
     fn last_diagnostics(&self) -> Vec<StructuredDiag> {
@@ -503,6 +568,11 @@ where
     fn session_history(&self) -> Vec<(usize, String)> {
         self.call_query(|reply| WorkerRequest::SessionHistory { reply })
             .unwrap_or_default()
+    }
+
+    fn session_log_snapshot(&self) -> Option<SessionLog> {
+        self.call_query(|reply| WorkerRequest::SessionLogSnapshot { reply })
+            .flatten()
     }
 
     #[cfg(feature = "vm")]
