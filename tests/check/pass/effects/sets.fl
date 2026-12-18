@@ -54,7 +54,7 @@ let spelled name =
   Log.info name
   Users.find name
 
-merged : String ->{...Orders} String
+merged : String ->Orders String
 let merged name = spelled name
 
 back : String ->{Log, Users, Billing; UserNotFound, InvalidEmail, OrderNotFound} String
@@ -71,7 +71,7 @@ let errors_after n = if n > 0 then Fail.fail InvalidEmail else Fail.fail Boom
 errors_before : Int ->{...UserErrors; Boom} Int
 let errors_before n = errors_after n
 
-only_errors : Int ->{...OnlyErrors} Int
+only_errors : Int ->OnlyErrors Int
 let only_errors _ = Fail.fail Boom
 
 // a set can be taken apart where it is used
@@ -81,7 +81,7 @@ let quiet name = Users.find name
 named_set : String ->{...Quiet; -OrderNotFound} String
 let named_set name = quiet name
 
-no_reads : Int ->{...NoReads} Unit
+no_reads : Int ->NoReads Unit
 let no_reads _ = Billing.charge 0
 
 public : Int ->{; ...Public} Int
@@ -95,10 +95,10 @@ open_errors : String ->{...WithErrors {Boom}} Unit
 let open_errors line = Log.info line
 
 // a function that needs less fits where more is allowed
-each : (String ->{...Orders} String) -> String ->{...Orders} String
+each : (String ->Orders String) -> String ->Orders String
 let each f name = f name
 
-narrow : String ->{...Orders} String
+narrow : String ->Orders String
 let narrow name = each (Users.find _) name
 
 // catching one error leaves the rest of the set
@@ -131,7 +131,7 @@ type alias Reading = {Atom.Read}
 count : Atom.Writable Float
 let count = Atom.make 0
 
-doubled : Unit ->{...Reading} Float
+doubled : Unit ->Reading Float
 let doubled () = Atom.value count * 2
 
 halves : Atom.Atom Float

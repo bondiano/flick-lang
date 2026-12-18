@@ -63,10 +63,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
       - run: just emacs
 
-  # `just unit` in three parts: `flick`'s tests run in the `e2e` profile
-  # (optimized, with debug assertions and overflow checks, sharing the `e2e`
-  # rust-cache) split into two halves; the remaining workspace crates (including
-  # doc-tests and `scaling`) run in `dev` with a cache of their own
+  # Split the optimized CLI tests in half. Run flick-core and the other
+  # workspace crates separately in dev, including doc-tests and scaling.
   test:
     name: test (${{ matrix.part.name }})
     runs-on: ubuntu-26.04
@@ -81,9 +79,13 @@ jobs:
           - name: flick 2/2
             cache-key: e2e
             run: just unit-flick 2/2
+          # Keep the features the two groups used to enable on each other.
+          - name: core
+            cache-key: core
+            run: just unit -p flick-core --features embedded-std,flick-backend-js/component
           - name: crates
             cache-key: crates
-            run: just unit-crates
+            run: just unit-crates --exclude flick-core --features flick-ir/json
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
@@ -183,14 +185,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # the e2e jobs build the same compiler, in the `e2e` profile
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -205,7 +205,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # the e2e jobs build the same compiler, in the `e2e` profile
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
@@ -216,22 +215,17 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
           cache: pnpm
       - run: just e2e-tests
-      - run: just kernel
-      - run: just memory-contract smoke
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: junit-${{ github.job }}
-          path: |
-            target/nextest/ci/junit.xml
-            target/memory-contract/run-*/report.json
+          path: target/nextest/ci/junit.xml
 
   # the cases of tests/run in shards: each runs all its passes, so the
   # comparisons between the targets and profiles of a case stay in one job
@@ -245,7 +239,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # the e2e jobs build the same compiler, in the `e2e` profile
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
@@ -256,7 +249,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -270,11 +262,21 @@ jobs:
         if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
         run: echo 'FLICK_E2E_TS_BUILD_ONLY=1' >> "$GITHUB_ENV"
       - run: just e2e-cases ${{ matrix.shard }}/3
-      # Reuse the prepared compiler and runtimes for the workspace and language checks.
+      # Reuse the prepared compiler and runtimes. The ignored tests alone
+      # can take 70 minutes of the 75 available in e2e-tests.
       - if: matrix.shard == 1
         run: just e2e-js-packages go-test language
       - if: matrix.shard == 1
         run: just bundle-size >> "$GITHUB_STEP_SUMMARY"
+      - if: matrix.shard == 2
+        run: just kernel
+      - if: matrix.shard == 3
+        run: just memory-contract smoke
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() && matrix.shard == 3 }}
+        with:
+          name: memory-contract-smoke
+          path: target/memory-contract/run-*/report.json
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
@@ -324,7 +326,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
-      # the e2e jobs build the same compiler, in the `e2e` profile
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
@@ -335,7 +336,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -461,9 +461,10 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-26.04-arm}
-          - {os: macos-15, name: 'macos-15, 1/3', shard: 1/3}
-          - {os: macos-15, name: 'macos-15, 2/3', shard: 2/3}
-          - {os: macos-15, name: 'macos-15, 3/3', shard: 3/3}
+          # Distribute the once-per-platform checks across the three builds.
+          - {os: macos-15, name: 'macos-15, 1/3', shard: 1/3, checks: go-test}
+          - {os: macos-15, name: 'macos-15, 2/3', shard: 2/3, checks: language-go}
+          - {os: macos-15, name: 'macos-15, 3/3', shard: 3/3, checks: e2e-go-platform}
           # a cold Rust cache costs about 23 minutes of build there; a job
           # that times out never saves the cache, so it would stay cold
           - {os: windows-latest, timeout: 45}
@@ -500,6 +501,5 @@ jobs:
         run: just e2e-go-cases
       # the node half and the comparison of both reports run in `just e2e`;
       # the compiler is the one the step above built for its tests
-      - name: Go runtime, CLI, FFI, non-ASCII project path and language tests
-        if: ${{ !matrix.shard || matrix.shard == '1/3' }}
-        run: just go-test e2e-go-platform language-go
+      - name: Go platform checks
+        run: just ${{ matrix.checks || 'go-test e2e-go-platform language-go' }}

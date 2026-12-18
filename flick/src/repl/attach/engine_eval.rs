@@ -404,11 +404,17 @@ impl AttachReplEngine {
                 EngineResponse::TypedError { stdout, message }
             }
             AttachEvalOutcomeWire::UnhandledEffect { effect, op, stdout } => {
+                let is_service = self.session.is_service(&effect);
                 self.session.rollback_last();
+                let hint = if is_service {
+                    "provide a layer locally around the expression"
+                } else {
+                    "install a handler locally around the expression"
+                };
                 EngineResponse::UnhandledEffect {
                     stdout,
                     effect: format!("{effect}.{op}"),
-                    hint: "install a handler locally around the expression".to_owned(),
+                    hint: hint.to_owned(),
                 }
             }
             AttachEvalOutcomeWire::Interrupted { stdout } => {

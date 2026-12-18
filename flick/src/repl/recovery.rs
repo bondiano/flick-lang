@@ -10,13 +10,22 @@
 //!    marked lost by name in the type environment (keeping `:t` and completion)
 //!    with an actionable `:rerun <N>` hint.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_backend::session::protocol::WireValue;
-use flick_core::repl::{PrintableValue, SessionPhraseKind, TypePrintContext};
+use flick_core::iface::Namespace;
+use flick_core::repl::{
+    PrintableValue, SessionPhraseKind, TypePrintContext, split_redef_migration,
+};
+use flick_core::resolve::declarations;
+use flick_core::source::FileId;
+use flick_core::syntax::kind::SyntaxKind;
+use flick_core::syntax::lexer::lex;
+use flick_core::syntax::parse;
 
+use super::compare::PreambleStep;
 use super::compare::history::LetBangBinder;
 use super::compare::literal::let_declaration_for_binder;
 use super::engine::{EngineResponse, ReplEngine};
@@ -88,6 +97,15 @@ impl SessionLog {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Reconstructs a [`SessionLog`] from pre-numbered entries (such as a
+    /// loaded VM image snapshot), advancing `next_id` past the highest ID.
+    #[cfg(feature = "vm")]
+    #[must_use]
+    pub fn from_entries(entries: Vec<SessionLogEntry>) -> Self {
+        let next_id = entries.iter().map(|entry| entry.id).max().unwrap_or(0);
+        Self { next_id, entries }
     }
 }
 
@@ -176,7 +194,20 @@ pub fn restore_session(engine: &mut dyn ReplEngine, log: &SessionLog) -> Restore
     }
     let no_int = Arc::new(AtomicBool::new(false));
 
-    for entry in log.entries() {
+    let owned_entries;
+    let entries: &[SessionLogEntry] = if !engine.supports_redef()
+        && log
+            .entries()
+            .iter()
+            .any(|e| e.kind == SessionPhraseKind::Redef)
+    {
+        owned_entries = flatten_redef_log(log.entries());
+        &owned_entries
+    } else {
+        log.entries()
+    };
+
+    for entry in entries {
         match entry.kind {
             SessionPhraseKind::Import | SessionPhraseKind::Declaration => {
                 match engine.replay_declaration(entry.id, &entry.source) {
@@ -190,6 +221,14 @@ pub fn restore_session(engine: &mut dyn ReplEngine, log: &SessionLog) -> Restore
                         .push(format!("phrase {} skipped during restore: {err}", entry.id)),
                 }
             }
+            SessionPhraseKind::Redef => match engine.redef(&entry.source) {
+                EngineResponse::Output { .. } => report.declarations += 1,
+                other => report.warnings.push(format!(
+                    "phrase {} (`:redef`) skipped during restore: {}",
+                    entry.id,
+                    response_summary(&other)
+                )),
+            },
             SessionPhraseKind::Handle => match engine.handle(&entry.source, Arc::clone(&no_int)) {
                 EngineResponse::Output { .. } => report.declarations += 1,
                 other => report.warnings.push(format!(
@@ -340,4 +379,201 @@ pub fn printable_to_wire_value(value: &PrintableValue) -> WireValue {
         PrintableValue::Cycle => WireValue::Cycle,
         PrintableValue::Ellipsis => WireValue::Ellipsis,
     }
+}
+
+#[derive(Debug, Clone)]
+enum FlattenedSlot<T> {
+    Decl {
+        defined: BTreeSet<String>,
+        refs: BTreeSet<String>,
+        payload: T,
+    },
+    Other {
+        defined: BTreeSet<String>,
+        payload: T,
+    },
+}
+
+fn extract_decl_def_and_refs(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
+    let file = FileId::new(0);
+    let parsed = parse(source, file);
+    let defined: BTreeSet<String> = declarations(&parsed.tree, source, file)
+        .into_iter()
+        .filter(|d| matches!(d.namespace, Namespace::Value | Namespace::Type))
+        .map(|d| d.name)
+        .collect();
+    let (tokens, _) = lex(source, file);
+    let mut refs: BTreeSet<String> = tokens
+        .into_iter()
+        .filter(|t| matches!(t.kind, SyntaxKind::Ident | SyntaxKind::Con))
+        .map(|t| source[t.start as usize..t.end as usize].to_owned())
+        .collect();
+    for name in &defined {
+        refs.remove(name);
+    }
+    (defined, refs)
+}
+
+fn apply_redef_slot<T: Clone>(
+    out: &mut Vec<FlattenedSlot<T>>,
+    raw_source: &str,
+    make_decl: impl FnOnce(String) -> T,
+    replace_source: impl FnOnce(&mut T, String),
+) {
+    let decl_src = split_redef_migration(raw_source).0.trim();
+    let (redef_defined, redef_refs) = extract_decl_def_and_refs(decl_src);
+
+    let prior_pos = if redef_defined.is_empty() {
+        None
+    } else {
+        out.iter().rposition(|slot| match slot {
+            FlattenedSlot::Decl { defined, .. } => defined == &redef_defined,
+            FlattenedSlot::Other { .. } => false,
+        })
+    };
+
+    let can_replace_in_place = prior_pos.is_some_and(|pos| {
+        !out[(pos + 1)..].iter().any(|slot| {
+            let defs = match slot {
+                FlattenedSlot::Decl { defined, .. } | FlattenedSlot::Other { defined, .. } => {
+                    defined
+                }
+            };
+            defs.iter().any(|name| redef_refs.contains(name))
+        })
+    });
+
+    if let Some(pos) = prior_pos
+        && can_replace_in_place
+    {
+        if let FlattenedSlot::Decl { refs, payload, .. } = &mut out[pos] {
+            replace_source(payload, decl_src.to_owned());
+            *refs = redef_refs;
+        }
+        return;
+    }
+
+    let start_scan = prior_pos.map_or(0, |p| p + 1);
+    let mut latest_definer: BTreeMap<String, usize> = BTreeMap::new();
+    for (idx, slot) in out.iter().enumerate() {
+        let defs = match slot {
+            FlattenedSlot::Decl { defined, .. } | FlattenedSlot::Other { defined, .. } => defined,
+        };
+        for name in defs {
+            latest_definer.insert(name.clone(), idx);
+        }
+    }
+
+    let mut dirty = redef_defined.clone();
+    let mut to_reemit: Vec<FlattenedSlot<T>> = Vec::new();
+    for (idx, slot) in out.iter().enumerate().skip(start_scan) {
+        if let FlattenedSlot::Decl { defined, refs, .. } = slot {
+            let is_live = defined
+                .iter()
+                .any(|name| latest_definer.get(name).copied() == Some(idx));
+            if is_live && refs.iter().any(|r| dirty.contains(r)) {
+                to_reemit.push(slot.clone());
+                dirty.extend(defined.iter().cloned());
+            }
+        }
+    }
+
+    out.push(FlattenedSlot::Decl {
+        defined: redef_defined,
+        refs: redef_refs,
+        payload: make_decl(decl_src.to_owned()),
+    });
+    out.extend(to_reemit);
+}
+
+/// Resolves `SessionPhraseKind::Redef` entries into shadow-replayable
+/// `Declaration` entries for backends that do not natively support `:redef`.
+fn flatten_redef_log(entries: &[SessionLogEntry]) -> Vec<SessionLogEntry> {
+    let mut out: Vec<FlattenedSlot<SessionLogEntry>> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        match entry.kind {
+            SessionPhraseKind::Declaration => {
+                let (defined, refs) = extract_decl_def_and_refs(&entry.source);
+                out.push(FlattenedSlot::Decl {
+                    defined,
+                    refs,
+                    payload: entry.clone(),
+                });
+            }
+            SessionPhraseKind::Redef => {
+                let id = entry.id;
+                apply_redef_slot(
+                    &mut out,
+                    &entry.source,
+                    |source| SessionLogEntry {
+                        id,
+                        kind: SessionPhraseKind::Declaration,
+                        source,
+                        let_bang_binders: Vec::new(),
+                    },
+                    |slot_entry, new_src| slot_entry.source = new_src,
+                );
+            }
+            SessionPhraseKind::LetBang => {
+                let defined = entry
+                    .let_bang_binders
+                    .iter()
+                    .map(|b| b.name.clone())
+                    .collect();
+                out.push(FlattenedSlot::Other {
+                    defined,
+                    payload: entry.clone(),
+                });
+            }
+            SessionPhraseKind::Import
+            | SessionPhraseKind::Handle
+            | SessionPhraseKind::Provide
+            | SessionPhraseKind::Expression => {
+                out.push(FlattenedSlot::Other {
+                    defined: BTreeSet::new(),
+                    payload: entry.clone(),
+                });
+            }
+        }
+    }
+    out.into_iter()
+        .map(|slot| match slot {
+            FlattenedSlot::Decl { payload, .. } | FlattenedSlot::Other { payload, .. } => payload,
+        })
+        .collect()
+}
+
+/// Resolves [`PreambleStep::Redef`] steps into shadow-replayable
+/// [`PreambleStep::Decl`] steps for non-VM `:compare` backends.
+#[must_use]
+pub fn flatten_redef_preamble(steps: &[PreambleStep]) -> Vec<PreambleStep> {
+    let mut out: Vec<FlattenedSlot<PreambleStep>> = Vec::with_capacity(steps.len());
+    for step in steps {
+        match step {
+            PreambleStep::Decl(src) => {
+                let (defined, refs) = extract_decl_def_and_refs(src);
+                out.push(FlattenedSlot::Decl {
+                    defined,
+                    refs,
+                    payload: step.clone(),
+                });
+            }
+            PreambleStep::Redef(src) => {
+                apply_redef_slot(&mut out, src, PreambleStep::Decl, |slot_step, new_src| {
+                    *slot_step = PreambleStep::Decl(new_src);
+                });
+            }
+            PreambleStep::Handle(_) | PreambleStep::Provide(_) => {
+                out.push(FlattenedSlot::Other {
+                    defined: BTreeSet::new(),
+                    payload: step.clone(),
+                });
+            }
+        }
+    }
+    out.into_iter()
+        .map(|slot| match slot {
+            FlattenedSlot::Decl { payload, .. } | FlattenedSlot::Other { payload, .. } => payload,
+        })
+        .collect()
 }

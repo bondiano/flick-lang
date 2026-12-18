@@ -83,7 +83,7 @@ fn emit_value(
             if rendered.is_empty() {
                 Ok("{}".to_owned())
             } else {
-                Ok(format!("{{ {} }}", rendered.join(", ")))
+                Ok(format!("{{ {} }}", rendered.join("; ")))
             }
         }
         PrintableValue::Constructor { name, fields } => {

@@ -52,7 +52,7 @@ fn kind_signature(p: &mut Parser, m: Marker, modified: bool) {
         );
     }
     p.bump();
-    types::type_(p);
+    types::kind(p);
     p.complete(m, K::KindSignature);
 }
 

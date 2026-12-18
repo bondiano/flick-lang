@@ -24,7 +24,6 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::DebugCommand;
 use super::engine::{
     EngineResponse, FixPreview, ReloadMode, ReloadOutcome, ReplEngine, StructuredDiag,
-    extract_structured_diags,
 };
 use super::output::DEFAULT_MAX_VALUE_BYTES;
 use super::recovery::CommittedPhrase;
@@ -111,35 +110,14 @@ impl ReplEngine for VmReplEngine {
         }
         let plan = match self.session.enter(input) {
             Ok(accepted) => VmPhrasePlan::from_accepted(accepted),
-            Err(diagnostics) => {
-                self.last_diagnostics = extract_structured_diags(&diagnostics);
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
 
         if let Some(err_resp) = self.check_vm_lost_binding(&plan.compilation, &plan.module) {
             return err_resp;
         }
-        if let Some(lb) = plan.let_bang {
-            let resp = self.eval_let_bang(
-                &plan.module,
-                &lb,
-                &plan.compilation,
-                plan.is_task,
-                plan.err_type,
-                &interrupt,
-            );
-            if matches!(resp, EngineResponse::Output { .. }) {
-                self.register_repl_exports(&plan.module, &plan.phrase_names, &plan.phrase_iface);
-                self.project_state
-                    .let_bang_sources
-                    .insert(plan.module.clone(), input.to_owned());
-                self.record_vm_let_bang(plan.module, input, &plan.type_ctx, plan.let_bang_binders);
-            }
-            resp
+        if let Some(lb) = plan.let_bang.clone() {
+            self.eval_vm_let_bang(plan, &lb, input, &interrupt)
         } else if plan.expression {
             self.eval_vm_expression(plan, input, interrupt)
         } else {
@@ -162,17 +140,13 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn spawn_bg(&mut self, expr: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         if let Some(refused) = self.refuse_while_paused() {
             return refused;
         }
         let accepted = match self.session.enter_bg(expr) {
             Ok(accepted) => accepted,
-            Err(diagnostics) => {
-                return EngineResponse::Error {
-                    stdout: String::new(),
-                    message: self.render_diagnostics(&diagnostics),
-                };
-            }
+            Err(diagnostics) => return self.diagnostics_error(&diagnostics),
         };
         let module = accepted.phrase.module.clone();
         let entry = MemoryName::new(&module, &accepted.global_name);
@@ -242,71 +216,62 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn type_of(&mut self, expr: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.type_of_expr(expr) {
             Ok(ty) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(show_signature(&ty)),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn kind_of(&mut self, ty: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.kind_report(ty) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn info_of(&mut self, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.info_of(name) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn dependencies(&mut self, query: DependencyQuery, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.dependencies(query, name) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn browse(&mut self, module: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.browse_module(module) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn list_scope(&mut self, query: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         EngineResponse::Output {
             stdout: String::new(),
             result: Some(self.session.list_scope(query)),
@@ -314,29 +279,25 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn doc_of(&mut self, name: &str) -> EngineResponse {
+        self.last_diagnostics.clear();
         let options = self.print_options;
         match self.session.doc_of(name, &options) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
     fn search(&mut self, query: &str, limit: SearchLimit) -> EngineResponse {
+        self.last_diagnostics.clear();
         match self.session.search_formatted(query, limit) {
             Ok(text) => EngineResponse::Output {
                 stdout: String::new(),
                 result: Some(text),
             },
-            Err(diagnostics) => EngineResponse::Error {
-                stdout: String::new(),
-                message: self.render_diagnostics(&diagnostics),
-            },
+            Err(diagnostics) => self.diagnostics_error(&diagnostics),
         }
     }
 
@@ -346,6 +307,7 @@ impl ReplEngine for VmReplEngine {
         expr: &str,
         options: CodeViewOptions,
     ) -> EngineResponse {
+        self.last_diagnostics.clear();
         render_code_view(
             &mut self.session,
             kind,
@@ -443,6 +405,10 @@ impl ReplEngine for VmReplEngine {
         self.session.tracked_file_paths()
     }
 
+    fn supports_redef(&self) -> bool {
+        true
+    }
+
     fn redef(&mut self, decl: &str) -> EngineResponse {
         if let Some(refused) = self.refuse_while_paused() {
             return refused;
@@ -457,8 +423,19 @@ impl ReplEngine for VmReplEngine {
         self.migrate_impl(cell, expr)
     }
 
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        self.resolve_load_path_buf(path)
+    }
+
     fn take_startup_notice(&mut self) -> Option<String> {
         self.project_state.startup_notice.take()
+    }
+
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
+        let msg = self.project_state.startup_error.take()?;
+        let fatal = self.project_state.startup_fatal;
+        self.project_state.startup_fatal = false;
+        Some((msg, fatal))
     }
 
     fn take_last_committed_phrase(&mut self) -> Option<CommittedPhrase> {
@@ -534,12 +511,22 @@ impl ReplEngine for VmReplEngine {
     }
 
     fn complete_pending(&self, input: &str, at: u32) -> Vec<ReplCompletion> {
-        let dotted = input[..(at as usize).min(input.len())].ends_with('.');
-        self.session.complete_pending(input, at, dotted)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        let dotted = input[..idx].ends_with('.');
+        self.session
+            .complete_pending(input, u32::try_from(idx).unwrap_or(u32::MAX), dotted)
     }
 
     fn hover_pending(&self, input: &str, at: u32) -> Option<(String, (u32, u32))> {
-        self.session.hover_pending(input, at)
+        let mut idx = (at as usize).min(input.len());
+        while idx > 0 && !input.is_char_boundary(idx) {
+            idx -= 1;
+        }
+        self.session
+            .hover_pending(input, u32::try_from(idx).unwrap_or(u32::MAX))
     }
 
     fn session_history(&self) -> Vec<(usize, String)> {
@@ -548,6 +535,10 @@ impl ReplEngine for VmReplEngine {
             .iter()
             .map(|p| (p.id, p.source.clone()))
             .collect()
+    }
+
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        Some(self.vm_session_log_snapshot())
     }
 
     fn debug_action(&mut self, action: super::tui::DebugAction) -> super::tui::DebugReply {
@@ -560,6 +551,10 @@ impl ReplEngine for VmReplEngine {
 
     fn debug_location(&self) -> Option<String> {
         self.host.debug_location().map(str::to_owned)
+    }
+
+    fn defers_timeout_until_execution(&self) -> bool {
+        true
     }
 
     fn shutdown(&mut self) -> Result<(), String> {

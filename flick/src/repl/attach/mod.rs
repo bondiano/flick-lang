@@ -53,6 +53,7 @@ pub fn run_attach_repl(
             keep_going: options.keep_going,
             color,
             timeout: Some(DEFAULT_EVAL_TIMEOUT),
+            diagnostics: global.diagnostics,
         };
         finish_summary(run_eval_phrases(
             &mut engine,
@@ -73,6 +74,7 @@ pub fn run_attach_repl(
             project_root,
             color,
             watch: false,
+            diagnostics: global.diagnostics,
         };
         match editor::run_interactive_loop(
             &mut engine,
@@ -94,6 +96,7 @@ pub fn run_attach_repl(
             keep_going: options.keep_going,
             color,
             timeout: None,
+            diagnostics: global.diagnostics,
         };
         finish_summary(run_loop(
             &mut engine,

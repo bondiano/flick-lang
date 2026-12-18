@@ -34,6 +34,9 @@ impl VmReplEngine {
     }
 
     fn start_debug_expression(&mut self, expr: &str) -> DebugReply {
+        if self.host.is_paused() {
+            return Err(super::vm_breakpoints::PAUSED.to_owned());
+        }
         if self.debug_task.is_some() {
             return Err("a debugger expression is already active".to_owned());
         }
@@ -94,7 +97,7 @@ impl VmReplEngine {
                     .session_mut()
                     .close_debug_eval(None, &task.module)
                     .map_err(|error| error.to_string())?;
-                Ok(DebugState::Finished(map_vm_outcome(outcome)))
+                Ok(DebugState::Finished(map_vm_outcome(outcome, &self.session)))
             }
         }
     }

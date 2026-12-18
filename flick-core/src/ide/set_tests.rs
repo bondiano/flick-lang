@@ -15,6 +15,9 @@ type alias Held = {Log; Boom}
 
 run : String ->{...Held} Unit
 let run text = Log.line text
+
+short : String ->Held Unit
+let short text = Log.line text
 ";
     let f = fixture_of(&[("src/App/Sets.fl", source)]);
     let ide = f.ide();
@@ -27,6 +30,8 @@ let run text = Log.line text
         function.contains("run : String ->{...Held} Unit"),
         "{function}"
     );
+    let (short, _) = ide.hover(file, at("short :") + 1).expect("short hover");
+    assert!(short.contains("short : String ->Held Unit"), "{short}");
 }
 
 #[test]

@@ -54,10 +54,10 @@ test: unit feature-test
 unit *packages="--workspace --exclude flick-model":
     cargo test {{packages}}
 
-# The non-`flick`, non-model workspace crates as CI runs them
-unit-crates:
+# CI runs flick-core separately. Without arguments, include it as before.
+unit-crates *args:
     rm -f target/tmp/effect-coverage.md
-    just unit --workspace --exclude flick-model --exclude flick
+    just unit --workspace --exclude flick-model --exclude flick {{args}}
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
@@ -84,8 +84,10 @@ model: model-vm model-reference
 model-vm:
     cargo test -p flick-vm -- --include-ignored
 
+# The full model corpus can take an hour unoptimized. The e2e profile
+# keeps debug assertions and overflow checks enabled.
 model-reference:
-    cargo test -p flick-model -- --include-ignored
+    cargo test --profile e2e -p flick-model -- --include-ignored
 
 # Regenerate the schemes of the language package and of std (formal/Formal/Elab/{Prelude,Std}Schemes.lean) and their elision (formal/Formal/Live/Elide{,Std}Schemes.lean) from the checker
 formal-schemes:
@@ -198,13 +200,18 @@ e2e-go-platform:
 # The compiler in the `e2e` profile, built as a dependency of its own tests:
 # their dev-dependencies turn on features of the compiler's crates, so a plain
 # `cargo build -p flick` is another build, which the suites would then redo
-e2e-compiler:
+e2e-cli:
     cargo build -p flick --profile e2e --test e2e
+
+e2e-compiler: e2e-cli
     cargo build -p flick-vm --profile e2e --bin flick-vm
 
 # What the e2e suites run against: the compiler in the `e2e` profile, the JS
 # packages, the runtime and the `.d.ts` importer
-e2e-prepare: e2e-compiler
+e2e-prepare: e2e-compiler e2e-js-prepare
+
+# The docs exercise the browser VM and only need the native CLI.
+e2e-js-prepare: e2e-cli
     pnpm install --frozen-lockfile
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
@@ -217,10 +224,12 @@ e2e-js: e2e-js-packages e2e-docs
 
 # Test every workspace package outside docs, whose tests need the browser WASM builds.
 e2e-js-packages: e2e-prepare
-    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --workspace-concurrency=1 test
+    # Avoid competing test files during the runtime's wall-clock scheduler checks.
+    FLICK_BIN={{flick}} pnpm -C runtime test --test-concurrency=1
+    FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
 
 # Check the full JS workspace, then test the docs package and built site.
-e2e-docs: docs-wasm e2e-prepare
+e2e-docs: docs-wasm e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint

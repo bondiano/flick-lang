@@ -1,0 +1,13 @@
+run : A ->EvalEffects B
+//      ^ operator
+//        ^ type
+//                    ^ type
+read : A ->Sets.Held (List B)
+//       ^ operator
+//         ^ type
+//             ^ operator
+//              ^ type
+//                    ^ type
+let wrap = fun x ->Some x
+//               ^ operator
+//                 ^ type

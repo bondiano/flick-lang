@@ -3,10 +3,12 @@
 //! Keeps the line loop and session commands independent of any execution
 //! backend so VM and component engines plug in behind one trait.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use flick_core::repl::{
@@ -21,7 +23,7 @@ use super::config::{RedefMode, ReplayEffectsPolicy};
 use super::debug_command::{DebugCommand, NEEDS_VM};
 pub use super::engine_types::{
     CompletionHandle, EngineResponse, FixPreview, PhraseTiming, ReloadMode, ReloadOutcome,
-    StructuredDiag, WatchReloadHandle, extract_structured_diags, severity_name,
+    StructuredDiag, WatchReloadHandle, extract_structured_diags_with_sources, severity_name,
 };
 use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
@@ -120,6 +122,14 @@ pub trait ReplEngine {
 
     /// Updates the per-phrase evaluation timeout (`None` disables timeouts).
     fn set_timeout(&mut self, _timeout: Option<Duration>) {}
+
+    /// Whether this engine calls [`notify_execution_start`] once compilation
+    /// and lowering finish, deferring the `:set timeout` deadline until runtime
+    /// execution begins.
+    #[cfg_attr(not(any(feature = "vm", test)), allow(dead_code))]
+    fn defers_timeout_until_execution(&self) -> bool {
+        false
+    }
 
     /// Updates the policy for re-executing non-serializable `let!` effects on replay backends.
     fn set_replay_effects(&mut self, _policy: ReplayEffectsPolicy) {}
@@ -315,6 +325,11 @@ pub trait ReplEngine {
         None
     }
 
+    /// Returns `true` when this engine natively supports live `:redef` swaps.
+    fn supports_redef(&self) -> bool {
+        false
+    }
+
     /// Hot-swaps an existing definition in place (`:redef <decl> [with <fn>]`).
     fn redef(&mut self, decl: &str) -> EngineResponse {
         EngineResponse::Error {
@@ -331,8 +346,20 @@ pub trait ReplEngine {
         }
     }
 
+    /// Resolves a user-supplied `:load <path>` against the active project root
+    /// and launch working directory.
+    fn resolve_load_path(&self, path: &Path) -> PathBuf {
+        path.to_path_buf()
+    }
+
     /// Optional one-line startup banner or warning produced when auto-loading a project.
     fn take_startup_notice(&mut self) -> Option<String> {
+        None
+    }
+
+    /// Optional startup error diagnostic `(rendered, fatal)` produced when
+    /// project manifest discovery or initial project compilation failed.
+    fn take_startup_error(&mut self) -> Option<(String, bool)> {
         None
     }
 
@@ -416,6 +443,12 @@ pub trait ReplEngine {
         Vec::new()
     }
 
+    /// Returns a full replayable [`super::recovery::SessionLog`] snapshot of
+    /// the active engine (used to resync host/worker journals after `:image load`).
+    fn session_log_snapshot(&self) -> Option<super::recovery::SessionLog> {
+        None
+    }
+
     /// Performs one bounded operation on the interactive bytecode debugger.
     #[cfg(feature = "vm")]
     fn debug_action(&mut self, _action: super::tui::DebugAction) -> super::tui::DebugReply {
@@ -440,4 +473,46 @@ pub trait ReplEngine {
 
     /// Stops any running background jobs and verifies clean teardown.
     fn shutdown(&mut self) -> Result<(), String>;
+}
+
+thread_local! {
+    static EXECUTION_START_TX: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
+}
+
+/// RAII scope holding the worker's execution-start channel on the current
+/// thread. Dropping the guard without calling [`notify_execution_start`]
+/// closes the channel so the caller knows the request finished before runtime
+/// execution began.
+#[cfg(any(feature = "vm", test))]
+pub(super) struct ExecutionStartGuard {
+    prev: Option<Sender<()>>,
+}
+
+#[cfg(any(feature = "vm", test))]
+impl ExecutionStartGuard {
+    pub(super) fn enter(tx: Option<Sender<()>>) -> Self {
+        let prev = EXECUTION_START_TX.with(|slot| slot.replace(tx));
+        Self { prev }
+    }
+}
+
+#[cfg(any(feature = "vm", test))]
+impl Drop for ExecutionStartGuard {
+    fn drop(&mut self) {
+        let prev = self.prev.take();
+        EXECUTION_START_TX.with(|slot| {
+            let _ = slot.replace(prev);
+        });
+    }
+}
+
+/// Signals an enclosing [`super::worker::SessionWorker`] that compilation and
+/// lowering are done and runtime execution is starting, so `:set timeout`
+/// begins counting now.
+pub(super) fn notify_execution_start() {
+    EXECUTION_START_TX.with(|slot| {
+        if let Some(tx) = slot.borrow_mut().take() {
+            let _ = tx.send(());
+        }
+    });
 }

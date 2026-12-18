@@ -54,7 +54,10 @@ pub fn parse_listen_target(raw: &str) -> ListenTarget {
     if trimmed.eq_ignore_ascii_case("tcp") {
         return ListenTarget::Tcp("127.0.0.1:0".to_owned());
     }
-    if let Some(addr) = trimmed.strip_prefix("tcp:") {
+    if let Some(addr) = trimmed
+        .strip_prefix("tcp://")
+        .or_else(|| trimmed.strip_prefix("tcp:"))
+    {
         let addr = addr.trim();
         let bind = if addr.is_empty() {
             "127.0.0.1:0".to_owned()

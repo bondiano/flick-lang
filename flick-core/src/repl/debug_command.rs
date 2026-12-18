@@ -81,16 +81,30 @@ fn parse_target(rest: &str) -> Result<BreakTarget, String> {
     if rest == "error" {
         return Ok(BreakTarget::Error);
     }
-    if let Some(operation) = rest.strip_prefix("op ") {
-        let (effect, op) = operation.trim().rsplit_once('.').ok_or(USAGE)?;
+    if let Some(operation) = rest
+        .strip_prefix("op")
+        .and_then(|tail| tail.strip_prefix(char::is_whitespace))
+    {
+        let operation = operation.trim();
+        let (effect, op) = operation.rsplit_once('.').ok_or(USAGE)?;
+        if effect.is_empty()
+            || op.is_empty()
+            || effect.contains(char::is_whitespace)
+            || op.contains(char::is_whitespace)
+            || effect.split('.').any(str::is_empty)
+        {
+            return Err(USAGE.to_owned());
+        }
         return Ok(BreakTarget::Operation {
             effect: effect.to_owned(),
             op: op.to_owned(),
         });
     }
-    if let Some((file, line)) = rest.rsplit_once(':')
-        && let Ok(line) = line.parse()
-    {
+    if let Some((file, line)) = rest.rsplit_once(':') {
+        let line: u32 = line.parse().map_err(|_| USAGE)?;
+        if file.is_empty() || line == 0 {
+            return Err(USAGE.to_owned());
+        }
         return Ok(BreakTarget::Line {
             file: file.to_owned(),
             line,
@@ -145,5 +159,27 @@ mod tests {
         assert!(parsed(":frame x").is_err());
         assert!(parsed(":break").is_err());
         assert!(parse(":type", "x").is_none());
+    }
+
+    #[test]
+    fn rejects_malformed_operation_and_line_break_targets() {
+        let parsed = |input: &str| {
+            let (cmd, rest) = input.split_once(' ').unwrap_or((input, ""));
+            parse(cmd, rest).expect("a debugger command")
+        };
+        for bad in [
+            ":break op .foo",
+            ":break op Foo.",
+            ":break op .",
+            ":break op A..b",
+            ":break op .A.b",
+            ":break op Foo bar.baz",
+            ":break op Foo.bar baz",
+            ":break :10",
+            ":break foo.fl:0",
+            ":break foo.fl:abc",
+        ] {
+            assert!(parsed(bad).is_err(), "expected `{bad}` to be rejected");
+        }
     }
 }

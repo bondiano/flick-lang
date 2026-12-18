@@ -204,3 +204,77 @@ totl + 1
         "unsafe fix must NEVER be auto-applied or evaluated:\n{out_text}"
     );
 }
+
+#[test]
+fn repl_diagnostics_json_emits_ndjson_diagnostics_for_type_and_runtime_errors() {
+    let out = run_repl_with(
+        &["--diagnostics", "json", "repl", "--eval", r#"1 + "a""#],
+        &[("NO_COLOR", "1")],
+        "",
+    );
+    assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
+    let err = stderr(&out);
+    let lines: Vec<&str> = err.lines().filter(|l| !l.trim().is_empty()).collect();
+    assert!(!lines.is_empty(), "expected NDJSON diagnostic on stderr");
+    let first: serde_json::Value =
+        serde_json::from_str(lines[0]).unwrap_or_else(|e| panic!("invalid JSON: {e}\n{err}"));
+    assert_eq!(first["schema-version"], 1);
+    assert_eq!(first["type"], "diagnostic");
+    assert_eq!(first["code"], "FLICK-T003");
+    assert_eq!(first["severity"], "error");
+    assert_eq!(first["path"], "<repl:1>");
+    assert_eq!(first["range"]["start"], 4);
+    assert_eq!(first["range"]["end"], 7);
+    assert!(
+        first["message"].as_str().is_some_and(|m| !m.is_empty()),
+        "expected non-empty message: {first}"
+    );
+
+    // Command errors also emit valid NDJSON diagnostics.
+    let cmd_out = run_repl_with(
+        &["--diagnostics", "json", "repl", "--eval", ":bogus"],
+        &[("NO_COLOR", "1")],
+        "",
+    );
+    assert_eq!(cmd_out.status.code(), Some(1));
+    let cmd_err = stderr(&cmd_out);
+    let cmd_json: serde_json::Value = serde_json::from_str(cmd_err.trim())
+        .unwrap_or_else(|e| panic!("invalid JSON for command error: {e}\n{cmd_err}"));
+    assert_eq!(cmd_json["schema-version"], 1);
+    assert_eq!(cmd_json["type"], "diagnostic");
+    assert_eq!(cmd_json["severity"], "error");
+    assert!(
+        cmd_json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("unknown command")),
+        "{cmd_json}"
+    );
+
+    // Unhandled effect runtime errors also emit valid NDJSON diagnostics.
+    let eff_out = run_repl_with(
+        &[
+            "--diagnostics",
+            "json",
+            "repl",
+            "--eval",
+            "effect Ask = ask : Unit ->{} Int",
+            "--eval",
+            "Ask.ask ()",
+        ],
+        &[("NO_COLOR", "1")],
+        "",
+    );
+    assert_eq!(eff_out.status.code(), Some(1));
+    let eff_err = stderr(&eff_out);
+    let eff_json: serde_json::Value = serde_json::from_str(eff_err.trim())
+        .unwrap_or_else(|e| panic!("invalid JSON for unhandled effect: {e}\n{eff_err}"));
+    assert_eq!(eff_json["schema-version"], 1);
+    assert_eq!(eff_json["type"], "diagnostic");
+    assert_eq!(eff_json["severity"], "error");
+    assert!(
+        eff_json["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("unhandled effect")),
+        "{eff_json}"
+    );
+}

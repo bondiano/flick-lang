@@ -29,6 +29,12 @@ pub enum ActivePhrase {
         type_ctx: TypePrintContext,
         limits: PrintLimits,
     },
+    /// Declaration phrase started with [`ReplHost::start_declarations`].
+    Declarations {
+        module: String,
+        remaining: Vec<Name>,
+        stdout: String,
+    },
     /// `let!` phrase started with [`ReplHost::start_let_bang`].
     LetBang {
         module: String,
@@ -36,6 +42,15 @@ pub enum ActivePhrase {
         binders: Vec<Name>,
         limits: PrintLimits,
     },
+}
+
+/// Inputs for starting a cooperative declaration phrase via
+/// [`ReplHost::start_declarations`].
+pub struct StartDeclarations<'a> {
+    pub program: &'a Program,
+    pub module: String,
+    pub entries: &'a [Name],
+    pub root: Option<&'a Name>,
 }
 
 /// Inputs for synchronous expression evaluation via [`ReplHost::eval_expression`].
@@ -219,6 +234,33 @@ impl ReplHost {
         Ok(())
     }
 
+    /// Starts cooperative execution of a declaration phrase.
+    ///
+    /// Returns `Ok(true)` if an active evaluation was started and must be
+    /// driven via [`Self::step_phrase`], or `Ok(false)` if no value globals
+    /// were present to initialize (already complete).
+    pub fn start_declarations(&mut self, req: StartDeclarations<'_>) -> Result<bool, EvalOutcome> {
+        let Some(remaining) = self.session.start_eval_repl_declarations(
+            req.program,
+            &req.module,
+            req.entries,
+            req.root,
+        )?
+        else {
+            return Ok(false);
+        };
+        self.debugger.begin_phrase();
+        if self.debugging() {
+            self.session.debug_active_eval(StepMode::Continue);
+        }
+        self.active = Some(ActivePhrase::Declarations {
+            module: req.module,
+            remaining,
+            stdout: String::new(),
+        });
+        Ok(true)
+    }
+
     /// Starts cooperative execution of a `let!` phrase.
     pub fn start_let_bang(&mut self, req: StartLetBang<'_>) -> Result<(), EvalOutcome> {
         self.session.start_eval_repl_let_bang(
@@ -230,6 +272,9 @@ impl ReplHost {
             req.await_task,
         )?;
         self.debugger.begin_phrase();
+        if self.debugging() {
+            self.session.debug_active_eval(StepMode::Continue);
+        }
         self.active = Some(ActivePhrase::LetBang {
             module: req.module,
             val_entry: req.val_entry,
@@ -251,6 +296,11 @@ impl ReplHost {
                 type_ctx,
                 limits,
             } => self.step_expression(fuel, show_entry, value_type, type_ctx, limits),
+            ActivePhrase::Declarations {
+                module,
+                remaining,
+                stdout,
+            } => self.step_declarations(fuel, module, remaining, stdout),
             ActivePhrase::LetBang {
                 module,
                 val_entry,
@@ -285,8 +335,14 @@ impl ReplHost {
     /// Abandons the active cooperative phrase, running LIFO scope finalizers
     /// cleanly and stripping stdout already emitted at earlier debugger stops.
     pub fn abandon(&mut self) -> EvalOutcome {
-        self.active = None;
+        let prior_stdout = match self.active.take() {
+            Some(ActivePhrase::Declarations { stdout, .. }) => stdout,
+            _ => String::new(),
+        };
         let mut outcome = self.session.abandon();
+        if !prior_stdout.is_empty() {
+            prepend_stdout(&mut outcome, &prior_stdout);
+        }
         self.debugger.finish_outcome(&mut outcome);
         outcome
     }
@@ -307,6 +363,25 @@ impl ReplHost {
     #[must_use]
     pub fn active_stderr(&self) -> Option<&str> {
         self.session.active_stderr()
+    }
+
+    fn check_active_stop(&mut self, fuel_used: u64, prior_stdout: &str) -> ReplHostStep {
+        let stop = self.session.active_stop().cloned();
+        let snapshot = stop
+            .as_ref()
+            .and_then(|_| self.session.active_debug_snapshot(0));
+        match (stop, snapshot) {
+            (Some(stop), Some(snapshot)) => {
+                let current = self.session.active_stdout().unwrap_or_default();
+                let stdout = if prior_stdout.is_empty() {
+                    current.to_owned()
+                } else {
+                    format!("{prior_stdout}{current}")
+                };
+                ReplHostStep::Stopped(self.debugger.record_stop(&stop, &snapshot, &stdout))
+            }
+            _ => ReplHostStep::Yielded { fuel_used },
+        }
     }
 
     fn step_expression(
@@ -331,17 +406,7 @@ impl ReplHost {
                     type_ctx,
                     limits,
                 });
-                let stop = self.session.active_stop().cloned();
-                let snapshot = stop
-                    .as_ref()
-                    .and_then(|_| self.session.active_debug_snapshot(0));
-                match (stop, snapshot) {
-                    (Some(stop), Some(snapshot)) => {
-                        let stdout = self.session.active_stdout().unwrap_or_default();
-                        ReplHostStep::Stopped(self.debugger.record_stop(&stop, &snapshot, stdout))
-                    }
-                    _ => ReplHostStep::Yielded { fuel_used },
-                }
+                self.check_active_stop(fuel_used, "")
             }
             ReplStepOutcome::Value { value, mut stdout } => {
                 self.debugger.finish_stdout(&mut stdout);
@@ -357,6 +422,44 @@ impl ReplHost {
             ReplStepOutcome::Other(mut outcome) => {
                 self.debugger.finish_outcome(&mut outcome);
                 ReplHostStep::Outcome(outcome)
+            }
+        }
+    }
+
+    fn step_declarations(
+        &mut self,
+        fuel: u64,
+        module: String,
+        mut remaining: Vec<Name>,
+        mut stdout: String,
+    ) -> ReplHostStep {
+        let debug_mode = self.debugging().then_some(StepMode::Continue);
+        match self.session.step_repl_declarations(
+            fuel,
+            &module,
+            &mut remaining,
+            &mut stdout,
+            debug_mode,
+        ) {
+            ReplStepOutcome::Yielded { fuel_used } => {
+                let step = self.check_active_stop(fuel_used, &stdout);
+                self.active = Some(ActivePhrase::Declarations {
+                    module,
+                    remaining,
+                    stdout,
+                });
+                step
+            }
+            ReplStepOutcome::Other(mut outcome) => {
+                self.debugger.finish_outcome(&mut outcome);
+                ReplHostStep::Outcome(outcome)
+            }
+            ReplStepOutcome::Value { .. } | ReplStepOutcome::LetBang { .. } => {
+                self.debugger.clear_phrase();
+                ReplHostStep::Outcome(EvalOutcome::Fault {
+                    message: "unexpected value outcome for declaration phrase".to_owned(),
+                    stdout: String::new(),
+                })
             }
         }
     }
@@ -380,7 +483,7 @@ impl ReplHost {
                     binders,
                     limits,
                 });
-                ReplHostStep::Yielded { fuel_used }
+                self.check_active_stop(fuel_used, "")
             }
             ReplStepOutcome::LetBang {
                 binders: extracted,
@@ -404,5 +507,18 @@ impl ReplHost {
                 ReplHostStep::Outcome(outcome)
             }
         }
+    }
+}
+
+fn prepend_stdout(outcome: &mut EvalOutcome, prefix: &str) {
+    match outcome {
+        EvalOutcome::Value { stdout, .. }
+        | EvalOutcome::Declaration { stdout }
+        | EvalOutcome::TypedError { stdout, .. }
+        | EvalOutcome::UnhandledEffect { stdout, .. }
+        | EvalOutcome::Interrupted { stdout }
+        | EvalOutcome::CapabilityDenied { stdout, .. }
+        | EvalOutcome::LimitExceeded { stdout, .. }
+        | EvalOutcome::Fault { stdout, .. } => stdout.insert_str(0, prefix),
     }
 }

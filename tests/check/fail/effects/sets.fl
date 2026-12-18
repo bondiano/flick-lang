@@ -75,10 +75,10 @@ let semi_in_error_position _ = 1
 opaque type alias Hidden = {Log}
 
 // a set holds what it names, so what it does not name is still refused
-outside : Unit ->{...Mixed} Unit
+outside : Unit ->Mixed Unit
 let outside () = Fail.fail Oops
 
-missing_service : Unit ->{...Mixed} String
+missing_service : Unit ->Mixed String
 let missing_service () = Users.get "a"
 
 taken_out : Unit ->{...Env, -Log} Unit

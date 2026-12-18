@@ -7,11 +7,12 @@ use std::{env, fs, process};
 
 use serde_json::{Value, json};
 
+use super::connect::{ConnectCommandRoute, parse_inspect_shortcut, route_connect_line};
 use super::connect_stream::{format_diagnostic_line, format_state_line};
-use super::handlers_spans::{extract_eval_source, map_structured_diag};
+use super::handlers_spans::{extract_eval_source, map_structured_diag, resolve_cursor_offset};
 use super::hub::{SessionHub, normalize_method};
 use super::phrase::{extract_top_level_phrases, phrase_at_line};
-use super::transport::{constant_time_eq, generate_bearer_token};
+use super::transport::{constant_time_eq, generate_bearer_token, spawn_tcp_client_for_test};
 use super::{ListenTarget, PROTOCOL_VERSION, parse_listen_target};
 use crate::repl::engine::StructuredDiag;
 
@@ -27,6 +28,18 @@ fn parse_listen_target_supports_stdio_auto_unix_and_tcp() {
     assert_eq!(
         parse_listen_target("tcp:127.0.0.1:9999"),
         ListenTarget::Tcp("127.0.0.1:9999".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp://127.0.0.1:9000"),
+        ListenTarget::Tcp("127.0.0.1:9000".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp:"),
+        ListenTarget::Tcp("127.0.0.1:0".to_owned())
+    );
+    assert_eq!(
+        parse_listen_target("tcp://"),
+        ListenTarget::Tcp("127.0.0.1:0".to_owned())
     );
     assert_eq!(
         parse_listen_target("/tmp/demo.sock"),
@@ -75,6 +88,7 @@ fn region_eval_extracts_slice_and_maps_diagnostic_to_original_file_line() {
         message: "expected Int, found String".to_owned(),
         start: 4,
         end: 9,
+        json: None,
     };
     let mapped = map_structured_diag(&diag, &slice, origin.as_ref());
     assert_eq!(
@@ -348,4 +362,522 @@ fn connect_formatters_render_diagnostics_and_state_lines() {
         ),
         "[vm] restarted: replayed 2 (lost: cell)"
     );
+}
+
+#[cfg(feature = "vm")]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn tcp_unauthenticated_client_receives_no_broadcasts_until_authenticated() {
+    use std::io::{BufReader, ErrorKind, Read as _};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::Arc;
+    use std::thread;
+
+    use flick_core::repl::PrintOptions;
+
+    use crate::lsp::protocol;
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let token = Arc::new(generate_bearer_token());
+
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback tcp");
+    let addr = listener.local_addr().expect("local addr");
+
+    let accept_hub = Arc::clone(&hub);
+    let accept_token = Arc::clone(&token);
+    let accept_thread = thread::spawn(move || {
+        for _ in 0..2 {
+            let (stream, _) = listener.accept().expect("accept client");
+            spawn_tcp_client_for_test(&accept_hub, stream, Some(Arc::clone(&accept_token)))
+                .expect("spawn tcp client");
+        }
+    });
+
+    // Connect passive unauthenticated client and active authenticated client.
+    let mut unauth_write = TcpStream::connect(addr).expect("connect unauth");
+    let mut unauth_read_raw = unauth_write.try_clone().expect("clone unauth");
+    unauth_read_raw
+        .set_read_timeout(Some(Duration::from_millis(250)))
+        .expect("set timeout");
+
+    let mut auth_write = TcpStream::connect(addr).expect("connect auth");
+    let mut auth_read = BufReader::new(auth_write.try_clone().expect("clone auth"));
+
+    accept_thread.join().expect("accept thread");
+
+    let recv_for = |r: &mut BufReader<TcpStream>, id: u64| -> (Value, Vec<Value>) {
+        let mut notes = Vec::new();
+        loop {
+            let msg = protocol::read(r)
+                .expect("read rpc")
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return (msg, notes);
+            }
+            notes.push(msg);
+        }
+    };
+
+    // Authenticate the active client.
+    protocol::write(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "auth", "params": {"token": *token}}),
+    )
+    .expect("send auth");
+    let (auth_resp, _) = recv_for(&mut auth_read, 1);
+    assert_eq!(auth_resp["result"]["authenticated"].as_bool(), Some(true));
+
+    // Active client imports Console and runs an eval producing stdout + result + state broadcasts,
+    // plus an eval producing a diagnostics broadcast.
+    protocol::write(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 2, "method": "eval", "params": {"text": "import Console"}}),
+    )
+    .expect("send import");
+    let (resp, _) = recv_for(&mut auth_read, 2);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    protocol::write(
+        &mut auth_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "eval",
+            "params": {"text": "task {\n  Console.log \"top-secret-stdout\"\n  100 + 23\n}"}
+        }),
+    )
+    .expect("send secret eval");
+    let (resp, notes) = recv_for(&mut auth_read, 3);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert_eq!(resp["result"]["display"].as_str(), Some("123 : Int"));
+    assert!(
+        notes.iter().any(|n| n["method"].as_str() == Some("output")
+            && n["params"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("top-secret-stdout")),
+        "expected output broadcast on authenticated client: {notes:?}"
+    );
+
+    protocol::write(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "eval", "params": {"text": "1 + \"secret-err\""}}),
+    )
+    .expect("send err eval");
+    let (resp, _) = recv_for(&mut auth_read, 4);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(false), "{resp}");
+
+    // Passive unauthenticated client must have received ZERO bytes.
+    let mut probe = [0u8; 64];
+    match unauth_read_raw.read(&mut probe) {
+        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => panic!("unauthenticated passive TCP client received unexpected data: {other:?}"),
+    }
+
+    // Sending an invalid token returns ONLY -32001 and still receives ZERO subsequent broadcasts.
+    let mut unauth_read = BufReader::new(unauth_read_raw);
+    protocol::write(
+        &mut unauth_write,
+        &json!({"jsonrpc": "2.0", "id": 10, "method": "auth", "params": {"token": "wrong-token"}}),
+    )
+    .expect("send bad auth");
+    let (bad_resp, bad_notes) = recv_for(&mut unauth_read, 10);
+    assert_eq!(bad_resp["error"]["code"].as_i64(), Some(-32001));
+    assert!(
+        bad_notes.is_empty(),
+        "unexpected notifications before auth: {bad_notes:?}"
+    );
+
+    protocol::write(
+        &mut auth_write,
+        &json!({"jsonrpc": "2.0", "id": 5, "method": "eval", "params": {"text": "40 + 2"}}),
+    )
+    .expect("send second eval");
+    let (resp, _) = recv_for(&mut auth_read, 5);
+    assert_eq!(resp["result"]["display"].as_str(), Some("42 : Int"));
+
+    match unauth_read.get_mut().read(&mut probe) {
+        Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+        other => {
+            panic!("client after invalid token received unexpected broadcast data: {other:?}")
+        }
+    }
+
+    // Now authenticate the second client; it must receive subsequent broadcasts.
+    unauth_read
+        .get_mut()
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .expect("restore timeout");
+    protocol::write(
+        &mut unauth_write,
+        &json!({"jsonrpc": "2.0", "id": 11, "method": "auth", "params": {"token": *token}}),
+    )
+    .expect("send good auth");
+    let (good_resp, pre_notes) = recv_for(&mut unauth_read, 11);
+    assert_eq!(good_resp["result"]["authenticated"].as_bool(), Some(true));
+    assert!(
+        pre_notes.is_empty(),
+        "unexpected leaked pre-auth notifications: {pre_notes:?}"
+    );
+
+    protocol::write(
+        &mut auth_write,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "eval",
+            "params": {"text": "task {\n  Console.log \"after-auth-ok\"\n  7 * 6\n}"}
+        }),
+    )
+    .expect("send post-auth eval");
+    let (resp, _) = recv_for(&mut auth_read, 6);
+    assert_eq!(resp["result"]["display"].as_str(), Some("42 : Int"));
+
+    let mut saw_output = false;
+    let mut saw_result = false;
+    for _ in 0..8 {
+        let Some(frame) = protocol::read(&mut unauth_read).expect("read post-auth frame") else {
+            break;
+        };
+        if frame["method"].as_str() == Some("output")
+            && frame["params"]["text"]
+                .as_str()
+                .unwrap_or("")
+                .contains("after-auth-ok")
+        {
+            saw_output = true;
+        }
+        if frame["method"].as_str() == Some("result")
+            && frame["params"]["display"].as_str() == Some("42 : Int")
+        {
+            saw_result = true;
+        }
+        if saw_output && saw_result {
+            break;
+        }
+    }
+    assert!(
+        saw_output && saw_result,
+        "expected authenticated client to receive output ({saw_output}) and result ({saw_result}) broadcasts"
+    );
+
+    hub.shutdown_sync();
+}
+
+#[test]
+fn resolve_cursor_offset_clamps_to_utf8_char_boundary() {
+    // Each Cyrillic letter in "привет" is 2 UTF-8 bytes (total 12 bytes).
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 1})), 0);
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 3})), 2);
+    assert_eq!(resolve_cursor_offset("привет", &json!({"offset": 999})), 12);
+    assert_eq!(resolve_cursor_offset("👍x", &json!({"offset": 2})), 0);
+    assert_eq!(resolve_cursor_offset("👍x", &json!({"offset": 4})), 4);
+}
+
+#[cfg(feature = "vm")]
+#[test]
+fn rpc_complete_and_hover_with_non_char_boundary_offset_preserve_live_session() {
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let cid = hub.register_client(tx.clone());
+
+    let recv_for = |id: u64| -> Value {
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return msg;
+            }
+        }
+    };
+
+    // Establish live session binding.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let x = 123"}}),
+        &tx,
+    );
+    let resp = recv_for(1);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    // Query complete, hover, and typeAt with mid-char byte offset 1 and out-of-bounds offset 999.
+    for (id, method, offset) in [
+        (2, "complete", 1),
+        (3, "complete", 999),
+        (4, "hover", 1),
+        (5, "hover", 999),
+        (6, "typeAt", 1),
+        (7, "typeAt", 999),
+    ] {
+        hub.handle_message(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": {"text": "привет", "offset": offset}
+            }),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert!(
+            resp.get("result").is_some() && resp.get("error").is_none(),
+            "expected clean JSON result for {method} offset={offset}: {resp}"
+        );
+    }
+
+    // Worker must still be healthy and retain earlier live binding `x`.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 8, "method": "eval", "params": {"text": "x + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(8);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert_eq!(resp["result"]["display"].as_str(), Some("124 : Int"));
+
+    hub.shutdown_sync();
+    hub.unregister_client(cid);
+}
+
+#[test]
+fn connect_routing_handles_inspect_and_colon_commands() {
+    assert_eq!(parse_inspect_shortcut(":ls"), Some((":ls", "")));
+    assert_eq!(parse_inspect_shortcut("  :ls foo  "), Some((":ls", "foo")));
+    assert_eq!(parse_inspect_shortcut(":env"), Some((":ls", "")));
+    assert_eq!(parse_inspect_shortcut(":env bar"), Some((":ls", "bar")));
+    assert_eq!(parse_inspect_shortcut(":help"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":h"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":?"), Some((":help", "")));
+    assert_eq!(parse_inspect_shortcut(":backend"), Some((":backend", "")));
+    assert_eq!(parse_inspect_shortcut(":backend vm"), None);
+    assert_eq!(parse_inspect_shortcut(":js 1 + 1"), Some((":js", "1 + 1")));
+
+    assert!(matches!(
+        route_connect_line(":backend", false),
+        ConnectCommandRoute::Rpc {
+            method: "inspect",
+            ..
+        }
+    ));
+    assert!(matches!(
+        route_connect_line(":backend vm", false),
+        ConnectCommandRoute::Rpc {
+            method: "setBackend",
+            ..
+        }
+    ));
+    assert!(matches!(
+        route_connect_line(":ls", false),
+        ConnectCommandRoute::Rpc {
+            method: "inspect",
+            ..
+        }
+    ));
+    assert!(matches!(
+        route_connect_line(":redef let x = 2", false),
+        ConnectCommandRoute::Rpc { method: "eval", .. }
+    ));
+    assert!(matches!(
+        route_connect_line(":tui", false),
+        ConnectCommandRoute::LocalError(msg) if msg.contains("local interactive terminal")
+    ));
+    assert!(matches!(
+        route_connect_line(":paste", false),
+        ConnectCommandRoute::LocalError(msg) if msg.contains("local interactive REPL")
+    ));
+}
+
+#[cfg(feature = "vm")]
+#[test]
+#[allow(clippy::too_many_lines)]
+fn rpc_inspect_ls_env_help_backends_and_colon_commands_work() {
+    use flick_core::repl::PrintOptions;
+
+    use crate::repl::backend_switch::{SwitchingReplEngine, resolve_cli_backend};
+
+    let engine = SwitchingReplEngine::new_vm(PrintOptions::plain(), Box::new(resolve_cli_backend));
+    let hub = SessionHub::start(engine);
+    let (tx, rx) = mpsc::channel::<Value>();
+    let cid = hub.register_client(tx.clone());
+
+    let recv_for = |id: u64| -> Value {
+        loop {
+            let msg = rx
+                .recv_timeout(Duration::from_secs(30))
+                .expect("expected RPC frame");
+            if msg.get("id").and_then(Value::as_u64) == Some(id) {
+                return msg;
+            }
+        }
+    };
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "eval", "params": {"text": "let alpha = 41"}}),
+        &tx,
+    );
+    assert_eq!(recv_for(1)["result"]["ok"].as_bool(), Some(true));
+
+    // inspect ls / :ls / env / :env
+    for (id, kind) in [(2, "ls"), (3, ":ls"), (4, "env"), (5, ":env")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind, "target": ""}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        assert!(
+            resp["result"]["output"]
+                .as_str()
+                .unwrap_or("")
+                .contains("alpha"),
+            "expected alpha in inspect kind={kind}: {resp}"
+        );
+    }
+
+    // inspect help / :help / :h / :?
+    for (id, kind) in [(6, "help"), (7, ":help"), (8, ":h"), (9, ":?")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        let out = resp["result"]["output"].as_str().unwrap_or("");
+        assert!(
+            out.contains(":ls") && out.contains(":backend"),
+            "kind={kind}: {resp}"
+        );
+    }
+
+    // inspect backends / :backend
+    for (id, kind) in [(10, "backends"), (11, ":backend")] {
+        hub.handle_message(
+            &json!({"jsonrpc": "2.0", "id": id, "method": "inspect", "params": {"kind": kind}}),
+            &tx,
+        );
+        let resp = recv_for(id);
+        assert_eq!(
+            resp["result"]["ok"].as_bool(),
+            Some(true),
+            "kind={kind}: {resp}"
+        );
+        assert!(
+            resp["result"]["output"]
+                .as_str()
+                .unwrap_or("")
+                .contains("vm"),
+            "kind={kind}: {resp}"
+        );
+    }
+
+    // Colon commands dispatched via eval: :redef, :jobs, :module, :reload, :time
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 12, "method": "eval", "params": {"text": ":redef let alpha = 99"}}),
+        &tx,
+    );
+    let resp = recv_for(12);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 13, "method": "eval", "params": {"text": "alpha + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(13);
+    assert_eq!(
+        resp["result"]["display"].as_str(),
+        Some("100 : Int"),
+        "{resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 14, "method": "eval", "params": {"text": ":jobs"}}),
+        &tx,
+    );
+    let resp = recv_for(14);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+    assert!(
+        resp["result"]["display"]
+            .as_str()
+            .unwrap_or("")
+            .contains("no background jobs"),
+        "{resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 15, "method": "eval", "params": {"text": ":module"}}),
+        &tx,
+    );
+    let resp = recv_for(15);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 16, "method": "eval", "params": {"text": ":reload"}}),
+        &tx,
+    );
+    let resp = recv_for(16);
+    assert!(
+        !resp
+            .to_string()
+            .contains("expected an expression, found ':'"),
+        ":reload hit Flick parser: {resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 17, "method": "eval", "params": {"text": ":time 1 + 1"}}),
+        &tx,
+    );
+    let resp = recv_for(17);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(true), "{resp}");
+
+    // Ensure a failed colon command after a failed Flick eval does NOT leak stale diagnostics.
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 18, "method": "eval", "params": {"text": "1 + \"oops\""}}),
+        &tx,
+    );
+    assert_eq!(recv_for(18)["result"]["ok"].as_bool(), Some(false));
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 19, "method": "eval", "params": {"text": ":tui"}}),
+        &tx,
+    );
+    let resp = recv_for(19);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(false), "{resp}");
+    let tui_diag = resp["result"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        tui_diag.contains("local interactive terminal"),
+        "expected :tui error without stale eval diagnostic: {resp}"
+    );
+
+    hub.handle_message(
+        &json!({"jsonrpc": "2.0", "id": 20, "method": "eval", "params": {"text": ":bogus"}}),
+        &tx,
+    );
+    let resp = recv_for(20);
+    assert_eq!(resp["result"]["ok"].as_bool(), Some(false), "{resp}");
+    let bogus_diag = resp["result"]["diagnostics"][0]["message"]
+        .as_str()
+        .unwrap_or("");
+    assert!(
+        bogus_diag.contains("unknown command `:bogus`"),
+        "expected unknown command error: {resp}"
+    );
+
+    hub.shutdown_sync();
+    hub.unregister_client(cid);
 }
