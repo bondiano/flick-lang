@@ -455,23 +455,24 @@ fn unauthorized_fix_adds_the_error_separator_only_when_needed() {
     let original = fs::read_to_string(&path).expect("auth fixture");
     for (row, expected) in [
         (
-            "Server.Server, Session",
+            "{Server.Server, Session}",
             "Server.Server, Session; Server.Unauthorized",
         ),
         (
-            "Server.Server, Session;",
+            "{Server.Server, Session;}",
             "Server.Server, Session; Server.Unauthorized",
         ),
         (
-            "Server.Server, Session; AppError",
+            "{Server.Server, Session; AppError}",
             "Server.Server, Session; AppError, Server.Unauthorized",
         ),
+        ("NeedsSession", "...NeedsSession; Server.Unauthorized"),
     ] {
         let mut host = EditedHost {
             path: path.clone(),
             text: original.replace(
                 "leaky : Unit ->{Server.Server, Session} String",
-                &format!("leaky : Unit ->{{{row}}} String"),
+                &format!("type alias NeedsSession = {{Server.Server, Session}}\n\nleaky : Unit ->{row} String"),
             ),
         };
         let mut sources = SourceMap::default();

@@ -156,3 +156,15 @@ let used = later 3 10 + later (1 + 1) 4
     let at = f.at("App.Main", "_2 - _1", 0);
     assert!(action(&f, at, at, "swap the parameters").is_none());
 }
+
+#[test]
+fn a_named_effect_set_prevents_swapping_the_arrows_of_a_section() {
+    let text = "module App.Main exposing (..)
+
+type alias Live = {Async}
+
+pair : Int -> String ->Live (String, Int)
+let pair = (_2, _1)
+";
+    assert!(!offered(text, "_2, _1", 0, "swap the parameters"));
+}

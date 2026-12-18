@@ -216,8 +216,8 @@ impl Hash for Effects {
     }
 }
 
-/// Where an effect row is written: right after its `{`, and what is
-/// already there. No part of the type: every two are equal.
+/// Where to edit an effect row and what is already there.
+/// No part of the type: every two are equal.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Written(pub Option<(Span, Shape)>);
 
@@ -242,6 +242,8 @@ pub enum Shape {
     NoServices,
     /// `->{A | r; e}`, or a row `{A | r}`.
     Items,
+    /// The name in `->Set`, replaced by a braced row when adding a service.
+    NamedSet,
     /// `->{r; e}`.
     TailOnly,
     /// The row `{}`.
@@ -254,13 +256,14 @@ pub enum Shape {
 
 impl Written {
     /// The text that adds `services` to the row, with where it goes.
-    pub fn adding(self, services: &str) -> Option<(Span, String)> {
+    pub fn adding(self, services: &str, source: &str) -> Option<(Span, String)> {
         let (at, shape) = self.0?;
         let text = match shape {
             Shape::Empty | Shape::NoServices | Shape::EmptyRow | Shape::NoneInBraces => {
                 services.to_owned()
             }
             Shape::Items => format!("{services}, "),
+            Shape::NamedSet => format!("{{{services}, ...{}}}", source.get(at.range())?),
             Shape::TailOnly => format!("{services} | "),
             Shape::None => format!("{{{services}}}"),
         };

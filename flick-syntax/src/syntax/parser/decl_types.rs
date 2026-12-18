@@ -113,10 +113,10 @@ fn paren_type_param(p: &mut Parser, allow_ownership: bool) {
         p.bump_as(kw);
         p.bump();
         if p.eat(K::Colon) {
-            types::type_(p);
+            types::kind(p);
         }
     } else if p.expect(K::Ident) && p.expect(K::Colon) {
-        types::type_(p);
+        types::kind(p);
     }
     p.pop();
     p.expect_closer(K::RParen, opener);

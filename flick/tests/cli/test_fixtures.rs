@@ -27,7 +27,7 @@ instance Resource.Close Tx =
   let close _ _ = Host.raw_stdout_line "rollback"
   let close_exit _ exit _ = Host.raw_stdout_line (if Exit.is_success exit then "commit" else "rollback")
 
-note : String ->{...Host.Live} String
+note : String ->Host.Live String
 let note text =
   Platform.stdout_line text
   text

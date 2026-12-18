@@ -2,6 +2,40 @@
 
 use super::tests::{errors, parse_str, sexp};
 
+#[test]
+fn a_named_effect_set_touches_its_arrow_and_leaves_the_result_intact() {
+    let src = "special_car : Env -> List Value ->EvalEffects Value";
+    assert_eq!(
+        sexp(src),
+        "(Signature special_car : (ArrowType (NameType Env) -> (ArrowType (AppType (NameType List) (NameType Value)) -> (EffectAnnot (Row (RowSpread (NameType EvalEffects)))) (NameType Value))))"
+    );
+    assert_eq!(parse_str(src).tree.text(src), src);
+    assert_eq!(
+        sexp("f : A ->Sets.Held List B -> C"),
+        "(Signature f : (ArrowType (NameType A) -> (EffectAnnot (Row (RowSpread (NameType Sets . Held)))) (ArrowType (AppType (NameType List) (NameType B)) -> (NameType C))))"
+    );
+    assert_eq!(
+        sexp("f : A -> List B"),
+        "(Signature f : (ArrowType (NameType A) -> (AppType (NameType List) (NameType B))))"
+    );
+    assert_eq!(sexp("f : A->B->C"), sexp("f : A -> B -> C"));
+    assert_eq!(sexp("f : A->Mod.B\ng : C"), sexp("f : A -> Mod.B\ng : C"));
+    assert_eq!(sexp("type F : k->List k"), sexp("type F : k -> List k"));
+    assert_eq!(
+        sexp("type module S = Api with type F = A->B and type X = C"),
+        sexp("type module S = Api with type F = A -> B and type X = C")
+    );
+}
+
+#[test]
+fn a_broken_result_after_a_set_leaves_the_next_signature_alone() {
+    let src = "f : A ->Sets.Held ~\ng : B -> C";
+    let parsed = parse_str(src);
+    assert_eq!(parsed.diagnostics.len(), 1);
+    assert_eq!(parsed.tree.text(src), src);
+    assert!(super::tests::sexp_of(&parsed.tree, src).ends_with(&sexp("g : B -> C")));
+}
+
 /// `->{ x : B }` reads as the arrow to a record it was meant as, reported
 /// with the space that makes it one: a row never starts `name :`.
 #[test]

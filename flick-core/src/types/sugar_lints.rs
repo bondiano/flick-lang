@@ -4,8 +4,8 @@
 //! `Seq.to_list` of a `for` (`[for …]`) and T033 `List.filter` piped into
 //! `List.map` (`[for …]`), T034 a `match` that fails with the error of a
 //! `Result` (`?`), T035 a chain of `flat_map` (`do`, in [`chains`]), T075
-//! `from_result (Err e)` (`Fail.fail e`, in [`raise`]). They run once the
-//! module is solved.
+//! `from_result (Err e)` (`Fail.fail e`, in [`raise`]), T114 a single
+//! effect set (`->Set`). They run once the module is solved.
 
 mod chains;
 mod raise;
@@ -52,6 +52,9 @@ impl Checker<'_> {
         }
         self.shape_lints(node);
         match node.kind {
+            // Kind arrows never take the short effect syntax.
+            K::KindSignature | K::TypeParam => return,
+            K::EffectAnnot => self.short_effect_set(node),
             K::DoExpr => {
                 self.do_over_eff(node);
                 self.returned_binding(node);

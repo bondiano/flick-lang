@@ -71,12 +71,18 @@ type alias Orders = {...Reads, Billing; OrderNotFound}
 
 type alias Quiet = {...Orders, -Log; -InvalidEmail}
 
-load : UserId ->{...Orders} User
+load : UserId ->Orders User
 let load = Users.get
 
 wider : UserId ->{...Orders, Async | r; Boom} User
 let wider = load
 ```
+
+When one named set without arguments supplies the entire row, write its name
+directly after the arrow. `->Orders` means `->{...Orders}`.
+`flick check --fix --only T114` safely shortens the long form.
+Keep the braces for a single service (`->{Log}`), a set with arguments
+(`->{...Db s}`), added or omitted elements, a row tail or explicit errors.
 
 A set expands where it is named: `->{...Reads}` is the same row as
 `->{Log, Users; UserNotFound, InvalidEmail}`. That gives composition without
