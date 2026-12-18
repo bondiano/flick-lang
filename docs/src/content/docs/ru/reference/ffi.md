@@ -1,6 +1,6 @@
 ---
 title: "Внешние функции"
-source_hash: "6df6f64b8bb19f22"
+source_hash: "0b931ea6f745b368"
 ---
 
 Объявление `foreign` связывает функцию JS с сигнатурой Flick
@@ -121,7 +121,7 @@ foreign pure double_it from inline """
 | - | - | - |
 | `flick/js` | `this` (первый аргумент — получатель вызова `target.call(a0, a1, …)`), `cancel signal` (для `Async`: последним аргументом передаётся `AbortSignal`, отменяемый при прерывании, пока владелец ждёт завершения), `variadic` (последний аргумент `List a` разворачивается в аргументы вызова) | [`@ts`](../codegen/#форма-типа) |
 | `flick/go` | `this` (получатель для `flickrt.CallMethod`), `cancel context` (и `cancel signal` для переносимых привязок; отмена через `flickrt.Context` для `Async`), `variadic` (разворачивает последний аргумент `List a`) | `@go` |
-| `flick/vm` | — | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
+| `flick/vm` | `pointer <param>` (передаёт параметр `@c "struct"` как `const T *` на время вызова), `keep <param>` и `release <param>` (C сохраняет параметр `FuncRef` после вызова, пока привязка его не освободит); см. [VM-target](#vm-target) | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
 | Пользовательские бэкенды | Любые не конфликтующие слова из `descriptor.foreign-adapters` (флаги, ключевые слова, индексы параметров, целые числа, строки или слова; повторяемые или однократные) | Любые не конфликтующие атрибуты из `descriptor.type-form-attributes` |
 
 Если метаданные не соответствуют сигнатуре, режиму или правилам адаптеров

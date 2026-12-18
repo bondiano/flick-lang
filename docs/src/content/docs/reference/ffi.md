@@ -118,7 +118,7 @@ the binding in `check-target` (during both `flick check` / IDE analysis and
 | - | - | - |
 | `flick/js` | `this` (first argument is JS receiver `target.call(a0, a1, …)`), `cancel signal` (for `Async`: passes an `AbortSignal` last and aborts on interruption while the owner waits), `variadic` (last argument is `List a`, spread into the call) | [`@ts`](../codegen/#the-form-of-a-type) |
 | `flick/go` | `this` (receiver for `flickrt.CallMethod`), `cancel context` (and `cancel signal` for portable bindings; receives cancellation on `flickrt.Context` for `Async`), `variadic` (spreads last `List a` argument) | `@go` |
-| `flick/vm` | — | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
+| `flick/vm` | `pointer <param>` (passes a `@c "struct"` parameter as a `const T *` for the call), `keep <param>` and `release <param>` (C keeps a `FuncRef` parameter after the call until a binding releases it); see [the vm target](#the-vm-target) | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
 | Custom backends | Any non-colliding words declared in `descriptor.foreign-adapters` (flags, keyword choices, parameter indices, integers, strings, or words; repeatable or once) | Any non-colliding attributes declared in `descriptor.type-form-attributes` |
 
 A metadata line that does not fit the signature, the mode, or the active
