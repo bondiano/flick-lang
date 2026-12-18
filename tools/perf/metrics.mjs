@@ -19,6 +19,7 @@ export const METRICS = {
   "load.json.js.rps": { unit: "req/s", better: "higher" },
   "vm.runtime.binary": { unit: "bytes", better: "lower" },
   "vm.dispatch": { unit: "ms", better: "lower" },
+  "vm.plugin.call": { unit: "µs", better: "lower" },
   "vm.bench.numeric": { unit: "ms", better: "lower" },
   "vm.bench.numeric.dispatches": { unit: "count", better: "lower" },
   "vm.bench.numeric.allocations": { unit: "count", better: "lower" },

@@ -489,6 +489,13 @@ impl ReplEngine for VmReplEngine {
         self.vm_measure_time(args, &interrupt)
     }
 
+    fn run_tests(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
+        if let Some(refused) = self.refuse_while_paused() {
+            return refused;
+        }
+        self.vm_run_tests(args, &interrupt)
+    }
+
     fn measure_alloc(&mut self, args: &str, interrupt: Arc<AtomicBool>) -> EngineResponse {
         if let Some(refused) = self.refuse_while_paused() {
             return refused;

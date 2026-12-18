@@ -81,9 +81,9 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         run(Tier::Engine, &lowered, &engine).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
-    // two calls of hot_mix, one of host_greet and two of host_count cross
-    // into the component
-    assert_eq!(engine.plugins().boundary_calls(), 5);
+    // two calls of hot_mix, one of hot_area, one of host_greet and two of
+    // host_count cross into the component
+    assert_eq!(engine.plugins().boundary_calls(), 6);
 
     let native = link(wasmtime_fixture(), &lowered).expect("the fixture links");
     let prepared = native::prepare_with_plugins(
@@ -106,6 +106,10 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         "{listing}"
     );
     assert!(
+        listing.contains("intrinsic vm_fixture.hot_area("),
+        "{listing}"
+    );
+    assert!(
         listing.contains("host_fn vm_fixture.host_greet("),
         "{listing}"
     );
@@ -113,7 +117,8 @@ fn a_hot_intrinsic_in_a_native_region_skips_the_component() {
         run(Tier::EngineNative, &lowered, &native).as_deref(),
         Ok(EXPECTED_PREPARED)
     );
-    // the region computes hot_mix itself: only the host functions cross
+    // the region computes hot_mix and hot_area, from the record's fields,
+    // itself: only the host functions cross
     assert_eq!(native.plugins().boundary_calls(), 3);
 }
 

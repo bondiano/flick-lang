@@ -29,6 +29,13 @@ use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::watches::{WatchOp, WatchReply};
 
+fn unavailable(backend: &str) -> EngineResponse {
+    EngineResponse::Error {
+        stdout: String::new(),
+        message: format!("not available on {backend}"),
+    }
+}
+
 /// Shared interface for REPL execution backends.
 pub trait ReplEngine {
     /// Evaluates one Flick declaration or expression phrase.
@@ -375,26 +382,22 @@ pub trait ReplEngine {
 
     /// Measures wall time (and VM counts or replay build/run split) for an expression (`:time`).
     fn measure_time(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
+    }
+
+    /// Runs the project's tests as the accepted revision has them (`:test`).
+    fn run_tests(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
+        unavailable(self.backend_name())
     }
 
     /// Measures exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects (`:alloc`).
     fn measure_alloc(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
     }
 
     /// Runs a deterministic VM instruction-interval stack profile (`:profile`).
     fn measure_profile(&mut self, _args: &str, _interrupt: Arc<AtomicBool>) -> EngineResponse {
-        EngineResponse::Error {
-            stdout: String::new(),
-            message: format!("not available on {}", self.backend_name()),
-        }
+        unavailable(self.backend_name())
     }
 
     /// Synthesizes a standalone `.fl` module from committed session declarations

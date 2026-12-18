@@ -4,6 +4,8 @@
 //! - the intrinsic `hot_mix : Int -> Int -> Int`, `a * 3 + b * 7 + 1` with
 //!   wrapping arithmetic, also as a core wasm function a native region may
 //!   call in place of the component;
+//! - the intrinsic `hot_area : { height : Int; width : Int } -> Int`,
+//!   `height * width`, also as a core wasm function of the record's fields;
 //! - the host function `host_greet : String -> String`, `"hello, " ++ name`;
 //! - the host function `host_count : Unit -> Int`, how many times it was
 //!   called in this instance, which a run links once;
@@ -14,12 +16,14 @@ use ciborium::Value;
 
 pub const ID: &str = "vm_fixture";
 pub const HOT_MIX: &str = "hot_mix";
+pub const HOT_AREA: &str = "hot_area";
 pub const HOST_GREET: &str = "host_greet";
 pub const HOST_COUNT: &str = "host_count";
 pub const MARK_PREPARED: &str = "mark_prepared";
 
 /// The signatures the program's bindings must have.
 pub const HOT_MIX_SIGNATURE: &str = "Int -> Int -> Int";
+pub const HOT_AREA_SIGNATURE: &str = "{ height : Int; width : Int } -> Int";
 pub const HOST_GREET_SIGNATURE: &str = "String -> String";
 pub const HOST_COUNT_SIGNATURE: &str = "Unit -> Int";
 
@@ -28,6 +32,11 @@ pub const fn hot_mix(a: i32, b: i32) -> i32 {
     a.wrapping_mul(3)
         .wrapping_add(b.wrapping_mul(7))
         .wrapping_add(1)
+}
+
+#[must_use]
+pub const fn hot_area(height: i32, width: i32) -> i32 {
+    height.wrapping_mul(width)
 }
 
 #[must_use]
@@ -50,6 +59,19 @@ pub const HOT_MIX_WASM: &[u8] = &[
     0x07, 0x00, 0x20, 0x00, 0x41, 0x03, 0x6c, 0x0b, // $mul3
     0x0f, 0x00, 0x20, 0x00, 0x10, 0x00, 0x20, 0x01, 0x41, 0x07, 0x6c, 0x6a, 0x41, 0x01, 0x6a,
     0x0b, // hot_mix
+];
+
+/// `hot_area` as a core wasm module, the record's fields as its parameters
+/// in the order of their labels:
+/// `(func (export "hot_area") (param i32 i32) (result i32)
+///    local.get 0 local.get 1 i32.mul)`.
+pub const HOT_AREA_WASM: &[u8] = &[
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // magic and version
+    0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, // types
+    0x03, 0x02, 0x01, 0x00, // functions
+    0x07, 0x0c, 0x01, 0x08, b'h', b'o', b't', b'_', b'a', b'r', b'e', b'a', 0x00,
+    0x00, // export
+    0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6c, 0x0b, // code
 ];
 
 /// Rewrites the CBOR of prepared bytecode, the pass `mark_prepared`.
@@ -97,7 +119,10 @@ mod guest {
             Descriptor {
                 id: super::ID.to_owned(),
                 version: env!("CARGO_PKG_VERSION").to_owned(),
-                intrinsics: vec![function(super::HOT_MIX, super::HOT_MIX_SIGNATURE)],
+                intrinsics: vec![
+                    function(super::HOT_MIX, super::HOT_MIX_SIGNATURE),
+                    function(super::HOT_AREA, super::HOT_AREA_SIGNATURE),
+                ],
                 host_functions: vec![
                     function(super::HOST_GREET, super::HOST_GREET_SIGNATURE),
                     function(super::HOST_COUNT, super::HOST_COUNT_SIGNATURE),
@@ -110,6 +135,10 @@ mod guest {
             match (name, args.as_slice()) {
                 (super::HOT_MIX, [Value::Int(a), Value::Int(b)]) => {
                     Ok(Value::Int(super::hot_mix(*a, *b)))
+                }
+                // the record's fields, by label
+                (super::HOT_AREA, [Value::Int(height), Value::Int(width)]) => {
+                    Ok(Value::Int(super::hot_area(*height, *width)))
                 }
                 _ => Err(format!("no intrinsic `{name}` of these arguments")),
             }
@@ -139,7 +168,11 @@ mod guest {
         }
 
         fn hot_intrinsic_wasm(name: &str) -> Option<Vec<u8>> {
-            (name == super::HOT_MIX).then(|| super::HOT_MIX_WASM.to_vec())
+            match name {
+                super::HOT_MIX => Some(super::HOT_MIX_WASM.to_vec()),
+                super::HOT_AREA => Some(super::HOT_AREA_WASM.to_vec()),
+                _ => None,
+            }
         }
     }
 

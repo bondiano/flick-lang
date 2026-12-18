@@ -42,7 +42,7 @@ impl Host for MemHost {
     }
 }
 
-fn make_project_session(host: &MemHost) -> (Session, PathBuf, PathBuf) {
+pub(super) fn make_project_session(host: &MemHost) -> (Session, PathBuf, PathBuf) {
     let mut sources = SourceMap::default();
     let cfg_file = sources.add("flick.toml", "");
     let project = Project {
@@ -198,7 +198,9 @@ let scale x = x * 3 + secret_offset
             assert_eq!(session.project_revision(), ProjectRevision::new(2));
             assert_eq!(rev.to_string(), "rev 2");
         }
-        ReloadPlan::Unchanged { .. } => panic!("expected HotSwap, got Unchanged"),
+        ReloadPlan::Unchanged { .. } | ReloadPlan::TestsAccepted { .. } => {
+            panic!("expected HotSwap")
+        }
         ReloadPlan::CompileError { diagnostics, .. } => {
             panic!("unexpected compile error: {}", shown(&diagnostics));
         }

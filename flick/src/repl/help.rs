@@ -75,6 +75,8 @@ Files and session settings
   :watch <expr>          Pin a pure project expression, refreshed on reload
   :watches / :unwatch <n>
                          List pinned expressions or unpin one
+  :test [--list] [--filter TEXT] [--seed N] [PATHS]
+                         Run the project's tests of the accepted revision
   :module [M|-]          Focus a module or reset focus
   :redef <decl>          Hot-swap an existing definition
   :migrate <cell> <fn>   Atomically migrate the contents of a live cell

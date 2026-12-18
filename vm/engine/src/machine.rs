@@ -33,6 +33,7 @@ pub(super) use super::machine_state::{
     PendingProvideResult, Provider, RecoveryState, RegVal, ScopeOutcome, Segment, SupervisorHook,
     TestClockAdvance, TimerAction, TimerEntry, TransferNext,
 };
+use super::native::ExecutionCounters;
 use super::opcode::Prepared;
 use super::profile::Instrumentation;
 use flick_vm_kernel::SandboxRuntime;
@@ -175,6 +176,9 @@ pub(super) struct Machine<'p, 'h> {
     )]
     pub(super) plugins: Option<LinkedPlugins>,
     pub(super) native_ffi: LinkedFfi,
+    /// `ExecutionCounters::ffi_calls` and `ffi_copies` of this run.
+    pub(super) ffi_calls: u64,
+    pub(super) ffi_copies: u64,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) native_cb_result: Option<(u64, Result<FlatVal, FlatCause>)>,
 }
@@ -308,9 +312,19 @@ impl<'p, 'h> Machine<'p, 'h> {
             global_origin: GlobalOrigin::Cold,
             plugins: None,
             native_ffi: LinkedFfi::empty(),
+            ffi_calls: 0,
+            ffi_copies: 0,
             #[cfg(not(target_arch = "wasm32"))]
             native_cb_result: None,
         }
+    }
+
+    /// The run's counters: the native runtime's, and the native C calls made.
+    pub(super) fn take_counters(&mut self) -> ExecutionCounters {
+        let mut counters = self.native.take().map_or_default(|t2| t2.counters);
+        counters.ffi_calls = self.ffi_calls;
+        counters.ffi_copies = self.ffi_copies;
+        counters
     }
 
     pub(super) fn set_execution(&mut self, execution: usize) {

@@ -249,7 +249,10 @@ impl PluginHost for Native {
         Ok(Descriptor {
             id: fixture::ID.to_owned(),
             version: "0.1.0".to_owned(),
-            intrinsics: vec![function(fixture::HOT_MIX, fixture::HOT_MIX_SIGNATURE)],
+            intrinsics: vec![
+                function(fixture::HOT_MIX, fixture::HOT_MIX_SIGNATURE),
+                function(fixture::HOT_AREA, fixture::HOT_AREA_SIGNATURE),
+            ],
             host_functions: vec![
                 function(fixture::HOST_GREET, self.host_greet_signature),
                 function(fixture::HOST_COUNT, fixture::HOST_COUNT_SIGNATURE),
@@ -258,12 +261,15 @@ impl PluginHost for Native {
         })
     }
 
-    fn invoke_intrinsic(&self, _: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
-        match args {
-            [PluginValue::Int(a), PluginValue::Int(b)] => {
+    fn invoke_intrinsic(&self, name: &str, args: &[PluginValue]) -> Result<PluginValue, String> {
+        match (name, args) {
+            (fixture::HOT_MIX, [PluginValue::Int(a), PluginValue::Int(b)]) => {
                 Ok(PluginValue::Int(fixture::hot_mix(*a, *b)))
             }
-            _ => Err("hot_mix takes two Ints".to_owned()),
+            (fixture::HOT_AREA, [PluginValue::Int(height), PluginValue::Int(width)]) => {
+                Ok(PluginValue::Int(fixture::hot_area(*height, *width)))
+            }
+            _ => Err(format!("no intrinsic `{name}` of these arguments")),
         }
     }
 
@@ -289,8 +295,12 @@ impl PluginHost for Native {
         Ok((self.pass)(bytecode, run))
     }
 
-    fn hot_intrinsic_wasm(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(Some(fixture::HOT_MIX_WASM.to_vec()))
+    fn hot_intrinsic_wasm(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(match name {
+            fixture::HOT_MIX => Some(fixture::HOT_MIX_WASM.to_vec()),
+            fixture::HOT_AREA => Some(fixture::HOT_AREA_WASM.to_vec()),
+            _ => None,
+        })
     }
 
     fn adopt(&self, _: &[u8]) -> Result<Buffer, String> {

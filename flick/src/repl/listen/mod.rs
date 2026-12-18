@@ -4,6 +4,7 @@
 //! (or localhost TCP + `0600` random bearer token discovery file on Windows / `--listen tcp`),
 //! or directly over `stdio` with LSP-shared `Content-Length` JSON-RPC framing.
 
+mod commands;
 pub mod connect;
 mod connect_oneshot;
 mod connect_stream;

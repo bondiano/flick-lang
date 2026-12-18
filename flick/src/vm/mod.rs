@@ -21,7 +21,7 @@ mod run_image;
 #[cfg(feature = "vm")]
 mod signals;
 #[cfg(feature = "vm")]
-mod test;
+pub(crate) mod test;
 #[cfg(feature = "vm")]
 mod test_report;
 
