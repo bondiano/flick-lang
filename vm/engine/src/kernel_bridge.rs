@@ -172,22 +172,20 @@ impl Machine<'_, '_> {
             plugin,
             name,
         )?;
-        // the arguments cross as they are in the flat heap: `Bytes` as
-        // buffers of the plugin, lent or moved, and the result's stay there
+        // the arguments cross as they are in the flat heap: a record as its
+        // fields, `Bytes` as buffers of the plugin, lent or moved, and the
+        // result's stay there
         let host = invoker.buffers(plugin, name, intrinsic)?;
         let mut values = Vec::with_capacity(self.scratch.len());
         for &arg in &self.scratch {
-            match self.heap.to_plugin_value(arg, &host) {
-                Ok(value) => values.push(value),
-                Err(err) => {
-                    // buffers moved to a call that never happens end
-                    for value in values {
-                        if let PluginValue::OwnedBytes(buffer) = value {
-                            host.discard(buffer.handle);
-                        }
+            if let Err(err) = self.heap.push_plugin_values(arg, &host, &mut values) {
+                // buffers moved to a call that never happens end
+                for value in values {
+                    if let PluginValue::OwnedBytes(buffer) = value {
+                        host.discard(buffer.handle);
                     }
-                    return Err(err);
                 }
+                return Err(err);
             }
         }
         // a `String` is copied out of the flat heap

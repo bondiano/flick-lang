@@ -3,6 +3,7 @@
 // language server's hover latency, the throughput of the load servers of
 // tools/load at concurrency 16 and the size of the Go one, the size of the
 // VM runtime and the time its Engine takes to run vm/bench/perf/vm-dispatch.fl,
+// the time of a call into a VM plugin from a program on the Engine,
 // the resident memory of the language server and those servers at their
 // peak, and the time tools/bench/console.fl takes, as a Go executable and on
 // Flick's own runtime, to print its lines through a service operation, and
@@ -143,15 +144,42 @@ const soak = (flick) => {
 };
 
 /** The median wall time in ms of `3 * RUNS` fresh processes of `command`, its stdout discarded, after a warm-up. */
-export const processTime = (command, args = []) => {
+export const processTime = (command, args = [], options = {}) => {
   const once = () => {
     const started = performance.now();
-    const { status } = spawnSync(command, args, { cwd: root, stdio: "ignore" });
+    const { status } = spawnSync(command, args, { cwd: root, stdio: "ignore", ...options });
     if (status !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${status}`);
     return performance.now() - started;
   };
   once();
   return Math.round(median(Array.from({ length: RUNS * 3 }, once)) * 10) / 10;
+};
+
+/** Calls of the VM plugin in vm.plugin.call: enough that they, not the process, dominate its time. */
+const PLUGIN_CALLS = 200000;
+
+/**
+ * The time in µs of a call into a VM plugin from a program on the Engine:
+ * `flick run` of a copy of the bytes sample of vm/tests/plugin-bytes, mixing
+ * 1 KiB `PLUGIN_CALLS` times, less the same run with no call, per call. Each
+ * call moves the buffer to the plugin, which changes it in place and moves it
+ * back, so no call copies its bytes.
+ */
+const pluginCall = (flick) => {
+  const dir = path.join(root, "target/perf/plugin-bytes");
+  rmSync(dir, { recursive: true, force: true });
+  cpSync(path.join(root, "vm/tests/plugin-bytes"), dir, {
+    recursive: true,
+    filter: (source) => !/[\\/](\.flick|dist|target)$/.test(source),
+  });
+  const env = { ...process.env, FLICK_STD_PATH: process.env.FLICK_STD_PATH ?? path.join(root, "packages/std") };
+  const run = (calls) => processTime(
+    flick,
+    ["run", "--target", "vm", "--vm-tier", "engine", "--native", "off", "--", "mix", "1024", String(calls)],
+    { cwd: dir, env },
+  );
+  const none = run(0);
+  return Math.round(((run(PLUGIN_CALLS) - none) * 1000 / PLUGIN_CALLS) * 100) / 100;
 };
 
 /** Spawn to the first successful HTTP response; fresh processes, no warm-up. */
@@ -213,6 +241,9 @@ const main = async () => {
     // bytecode dispatch with no debugger attached, on the Engine of the runtime
     build(".", ["vm/bench/perf/vm-dispatch.fl", "--profile", "release", "--target", "vm", "--out-dir", "target/perf/vm"]);
     values["vm.dispatch"] = processTime(vmRuntime, ["run", "--vm-tier", "engine", "--native", "off", path.join(root, "target/perf/vm/main.fvm")]);
+    // a call into a VM plugin: `flick run` links the plugins packages ship
+    values["vm.plugin.call"] = pluginCall(flick);
+    console.log(`VM plugin call: ${values["vm.plugin.call"]} µs, the median of ${RUNS * 3} runs of ${PLUGIN_CALLS} calls less none`);
 
     values["repl.first_eval"] = replFirstEval(flick);
     values["repl.first_eval.cold"] = replFirstEval(flick, { cold: true });

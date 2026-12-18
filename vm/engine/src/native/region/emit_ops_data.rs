@@ -403,7 +403,34 @@ fn emit_record_field_lookup(em: &mut FnEmitter<'_, '_>, dst: usize, object: usiz
     emit_record_field_scan(em, dst, fid);
 }
 
+/// Loads the field `fid` of the record in the wasm local `object` into the
+/// wasm local `into`, bailing out when there is none.
+#[cfg(all(
+    feature = "vm-plugins",
+    feature = "native-regions",
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn emit_record_field_into(
+    em: &mut FnEmitter<'_, '_>,
+    object: u32,
+    fid: usize,
+    into: u32,
+) {
+    em.f.instruction(&Instruction::LocalGet(object));
+    emit_expect_tag_ptr_kind(em, OBJ_RECORD);
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_0)); // rec_ptr
+    em.f.instruction(&Instruction::LocalGet(em.s_i32_0));
+    em.f.instruction(&Instruction::I32Load(mem0(4, 2)));
+    em.f.instruction(&Instruction::LocalSet(em.s_i32_1)); // count
+    emit_record_field_scan_into(em, into, fid);
+}
+
 fn emit_record_field_scan(em: &mut FnEmitter<'_, '_>, dst: usize, fid: usize) {
+    let d = em.slot(dst);
+    emit_record_field_scan_into(em, d, fid);
+}
+
+fn emit_record_field_scan_into(em: &mut FnEmitter<'_, '_>, into: u32, fid: usize) {
     em.f.instruction(&Instruction::I32Const(0));
     em.f.instruction(&Instruction::LocalSet(em.s_i32_2)); // idx
 
@@ -430,8 +457,7 @@ fn emit_record_field_scan(em: &mut FnEmitter<'_, '_>, dst: usize, fid: usize) {
     em.push_if(BlockType::Empty);
     em.f.instruction(&Instruction::LocalGet(em.s_i32_3));
     em.f.instruction(&Instruction::I64Load(mem0(8, 3)));
-    let d = em.slot(dst);
-    em.f.instruction(&Instruction::LocalSet(d));
+    em.f.instruction(&Instruction::LocalSet(into));
     em.f.instruction(&Instruction::Br(2));
     em.pop_end();
 
