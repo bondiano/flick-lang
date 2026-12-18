@@ -25,7 +25,7 @@ use super::recovery::CommittedPhrase;
 use super::view::{CodeViewKind, CodeViewOptions};
 use super::watches::{WatchOp, WatchReply};
 use super::worker::SessionWorker;
-use super::worker_helpers::{complete_via_slot, format_panic_report, reload_via_slot};
+use super::worker_helpers::{complete_via_slot, reload_via_slot};
 use super::worker_loop::WorkerRequest;
 
 impl<E, F> ReplEngine for SessionWorker<E, F>
@@ -229,33 +229,7 @@ where
     }
 
     fn prepare_compare(&mut self, expr: &str) -> Result<ComparePlan, String> {
-        let Some(tx) = self.current_tx() else {
-            self.restart_and_replay();
-            return Err("REPL worker was unavailable and has been restarted".to_owned());
-        };
-        let (reply_tx, reply_rx) = mpsc::channel();
-        let req = WorkerRequest::PrepareCompare {
-            expr: expr.to_owned(),
-            reply: reply_tx,
-        };
-        if tx.send(req).is_err() {
-            self.restart_and_replay();
-            return Err(format_panic_report(
-                expr,
-                "worker thread exited unexpectedly",
-            ));
-        }
-        match reply_rx.recv() {
-            Ok(Ok(plan)) => plan,
-            Ok(Err(panic_msg)) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, &panic_msg))
-            }
-            Err(_) => {
-                self.restart_and_replay();
-                Err(format_panic_report(expr, "worker thread panicked"))
-            }
-        }
+        self.compare_plan(expr)
     }
 
     fn set_print_options(&mut self, options: PrintOptions) {
