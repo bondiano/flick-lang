@@ -2,11 +2,15 @@
 //! `--watch` with the value a fresh process gives, and a refused expression
 //! runs nothing.
 
-#[cfg(unix)]
-use std::env;
 use std::io::Write as _;
+#[cfg(unix)]
+use std::io::{BufRead as _, BufReader};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+#[cfg(unix)]
+use std::time::Duration;
+#[cfg(unix)]
+use std::{env, fs, thread};
 
 use crate::common::project;
 
@@ -223,4 +227,80 @@ fn pty_watch_follows_saves_and_keeps_its_value_over_a_rejected_one() {
         text(&out.stdout),
         text(&out.stderr)
     );
+}
+
+#[cfg(unix)]
+const SPIN: &str = "module App.Spin exposing (run)\n\nrounds : Int\nlet rounds = 10\n\ncount : Int -> Int -> Int\nlet rec count n acc = if n == 0 then acc else count (n - 1) (acc + 1)\n\nrun : Int -> Int\nlet run k = count (rounds + k) 0\n";
+
+#[cfg(unix)]
+#[test]
+fn sigint_during_reload_cancels_the_refresh_and_keeps_the_session() {
+    let dir = project(
+        "repl-watch-sigint",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n\n[project]\nkind = \"lib\"\nsource-dir = \"src\"\n",
+            ),
+            ("src/App/Spin.fl", SPIN),
+        ],
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--color", "never"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn flick repl");
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+    writeln!(
+        stdin,
+        "let kept = 5\n:watch App.Spin.run 0\n:watch App.Spin.run 1"
+    )
+    .expect("write");
+    stdin.flush().expect("flush");
+    let pinned = "#2 App.Spin.run 1 = 11 : Int (rev 1)";
+    let mut seen = Vec::new();
+    while seen.last().map(String::as_str) != Some(pinned) {
+        seen.push(
+            lines
+                .next()
+                .expect("a line before the second watch")
+                .expect("read"),
+        );
+    }
+
+    fs::write(
+        dir.join("src/App/Spin.fl"),
+        SPIN.replace("= 10", "= 1000000000"),
+    )
+    .expect("save a slow revision");
+    writeln!(stdin, ":reload").expect("write :reload");
+    stdin.flush().expect("flush");
+    // Early or late, the signal stops the refresh: one set during the
+    // reload's check stops it before its first watch runs.
+    thread::sleep(Duration::from_millis(300));
+    let kill = Command::new("kill")
+        .args(["-s", "INT", &child.id().to_string()])
+        .status()
+        .expect("send SIGINT");
+    assert!(kill.success());
+    writeln!(stdin, "kept + 1\n:watches\n:quit").expect("write");
+    drop(stdin);
+    let rest: Vec<String> = lines.map(|l| l.expect("read")).collect();
+    let output = child.wait_with_output().expect("flick repl exits");
+    let interrupted = [
+        "#1 App.Spin.run 0 = 10 : Int (rev 1; rev 2 interrupted)",
+        "#2 App.Spin.run 1 = 11 : Int (rev 1; rev 2 interrupted)",
+    ];
+    assert_eq!(
+        rest[1..],
+        [&interrupted[..], &["6 : Int"], &interrupted[..]].concat(),
+        "stderr: {}",
+        text(&output.stderr)
+    );
+    assert!(rest[0].starts_with("reloaded App.Spin (rev 2"), "{rest:?}");
+    assert_eq!(output.status.code(), Some(0));
 }

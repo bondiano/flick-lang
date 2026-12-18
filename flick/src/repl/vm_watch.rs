@@ -5,7 +5,7 @@
 
 use std::slice;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{TypePrintContext, VIEW_MODULE, format_value_with_type};
@@ -21,17 +21,20 @@ use super::vm_project::register_compiled_module_types;
 use super::watches::{Attempt, WatchOp, WatchReply};
 use crate::vm::lower;
 
-/// Default wall-clock budget of one watch calculation. Refreshes run on the
-/// session worker after a reload, where no Ctrl-C reaches them, so a watch
-/// that never finishes must not hold the session.
+/// Default wall-clock budget of one watch calculation. A refresh after a
+/// `--watch` save runs while the prompt waits for input, where Ctrl-C edits
+/// the line, so a watch that never finishes must not hold the session.
 pub(super) const WATCH_BUDGET_MS: u64 = 10_000;
 
 impl VmReplEngine {
     pub(super) fn watch_impl(&mut self, op: WatchOp, interrupt: &Arc<AtomicBool>) -> WatchReply {
+        self.watch_interrupt = Arc::clone(interrupt);
         match op {
             WatchOp::Add(expr) => {
                 let revision = self.session.project_revision();
-                match self.calculate_watch(&expr, interrupt) {
+                let calculated = self.calculate_watch(&expr, interrupt);
+                interrupt.store(false, Ordering::Release);
+                match calculated {
                     Ok(attempt) => {
                         WatchReply::Watches(vec![self.watches.add(&expr, revision, attempt)])
                     }
@@ -103,9 +106,11 @@ impl VmReplEngine {
         }
     }
 
+    /// Ctrl-C cancels the whole refresh: the watch it stops and those after
+    /// it keep their last values, and the flag is cleared for the session.
     fn recalculate_watches(&mut self) {
         let revision = self.session.project_revision();
-        let interrupt = Arc::new(AtomicBool::new(false));
+        let interrupt = Arc::clone(&self.watch_interrupt);
         let pinned: Vec<(u32, String)> = self
             .watches
             .list()
@@ -113,11 +118,15 @@ impl VmReplEngine {
             .map(|w| (w.id, w.expr.clone()))
             .collect();
         for (id, expr) in pinned {
-            let attempt = self
-                .calculate_watch(&expr, &interrupt)
-                .unwrap_or_else(Attempt::Failed);
+            let attempt = if interrupt.load(Ordering::Acquire) {
+                Attempt::Interrupted
+            } else {
+                self.calculate_watch(&expr, &interrupt)
+                    .unwrap_or_else(Attempt::Failed)
+            };
             self.watches.record(id, revision, attempt);
         }
+        interrupt.store(false, Ordering::Release);
     }
 
     /// One calculation of `expr`. `Err` is a refusal or a check error,

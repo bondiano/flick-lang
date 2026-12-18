@@ -53,6 +53,9 @@ pub struct VmReplEngine {
     pub(super) watches: WatchSet,
     /// Wall-clock budget of one watch calculation, in milliseconds.
     pub(super) watch_budget_ms: u64,
+    /// The session's Ctrl-C flag, which `:watch` hands over: it also stops
+    /// the refresh after a reload.
+    pub(super) watch_interrupt: Arc<AtomicBool>,
 }
 
 impl Default for VmReplEngine {
@@ -85,6 +88,7 @@ impl VmReplEngine {
             paused_phrase: None,
             watches: WatchSet::default(),
             watch_budget_ms: WATCH_BUDGET_MS,
+            watch_interrupt: Arc::default(),
         }
     }
 

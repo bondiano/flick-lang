@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use flick_core::repl::PrintOptions;
 
 use super::{ReplWatcher, TempProject, eval_result};
-use crate::repl::engine::{ReloadMode, ReloadOutcome, ReplEngine};
+use crate::repl::engine::{EngineResponse, ReloadMode, ReloadOutcome, ReplEngine};
 use crate::repl::vm_engine::VmReplEngine;
 use crate::repl::vm_project::ProjectContext;
 use crate::repl::watches::{WatchOp, WatchReply, render};
@@ -450,4 +450,70 @@ fn rapid_saves_end_on_the_newest_revision_in_order() {
         .collect();
     assert!(seen.windows(2).all(|w| w[0] < w[1]), "{seen:?}");
     worker.shutdown().expect("clean shutdown");
+}
+
+#[test]
+fn ctrl_c_cancels_a_refresh_and_leaves_values_bindings_and_jobs_alone() {
+    let proj = std_project("pin-cancel");
+    proj.write("src/App/Spin.fl", SPIN);
+    let mut engine = open(&proj);
+    engine.watch_budget_ms = 60_000;
+    for import in ["import Platform", "import Effect", "import Duration"] {
+        let _ = eval_result(&mut engine, import);
+    }
+    let _ = eval_result(&mut engine, "let kept = 5");
+    // The session's Ctrl-C flag: `:watch` hands it to the engine.
+    let ctrl_c = Arc::new(AtomicBool::new(false));
+    for expr in ["App.Spin.run 0", "App.Spin.run 1"] {
+        let reply = engine.watch(WatchOp::Add(expr.to_owned()), Arc::clone(&ctrl_c));
+        assert!(matches!(reply, WatchReply::Watches(_)), "{reply:?}");
+    }
+    let job = "task {\n  loop {\n    Platform.stdout_line \"tick\"\n    \
+               Effect.sleep (Result.with_default Duration.zero (Duration.millis 20.0))\n  }\n}";
+    assert!(
+        matches!(engine.spawn_bg(job), EngineResponse::Output { result: Some(ref m), .. } if m == "[1] started")
+    );
+
+    proj.write("src/App/Spin.fl", &SPIN.replace("= 10", "= 1000000000"));
+    let flag = Arc::clone(&ctrl_c);
+    let stopper = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        flag.store(true, Ordering::Release);
+    });
+    let started = Instant::now();
+    let summary = reload_summary(&mut engine);
+    stopper.join().expect("stopper thread");
+    assert!(
+        started.elapsed() < Duration::from_secs(30),
+        "Ctrl-C, not the {} ms budget, ended the refresh",
+        engine.watch_budget_ms
+    );
+    assert!(
+        summary.ends_with(
+            "#1 App.Spin.run 0 = 10 : Int (rev 1; rev 2 interrupted)\n\
+             #2 App.Spin.run 1 = 11 : Int (rev 1; rev 2 interrupted)"
+        ),
+        "{summary}"
+    );
+    assert!(
+        !ctrl_c.load(Ordering::Acquire),
+        "the refresh consumed Ctrl-C"
+    );
+    assert_eq!(eval_result(&mut engine, "kept"), "5 : Int");
+    assert_eq!(engine.list_jobs().len(), 1, "{:?}", engine.list_jobs());
+    let EngineResponse::Output { stdout, .. } = engine.kill_job(1) else {
+        panic!("the job is still there to stop");
+    };
+    assert!(stdout.lines().any(|l| l == "tick"), "{stdout:?}");
+
+    proj.write("src/App/Spin.fl", &SPIN.replace("= 10", "= 5"));
+    let _ = reload_summary(&mut engine);
+    assert_eq!(
+        listed(&mut engine),
+        [
+            "#1 App.Spin.run 0 = 5 : Int (rev 3)",
+            "#2 App.Spin.run 1 = 6 : Int (rev 3)",
+        ]
+    );
+    engine.shutdown().expect("clean shutdown");
 }

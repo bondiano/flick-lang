@@ -483,12 +483,16 @@ keeps its last value and says why:
 | - | - |
 | `= v : T (rev 2)` | The value at revision 2, the accepted one. |
 | `= v : T (rev 1; rev 2 failed)` | Revision 2 raised an error, shown on the next lines; `v` is from revision 1. |
-| `(rev 2 interrupted)` | `Ctrl-C` stopped the first calculation of `:watch`; the next accepted reload computes it. |
+| `= v : T (rev 1; rev 2 interrupted)` | `Ctrl-C` stopped the calculation at revision 2. |
 | `= v : T (rev 1; kept: save rejected)` | The save did not check, so revision 1 is still the accepted one. |
 
-A calculation that is superseded or cancelled never replaces a result of a
-newer revision. A calculation that runs longer than 10 seconds stops and
-counts as failed.
+`Ctrl-C` during `:watch`, or while `:reload` or `:reload!` recomputes the
+watches, cancels the calculation: the watch it stops and the ones after it
+keep their values and revisions, and the session, its bindings and jobs stay
+as they were. After a `--watch` save the watches are recomputed while the
+prompt waits for input, where `Ctrl-C` edits the line instead. A calculation
+that runs longer than 10 seconds stops and counts as failed. A calculation
+that is superseded or cancelled never replaces a result of a newer revision.
 
 A watch must be a pure value. Before it runs anything, `:watch` refuses:
 
