@@ -100,6 +100,31 @@ test("named functions have the same packaged order in either link order", (t) =>
   assert.deepEqual(outputs[0], outputs[1]);
 });
 
+test("frequently called functions keep a one-byte index across name sorting", (t) => {
+  const file = join(temporary(t), "calls.wasm");
+  // Alphabetical order alone puts $zzHot past the first 128 function indices.
+  const cold = Array.from({ length: 130 }, (_, i) =>
+    `(func $cold${i} (export "value${i}") (result i32) (i32.const ${i}))`);
+  const input = `(module (import "env" "touch" (func $touch))
+    ${cold.join("\n")}
+    (func $zzHot (export "frequent") ${"(call $touch) ".repeat(8)})
+    (func $run (export "run") ${"(call $zzHot) ".repeat(12)}))`;
+  execFileSync("wasm-opt", ["-", "-g", "--quiet", "-o", file], { input });
+  execFileSync(process.execPath, [script, file]);
+  const bytes = readFileSync(file);
+  const entry = Buffer.from([...text("frequent"), 0]); // export name and function kind
+  const offset = bytes.indexOf(entry);
+  assert.notEqual(offset, -1);
+  assert.ok(bytes[offset + entry.length] < 128, "the function index fits in one LEB128 byte");
+  let calls = 0;
+  const { exports } = new WebAssembly.Instance(new WebAssembly.Module(bytes), {
+    env: { touch: () => { calls++; } },
+  });
+  exports.run();
+  assert.equal(calls, 96);
+  assert.equal(exports.value129(), 129);
+});
+
 test("packaging keeps the function order of a stripped constant module", (t) => {
   const file = join(temporary(t), "stripped.wasm");
   const functions = Array.from({ length: 12 }, (_, i) =>

@@ -39,7 +39,7 @@ const writeLeb = (value) => {
 };
 // Rust v0 symbols (`_R...`) lead with mangled path-depth tags (`_RNvM`, `_RINvX`),
 // scattering functions from the same module under plain lexical sort. Rewriting
-// the temporary `name` section to `<crate::module::...>|<symbol>` lets
+// the symbol as `<crate::module::...>|<symbol>` lets
 // `--reorder-functions-by-name` group related functions for gzip before
 // `--strip-debug` removes the section.
 export const rustNameSortKey = (name) => {
@@ -312,10 +312,11 @@ export const rustNameSortKey = (name) => {
   const parts = parseStrict() ?? parseFallback();
   return parts.length ? `${parts.join("::")}|${name}` : name;
 };
-const normalizeRustFunctionNames = (bytes) => {
+// Binaryen has assigned the shortest indices to the most frequently used
+// functions. Group related bodies for gzip within each LEB128 index width.
+const groupFunctionNames = (bytes) => {
   const chunks = [bytes.subarray(0, 8)];
   let pos = 8;
-  let changed = false;
   while (pos < bytes.length) {
     const start = pos;
     const id = bytes[pos++];
@@ -339,10 +340,12 @@ const normalizeRustFunctionNames = (bytes) => {
               const [idx, fp2] = readLeb(bytes, fp);
               const [fnLen, fp3] = readLeb(bytes, fp2);
               const rawName = bytes.subarray(fp3, fp3 + fnLen).toString("utf8");
-              const key = rustNameSortKey(rawName);
-              if (key !== rawName) changed = true;
-              const encoded = Buffer.from(key, "utf8");
-              entries.push(Buffer.from(writeLeb(idx)), Buffer.from(writeLeb(encoded.length)), encoded);
+              const index = writeLeb(idx);
+              // Binaryen assigns numeric names to anonymous helpers. Sort
+              // those after the one- and two-byte groups, before wider ones.
+              const prefix = index.length <= 2 ? "!" : "~";
+              const encoded = Buffer.from(`${prefix}${index.length}|${rustNameSortKey(rawName)}`, "utf8");
+              entries.push(Buffer.from(index), Buffer.from(writeLeb(encoded.length)), encoded);
               fp = fp3 + fnLen;
             }
             const body = Buffer.concat(entries);
@@ -361,7 +364,7 @@ const normalizeRustFunctionNames = (bytes) => {
     chunks.push(bytes.subarray(start, end));
     pos = end;
   }
-  return changed ? Buffer.concat(chunks) : bytes;
+  return Buffer.concat(chunks);
 };
 const stripComponentTypeSections = (bytes) => {
   const chunks = [bytes.subarray(0, 8)];
@@ -401,40 +404,29 @@ const main = () => {
   const singleCallerLimit = "40";
   const before = readFileSync(file);
   const original = new WebAssembly.Module(before);
-  const renamed = `${file}.${process.pid}.names`;
   const temporary = `${file}.${process.pid}.dedup`;
   const polished = `${file}.${process.pid}.dedup2`;
   try {
     // Merge similar bodies before local optimization obscures their shared structure.
     const hasNames = WebAssembly.Module.customSections(original, "name").length > 0;
-    let inputFile = file;
-    if (hasNames) {
-      const normalized = normalizeRustFunctionNames(before);
-      if (normalized !== before) {
-        writeFileSync(renamed, normalized);
-        inputFile = renamed;
-      }
-    }
     execFileSync("wasm-opt", [
-      inputFile,
+      file, "--strip-dwarf",
       "--duplicate-function-elimination", "--merge-similar-functions", "--converge", "-Oz",
       "-ocimfs", singleCallerLimit,
       "--skip-pass=memory-packing",
-      // Group related Rust functions for gzip only when the linker supplied names.
-      ...(hasNames ? ["--reorder-functions-by-name"] : []),
-      "--strip-debug", "--strip-producers",
+      // Retain function names for the second pass only on named inputs.
+      ...(hasNames ? ["--reorder-functions", "-g"] : ["--strip-debug"]),
+      "--strip-producers",
       "-o", temporary,
     ], { stdio: "inherit" });
-    // Re-run local coalescing, frequency-based local reordering and -Oz after
-    // name-ordered function renumbering to tighten LEB128 and gzip dictionary
-    // encodings while preserving the chosen function order.
     if (hasNames) {
+      writeFileSync(temporary, groupFunctionNames(readFileSync(temporary)));
       execFileSync("wasm-opt", [
         temporary,
         "--vacuum", "--remove-unused-brs", "--merge-blocks",
         "--coalesce-locals-learning", "--reorder-locals", "-Oz",
         "-ocimfs", singleCallerLimit,
-        "--skip-pass=memory-packing",
+        "--skip-pass=memory-packing", "--reorder-functions-by-name", "--strip-debug",
         "-o", polished,
       ], { stdio: "inherit" });
     }
@@ -447,7 +439,6 @@ const main = () => {
     renameSync(temporary, file);
     console.log(`WASM size optimization: ${before.length} → ${after.length} bytes (${version})`);
   } finally {
-    rmSync(renamed, { force: true });
     rmSync(temporary, { force: true });
     rmSync(polished, { force: true });
   }
