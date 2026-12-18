@@ -250,3 +250,23 @@ fn premises_stop_at_rank_two() {
         [QuantCoherenceError::PremiseBeyondRankTwo { slot: 0, .. }]
     ));
 }
+
+#[test]
+fn a_rank_two_premise_counts_repeated_variables_in_its_head_only() {
+    // `forall a. (forall b. Eq (f b) => Eq (g (f b))) => Eq (t g f a)`:
+    // `f` occurs twice in the premise, once in its assumed premise
+    let f_b = || Type::app(var("f"), var("b"));
+    let rule = quant(
+        &[("a", Kind::Type)],
+        vec![Constraint::quantified_premise(&quant(
+            &[("b", Kind::Type)],
+            vec![eq(f_b())],
+            eq(Type::app(var("g"), f_b())),
+        ))],
+        eq(Type::app(
+            Type::app(Type::app(var("t"), var("g")), var("f")),
+            var("a"),
+        )),
+    );
+    assert_eq!(errors(&holding(rule.to_dict_type())), []);
+}

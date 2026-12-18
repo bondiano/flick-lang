@@ -130,7 +130,8 @@ impl Checker<'_> {
                 paths,
                 globals_only,
                 global_names,
-            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names),
+                held,
+            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names, held),
             FdAnalysis::Ok {
                 improvements,
                 unknown: fd_unknown,
@@ -214,6 +215,7 @@ impl Checker<'_> {
         paths: Vec<String>,
         globals_only: bool,
         global_names: &[String],
+        held: bool,
     ) -> Outcome {
         if globals_only
             && global_names.iter().any(|name| {
@@ -224,7 +226,7 @@ impl Checker<'_> {
         {
             return Outcome::Solved(Dict::Error);
         }
-        Outcome::Conflict(c.clone(), paths, false)
+        Outcome::Conflict(c.clone(), paths, held)
     }
 
     fn already_reported_overlap(&self, inst_matched: &[(&Instance, Subst)]) -> bool {

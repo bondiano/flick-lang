@@ -29,6 +29,7 @@ impl Checker<'_> {
         #[cfg(target_arch = "wasm32")]
         let _ = context;
         self.finish_foreigns();
+        self.settle_givens();
         let mut typing = mem::take(&mut self.typing);
         let pending = mem::take(&mut typing.pending_values);
         for (at, ty) in pending.iter().chain(&typing.pending_types) {

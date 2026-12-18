@@ -99,18 +99,27 @@ fn check_rule(body: &Type) -> RuleCheck {
     let head_size = constraint_size(&head);
     let head_vars = constraint_var_bag(&head);
     for premise in premises {
-        let (size, p_vars) = match premise.as_quantified_premise() {
-            Some(q) => {
-                let mut bag = constraint_var_bag(&q.head);
-                bag.extend(q.premises.iter().flat_map(constraint_var_bag));
-                bag.retain(|v| !q.vars.iter().any(|(b, _)| b == v));
-                (constraint_size(&q.head), bag)
-            }
-            None => (constraint_size(&premise), constraint_var_bag(&premise)),
+        // A rank-2 premise's own premises are assumed, not solved: they
+        // must be covered by the head, but only its head counts repeats.
+        let (size, p_vars, p_head_vars) = if let Some(q) = premise.as_quantified_premise() {
+            let free = |bag: Vec<Name>| -> Vec<Name> {
+                bag.into_iter()
+                    .filter(|v| !q.vars.iter().any(|(b, _)| b == v))
+                    .collect()
+            };
+            let head_bag = free(constraint_var_bag(&q.head));
+            let mut bag = head_bag.clone();
+            bag.extend(free(
+                q.premises.iter().flat_map(constraint_var_bag).collect(),
+            ));
+            (constraint_size(&q.head), bag, head_bag)
+        } else {
+            let bag = constraint_var_bag(&premise);
+            (constraint_size(&premise), bag.clone(), bag)
         };
         let unbound = p_vars.iter().any(|v| !head_vars.contains(v));
-        let repeated_more = p_vars.iter().any(|v| {
-            let pc = p_vars.iter().filter(|x| *x == v).count();
+        let repeated_more = p_head_vars.iter().any(|v| {
+            let pc = p_head_vars.iter().filter(|x| *x == v).count();
             let hc = head_vars.iter().filter(|x| *x == v).count();
             pc > hc
         });

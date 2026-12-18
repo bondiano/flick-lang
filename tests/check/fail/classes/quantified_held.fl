@@ -53,6 +53,19 @@ let lifted l =
   match l with
   | Lifts -> pure 1
 
+// Held evidence and a given disagree on what a functional dependency
+// determines.
+class Get a b | a -> b =
+  get : a -> b
+
+type Box (f : Type -> Type) =
+  | (forall a. Eq a => Get (f a) Int) => Box (f Int) : Box f
+
+improve : (forall a. Eq a => Get (f a) String) => Box f -> Int
+let improve b =
+  match b with
+  | Box x -> get x
+
 //~ FLICK-T114 @13:18-13:24 conflicting evidence for `Eq (f Int)`: matched by quantified constraint `Eq a => Eq (f a)` (via given `forall a. Eq a => Eq (f a)`) and quantified constraint `Eq a => Eq (f a)` (via the matched value)
 //~ FLICK-T114 @22:16-22:25 conflicting evidence for `Eq (List (List Int))`: matched by instance `Eq (List a)` and quantified constraint `Eq a => Eq (List a)` (via the matched value)
 //~ FLICK-T116 @26:3-27:21 premise `forall b. (forall c. Eq c => Eq (f c)) => Eq (f b)` of quantified constraint
@@ -63,3 +76,4 @@ let lifted l =
 //~ FLICK-C007 @40:5-40:38 type variable `b` of quantified constraint premise `Eq b` is not in the head `Eq (f a)`
 //~ FLICK-T001 @42:24-42:31 unknown type `Missing`
 //~ FLICK-T114 @54:14-54:18 conflicting evidence for `Applicative (t Option)`: matched by quantified constraint `Monad m => Applicative (t m)` (via given `forall m. Monad m => Monad (t m)`.$Applicative) and quantified constraint `Monad m => Applicative (t m)` (via the matched value.$Monad.$Applicative)
+//~ FLICK-T114 @67:14-67:17 conflicting evidence for `Get (f Int) Int`: matched by quantified constraint `Eq a => Get (f a) Int` (via the matched value) and quantified constraint `Eq a => Get (f a) String`

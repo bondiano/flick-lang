@@ -21,6 +21,7 @@ pub(super) use cache::SolverCache;
 use cache::{ContextSummary, EntailCacheBegin};
 #[cfg(test)]
 pub(super) use cache::{MAX_CLOSURE_ENTRIES, MAX_GROUND_ENTRIES, MAX_SCOPED_ENTRIES};
+pub(super) use canon::is_held;
 pub use canon::{EvidenceTrust, QuantObligation};
 
 use super::matching::{Match, Subst};

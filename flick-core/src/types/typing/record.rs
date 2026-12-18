@@ -1,5 +1,7 @@
 //! Recording typing facts on `Checker::typing` during type checking.
 
+use std::mem;
+
 #[cfg(not(target_arch = "wasm32"))]
 use super::Typing;
 use super::{Range, Ref, range};
@@ -8,7 +10,7 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
-use crate::types::classes::Dict;
+use crate::types::classes::{Dict, has_metas};
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
 use crate::types::typing::passes_dictionary;
@@ -21,13 +23,31 @@ impl Checker<'_> {
     /// Records the dictionaries of the constraints of a definition or
     /// argument checked at `span`.
     pub fn record_givens(&mut self, span: Span, givens: &[Type]) {
-        let shown: Vec<String> = givens
+        let givens: Vec<Type> = givens
             .iter()
             .filter(|g| passes_dictionary(g))
-            .map(|g| self.show_exact(&self.canon(g)))
+            .map(|g| self.canon(g))
             .collect();
-        if !shown.is_empty() {
-            self.typing.givens.insert(range(span), shown);
+        if givens.is_empty() {
+            return;
+        }
+        let shown = givens.iter().map(|g| self.show_exact(g)).collect();
+        self.typing.givens.insert(range(span), shown);
+        // A higher-rank argument can assume types inferred only later, and
+        // its uses name those assumptions as solved.
+        if givens.iter().any(has_metas) {
+            self.classes.pending_givens.push((range(span), givens));
+        }
+    }
+
+    /// Names again the assumptions recorded before their types were solved.
+    pub(in crate::types) fn settle_givens(&mut self) {
+        for (at, givens) in mem::take(&mut self.classes.pending_givens) {
+            let shown = givens
+                .iter()
+                .map(|g| self.show_exact(&self.canon(g)))
+                .collect();
+            self.typing.givens.insert(at, shown);
         }
     }
 

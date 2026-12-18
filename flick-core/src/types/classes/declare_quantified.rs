@@ -301,10 +301,20 @@ impl Checker<'_> {
                 );
                 continue;
             }
-            let more = p_vars.iter().find(|v| {
+            // a rank-2 premise's own premises are assumed, not solved
+            let p_head_vars: Vec<String> = match &premise {
+                Type::Forall {
+                    vars: bound, body, ..
+                } => vars(body)
+                    .into_iter()
+                    .filter(|v| !bound.iter().any(|b| b.name == *v))
+                    .collect(),
+                p => vars(p),
+            };
+            let more = p_head_vars.iter().find(|v| {
                 !fd_only.contains(v.as_str()) && {
                     let count = |vs: &[String]| vs.iter().filter(|x| *x == *v).count();
-                    count(&p_vars) > count(&head_vars)
+                    count(&p_head_vars) > count(&head_vars)
                 }
             });
             if more.is_some() || size(&premise) >= head_size {
