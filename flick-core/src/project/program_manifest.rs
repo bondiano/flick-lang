@@ -10,9 +10,10 @@ use flick_ir::Program;
 use super::{Compilation, Host, Project, package_manifests};
 use crate::iface::Namespace;
 use crate::ir::identity::{
-    CodeMemberId, CodeRef, CodeTarget, ContentId, DecodeLimits, Entrypoint, ManifestError,
-    ManifestExport, ModuleManifest, ProgramBuild, ProgramError, ProgramManifest, SemanticProfile,
-    SemanticSidecar, VerifiedObject, build_module_manifest, close_program_with_sidecar,
+    ClosedCode, CodeMemberId, CodeRef, CodeTarget, ContentId, DecodeLimits, Entrypoint,
+    ManifestError, ManifestExport, ManifestHash, ModuleManifest, PackageBuild, PackageError,
+    ProgramBuild, ProgramError, ProgramManifest, SemanticProfile, SemanticSidecar, VerifiedObject,
+    build_module_manifest, close_program_with_sidecar,
 };
 use crate::source::SourceMap;
 
@@ -37,19 +38,12 @@ pub fn program_manifest(
     sidecar: &SemanticSidecar,
     entries: &[(String, String)],
 ) -> Result<ProgramBuild, ProgramError> {
-    let builds = package_manifests(host, sources, project, compilation, program, sidecar)
-        .map_err(ProgramError::Unpinned)?;
     let mut objects = BTreeMap::new();
-    let mut packages = BTreeMap::new();
-    let mut pinned = BTreeMap::new();
-    for build in builds {
-        let snapshot = build.manifest.hash().map_err(ProgramError::Unpinned)?;
-        let manifest = build.manifest.object().map_err(ProgramError::Unpinned)?;
-        packages.insert(build.manifest.identity.name.clone(), snapshot);
-        pinned.extend(build.manifest.modules.clone());
-        objects.extend(build.objects.into_iter().map(|o| (o.id(), o)));
-        objects.insert(manifest.id(), manifest);
-    }
+    let (packages, pinned) = pin_packages(
+        package_manifests(host, sources, project, compilation, program, sidecar),
+        &mut objects,
+    )
+    .map_err(|error| ProgramError::Unpinned(Box::new(error)))?;
     let compiled: Vec<_> = (compilation.modules.iter())
         .filter(|module| !module.test && !module.name.is_empty())
         .collect();
@@ -99,25 +93,7 @@ pub fn program_manifest(
         };
         let code = CodeMemberId::from_def_id(&def_id).and_then(|id| closed.get(&id));
         if let Some(code) = code {
-            let mut pending = vec![code];
-            while let Some(CodeRef { group, .. }) = pending.pop() {
-                let Some(group) = closed.group(group) else {
-                    continue;
-                };
-                let id = ContentId::from(group.hash());
-                if objects.contains_key(&id) {
-                    continue;
-                }
-                let object = VerifiedObject::new(id, group.bytes().to_vec())
-                    .map_err(|error| ProgramError::Manifest(error.into()))?;
-                objects.insert(id, object);
-                for member in group.members() {
-                    pending.extend(member.targets.iter().filter_map(|target| match target {
-                        CodeTarget::External(external) => Some(*external),
-                        CodeTarget::Internal { .. } => None,
-                    }));
-                }
-            }
+            add_code(&closed, code, &mut objects)?;
         }
         entrypoints.push(Entrypoint {
             module: module.clone(),
@@ -141,6 +117,51 @@ pub fn program_manifest(
         manifest,
         objects: objects.into_values().collect(),
     })
+}
+
+type Objects = BTreeMap<ContentId, VerifiedObject>;
+type Addresses = BTreeMap<String, ManifestHash>;
+
+/// Each package's snapshot by name and the module manifest each pins by
+/// module name, with their objects added to `objects`.
+fn pin_packages(
+    builds: Result<Vec<PackageBuild>, PackageError>,
+    objects: &mut Objects,
+) -> Result<(Addresses, Addresses), PackageError> {
+    let mut packages = BTreeMap::new();
+    let mut pinned = BTreeMap::new();
+    for build in builds? {
+        let manifest = build.manifest.object()?;
+        packages.insert(build.manifest.identity.name.clone(), build.manifest.hash()?);
+        pinned.extend(build.manifest.modules);
+        objects.extend(build.objects.into_iter().map(|o| (o.id(), o)));
+        objects.insert(manifest.id(), manifest);
+    }
+    Ok((packages, pinned))
+}
+
+/// Adds the code group of `code` and of everything it reaches to `objects`.
+fn add_code(closed: &ClosedCode, code: CodeRef, objects: &mut Objects) -> Result<(), ProgramError> {
+    let mut pending = vec![code];
+    while let Some(CodeRef { group, .. }) = pending.pop() {
+        let Some(group) = closed.group(group) else {
+            continue;
+        };
+        let id = ContentId::from(group.hash());
+        if objects.contains_key(&id) {
+            continue;
+        }
+        let object = VerifiedObject::new(id, group.bytes().to_vec())
+            .map_err(|error| ProgramError::Manifest(error.into()))?;
+        objects.insert(id, object);
+        for member in group.members() {
+            pending.extend(member.targets.iter().filter_map(|target| match target {
+                CodeTarget::External(external) => Some(*external),
+                CodeTarget::Internal { .. } => None,
+            }));
+        }
+    }
+    Ok(())
 }
 
 /// The modules in the order they initialize: each after the modules it

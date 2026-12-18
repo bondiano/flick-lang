@@ -175,11 +175,7 @@ pub fn publish_program<H: StoreHost>(
 /// lowercase hexadecimal.
 #[must_use]
 pub fn root_text(root: ManifestHash) -> String {
-    use fmt::Write as _;
-    root.to_wire().iter().fold(String::new(), |mut text, byte| {
-        let _ = write!(text, "{byte:02x}");
-        text
-    })
+    SemanticRef::from(root).to_string()
 }
 
 /// The root [`root_text`] printed, or `None` for other text.
@@ -210,7 +206,7 @@ impl fmt::Display for ProgramPlace {
         match self {
             Self::Root => f.write_str("the program manifest"),
             Self::Module(name) => write!(f, "modules[{name}]"),
-            Self::Code(group) => write!(f, "code group {:?}", SemanticRef::from(*group)),
+            Self::Code(group) => write!(f, "code group {}", SemanticRef::from(*group)),
         }
     }
 }
@@ -221,9 +217,12 @@ pub enum ProgramError {
     /// The root's frame: undecodable, or another kind of manifest.
     Manifest(ManifestError),
     /// A package of the program could not be pinned.
-    Unpinned(PackageError),
+    Unpinned(Box<PackageError>),
     /// The package `name` names does not reconstruct.
-    Package { name: String, error: PackageError },
+    Package {
+        name: String,
+        error: Box<PackageError>,
+    },
     /// A module manifest is missing an object, undecodable or of another kind.
     Module {
         module: String,
@@ -257,7 +256,7 @@ impl fmt::Display for ProgramError {
             Self::Module { module, error } => write!(f, "module `{module}`: {error}"),
             Self::Dangling { place, id } => write!(
                 f,
-                "{place} names {:?}, which the store lacks",
+                "{place} names {}, which the store lacks",
                 SemanticRef::from(*id)
             ),
             Self::Store { place, error } => write!(f, "{place}: {error}"),
@@ -267,7 +266,7 @@ impl fmt::Display for ProgramError {
                 package,
             } => write!(
                 f,
-                "module `{module}` is {:?} in the program but {:?} in its package",
+                "module `{module}` is {} in the program but {} in its package",
                 SemanticRef::from(*program),
                 SemanticRef::from(*package)
             ),
@@ -278,7 +277,7 @@ impl fmt::Display for ProgramError {
                 )
             }
             Self::Code { group, reason } => {
-                write!(f, "code group {:?}: {reason}", SemanticRef::from(*group))
+                write!(f, "code group {}: {reason}", SemanticRef::from(*group))
             }
         }
     }

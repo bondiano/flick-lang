@@ -43,7 +43,7 @@ pub(super) fn read<H: StoreHost>(
         let package = reconstruct_package(store, snapshot, limits).map_err(|error| {
             ProgramError::Package {
                 name: name.clone(),
-                error,
+                error: Box::new(error),
             }
         })?;
         for read in package.packages.values() {

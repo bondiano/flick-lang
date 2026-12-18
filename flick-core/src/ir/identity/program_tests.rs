@@ -14,7 +14,7 @@ use super::package_tests::{DiskHost, TempDir, compile_project, graph, write_grap
 use super::vectors::hex;
 use super::{
     ContentStore, DecodeLimits, DirectoryHost, ProgramBuild, ProgramError, ProgramManifest,
-    SemanticRef, parse_root, publish_program, resolve_program, root_text,
+    SemanticRef, VerifiedObject, parse_root, publish_program, resolve_program, root_text,
 };
 use crate::project::program_manifest;
 
@@ -89,7 +89,7 @@ fn a_program_restores_from_its_root_and_store_after_its_sources_change_and_go() 
 
     let closure = resolve_program(&store, root, DecodeLimits::DEFAULT).expect("the old program");
     assert_eq!(closure.manifest, first.manifest);
-    let built: BTreeSet<_> = first.objects.iter().map(|object| object.id()).collect();
+    let built: BTreeSet<_> = first.objects.iter().map(VerifiedObject::id).collect();
     let read: BTreeSet<_> = closure.objects.keys().copied().collect();
     assert_eq!(read, built, "the closure is exactly what was pinned");
     let base = |manifest: &ProgramManifest| manifest.packages["base"];

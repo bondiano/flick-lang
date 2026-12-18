@@ -322,7 +322,7 @@ impl fmt::Display for PackageError {
                 id,
             } => write!(
                 f,
-                "`{package}`: {location} names {:?}, which the store lacks",
+                "`{package}`: {location} names {}, which the store lacks",
                 SemanticRef::from(*id)
             ),
             Self::Store {

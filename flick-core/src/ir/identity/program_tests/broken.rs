@@ -78,15 +78,14 @@ fn a_removed_transitive_dependency_is_one_dangling_reference() {
     let checkout = TempDir::new("program-dangling");
     let build = app_program(&checkout.0, "40");
     let base = build.manifest.packages["base"];
-    match failure(&[&build], |id| id == ContentId::from(base)) {
-        ProgramError::Package {
-            name,
-            error:
-                PackageError::Dangling {
-                    package,
-                    location: PackageLocation::Dependency(dependency),
-                    id,
-                },
+    let ProgramError::Package { name, error } = failure(&[&build], |id| id == base.into()) else {
+        panic!("a package error");
+    };
+    match *error {
+        PackageError::Dangling {
+            package,
+            location: PackageLocation::Dependency(dependency),
+            id,
         } => {
             // `app` comes first by name and reaches `base` through `lib`
             assert_eq!((name.as_str(), package.as_str()), ("app", "lib"));
@@ -114,10 +113,9 @@ fn an_object_of_another_kind_is_an_invalid_reference() {
         .packages
         .insert("lib".into(), module(&manifest, "Lib"));
     match refused(&[&build], manifest) {
-        ProgramError::Package {
-            name,
-            error: PackageError::Manifest(_),
-        } => assert_eq!(name, "lib"),
+        ProgramError::Package { name, error } if matches!(*error, PackageError::Manifest(_)) => {
+            assert_eq!(name, "lib");
+        }
         other => panic!("{other}"),
     }
     // the module `Base` replaced by the manifest of the package `base`
