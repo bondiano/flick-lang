@@ -108,7 +108,7 @@ pub struct State {
     /// Generative storage regions, retained until this declaration's constraints settle.
     pub storage_blocks: Vec<(u32, Span)>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.
-    pub pending_borrow: Option<(Range, String)>,
+    pub pending_borrow: Option<(Range, String, bool)>,
     /// Open storage regions and the first local binding declared inside each.
     pub open_storage: Vec<(u32, usize)>,
     pub storage_origins: Vec<(Type, Span)>,

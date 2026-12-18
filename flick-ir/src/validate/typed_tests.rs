@@ -504,6 +504,7 @@ fn curried_lambda_checks_types_and_stages_beyond_forall() {
 }
 
 mod open_records;
+mod ownership;
 mod record_overlay;
 mod record_overlay_polymorphic;
 mod storage;

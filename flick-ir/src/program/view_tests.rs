@@ -58,10 +58,12 @@ fn program_view_matches_owned_program_encoding_and_remaps_spans() {
         records: BTreeMap::default(),
         package: None,
         exports: crate::Exports {
+            ownership_evidence: Vec::new(),
             values: vec![crate::Exported {
                 name: "pair".into(),
                 sync: Some(0),
                 projection: None,
+                ownership: None,
             }],
             reexports: Vec::new(),
             host: vec![crate::HostExport {
@@ -330,6 +332,7 @@ fn each_referenced_module_finds_every_ir_module_reference() {
         records: BTreeMap::default(),
         package: None,
         exports: crate::Exports {
+            ownership_evidence: Vec::new(),
             values: Vec::new(),
             reexports: vec![crate::Reexport {
                 module: "M.Reexport".into(),

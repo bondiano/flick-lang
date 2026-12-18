@@ -330,7 +330,7 @@ impl Checker<'_> {
     /// Arms fresh borrow region tracking right before checking callback argument 1.
     pub(in crate::types) fn before_borrow_callback(&mut self, borrow: &ActiveBorrow) {
         let region_name = format!("borrow@{}", borrow.call_range.0);
-        self.cx.regions.pending_borrow = Some((borrow.call_range, region_name));
+        self.cx.regions.pending_borrow = Some((borrow.call_range, region_name, borrow.exclusive));
         self.cx.ownership.in_borrow_callback = true;
     }
 

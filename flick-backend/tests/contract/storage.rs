@@ -143,3 +143,59 @@ fn a_direct_component_call_checks_mandatory_header_properties_too() {
         assert!(diagnostics[0].message.contains(name));
     }
 }
+
+#[test]
+fn an_unsupported_required_ownership_capability_fails_preflight() {
+    use flick_backend::{check_storage, handshake, validate_request};
+    use flick_ir::{
+        ItemKind, OWNERSHIP_EVIDENCE_VERSION, OwnershipCapability, OwnershipEvidence,
+        OwnershipFact, OwnershipSite, PRIVATE_STORAGE_CAPABILITIES, Program,
+        STORAGE_CAPABILITY_VERSION, StorageOp,
+    };
+    let mut request = request();
+    let mut program = Program::from_cbor(&request.program).expect("fixture program");
+    let item_name = match &program.modules[0].items[0].kind {
+        ItemKind::Value { name, .. } => name.clone(),
+        _ => unreachable!(),
+    };
+    program.modules[0]
+        .exports
+        .ownership_evidence
+        .push(OwnershipEvidence {
+            version: OWNERSHIP_EVIDENCE_VERSION,
+            item: item_name,
+            fact: OwnershipFact::NonDuplicableMove,
+            site: OwnershipSite::Storage {
+                op: StorageOp::AtOnce,
+                read_only: false,
+            },
+            required_capability: Some(OwnershipCapability::ZeroCopyMove),
+        });
+    assert!(
+        flick_backend::storage_requirements(&request, &program)
+            .contains_key("ownership.zero-copy-move")
+    );
+    request.program = program.to_cbor();
+
+    // Omitting the mandatory ownership capability from required_capabilities fails request validation.
+    let err = validate_request(&request, &mut common::inputs(&request), Limits::default())
+        .expect_err("dropped mandatory ownership capability");
+    assert!(err.contains("ownership.zero-copy-move"), "{err}");
+
+    // Declaring it fails handshake unless the backend descriptor advertises it.
+    let cap = Capability {
+        name: "ownership.zero-copy-move".into(),
+        version: STORAGE_CAPABILITY_VERSION.into(),
+    };
+    request.target.required_capabilities.push(cap.clone());
+    let mut descriptor = common::descriptor();
+    assert!(handshake(&request.backend, &descriptor, &request.target).is_err());
+    descriptor.capabilities.push(cap);
+    handshake(&request.backend, &descriptor, &request.target).expect("matching ownership cap");
+
+    // A backend supporting only ordinary private storage rejects the mandatory contract (`P012`).
+    let diagnostics = check_storage(&request, &program, &PRIVATE_STORAGE_CAPABILITIES)
+        .expect_err("backend cannot honor required zero-copy move contract");
+    assert_eq!(diagnostics[0].code, "P012");
+    assert!(diagnostics[0].message.contains("ownership.zero-copy-move"));
+}

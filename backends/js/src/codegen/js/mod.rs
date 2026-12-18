@@ -94,6 +94,8 @@ pub use release::{direct_methods, exported_worker, exported_worker_for};
 
 use crate::effects::bindings;
 #[cfg(feature = "release-opt")]
+use flick_backend_support::ownership::ModuleOwnershipPlan;
+#[cfg(feature = "release-opt")]
 use flick_ir::{IrType, TypeDecl};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -298,6 +300,9 @@ struct Gen<'a, 'd> {
     /// Hoisted module constants `$c_* = Some <lit>`, mapped to their payload expression.
     #[cfg(feature = "release-opt")]
     hoisted_somes: HashMap<String, Expr>,
+    /// Validated per-module ownership, loan, and exclusivity plan in release (`#1678`).
+    #[cfg(feature = "release-opt")]
+    ownership_plan: ModuleOwnershipPlan,
 }
 
 impl Gen<'_, '_> {

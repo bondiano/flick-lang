@@ -84,12 +84,17 @@ impl Lower<'_> {
             self.higher_rank_locals = saved_hr;
             function.finish(result?).body
         };
-        self.finish_closure(
+        let mut hints = BTreeMap::from([(0, CandidateShape::Never)]);
+        if let Some(flick_ir::IrType::Record { fields, tail: None }) = first.ty.as_deref() {
+            hints.insert(1, CandidateShape::RecordExact(fields.len()));
+        }
+        self.finish_with_hints(
             code,
             &SpannedFunction {
                 params: vec![0, 1],
                 body: body_block,
             },
+            &hints,
         )?;
         let result = if rest.is_empty() { body.ty.clone() } else { None };
         self.mark_function(code, kind, Some(span), result);

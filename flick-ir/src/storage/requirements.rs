@@ -61,6 +61,36 @@ impl crate::Module {
         for item in &self.items {
             item.each_body(&mut |body| walk(body, &mut f));
         }
+        let item_span = |name: &str| {
+            self.items
+                .iter()
+                .find(|item| match &item.kind {
+                    crate::ItemKind::Value { name: n, .. } => n == name,
+                    crate::ItemKind::Foreign(foreign) => foreign.name == name,
+                    _ => false,
+                })
+                .map_or_else(|| crate::Span::new(crate::FileId::new(0), 0, 0), |i| i.span)
+        };
+        for claim in &self.exports.ownership_evidence {
+            let span = item_span(&claim.item);
+            if claim.validate_shape().is_err() {
+                f("ownership.invalid-evidence", span);
+            } else if let Some(cap) = claim.required_capability {
+                f(cap.as_str(), span);
+            }
+        }
+        for exported in &self.exports.values {
+            if let Some(summary) = &exported.ownership {
+                let span = item_span(&exported.name);
+                if summary.validate_shape().is_err() {
+                    f("ownership.invalid-evidence", span);
+                } else {
+                    for cap in &summary.required_capabilities {
+                        f(cap.as_str(), span);
+                    }
+                }
+            }
+        }
     }
 }
 

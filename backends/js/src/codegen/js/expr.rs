@@ -133,7 +133,7 @@ impl<'d> Gen<'_, 'd> {
             ExprKind::Record(_) | ExprKind::Dictionary(_) | ExprKind::Update(..) => {
                 self.record_expr(e)
             }
-            ExprKind::RecordOverlay(left, right) => self.record_overlay(left, right),
+            ExprKind::RecordOverlay(left, right) => self.record_overlay(e, left, right),
             ExprKind::Field(record, label) => {
                 let r = self.expr(record);
                 self.field(r, label)

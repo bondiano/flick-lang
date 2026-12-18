@@ -136,7 +136,9 @@ pub fn check_storage(
     // A caller can also omit an instruction while retaining its requirement
     // in the header, or supply two different versions of the same capability.
     for cap in &request.target.required_capabilities {
-        if (cap.name.starts_with("storage.") || cap.name.starts_with("memory."))
+        if (cap.name.starts_with("storage.")
+            || cap.name.starts_with("memory.")
+            || cap.name.starts_with("ownership."))
             && (!supported.contains(&cap.name.as_str())
                 || cap.version != STORAGE_CAPABILITY_VERSION)
         {
