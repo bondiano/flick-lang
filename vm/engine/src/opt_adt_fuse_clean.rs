@@ -222,6 +222,55 @@ pub(super) fn elide_dead_closures(
     true
 }
 
+/// Promotes adjacent `Project { dst, object, field }; Drop { src: object }`
+/// pairs (produced when folding `Reuse` over a `Match` tuple on `Result.map`'s
+/// `Err` arm) into `ProjectOwned { dst, object, field }` so subsequent rounds
+/// can fold known-constructor matches and avoid dup+drop on owned heap payloads.
+pub(super) fn promote_project_drop_to_owned(func: &mut CompiledFunction) -> bool {
+    let instrs = &func.instructions;
+    let len = instrs.len();
+    if len < 2 {
+        return false;
+    }
+    let jump_targets = collect_jump_targets(instrs);
+    let fallback_pcs = compute_fallback_pcs(instrs);
+    let mut repls: Vec<Vec<(Instr, Option<MemorySpan>)>> = instrs
+        .iter()
+        .zip(&func.spans)
+        .map(|(ins, &sp)| vec![(ins.clone(), sp)])
+        .collect();
+    let mut changed = false;
+    for pc in 0..len - 1 {
+        if fallback_pcs[pc] || fallback_pcs[pc + 1] || jump_targets.contains(&(pc + 1)) {
+            continue;
+        }
+        if let (Instr::Project { dst, object, field }, Instr::Drop { src }) =
+            (&instrs[pc], &instrs[pc + 1])
+            && object == src
+            && dst != object
+            && (pc + 2 >= len || slot_dead_from_pcs(instrs, pc, &[pc + 2], *object))
+        {
+            repls[pc] = vec![(
+                Instr::ProjectOwned {
+                    dst: *dst,
+                    object: *object,
+                    field: *field,
+                },
+                func.spans[pc],
+            )];
+            repls[pc + 1].clear();
+            changed = true;
+        }
+    }
+    if !changed {
+        return false;
+    }
+    let (new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);
+    func.instructions = new_instrs;
+    func.spans = new_spans;
+    true
+}
+
 /// Cancels adjacent `Literal { dst } ; Drop { src: dst }` pairs left behind
 /// when a pure constant default in a pipe lands on a `Some` arm.
 pub(super) fn cancel_dead_literal_drops(func: &mut CompiledFunction) -> bool {
