@@ -177,7 +177,9 @@ impl Checker<'_> {
         } else if let Some(e) = effects {
             let e = self.live_call(ty, &e);
             let local = self.in_local_stage();
-            if local && self.raises(head) {
+            let loan = state.borrow.as_ref().filter(|_| i == 1);
+            if loan.is_some_and(|b| self.nested_loan(b)) {
+            } else if local && self.raises(head) {
                 self.raise_locally(&e, span);
             } else if local && self.local_pass(head, &e, span) {
             } else {

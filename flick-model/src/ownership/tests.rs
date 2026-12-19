@@ -132,3 +132,34 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn exclusive_loans_of_other_owners_nest() {
+    let mut env = UsageEnv::default();
+    for id in 1..=3 {
+        env.bind(id, Ty::Owner(Permission::Affine));
+    }
+    let (_, prev1) = env.enter_borrow(1, true, 7).expect("outer loan");
+    let (_, prev2) = env
+        .enter_borrow(2, true, 8)
+        .expect("a loan of another owner inside it");
+    let (inner, prev3) = env.enter_borrow(3, true, 9).expect("three levels deep");
+    for (id, region) in [(1, 10), (2, 10)] {
+        assert_eq!(
+            env.enter_borrow(id, true, region),
+            Err(OwnershipError::ConflictingBorrow(id))
+        );
+        assert_eq!(
+            env.use_binding(id),
+            Err(OwnershipError::UseWhileBorrowed(id))
+        );
+    }
+    assert_eq!(
+        env.exit_borrow(3, 9, prev3, &inner),
+        Err(OwnershipError::LoanEscapesRegion { region: 9 })
+    );
+    assert!(env.exit_borrow(3, 9, prev3, &Ty::Scalar).is_ok());
+    assert!(env.exit_borrow(2, 8, prev2, &Ty::Scalar).is_ok());
+    assert!(env.exit_borrow(1, 7, prev1, &Ty::Scalar).is_ok());
+    assert_eq!(env.state(1), Some(MoveState::Live));
+}

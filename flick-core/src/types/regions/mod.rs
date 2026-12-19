@@ -109,6 +109,9 @@ pub struct State {
     pub storage_blocks: Vec<(u32, Span)>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.
     pub pending_borrow: Option<(Range, String, bool)>,
+    /// The lambda written as a loan's callback, whether the loan is
+    /// exclusive and where it starts: its body stage is the loan's.
+    pub pending_loan: Option<(Range, bool, Span)>,
     /// Open storage regions and the first local binding declared inside each.
     pub open_storage: Vec<(u32, usize)>,
     pub storage_origins: Vec<(Type, Span)>,

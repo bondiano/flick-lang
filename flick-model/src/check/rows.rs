@@ -216,7 +216,16 @@ impl Checker<'_> {
 
     /// `φ ⊔ φ'` into the stage of the expression being checked.
     pub(super) fn perform(&mut self, s: &Stage) -> Check<()> {
-        let residual = self.discharge_storage(s)?;
+        self.perform_step(s, false)
+    }
+
+    /// [`Self::perform`] for a load of a mutable field.
+    pub(super) fn perform_load(&mut self, s: &Stage) -> Check<()> {
+        self.perform_step(s, true)
+    }
+
+    fn perform_step(&mut self, s: &Stage, load: bool) -> Check<()> {
+        let residual = self.discharge_storage(s, load)?;
         let s = &match residual.as_ref().unwrap_or(s) {
             Stage::Runtime(r, e) => Stage::Runtime(self.split_provided(r)?, e.clone()),
             Stage::Pure => Stage::Pure,
