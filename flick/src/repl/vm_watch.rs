@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::slice;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
@@ -15,12 +16,14 @@ use flick_core::repl::{
 use flick_vm::repl_host::{ExpressionRequest, ReplHost};
 use flick_vm::sandbox::{LimitKind, SandboxConfig};
 use flick_vm::session::{EvalOutcome, PrintableEvalOutcome};
+use serde_json::{Value, json};
 
 use super::engine::ReloadOutcome;
 use super::output::{accelerate_list_range, truncate_value_output};
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
 use super::vm_project::register_compiled_module_types;
+use super::watch_trace;
 use super::watches::{Attempt, WatchOp, WatchReply, WatchSet, WatchStatus};
 use crate::vm::lower;
 
@@ -145,6 +148,7 @@ impl VmReplEngine {
     fn recalculate_watches(&mut self, summary: String) -> String {
         let revision = self.session.project_revision();
         let interrupt = Arc::clone(&self.watch.interrupt);
+        let started = Instant::now();
         let mut prints = self.session.revision_prints();
         let mut uncertain = None;
         let mut plan = Vec::new();
@@ -160,9 +164,15 @@ impl VmReplEngine {
             if let WatchRefresh::Uncertain(reason) = &refresh {
                 uncertain.get_or_insert_with(|| reason.clone());
             }
-            plan.push((watch.id, watch.expr.clone(), refresh == WatchRefresh::Carry));
+            plan.push((watch.id, watch.expr.clone(), refresh));
         }
-        for (id, expr, carry) in plan {
+        watch_trace::phase("watch-plan", started, || Value::Null);
+        for (id, expr, refresh) in plan {
+            let carry = refresh == WatchRefresh::Carry;
+            watch_trace::emit(
+                "watch",
+                || json!({ "id": id, "refresh": refresh_name(&refresh) }),
+            );
             let attempt = if carry && uncertain.is_none() {
                 Attempt::Carried
             } else if interrupt.load(Ordering::Acquire) {
@@ -181,6 +191,17 @@ impl VmReplEngine {
             self.watch.set.record(id, revision, attempt);
         }
         interrupt.store(false, Ordering::Release);
+        watch_trace::emit("quiescent", || {
+            let session = self.host.session();
+            let code = session.code_inventory();
+            json!({
+                "live_heap_slots": session.heap_inventory().total,
+                "live_heap_bytes": session.heap_live_bytes(),
+                "functions": code.functions,
+                "retired_functions": code.retired,
+                "watch_runs": self.watch.runs,
+            })
+        });
         let summary = match uncertain {
             Some(reason) => format!("{summary}\nevery watch recalculated: {reason}"),
             None => summary,
@@ -197,6 +218,7 @@ impl VmReplEngine {
         prints: &mut RevisionPrints,
     ) -> Result<(Attempt, Option<WatchCover>), String> {
         let color = self.print_options.color;
+        let started = Instant::now();
         let view = self
             .session
             .check_view(expr, None)
@@ -204,11 +226,15 @@ impl VmReplEngine {
         if let Some(reason) = self.session.watch_refusal(&view) {
             return Err(format!("cannot watch `{expr}`: {reason}"));
         }
+        watch_trace::phase("watch-check", started, || Value::Null);
+        let started = Instant::now();
         let entry = MemoryName::new(VIEW_MODULE, "it");
         let mut lowered = lower::lower(&view.compilation, slice::from_ref(&entry), false)
             .map_err(|err| format!("VM lowering failed: {err}"))?;
         accelerate_list_range(&mut lowered.program);
+        watch_trace::phase("watch-lower", started, || Value::Null);
 
+        let started = Instant::now();
         let mut config = self.host.config().clone();
         config.sandbox = SandboxConfig::untrusted();
         config.sandbox.limits.wall_time_ms = Some(self.watch.budget_ms);
@@ -220,7 +246,9 @@ impl VmReplEngine {
                 register_compiled_module_types(&mut host, module);
             }
         }
+        watch_trace::phase("watch-prepare", started, || Value::Null);
         self.watch.runs += 1;
+        let started = Instant::now();
         let outcome = host.eval_expression(
             &ExpressionRequest {
                 program: &lowered.program,
@@ -234,6 +262,14 @@ impl VmReplEngine {
             },
             Some(Arc::clone(interrupt)),
         );
+        // the tier the session ran; a watch never asks for another
+        let tier = host.session().tier();
+        watch_trace::phase(
+            "watch-run",
+            started,
+            || json!({ "tier": format!("{tier:?}") }),
+        );
+        let started = Instant::now();
         let leaked = host.shutdown().err();
         let cover = matches!(outcome, PrintableEvalOutcome::Value { .. })
             .then(|| self.session.watch_cover(&view, prints));
@@ -268,10 +304,19 @@ impl VmReplEngine {
             )),
             PrintableEvalOutcome::Other(other) => Attempt::Failed(describe(other)),
         };
+        watch_trace::phase("watch-finish", started, || Value::Null);
         Ok(match (attempt, leaked) {
             (Attempt::Value { .. }, Some(leak)) => (Attempt::Failed(leak), None),
             (attempt, _) => (attempt, cover),
         })
+    }
+}
+
+const fn refresh_name(refresh: &WatchRefresh) -> &'static str {
+    match refresh {
+        WatchRefresh::Carry => "carry",
+        WatchRefresh::Rerun => "rerun",
+        WatchRefresh::Uncertain(_) => "uncertain",
     }
 }
 

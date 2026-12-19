@@ -36,16 +36,18 @@ impl Session {
     /// added or removed, as the host shows them.
     #[must_use]
     pub fn changed_tests(&self) -> Vec<String> {
+        let host = self.session_host();
+        let paths = self.changed_test_paths();
+        paths.iter().map(|path| host.display(path)).collect()
+    }
+
+    pub(super) fn changed_test_paths(&self) -> Vec<PathBuf> {
         let changed = self.test_roots.iter().filter(|path| {
             !self.accepted_tests.contains(path)
                 || self.read_on_disk(path).as_ref() != self.pinned_modules.get(*path)
         });
         let removed = (self.accepted_tests.iter()).filter(|path| !self.test_roots.contains(path));
-        let host = self.session_host();
-        changed
-            .chain(removed)
-            .map(|path| host.display(path))
-            .collect()
+        changed.chain(removed).cloned().collect()
     }
 
     /// Whether a project source or test file reads otherwise on disk than the

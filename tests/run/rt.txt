@@ -140,6 +140,7 @@ codegen/scope_run
 codegen/service_child
 codegen/service_dictionary
 codegen/service_place
+codegen/provider_lists
 codegen/service_reprovide
 codegen/services
 codegen/shadowed_globals

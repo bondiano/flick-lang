@@ -248,10 +248,8 @@ let main () =
   Platform.stdout_line ("get_with " ++ fallen_back ++ " " ++ current)
   let added =
     try
-      provide (ConfigProvider.layer env) {
-        provide (ConfigProvider.layer_add { asPrimary = true } own) {
-          Config.get (Config.all [Config.string "NAME", Config.string "HOST"])
-        }
+      provide (ConfigProvider.layer env), (ConfigProvider.layer_add { asPrimary = true } own) {
+        Config.get (Config.all [Config.string "NAME", Config.string "HOST"])
       }
     with
     | Config.ConfigError m -> [m]
@@ -259,10 +257,8 @@ let main () =
   // without a current provider, `layer_add` adds to the variables `Host.Environment` lists
   let added_to_host =
     try
-      provide host_env {
-        provide (ConfigProvider.layer_add { asPrimary = false } own) {
-          Config.get (Config.all [Config.string "NAME", Config.string "MODE"])
-        }
+      provide host_env, (ConfigProvider.layer_add { asPrimary = false } own) {
+        Config.get (Config.all [Config.string "NAME", Config.string "MODE"])
       }
     with
     | Config.ConfigError m -> [m]

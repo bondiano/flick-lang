@@ -365,6 +365,9 @@ impl Checker<'_> {
                 }
                 self.storage_effect(&owner)?;
                 let record = Type::Record(record);
+                if matches!(owner, CheckedOwner::Exclusive) {
+                    self.exclusive_payload(&record)?;
+                }
                 Ok(match owner {
                     CheckedOwner::Local(s) => Type::app(Type::app(prelude("Local"), *s), record),
                     CheckedOwner::Confined => record,

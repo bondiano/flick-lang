@@ -69,12 +69,10 @@ let loop_control_in_core_blocks () =
   let mut i = 0
   loop {
     scope {
-      provide Log ({ line = fun _ -> () }) {
-        provide greeter {
-          i = i + 1
-          if i < 3 then continue
-          break i
-        }
+      provide Log ({ line = fun _ -> () }), greeter {
+        i = i + 1
+        if i < 3 then continue
+        break i
       }
     }
   }

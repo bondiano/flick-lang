@@ -17,7 +17,9 @@ use flick_core::ir::memory::{Block, Exit, ForeignCallSpec, Instruction, Operatio
 use flick_core::ir::memory::{CCallAbi, CFinalizer, CPointerRepr, CType};
 
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-use super::raw::{LoadedLibrary, RawFinalizer, build_cif_for_abi};
+use super::cif::build_cif_for_abi;
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+use super::raw::{LoadedLibrary, RawFinalizer};
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 use super::{FfiCallKey, LinkedCall, LinkedFfiInner};
 use super::{FfiLinkError, FfiLinkErrorKind, LinkedFfi};
@@ -99,30 +101,55 @@ fn resolve_library_path(specifier: &str, source_dir: Option<&str>) -> PathBuf {
     raw
 }
 
-/// The parameters a binding passes by pointer: each `pointer i` must name a
-/// `@c "struct"` parameter.
+/// The parameters named by the adapter words `word` of a binding: each must
+/// name a parameter of the C type `kind` describes, once.
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-fn pointer_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<Vec<usize>, String> {
+fn word_params(
+    spec: &ForeignCallSpec,
+    abi: &CCallAbi,
+    word: &str,
+    (fits, kind): (fn(&CType) -> bool, &str),
+) -> Result<Vec<usize>, String> {
     let mut out = Vec::new();
-    for word in &spec.adapter.words {
-        if word.name != "pointer" {
-            continue;
-        }
-        let [AdapterArg::Int(raw)] = word.args.as_slice() else {
-            return Err("`pointer` takes `<param>`".to_owned());
+    for found in spec.adapter.words_named(word) {
+        let [AdapterArg::Int(raw)] = found.args.as_slice() else {
+            return Err(format!("`{word}` takes `<param>`"));
         };
         let idx = usize::try_from(*raw).unwrap_or(usize::MAX);
-        if !matches!(abi.params.get(idx), Some(CType::Struct { .. })) {
-            return Err(format!(
-                "`pointer {raw}` names no `@c \"struct\"` parameter"
-            ));
+        if !abi.params.get(idx).is_some_and(fits) {
+            return Err(format!("`{word} {raw}` names no {kind} parameter"));
         }
         if out.contains(&idx) {
-            return Err(format!("parameter {raw} is passed by pointer twice"));
+            return Err(format!("`{word} {raw}` names parameter {raw} twice"));
         }
         out.push(idx);
     }
     Ok(out)
+}
+
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+type WordParams = (Vec<usize>, Vec<usize>, Vec<usize>);
+
+/// The parameters a binding passes by pointer (`pointer i`), and the
+/// `FuncRef` parameters C keeps after the call (`keep i`) or no longer calls
+/// (`release i`); no parameter is both kept and released.
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+fn adapter_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<WordParams, String> {
+    let structs = (
+        (|ty: &CType| matches!(ty, CType::Struct { .. })) as fn(&CType) -> bool,
+        "`@c \"struct\"`",
+    );
+    let callbacks = (
+        (|ty: &CType| matches!(ty, CType::FuncRef { .. })) as fn(&CType) -> bool,
+        "`FuncRef`",
+    );
+    let pointers = word_params(spec, abi, "pointer", structs)?;
+    let keeps = word_params(spec, abi, "keep", callbacks)?;
+    let releases = word_params(spec, abi, "release", callbacks)?;
+    if let Some(both) = keeps.iter().find(|idx| releases.contains(idx)) {
+        return Err(format!("parameter {both} is both kept and released"));
+    }
+    Ok((pointers, keeps, releases))
 }
 
 /// The C signature libffi calls, in which a parameter passed by pointer is a `void *`.
@@ -288,7 +315,7 @@ pub fn link_specs<'a>(
                     cause,
                 },
             };
-            let pointers = pointer_params(spec, abi).map_err(invalid)?;
+            let (pointers, keeps, releases) = adapter_params(spec, abi).map_err(invalid)?;
             let call_abi = call_abi(abi, &pointers);
             build_cif_for_abi(&call_abi).map_err(invalid)?;
 
@@ -328,11 +355,17 @@ pub fn link_specs<'a>(
                     abi: abi.clone(),
                     call_abi,
                     pointers,
+                    binding,
+                    keeps,
+                    releases,
                     finalizers,
                 },
             );
         }
 
-        Ok(LinkedFfi::from_backend(Arc::new(LinkedFfiInner { calls })))
+        Ok(LinkedFfi::from_backend(Arc::new(LinkedFfiInner {
+            calls,
+            callbacks: Arc::default(),
+        })))
     }
 }

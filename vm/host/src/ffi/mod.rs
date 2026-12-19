@@ -6,6 +6,12 @@
 //! here carries `#[forbid(unsafe_code)]`.
 
 #[forbid(unsafe_code)]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+mod callbacks;
+#[forbid(unsafe_code)]
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+mod cif;
+#[forbid(unsafe_code)]
 #[cfg(not(target_arch = "wasm32"))]
 mod link;
 #[forbid(unsafe_code)]
@@ -84,6 +90,11 @@ struct LinkedCall {
     abi: CCallAbi,
     call_abi: CCallAbi,
     pointers: Vec<usize>,
+    /// The binding's name, and the `FuncRef` parameters C keeps after the
+    /// call (`keep`) or no longer calls (`release`).
+    binding: String,
+    keeps: Vec<usize>,
+    releases: Vec<usize>,
     finalizers: BTreeMap<(String, String), raw::RawFinalizer>,
 }
 
@@ -91,6 +102,7 @@ struct LinkedCall {
 #[derive(Debug, Default)]
 struct LinkedFfiInner {
     calls: BTreeMap<FfiCallKey, LinkedCall>,
+    callbacks: Arc<callbacks::Callbacks>,
 }
 
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
@@ -134,7 +146,10 @@ impl LinkedFfiBackend for LinkedFfiInner {
                 combined.entry(k.clone()).or_insert_with(|| v.clone());
             }
         }
-        Arc::new(Self { calls: combined })
+        Arc::new(Self {
+            calls: combined,
+            callbacks: Arc::clone(&self.callbacks),
+        })
     }
 
     fn call(
@@ -164,8 +179,8 @@ impl LinkedFfiBackend for LinkedFfiInner {
                 actual: args.len(),
             });
         };
-        let trap = Arc::new(Mutex::new(None));
-        let mut arena = marshal::CallArena::new();
+        let trap = Mutex::new(None);
+        let mut arena = marshal::CallArena::new(Some((&self.callbacks, &linked.binding)));
         let lent: Vec<Option<usize>> = (0..linked.abi.params.len())
             .map(|idx| invoker.lent_bytes(idx))
             .collect();
@@ -177,7 +192,6 @@ impl LinkedFfiBackend for LinkedFfiInner {
             &lent,
             &linked.pointers,
             &linked.finalizers,
-            &trap,
             &mut arena,
         ) {
             Ok(bufs) => {
@@ -185,36 +199,29 @@ impl LinkedFfiBackend for LinkedFfiInner {
                 invoker.record_copies(built as u64);
                 bufs
             }
-            Err(CallbackTrap::Defect(d)) => {
-                let _ = arena.release_closures(invoker.heap_mut());
-                return Ok(FfiCallOutcome::Defect(d));
-            }
-            Err(CallbackTrap::Raised(v)) => {
-                let _ = arena.release_closures(invoker.heap_mut());
-                return Ok(FfiCallOutcome::Raised(v));
-            }
-            Err(CallbackTrap::Failed(c)) => {
-                let _ = arena.release_closures(invoker.heap_mut());
-                return Ok(FfiCallOutcome::Failed(c));
-            }
-            Err(CallbackTrap::Fault(e)) => {
-                let _ = arena.release_closures(invoker.heap_mut());
-                return Err(e);
-            }
+            Err(CallbackTrap::Defect(d)) => return Ok(FfiCallOutcome::Defect(d)),
+            Err(CallbackTrap::Raised(v)) => return Ok(FfiCallOutcome::Raised(v)),
+            Err(CallbackTrap::Failed(c)) => return Ok(FfiCallOutcome::Failed(c)),
+            Err(CallbackTrap::Fault(e)) => return Err(e),
         };
 
         let res = raw::invoke_raw_call(
             &linked.call_abi,
             linked.func_addr,
             &arg_bufs,
-            &arena.trampolines,
             &trap,
+            &self.callbacks.late,
             &linked.finalizers,
             invoker,
         );
-        let drop_res = arena.release_closures(invoker.heap_mut());
+        callbacks::settle(
+            &arena.loans,
+            &linked.binding,
+            &linked.keeps,
+            &linked.releases,
+        );
+        drop(arena);
         let outcome = res?;
-        drop_res?;
         if matches!(outcome, FfiCallOutcome::Value(_)) && marshal::read_copies(&linked.abi.ret) {
             invoker.record_copies(1);
         }

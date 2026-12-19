@@ -6,6 +6,7 @@ use std::mem;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::time::Instant;
 
 use flick_core::iface::Interface;
 use flick_core::ir::memory::Name as MemoryName;
@@ -14,6 +15,7 @@ use flick_core::repl::{
     HotSwapTarget, IncompatibleDef, ReloadPlan, TypePrintContext, format_incompatible_report,
 };
 use flick_vm::session::{AddedBinding, HotSwapError, SwapBinding, SwapDefinitionsRequest};
+use serde_json::{Value, json};
 
 use super::compare::history::{HistoryEntry, LetBangBinder};
 use super::compare::literal::let_declaration_for_binder;
@@ -25,20 +27,26 @@ use super::vm_errors;
 use super::vm_project::{
     collect_compilation_value_entries, discover_project_roots, format_module_list,
 };
+use super::watch_trace;
 use crate::sources;
 use crate::vm::lower;
 
 impl VmReplEngine {
     pub(super) fn reload_impl(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        let started = Instant::now();
         let fresh_roots = self.session.has_external_project().then(|| {
             let tests = sources::test_files(self.session.project());
             self.session.set_test_roots(&tests);
             discover_project_roots(self.session.project())
         });
         if mode == ReloadMode::ForceFull {
-            return self.execute_full_reload(fresh_roots.as_deref());
+            let outcome = self.execute_full_reload(fresh_roots.as_deref());
+            watch_trace::phase("full-reload", started, || Value::Null);
+            return outcome;
         }
-        match self.session.plan_reload_with_roots(fresh_roots.as_deref()) {
+        let plan = self.session.plan_reload_with_roots(fresh_roots.as_deref());
+        watch_trace::phase("check", started, || json!({ "plan": plan_name(&plan) }));
+        match plan {
             ReloadPlan::Unchanged { .. } => ReloadOutcome::Unchanged,
             ReloadPlan::TestsAccepted {
                 revision,
@@ -98,6 +106,7 @@ impl VmReplEngine {
         targets: &[HotSwapTarget],
         updated_interfaces: Vec<Interface>,
     ) -> ReloadOutcome {
+        let started = Instant::now();
         let all_entries = collect_compilation_value_entries(compilation, None);
         let mut lowered = match lower::lower(compilation, &all_entries, false) {
             Ok(lowered) => lowered,
@@ -110,6 +119,8 @@ impl VmReplEngine {
             }
         };
         accelerate_list_range(&mut lowered.program);
+        watch_trace::phase("lower", started, || Value::Null);
+        let started = Instant::now();
         let program_globals: BTreeSet<MemoryName> = lowered
             .program
             .globals
@@ -179,6 +190,7 @@ impl VmReplEngine {
             }
         };
 
+        watch_trace::phase("prepare", started, || json!({ "swapped": swapped_count }));
         if let Some(roots) = fresh_roots {
             self.session.set_project_roots(roots);
         }
@@ -265,6 +277,16 @@ impl VmReplEngine {
             summary: format!("full reload complete ({revision}, {count} module(s) loaded)"),
             notices,
         }
+    }
+}
+
+const fn plan_name(plan: &ReloadPlan) -> &'static str {
+    match plan {
+        ReloadPlan::Unchanged { .. } => "unchanged",
+        ReloadPlan::TestsAccepted { .. } => "tests-accepted",
+        ReloadPlan::CompileError { .. } => "compile-error",
+        ReloadPlan::Incompatible { .. } => "incompatible",
+        ReloadPlan::HotSwap { .. } => "hot-swap",
     }
 }
 

@@ -3,23 +3,25 @@
 
 #![allow(unsafe_code)]
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::fmt;
-use std::mem::{replace, size_of};
+use std::mem::size_of;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
-use std::ptr::{copy_nonoverlapping, null_mut, read, write_bytes};
+use std::ptr::{copy_nonoverlapping, null, read, write_bytes};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
-use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
-use flick_core::ir::memory::{CCallAbi, CType};
+use flick_core::ir::memory::{CCallAbi, CType, CodeId};
 use libffi::low::ffi_cif;
-use libffi::middle::{Arg, Cif, Closure, CodePtr, Ret, Type};
+use libffi::middle::{Arg, Closure, CodePtr, Ret};
 use libloading::Library;
 
+use super::callbacks::{CallbackLife, Signature, callback_closure};
+use super::cif::{build_callback_cif, build_cif_for_abi};
 use super::layout::type_layout;
 use super::marshal::{read_c_value, write_callback_return};
 use super::{
@@ -143,61 +145,6 @@ impl NativeFinalizer for RawFinalizer {
     }
 }
 
-/// Converts a [`CType`] into its corresponding `libffi::middle::Type`.
-pub(super) fn build_libffi_type(ty: &CType) -> Result<Type, String> {
-    Ok(match ty {
-        CType::Void => Type::void(),
-        CType::Bool | CType::UInt8 => Type::u8(),
-        CType::Int8 => Type::i8(),
-        CType::Int16 => Type::i16(),
-        CType::UInt16 => Type::u16(),
-        CType::Int32 => Type::i32(),
-        CType::UInt32 => Type::u32(),
-        CType::Int64 => Type::i64(),
-        CType::UInt64 => Type::u64(),
-        CType::Float32 => Type::f32(),
-        CType::Float64 => Type::f64(),
-        CType::CString
-        | CType::Bytes
-        | CType::Pointer { .. }
-        | CType::OpaqueHandle { .. }
-        | CType::Nullable(_)
-        | CType::FuncRef { .. } => Type::pointer(),
-        CType::Struct { fields, .. } => {
-            let mut elems = Vec::with_capacity(fields.len());
-            for field in fields {
-                if *field == CType::Void {
-                    return Err("C `struct` cannot contain a `void` field".into());
-                }
-                elems.push(build_libffi_type(field)?);
-            }
-            Type::structure(elems)
-        }
-    })
-}
-
-/// Validates and builds a `libffi::middle::Cif` for `abi`.
-pub(super) fn build_cif_for_abi(abi: &CCallAbi) -> Result<Cif, String> {
-    let mut args = Vec::with_capacity(abi.params.len());
-    for param in &abi.params {
-        if *param != CType::Void {
-            args.push(build_libffi_type(param)?);
-        }
-    }
-    let ret = build_libffi_type(&abi.ret)?;
-    Cif::try_new(args, ret).map_err(|err| format!("libffi rejected C signature: {err:?}"))
-}
-
-/// Validates and builds a `libffi::middle::Cif` for a `FuncRef` callback.
-pub(super) fn build_callback_cif(params: &[CType], ret: &CType) -> Result<Cif, String> {
-    let mut args = Vec::with_capacity(params.len());
-    for param in params {
-        args.push(build_libffi_type(param)?);
-    }
-    let ret_ty = build_libffi_type(ret)?;
-    Cif::try_new(args, ret_ty).map_err(|err| format!("libffi rejected callback signature: {err:?}"))
-}
-
 /// Copies a NUL-terminated UTF-8 C string from `addr != 0`.
 pub(super) fn read_c_string_at(addr: usize) -> Result<String, DefectSpec> {
     if addr == 0 {
@@ -214,23 +161,35 @@ pub(super) fn read_c_string_at(addr: usize) -> Result<String, DefectSpec> {
         .map_err(|err| DefectSpec::custom(format!("C string is not valid UTF-8: {err}")))
 }
 
-/// Type-erased borrow of the active `CallbackInvoker` valid only during `invoke_prepared`.
+/// Type-erased borrow of the active `CallbackInvoker`, valid only during `invoke_raw_call`.
 struct InvokerSlot {
     data: *mut (),
     vtable: *mut (),
 }
 
-/// Shared state referenced by a `libffi` closure trampoline during an active C call.
-pub(super) struct TrampolineState {
+/// The C call in progress on this thread: its invoker and the trap its callbacks report to.
+struct ActiveCall {
+    slot: InvokerSlot,
+    trap: *const Mutex<Option<CallbackTrap>>,
+}
+
+thread_local! {
+    /// The innermost `invoke_raw_call` on this thread, or null outside one.
+    static ACTIVE: Cell<*const ActiveCall> = const { Cell::new(null()) };
+}
+
+/// What a cached trampoline calls, and when C may call it.
+struct TrampolineState {
     owner_thread: ThreadId,
     params: Vec<CType>,
     takes_unit: bool,
     ret: CType,
     finalizers: BTreeMap<(String, String), RawFinalizer>,
-    pub(super) closure_val: Value,
-    active_slot: AtomicPtr<InvokerSlot>,
+    /// The function, rebuilt as a closure on the active call's heap for each call.
+    code: (usize, CodeId),
+    life: CallbackLife,
     returned_cstrings: Mutex<Vec<CString>>,
-    trap: Arc<Mutex<Option<CallbackTrap>>>,
+    late: Arc<Mutex<Option<CallbackTrap>>>,
 }
 
 impl TrampolineState {
@@ -239,40 +198,46 @@ impl TrampolineState {
     }
 }
 
-/// Owns a `libffi::middle::Closure` and its pinned `TrampolineState` for one C call.
-pub(super) struct ActiveTrampoline {
+/// A `libffi` closure trampoline for one function and C signature, kept for
+/// the life of the linked program.
+pub(super) struct Trampoline {
     // Dropped BEFORE `state` because Rust drops struct fields in declaration order!
     closure: Option<Closure<'static>>,
     state: Box<TrampolineState>,
 }
 
-impl Drop for ActiveTrampoline {
+// SAFETY: the closure's code and `state` never change after `try_new`; `state`
+// is shared through atomics and mutexes, and `trampoline_entry` checks the
+// thread before it touches the VM.
+unsafe impl Send for Trampoline {}
+// SAFETY: as for `Send` above.
+unsafe impl Sync for Trampoline {}
+
+impl Drop for Trampoline {
     fn drop(&mut self) {
-        self.state.active_slot.store(null_mut(), Ordering::Release);
         drop(self.closure.take());
     }
 }
 
-impl ActiveTrampoline {
+impl Trampoline {
     pub(super) fn try_new(
-        params: Vec<CType>,
-        takes_unit: bool,
-        ret: CType,
+        sig: &Signature<'_>,
         finalizers: BTreeMap<(String, String), RawFinalizer>,
-        closure_val: Value,
-        trap: Arc<Mutex<Option<CallbackTrap>>>,
+        code: (usize, CodeId),
+        life: CallbackLife,
+        late: Arc<Mutex<Option<CallbackTrap>>>,
     ) -> Result<Self, Error> {
-        let cif = build_callback_cif(&params, &ret).map_err(Error::NativeFfi)?;
+        let cif = build_callback_cif(sig.params, sig.ret).map_err(Error::NativeFfi)?;
         let state = Box::new(TrampolineState {
             owner_thread: thread::current().id(),
-            params,
-            takes_unit,
-            ret,
+            params: sig.params.to_vec(),
+            takes_unit: sig.takes_unit,
+            ret: sig.ret.clone(),
             finalizers,
-            closure_val,
-            active_slot: AtomicPtr::new(null_mut()),
+            code,
+            life,
             returned_cstrings: Mutex::new(Vec::new()),
-            trap,
+            late,
         });
         let state_ptr: *const TrampolineState = &raw const *state;
         // SAFETY: `self.closure` is dropped before `self.state` in `Drop`, so the
@@ -293,16 +258,8 @@ impl ActiveTrampoline {
             .map_or(0, |c| (*c.code_ptr()) as usize)
     }
 
-    pub(super) fn take_closure_val(&mut self) -> Value {
-        replace(&mut self.state.closure_val, Value::Unit)
-    }
-
-    fn arm_slot(&self, slot_ptr: *mut InvokerSlot) {
-        self.state.active_slot.store(slot_ptr, Ordering::Release);
-    }
-
-    fn disarm_slot(&self) {
-        self.state.active_slot.store(null_mut(), Ordering::Release);
+    pub(super) fn life(&self) -> &CallbackLife {
+        &self.state.life
     }
 }
 
@@ -311,8 +268,8 @@ impl ActiveTrampoline {
     reason = "panic-contained C callback trampoline checking thread ownership, marshaling, and traps"
 )]
 // SAFETY: Entry point registered with `libffi::middle::Closure::try_new`; catches
-// panics so unwinding never crosses C frames and validates `owner_thread` before
-// dereferencing `active_slot`.
+// panics so unwinding never crosses C frames, and checks `owner_thread` and
+// that the trampoline is armed before it reads this thread's `ACTIVE` call.
 unsafe extern "C" fn trampoline_entry(
     _cif: &ffi_cif,
     result: &mut c_void,
@@ -335,34 +292,36 @@ unsafe extern "C" fn trampoline_entry(
 
     let ran = catch_unwind(AssertUnwindSafe(|| {
         if thread::current().id() != state.owner_thread {
-            if let Ok(mut guard) = state.trap.lock()
-                && guard.is_none()
-            {
-                *guard = Some(CallbackTrap::Defect(DefectSpec::custom(
-                    FOREIGN_THREAD_CALLBACK_MESSAGE,
-                )));
-            }
+            record_trap(
+                &state.late,
+                CallbackTrap::Defect(DefectSpec::custom(FOREIGN_THREAD_CALLBACK_MESSAGE)),
+            );
             return;
         }
-        if state.trap.lock().is_ok_and(|g| g.is_some()) {
+        let active = ACTIVE.with(Cell::get);
+        if active.is_null() {
+            let message = state.life.outside_message();
+            record_trap(
+                &state.late,
+                CallbackTrap::Defect(DefectSpec::custom(message)),
+            );
             return;
         }
-        let slot_ptr = state.active_slot.load(Ordering::Acquire);
-        if slot_ptr.is_null() {
-            if let Ok(mut guard) = state.trap.lock()
-                && guard.is_none()
-            {
-                *guard = Some(CallbackTrap::Defect(DefectSpec::custom(
-                    "C callback invoked after its owning foreign call returned",
-                )));
-            }
+        // SAFETY: a non-null `ACTIVE` points to the `ActiveCall` on the stack of
+        // the `invoke_raw_call` this thread is still running, and its `trap`
+        // to that call's trap, which outlives it.
+        let (slot, trap) = unsafe { (&(*active).slot, &*(*active).trap) };
+        if !state.life.armed() {
+            let message = state.life.disarmed_message();
+            record_trap(trap, CallbackTrap::Defect(DefectSpec::custom(message)));
             return;
         }
-        // SAFETY: Verified `current().id() == state.owner_thread` and `slot_ptr` is
-        // non-null, meaning execution is synchronously inside `invoke_raw_call` on
-        // this thread and no other Rust frame holds `invoker` concurrently.
+        if trap.lock().is_ok_and(|g| g.is_some()) {
+            return;
+        }
+        // SAFETY: on the owner thread inside `invoke_raw_call`, whose `slot`
+        // borrows its invoker, and no other Rust frame holds `invoker` while C runs.
         let invoker: &mut dyn CallbackInvoker = unsafe {
-            let slot = &*slot_ptr;
             let fat: [*mut (); 2] = [slot.data, slot.vtable];
             read((&raw const fat).cast::<&mut dyn CallbackInvoker>())
         };
@@ -387,20 +346,25 @@ unsafe extern "C" fn trampoline_entry(
                     &state.finalizers,
                 ) {
                     Ok(val) => flick_args.push(val),
-                    Err(trap) => {
+                    Err(err) => {
                         let _ = invoker.heap_mut().drop_values(flick_args);
-                        record_trap(&state.trap, trap);
+                        record_trap(trap, err);
                         return;
                     }
                 }
             }
         }
 
-        match invoker.invoke_callback(&state.closure_val, flick_args) {
+        let closure = callback_closure(invoker.heap_mut(), state.code);
+        let outcome = invoker.invoke_callback(&closure, flick_args);
+        if let Err(err) = invoker.heap_mut().drop_value(closure) {
+            record_trap(trap, CallbackTrap::Fault(err));
+        }
+        match outcome {
             CallbackOutcome::Value(ret_val) => {
                 if state.ret == CType::Void {
                     if let Err(err) = invoker.heap_mut().drop_value(ret_val) {
-                        record_trap(&state.trap, CallbackTrap::Fault(err));
+                        record_trap(trap, CallbackTrap::Fault(err));
                     }
                     return;
                 }
@@ -414,12 +378,12 @@ unsafe extern "C" fn trampoline_entry(
                     &mut cstrings,
                 );
                 let drop_res = invoker.heap_mut().drop_value(ret_val);
-                if let Err(trap) = write_res {
-                    record_trap(&state.trap, trap);
+                if let Err(err) = write_res {
+                    record_trap(trap, err);
                     return;
                 }
                 if let Err(err) = drop_res {
-                    record_trap(&state.trap, CallbackTrap::Fault(err));
+                    record_trap(trap, CallbackTrap::Fault(err));
                     return;
                 }
                 if !cstrings.is_empty()
@@ -433,16 +397,16 @@ unsafe extern "C" fn trampoline_entry(
                     copy_nonoverlapping(tmp.as_bytes().as_ptr(), result_ptr, zero_len);
                 }
             }
-            CallbackOutcome::Raised(val) => record_trap(&state.trap, CallbackTrap::Raised(val)),
-            CallbackOutcome::Failed(cause) => record_trap(&state.trap, CallbackTrap::Failed(cause)),
-            CallbackOutcome::Defect(spec) => record_trap(&state.trap, CallbackTrap::Defect(spec)),
-            CallbackOutcome::Fault(err) => record_trap(&state.trap, CallbackTrap::Fault(err)),
+            CallbackOutcome::Raised(val) => record_trap(trap, CallbackTrap::Raised(val)),
+            CallbackOutcome::Failed(cause) => record_trap(trap, CallbackTrap::Failed(cause)),
+            CallbackOutcome::Defect(spec) => record_trap(trap, CallbackTrap::Defect(spec)),
+            CallbackOutcome::Fault(err) => record_trap(trap, CallbackTrap::Fault(err)),
         }
     }));
 
     if ran.is_err() {
         record_trap(
-            &state.trap,
+            &state.late,
             CallbackTrap::Fault(Error::NativeFfi(
                 "unexpected panic caught at C callback trampoline boundary".into(),
             )),
@@ -458,14 +422,15 @@ fn record_trap(slot: &Mutex<Option<CallbackTrap>>, trap: CallbackTrap) {
     }
 }
 
-/// Executes a pre-validated C call, arming `trampolines` with `invoker` for the
-/// duration of `ffi_call` and disarming them immediately on return.
+/// Executes a pre-validated C call. While it runs, the trampolines C calls on
+/// this thread reach `invoker` and report to `trap`; a callback C called on
+/// another thread or outside a call reports to `late`, taken after the call.
 pub(super) fn invoke_raw_call(
     abi: &CCallAbi,
     func_addr: usize,
     arg_bufs: &[AlignedBuf],
-    trampolines: &[ActiveTrampoline],
     trap: &Mutex<Option<CallbackTrap>>,
+    late: &Mutex<Option<CallbackTrap>>,
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
     invoker: &mut dyn CallbackInvoker,
 ) -> Result<FfiCallOutcome, Error> {
@@ -475,19 +440,20 @@ pub(super) fn invoke_raw_call(
     let mut ret_buf = AlignedBuf::zeroed(ret_len);
 
     // SAFETY: Extracts the `(data, vtable)` pair of `&mut dyn CallbackInvoker` into
-    // stack-pinned `InvokerSlot`, which is armed only during the synchronous `ffi_call`
-    // below and cleared in `disarm_slot` before `slot` leaves scope.
-    let mut slot = unsafe {
+    // the stack-pinned `ActiveCall`, which is this thread's `ACTIVE` only during the
+    // synchronous `ffi_call` below and replaced before `call` leaves scope.
+    let slot = unsafe {
         let fat: [*mut (); 2] = *(&raw const invoker).cast::<[*mut (); 2]>();
         InvokerSlot {
             data: fat[0],
             vtable: fat[1],
         }
     };
-    let slot_ptr: *mut InvokerSlot = &raw mut slot;
-    for tramp in trampolines {
-        tramp.arm_slot(slot_ptr);
-    }
+    let call = ActiveCall {
+        slot,
+        trap: &raw const *trap,
+    };
+    let outer = ACTIVE.with(|active| active.replace(&raw const call));
 
     let code_ptr = CodePtr(func_addr as *mut c_void);
     if abi.ret == CType::Void {
@@ -504,11 +470,10 @@ pub(super) fn invoke_raw_call(
         }
     }
 
-    for tramp in trampolines {
-        tramp.disarm_slot();
-    }
+    ACTIVE.with(|active| active.set(outer));
 
-    if let Some(caught) = trap.lock().ok().and_then(|mut g| g.take()) {
+    let take = |slot: &Mutex<Option<CallbackTrap>>| slot.lock().ok().and_then(|mut g| g.take());
+    if let Some(caught) = take(trap).or_else(|| take(late)) {
         return Ok(match caught {
             CallbackTrap::Raised(v) => FfiCallOutcome::Raised(v),
             CallbackTrap::Failed(c) => FfiCallOutcome::Failed(c),

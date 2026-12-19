@@ -341,3 +341,58 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
             .contains("older storage")
     );
 }
+
+fn alloc(owner: StorageOwner, field: &str, value: Term) -> Term {
+    konst(
+        Const::Storage(Storage::Alloc(
+            owner,
+            Rc::from([(field.into(), StorageFieldMode::Mutable)]),
+        )),
+        vec![record(&[(field, value)])],
+    )
+}
+
+/// A closed record type of one mutable slot of `value`.
+fn mutable_record(field: &str, value: Type) -> Type {
+    let slot = Type::app(Type::con("$storage", "Mutable"), value);
+    Type::Record(Fields {
+        fields: [(field.into(), slot)].into(),
+        tail: None,
+        excluded: BTreeSet::new(),
+    })
+}
+
+#[test]
+fn exclusive_storage_holds_no_shared_mutable_storage() {
+    let cell = || alloc(StorageOwner::Confined, "x", int(1));
+    let aliased = let_(
+        "c",
+        cell(),
+        alloc(StorageOwner::Exclusive, "inner", var("c")),
+    );
+    rejected_by(infer(&aliased), "Owned");
+    let reference = konst(Const::RefMake, vec![int(1)]);
+    rejected_by(
+        infer(&alloc(StorageOwner::Exclusive, "r", reference)),
+        "Owned",
+    );
+    let nested = alloc(
+        StorageOwner::Exclusive,
+        "child",
+        alloc(StorageOwner::Exclusive, "n", int(1)),
+    );
+    assert!(infer(&nested).is_ok(), "a nested owner is moved in");
+
+    // A generic owner instantiated over a mutable record forms a shared one.
+    let wrap = Term::lam("x", alloc(StorageOwner::Exclusive, "v", var("x")));
+    let generic = let_("wrap", wrap, Term::app(var("wrap"), cell()));
+    rejected_by(infer(&generic), "Owned");
+    let wrap = Term::lam("x", alloc(StorageOwner::Exclusive, "v", var("x")));
+    assert!(infer(&let_("wrap", wrap, Term::app(var("wrap"), int(1)))).is_ok());
+
+    // A written type cannot name one either.
+    let cell = mutable_record("x", ty("Int"));
+    let owner = Type::app(Type::con("Prelude", "Owned"), mutable_record("inner", cell));
+    let signature = mono(Type::Fun(Rc::new(owner), Stage::Pure, Rc::new(ty("Int"))));
+    rejected_by(check(&Term::lam("_", int(0)), &signature), "Owned");
+}

@@ -23,13 +23,17 @@ use crate::vm::test::{TestError, run_compiled, setup};
 #[derive(Parser)]
 #[command(name = ":test")]
 struct TestCommand {
+    /// Runs only the suites the change of the last accepted revision reaches.
+    #[arg(long)]
+    affected: bool,
     #[command(flatten)]
     options: TestArguments,
 }
 
 /// `args` as `flick test` reads them, with the VM's `--native on|off` that
-/// the CLI attaches from the backend's declared options.
-fn parse(args: &str) -> Result<TestArguments, String> {
+/// the CLI attaches from the backend's declared options, and whether to run
+/// only the affected suites.
+fn parse(args: &str) -> Result<(TestArguments, bool), String> {
     // shortcut: words split on whitespace, no quoting; quote support when a filter needs spaces
     let mut words = args.split_whitespace();
     let mut rest = Vec::new();
@@ -48,9 +52,11 @@ fn parse(args: &str) -> Result<TestArguments, String> {
         };
         backend_options.insert("native".to_owned(), vec![value.to_owned()]);
     }
-    let mut options = TestCommand::try_parse_from(iter::once(":test").chain(rest))
-        .map_err(|err| err.to_string().trim_end().to_owned())?
-        .options;
+    let TestCommand {
+        affected,
+        mut options,
+    } = TestCommand::try_parse_from(iter::once(":test").chain(rest))
+        .map_err(|err| err.to_string().trim_end().to_owned())?;
     if options.watch {
         return Err("`:test` does not take `--watch`; run `:reload` and `:test` again".to_owned());
     }
@@ -62,7 +68,7 @@ fn parse(args: &str) -> Result<TestArguments, String> {
         return Err("`:test` runs tests on the VM only".to_owned());
     }
     options.backend_options = backend_options;
-    Ok(options)
+    Ok((options, affected))
 }
 
 impl VmReplEngine {
@@ -74,8 +80,8 @@ impl VmReplEngine {
         if !self.session.has_external_project() {
             return error("`:test` needs a project: start the REPL in a project directory");
         }
-        let options = match parse(args) {
-            Ok(options) => options,
+        let (options, affected) = match parse(args) {
+            Ok(parsed) => parsed,
             Err(message) => return error(message),
         };
         let cwd = env::current_dir().unwrap_or_default();
@@ -84,7 +90,7 @@ impl VmReplEngine {
             .iter()
             .map(|p| normalize(&cwd.join(p)))
             .collect();
-        let setup = match setup(&options, self.session.project(), wanted) {
+        let mut setup = match setup(&options, self.session.project(), wanted) {
             Ok(setup) => setup,
             Err(diagnostics) => return error(self.render_diagnostics(&diagnostics)),
         };
@@ -99,6 +105,23 @@ impl VmReplEngine {
         if diagnostics.iter().any(|d| d.severity == Severity::Error) {
             return error(self.render_diagnostics(&diagnostics));
         }
+        let mut stdout = format!("tests of {revision}");
+        if self.session.accepted_sources_changed() {
+            stdout.push_str(" (the files changed since; `:reload` to test them)");
+        }
+        stdout.push('\n');
+        if affected {
+            let affected = self.session.affected_tests(&compilation);
+            stdout.push_str(&affected.explanation);
+            if let Some(suites) = affected.suites
+                && !setup.narrow(suites)
+            {
+                return EngineResponse::Output {
+                    stdout,
+                    result: None,
+                };
+            }
+        }
         let color = self.print_options.color;
         let sources = self.session.sources();
         notify_execution_start();
@@ -112,11 +135,6 @@ impl VmReplEngine {
             }
             Err(TestError::Runner(message)) => return error(message),
         };
-        let mut stdout = format!("tests of {revision}");
-        if self.session.accepted_sources_changed() {
-            stdout.push_str(" (the files changed since; `:reload` to test them)");
-        }
-        stdout.push('\n');
         stdout.push_str(&report.text);
         // the VM takes the flag back when it stops the running test
         if report.interrupted {
@@ -141,7 +159,9 @@ mod tests {
 
     #[test]
     fn native_is_taken_apart_from_the_cli_options() {
-        let options = parse("--native on --filter doubles test/App/CalcTest.fl").expect("options");
+        let (options, affected) =
+            parse("--native on --filter doubles test/App/CalcTest.fl").expect("options");
+        assert!(!affected);
         assert_eq!(options.backend_options["native"], ["on"]);
         assert_eq!(options.filter.as_deref(), Some("doubles"));
         assert_eq!(options.paths, ["test/App/CalcTest.fl"]);
@@ -150,5 +170,9 @@ mod tests {
         assert!(parse("--watch").is_err());
         assert!(parse("--target js").is_err());
         assert!(parse("--bogus").is_err());
+        assert!(
+            parse("--affected --seed 3")
+                .is_ok_and(|(options, affected)| affected && options.seed == Some(3))
+        );
     }
 }

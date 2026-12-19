@@ -7,7 +7,6 @@
 use std::mem;
 
 use crate::diagnostics::codes;
-use crate::iface::{Entity, Namespace};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::fields::FieldMode;
@@ -21,6 +20,7 @@ use super::lang::Lang;
 use super::ty::{Row, Type};
 use super::typing::range;
 
+mod exclusive;
 mod names;
 mod reach;
 mod spread;
@@ -305,67 +305,6 @@ impl Checker<'_> {
         None
     }
 
-    pub(super) fn contains_mutable_storage(&self, ty: &Type) -> bool {
-        self.contains_mutable_storage_in(ty, &mut Vec::new(), 0)
-    }
-
-    fn contains_mutable_storage_in(
-        &self,
-        ty: &Type,
-        seen: &mut Vec<(String, String)>,
-        depth: u8,
-    ) -> bool {
-        if depth > 24 {
-            return false;
-        }
-        let ty = self.whnf(ty);
-        if is_storage_slot(&ty) {
-            return true;
-        }
-        let (head, _) = ty.spine();
-        if head.is_lang(Lang::LocalStorage) || head.is_lang(Lang::OwnedStorage) {
-            return true;
-        }
-        if let Type::Record(row) = &ty
-            && row.entries.iter().any(|(_, field)| is_storage_slot(field))
-        {
-            return true;
-        }
-        let mut found = false;
-        ty.for_each_child(&mut |child| {
-            if !found && self.contains_mutable_storage_in(child, seen, depth + 1) {
-                found = true;
-            }
-        });
-        if found {
-            return true;
-        }
-        if let Type::Con { module, name } = head {
-            let key = (module.clone(), name.clone());
-            if seen.contains(&key) {
-                return false;
-            }
-            if let Some(def) = self.env.type_def(module, name)
-                && let super::env::Form::Adt { constructors, .. } = def.typing()
-            {
-                seen.push(key);
-                for con in constructors {
-                    let entity = Entity {
-                        module: module.clone(),
-                        namespace: Namespace::Constructor,
-                        name: con.clone(),
-                    };
-                    for field in self.entity_fields(&entity) {
-                        if self.contains_mutable_storage_in(&field, seen, depth + 1) {
-                            return true;
-                        }
-                    }
-                }
-            }
-        }
-        false
-    }
-
     pub(super) fn report_field_mode(
         &mut self,
         label: &str,
@@ -430,6 +369,10 @@ impl Checker<'_> {
         }
         let at = self.span(node);
         self.storage_operation(&shape, at, true);
+        if shape.owner == ShapeOwner::Exclusive {
+            let fields: Vec<&Node> = node.nodes().collect();
+            self.check_exclusive_fields(&shape.row, &fields, at);
+        }
         let region = shape.region().cloned();
         let row = Row {
             entries: shape

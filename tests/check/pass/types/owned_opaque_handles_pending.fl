@@ -1,0 +1,27 @@
+// Pending: an `Owned` record can still hold an opaque standard library handle
+// over mutable state, because the handle's type does not reveal that state.
+// The `alias` bindings below keep reaching what each owner holds. These
+// programs are accepted only until capability contracts at opaque boundaries
+// reject them; this file then moves to `tests/check/fail/` with `FLICK-T117`.
+module App.OwnedOpaqueHandlesPending exposing (..)
+
+import ScopedRef
+import SynchronizedRef
+
+pack_synchronized_ref : Unit ->{Async} Int
+let pack_synchronized_ref () =
+  let r = SynchronizedRef.make 1
+  let alias = r
+  let owner : Owned { mut cell : SynchronizedRef.SynchronizedRef Int } = { cell = r }
+  let _ = SynchronizedRef.get_and_set 5 alias
+  SynchronizedRef.get owner.cell
+
+pack_scoped_ref : Unit ->{} Int
+let pack_scoped_ref () = scope s {
+  let r = ScopedRef.make (fun () -> 1)
+  let alias = r
+  let owner : Owned { mut cell : ScopedRef.ScopedRef s Int } = { cell = r }
+  ignore alias
+  ignore owner
+  1
+}

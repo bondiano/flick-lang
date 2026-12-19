@@ -412,6 +412,23 @@ backends:
   bindings and its `:bg` jobs as they were; `--list` and `--filter` start no
   other test. `Ctrl-C` interrupts the running test, which the report marks
   `interrupted`; a failed or interrupted run is an error of the phrase.
+- **Affected tests**: `:test --affected` runs only the suites that the change
+  of the last accepted revision reaches. Each accepted revision records the
+  definitions it changed, added or removed, whatever moved in the file
+  aside, and the test files it changed. A suite runs when its own file
+  changed or when its `tests` reaches a changed definition through the
+  values, instances and dictionaries it uses, those of fixture and helper
+  modules of the test root included. Before its report, the run names the
+  revision it compares with and why each suite runs
+  (`App.CalcTest: App.Calc.double changed (App.CalcTest.tests ← App.Calc.double)`),
+  and lists the suites not affected; it takes the other options of `:test`,
+  its seed, filter and timeouts included. Every suite runs, and the run says
+  why, when the change cannot be followed: on the first accepted revision,
+  after a full reload, when the types, constructors or foreign code of a
+  module changed, when a suite reaches foreign code of the project, and when
+  it reaches a module of a path dependency, or of a library the manifest does
+  not pin, that only the tests import: the revision pins the library modules
+  it loaded, and those the tests read from disk.
 - **In-place hot-swap and state migration**: `:redef <decl>` hot-swaps an
   existing definition in place (updating pre-existing closures and live `:bg`
   tasks when the replacement scheme subsumes the old one); `:set redef-mode
@@ -523,6 +540,12 @@ Built-in modules and the implementations of foreign functions do not change
 during a session. A watch whose last calculation failed, was interrupted or
 was kept always runs again. A module that no other module imports stays
 loaded after its file is deleted, until `:reload!`.
+
+To see where the time between a save and its values goes, set
+`FLICK_REPL_WATCH_TRACE` to a file: the REPL appends one JSON line per step,
+from noticing the save through checking, lowering and each calculation to
+printing. [The watch latency study](https://github.com/bondiano/flick-lang/blob/main/vm/bench/watch-latency.md)
+describes the lines and measures them.
 
 A watch must be a pure value. Before it runs anything, `:watch` refuses:
 
@@ -826,7 +849,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:watch <expr>` | — | Pin a pure project expression and recompute it after each accepted reload ([details](#watching-project-expressions)). |
 | `:watches` | — | List watches with their values, types and revisions. |
 | `:unwatch <n>` | — | Remove watch `n`. |
-| `:test [options] [paths]` | — | Run the project's tests of the accepted revision as `flick test --target vm` does. |
+| `:test [options] [paths]` | — | Run the project's tests of the accepted revision as `flick test --target vm` does; `--affected` runs those its last change reaches. |
 | `:module [M\|-]` | — | Focus module `M` (including private names) or `-` to reset. |
 | `:redef <decl>` | — | Hot-swap an existing definition in place (or `with <fn>` to migrate). |
 | `:migrate <cell> <fn>` | — | Atomically migrate a live state cell with a pure `Old -> New` function. |

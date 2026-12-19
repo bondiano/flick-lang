@@ -1,12 +1,12 @@
 //! The canonical forms an ordinary `flick fmt` writes before it lays a file
-//! out, for every file of a project: the check of each pass reads the texts
+//! out (shorter functions and provider lists), for every file of a project: the check of each pass reads the texts
 //! the passes before it wrote, all in memory.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 use flick_core::diagnostics::{Diagnostic, Severity, apply_fixes, codes};
-use flick_core::fmt::canonical::{PASSES, shortenings};
+use flick_core::fmt::canonical::{CODES, PASSES, shortenings};
 use flick_core::project;
 
 use crate::args::CheckArguments;
@@ -36,7 +36,7 @@ pub(super) fn canonical(
         let host = FsHost::new().with_edits(edits.clone());
         let (outcome, roots) = check.check(&host, paths);
         let files: BTreeSet<_> = (outcome.diagnostics.iter())
-            .filter(|d| d.code == codes::T097)
+            .filter(|d| CODES.contains(&d.code))
             .filter_map(|d| d.span.map(|span| span.file))
             .collect();
         let mut changed = false;
