@@ -175,3 +175,68 @@ let via_partial () =
         );
     }
 }
+
+#[test]
+fn loan_diagnostics_point_at_the_site_and_the_loan_origin() {
+    let source = "\
+module App.Loans exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make : Int ->{} Owned Counter
+let make n = { id = n; count = 0 }
+
+escape : Unit ->{} Int
+let escape () =
+  let c = make 1
+  let read = borrow_owned c (fun loc -> fun () -> loc.count)
+  ignore c
+  read ()
+
+conflict : Unit ->{} Int
+let conflict () =
+  let c = make 1
+  borrow_owned c (fun loc ->
+    loc.count = 2
+    borrow_read c .id
+  )
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/Loans.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let range = |start: usize, needle: &str| {
+        let start = u32::try_from(start).expect("small source");
+        (
+            start,
+            start + u32::try_from(needle.len()).expect("short needle"),
+        )
+    };
+    let loan = "borrow_owned c";
+    let cases = [
+        (
+            codes::T118,
+            range(
+                source.find("fun () -> loc.count").expect("closure"),
+                "fun () -> loc.count",
+            ),
+            range(source.find(loan).expect("first loan"), loan),
+        ),
+        (
+            codes::T119,
+            range(source.find("c .id").expect("owner use"), "c"),
+            range(source.rfind(loan).expect("second loan"), loan),
+        ),
+    ];
+    for (code, site, origin) in cases {
+        let found = diagnostics
+            .iter()
+            .find(|d| d.code == code && d.span.is_some_and(|s| (s.start, s.end) == site))
+            .unwrap_or_else(|| panic!("expected {code:?} at {site:?}: {diagnostics:?}"));
+        assert!(
+            found.related.iter().any(|r| {
+                r.message == "the loan starts here" && (r.span.start, r.span.end) == origin
+            }),
+            "expected the loan origin on {code:?}: {found:?}"
+        );
+    }
+}

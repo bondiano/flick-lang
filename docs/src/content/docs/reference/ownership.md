@@ -270,21 +270,39 @@ let pack c = { inner = c }
 ## Bounded synchronous borrows (`borrow_owned`, `borrow_read`)
 
 An `Owned r` handle (`affine type Owned a`) grants exclusive mutable storage
-outside a `mut` block. To access it temporarily without moving ownership,
-use bounded synchronous callback borrows from `Prelude`:
+outside a `mut` block. To use it for a while without giving it up, lend it to
+a synchronous callback with a callback loan from `Prelude`:
 
 - `borrow_owned : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r ->{mut s} a) ->{} a`
-  grants exclusive mutable access (`Local s r` with `{mut s}`) for the
-  duration of the callback.
+  lends it exclusively: the callback gets a view `Local s r` and may read
+  and write its fields under `{mut s}`.
 - `borrow_read : forall (linear r) (linear a). Owned r -> Once (forall (s : Region). Local s r -> a) -> a`
-  grants pure shared access (`Local s r`) to immutable fields; nested
-  `borrow_read` calls on the same owner are permitted.
+  lends it for reading: the callback is pure and reads plain fields only.
 
-The rank-2 region `s` prevents the borrowed `Local s r` handle from escaping
-(`FLICK-T007`), `{mut s}` forbids suspension inside the loan (`FLICK-E001`),
-and moving or taking a conflicting borrow of the outer `Owned` binding while
-borrowed is rejected (`FLICK-T106`). General non-lexical borrows and
-borrowing across suspension are out of scope for this subset.
+Each loan has a fresh region `s` that exists only while the callback runs.
+When the callback returns, the owner is usable again and sees every write the
+callback made. These callback loans are the borrowing form of the language;
+a later borrow syntax is meant to elaborate to the same scoped loan.
+
+The checker keeps the owner and the view apart:
+
+- Nothing that reaches the view may outlive the callback (`FLICK-T118`): not
+  the view itself, not a record, tuple or constructor holding it, not a value
+  that hides it behind an existential, and not a closure or task over it.
+- While the loan is live, the owner is frozen: using it, moving it or lending
+  it again inside the callback is rejected (`FLICK-T119`).
+- Both diagnostics point at the offending site and at the call where the loan
+  starts.
+- The callback's row admits only its own region. It cannot suspend or use a
+  service (`FLICK-E001`), and an error cannot leave it (`FLICK-E002`). A
+  `try`, a loop or a `mut` block inside the callback is fine.
+
+Inside a callback the view may be aliased and passed to `->{mut s}` helpers;
+every alias ends with the loan. Shared loans of another owner may nest in any
+callback, and shared loans of one owner may nest inside each other. An
+exclusive loan inside another loan's callback is not supported yet
+(`FLICK-E001`). General non-lexical borrows and borrowing across suspension
+are out of scope.
 
 ```flick
 type alias Counter = { id : Int; mut count : Int }
@@ -304,6 +322,17 @@ let borrow_example () =
   let id = borrow_read c .id
   ignore c
   n + id
+```
+
+A closure that would read the view after the loan has closed is rejected:
+
+```flick fail T118
+# type alias Counter = { id : Int; mut count : Int }
+peek_later : Owned Counter ->{} Int
+let peek_later c =
+  let read = borrow_owned c (fun loc -> fun () -> loc.count)
+  ignore c
+  read ()
 ```
 
 ## Channels, fibers, and standard library support
