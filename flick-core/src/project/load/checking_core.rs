@@ -319,6 +319,7 @@ impl Checking<'_> {
                     ir_lookup: Some(lookup),
                     #[cfg(not(target_arch = "wasm32"))]
                     module_file: Some(&|name| self.by_name.get(name).map(|&i| self.modules[i].file)),
+                    expansion: loaded.expansion.as_deref(),
                     skip_ir_types: !self.lower
                         || (self.cache.is_some() && self.cached_ir != CachedIr::Kept),
                 },

@@ -214,6 +214,7 @@ let tests = [
         vec![
             DiscoveredTest {
                 name: "App.DiscoverTest > outer > focused".into(),
+                place: Some("App.DiscoverTest:9".into()),
                 skip: false,
                 only: true,
                 serial: false,
@@ -221,6 +222,7 @@ let tests = [
             },
             DiscoveredTest {
                 name: "App.DiscoverTest > outer > skipped_serial".into(),
+                place: Some("App.DiscoverTest:10".into()),
                 skip: true,
                 only: false,
                 serial: true,
@@ -228,6 +230,7 @@ let tests = [
             },
             DiscoveredTest {
                 name: "App.DiscoverTest > outer > inner_timeout".into(),
+                place: Some("App.DiscoverTest:11".into()),
                 skip: false,
                 only: false,
                 serial: false,
@@ -235,6 +238,7 @@ let tests = [
             },
             DiscoveredTest {
                 name: "App.DiscoverTest > default_timeout".into(),
+                place: Some("App.DiscoverTest:13".into()),
                 skip: false,
                 only: false,
                 serial: false,

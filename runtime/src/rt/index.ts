@@ -174,6 +174,7 @@ export {
   testAdjust,
   testAfterAll,
   testAfterEach,
+  testAt,
   testBeforeAll,
   testBeforeEach,
   testClock,

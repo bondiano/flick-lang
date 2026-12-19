@@ -150,6 +150,7 @@ pub mod wire;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
+use crate::plugin::expansion::Expansion;
 pub use crate::syntax::structure::{ProviderLists, ShortFunctions, Thresholds};
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
@@ -412,6 +413,7 @@ fn checker_in<'a>(
         file: module.file,
         text: module.text,
         generated: module.generated,
+        expansion: context.expansion,
         derived: derived_classes(module.tree, module.text),
         env,
         static_witnesses: context.witnesses,

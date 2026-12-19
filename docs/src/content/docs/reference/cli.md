@@ -62,7 +62,7 @@ nothing, run no `main` and load no foreign module. An installed runtime
 dependency of another version than the selected backend pins stops them with
 `FLICK-P015` (exit code 2).
 
-`test` streams human results after each test's cleanup, with success/failure markers, completion counts and timings, then prints a summary. Backends share the format and honor `--color`; auto color checks stdout, `NO_COLOR` and `TERM=dumb`. `--reporter json` writes one final object in declaration order, without color or timings.
+`test` streams human results after each test's cleanup, with success/failure markers, completion counts, timings, and the declaration `Module:line` under every failure, then prints a summary. Backends share the format and honor `--color`; auto color checks stdout, `NO_COLOR` and `TERM=dumb`. `--reporter json` writes one final object in declaration order (with `"place"` on failed entries only), without color or timings.
 
 ## Potential defects
 
