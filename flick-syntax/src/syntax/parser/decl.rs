@@ -587,7 +587,17 @@ pub(super) fn meta_item(p: &mut Parser) {
             p.bump();
         }
         // metadata takes words and values; an accessor is no metadata
-        while expr::at_arg_start(p) && !p.at(K::Dot) {
+        loop {
+            // `mut` is a word here (`pointer mut 0`), not a `mut { }` block
+            if p.at(K::MutKw) {
+                let arg = p.start();
+                p.bump_as(K::Ident);
+                p.complete(arg, K::NameExpr);
+                continue;
+            }
+            if !expr::at_arg_start(p) || p.at(K::Dot) {
+                break;
+            }
             let before = p.pos;
             expr::postfix(p);
             // a token that starts an argument but is no atom, a bare `not`,

@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "9e86d81866420a1a"
+source_hash: "02030620139bd1f3"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -218,7 +218,7 @@ false in when for yield do break continue
 | Ключевое слово | Назначение | Пример |
 | - | - | - |
 | `let` | Связывает имя со значением или функцией на уровне модуля либо внутри блока | `let total = a + b` |
-| `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения | `let mut total = 0` |
+| `mut` | помечает локальную переменную, которой можно присвоить новое значение, или изменяемое поле записи. `mut { … }` открывает область локального хранения; в метаданных `foreign` это слово (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | контекстное слово перед именем поля в типе записи. Объявляет атомарное поле | `{ atomic requests : Int }` |
 | `rec` | В `let rec` разрешает функции вызывать себя; в `type let rec` разрешает функции уровня типов вызывать себя на меньшей части параметра; блок `rec { … }` объединяет взаимно рекурсивные функции | `let rec go n = …` |
 | `assert` | При `no-let-assert = false` несовпадение с образцом в `let assert` вызывает дефект | `let assert [x, ..._] = xs as "no items"` |
@@ -541,7 +541,7 @@ foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | 
             | "foreign" "blocked" name String
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom }
+metadata    = indented lines: meta_name { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr

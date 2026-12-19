@@ -204,7 +204,7 @@ See [modules.md](../modules/).
 | Keyword | Meaning | Example |
 | - | - | - |
 | `let` | binds a value or a function, at the top level or in a block | `let total = a + b` |
-| `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region | `let mut total = 0` |
+| `mut` | marks a rebindable local variable or a mutable record slot. `mut { … }` opens a local storage region; in foreign metadata it is a word (`pointer mut 0`) | `let mut total = 0` |
 | `atomic` | contextual before a field label in a record type. Declares an atomic slot | `{ atomic requests : Int }` |
 | `rec` | `let rec` lets a function call itself; `type let rec` lets a type-level function call itself on a smaller part of a parameter; `rec { … }` groups mutually recursive functions | `let rec go n = …` |
 | `assert` | With `no-let-assert = false`, a failed pattern in `let assert` raises a defect | `let assert [x, ..._] = xs as "no items"` |
@@ -515,7 +515,7 @@ foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | 
             | "foreign" "blocked" name String
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom }
+metadata    = indented lines: meta_name { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr
