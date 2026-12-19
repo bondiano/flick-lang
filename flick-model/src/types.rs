@@ -530,5 +530,7 @@ impl fmt::Display for Type {
     }
 }
 
+pub mod unified;
+
 #[cfg(test)]
 mod tests;

@@ -228,12 +228,13 @@ log_line : String ->{Log} Unit
 # let log_line = Log.info
 ```
 
-An empty row does not make a call pure. `a ->{} b` is still a runtime arrow:
-it may do IO, keep state, die with a defect or be interrupted, it only asks
-for no services and declares no expected errors. It is not `a -> b`: calling
-it where only pure code runs is `FLICK-E001`, passing it where `a -> b` is
-expected is `FLICK-T003`. A pure arrow has no rows at all, which is not the
-same as two empty ones.
+An empty row does not make a call pure in the legacy separated-stage checker
+(`a ->{} b` is still distinct from `a -> b` until `#2279` rolls out the
+unified-effect contract). Under the unified specification
+([Purity, empty rows and `Alloc ⊆ State ⊆ IO`](../../spec/02-computations/#purity-empty-rows-and-the-alloc--state--io-hierarchy)),
+`a ->{} b` and `a -> b` collapse into one pure arrow while allocation, mutable
+references/lazies, and host IO are tracked explicitly via the sealed service
+hierarchy `Alloc ⊆ State ⊆ IO`.
 
 `none` is not a type. It is neither `Unit` (one value), `Never` (no values)
 nor the `None` of `Option`: `x : none` and `none -> Float` are `FLICK-T002`,

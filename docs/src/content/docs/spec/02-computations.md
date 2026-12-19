@@ -1,6 +1,6 @@
 ---
 title: "Values of computations and their execution"
-source_hash: 889907d5e9e6da48
+source_hash: "22da9cac96c36b0d"
 ---
 
 ## Two different kinds of functions
@@ -60,11 +60,59 @@ The call `Users.get` happens twice. Storing `request` does not make it a cache a
 
 `await value` calls `Awaitable.await value`. The `Awaitable t r e a` instance for the operand type `t` determines the service row `r`, typed error row `e` and result type `a`. For `Eff r e a` and `Lazy r e a` the method uses those same rows and returns `a`. A `task` includes the method's service and error rows alongside those of its other runtime calls. An ordinary runtime call such as `let user = Users.get id` already runs the operation directly.
 
-## Purity is separate from error and service rows
+## Purity, empty rows and the `Alloc ⊆ State ⊆ IO` hierarchy
 
-The checker tells a pure expression from a runtime computation independently of the rows: empty `r` and `e` do not make a runtime computation pure.
+> **Contract change (`#2275` / ERGO-05):** this specification supersedes the
+> earlier separation between pure arrows `a -> b` and empty-row arrows
+> `a ->{} b`. The formal theorems (T1, T2a, T2b, T3) are mechanized in Lean
+> (`formal/Formal/UnifiedEffects/`). Compiler, standard library, and
+> `flick migrate` rollout follow in `#2279` (`ERGO-06`) and `#2283` (`ERGO-07`).
 
-`none` denotes an empty row of requirements or errors. The absence of services and typed failures does not rule out IO, state, a defect or interruption. `provide` supplies a dependency but does not erase the very fact of execution through the runtime.
+An arrow whose service and error rows are both empty is the same type as a pure
+arrow:
+
+```text
+a ->{none; none} b   ≡   a ->{} b   ≡   a -> b
+```
+
+The canonical spelling is `a -> b`. Higher-order functions polymorphic in
+effect rows (such as `(a ->{r; e} b)^c -> List a ->{r; e} List b`) instantiate
+directly to pure `->` when `r = none, e = none`, eliminating `foo` /
+`foo_effect` duplication.
+
+Ambient side effects that previously hid behind `->{}` are tracked explicitly
+in `ServiceRow` by three sealed built-in services arranged in a linear
+sub-effect chain:
+
+```text
+Alloc ⊆ State ⊆ IO
+```
+
+- **Hierarchy properties:** `Alloc`, `State`, and `IO` are sealed built-in
+  services (`Detached`, `NoControl`, cannot be user-`provide`d or removed by a
+  mask `{-Alloc | r}` / `{-State | r}` / `{-IO | r}`). Row normalization
+  simplifies `{Alloc, State}` to `{State}`, and `{State, IO}` or `{Alloc, IO}`
+  to `{IO}`. Root runners (`Main`) provide `IO` (and therefore `State` and
+  `Alloc`).
+- **Primitive assignments:**
+  - `Ref.make` and `lazy { ... }` require `{Alloc}` (so they still fail
+    polymorphic `let` generalization, preserving the value restriction T3);
+  - `Ref.get`, `Ref.set`, `Ref.modify`, and `await l` on `Lazy r e a` require
+    `{State}` (`await l` runs at `{State | r; e}`);
+  - unannotated `foreign` bindings require `{IO}` (`foreign pure` uses `->`);
+  - `await t` on `Eff r e a`, `try ... with ...`, `provide`, and `scope s { ... }`
+    are pure whenever all residual rows are `none`;
+  - `Layer.succeed` accepts `ServiceImplIn ri r` for `ri ⊆ {IO}` and returns
+    `Layer ri none r`: pure mock layers (`ri = none`) can be provided in pure
+    code, while `{State}` or `{IO}` layers require the matching effect at the
+    `provide` site, preserving T2a.
+- **Regions and local state:** `mut s` and `passes r` operate without a hidden
+  runtime atom: instantiating `passes r` with a pure callback stays pure,
+  instantiating it with `mut s` discharges local state cleanly, and own
+  `Alloc`/`State`/`IO` effects survive `mut s` discharge.
+
+`none` denotes an empty row of requirements or errors. Purity still does not
+guarantee termination or the absence of defects (`todo`, stack overflow).
 
 ## Unit, Never and empty rows
 
@@ -72,14 +120,15 @@ The checker tells a pure expression from a runtime computation independently of 
 
 | Notation | Meaning |
 | - | - |
-| `a -> Unit` | A pure call with the result `()` |
-| `Unit ->{} a` | Takes `()`, runs through the runtime, requires no services and has no typed errors |
+| `a -> Unit` | A pure call with the result `()` (identical to `a ->{} Unit` and `a ->{none; none} Unit`) |
+| `Unit ->{IO} a` | Takes `()`, performs host IO, requires no user services and has no typed errors |
+| `Unit ->{State} a` | Takes `()`, reads or mutates `Ref`/`Lazy` (including `Alloc`), without host `IO` |
 | `a ->{Users; none} Unit` | A runtime call requires `Users`, has no typed errors and returns `()` |
 | `a ->{none; FsError} b` | A runtime call without services, with the error `FsError` |
 | `a ->{; FsError} b` | The same: an omitted side of the arrow is an empty row |
-| `Eff none none a` | A stored runtime computation with two empty rows |
+| `Eff none none a` | A deferred computation with two empty rows (pure on `await`) |
 
-In an arrow, either side may be omitted: `->{; E}` equals `->{none; E}`, and `->{R}` equals `->{R; none}`. Without `;`, the row always contains services: `->{R}` has no errors. A nonempty error row still needs the separator, as in `->{; E}`. A trailing `;` before omitted errors is accepted but removed by `flick fmt`. `->{}` is shorthand for a runtime arrow with two empty rows; it does not reduce to a pure `->`. `Eff Unit Unit a` is rejected by kinds. In the internal JS/TS representation, `Unit` corresponds to `undefined`, and empty `E` and `R` correspond to `never`. The public TS API may use `void` for an ignored result; on entering the language, an adapter normalizes such a result to `()`.
+In an arrow, either side may be omitted: `->{; E}` equals `->{none; E}`, and `->{R}` equals `->{R; none}`. Without `;`, the row always contains services: `->{R}` has no errors. A nonempty error row still needs the separator, as in `->{; E}`. A trailing `;` before omitted errors is accepted but removed by `flick fmt`. Under contract `#2275`, an empty-row arrow `->{}` / `->{none; none}` is equivalent to pure `->`, and the formatter canonicalizes it to `->`. `Eff Unit Unit a` is rejected by kinds. In the internal JS/TS representation, `Unit` corresponds to `undefined`, and empty `E` and `R` correspond to `never`. The public TS API may use `void` for an ignored result; on entering the language, an adapter normalizes such a result to `()`.
 
 In [TypeScript](https://www.typescriptlang.org/docs/handbook/2/functions.html), `void` and `undefined` are distinct. In [Effect](https://effect.website/docs/v4/getting-started/the-effect-type), the absence of expected errors and requirements is denoted by `never` in the corresponding parameters.
 
