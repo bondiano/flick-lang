@@ -365,7 +365,7 @@ let mount_tour input =
       if ex_done then done_keys = done_keys ++ [entry.exercise_key]
       if ex_done || tour_visited entry.id then seen = seen ++ [entry.id]
     }
-    let progress = { seen_ids = seen; done_keys = done_keys; last_id = tour_last () }
+    let progress = { seen_ids = seen; done_keys; last_id = tour_last () }
     sync_tour_board progress.seen_ids progress.done_keys progress.last_id
     provide Atom.layer {
       ignore (Ui.Dom.mount

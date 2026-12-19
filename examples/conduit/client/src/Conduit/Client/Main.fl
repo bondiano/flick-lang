@@ -53,7 +53,7 @@ let body page user = ui {
   | Register -> Auth.sign_up_page
   | Editor slug -> signed user (fun _ -> render Editor.page slug)
   | Settings -> signed user (render Settings.page)
-  | Profile name tab -> render Profile.page { name = name; favorites = Option.is_some tab }
+  | Profile name tab -> render Profile.page { name; favorites = Option.is_some tab }
   | Article slug -> render Article.page slug
 }
 

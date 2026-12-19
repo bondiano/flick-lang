@@ -23,10 +23,11 @@ Making a section runs nothing. Its arguments are evaluated once, before its
 body, in the order of the call: `(_1 * _1)` reads its argument twice, and
 `argument` is printed once.
 
-`flick fmt` writes each function in its shortest form and `flick check`
-reports a longer one (`FLICK-T097`); an example kept long on purpose is
-marked `flick keep`. A `_` outside parentheses or two `_` in one section
-is an error: number them.
+`flick fmt` writes simple functions in their canonical short form and
+`flick check` reports longer equivalents (`FLICK-T097`), while numbered
+placeholders and complex bodies stay opt-in; an example kept long on
+purpose is marked `flick keep`. A `_` outside parentheses or two `_` in one
+section is an error: number them.
 
 **Try:** write `fun item -> item.price * 0.5` and press Format, or swap
 `(_2 - _1)` for `(_1 - _2)`.

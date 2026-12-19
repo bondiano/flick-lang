@@ -120,12 +120,16 @@ fn strings_escapes_raw_and_multiline() {
         ]
     );
     assert_eq!(
-        kinds(r"'\u{D800}' '\u{110000}' '\q' '\u{}' '\'' '\n' '\u{1F642}' '🙂'").1,
+        kinds(
+            r#"'\u{D800}' '\u{110000}' '\q' '\u{}' '\{' '\'' '"' '\"' '\0' '\n' '\u{1F642}' '🙂'"#
+        )
+        .1,
         [
             "FLICK-S005 \\u{D800}",
             "FLICK-S005 \\u{110000}",
             "FLICK-S005 \\q",
-            "FLICK-S005 \\u{}"
+            "FLICK-S005 \\u{}",
+            "FLICK-S005 \\{"
         ]
     );
     assert_eq!(kinds("\"abc\nx").1, ["FLICK-S004 \""]);
@@ -512,9 +516,11 @@ fn debugging_keywords_stay_keywords_in_annotations_and_gadt_fields() {
 
 #[test]
 fn unclosed_unicode_char_escape_does_not_cross_lines() {
-    let (tokens, _) = kinds("'\\u{61\n}'");
-    assert!(
-        tokens.iter().all(|(kind, _)| *kind != K::Char),
-        "{tokens:?}"
-    );
+    for src in ["'\\u{61\n}'", "'\\\r'"] {
+        let (tokens, _) = kinds(src);
+        assert!(
+            tokens.iter().all(|(kind, _)| *kind != K::Char),
+            "{src:?}: {tokens:?}"
+        );
+    }
 }

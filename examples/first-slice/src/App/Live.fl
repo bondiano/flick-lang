@@ -16,7 +16,7 @@ let users_live =
   Layer.succeed Users {
     get = fun id ->
       match find_name id with
-      | Some name -> { id = id; name = name }
+      | Some name -> { id; name }
       | None -> Fail.fail (NotFound id)
   }
 

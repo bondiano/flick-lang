@@ -19,10 +19,28 @@ struct Declared {
     label: (u32, u32),
     owner: Option<String>,
     written: String,
+    optional: bool,
     doc: Option<String>,
 }
 
 impl Ide<'_> {
+    /// Whether `offset` sits on a punned record literal/update field `{ name }`.
+    pub(super) fn is_punned_record_field_at(&self, file: FileId, offset: u32) -> bool {
+        let Some(m) = self.module(file) else {
+            return false;
+        };
+        let path = tree::path_to(&m.tree, offset);
+        matches!(path.as_slice(), [.., leaf] if leaf.is_punned_record_field())
+            || matches!(
+                path.as_slice(),
+                [.., parent, leaf]
+                    if (parent.is_punned_record_field()
+                        || (parent.kind == K::Block
+                            && m.typing.braced_records.contains(&parent.range())))
+                        && leaf.kind == K::NameExpr
+            )
+    }
+
     /// Hover on what the checker types beside names: plugin blocks, SQL,
     /// field labels.
     pub(super) fn embedded_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
@@ -42,12 +60,13 @@ impl Ide<'_> {
             [one] => Some(one),
             _ => None,
         };
-        let ty = fields
-            .iter()
-            .find(|(l, _)| l == label)
-            .map(|(_, t)| show_type(t))
+        let found = fields.iter().find(|(l, _, _)| l == label);
+        let optional =
+            found.is_some_and(|(_, _, opt)| *opt) || declared.is_some_and(|d| d.optional);
+        let ty = found
+            .map(|(_, t, _)| show_type(t))
             .or_else(|| declared.map(|d| d.written.clone()))?;
-        Some((describe(label, &ty, declared), range))
+        Some((describe(label, &ty, declared, optional, false), range))
     }
 
     /// Where the field label at `offset` is declared: the field of the alias
@@ -77,18 +96,18 @@ impl Ide<'_> {
         &self,
         file: FileId,
         offset: u32,
-    ) -> Option<((u32, u32), Vec<(String, Type)>, Vec<Declared>)> {
+    ) -> Option<((u32, u32), Vec<(String, Type, bool)>, Vec<Declared>)> {
         let m = self.module(file)?;
         let (range, record) = tree::innermost(m.typing.fields.iter(), offset)?;
         let label = &self.text(file)[range.0 as usize..range.1 as usize];
         let mut fields = Vec::new();
-        self.record_fields(file, record, &mut fields, 0);
+        self.record_fields_info(file, record, &mut fields, 0);
         let declared = if let Ok((module, name)) = self.owner_at(m, range, record, label) {
             self.declared_in(&module, &name, label)
                 .into_iter()
                 .collect()
         } else {
-            let mut labels: Vec<&str> = fields.iter().map(|(l, _)| l.as_str()).collect();
+            let mut labels: Vec<&str> = fields.iter().map(|(l, _, _)| l.as_str()).collect();
             sort_strs(&mut labels);
             self.field_of(file, offset, record, label, &labels)
         };
@@ -119,7 +138,13 @@ impl Ide<'_> {
         }
         let declared = written(m.name.as_str(), &path[..=at], field, text);
         let name = label.text(text);
-        let hover = describe(name, &declared.written, Some(&declared));
+        let hover = describe(
+            name,
+            &declared.written,
+            Some(&declared),
+            declared.optional,
+            true,
+        );
         Some((hover, (label.start, label.end)))
     }
 
@@ -132,17 +157,36 @@ impl Ide<'_> {
         out: &mut Vec<(String, Type)>,
         depth: u32,
     ) {
+        let mut info = Vec::new();
+        self.record_fields_info(file, ty, &mut info, depth);
+        out.extend(info.into_iter().map(|(l, t, _)| (l, t)));
+    }
+
+    /// The fields of a record type with whether each field is optional
+    /// (`field? : T`), through transparent aliases, the local ones of `file`
+    /// too.
+    pub(super) fn record_fields_info(
+        &self,
+        file: FileId,
+        ty: &Type,
+        out: &mut Vec<(String, Type, bool)>,
+        depth: u32,
+    ) {
         let mut ty = ty;
         while let Type::Captured { ty: inner, .. } | Type::Bounded { ty: inner, .. } = ty {
             ty = inner;
         }
         match ty {
             Type::Record(row) => {
-                out.extend(row.entries.iter().map(|(l, t)| (l.to_string(), t.clone())));
+                out.extend(
+                    row.entries
+                        .iter()
+                        .map(|(l, t)| (l.to_string(), t.clone(), row.is_optional(l))),
+                );
             }
             Type::App { .. } | Type::Con { .. } if depth < 8 => {
                 if let Some(body) = self.expand_alias(file, ty) {
-                    self.record_fields(file, &body, out, depth + 1);
+                    self.record_fields_info(file, &body, out, depth + 1);
                 }
             }
             _ => {}
@@ -333,22 +377,39 @@ fn written(module: &str, path: &[&Node], field: &Node, text: &str) -> Declared {
         label,
         owner: owner.map(str::to_owned),
         written,
+        optional: field.has_token(K::Question),
         doc,
     }
 }
 
-fn describe(label: &str, ty: &str, declared: Option<&Declared>) -> String {
-    let mut out = format!("```flick\n{label} : {ty}\n```");
+fn describe(
+    label: &str,
+    ty: &str,
+    declared: Option<&Declared>,
+    optional: bool,
+    as_declaration: bool,
+) -> String {
+    let mut out = if optional && as_declaration {
+        format!("```flick\n{label}? : {ty}\n```")
+    } else {
+        format!("```flick\n{label} : {ty}\n```")
+    };
     if let Some(d) = declared {
         if let Some(doc) = &d.doc {
             out.push_str("\n\n");
             out.push_str(doc);
         }
         out.push_str("\n\n");
+        let kind = if optional { "optional field" } else { "field" };
         match &d.owner {
-            Some(owner) => _ = write!(out, "field of `{owner}` from `{}`", d.module),
+            Some(owner) => _ = write!(out, "{kind} of `{owner}` from `{}`", d.module),
             None => _ = write!(out, "from `{}`", d.module),
         }
+        if optional {
+            out.push_str(" (defaults to `None` when omitted)");
+        }
+    } else if optional {
+        out.push_str("\n\noptional field (defaults to `None` when omitted)");
     }
     out
 }

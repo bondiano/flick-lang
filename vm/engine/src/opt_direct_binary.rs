@@ -12,12 +12,13 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 use super::block_table::compute_block_lengths;
 use super::opcode::{Instr, PoolNodeKind, Prepared};
 use super::opt_direct_body::{analyze_curried_chain, synthesize_direct_function};
-use super::opt_direct_call::{match_curried_call_site, register_synth_function};
+use super::opt_direct_call::match_curried_call_site;
 use super::opt_pc::{
     collect_jump_targets, compute_fallback_pcs, is_block_end, rewrite_with_pc_map,
 };
 use super::opt_scalar_pass::match_static_global_closure;
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_BINARY_CLOSURE_FUNCTIONS, can_synth, register_synth_function};
 
 /// Registers direct 2-argument entry points for curried `(entry_code, outer_caps)`
 /// comparator closures when `prepared` executes [`Instr::ListSortBy`].
@@ -58,6 +59,7 @@ pub(super) fn populate_binary_closures(
         }
     }
 
+    let mut binary_created = 0usize;
     for (entry_code, outer_caps) in candidates {
         if prepared
             .binary_closures
@@ -76,6 +78,9 @@ pub(super) fn populate_binary_closures(
                 .insert((entry_code, outer_caps), direct_code);
             continue;
         }
+        if binary_created >= MAX_BINARY_CLOSURE_FUNCTIONS || !can_synth(prepared, 1) {
+            break;
+        }
         let Some(chain) = analyze_curried_chain(prepared, entry_code, outer_caps) else {
             continue;
         };
@@ -90,6 +95,7 @@ pub(super) fn populate_binary_closures(
             continue;
         }
         register_synth_function(prepared, direct_fn, chain.leaf_code, session_mode, next_ir);
+        binary_created += 1;
         prepared
             .binary_closures
             .insert((entry_code, outer_caps), direct_code);

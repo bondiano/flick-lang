@@ -15,7 +15,7 @@ city : User -> String
 let city = .address.city
 
 user : String -> String -> Int -> User
-let user name town zip = { name = name; address = { city = town; zip = zip } }
+let user name town zip = { name; address = { city = town; zip } }
 
 /// `u`, after printing that it was asked for.
 fetch : String -> User ->{Host.Console} User

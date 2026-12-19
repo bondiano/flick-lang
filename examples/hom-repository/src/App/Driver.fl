@@ -47,7 +47,7 @@ let live mode state =
         let id =
           Ref.modify state (fun s ->
             let active = s.active + 1
-            (s.next, { ...s; next = s.next + 1; active = active; peak = Int.max s.peak active })
+            (s.next, { ...s; next = s.next + 1; active; peak = Int.max s.peak active })
           )
         {
           release = fun () ->

@@ -512,8 +512,12 @@ impl Printer<'_, '_> {
                 FieldMode::Atomic => out.push_str("atomic "),
                 FieldMode::Plain => {}
             }
-            let _ = write!(out, "{label} : ");
-            self.print(ty, Prec::Top, out);
+            let (sep, inner) = row
+                .optional_payload(label, ty)
+                .filter(|_| mode == FieldMode::Plain)
+                .map_or((" : ", ty), |inner| ("? : ", inner));
+            let _ = write!(out, "{label}{sep}");
+            self.print(inner, Prec::Top, out);
         }
         if let Some(tail) = &row.tail {
             out.push_str(if row.entries.is_empty() { "| " } else { " | " });

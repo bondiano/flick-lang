@@ -33,10 +33,7 @@ binding : B.Span -> String -> B.NodeId -> Q.Builder -> Made
 let binding at name value builder =
   Ok
     (Q.finish
-      (Q.decl
-        at
-        (B.DeclLet { name = name; params = []; ty = None; body = value; rec_ = false })
-        builder))
+      (Q.decl at (B.DeclLet { name; params = []; ty = None; body = value; rec_ = false }) builder))
 
 note : B.Block -> B.Span -> Made
 let note block at =
@@ -73,13 +70,13 @@ annotate : B.Span -> B.Span -> Made
 let annotate at span =
   let (ty, a) = Q.ty span B.TyWildcard Q.empty
   let (expr, b) = Q.expr at (B.ExprHole span) a
-  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = expr; ty = ty }) b))
+  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr; ty }) b))
 
 opened : B.Span -> B.Span -> Option String -> Made
 let opened at span through =
   let (body, a) = Q.hole span Q.empty
   open_ : B.Opened
-  let open_ = { module_ = "Pairs"; child = None; through = through; siblings = None; body = body }
+  let open_ = { module_ = "Pairs"; child = None; through; siblings = None; body }
   Ok (Q.finish (Q.expr at (B.ExprOpen open_) a))
 
 definition : B.Span -> B.Span -> String -> Made
@@ -91,7 +88,7 @@ bad : B.Span -> Made
 let bad at =
   let (n, a) = Q.expr at (B.ExprNumber 1.0) Q.empty
   let (ty, b) = Q.ty at (B.TyName "String") a
-  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = n; ty = ty }) b))
+  Ok (Q.finish (Q.expr at (B.ExprAnnot { expr = n; ty }) b))
 
 spin : Unit -> Made
 let rec spin () = spin ()

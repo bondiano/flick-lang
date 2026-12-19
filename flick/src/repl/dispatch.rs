@@ -19,6 +19,7 @@ use super::dispatch_runtime::dispatch_runtime_command;
 use super::engine::{EngineResponse, FixPreview, ReplEngine, StructuredDiag};
 use super::output::OutputBuffer;
 use super::project_cmds::dispatch_project_command;
+use super::promote_cmd;
 use super::session_io::{self, TranscriptEntry};
 use super::terminal;
 use super::watches::dispatch_watch_command;
@@ -212,6 +213,7 @@ where
                 interrupt,
             )
         }
+        ":promote" => promote_cmd::dispatch_promote(engine, rest, state, stdout, stderr),
         ":output" => {
             state.output.show_last(stdout, stderr)?;
             Ok(DispatchOutcome::Continue)

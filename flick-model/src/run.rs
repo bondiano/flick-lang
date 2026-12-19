@@ -132,10 +132,15 @@ pub fn decls(modules: &[Compiled]) -> Decls {
         .chain(build::builtin_modules())
     {
         for item in &module.items {
-            if let ir::ItemKind::Instance { info, .. } = &item.kind
-                && lang::item(Lang::AllFields).is(&info.class.0, &info.class.1)
-            {
-                decls.add_field_visitor(info);
+            if let ir::ItemKind::Instance { info, methods } = &item.kind {
+                if lang::item(Lang::AllFields).is(&info.class.0, &info.class.1) {
+                    decls.add_field_visitor(info);
+                } else if lang::item(Lang::DefaultClass).is(&info.class.0, &info.class.1)
+                    && (info.name.starts_with("$defaultTuple_")
+                        || info.name.starts_with("$defaultRecord_"))
+                {
+                    decls.add_default_shape(info, methods);
+                }
             }
             if let ir::ItemKind::Foreign(foreign) = &item.kind
                 && let Some(source) = &foreign.source_name

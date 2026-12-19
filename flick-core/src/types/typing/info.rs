@@ -42,6 +42,14 @@ pub enum Identity {
     Tag,
 }
 
+/// Shape of a compiler-generated structural `Default` instance for tuples or
+/// closed records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultShape {
+    Tuple(usize),
+    Record(Vec<String>),
+}
+
 /// How a `foreign` is called: its arrows, the dictionaries it takes and
 /// what its metadata says.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

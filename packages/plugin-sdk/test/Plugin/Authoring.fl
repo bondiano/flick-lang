@@ -7,7 +7,7 @@ import Plugin.Source as Source
 import Test
 
 span : UInt32 -> UInt32 -> B.Span
-let span start end = { start = start; end = end }
+let span start end = { start; end }
 
 tests : List Test.Test
 let tests = [
@@ -44,7 +44,7 @@ let tests = [
     let (param, a) = Quote.pat at (B.PatVar "x") Quote.empty
     let (ty, b) = Quote.ty at (B.TyName "Int") a
     let (value, c) = Quote.name at "x" b
-    let binding = { name = "id"; params = [param]; annotation = Some ty; value = value }
+    let binding = { name = "id"; params = [param]; annotation = Some ty; value }
     let arena = Quote.finish (Quote.binding at binding c)
     match List.reverse arena.nodes with
     | [{ kind_ = B.KindDecl (B.DeclLet d); origin }, ..._] ->

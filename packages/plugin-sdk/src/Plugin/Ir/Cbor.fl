@@ -47,7 +47,7 @@ let header bytes at =
         0
       else
         unsigned bytes (at + 1) width
-    if size < 0 then None else Some { major = major; payload = at + 1 + width; count = size }
+    if size < 0 then None else Some { major; payload = at + 1 + width; count = size }
 
 /// Skip a subtree iteratively. The depth of nested IR expressions does not
 /// consume the guest call stack.

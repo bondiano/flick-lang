@@ -75,6 +75,7 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
         let fields = Type::Record(Row {
             entries: Vec::new(),
             tail: Some(Box::new(raw.clone())),
+            optional: None,
             written: Written::default(),
         });
         let errors = Type::Fun {

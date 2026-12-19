@@ -21,7 +21,7 @@ let settings orders traders =
   else if traders < 1 then
     App.fail "--traders must be at least 1"
   else
-    ({ orders = orders; traders = traders })
+    ({ orders; traders })
 
 run_command : Cli.Command {Host.Console, Async} {AppError}
 let run_command = cli "run" {

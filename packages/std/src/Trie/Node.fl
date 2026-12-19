@@ -23,9 +23,9 @@ type alias Cursor = { key : String; len : Int; at : Int; code : Int }
 
 cursor : String -> Int -> Int -> Cursor
 let cursor key len at = {
-  key = key
-  len = len
-  at = at
+  key
+  len
+  at
   code = Option.with_default 0 (String.char_code_at at key)
 }
 
@@ -85,11 +85,11 @@ let rec drop pos node =
     if pos.code < n.code then
       match drop pos n.left with
       | None -> None
-      | Some left -> Some (pruned_node { ...n; left = left })
+      | Some left -> Some (pruned_node { ...n; left })
     else if pos.code > n.code then
       match drop pos n.right with
       | None -> None
-      | Some right -> Some (pruned_node { ...n; right = right })
+      | Some right -> Some (pruned_node { ...n; right })
     else
       let next = pos.at + 1
       if next == pos.len then
@@ -97,7 +97,7 @@ let rec drop pos node =
       else
         match drop (cursor pos.key pos.len next) n.mid with
         | None -> None
-        | Some mid -> Some (pruned_node { ...n; mid = mid })
+        | Some mid -> Some (pruned_node { ...n; mid })
 
 /// The node where the remaining units of the prefix lead, if present.
 under_node : Cursor -> Node v -> Option (Node v)
@@ -245,7 +245,7 @@ let rec map_node_key f node =
       | None -> None
     let mid = map_node_key f n.mid
     let right = map_node_key f n.right
-    Node { code = n.code; entry = entry; left = left; mid = mid; right = right }
+    Node { code = n.code; entry; left; mid; right }
 
 filter_node : (v -> String -> Bool)^c -> Node v -> { node : Node v; count : Int }
 let rec filter_node f node =
