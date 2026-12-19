@@ -1,0 +1,6 @@
+module App.Domain.Articles exposing (Article(..), title)
+
+type Article = Article String
+
+title : Article -> String
+let title (Article s) = s

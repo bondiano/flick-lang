@@ -12,7 +12,7 @@ use super::{Ide, locals, tree};
 use crate::diagnostics::Edit;
 use crate::iface::{Export, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::declarations;
+use crate::resolve::{declarations, import_entries};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -182,7 +182,8 @@ impl Ide<'_> {
         let mut items = if dotted {
             self.after_dot(file, offset)
         } else if let Some(items) = self
-            .update_fields(file, offset)
+            .import_group_modules(file, offset)
+            .or_else(|| self.update_fields(file, offset))
             .or_else(|| self.record_literal_fields(file, offset))
             .or_else(|| self.placeholder_names(file, offset))
         {
@@ -259,23 +260,24 @@ impl Ide<'_> {
             );
         }
         for import in m.tree.nodes().filter(|n| n.kind == K::ImportDecl) {
-            let Some(path) = import.nodes().find(|n| n.kind == K::ModulePath) else {
-                continue;
-            };
-            let module: String = path.text(text).split_whitespace().collect();
-            let Some(interface) = self.completion_interface(&module, m) else {
-                continue;
-            };
-            // `import Conduit.Server.Session as Auth` is `Auth` here
-            let name = tree::name_of(import, K::Con, text)
-                .unwrap_or_else(|| module.rsplit('.').next().unwrap_or(&module));
-            add(IMPORTED, item(name, CompletionKind::Module, None), None);
-            // the modules it exposes as `module M`, reached as `M` here too
-            for path in &interface.qualifiers {
-                add(IMPORTED, item(path, CompletionKind::Module, None), None);
-            }
-            for e in exposed(import, interface, text) {
-                add(IMPORTED, completion(e), e.scheme.as_ref());
+            for entry in import_entries(import, text) {
+                let Some(interface) = self.completion_interface(&entry.module, m) else {
+                    continue;
+                };
+                // `import Conduit.Server.Session as Auth` is `Auth` here;
+                // `import Conduit.Server.{Accounts}` binds `Accounts`.
+                let name = entry
+                    .alias
+                    .as_deref()
+                    .unwrap_or_else(|| entry.module.rsplit('.').next().unwrap_or(&entry.module));
+                add(IMPORTED, item(name, CompletionKind::Module, None), None);
+                // the modules it exposes as `module M`, reached as `M` here too
+                for path in &interface.qualifiers {
+                    add(IMPORTED, item(path, CompletionKind::Module, None), None);
+                }
+                for e in exposed(entry.owner(), interface, text) {
+                    add(IMPORTED, completion(e), e.scheme.as_ref());
+                }
             }
         }
         for (c, ty) in self.implicit_completions(m) {

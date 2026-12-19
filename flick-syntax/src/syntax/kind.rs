@@ -253,6 +253,10 @@ syntax_kinds! {
         ExposeItem,
         ModulePath,
         ImportDecl,
+        /// `.{A, B}` on a grouped `import Prefix.{A, B}`.
+        ImportGroup,
+        /// One entry `Sub [as Alias] [exposing (...)]` inside `ImportGroup`.
+        ImportItem,
         Signature,
         LetDecl,
         Params,

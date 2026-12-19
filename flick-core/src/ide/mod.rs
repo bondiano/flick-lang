@@ -43,7 +43,7 @@ use std::path::PathBuf;
 
 use crate::iface::{Entity, Interface, Namespace};
 use crate::project::{Analysis, Analyzed};
-use crate::resolve::declarations;
+use crate::resolve::{declarations, import_entries};
 use crate::source::{FileId, SourceMap};
 use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
@@ -260,7 +260,8 @@ impl<'a> Ide<'a> {
 
     fn module_at(&self, m: &Analyzed, offset: u32) -> Option<(Symbol, (u32, u32))> {
         let text = self.text(m.file);
-        for node in tree::path_to(&m.tree, offset).into_iter().rev() {
+        let path = tree::path_to(&m.tree, offset);
+        for &node in path.iter().rev() {
             if !node
                 .child_tokens()
                 .any(|t| t.kind == K::Con && t.start <= offset && offset <= t.end)
@@ -269,7 +270,12 @@ impl<'a> Ide<'a> {
             }
             if !matches!(
                 node.kind,
-                K::NameExpr | K::NameType | K::ConPat | K::ModulePath | K::ImportDecl
+                K::NameExpr
+                    | K::NameType
+                    | K::ConPat
+                    | K::ModulePath
+                    | K::ImportDecl
+                    | K::ImportItem
             ) {
                 continue;
             }
@@ -289,6 +295,12 @@ impl<'a> Ide<'a> {
                     .text(text)
                     .split_whitespace()
                     .collect()
+            } else if node.kind == K::ImportItem {
+                let decl = path.iter().rev().find(|n| n.kind == K::ImportDecl)?;
+                import_entries(decl, text)
+                    .into_iter()
+                    .find(|e| e.item.is_some_and(|i| i.range() == node.range()))?
+                    .module
             } else {
                 let qualifier = names
                     .iter()
@@ -296,7 +308,16 @@ impl<'a> Ide<'a> {
                     .collect::<Vec<_>>()
                     .join(".");
                 if node.kind == K::ModulePath {
-                    qualifier
+                    if let Some(decl) = path.iter().rev().find(|n| n.kind == K::ImportDecl)
+                        && path.iter().any(|n| n.kind == K::ImportItem)
+                    {
+                        import_entries(decl, text)
+                            .into_iter()
+                            .find(|e| e.path.range() == node.range())
+                            .map_or(qualifier, |e| e.module)
+                    } else {
+                        qualifier
+                    }
                 } else {
                     self.unalias(m, qualifier)
                 }
@@ -344,12 +365,10 @@ impl<'a> Ide<'a> {
         let text = self.text(m.file);
         m.tree
             .nodes()
-            .find(|n| {
-                n.kind == K::ImportDecl
-                    && tree::name_of(n, K::Con, text) == Some(qualifier.as_str())
-            })
-            .and_then(|n| n.nodes().find(|p| p.kind == K::ModulePath))
-            .map_or(qualifier, |p| p.text(text).split_whitespace().collect())
+            .filter(|n| n.kind == K::ImportDecl)
+            .flat_map(|n| import_entries(n, text))
+            .find(|e| e.alias.as_deref() == Some(qualifier.as_str()))
+            .map_or(qualifier, |e| e.module)
     }
 
     /// A declaration's own name, a binder, or a name in `exposing`.
@@ -411,11 +430,17 @@ impl<'a> Ide<'a> {
                     .iter()
                     .rev()
                     .find(|n| n.kind == K::ImportDecl)
-                    .and_then(|i| i.nodes().find(|n| n.kind == K::ModulePath))
-                    .map_or_else(
-                        || m.name.clone(),
-                        |p| p.text(text).split_whitespace().collect(),
-                    );
+                    .and_then(|decl| {
+                        let item = path.iter().rev().find(|n| n.kind == K::ImportItem);
+                        import_entries(decl, text)
+                            .into_iter()
+                            .find(|e| match item {
+                                Some(item) => e.item.is_some_and(|i| i.range() == item.range()),
+                                None => e.item.is_none(),
+                            })
+                            .map(|e| e.module)
+                    })
+                    .unwrap_or_else(|| m.name.clone());
                 // an imported name is declared where its module says
                 let owner = self
                     .interface(&module)

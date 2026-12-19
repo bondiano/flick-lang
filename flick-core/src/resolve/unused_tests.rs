@@ -195,3 +195,41 @@ fn a_type_level_condition_uses_an_imported_truth() {
     let diagnostics = crate::check(&sources, file);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
 }
+
+#[test]
+fn unused_grouped_import_removes_item_or_whole_decl() {
+    let used_observe = "f : Unit ->{} Unit\nlet f () = Observe.log \"hi\"\n";
+    let unused_all = "f : Float -> Float\nlet f x = Float.abs x\n";
+    let cases = [
+        (
+            "import Effect.{Errors, Observe}\n",
+            used_observe,
+            "import Effect.{Observe}\n",
+        ),
+        (
+            "import Effect.{Observe, Errors}\n",
+            used_observe,
+            "import Effect.{Observe}\n",
+        ),
+        (
+            "import Effect.{\n  Errors,\n  Observe,\n}\n",
+            used_observe,
+            "import Effect.{\n  Observe,\n}\n",
+        ),
+        (
+            "import Effect.{\n  Observe,\n  Errors,\n}\n",
+            used_observe,
+            "import Effect.{\n  Observe,\n}\n",
+        ),
+        (
+            "import Effect.{Observe exposing (log_fatal), Errors}\n",
+            used_observe,
+            "import Effect.{Observe, Errors}\n",
+        ),
+        ("import Effect.{Errors, Observe}\n", unused_all, ""),
+    ];
+    for (import, body, want) in cases {
+        let text = format!("{HEAD}{import}{body}");
+        assert_eq!(fixed(&text, "FLICK-R012"), format!("{HEAD}{want}{body}"));
+    }
+}
