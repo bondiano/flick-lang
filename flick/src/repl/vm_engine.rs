@@ -392,7 +392,7 @@ impl ReplEngine for VmReplEngine {
 
     fn watch(&mut self, op: WatchOp, interrupt: Arc<AtomicBool>) -> WatchReply {
         if self.host.is_paused() {
-            return WatchReply::Refused(PAUSED.to_owned());
+            return WatchReply::Refused(PAUSED.to_owned().into());
         }
         self.watch_impl(op, &interrupt)
     }

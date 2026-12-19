@@ -135,7 +135,7 @@ fn two_watches_refresh_together_unwatch_drops_one_and_a_rejected_save_keeps_valu
     );
     assert_eq!(
         watch(&mut engine, WatchOp::Remove(1)),
-        WatchReply::Refused("no watch #1".to_owned())
+        WatchReply::Refused("no watch #1".to_owned().into())
     );
 
     proj.write(
@@ -216,7 +216,7 @@ fn std_project(tag: &str) -> TempProject {
 
 fn refusal(engine: &mut dyn ReplEngine, expr: &str) -> String {
     match watch(engine, WatchOp::Add(expr.to_owned())) {
-        WatchReply::Refused(message) => message,
+        WatchReply::Refused(failure) => failure.message,
         other => panic!("expected `{expr}` to be refused, got {other:?}"),
     }
 }
