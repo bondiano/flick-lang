@@ -23,7 +23,7 @@ use super::super::super::sugar_lints::unparen;
 use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
 use super::super::single;
-use super::{Family, Function, walk};
+use super::{Family, Function, has_excluded_construct, walk};
 use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -52,6 +52,7 @@ impl Checker<'_> {
             || has_hole(call) != hole
             || f.uses.iter().any(|u| u.len() != 1)
             || self.source_of(call).contains('\n')
+            || has_excluded_construct(call)
         {
             return out;
         }
