@@ -70,6 +70,8 @@ pub(super) struct CallArena {
     pub(super) cstrings: Vec<CString>,
     pub(super) byte_views: Vec<Box<[u8]>>,
     pub(super) trampolines: Vec<ActiveTrampoline>,
+    /// The C copies of the structs passed by pointer, alive for the call.
+    pub(super) structs: Vec<AlignedBuf>,
 }
 
 impl CallArena {
@@ -78,6 +80,7 @@ impl CallArena {
             cstrings: Vec::new(),
             byte_views: Vec::new(),
             trampolines: Vec::new(),
+            structs: Vec::new(),
         }
     }
 
@@ -389,7 +392,8 @@ fn extract_struct_fields(
 }
 
 /// Marshals all non-void parameters of `abi` into `AlignedBuf`s ready for `invoke_raw_call`.
-/// A `Bytes` parameter with a `lent` address passes that address as is.
+/// A `Bytes` parameter with a `lent` address passes that address as is, and a
+/// struct in `pointers` passes the address of its copy in `arena`.
 #[expect(
     clippy::too_many_arguments,
     reason = "one C call's arguments and their state"
@@ -400,6 +404,7 @@ pub(super) fn marshal_call_args(
     owned_indices: &[usize],
     args: &[Value],
     lent: &[Option<usize>],
+    pointers: &[usize],
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
     trap: &Arc<Mutex<Option<CallbackTrap>>>,
     arena: &mut CallArena,
@@ -420,6 +425,25 @@ pub(super) fn marshal_call_args(
             continue;
         }
         let is_owned = owned_indices.contains(&idx);
+        if pointers.contains(&idx) {
+            let mut target = AlignedBuf::zeroed(type_layout(param_ty).size);
+            write_flick_to_c(
+                heap,
+                param_ty,
+                val,
+                is_owned,
+                has_callbacks,
+                finalizers,
+                trap,
+                arena,
+                target.as_bytes_mut(),
+            )?;
+            let mut buf = AlignedBuf::zeroed(8);
+            write_usize(buf.as_bytes_mut(), target.as_bytes().as_ptr() as usize);
+            arena.structs.push(target);
+            bufs.push(buf);
+            continue;
+        }
         write_flick_to_c(
             heap,
             param_ty,

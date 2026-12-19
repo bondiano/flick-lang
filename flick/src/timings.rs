@@ -44,6 +44,8 @@ struct Records {
     /// What the module cache did with each module, sorted by name.
     reasons: Vec<(String, String)>,
     misses: Vec<String>,
+    /// Each cache entry or stored object refused as damaged, and why.
+    rejected: Vec<String>,
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -57,6 +59,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     modules: Vec::new(),
     reasons: Vec::new(),
     misses: Vec::new(),
+    rejected: Vec::new(),
 });
 
 fn records() -> MutexGuard<'static, Records> {
@@ -130,6 +133,10 @@ impl<S: Subscriber> Layer<S> for Collect {
                 miss: Some(miss), ..
             } => records.misses.push(miss),
             Fields {
+                rejected: Some(rejected),
+                ..
+            } => records.rejected.push(rejected),
+            Fields {
                 module: Some(module),
                 reason: Some(reason),
                 ..
@@ -169,6 +176,7 @@ impl<S: Subscriber> Layer<S> for Collect {
 struct Fields {
     stage: Option<String>,
     miss: Option<String>,
+    rejected: Option<String>,
     module: Option<String>,
     reason: Option<String>,
     message: Option<String>,
@@ -198,6 +206,7 @@ impl Visit for Fields {
         let slot = match field.name() {
             "stage" => &mut self.stage,
             "miss" => &mut self.miss,
+            "rejected" => &mut self.rejected,
             "module" => &mut self.module,
             "reason" => &mut self.reason,
             "message" => &mut self.message,
@@ -220,6 +229,7 @@ struct Report {
     modules: Vec<(String, u64)>,
     reasons: Vec<(String, String)>,
     misses: Vec<String>,
+    rejected: Vec<String>,
 }
 
 impl Report {
@@ -257,6 +267,7 @@ impl Report {
             modules,
             reasons: records.reasons,
             misses: records.misses,
+            rejected: records.rejected,
         }
     }
 
@@ -313,6 +324,9 @@ impl Report {
         for miss in &self.misses {
             let _ = writeln!(out, "Build cache missed: {miss}");
         }
+        for rejected in &self.rejected {
+            let _ = writeln!(out, "Rejected as damaged: {rejected}");
+        }
         out
     }
 
@@ -340,6 +354,7 @@ impl Report {
                 .map(|(module, reason)| json!({ "module": module, "reason": reason }))
                 .collect::<Vec<_>>(),
             "cache-misses": self.misses,
+            "rejected": self.rejected,
         });
         format!("{event}\n")
     }
@@ -356,6 +371,7 @@ fn collected() -> Records {
         modules: Vec::new(),
         reasons: Vec::new(),
         misses: Vec::new(),
+        rejected: Vec::new(),
     };
     mem::replace(&mut *records(), empty)
 }
@@ -418,6 +434,7 @@ mod tests {
                 ("C".to_owned(), "import A ← source".to_owned()),
             ],
             misses: vec!["`config` differs".to_owned()],
+            rejected: vec!["build-artifacts-cbor-v1 a.entry: shorter than its checksum".to_owned()],
         };
         let report = Report::of(records, at(7));
         assert_eq!(
@@ -438,6 +455,7 @@ Module cache: 1 reused, 0 taken from the store, 2 checked
   A: source
   C: import A ← source
 Build cache missed: `config` differs
+Rejected as damaged: build-artifacts-cbor-v1 a.entry: shorter than its checksum
 "
         );
         let json: serde_json::Value = serde_json::from_str(&report.json()).expect("one object");
@@ -466,6 +484,7 @@ Build cache missed: `config` differs
             modules: Vec::new(),
             reasons: Vec::new(),
             misses: Vec::new(),
+            rejected: Vec::new(),
         };
         let report = Report::of(records, began + Duration::from_millis(1));
         assert_eq!(

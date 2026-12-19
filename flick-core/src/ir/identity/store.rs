@@ -21,6 +21,8 @@ use std::error::Error;
 use std::fmt;
 use std::io;
 
+use tracing::debug;
+
 #[cfg(feature = "native-project")]
 use super::action::MemoryActions;
 use super::address::{
@@ -102,14 +104,7 @@ impl VerifiedObject {
     /// Checks that `bytes` are the canonical frame `id` names: their BLAKE3
     /// digest, then the domain and schema of their frame.
     pub fn new(id: ContentId, bytes: Vec<u8>) -> Result<Self, Mismatch> {
-        let address = id.0;
-        if blake3::hash(&bytes).as_bytes() != address.digest() {
-            return Err(Mismatch::Digest);
-        }
-        let domain = domain_name(address.domain()).expect("an address has a known domain");
-        // The domain string names its schema version; the frame's schema
-        // field is also bounded by it.
-        verify_frame(&bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)?;
+        verify(id, &bytes)?;
         Ok(Self { id, bytes })
     }
 
@@ -146,6 +141,18 @@ impl VerifiedObject {
         let frame = decode_frame(&self.bytes, domain, address.schema(), VERIFY).ok()?;
         frame.payload.as_bytes().map(<[u8]>::to_vec)
     }
+}
+
+/// Checks that `bytes` are the canonical frame `id` names.
+fn verify(id: ContentId, bytes: &[u8]) -> Result<(), Mismatch> {
+    let address = id.0;
+    if blake3::hash(bytes).as_bytes() != address.digest() {
+        return Err(Mismatch::Digest);
+    }
+    let domain = domain_name(address.domain()).expect("an address has a known domain");
+    // The domain string names its schema version; the frame's schema
+    // field is also bounded by it.
+    verify_frame(bytes, domain, address.schema(), VERIFY).map_err(Mismatch::Frame)
 }
 
 /// Why bytes are not the object an address names.
@@ -221,6 +228,15 @@ pub trait StoreHost {
     /// Keeps the verified `bytes` of `id` in place of any other bytes kept for
     /// it. Equal objects have equal bytes, so writing them again is harmless.
     fn write(&self, id: ContentId, bytes: &[u8]) -> io::Result<()>;
+    /// Sets aside the bytes kept for `id` while they are still `bad`, bytes
+    /// a read found to be no object, so later reads miss until a put keeps
+    /// the object again. Another process may have replaced them since the
+    /// read; its bytes stay. A host that cannot leaves the bytes where they
+    /// are: they read as a miss either way.
+    fn quarantine(&self, id: ContentId, bad: &[u8]) -> io::Result<()> {
+        let _ = (id, bad);
+        Err(io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// The reference host: the bytes of each object, owned and immutable, in
@@ -250,6 +266,15 @@ impl StoreHost for MemoryHost {
         }
         Ok(())
     }
+
+    /// Drops the bad bytes; memory keeps nothing to inspect.
+    fn quarantine(&self, id: ContentId, bad: &[u8]) -> io::Result<()> {
+        let mut objects = self.objects.borrow_mut();
+        if objects.get(&id).is_some_and(|kept| **kept == *bad) {
+            objects.remove(&id);
+        }
+        Ok(())
+    }
 }
 
 /// Verified access to the objects a host keeps.
@@ -274,14 +299,21 @@ impl<H: StoreHost> ContentStore<H> {
         Ok(self.host.contains(id)?)
     }
 
-    /// The object `id` names, `None` if the host has none.
+    /// The object `id` names, `None` if the host has none. Bytes that are
+    /// not the object are set aside, so the next read misses.
     pub fn get(&self, id: ContentId) -> Result<Option<VerifiedObject>, StoreError> {
         let Some(bytes) = self.host.read(id)? else {
             return Ok(None);
         };
-        VerifiedObject::new(id, bytes)
-            .map(Some)
-            .map_err(StoreError::Corrupt)
+        if let Err(mismatch) = verify(id, &bytes) {
+            let kept = match self.host.quarantine(id, &bytes) {
+                Ok(()) => "set aside".to_owned(),
+                Err(error) => format!("left in place: {error}"),
+            };
+            debug!(rejected = %format_args!("store object {}: {mismatch}; {kept}", id.0));
+            return Err(StoreError::Corrupt(mismatch));
+        }
+        Ok(Some(VerifiedObject { id, bytes }))
     }
 
     /// Keeps `object` and returns its address, the same for equal content.

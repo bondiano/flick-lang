@@ -3,6 +3,7 @@
 /** Each metric, its unit and which way is better. */
 export const METRICS = {
   "check.corpus": { unit: "ms", better: "lower" },
+  "fmt.corpus": { unit: "ms", better: "lower" },
   "build.mtl.miss": { unit: "ms", better: "lower" },
   "build.mtl.emit": { unit: "ms", better: "lower" },
   "build.mtl.hit": { unit: "ms", better: "lower" },
