@@ -126,7 +126,7 @@ fn vm_options() -> Vec<OptionDescriptor> {
             None,
             &[],
             &[Verb::Build, Verb::Run],
-            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it.",
+            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it and `run --code` loads code from it.",
         ),
         opt(
             "program",
@@ -136,6 +136,15 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[],
             &[Verb::Run],
             "Run the program pinned under this root in `--store`, without the sources.",
+        ),
+        opt(
+            "code",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Call the code pinned as `<group>:<member>` in `--store` with the arguments, each a Flick literal, and print its result.",
         ),
     ];
     opts.extend(vm_limit_options());

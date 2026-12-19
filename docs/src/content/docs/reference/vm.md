@@ -46,6 +46,17 @@ flick run --target vm --store ../pins --program 01010f01…
 
 The same edit always gives the same root, and an edit outside the sources (a README) keeps it. Any source edit, comments included, a changed dependency or a new `[package]` version gives a new root.
 
+### Pinned code
+
+Each value an entry's module defines and exports is also an entry point of its program when it has closed code: it and everything it calls have canonical bodies and reach no host primitive. The build prints a `<Module.value> <group>:<member>` line for each, where the group is the 72 hexadecimal digits of its recursive code group and the member its index there. `flick run --target vm --store <dir> --code <group>:<member> -- <args>` loads that code into a fresh VM from the store alone, calls it with the arguments, each a Flick literal (numbers, `true`, `false`, strings, `()`, and lists and tuples of them), and prints the result as one.
+
+Nothing runs until the group, the program recorded with its image and that program's whole closure resolve, and the image exports the value under the contract the program pins. A missing object, an instance member, a member past the end of its group or another image's contract is a `FLICK-P012` error. Missing objects come from the remote store when one is set; the image is trusted only through this store's own record of it, made by this VM and profile, so a node without the record cannot run the code until it pins it. An edit to the value or to anything it calls gives a new reference, and an old one keeps running its old code. `--code` runs on the Reference tier; the `run` capability options apply to the value alone, not to the program's `main`.
+
+```sh
+flick build --target vm --store ../pins      # Main.answer 01010501…:0
+flick run --target vm --store ../pins --code 01010501…:0 -- 41
+```
+
 ### Choosing a runtime
 
 The `--runtime` flag overrides `runtime` in the `[target.vm]` table of `flick.toml`. The default is `dev`. The runtime limits the available services and acceleration. Select the build profile, execution tier and sandbox grants separately.
