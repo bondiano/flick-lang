@@ -98,6 +98,7 @@ mod vm_test;
 #[cfg(feature = "vm")]
 mod vm_watch;
 pub mod watch;
+pub mod watch_trace;
 pub mod watches;
 #[cfg(any(feature = "vm", test))]
 pub mod worker;

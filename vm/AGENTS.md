@@ -161,7 +161,9 @@ flick-vm-reference     flick-vm-engine (wasm-region-emit wasm32-clean;
   benchmarks (`perf/vm-benches.mjs`, `perf/vm-benches/`, `perf/vm-dispatch.fl`,
   imported by `tools/perf/index.mjs`), record-shape and closed-slot benchmarks
   (`record-shapes.{md,mjs}`, `record-shapes/*.csv`, `record-slots.{md,mjs}`),
-  and ownership heap probes (`ownership/`).
+  save-to-value latency of REPL project watches (`watch-latency.{md,py}`,
+  `watch-latency/`, `just repl-watch-bench`) and ownership heap probes
+  (`ownership/`).
 
 ## Rules
 
