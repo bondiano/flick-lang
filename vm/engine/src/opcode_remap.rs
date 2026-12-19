@@ -317,12 +317,14 @@ impl Instr {
                     none_pc: mp(*none_pc),
                 },
                 Self::StringCharCodeAtBranch {
+                    kind,
                     dst,
                     index,
                     string,
                     some_pc,
                     none_pc,
                 } => Self::StringCharCodeAtBranch {
+                    kind: *kind,
                     dst: dst.map(ms),
                     index: ms(*index),
                     string: ms(*string),

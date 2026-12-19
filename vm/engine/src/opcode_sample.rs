@@ -13,18 +13,14 @@ use flick_core::numeric::Num;
 use flick_core::types::OpClass;
 
 use super::opcode::{
-    ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Immediate, Instr, TryCallOp, ValueSource,
+    ClosureSpecOp, CompiledHandlerOp, DirectCallOp, Immediate, Instr, StringReadKind, TryCallOp,
+    ValueSource,
 };
 use super::opcode_meta::InstrKind;
 
 impl InstrKind {
-    /// Builds a sample [`Instr`] for this kind.
-    ///
-    /// When `seed == 0`, table indices (`code`, `global`, `tag`, `field`,
-    /// `loop_id`, `op_id`, `pool_id`) are `0` so the sample renders cleanly
-    /// against minimal 1-entry test images (e.g. `lean_cert_tests`).
-    /// When `seed > 0`, slots, PCs, arities, and table indices vary with `seed`
-    /// for bytecode verifier fuzzing.
+    /// Builds a sample [`Instr`] for this kind. When `seed == 0`, table
+    /// indices are `0` for minimal test images; `seed > 0` varies operands.
     #[expect(
         clippy::too_many_lines,
         reason = "exhaustive sample constructor over every InstrKind"
@@ -541,6 +537,11 @@ impl InstrKind {
                 none_pc: pc2,
             },
             Self::StringCharCodeAtBranch => Instr::StringCharCodeAtBranch {
+                kind: if fuzz {
+                    StringReadKind::At
+                } else {
+                    StringReadKind::CharCodeAt
+                },
                 dst: if fuzz { Some(dst) } else { None },
                 index: s1,
                 string: s2,

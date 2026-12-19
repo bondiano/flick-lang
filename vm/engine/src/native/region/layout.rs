@@ -11,7 +11,7 @@ use flick_vm_core::record_shapes::sort_strings_utf16;
 #[cfg(all(feature = "native-regions", not(target_arch = "wasm32")))]
 use super::hot::HotParam;
 use super::select::RegionPlan;
-use crate::opcode::{Instr, Prepared as EnginePrepared};
+use crate::opcode::{Instr, Prepared as EnginePrepared, StringReadKind};
 
 /// Top 14 bits `0xFFFC` (sign=1, exp=all 1s, qNaN=1, tag-space=1) distinguish
 /// all tagged `Val64`s from hardware IEEE 754 `f64` NaNs (`0x7FF8` / `0xFFF8`),
@@ -123,7 +123,7 @@ pub(crate) enum RegionIntrinsic {
     Intrinsic(Intrinsic),
     Neg(Num),
     FieldTag,
-    StringCharCodeAtRaw,
+    StringReadRaw(StringReadKind),
 }
 
 impl RegionTables {
