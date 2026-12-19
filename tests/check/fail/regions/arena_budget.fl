@@ -1,5 +1,6 @@
 // A budgeted arena's buffer is used only while its region is live, and never
-// inside a loan's callback, which allows no runtime call.
+// inside a loan's callback, which allows no runtime call. A loan nested in a
+// callback widens it with `mut` regions alone, never with a `Scope`.
 module App.ArenaBudgetFail exposing (..)
 
 import Arena
@@ -74,18 +75,27 @@ let in_nested_loan outer inner b =
       o.value + v.value
     )
   )
-//~ FLICK-G002 @28:25-28:41
-//~ FLICK-G004 @28:25-28:41
-//~ FLICK-G002 @35:27-35:44
-//~ FLICK-G004 @35:27-35:44
-//~ FLICK-G002 @41:22-41:31
-//~ FLICK-G002 @43:5-43:9
-//~ FLICK-G002 @44:5-44:11
-//~ FLICK-G002 @50:22-50:31
-//~ FLICK-G002 @52:5-52:9
-//~ FLICK-G002 @53:5-53:11
-//~ FLICK-G004 @53:15-53:31
-//~ FLICK-E001 @58:13-58:29
-//~ FLICK-E001 @65:5-65:22
-//~ FLICK-E001 @72:5-75:6
-//~ FLICK-E001 @73:15-73:31
+
+write_in_nested_loan : Owned Box -> Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{Scope s} Int
+let write_in_nested_loan outer inner i b =
+  borrow_owned outer (fun o ->
+    borrow_owned inner (fun v ->
+      Arena.write i 3 b
+      o.value + v.value
+    )
+  )
+//~ FLICK-G002 @29:25-29:41
+//~ FLICK-G004 @29:25-29:41
+//~ FLICK-G002 @36:27-36:44
+//~ FLICK-G004 @36:27-36:44
+//~ FLICK-G002 @42:22-42:31
+//~ FLICK-G002 @44:5-44:9
+//~ FLICK-G002 @45:5-45:11
+//~ FLICK-G002 @51:22-51:31
+//~ FLICK-G002 @53:5-53:9
+//~ FLICK-G002 @54:5-54:11
+//~ FLICK-G004 @54:15-54:31
+//~ FLICK-E001 @59:13-59:29
+//~ FLICK-E001 @66:5-66:22
+//~ FLICK-E001 @74:15-74:31
+//~ FLICK-E001 @83:7-83:24
