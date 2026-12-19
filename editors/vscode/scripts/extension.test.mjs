@@ -395,6 +395,22 @@ test("package.json contributes commands, configuration, and grammar", () => {
   assert.ok(props["flick.trace.server"], "flick.trace.server setting must exist");
   assert.deepEqual(props["flick.trace.server"].enum, ["off", "messages", "verbose"]);
   assert.equal(manifest.main, "./dist/extension.js");
+
+  const languages = manifest.contributes?.languages ?? [];
+  for (const id of ["flick", "fln"]) {
+    const lang = languages.find((entry) => entry.id === id);
+    assert.ok(lang, `${id} language must be contributed`);
+    assert.ok(lang.icon?.light, `${id} language must declare a light icon`);
+    assert.ok(lang.icon?.dark, `${id} language must declare a dark icon`);
+    assert.notEqual(lang.icon.light, lang.icon.dark, `${id} light and dark icons must differ`);
+    for (const variant of ["light", "dark"]) {
+      const iconPath = path.resolve(root, lang.icon[variant]);
+      const svg = readFileSync(iconPath, "utf8");
+      assert.match(svg, /^<svg\b[^>]*viewBox="0 0 32 32"/, `${id} ${variant} icon must be a 32x32 SVG`);
+      assert.ok(!svg.includes("currentColor"), `${id} ${variant} icon must not rely on currentColor`);
+      assert.ok(!svg.includes("<style"), `${id} ${variant} icon must use explicit attributes, not CSS`);
+    }
+  }
 });
 
 test("activate registers commands, watchers, output channel, and status bar ready state", async () => {
