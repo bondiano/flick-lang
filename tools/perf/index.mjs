@@ -238,7 +238,7 @@ const main = async () => {
     const vmExe = `flick-vm${process.platform === "win32" ? ".exe" : ""}`;
     let vmRuntime = path.join(path.dirname(flick), vmExe);
     if (!statSync(vmRuntime, { throwIfNoEntry: false })?.isFile()) {
-      execFileSync("cargo", ["build", "--release", "-p", "flick-vm", "--bin", "flick-vm"], { cwd: root, stdio: "inherit" });
+      execFileSync("cargo", ["build-vm-release"], { cwd: root, stdio: "inherit" });
       vmRuntime = path.join(root, "target/release", vmExe);
     }
     values["vm.runtime.binary"] = statSync(vmRuntime).size;

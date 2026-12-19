@@ -70,7 +70,7 @@ jobs:
           node-version-file: .tool-versions
       - run: |
           cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
-          cargo build -p flick-vm --release --locked --bin flick-vm --target ${{ matrix.target }}
+          cargo build-vm-release --locked --target ${{ matrix.target }}
       - name: Seed official packages
         run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
       - name: Package

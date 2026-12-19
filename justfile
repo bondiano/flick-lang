@@ -395,7 +395,7 @@ perf:
     cargo build --release -p flick
     # the runtime is measured as release.yml ships it, from a build of its own:
     # built beside `flick` it would also get the features `flick` turns on
-    cargo build --release -p flick-vm --bin flick-vm
+    cargo build-vm-release
     node tools/perf/index.mjs target/release/flick
 
 # A sampling CPU profile of the standalone VM running a `.fvm` image, with symbols and frame
