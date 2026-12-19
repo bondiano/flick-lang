@@ -52,11 +52,12 @@ fn prepared() -> (Container, String) {
     (container, url)
 }
 
-/// Builds `tests/postgres/<name>.fl` for `emit` and runs it against `url`,
-/// checking its stdout against `<name>.stdout`.
-fn run_program(name: &str, emit: &str, url: &str) {
+/// Builds `tests/postgres/<name>.fl` for `emit` and `profile` and runs it
+/// against `url`, checking its stdout against `<name>.stdout`.
+fn run_program_with_profile(name: &str, emit: &str, profile: &str, url: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/postgres");
-    let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("postgres_{name}_{emit}"));
+    let out =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("postgres_{name}_{emit}_{profile}"));
     let _ = fs::remove_dir_all(&out);
     let source = dir.join(format!("{name}.fl"));
     let mut args = vec![
@@ -66,6 +67,8 @@ fn run_program(name: &str, emit: &str, url: &str) {
         out.to_str().expect("utf-8 path"),
         "--target",
         emit,
+        "--profile",
+        profile,
         "--allow-tool",
         if emit == "go" { "go" } else { "node" },
     ];
@@ -94,6 +97,12 @@ fn run_program(name: &str, emit: &str, url: &str) {
         String::from_utf8_lossy(&run.stderr)
     );
     assert!(run.status.success(), "{run:?}");
+}
+
+/// Builds `tests/postgres/<name>.fl` for `emit` and runs it against `url`,
+/// checking its stdout against `<name>.stdout`.
+fn run_program(name: &str, emit: &str, url: &str) {
+    run_program_with_profile(name, emit, "debug", url);
 }
 
 fn queries(emit: &str) {
@@ -199,6 +208,28 @@ fn transactions_and_cancellation_against_postgres() {
 #[ignore = "needs Docker and Go"]
 fn queries_against_postgres_on_go() {
     queries("go");
+}
+
+/// `integers.fl` on a fresh database: `integer` (required and nullable) and
+/// `double precision` through `INSERT ... RETURNING`, `SELECT`, and numeric
+/// aggregates, in both debug and release builds.
+fn integers(emit: &str, profile: &str) {
+    let (_container, url) = start();
+    run_program_with_profile("integers", emit, profile, &url);
+}
+
+#[test]
+#[ignore = "needs Docker and the installed runtime"]
+fn integers_against_postgres() {
+    integers("js", "debug");
+    integers("js", "release");
+}
+
+#[test]
+#[ignore = "needs Docker and Go"]
+fn integers_against_postgres_on_go() {
+    integers("go", "debug");
+    integers("go", "release");
 }
 
 #[test]
