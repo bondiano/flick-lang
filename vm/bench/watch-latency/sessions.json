@@ -1,0 +1,74 @@
+{
+  "os": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.42",
+  "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+  "machine": "x86_64",
+  "cpus": 32,
+  "loadavg_start": [
+    0.31640625,
+    1.2919921875,
+    2.802734375
+  ],
+  "flick": "0.4.0",
+  "commit": "e89160eb6",
+  "profile": "release",
+  "seed": 1534,
+  "sessions": [
+    {
+      "watches": 1,
+      "cache": "cold",
+      "startup_ms": 6044.007,
+      "watch_setup_ms": 20.783,
+      "fresh_values_match": true,
+      "revision_matches": true,
+      "final_revision": 71,
+      "accepted_reloads": 70,
+      ":time": "wall: 461.9 \u00b5s | dispatches: 14 | frames: 2 | native regions: 0",
+      ":alloc": "allocations: 0 | frees: 0 | reuse (FBIP): 0 | RC inc: 3 | RC dec: 3 | peak live: 0",
+      ":profile": "profile: 1 samples (interval: 64 instructions, dispatches: 14)"
+    },
+    {
+      "watches": 1,
+      "cache": "warm",
+      "startup_ms": 53.755,
+      "watch_setup_ms": 19.502,
+      "fresh_values_match": true,
+      "revision_matches": true,
+      "final_revision": 71,
+      "accepted_reloads": 70,
+      ":time": "wall: 462.4 \u00b5s | dispatches: 14 | frames: 2 | native regions: 0",
+      ":alloc": "allocations: 0 | frees: 0 | reuse (FBIP): 0 | RC inc: 3 | RC dec: 3 | peak live: 0",
+      ":profile": "profile: 1 samples (interval: 64 instructions, dispatches: 14)"
+    },
+    {
+      "watches": 20,
+      "cache": "cold",
+      "startup_ms": 6141.77,
+      "watch_setup_ms": 424.59,
+      "fresh_values_match": true,
+      "revision_matches": true,
+      "final_revision": 61,
+      "accepted_reloads": 60,
+      ":time": "wall: 445.3 \u00b5s | dispatches: 14 | frames: 2 | native regions: 0",
+      ":alloc": "allocations: 0 | frees: 0 | reuse (FBIP): 0 | RC inc: 3 | RC dec: 3 | peak live: 0",
+      ":profile": "profile: 1 samples (interval: 64 instructions, dispatches: 14)"
+    },
+    {
+      "watches": 20,
+      "cache": "warm",
+      "startup_ms": 58.37,
+      "watch_setup_ms": 368.229,
+      "fresh_values_match": true,
+      "revision_matches": true,
+      "final_revision": 61,
+      "accepted_reloads": 60,
+      ":time": "wall: 455.7 \u00b5s | dispatches: 14 | frames: 2 | native regions: 0",
+      ":alloc": "allocations: 0 | frees: 0 | reuse (FBIP): 0 | RC inc: 3 | RC dec: 3 | peak live: 0",
+      ":profile": "profile: 1 samples (interval: 64 instructions, dispatches: 14)"
+    }
+  ],
+  "loadavg_end": [
+    0.68896484375,
+    1.126953125,
+    2.39111328125
+  ]
+}

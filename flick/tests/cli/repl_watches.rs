@@ -2,6 +2,7 @@
 //! `--watch` with the value a fresh process gives, and a refused expression
 //! runs nothing.
 
+use std::fs;
 use std::io::Write as _;
 #[cfg(unix)]
 use std::io::{BufRead as _, BufReader};
@@ -10,7 +11,7 @@ use std::process::{Command, Output, Stdio};
 #[cfg(unix)]
 use std::time::Duration;
 #[cfg(unix)]
-use std::{env, fs, thread};
+use std::{env, thread};
 
 use crate::common::project;
 
@@ -303,4 +304,91 @@ fn sigint_during_reload_cancels_the_refresh_and_keeps_the_session() {
     );
     assert!(rest[0].starts_with("reloaded App.Spin (rev 2"), "{rest:?}");
     assert_eq!(output.status.code(), Some(0));
+}
+
+/// The lines `FLICK_REPL_WATCH_TRACE` appended, parsed.
+fn trace_lines(path: &Path) -> Vec<serde_json::Value> {
+    let text = fs::read_to_string(path).expect("the trace file");
+    text.lines()
+        .map(|line| serde_json::from_str(line).expect("one JSON object per line"))
+        .collect()
+}
+
+#[test]
+fn the_watch_trace_times_each_step_and_counts_what_the_session_keeps() {
+    let dir = project(
+        "repl-watch-trace",
+        &[
+            ("flick.toml", MANIFEST),
+            ("src/App/Calc.fl", CALC),
+            ("src/App/Cart.fl", CART),
+        ],
+    );
+    let trace = dir.join("trace.jsonl");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["repl", "--color", "never"])
+        .env("FLICK_REPL_WATCH_TRACE", &trace)
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn flick repl");
+    let input = ":watch App.Cart.quote 2\n:reload\n:reload!\n";
+    let stdin = child.stdin.as_mut().expect("stdin");
+    stdin.write_all(input.as_bytes()).expect("write phrases");
+    let out = child.wait_with_output().expect("flick repl exits");
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
+
+    let lines = trace_lines(&trace);
+    let field = |line: &serde_json::Value, key: &str| line[key].clone();
+    let phases: Vec<String> = lines
+        .iter()
+        .filter(|l| l["ev"] == "phase")
+        .map(|l| field(l, "name").as_str().expect("a name").to_owned())
+        .collect();
+    let calculation = [
+        "watch-check",
+        "watch-lower",
+        "watch-prepare",
+        "watch-run",
+        "watch-finish",
+    ];
+    // `:watch` calculates once; `:reload` finds nothing to check in; `:reload!`
+    // rebuilds the session and carries the watch, whose sources did not change.
+    let mut expected: Vec<&str> = calculation.to_vec();
+    expected.extend(["check", "full-reload", "watch-plan"]);
+    assert_eq!(phases, expected, "{lines:#?}");
+    assert!(lines.iter().all(|l| l["t"].as_u64().is_some_and(|t| t > 0)));
+    let run = lines
+        .iter()
+        .find(|l| l["name"] == "watch-run")
+        .expect("a run");
+    assert_eq!(run["tier"], "Reference");
+    let check = lines
+        .iter()
+        .find(|l| l["name"] == "check")
+        .expect("a check");
+    assert_eq!(check["plan"], "unchanged");
+
+    let decision = lines
+        .iter()
+        .find(|l| l["ev"] == "watch")
+        .expect("a refresh");
+    assert_eq!(
+        (decision["id"].as_u64(), decision["refresh"].as_str()),
+        (Some(1), Some("carry"))
+    );
+    let quiet = lines
+        .iter()
+        .find(|l| l["ev"] == "quiescent")
+        .expect("a quiescent line");
+    assert_eq!(quiet["watch_runs"], 1, "{quiet}");
+    assert!(
+        quiet["functions"].as_u64().is_some_and(|n| n > 0),
+        "{quiet}"
+    );
+    for key in ["live_heap_slots", "live_heap_bytes", "retired_functions"] {
+        assert!(quiet[key].is_u64(), "{key}: {quiet}");
+    }
 }

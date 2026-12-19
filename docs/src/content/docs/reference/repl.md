@@ -541,6 +541,12 @@ during a session. A watch whose last calculation failed, was interrupted or
 was kept always runs again. A module that no other module imports stays
 loaded after its file is deleted, until `:reload!`.
 
+To see where the time between a save and its values goes, set
+`FLICK_REPL_WATCH_TRACE` to a file: the REPL appends one JSON line per step,
+from noticing the save through checking, lowering and each calculation to
+printing. [The watch latency study](https://github.com/bondiano/flick-lang/blob/main/vm/bench/watch-latency.md)
+describes the lines and measures them.
+
 A watch must be a pure value. Before it runs anything, `:watch` refuses:
 
 - an expression whose type runs or holds effects, such as a task or a call

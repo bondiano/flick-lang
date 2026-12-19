@@ -411,6 +411,11 @@ repl-bench:
     cargo build --release -p flick
     node tools/perf/repl.mjs target/release/flick
 
+# Save-to-value latency of project watches in `flick repl --watch` through a real terminal, CSV in target/watch-latency (vm/bench/watch-latency.md)
+repl-watch-bench samples="20":
+    cargo build --release -p flick
+    python3 -B vm/bench/watch-latency.py target/release/flick --samples {{samples}}
+
 # Budgets go down: those of justfile (`wasm`), tools/perf, tools/bench and tools/bundle-size against a base ref; a looser one needs a `reason` beside it
 ratchet base="origin/main":
     node tools/perf/ratchet.mjs {{base}}
