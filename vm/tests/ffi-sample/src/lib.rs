@@ -37,6 +37,46 @@ pub extern "C" fn sample_vec2_scale(v: Vec2, k: f64) -> Vec2 {
     }
 }
 
+/// A `@c "struct"` with nested struct fields.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct Rect {
+    pub min: Vec2,
+    pub max: Vec2,
+    pub tag: u8,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_rect_area(r: Rect) -> f64 {
+    (r.max.x - r.min.x) * (r.max.y - r.min.y) + f64::from(r.tag)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_rect_grow(r: Rect, by: f64) -> Rect {
+    Rect {
+        min: Vec2 {
+            x: r.min.x - by,
+            y: r.min.y - by,
+        },
+        max: Vec2 {
+            x: r.max.x + by,
+            y: r.max.y + by,
+        },
+        tag: r.tag.wrapping_add(1),
+    }
+}
+
+/// The area of the rectangle at `r`, which the VM lends for the call (`pointer 0`).
+///
+/// # Safety
+///
+/// `r` points to a `Rect`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sample_rect_area_at(r: *const Rect) -> f64 {
+    // SAFETY: the caller lends a `Rect` for the call.
+    unsafe { r.as_ref() }.map_or(-1.0, |r| sample_rect_area(*r))
+}
+
 /// The sum of the `len` bytes at `data`, which the VM lends for the call.
 ///
 /// # Safety

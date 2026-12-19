@@ -64,6 +64,9 @@ pub enum WatchStatus {
     Interrupted { revision: ProjectRevision },
     /// The latest save was not accepted; `last` is kept.
     Kept { reason: String },
+    /// Nothing `last` was computed from changed by `revision`, so it was
+    /// carried forward without running.
+    Carried { revision: ProjectRevision },
 }
 
 /// One pinned expression and its latest result.
@@ -81,9 +84,14 @@ pub struct Watch {
 /// One calculation of a watch that got past the static checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attempt {
-    Value { value: String, ty: String },
+    Value {
+        value: String,
+        ty: String,
+    },
     Failed(String),
     Interrupted,
+    /// The last value still holds: nothing it was computed from changed.
+    Carried,
 }
 
 /// The watches of one session, in the order they were added.
@@ -146,6 +154,7 @@ impl WatchSet {
             }
             Attempt::Failed(message) => WatchStatus::Failed { revision, message },
             Attempt::Interrupted => WatchStatus::Interrupted { revision },
+            Attempt::Carried => WatchStatus::Carried { revision },
         };
     }
 
@@ -169,18 +178,25 @@ impl WatchSet {
     }
 }
 
-/// `#1 expr = value : Type (rev 2)`, then any failure message, indented.
+/// `#1 expr = value : Type (rev 2)`, `(rev 3, carried from rev 2)` for a
+/// value no edit reached, then any failure message, indented.
 #[must_use]
 pub fn render(watch: &Watch) -> String {
     let mut out = format!("#{} {}", watch.id, watch.expr);
     let mut note = Vec::new();
     if let Some(last) = &watch.last {
         let _ = write!(out, " = {} : {}", last.value, last.ty);
-        note.push(format!("rev {}", last.revision.as_u64()));
+        let computed = last.revision.as_u64();
+        note.push(match &watch.status {
+            WatchStatus::Carried { revision } => {
+                format!("rev {}, carried from rev {computed}", revision.as_u64())
+            }
+            _ => format!("rev {computed}"),
+        });
     }
     let mut detail = None;
     match &watch.status {
-        WatchStatus::Current => {}
+        WatchStatus::Current | WatchStatus::Carried { .. } => {}
         WatchStatus::Failed { revision, message } => {
             note.push(format!("rev {} failed", revision.as_u64()));
             detail = Some(message);
@@ -296,6 +312,26 @@ mod tests {
             render(&set.list()[0]),
             "#1 x = 1 : Int (rev 1; kept: save rejected)"
         );
+    }
+
+    #[test]
+    fn a_carried_value_names_both_revisions_and_never_goes_back() {
+        let mut set = WatchSet::default();
+        let id = set.add("x", ProjectRevision::new(2), value("2")).id;
+        set.record(id, ProjectRevision::new(3), Attempt::Carried);
+        set.record(id, ProjectRevision::new(4), Attempt::Carried);
+        assert_eq!(
+            render(&set.list()[0]),
+            "#1 x = 2 : Int (rev 4, carried from rev 2)"
+        );
+        set.record(id, ProjectRevision::new(3), value("3"));
+        set.record(id, ProjectRevision::new(3), Attempt::Carried);
+        assert_eq!(
+            render(&set.list()[0]),
+            "#1 x = 2 : Int (rev 4, carried from rev 2)"
+        );
+        set.record(id, ProjectRevision::new(5), value("5"));
+        assert_eq!(render(&set.list()[0]), "#1 x = 5 : Int (rev 5)");
     }
 
     #[test]

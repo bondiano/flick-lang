@@ -1,5 +1,6 @@
 {
   "check.corpus": {"budget": 3400, "tolerance": 0.25},
+  "fmt.corpus": {"budget": null, "tolerance": 0.25},
   "build.mtl.miss": {"budget": 700, "tolerance": 0.5},
   "build.mtl.emit": {"budget": 560, "tolerance": 0.5},
   "build.mtl.hit": {"budget": 60, "tolerance": 0.5},

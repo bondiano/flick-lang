@@ -79,7 +79,11 @@ pub(super) struct FfiCallKey {
 struct LinkedCall {
     _lib: raw::LoadedLibrary,
     func_addr: usize,
+    /// The binding's C types, and the signature libffi calls, in which a
+    /// struct passed by pointer (`pointers`, by parameter index) is a `void *`.
     abi: CCallAbi,
+    call_abi: CCallAbi,
+    pointers: Vec<usize>,
     finalizers: BTreeMap<(String, String), raw::RawFinalizer>,
 }
 
@@ -171,12 +175,14 @@ impl LinkedFfiBackend for LinkedFfiInner {
             &spec.adapter.owned,
             call_args,
             &lent,
+            &linked.pointers,
             &linked.finalizers,
             &trap,
             &mut arena,
         ) {
             Ok(bufs) => {
-                invoker.record_copies((arena.cstrings.len() + arena.byte_views.len()) as u64);
+                let built = arena.cstrings.len() + arena.byte_views.len() + arena.structs.len();
+                invoker.record_copies(built as u64);
                 bufs
             }
             Err(CallbackTrap::Defect(d)) => {
@@ -198,7 +204,7 @@ impl LinkedFfiBackend for LinkedFfiInner {
         };
 
         let res = raw::invoke_raw_call(
-            &linked.abi,
+            &linked.call_abi,
             linked.func_addr,
             &arg_bufs,
             &arena.trampolines,

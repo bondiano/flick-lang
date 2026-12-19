@@ -97,6 +97,10 @@ pub(crate) fn conformance<H: StoreHost>(new: impl Fn() -> H) {
             FrameError::UnknownDomain { .. }
         )))
     ));
+    assert!(
+        matches!(store.get(kind), Ok(None)),
+        "a read sets bad bytes aside"
+    );
     let version = type_frame(2, b"conformance");
     let versioned = type_id(&version);
     store.host().write(versioned, &version).expect("a write");
@@ -106,6 +110,7 @@ pub(crate) fn conformance<H: StoreHost>(new: impl Fn() -> H) {
             FrameError::UnknownSchema { found: 2, .. }
         )))
     ));
+    assert!(matches!(store.get(versioned), Ok(None)));
 
     let mut flipped = object.bytes().to_vec();
     flipped[4] ^= 1;
@@ -114,10 +119,11 @@ pub(crate) fn conformance<H: StoreHost>(new: impl Fn() -> H) {
         store.get(id),
         Err(StoreError::Corrupt(Mismatch::Digest))
     ));
+    assert!(matches!(store.get(id), Ok(None)));
     assert_eq!(
         store.put(&object).ok(),
         Some(id),
-        "a put replaces bad bytes"
+        "a put keeps the object again"
     );
     assert_eq!(store.get(id).ok().flatten(), Some(object.clone()));
 

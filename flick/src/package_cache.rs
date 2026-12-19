@@ -18,7 +18,7 @@ use flick_core::source::SourceMap;
 use sha2::{Digest, Sha256};
 use tracing::{Level, debug, enabled};
 
-use crate::cache::files_under;
+use crate::cache::{files_under, verified};
 use crate::{builtins, fetch, saved, toolchain};
 
 mod objects;
@@ -43,6 +43,11 @@ const MODULES: &str = "modules-";
 /// How many of the project's modules the cache directory keeps: those
 /// written last.
 const KEPT_MODULES: usize = 1024;
+
+/// The kinds of the records of the project's modules and of their inputs,
+/// which a checksum binds to their keys.
+const MODULE_RECORD: &str = "module-json-v1";
+const INPUTS_RECORD: &str = "module-inputs-json-v1";
 
 /// `run` with the modules of packages saved so far, if any, saving the
 /// ones it gives back.
@@ -166,22 +171,25 @@ fn with_modules_at<R>(
     let written = Arc::clone(&wrote);
     let mut cache = ModuleCache::stored(ModuleStore {
         inputs: Box::new(move |path| {
-            let bytes = fs::read(read_inputs(path)).ok()?;
+            let bytes = verified::read(&read_inputs(path), INPUTS_RECORD, path, objects::LIMIT)?;
             serde_json::from_slice(&bytes).ok()
         }),
         keep_inputs: Box::new(move |path, parts| {
             if let Ok(json) = serde_json::to_vec(parts) {
-                save_inputs(write_inputs(path), json);
+                save_inputs(
+                    write_inputs(path),
+                    verified::seal(INPUTS_RECORD, path, json),
+                );
             }
         }),
         salt: saved.salt,
         load: Box::new(move |key| {
-            let bytes = fs::read(load(key)).ok()?;
+            let bytes = verified::read(&load(key), MODULE_RECORD, key, objects::LIMIT)?;
             serde_json::from_slice::<SavedModule>(&bytes).ok()
         }),
         save: Box::new(move |key, module| {
             if let Ok(json) = serde_json::to_vec(module)
-                && save_file(save(key), json)
+                && save_file(save(key), verified::seal(MODULE_RECORD, key, json))
             {
                 written.store(true, Ordering::Relaxed);
             }

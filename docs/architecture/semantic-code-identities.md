@@ -1468,8 +1468,8 @@ is a miss, and running the action again repairs it:
 
 Objects that no record reaches stay until a collector removes them.
 Reachability, budgets and leases that keep a collector from removing what a
-reader is resolving come with CACI-02.7 and CACI-02.8, and quarantine of
-corrupt bytes with CACI-02.6. Only the VM's `--store` builds and
+reader is resolving come with CACI-02.7 and CACI-02.8; corrupt bytes go
+to quarantine ([Corruption recovery](#corruption-recovery-caci-026)). Only the VM's `--store` builds and
 `--program` runs use the action cache (CACI-08.3). The build cache would be
 its next consumer but needs three things first: a store shared across projects (CACI-02.9, which separates
 path-dependent actions from machine-independent ones), a collector to take
@@ -1611,6 +1611,116 @@ The model and Lean describe no store, so they are unaffected.
 export FLICK_STD_PATH="$PWD/packages/std"
 cargo test --locked -p flick-core --lib ir::identity::action_tests::atomic
 cargo test --locked -p flick --test cli -- vm_pinned
+```
+
+### Corruption recovery (CACI-02.6)
+
+A readable cache entry may hold other bytes than it was saved with: a
+changed byte, a file cut short, or another entry's bytes. Each cache checks
+an entry before anything uses it, so the damage stays local to that entry,
+reads as a miss, and the clean compiler path produces the result again.
+
+| Cache | Check | A damaged entry |
+| --- | --- | --- |
+| Content store (`DirectoryHost`) | BLAKE3 digest, then the domain and schema of the frame the address names | `StoreError::Corrupt(Digest)` or `Corrupt(Frame(…))`; the file moves to `cas/v1/quarantine` |
+| Action records | the record's frame and the action it names | `ActionError::Invalid(Record, …)`; the next publication replaces it |
+| Build cache, `.flick/cache/*.entry` | SHA-256 over kind, key and payload (`flick/src/cache/verified.rs`) | a miss; the next build replaces it |
+| Saved modules and their input records (`modules/`, `module-inputs/`) | the same checksum, kinds `module-json-v1` and `module-inputs-json-v1` | the module is checked again; the next save replaces the entry |
+| Built-in module files (`builtins-*.jsonl`, `.preflight.cbor`, `.ir.cbor`) | the same checksum, a kind each, keyed by the file name | the built-in modules are checked or lowered again and saved anew |
+
+Before this change the module cache and the built-in module files were
+read as plain JSON and CBOR. A changed string that still parsed was
+compiled: `label = "AAAAMARK"` built as `"BBBBMARK"` after one cached
+module was edited, and `Markdown.escape` emitted `&LT;` after the saved IR
+of the built-in modules was. The plugin, descriptor, package-answer,
+pattern and stamp caches still read unchecked files; #2241 tracks them.
+
+**Quarantine.** `ContentStore::get` verifies the bytes the host returns.
+Bytes that are not the object go to `StoreHost::quarantine(id, bad)`, and
+the read is a miss either way. `DirectoryHost` renames the file to
+`cas/v1/quarantine/<wire address>-<pid>-<n>` and then compares what it
+moved with the bytes the read judged:
+
+- The same bytes stay in quarantine. Their stay counts from the move, and
+  `sweep` removes them after seven days.
+- Other bytes are a peer's replacement that landed between the read and
+  the rename. They are published back to the object's place, so a valid
+  object never stays in quarantine and nothing is moved twice.
+- A missing file was set aside by another reader first.
+- On a root the process cannot write, the rename fails. The bytes stay in
+  place, and every read misses the same way.
+
+The action record that names a quarantined object stays: it resolves as
+`Missing` until the next publication keeps the object again. `MemoryHost`
+drops bad bytes, and a host without the operation leaves them.
+
+**Diagnostics.** No new code. `flick run --target vm --store … --program`
+fails with `FLICK-P012`, naming the object's place and the classified
+reason, and now says to build again:
+
+```text
+error[FLICK-P012]: program 01010f01…: output `image.fvm`: the store is corrupt: the bytes do not hash to the requested digest; build it again with `--store`
+```
+
+`--timings` lists every entry rejected as damaged, `rejected` in the JSON
+event:
+
+```text
+Rejected as damaged: store object 01010e01…: the bytes do not hash to the requested digest; set aside
+Rejected as damaged: module-json-v1 modules-….json: its checksum does not match: damaged, cut short or another entry
+```
+
+**Evidence.**
+
+| Case | Test |
+| --- | --- |
+| A changed byte, a truncated object and the right digest with another domain or schema read as `Corrupt`, and the next read misses, on both hosts | `store_conformance::conformance` (`a_memory_host_meets_the_conformance_cases`, `a_directory_host_meets_the_conformance_cases`) |
+| The bad bytes move to quarantine, stay through a sweep and leave after a week; a put keeps the object again | `store_directory_tests::quarantine::a_read_sets_bad_bytes_aside_for_a_week` |
+| A peer's valid replacement caught by the move goes back to its place | `…::a_replacement_caught_by_the_move_goes_back` |
+| A reader of bad bytes races a writer that repairs them 200 times: every read is the object or a miss, and the quarantine holds only bad bytes | `…::reads_racing_a_repair_never_hold_the_object` |
+| A read-only root keeps the bad bytes in place, and each read misses as corrupt | `…::a_read_only_root_leaves_bad_bytes_in_place` (Unix) |
+| CLI: a changed byte, a truncated object and another object's bytes in place of an interface and of the image. `--program` fails with `FLICK-P012` and the hint, the bytes go to quarantine, the next run reports the object missing, and the next `--store` build prints the same root and runs what `flick run --target vm` prints | `cli::vm_pinned::a_damaged_object_misses_until_the_next_build_restores_the_clean_run` |
+| CLI: a saved module with a changed string, entries cut short and entries swapped between keys are checked again; the build writes the same JS and the entries are saved anew | `cli::module_store::a_damaged_saved_module_is_checked_again` |
+| CLI: each built-in module file with a changed string is rejected, made again, and the emitted `Markdown.js` equals the clean build's | `cli::builtins_cache::damaged::a_damaged_file_of_the_built_in_modules_is_made_again` |
+
+Temporary mutations show what the tests catch:
+- the old module reader makes the build emit `BBBBMARK`;
+- the old built-in reader makes it emit `&LT;`;
+- keeping a peer's replacement in quarantine fails the replacement and
+  race tests;
+- not restarting the stay at the move lets the sweep remove the bytes at
+  once.
+
+**Measurements.** Release builds on the Q5 machine, warm caches, two warm-up
+runs, then 15 interleaved rounds per binary. Each binary has its own cache
+directory. The baseline is this branch before the checksum on the built-in
+files; both binaries have the module-cache checksum. The app has one module
+that imports `Markdown`. `.flick` is removed before every run, so each
+build reads the built-in modules.
+
+| Median | Before | After |
+| --- | --- | --- |
+| `flick check`, wall | 23.4 ms | 25.5 ms |
+| Reading the built-in interfaces (3.2 MB) | 7.4 ms | 8.6 ms |
+| `flick build`, wall | 189.4 ms | 197.9 ms |
+| Reading the lowered built-in modules (10.7 MB) | 16.7 ms | 21.1 ms |
+
+The cost is SHA-256 over the files, about 2.5 GB/s here: 2 ms on the
+smallest check and 8 ms on a build. A store read adds no hash, since the
+store verified every object before this change; only a corrupt read does
+more work, the move to quarantine.
+
+**Compatibility.** Saved modules and built-in module files written by
+earlier compilers fail the checksum once and are made again. Their names
+carry the compiler's fingerprint, so a compiler never reads another's
+files anyway. The store layout and its keys are unchanged; `quarantine` is
+a new directory beside `objects`, which older compilers ignore. The model
+and Lean describe no cache, so they are unaffected.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::
+cargo test --locked -p flick --test cli -- vm_pinned module_store builtins_cache::damaged
 ```
 
 ## Module manifests (CACI-08.1, v1)
