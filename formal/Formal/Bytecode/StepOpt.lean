@@ -374,6 +374,16 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
           .pure .op_seq_next
             ({ sBase with heap := sBase.heap.dropVal dropFuelConst v }.halt (.fault .typeError))
       | none => .pure .op_seq_next (sBase.halt (.fault .invalidLocal))
+  | .switchTag obj arms defaultPc =>
+      match f.getLocal obj with
+      | some _ =>
+          let (h1, res) := s.heap.alloc (.tagged 0 1 [.bool true] none)
+          let h2 := h1.dropVal dropFuelConst res
+          let target := match arms with
+            | (_, _, _, t) :: _ => t
+            | [] => defaultPc
+          .pure .exit_branch_true { s with heap := h2, frames := jump f target :: rest }
+      | none => .pure .op_match (s.halt (.fault .invalidLocal))
   | _ => .stuck
 
 end Flick.Bytecode

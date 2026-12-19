@@ -337,6 +337,7 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         Instr::StringCharCodeAtBranch { .. } => Some("str-char-code-at"),
         Instr::CompareOrdBranch { .. } => Some("compare-ord"),
         Instr::SeqNextBranch { .. } => Some("seq-next"),
+        Instr::SwitchTag(_) => Some("switch-tag"),
         _ => None,
     }
 }
@@ -391,6 +392,7 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
+        | Instr::SwitchTag(_)
         | Instr::Match { .. }
         | Instr::MatchFlag { .. }
         | Instr::MatchBranch { .. }

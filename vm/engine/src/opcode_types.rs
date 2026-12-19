@@ -40,6 +40,7 @@ pub struct PrepareOpts {
     pub seq_next_fuse: bool,
     pub dict_spec: bool,
     pub match_unpack: bool,
+    pub switch_tag: bool,
 }
 
 impl Default for PrepareOpts {
@@ -67,6 +68,7 @@ impl PrepareOpts {
             seq_next_fuse: true,
             dict_spec: true,
             match_unpack: true,
+            switch_tag: true,
         }
     }
 
@@ -88,6 +90,7 @@ impl PrepareOpts {
             seq_next_fuse: false,
             dict_spec: false,
             match_unpack: false,
+            switch_tag: false,
         }
     }
 
@@ -127,6 +130,7 @@ pub struct PreparedStats {
     pub string_char_code_at_branch: usize,
     pub compare_ord_branch: usize,
     pub seq_next_branch: usize,
+    pub switch_tag: usize,
 }
 
 /// Closed compile-time value operand stored inside [`PoolEntry`].
@@ -293,6 +297,7 @@ impl Prepared {
                     Instr::StringCharCodeAtBranch { .. } => stats.string_char_code_at_branch += 1,
                     Instr::CompareOrdBranch { .. } => stats.compare_ord_branch += 1,
                     Instr::SeqNextBranch { .. } => stats.seq_next_branch += 1,
+                    Instr::SwitchTag(_) => stats.switch_tag += 1,
                     _ => {}
                 }
             }
