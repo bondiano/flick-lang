@@ -426,6 +426,23 @@ impl Machine<'_, '_> {
                 none_pc,
                 fallback_pc,
             } => self.exec_seq_next_branch(base, *dst, *iterator, *some_pc, *none_pc, *fallback_pc),
+            Instr::HamtGetBranch {
+                dst,
+                key,
+                map,
+                some_pc,
+                none_pc,
+                fallback_pc,
+            } => self.exec_hamt_get_branch(
+                base,
+                *dst,
+                *key,
+                *map,
+                *some_pc,
+                *none_pc,
+                *fallback_pc,
+                None,
+            ),
             _ => unreachable!("non-fused branch instruction"),
         }
     }

@@ -95,7 +95,7 @@ def optimizeScalarizeFn (bp : BProgram) (scalCode : CodeId) (bf : BFunction) : B
 def isPreScalarize (scalCode : CodeId) : BInstr → Bool
   | .callDirect _ c _ _ _ | .tailCallDirect _ c _ _ _ => c != scalCode
   | .returnMulti .. | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. => false
+  | .seqNextBranch .. | .hamtGetBranch .. => false
   | _ => true
 
 def canScalarizeCalls (bp : BProgram) : Bool :=

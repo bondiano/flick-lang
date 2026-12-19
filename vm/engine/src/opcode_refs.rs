@@ -139,6 +139,7 @@ impl Instr {
             Self::StringCharCodeAtBranch { .. } => InstrKind::StringCharCodeAtBranch,
             Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
             Self::SeqNextBranch { .. } => InstrKind::SeqNextBranch,
+            Self::HamtGetBranch { .. } => InstrKind::HamtGetBranch,
         }
     }
 
@@ -283,6 +284,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::HamtGetBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -434,6 +436,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::HamtGetBranch { .. }
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }
