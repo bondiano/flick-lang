@@ -101,6 +101,8 @@ pub struct FlatStats {
     pub generation_checks: usize,
     pub inline_objects_allocated: usize,
     pub cold_objects_allocated: usize,
+    /// Plain-data `@c "struct"` objects allocated in C layout.
+    pub c_structs_allocated: usize,
 }
 
 #[derive(Clone, Debug)]

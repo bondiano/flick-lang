@@ -379,7 +379,7 @@ fn step_instr(
                 _ => ValueFact::Unknown,
             });
         }
-        Instr::Record { dst, fields } | Instr::ReuseRecord { dst, fields, .. } => {
+        Instr::Record { dst, fields, .. } | Instr::ReuseRecord { dst, fields, .. } => {
             let pairs = fields
                 .iter()
                 .map(|(k, s)| (k.clone(), slots[*s].clone().unwrap_or(ValueFact::Unknown)))

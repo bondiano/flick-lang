@@ -7,9 +7,16 @@
 //! certificate with one emitted instruction changed, which Lean must reject.
 //! `just model-certs` checks both directories.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use flick_core::ir::Lit;
+use flick_core::ir::memory::{
+    Block, CField, CStructField, CStructForm, CStructLayout, Exit, Function, Global, Instruction,
+    Name, Operation, Program, ValueRep,
+};
+use flick_core::opt::perceus;
 use flick_model::run;
 use flick_vm::engine::{TranslationCertificate, render_lean_certificates, translation_certificate};
 use memory_cases::{MEMORY_SOURCE_CASES, generated_programs, sanitize_ident};
@@ -96,6 +103,8 @@ fn base_translation_certificates_for_lean() {
         generated.len()
     );
     write_batches(&out_dir, "generated", &generated);
+    let c_structs = [("c_structs".to_owned(), c_struct_certificate())];
+    write_batches(&out_dir, "c_structs", &c_structs);
 
     let mut corrupted = corpus_certificate(MEMORY_SOURCE_CASES[0]);
     assert!(corrupted.corrupt_one_instruction());
@@ -108,6 +117,7 @@ fn base_translation_certificates_for_lean() {
     let instructions: usize = corpus
         .iter()
         .chain(&generated)
+        .chain(&c_structs)
         .map(|(_, c)| c.instructions())
         .sum();
     println!(
@@ -115,4 +125,87 @@ fn base_translation_certificates_for_lean() {
         corpus.len(),
         generated.len(),
     );
+}
+
+/// A program whose constructor and record carry `ValueRep::CStruct`, which
+/// native VM lowering gives plain-data `@c` structs; corpus programs have none.
+fn c_struct_certificate() -> TranslationCertificate {
+    let field = |offset, ty| CStructField { offset, ty };
+    let c_structs = vec![
+        CStructLayout {
+            form: CStructForm::Tagged {
+                tag: "App.Vec2".into(),
+            },
+            size: 16,
+            align: 8,
+            fields: vec![field(0, CField::Float64), field(8, CField::Int32)],
+        },
+        CStructLayout {
+            form: CStructForm::Record {
+                name: "App.Flat".into(),
+                labels: vec!["a".into(), "b".into()],
+            },
+            size: 8,
+            align: 4,
+            fields: vec![field(0, CField::Int32), field(4, CField::Int32)],
+        },
+    ];
+    let let_op = |binding, value| Instruction::Let { binding, value };
+    let main = Function {
+        params: vec![],
+        body: Block {
+            instructions: vec![
+                let_op(0, Operation::Literal(Lit::Float(1.5))),
+                let_op(1, Operation::Literal(Lit::Int(2))),
+                let_op(
+                    2,
+                    Operation::Construct {
+                        tag: "App.Vec2".into(),
+                        fields: vec![0, 1],
+                        rep: ValueRep::CStruct(0),
+                        layout: None,
+                    },
+                ),
+                let_op(
+                    3,
+                    Operation::Project {
+                        object: 2,
+                        field: 1,
+                        rep: ValueRep::CStruct(0),
+                    },
+                ),
+                let_op(
+                    4,
+                    Operation::Record {
+                        fields: vec![("a".into(), 3), ("b".into(), 3)],
+                        rep: ValueRep::CStruct(1),
+                    },
+                ),
+                let_op(
+                    5,
+                    Operation::Field {
+                        object: 4,
+                        field: "b".into(),
+                    },
+                ),
+            ],
+            exit: Exit::Return(5),
+        },
+    };
+    let entry = Name::new("App", "main");
+    let program = Program {
+        functions: BTreeMap::from([(0, perceus::insert(&main).expect("valid main"))]),
+        globals: vec![Global {
+            name: entry.clone(),
+            initializer: 0,
+        }],
+        c_structs,
+        ..Program::default()
+    };
+    let certificate = translation_certificate(&program, &entry, None).expect("prepare");
+    assert!(
+        render_lean_certificates(&[("c_structs", &certificate)]).contains("(.cStruct 1)"),
+        "the record keeps its C struct rep"
+    );
+    certificate
 }

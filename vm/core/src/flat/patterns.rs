@@ -418,6 +418,12 @@ fn read_slot(flat: &FlatHeap, ptr: u32, w0: u64, index: usize) -> Result<FlatVal
                     object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
                     field: index,
                 }),
+            Some(ColdObject::CStruct(data)) => {
+                data.field(index).ok_or_else(|| Error::MissingField {
+                    object: ObjectId::from_raw(flat.identity as usize, ptr as usize, 0),
+                    field: index,
+                })
+            }
             _ => Err(Error::ExpectedObject),
         }
     }
@@ -475,6 +481,11 @@ pub(super) fn tagged_fields_info(
                     fields,
                 },
             ) => Ok((*tag, *ordinary_fields, fields.len())),
+            Some(ColdObject::CStruct(data)) => Ok((
+                data.tag().ok_or(Error::ExpectedObject)?,
+                data.len(),
+                data.len(),
+            )),
             _ => Err(Error::ExpectedObject),
         }
     }
