@@ -1,12 +1,13 @@
 //! CLI regression tests for `flick test --target vm` discovery, `--list`,
 //! `--filter`, `Test.only`, `Test.skip`, and `--forbid-only` on every VM tier.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
 use crate::common::{APP, project};
-use crate::vm::VM_TIERS;
+use crate::vm::{VM_TIERS, flick_no_path};
 
 fn stdout(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
@@ -400,4 +401,193 @@ let tests = [
             assert_eq!(json_report(&out)["passed"], 1);
         }
     }
+}
+
+fn assert_place_tier_reports(dir: &Path, tier: &[&str]) -> (String, String) {
+    let json_out = vm_test(dir, tier, &["--seed", "7", "--reporter", "json"]);
+    assert_eq!(
+        json_out.status.code(),
+        Some(1),
+        "{tier:?}: stdout={}\nstderr={}",
+        stdout(&json_out),
+        stderr(&json_out)
+    );
+    let raw_json = stdout(&json_out);
+    let report: serde_json::Value = serde_json::from_str(&raw_json).expect("valid JSON report");
+    assert_eq!(report["passed"], 2, "{tier:?}: {report}");
+    assert_eq!(report["failed"], 5, "{tier:?}: {report}");
+    assert_eq!(report["skipped"], 1, "{tier:?}: {report}");
+    let by_name: BTreeMap<&str, &serde_json::Value> = report["tests"]
+        .as_array()
+        .expect("tests array")
+        .iter()
+        .map(|t| (t["name"].as_str().expect("name"), t))
+        .collect();
+    assert!(by_name["App.ManualTest > ok"].get("place").is_none());
+    assert!(by_name["App.ManualTest > skipped"].get("place").is_none());
+    assert!(
+        by_name["App.BlockTest > cart > passes"]
+            .get("place")
+            .is_none()
+    );
+    for (name, expected_place) in [
+        ("App.ManualTest > bad_pure", "App.ManualTest:10"),
+        ("App.ManualTest > bad_effect", "App.ManualTest:11"),
+        ("App.ManualTest > nested > bad_prop", "App.ManualTest:13"),
+        ("App.BlockTest > cart > fails", "App.BlockTest:10"),
+        ("App.BlockTest > cart > adds 1", "App.BlockTest:14"),
+    ] {
+        assert_eq!(by_name[name]["place"], expected_place, "{tier:?}: {name}");
+    }
+    assert!(
+        raw_json.contains(
+            "\"status\":\"failed\",\"place\":\"App.ManualTest:10\",\"kind\":\"assertion\""
+        ),
+        "{tier:?}: unexpected JSON key order: {raw_json}"
+    );
+
+    let human_out = vm_test(dir, tier, &["--seed", "7", "--color", "never"]);
+    assert_eq!(human_out.status.code(), Some(1), "{tier:?}");
+    let human = stdout(&human_out);
+    for expected in [
+        "    App.ManualTest:10\n    assertion: expected 5, got 4\n",
+        "    App.ManualTest:11\n    assertion: expected \"a\", got \"b\"\n",
+        "    App.ManualTest:13\n    assertion: too big (case 0:",
+        "    App.BlockTest:10\n    assertion: expected 5, got 4\n",
+        "    App.BlockTest:14\n    assertion: expected 3, got 2\n",
+    ] {
+        assert!(
+            human.contains(expected),
+            "{tier:?}: missing {expected:?} in:\n{human}"
+        );
+    }
+    assert!(
+        !human.contains("App.ManualTest:8") && !human.contains("App.ManualTest:9"),
+        "{tier:?}: passing/skipped places must not appear:\n{human}"
+    );
+
+    let list_out = vm_test(dir, tier, &["--list"]);
+    assert!(list_out.status.success(), "{tier:?}");
+    assert!(
+        !stdout(&list_out).contains(':'),
+        "{tier:?}: --list must keep plain names: {}",
+        stdout(&list_out)
+    );
+    (raw_json, human)
+}
+
+const PLACE_MANUAL_SUITE: &str = "\
+module App.ManualTest exposing (tests)
+
+import Gen
+import Test
+
+tests : List Test.Test
+let tests = [
+  Test.test \"ok\" (fun () -> Test.equal 1 1),
+  Test.skip (Test.test \"skipped\" (fun () -> Test.equal 1 2)),
+  Test.test \"bad_pure\" (fun () -> Test.equal 5 4),
+  Test.effect_test \"bad_effect\" (task { Test.check (Test.equal \"a\" \"b\") }),
+  Test.group \"nested\" [
+    Test.property \"bad_prop\" (Gen.int 1 9) (fun n -> Test.is_true \"too big\" (n < 0)),
+  ],
+]
+";
+
+const PLACE_BLOCK_SUITE: &str = "\
+module App.BlockTest
+
+import Test exposing (expect, to)
+
+suite \"cart\" {
+  test \"passes\" {
+    expect 1 |> to.equal 1
+  }
+
+  test \"fails\" {
+    expect 4 |> to.equal 5
+  }
+
+  test.each [
+    (1, 3),
+  ] \"adds {0}\" (a, b) {
+    expect (a + 1) |> to.equal b
+  }
+}
+";
+
+#[test]
+fn vm_and_repl_report_declaration_place_identically_across_tiers() {
+    let dir = project(
+        "vm_test_place",
+        &[("flick.toml", APP), ("src/App/Main.fl", MAIN_STUB)],
+    );
+    fs::create_dir_all(dir.join("test/App")).expect("test dir");
+    fs::write(dir.join("test/App/ManualTest.fl"), PLACE_MANUAL_SUITE).expect("write ManualTest");
+    fs::write(dir.join("test/App/BlockTest.fl"), PLACE_BLOCK_SUITE).expect("write BlockTest");
+
+    let strip_time = |s: &str| {
+        s.lines()
+            .filter(|line| !line.trim_start().starts_with("Time "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut baseline_json = None;
+    let mut baseline_human = None;
+    for tier in VM_TIERS {
+        let (raw_json, human) = assert_place_tier_reports(&dir, tier);
+        if let Some(ref first) = baseline_json {
+            assert_eq!(first, &raw_json, "{tier:?} JSON differed from reference");
+        } else {
+            baseline_json = Some(raw_json);
+        }
+        let normalized = strip_time(&human);
+        if let Some(ref first) = baseline_human {
+            assert_eq!(first, &normalized, "{tier:?} human differed from reference");
+        } else {
+            baseline_human = Some(normalized);
+        }
+    }
+
+    let repl_json = flick_no_path(
+        &dir,
+        &[
+            "repl",
+            "--target",
+            "vm",
+            "--eval",
+            ":test --seed 7 --reporter json",
+        ],
+    );
+    let repl_json_text = stdout(&repl_json);
+    let repl_json_body = repl_json_text
+        .strip_prefix("tests of rev 1\n")
+        .unwrap_or(&repl_json_text);
+    assert_eq!(
+        repl_json_body,
+        baseline_json.expect("baseline json"),
+        "REPL :test JSON must match flick test --target vm"
+    );
+
+    let repl_human = flick_no_path(
+        &dir,
+        &[
+            "repl",
+            "--target",
+            "vm",
+            "--color",
+            "never",
+            "--eval",
+            ":test --seed 7",
+        ],
+    );
+    let repl_human_text = stdout(&repl_human);
+    let repl_human_body = repl_human_text
+        .strip_prefix("tests of rev 1\n")
+        .unwrap_or(&repl_human_text);
+    assert_eq!(
+        strip_time(repl_human_body),
+        baseline_human.expect("baseline human"),
+        "REPL :test human report must match flick test --target vm"
+    );
 }

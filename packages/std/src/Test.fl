@@ -2,8 +2,55 @@
 /// `suite` and `test` blocks declare, or which it builds by hand with this
 /// module; `flick test` runs each test in a scope of its own and reports
 /// assertions, typed failures, defects and failed cleanup apart.
-module Test exposing (..)
+module Test exposing (
+  Test,
+  Assertion(..),
+  AssertionFailed(..),
+  Subject(..),
+  Matchers,
+  VirtualTime,
+  Fixture,
+  Spec,
+  equal,
+  differ,
+  alike,
+  is_true,
+  all,
+  expect,
+  mismatch,
+  to,
+  to_equal,
+  to_be_true,
+  to_be_greater_than,
+  to_contain,
+  to_fail_with,
+  exit_of,
+  check,
+  case_name,
+  test,
+  effect_test,
+  skip,
+  only,
+  clock_test,
+  adjust,
+  set_time,
+  property,
+  group,
+  before_all,
+  before_each,
+  after_each,
+  after_all,
+  fixture,
+  shared,
+  share,
+  use,
+  serial,
+  timeout,
+  suite,
+  it,
+)
 
+import CallSite exposing (CallSite)
 import Duration
 import Exit
 import Fiber
@@ -183,9 +230,25 @@ let case_name name index parts =
       name
       (List.map_indexed (fun k part -> (k, part)) parts)
 
+test_at : String -> Test -> Test
+foreign pure test_at from "flick:rt" "testAt"
+
+test_spec_at : String -> Spec o -> Spec o
+foreign pure test_spec_at from "flick:rt" "testAt"
+
+test_pure : String -> (Unit -> Assertion) -> Test
+foreign pure test_pure from "flick:rt" "testPure"
+
 /// A pure test.
-test : String -> (Unit -> Assertion) -> Test
-foreign pure test from "flick:rt" "testPure"
+test : CallSite => String -> (Unit -> Assertion) -> Test
+let test name body = test_at CallSite.place (test_pure name body)
+
+test_effect :
+  forall e.
+  String ->
+  (forall s. Fiber.Provided {...Host.Live} s => Eff {Async, Scope s, ...Host.Live} e Unit) ->
+  Test
+foreign pure test_effect from "flick:rt" "testEffect"
 
 /// An effectful test: it passes when the task succeeds and its scope, which
 /// owns what the task acquires, closes cleanly. It runs with the live host
@@ -193,10 +256,11 @@ foreign pure test from "flick:rt" "testPure"
 /// what it acquires may use them when it is released.
 effect_test :
   forall e.
+  CallSite =>
   String ->
   (forall s. Fiber.Provided {...Host.Live} s => Eff {Async, Scope s, ...Host.Live} e Unit) ->
   Test
-foreign pure effect_test from "flick:rt" "testEffect"
+let effect_test name body = test_at CallSite.place (test_effect name body)
 
 /// A test reported as skipped and never run; of a group or a suite, each
 /// test in it.
@@ -213,10 +277,7 @@ foreign pure only from "flick:rt" "testOnly"
 /// the test moves it.
 service VirtualTime
 
-/// An effectful test on a clock of its own that starts at 0 and moves only
-/// by `adjust` and `set_time`: a sleep, a timeout or a retry schedule waits
-/// for virtual time, not real time. Each test has its own clock.
-clock_test :
+test_clock :
   forall e.
   String ->
   (forall s. Fiber.Provided {VirtualTime, ...Host.Live} s => Eff
@@ -224,7 +285,21 @@ clock_test :
     e
     Unit) ->
   Test
-foreign pure clock_test from "flick:rt" "testClock"
+foreign pure test_clock from "flick:rt" "testClock"
+
+/// An effectful test on a clock of its own that starts at 0 and moves only
+/// by `adjust` and `set_time`: a sleep, a timeout or a retry schedule waits
+/// for virtual time, not real time. Each test has its own clock.
+clock_test :
+  forall e.
+  CallSite =>
+  String ->
+  (forall s. Fiber.Provided {VirtualTime, ...Host.Live} s => Eff
+    {Async, Scope s, VirtualTime, ...Host.Live}
+    e
+    Unit) ->
+  Test
+let clock_test name body = test_at CallSite.place (test_clock name body)
 
 /// Moves the clock forward by `duration`, running what was waiting for it.
 adjust : Duration.Duration ->{Async, VirtualTime} Unit
@@ -235,9 +310,12 @@ foreign effect adjust from "flick:rt" "testAdjust"
 set_time : Float ->{Async, VirtualTime} Unit
 foreign effect set_time from "flick:rt" "testSetTime"
 
+test_property : String -> Gen.Gen a -> (a -> Assertion) -> Test
+foreign pure test_property from "flick:rt" "testProperty"
+
 /// Checks `check` on 100 values of `gen`, from the run's seed.
-property : String -> Gen.Gen a -> (a -> Assertion) -> Test
-foreign pure property from "flick:rt" "testProperty"
+property : CallSite => String -> Gen.Gen a -> (a -> Assertion) -> Test
+let property name gen check_fn = test_at CallSite.place (test_property name gen check_fn)
 
 /// Tests under a common name prefix. The hooks among them run around those
 /// that a run selects: see `before_all`.
@@ -348,11 +426,19 @@ type Spec (o : ServiceRow)
 suite : String -> Layer {Async, ...Host.Live} e o -> List (Spec o) -> Test
 foreign pure suite from "flick:rt" "testSuite"
 
-/// An effectful test of a suite: `effect_test` with the suite's services,
-/// which outlive its scope too.
-it :
+test_it :
   forall o e.
   String ->
   (forall s. Fiber.Provided {...Host.Live | o} s => Eff {Async, Scope s, ...Host.Live | o} e Unit) ->
   Spec o
-foreign pure it from "flick:rt" "testEffect"
+foreign pure test_it from "flick:rt" "testEffect"
+
+/// An effectful test of a suite: `effect_test` with the suite's services,
+/// which outlive its scope too.
+it :
+  forall o e.
+  CallSite =>
+  String ->
+  (forall s. Fiber.Provided {...Host.Live | o} s => Eff {Async, Scope s, ...Host.Live | o} e Unit) ->
+  Spec o
+let it name body = test_spec_at CallSite.place (test_it name body)

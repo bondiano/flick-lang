@@ -1,5 +1,4 @@
-//! Engine-specific aggregate/tagged construction, typed reuse, `UnpackOwned`,
-//! and rooted `Local.Array` operations on [`super::FlatHeap`].
+//! Engine aggregate/tagged ops, reuse, `UnpackOwned`, and `Local.Array`.
 
 use std::mem;
 

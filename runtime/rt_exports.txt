@@ -804,6 +804,7 @@
 @flick-lang/runtime/core/testing random
 @flick-lang/runtime/core/testing testAfterAll
 @flick-lang/runtime/core/testing testAfterEach
+@flick-lang/runtime/core/testing testAt
 @flick-lang/runtime/core/testing testBeforeAll
 @flick-lang/runtime/core/testing testBeforeEach
 @flick-lang/runtime/core/testing testFixture
@@ -1378,6 +1379,7 @@
 @flick-lang/runtime/rt testAdjust
 @flick-lang/runtime/rt testAfterAll
 @flick-lang/runtime/rt testAfterEach
+@flick-lang/runtime/rt testAt
 @flick-lang/runtime/rt testBeforeAll
 @flick-lang/runtime/rt testBeforeEach
 @flick-lang/runtime/rt testClock
