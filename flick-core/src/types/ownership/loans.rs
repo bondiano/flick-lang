@@ -30,13 +30,18 @@ impl Checker<'_> {
         let blocks = self.cx.regions.open_storage.len();
         let around = &self.cx.stage.storage;
         if around.loan.is_some_and(|loan| loan.blocks == blocks) {
+            // a frozen view's region is no step of the callbacks inside its loan
+            let open = |regions: &[Type]| -> Vec<Type> {
+                let open = regions.iter().filter(|region| !self.frozen_region(region));
+                open.cloned().collect()
+            };
             if exclusive {
                 // the innermost region stays last
-                let mut bound = around.bound.clone();
+                let mut bound = open(&around.bound);
                 bound.append(&mut stage.storage.bound);
                 stage.storage.bound = bound;
             } else {
-                stage.storage.reads = around.bound.iter().chain(&around.reads).cloned().collect();
+                stage.storage.reads = open(&[around.bound.as_slice(), &around.reads].concat());
             }
         }
         stage.storage.loan = Some(Loan {

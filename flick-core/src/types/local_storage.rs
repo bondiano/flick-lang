@@ -258,6 +258,7 @@ impl Checker<'_> {
             .bound
             .iter()
             .any(|bound| self.store.resolve(bound) == needed)
+            || self.frozen_step(&needed, span)
         {
             return;
         }
@@ -454,6 +455,10 @@ impl Checker<'_> {
         self.storage_operation(shape, at, mutable);
         let value = self.instantiate(ty, at);
         self.ownership_read_storage_field(label, &value, label_span);
+        // a lent path goes into its loan alone, which gives nothing of it back
+        if self.reads_lent_path(label_span) {
+            return value;
+        }
         // An alias may have stored a value in this field. Its abstract payload
         // can still reach the cell's region, even after a later projection.
         self.retain_storage(&value, shape.region())

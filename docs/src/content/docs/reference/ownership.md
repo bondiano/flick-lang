@@ -392,6 +392,64 @@ let copy_id c d =
   n
 ```
 
+### Lending a field
+
+A view's plain field that holds an `Owned` record can be lent in place:
+`borrow_owned lo.inner (fun li -> ...)` lends the record `lo.inner` owns, and
+takes nothing out of `lo`. The field's loan gets a fresh region, so `li`
+stays inside its own callback (`FLICK-T118`), like any view.
+
+- An exclusive loan of a field freezes its view until the callback returns.
+  Naming `lo` there, through a helper call or another loan of its fields
+  included, is rejected (`FLICK-T119`), and so is any step on the region of
+  `lo`, such as a call of a closure that writes it. The views of other
+  owners around the loan stay writable, as in nested loans.
+- A shared loan of a field leaves its view readable: its callback reads the
+  mutable fields of the exclusive views around it, `lo` included, and
+  changes nothing.
+- Fields nest: `borrow_owned li.deeper (...)` inside the field's callback
+  lends the next one, and freezes `li` in turn.
+- Inside a shared loan's callback a field is lent only shared; an exclusive
+  loan there is rejected (`FLICK-T119`). Inside a `mut` block a loan of a
+  field is a runtime call (`FLICK-E001`), as other loans are.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+field_example : Owned Holder ->{} Int
+let field_example h =
+  let n =
+    borrow_owned h (fun lo ->
+      let counted =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = counted
+      lo.seen + borrow_read lo.inner .id
+    )
+  ignore h
+  n
+```
+
+Using the view while its field is lent is rejected:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+peek : Owned Holder ->{} Int
+let peek h =
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
+  n
+```
+
 ## Channels, fibers, and standard library support
 
 - **`Queue`:** `Queue.offer_owned : forall (e : ErrorRow) (linear a). a -> Queue e a ->{Async} Result a Unit`

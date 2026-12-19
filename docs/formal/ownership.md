@@ -42,10 +42,16 @@ source-level duplication that `Dup` forbids, and garbage-collected runtimes
 4. **Loan confinement (`loan_blocks_move_and_discharge`,
    `exclusive_loan_blocks_nested_borrow`,
    `shared_loan_allows_nested_shared_blocks_exclusive`,
+   `field_loan_freezes_binding`,
+   `shared_field_loan_keeps_binding_readable`,
    `loan_confined_excludes_handle`):**
    Active loans prevent authority transfers and discharge; exclusive loans block
    every nested borrow; shared loans permit nested shared borrows while blocking
-   exclusive borrows; a loan-confined callback return type cannot mention the
+   exclusive borrows. `borrowBinding` lends a place: the binding itself or a
+   field reached by a path. An exclusive loan of a field freezes the binding
+   (`lending`), a duplicable view included, so it is neither used nor lent
+   again until the loan ends; a shared loan of a field leaves a duplicable
+   binding readable. A loan-confined callback return type cannot mention the
    callback's region `r`.
 5. **Atomic transfer and cancellation handoff
    (`channel_handoff_atomic_no_competing_cleanup`,
@@ -60,6 +66,7 @@ source-level duplication that `Dup` forbids, and garbage-collected runtimes
 `flick-model/src/ownership.rs` implements the corresponding executable state
 machine (`UsageEnv`, `MoveState`, `ResourceStore`, `Event`, `check_scope_exit`,
 and `step`) with unit tests and `proptest` properties checked by `just model`.
+`UsageEnv::enter_field_borrow` is `borrowBinding` at a field place.
 
 ## 4. Assumptions and proof gaps
 

@@ -163,3 +163,57 @@ fn exclusive_loans_of_other_owners_nest() {
     assert!(env.exit_borrow(1, 7, prev1, &Ty::Scalar).is_ok());
     assert_eq!(env.state(1), Some(MoveState::Live));
 }
+
+#[test]
+fn a_field_loan_freezes_even_a_duplicable_binding() {
+    let view = Ty::Loan {
+        region: 1,
+        inner: Box::new(Ty::Scalar),
+    };
+    let mut env = UsageEnv::default();
+    env.bind(1, view.clone());
+    assert!(env.use_binding(1).is_ok(), "a view is duplicable");
+    let prev = env
+        .enter_field_borrow(1, true, 7)
+        .expect("exclusive field loan");
+    assert_eq!(env.state(1), Some(MoveState::Lending { region: 7 }));
+    assert_eq!(env.use_binding(1), Err(OwnershipError::UseWhileBorrowed(1)));
+    assert_eq!(
+        env.enter_field_borrow(1, false, 8),
+        Err(OwnershipError::ConflictingBorrow(1))
+    );
+    assert_eq!(
+        env.enter_borrow(1, true, 8).map(|(_, prev)| prev),
+        Err(OwnershipError::ConflictingBorrow(1))
+    );
+    env.exit_borrow(1, 7, prev, &Ty::Scalar).expect("loan ends");
+    assert_eq!(env.use_binding(1), Ok(view));
+}
+
+#[test]
+fn a_shared_field_loan_keeps_its_binding_readable() {
+    let mut env = UsageEnv::default();
+    env.bind(
+        1,
+        Ty::Loan {
+            region: 1,
+            inner: Box::new(Ty::Scalar),
+        },
+    );
+    let prev = env
+        .enter_field_borrow(1, false, 7)
+        .expect("shared field loan");
+    assert!(env.use_binding(1).is_ok());
+    let nested = env
+        .enter_field_borrow(1, false, 8)
+        .expect("nested shared loan");
+    assert_eq!(
+        env.enter_field_borrow(1, true, 9),
+        Err(OwnershipError::ConflictingBorrow(1))
+    );
+    env.exit_borrow(1, 8, nested, &Ty::Scalar)
+        .expect("inner loan ends");
+    env.exit_borrow(1, 7, prev, &Ty::Scalar)
+        .expect("outer loan ends");
+    assert_eq!(env.state(1), Some(MoveState::Live));
+}
