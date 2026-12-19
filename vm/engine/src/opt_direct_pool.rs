@@ -11,15 +11,14 @@ use super::opt_direct_body::{
     CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, is_unary_perform_shim,
     synthesize_direct_function,
 };
-use super::opt_direct_call::{
-    GlobalTarget, LocalTarget, MAX_DIRECT_FUNCTIONS, register_synth_function,
-};
+use super::opt_direct_call::{GlobalTarget, LocalTarget};
 use super::opt_list_get_inline::is_option_match_helper_stub;
 use super::opt_pc::{
     collect_span_slots, collect_target_counts, compute_fallback_pcs, is_self_contained_span,
 };
 use super::opt_short_body::analyze_short_pure;
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_DIRECT_FUNCTIONS, can_synth, register_synth_function};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeadKey {
@@ -77,7 +76,7 @@ fn synth_chain_entry(
     next_ir: &mut CodeId,
     created: &mut usize,
 ) -> Option<usize> {
-    if *created >= MAX_DIRECT_FUNCTIONS {
+    if *created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
         return None;
     }
     let direct_code = prepared.functions.len();
