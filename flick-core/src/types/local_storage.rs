@@ -21,10 +21,12 @@ use super::ty::{Row, Type};
 use super::typing::range;
 
 mod exclusive;
+mod names;
 mod reach;
 mod spread;
 mod state;
 
+pub(super) use names::RegionName;
 pub(super) use state::{STATE, state_entry, state_region, without_state};
 
 const STORAGE_MODULE: &str = "$storage";
@@ -331,6 +333,8 @@ impl Checker<'_> {
                 if needs_effect {
                     self.require_local(region, at);
                 }
+                let entry = (range(at), RegionName::Owner(region.clone()));
+                self.cx.region_names.push(entry);
                 StorageOwner::Local(self.storage_region_name(region))
             }
             ShapeOwner::Confined => {

@@ -73,13 +73,38 @@ fn at_param(p: &Parser) -> bool {
     pattern::at_atom_start(p)
 }
 
-/// `(h : equal …)`: a parameter that is a proof of a goal.
+/// `(h : equal …)`: a parameter that is a proof of a goal, not a value
+/// annotated with a type variable named `equal`, `holds` or `same_type`.
 fn at_premise(p: &Parser) -> bool {
-    p.at(K::LParen)
+    if !(p.at(K::LParen)
         && p.nth(1) == K::Ident
         && p.nth(2) == K::Colon
         && p.nth(3) == K::Ident
-        && GOALS.iter().any(|w| super::decl::word_at(p, 3, w))
+        && GOALS.iter().any(|w| super::decl::word_at(p, 3, w)))
+    {
+        return false;
+    }
+    let same_type = super::decl::word_at(p, 3, "same_type");
+    let has_arg = if same_type {
+        types::starts_atom(p.nth(4))
+    } else {
+        expr::starts_expr_at(p, 4)
+    };
+    if !has_arg {
+        return false;
+    }
+    let mut depth = 0u32;
+    for tok in p.toks.iter().skip(p.pos + 4) {
+        match tok.kind {
+            K::Eof => return true,
+            K::LParen | K::LBracket | K::LBrace => depth += 1,
+            K::RParen if depth == 0 => return true,
+            K::RParen | K::RBracket | K::RBrace => depth = depth.saturating_sub(1),
+            K::Arrow | K::FatArrow if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    true
 }
 
 fn premise(p: &mut Parser) {

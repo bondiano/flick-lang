@@ -14,11 +14,53 @@ use crate::types::report::uncaptured;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
+    /// When `erased` is bound as a type variable in scope (e.g.
+    /// `forall (erased : Type -> Type). erased Int`), re-interprets an
+    /// `ErasedType` CST node as an application of that variable.
+    fn erased_var_application(&mut self, node: &Node, free: Free) -> Option<(Type, Kind)> {
+        let var = self.cx.tyvars.iter().rev().find(|v| v.name == "erased")?;
+        let mut ty = var.ty.clone();
+        let mut kind = var.kind.clone();
+        let inner = node.nodes().next()?;
+        let args: Vec<&Node> = if inner.kind == K::AppType {
+            inner.nodes().collect()
+        } else {
+            vec![inner]
+        };
+        for arg in args {
+            let (param, result) = match self.kinds.resolve(&kind) {
+                Kind::Arrow(p, r) | Kind::Fun(p, r) => (*p, *r),
+                Kind::Meta(_) => {
+                    let (p, r) = (self.kinds.fresh(), self.kinds.fresh());
+                    let _ = self.kinds.unify(&kind, &Kind::arrow(p.clone(), r.clone()));
+                    (p, r)
+                }
+                other => {
+                    self.error(
+                        codes::T002,
+                        self.span(arg),
+                        format!("`erased` has kind {other} and takes no more type arguments"),
+                    );
+                    return Some((Type::Error, Kind::Type));
+                }
+            };
+            ty = Type::app(ty, self.ty(arg, &param, free));
+            kind = result;
+        }
+        Some((ty, kind))
+    }
+
     /// The parameter `node` of an arrow. `~T` is `T`, which must be an `Eff`
     /// (`FLICK-T076` otherwise). `erased T` wraps an eligible user-defined
     /// witness type on a pure arrow (`FLICK-T111` otherwise).
     pub(super) fn parameter(&mut self, node: &Node, effectful: bool, free: Free) -> Type {
         if node.kind == K::ErasedType {
+            if let Some((ty, kind)) = self.erased_var_application(node, free) {
+                if !self.expect_kind(&kind, &Kind::Type, node) {
+                    return Type::Error;
+                }
+                return ty;
+            }
             let Some(inner) = node.nodes().next() else {
                 return Type::Error;
             };
@@ -57,6 +99,9 @@ impl Checker<'_> {
         expected: &Kind,
         free: Free,
     ) -> (Type, Kind) {
+        if let Some((ty, kind)) = self.erased_var_application(node, free) {
+            return (ty, kind);
+        }
         let message = "`erased` marks a witness parameter of a pure function, left of its `->`";
         self.error(codes::T111, self.span(node), message);
         match node.nodes().next() {

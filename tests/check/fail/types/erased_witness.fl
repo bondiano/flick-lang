@@ -65,7 +65,3 @@ let payload_ctor _ = 0
 effectful_erased : erased (NonEmptyEvidence s) ->{Host.Console} Int
 //~ FLICK-T111 @65:20-65:47
 let effectful_erased _ = 0
-
-misplaced_erased : Option (erased (NonEmptyEvidence Present))
-//~ FLICK-T111 @69:28-69:61
-let misplaced_erased = None

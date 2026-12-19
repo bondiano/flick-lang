@@ -1723,6 +1723,112 @@ cargo test --locked -p flick-core --lib ir::identity::
 cargo test --locked -p flick --test cli -- vm_pinned module_store builtins_cache::damaged
 ```
 
+### Remote objects (CACI-10.1)
+
+A store can read from a remote store and send it objects. It stays local
+first (D24): without a policy, nothing leaves the machine.
+
+`LayeredHost<L, R>` is a `StoreHost` built from two hosts. The remote is a
+`StoreHost` too, so it answers the same typed, immutable object API, and
+the conformance cases run over an in-memory remote. flick-core makes no
+network calls; the `flick` binary's `HttpHost` talks HTTP.
+
+- **Read.** The local host answers first. On a miss, the remote is asked.
+  Its bytes are checked like any read: the digest, the domain and schema
+  of the requested address, and the 16 MiB, 1,024-level and
+  1,000,000-item ceilings. Only checked bytes are written to the local
+  host, by its own staging and rename; a damaged, cut short, oversized or
+  misdirected answer is never written. It reads as a miss, and `--timings`
+  lists it as `Rejected as damaged: remote object …`. A local host that
+  cannot write still serves the checked object.
+- **Put.** A put always writes locally. It reaches the remote only for the
+  kinds the policy's `upload` lists, and only when the remote answers a
+  `HEAD` that it lacks the object, so a warm build sends no bodies. An
+  unlisted kind is never named to the remote.
+- **Failures.** A remote reports a refusal of one object as
+  `PermissionDenied` (HTTP 401, 403) or `InvalidData` (another status, a
+  body over the ceiling). That object misses, and the remote stays on. Any
+  other failure (refused connection, five-second timeout, broken transfer)
+  turns the remote off for the rest of the process, so a run waits for
+  one timeout, not one per object, and goes on from local inputs.
+  `--timings` lists both as `Remote store: …`. No miss is remembered: the
+  next read asks again, so a valid object that arrives later is taken.
+- **Records** stay local. An action record maps a key to outputs, and
+  accepting one from a remote needs trust evidence first (#1505). Until
+  then, `run --program` on a fresh node needs the image's record locally;
+  it fetches every object the record and the root name.
+
+**Protocol.** `<endpoint>/<namespace>/cas/v1/objects/<shard>/<wire hex>`:
+`GET` reads, `HEAD` asks, `PUT` sends, with the places of a local store,
+so a static file server over a store root serves reads. The layout version
+in the path is the protocol version. `FLICK_STORE_REMOTE_POLICY` names an
+operator JSON file:
+
+| Field | Meaning |
+| --- | --- |
+| `endpoint` | HTTPS, or HTTP on 127.0.0.1; no credentials, query or fragment; no redirects |
+| `namespace` | One path segment of `[A-Za-z0-9._-]` |
+| `upload` | Kinds of object to send, as `ContentId::kind` names them; none by default |
+| `token_env` | The variable whose value is sent as a bearer token; the file never holds it |
+
+The checks of the URL and the agent are the checked-package replica's.
+`--offline` sends nothing either. A policy that does not parse or check is
+ignored, and `--timings` says why.
+
+**Peers and VM builds.**
+
+| Case | Result |
+| --- | --- |
+| A peer with the object | Fetched once, checked, kept locally |
+| A peer without it, or with another layout (`cas/v2` only) | 404: a miss; the run reports the object missing |
+| A peer with bytes of an unknown schema, another kind or another digest | Rejected before the local store; a miss |
+| A peer that refuses (401, 403) | A miss for that object |
+| A peer that does not answer | Off after one timeout; local inputs |
+| A pinned program of another VM build or profile | No record for this VM; `build it again with --store`, as without a remote |
+
+**Evidence.**
+
+| Case | Test |
+| --- | --- |
+| Every host case, with a remote and without one | `store_layered_tests::a_layered_host_meets_the_conformance_cases` |
+| Fetched once, kept, served with the remote failing | `…::a_missing_object_is_fetched_once_then_served_locally` |
+| Truncated, flipped, another object, another kind, another schema: a miss, nothing kept, asked again; then the object arrives | `…::bad_remote_bytes_stay_a_miss_until_the_object_arrives` |
+| Refused connection, timeout, other failure: asked once | `…::an_unreachable_remote_is_asked_once` |
+| 401/403 and bad statuses: one object misses | `…::a_refused_object_misses_alone` |
+| Uploads of listed kinds only, once | `…::puts_reach_the_remote_only_for_the_listed_kinds` |
+| CLI: a node with only the records fetches each object once, byte for byte, runs warm without requests, then without the remote, as the clean path prints | `cli::vm_pinned::remote::a_fresh_node_fetches_each_missing_object_once_then_runs_without_the_remote` |
+| CLI: a truncated, flipped or misdirected image is a `FLICK-P012` miss listed by `--timings`, then the right bytes run | `…::bad_answers_from_the_remote_leave_a_miss_until_the_object_arrives` |
+| CLI: no policy or `--offline` sends no request; a refusing or silent remote still lets a build finish from local inputs | `…::a_local_build_sends_nothing_and_outlasts_a_refusing_or_silent_remote` |
+| CLI: a build sends only the listed kinds with a token, sends no body again, and another node runs from the uploads | `…::a_build_uploads_only_the_listed_kinds_for_another_node` |
+
+Temporary mutations each fail a test: promoting without the check, never
+turning the remote off, uploading every kind, and reading the policy under
+`--offline`.
+
+**Two nodes.** Node A pins; node B holds only A's records. Debug build,
+the counting server in Python, one run each:
+
+| Program | Cold | Warm | Remote down | Silent remote | Upload, cold / warm |
+| --- | --- | --- | --- | --- | --- |
+| Greeter, 50 objects | 50 GET, 47,596 B, 155 ms | none, 96 ms | `FLICK-P012` in 97 ms; from sources it runs | one 5.2 s timeout | 50 HEAD + 50 PUT, 47,596 B / 50 HEAD |
+| `Markdown.escape`, 50 objects | 50 GET, 51,614 B, 161 ms | none, 108 ms | `FLICK-P012` in 84 ms; from sources it runs | one 5.3 s timeout | 50 HEAD + 50 PUT, 51,614 B / 50 HEAD |
+
+A run from a full local store takes 97–108 ms; the clean
+`flick run --target vm` path prints the same. Without a policy the cost is
+one environment lookup. The largest objects of real programs are far below
+the ceiling: a VM image of 0.61 MB (`examples/exchange`), a std body of
+172.8 KiB.
+
+**Compatibility.** The local layout and keys are unchanged. Older
+compilers ignore the policy variable. The model and Lean describe no
+store, so they are unaffected.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick-core --lib ir::identity::store_layered
+cargo test --locked -p flick --test cli -- vm_pinned::remote
+```
+
 ## Module manifests (CACI-08.1, v1)
 
 A module manifest binds the source names of one checked module to the typed

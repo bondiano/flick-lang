@@ -20,9 +20,10 @@ use serde::Serialize;
 use super::Session;
 use super::deps::{each_reference, item_names};
 use super::project_load::LoadedModuleState;
-use super::view::{CheckedView, VIEW_MODULE};
+use super::view::{CheckedView, view_items};
 use crate::iface::Namespace;
 use crate::ir::{Item, Module};
+use crate::project::Compilation;
 use crate::source::{FileId, Span};
 
 /// The names and type-level declarations in scope at one moment.
@@ -85,17 +86,24 @@ impl Session {
     /// The coverage of a calculation of `view` at the accepted revision.
     #[must_use]
     pub fn watch_cover(&self, view: &CheckedView, prints: &mut RevisionPrints) -> WatchCover {
+        self.cover_of(&view.compilation, None, prints)
+    }
+
+    /// The coverage of `entry` of a view module (all of it when `None`).
+    pub(super) fn cover_of(
+        &self,
+        compilation: &Compilation,
+        entry: Option<&str>,
+        prints: &mut RevisionPrints,
+    ) -> WatchCover {
         let mut cover = WatchCover {
             scope: Arc::clone(&prints.scope),
             reached: BTreeMap::new(),
             attached: None,
         };
         let mut todo = Vec::new();
-        let own = view.compilation.modules.iter();
-        for module in own.filter(|m| m.name == VIEW_MODULE) {
-            for item in &module.ir.items {
-                each_reference(item, &mut |_, m, n| todo.push((m.to_owned(), n.to_owned())));
-            }
+        for item in view_items(compilation, entry) {
+            each_reference(item, &mut |_, m, n| todo.push((m.to_owned(), n.to_owned())));
         }
         let mut seen = BTreeSet::new();
         while let Some(def) = todo.pop() {

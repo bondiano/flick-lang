@@ -1,0 +1,26 @@
+// A local helper without a signature allocates in the region its calls
+// supply: each call of `fresh` makes its own counter in the block's region.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+local_total : Int -> Int
+let local_total n = mut {
+  let fresh () =
+    let c = counter n
+    increment c
+    c.value
+  fresh () + fresh ()
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () = Platform.stdout_line (show (local_total 1))

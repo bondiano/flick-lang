@@ -235,10 +235,6 @@ fn rejects_runtime_escapes_and_non_witness_arguments() {
             "effectful erased arrow",
             "bad : erased (NonEmptyEvidence s) ->{Host.Console} Int\nlet bad _ = 0\n",
         ),
-        (
-            "misplaced erased outside arrow parameter",
-            "bad : Option (erased (NonEmptyEvidence Present))\nlet bad = None\n",
-        ),
     ];
 
     for (label, extra) in cases {
@@ -284,5 +280,34 @@ fn contextual_erased_identifier_and_formatter_roundtrip() {
         fmt::format(&formatted, FileId::new(0)).expect("reformats"),
         formatted,
         "formatting erased witness syntax must be idempotent"
+    );
+
+    let hkt = format!(
+        r"{LIB_SOURCE}
+type alias Wrap (erased : Type -> Type) = erased Int
+
+f : forall (erased : Type -> Type). Int -> erased Int
+let f _ = todo
+
+g : forall (erased : Type -> Type). erased Int -> Int
+let g _ = 0
+
+class FunctorLike (erased : Type -> Type) =
+  fmap : (a -> b) -> erased a -> erased b
+
+implicit_ret : Int -> erased Int
+let implicit_ret _ = todo
+
+implicit_opt : Option (erased (NonEmptyEvidence Present))
+let implicit_opt = None
+
+implicit_tuple : (erased Int, Bool) -> Int
+let implicit_tuple _ = 0
+"
+    );
+    let hkt_diags = check_single(&hkt);
+    assert!(
+        errors_of(&hkt_diags).is_empty(),
+        "higher-kinded type variable `erased` (bound or without `->`) must type-check: {hkt_diags:?}"
     );
 }

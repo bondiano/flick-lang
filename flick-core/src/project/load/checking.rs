@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(feature = "native-project")]
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::ptr;
 use std::slice;
 use std::sync::Arc;
 
@@ -72,6 +73,9 @@ pub struct ModuleCache {
     #[cfg(not(target_arch = "wasm32"))]
     proof_search: Option<(PathBuf, types::ProofSearchRequest)>,
     entries: HashMap<PathBuf, (Key, Output, MemoryReads)>,
+    /// One comparison key per package module, shared by its importers and
+    /// by additional lookups (e.g. the modules re-exported by Std.Prelude).
+    package_keys: BTreeMap<String, Arc<Interface>>,
     /// What plugins gave in earlier runs: decoded call results, hole scans, and built expansions.
     #[cfg(feature = "native-project")]
     pub(super) plugins: super::plugins::PluginCache,
@@ -260,6 +264,7 @@ impl Loader<'_> {
         };
         if let Some(cache) = &mut self.cache {
             cache.reasons.clear();
+            cache.refresh_package_keys(&self.from_packages);
         }
         let Some(levels) = levels(edges) else {
             let mut visiting = vec![false; self.modules.len()];
@@ -482,6 +487,7 @@ struct Checking<'a> {
     repl_private_access: &'a BTreeMap<String, String>,
 }
 
+include!("checking_cache.rs");
 include!("checking_core.rs");
 include!("checking_reasons.rs");
 include!("checking_contracts.rs");

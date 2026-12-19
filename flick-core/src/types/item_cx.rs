@@ -56,4 +56,10 @@ struct ItemCx {
     ownership: ownership::State,
     /// Active erased-witness admission context (`#1665`).
     erased: erased::ErasedCx,
+    /// The typing table entries that name a local-state region once the
+    /// declaration's constraints settle.
+    region_names: Vec<(Range, local_storage::RegionName)>,
+    /// The names the local schemes of the declaration give regions of
+    /// local state.
+    region_binders: Vec<String>,
 }
