@@ -4,11 +4,12 @@
 
 mod c_ffi_support;
 
-use c_ffi_support::{assert_int_on_all_tiers, compile_sample_source};
+use c_ffi_support::{ALL_TIERS, assert_int_on_all_tiers, compile_sample_source, run_on_tier};
 use flick_core::ir::memory::{
     Block, CField, CStructField, CStructForm, CStructLayout, Exit, Instruction, Operation, Program,
     ValueRep,
 };
+use flick_vm::reference::{ProgramOutcome, Value};
 
 const SOURCE: &str = r#"module App.Main exposing (main)
 
@@ -207,4 +208,100 @@ fn plain_data_structs_get_c_layouts_and_counted_ones_stay_cells() {
     }
 
     assert_int_on_all_tiers(&lowered, 42);
+}
+
+const BEHAVIOUR: &str = r#"module App.Main exposing (main)
+
+import Host
+import Platform
+
+@c "struct"
+type Mix = Mix Bool Int8 Int16 Int UInt8 UInt16 UInt32 Float32 Float Int64 UInt64
+  deriving Eq, Show
+
+@c "struct"
+type Vec2 = Vec2 Float Float
+  deriving Eq, Ord, Show
+
+@c "struct"
+type Rect = Rect Vec2 Vec2 Int8
+  deriving Eq, Show
+
+@c "struct"
+type NonAlpha = NonAlpha { z_first : Int; a_second : Float; m_third : Int8 }
+  deriving Eq, Show
+
+@c "struct"
+unboxed type Flat = Flat { z_first : Int; a_second : Float }
+
+top : Rect -> Vec2
+let top = fun
+  | Rect _ hi _ -> hi
+
+widest : Mix -> UInt64
+let widest = fun
+  | Mix _ _ _ _ _ _ _ _ _ _ w -> w
+
+bumped : NonAlpha -> String
+let bumped = fun
+  | NonAlpha r -> show { ...r; z_first = r.z_first + 5 }
+
+flat_total : Flat -> Float
+let flat_total = fun
+  | Flat r -> if r.z_first == 2 then r.a_second + 2.0 else 0.0
+
+main : Unit ->{Host.Console} Int
+let main () =
+  let m = Mix true (-128i8) 32767i16 (-2147483647) 255u8 65535u16 4294967295u32 (-0.5f32) 1.5e300 (-9223372036854775807i64) 18446744073709551615u64
+  let nan = 0.0 / 0.0
+  let r = Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) (-7i8)
+  let n = NonAlpha { z_first = 4; a_second = 0.5; m_third = 3i8 }
+  let _ = Platform.stdout_line (show m)
+  let _ = Platform.stdout_line (show (widest m))
+  let _ = Platform.stdout_line (show (top r))
+  let _ = Platform.stdout_line (show (Vec2 nan 1.0 == Vec2 nan 1.0))
+  let _ = Platform.stdout_line (show (Vec2 (-0.0) 1.0 == Vec2 0.0 1.0))
+  let _ = Platform.stdout_line (show (compare (Vec2 1.0 2.0) (Vec2 1.0 3.0)))
+  let _ = Platform.stdout_line (show (r == Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) (-7i8)))
+  let _ = Platform.stdout_line (show n)
+  let _ = Platform.stdout_line (bumped n)
+  let _ = Platform.stdout_line (show (flat_total (Flat { z_first = 2; a_second = 0.25 })))
+  42
+"#;
+
+// `==` is SameValueZero: NaN equals itself and the zeros are equal, although
+// their bytes differ
+const BEHAVIOUR_STDOUT: &str = "\
+Mix true -128 32767 -2147483647 255 65535 4294967295 -0.5 1.5e+300 -9223372036854775807 18446744073709551615
+18446744073709551615
+Vec2 2 3
+true
+true
+LT
+true
+NonAlpha { a_second = 0.5, m_third = 3, z_first = 4 }
+{ a_second = 0.5, m_third = 3, z_first = 9 }
+2.25
+";
+
+#[test]
+fn c_structs_construct_read_compare_and_show_like_cells_on_every_tier() {
+    let lowered = compile_sample_source(BEHAVIOUR);
+    assert!(
+        lowered.program.c_structs.len() >= 5,
+        "{:?}",
+        lowered.program.c_structs
+    );
+    for tier in ALL_TIERS {
+        let (mut heap, report) = run_on_tier(&lowered, tier);
+        assert_eq!(report.stdout, BEHAVIOUR_STDOUT, "stdout on {tier:?}");
+        assert!(
+            matches!(report.outcome, ProgramOutcome::Returned(Value::Int(42))),
+            "{tier:?}: {:?}",
+            report.outcome
+        );
+        report.outcome.release(&mut heap).expect("release");
+        heap.finish()
+            .unwrap_or_else(|e| panic!("heap leak on {tier:?}: {e}"));
+    }
 }

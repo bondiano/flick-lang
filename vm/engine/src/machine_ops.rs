@@ -139,7 +139,7 @@ impl Machine<'_, '_> {
                 let val = self.heap.project(self.scratch[0], *field)?;
                 self.finish_primitive(*dst, val)?;
             }
-            Instr::Record { dst, fields } => self.exec_record(*dst, fields, code, pc)?,
+            Instr::Record { dst, fields, rep } => self.exec_record(*dst, fields, *rep, code, pc)?,
             Instr::Field {
                 site,
                 dst,

@@ -6,8 +6,8 @@ use std::{error, fmt};
 #[cfg(not(target_arch = "wasm32"))]
 use flick_core::ir::memory::ForeignCallSpec;
 use flick_core::ir::memory::{
-    self, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic, Intrinsic, MemorySpan,
-    Name, ValueRep,
+    self, CStructLayout, CellLayout, CodeId, DebugSite, FixedWidthIntrinsic, IntIntrinsic,
+    Intrinsic, MemorySpan, Name, ValueRep,
 };
 use flick_core::types::OpClass;
 #[cfg(feature = "vm-plugins")]
@@ -248,6 +248,9 @@ pub struct Prepared {
     /// Direct 2-argument entry points synthesized from curried `(entry_code, outer_caps)` pairs.
     #[cfg_attr(feature = "vm-plugins", serde(default))]
     pub binary_closures: BTreeMap<(usize, usize), usize>,
+    /// C layouts of the plain-data `@c "struct"` values, from `Program::c_structs`.
+    #[cfg_attr(feature = "vm-plugins", serde(default))]
+    pub c_structs: Vec<CStructLayout>,
     #[cfg_attr(feature = "vm-plugins", serde(skip))]
     pub flat_tables: FlatPreparedTables,
 }

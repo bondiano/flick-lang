@@ -109,7 +109,33 @@ inductive ObjKind where
   | free
   deriving DecidableEq, Repr, BEq
 
-/-- Inline / cold payload stored at a flat word slot `p`. -/
+/-- How a C struct appears as a Flick value (Rust `CKind`), with its tag or
+shape interned. A tagged-record struct is the record inside a tagged wrapper. -/
+inductive CKind where
+  | tagged (tagId : Nat)
+  | taggedRecord (shapeId : Nat)
+  | record (shapeId : Nat)
+  deriving DecidableEq, Repr
+
+mutual
+  /-- A C field type: a scalar `CField`, or a nested struct stored inline. -/
+  inductive CTy where
+    | scalar (f : CField)
+    | nested (layout : CLay)
+
+  /-- A C layout resolved for the Engine heap (Rust `CLayout`): fields in
+  value order, each at its byte offset, nested layouts resolved. -/
+  structure CLay where
+    kind : CKind
+    size : Nat
+    fields : List (Nat × CTy)
+end
+
+deriving instance Repr for CTy, CLay
+
+/-- Inline / cold payload stored at a flat word slot `p`. A `cStruct` is a
+plain-data C struct (Rust `CStructData`): its C bytes, and per field the owned
+heap object of a field a register cannot hold unboxed, else `unit`. -/
 inductive FlatPayload where
   | i64 (v : Int)
   | u64 (v : Nat)
@@ -120,6 +146,7 @@ inductive FlatPayload where
   | aggregate (tagId : Nat) (ordCount : Nat) (fields : List FlatVal)
   | reuseToken (kind : ReuseKind) (cap : Nat) (layout : Option CellLayout)
   | cold (obj : HeapObj)
+  | cStruct (layout : CLay) (bytes : List UInt8) (boxed : List FlatVal)
   deriving Repr
 
 /-- Flat heap slot holding a compact 2-word-equivalent header (`kind`, `rc`) and payload. -/
@@ -180,6 +207,7 @@ def FlatPayload.children : FlatPayload → List FlatVal
   | .record _ fs => fs
   | .closure _ cs => cs
   | .aggregate _ _ fs => fs
+  | .cStruct _ _ boxed => boxed
   | _ => []
 
 def FlatHeap.dropVal (fuel : Nat) (h : FlatHeap) : FlatVal → FlatHeap

@@ -192,6 +192,7 @@ pub(super) fn synthesize_scalar_arg_fn(
                         Instr::Record {
                             dst: *dst,
                             fields: fields.clone(),
+                            rep: ValueRep::Cell,
                         },
                         base.spans[pc],
                     )];

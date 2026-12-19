@@ -251,6 +251,8 @@ pub enum Instr {
     Record {
         dst: usize,
         fields: Vec<(String, usize)>,
+        /// `ValueRep::CStruct` for the record of a plain-data `@c "struct"`.
+        rep: ValueRep,
     },
     Field {
         site: usize,

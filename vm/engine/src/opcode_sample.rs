@@ -188,6 +188,7 @@ impl InstrKind {
             Self::Record => Instr::Record {
                 dst,
                 fields: vec![("x".into(), s1)],
+                rep: ValueRep::Cell,
             },
             Self::Field => Instr::Field {
                 site: idx(8),
