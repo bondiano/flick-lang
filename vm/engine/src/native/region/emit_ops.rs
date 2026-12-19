@@ -20,10 +20,9 @@ use super::emit_ops_data::{
     emit_construct, emit_field, emit_field_slot, emit_project, emit_record,
 };
 use super::emit_ops_match::{emit_dictionary, emit_match_flag, emit_method};
-use super::emit_ops_seq::{
-    emit_list_get_branch, emit_seq_next, emit_seq_open, emit_string_char_code_at_branch,
-};
+use super::emit_ops_seq::{emit_list_get_branch, emit_seq_next, emit_seq_open};
 use super::emit_ops_seq_branch::emit_seq_next_branch;
+use super::emit_ops_str_read::emit_string_read_branch;
 #[cfg(all(
     feature = "vm-plugins",
     feature = "native-regions",
@@ -148,12 +147,13 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             none_pc,
         } => emit_list_get_branch(em, *dst, *index, *list, *some_pc, *none_pc),
         Instr::StringCharCodeAtBranch {
+            kind,
             dst,
             index,
             string,
             some_pc,
             none_pc,
-        } => emit_string_char_code_at_branch(em, *dst, *index, *string, *some_pc, *none_pc),
+        } => emit_string_read_branch(em, *kind, *dst, *index, *string, *some_pc, *none_pc),
         Instr::CompareOrdBranch {
             left,
             right,

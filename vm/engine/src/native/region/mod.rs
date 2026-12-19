@@ -40,6 +40,8 @@ mod emit_ops_seq;
 #[cfg(feature = "wasm-region-emit")]
 mod emit_ops_seq_branch;
 #[cfg(feature = "wasm-region-emit")]
+mod emit_ops_str_read;
+#[cfg(feature = "wasm-region-emit")]
 mod emit_ops_switch;
 #[cfg(feature = "wasm-region-emit")]
 mod facts;
