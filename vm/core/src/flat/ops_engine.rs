@@ -66,7 +66,8 @@ impl FlatHeap {
         }
         fields.extend(dicts);
         match rep {
-            ValueRep::Cell => {
+            // a C struct is a tagged object on this heap
+            ValueRep::Cell | ValueRep::CStruct(_) => {
                 if layout.is_some() {
                     let val = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
                     self.set_layout(val, layout);

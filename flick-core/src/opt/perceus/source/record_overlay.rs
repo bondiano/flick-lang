@@ -106,7 +106,7 @@ impl Lower<'_> {
                 rebuilt.push((label.clone(), val));
             }
             flick_ir::sort_by_utf16(&mut rebuilt, |(name, _)| name);
-            let res = block.emit(Operation::Record { fields: rebuilt }, span)?;
+            let res = block.emit(Operation::Record { fields: rebuilt, rep: ValueRep::Cell }, span)?;
             block.record_ownership(
                 res,
                 &flick_ir::OwnershipEvidence {

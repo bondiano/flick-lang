@@ -53,7 +53,7 @@ def evalPoolNode : Nat → List BPoolEntry → Heap → Nat → Option (Heap × 
                   (evalVals h1 dicts).map fun (h2, dvs) =>
                     match rep with
                     | .aggregate => (h2, .agg tag fvs.length (fvs ++ dvs))
-                    | .cell => h2.alloc (.tagged tag fvs.length (fvs ++ dvs) layout)
+                    | .cell | .cStruct _ => h2.alloc (.tagged tag fvs.length (fvs ++ dvs) layout)
           | .record fields =>
               (evalRec h fields).map fun (h1, fs) => h1.alloc (.record fs)
 
