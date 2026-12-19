@@ -58,6 +58,29 @@ impl SyntaxKind {
         )
     }
 
+    /// Assignment operator tokens (`=` and compound `+=`, `-=`, `*=`, `/=`, `%=`, `++=`).
+    pub fn is_assign_op(self) -> bool {
+        use SyntaxKind as K;
+        matches!(
+            self,
+            K::Eq | K::PlusEq | K::MinusEq | K::StarEq | K::SlashEq | K::PercentEq | K::PlusPlusEq
+        )
+    }
+
+    /// Underlying binary operator of a compound assignment token, or `None` for plain `=`.
+    pub fn compound_base_op(self) -> Option<SyntaxKind> {
+        use SyntaxKind as K;
+        Some(match self {
+            K::PlusEq => K::Plus,
+            K::MinusEq => K::Minus,
+            K::StarEq => K::Star,
+            K::SlashEq => K::Slash,
+            K::PercentEq => K::Percent,
+            K::PlusPlusEq => K::PlusPlus,
+            _ => return None,
+        })
+    }
+
     /// Binary operator tokens of the fixed operator table.
     pub fn is_binary_op(self) -> bool {
         self.binding_power().is_some()
@@ -120,6 +143,12 @@ pub fn describe(kind: SyntaxKind) -> &'static str {
         K::Colon => "`:`",
         K::Dot => "`.`",
         K::Eq => "`=`",
+        K::PlusEq => "`+=`",
+        K::MinusEq => "`-=`",
+        K::StarEq => "`*=`",
+        K::SlashEq => "`/=`",
+        K::PercentEq => "`%=`",
+        K::PlusPlusEq => "`++=`",
         K::Arrow => "`->`",
         K::LArrow => "`<-`",
         K::Question => "`?`",

@@ -178,6 +178,12 @@ syntax_kinds! {
         DotDotLt,
         DotDotDot,
         Eq,
+        PlusEq,
+        MinusEq,
+        StarEq,
+        SlashEq,
+        PercentEq,
+        PlusPlusEq,
         Arrow,
         FatArrow,
         /// `<-` of a `do` binding.

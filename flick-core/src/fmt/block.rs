@@ -172,7 +172,11 @@ impl<'a> Printer<'a> {
         }
         let a = self.a;
         let block = node_position(n, K::Block).or_else(|| node_position(n, K::TypeBlock));
-        let (Some(eq), Some(block)) = (position(n, K::Eq), block) else {
+        let assign_pos = n
+            .children
+            .iter()
+            .position(|e| matches!(e, Element::Token(t) if t.kind.is_assign_op()));
+        let (Some(eq), Some(block)) = (assign_pos, block) else {
             return self.generic(n);
         };
         let head = self.elements(n, &n.children[..=eq]);

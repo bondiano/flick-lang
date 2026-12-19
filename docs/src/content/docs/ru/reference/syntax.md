@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "fdbb694ba92799c9"
+source_hash: "6052b87cd476441f"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -139,7 +139,7 @@ let examples =
 ### Операторы и пунктуация
 
 ```text
-( ) [ ] { } , ; : . .. ..< = -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -938,9 +938,10 @@ save_with :
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | name "=" block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"

@@ -81,8 +81,15 @@ let greet maybe_user =
 ## Variables
 
 `let mut name = value` declares a variable of the function whose block holds
-it, and `name = value`, a statement of type `Unit`, assigns it. A read sees
-the last value assigned before it; a value read earlier stays as it was.
+it, and `name = value`, a statement of type `Unit`, assigns it. Compound
+assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`) updates a `let mut` variable
+or a mutable local-storage field (`rec.field += value`) in place. On a field
+target, the receiver expression is evaluated once before reading the current
+field value and evaluating the right-hand side; if the right-hand side fails,
+the target is left unchanged. Compound assignment is rejected on `atomic`
+storage fields (which are non-atomic read-modify-writes) and on `let lazy mut`
+bindings (`FLICK-T069`). A read sees the last value assigned before it; a value
+read earlier stays as it was.
 
 ```flick
 clamp : Int -> Int -> Int -> Int

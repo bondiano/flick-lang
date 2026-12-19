@@ -1,0 +1,99 @@
+// Compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`) on `let mut` and mutable storage fields (#2281).
+module App.CompoundAssign exposing (..)
+
+import Numeric exposing (Numeric)
+
+linear type Ticket = Ticket Int
+
+type alias Counter = { mut total : Int; mut log : String; mut items : List Int }
+
+type alias LabelRec = { mut echo : Int; mut todo : Int }
+
+arith_all : Int -> Int
+let arith_all start =
+  let mut n = start
+  n += 10
+  n -= 3
+  n *= 4
+  n /= 2
+  n %= 11
+  n
+
+other_nums : Float -> BigInt -> Int64 -> (Float, BigInt, Int64)
+let other_nums f b i =
+  let mut fx = f
+  let mut bx = b
+  let mut ix = i
+  fx += 1.5
+  fx *= 2.0
+  bx += 100n
+  bx -= 1n
+  ix += 5i64
+  ix %= 3i64
+  (fx, bx, ix)
+
+concat_ops : String -> List Int -> (String, List Int)
+let concat_ops s xs =
+  let mut text = s
+  let mut list = xs
+  text ++= "!"
+  text ++= "?"
+  list ++= [4, 5]
+  (text, list)
+
+generic_numeric : Numeric a => a -> a -> a
+let generic_numeric a b =
+  let mut acc = a
+  acc += b
+  acc -= a
+  acc
+
+linear_list_concat : List Ticket -> List Ticket -> List Ticket
+let linear_list_concat xs ys =
+  let mut acc = xs
+  acc ++= ys
+  acc
+
+braced_branch_not_record : Bool -> Int
+let braced_branch_not_record flag =
+  let mut x = 1
+  if flag then { x += 2 }
+  x
+
+contextual_names : Unit -> Int
+let contextual_names () =
+  let mut loop = 1
+  let mut result = 2
+  loop += 3
+  result += loop
+  result
+
+keyword_field_labels : Unit -> Int
+let keyword_field_labels () = mut s {
+  let box : Local s LabelRec = { echo = 1; todo = 2 }
+  box.echo += 3
+  box.todo += box.echo
+  box.todo
+}
+
+multiline_rhs : Int -> Int
+let multiline_rhs a =
+  let mut total = a
+  total += 1 + 2
+  total
+
+local_storage_compound : Unit -> (Int, String, List Int)
+let local_storage_compound () = mut s {
+  let c : Local s Counter = { total = 1; log = "a"; items = [1] }
+  c.total += 4
+  c.total *= 3
+  c.log ++= "b"
+  c.items ++= [2, 3]
+  (c.total, c.log, c.items)
+}
+
+owned_compound : Owned Counter ->{} (Int, String)
+let owned_compound box =
+  box.total += 5
+  box.log ++= "!"
+  (box.total, box.log)
