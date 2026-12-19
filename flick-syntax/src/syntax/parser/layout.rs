@@ -1,6 +1,8 @@
 //! Block, brace, and delimited layout combinators for [`Parser`].
 
-use super::{Ctx, K, Parser, RawToken, SyntaxKind, Tok, codes};
+use std::mem;
+
+use super::{Ctx, K, Parser, RawToken, Rest, Sep, SyntaxKind, Tok, codes};
 
 #[inline]
 fn char_width(slice: &str) -> u32 {
@@ -75,7 +77,7 @@ pub(super) fn collect_tokens(text: &str, raw: &[RawToken]) -> Vec<Tok> {
                     col += char_width(token);
                 }
             }
-            K::StringStart | K::StringMid | K::StringEnd => {
+            K::StringStart | K::StringMid | K::StringEnd | K::Char => {
                 col += char_width(&text[t.start as usize..t.end as usize]);
             }
             _ => {
@@ -96,7 +98,93 @@ pub(super) fn collect_tokens(text: &str, raw: &[RawToken]) -> Vec<Tok> {
     toks
 }
 
-impl Parser<'_> {
+impl<'t> Parser<'t> {
+    /// Statements separated by line breaks at the block column, or by `;` in
+    /// braces. `glue` lets an item start without a separator (e.g. SQL clauses).
+    pub(super) fn items(&mut self, item: fn(&mut Self), braces: bool, glue: fn(&Self) -> bool) {
+        self.items_with_stop(item, braces, glue, |_| false);
+    }
+
+    pub(super) fn items_with_stop(
+        &mut self,
+        item: fn(&mut Self),
+        braces: bool,
+        glue: fn(&Self) -> bool,
+        stop: fn(&Self) -> bool,
+    ) {
+        let rest = Rest {
+            start: self.pos,
+            item,
+            braces,
+            glue,
+            stop,
+        };
+        self.items_from(rest, true);
+    }
+
+    /// The items of `rest` from here; `may_start` when the first needs no
+    /// separator before it. Whether there was one.
+    pub(super) fn items_from(&mut self, mut rest: Rest<'t>, mut may_start: bool) -> bool {
+        let Rest {
+            item,
+            braces,
+            glue,
+            stop,
+            ..
+        } = rest;
+        let outer_rest = self.rest;
+        let mut any = false;
+        let mut item_failed = false;
+        loop {
+            if braces && self.raw().kind == K::RBrace {
+                break;
+            }
+            if stop(self) {
+                break;
+            }
+            match self.sep() {
+                Some(Sep::End) => break,
+                Some(Sep::Next) => self.sep_taken = Some(self.pos),
+                None if may_start || glue(self) => {}
+                // the closer belongs to an enclosing bracket
+                None if self.raw().kind.is_closer() && self.in_brackets() => break,
+                // a `;` after a block on its own lines ends that block and
+                // separates the items of the braces around it
+                None if !braces && self.raw().kind == K::Semi && self.in_brackets() => break,
+                None => {
+                    if !item_failed {
+                        self.unexpected();
+                    }
+                    self.recover();
+                    continue;
+                }
+            }
+            let before = self.pos;
+            let outer = mem::replace(&mut self.failed, false);
+            rest.start = before;
+            self.rest = Some(rest);
+            item(self);
+            any = true;
+            item_failed = self.failed;
+            self.failed = outer || item_failed;
+            may_start = false;
+            while braces && self.eat(K::Semi) {
+                may_start = true;
+            }
+            if self.pos == before {
+                let t = self.raw();
+                if t.kind == K::Eof || (t.kind.is_closer() && self.in_brackets()) {
+                    break;
+                }
+                let m = self.start();
+                self.bump();
+                self.complete(m, K::Error);
+            }
+        }
+        self.rest = outer_rest;
+        any
+    }
+
     /// Whether a `catch` token starts a new line at the current aligned block
     /// column: used as `glue` in records and foreign metadata where `catch` is
     /// a field or metadata name rather than a postfix handler continuation.
