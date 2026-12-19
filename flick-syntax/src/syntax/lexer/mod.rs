@@ -38,6 +38,7 @@ fn lex_with(text: &str, file: FileId, generated: bool) -> (Vec<RawToken>, Vec<Di
         tokens: Vec::with_capacity(text.len() / 3 + 1),
         errors: Vec::new(),
         holes: Vec::new(),
+        delims: Vec::new(),
     };
     while lexer.pos < lexer.src.len() {
         let start = lexer.pos;
@@ -68,6 +69,8 @@ struct Lexer<'a> {
     /// The `\{…}` of strings open around `pos`, innermost last: how many
     /// `{` each has open, so its own `}` resumes the string.
     holes: Vec<u32>,
+    /// Open `(`, `[`, `{` delimiters around `pos`, innermost last.
+    delims: Vec<u8>,
 }
 
 fn offset(n: usize) -> u32 {
@@ -292,10 +295,25 @@ impl Lexer<'_> {
         }
     }
 
+    fn pop_delim(&mut self, open: u8) {
+        if let Some(i) = self.delims.iter().rposition(|&d| d == open) {
+            self.delims.truncate(i);
+        }
+    }
+
     fn symbol(&mut self, start: usize) -> SyntaxKind {
         use SyntaxKind as K;
         if let Some((len, kind)) = self.punct() {
             self.pos += len;
+            match kind {
+                K::LParen => self.delims.push(b'('),
+                K::LBracket => self.delims.push(b'['),
+                K::LBrace => self.delims.push(b'{'),
+                K::RParen => self.pop_delim(b'('),
+                K::RBracket => self.pop_delim(b'['),
+                K::RBrace => self.pop_delim(b'{'),
+                _ => {}
+            }
             if let Some(open) = self.holes.last_mut() {
                 match kind {
                     K::LBrace => *open += 1,
@@ -344,9 +362,14 @@ impl Lexer<'_> {
             let rest = self.text[self.pos..].trim_start_matches(' ');
             return rest.starts_with(':') && !rest.starts_with("::");
         }
+        let line_begin = bytes[..start]
+            .iter()
+            .rposition(|&b| b == b'\n')
+            .map_or(0, |i| i + 1);
         // the debugging keywords stay usable as labels: `{ echo = … }`,
         // `(make ()).echo`, the accessor `.echo` and the optional step
-        // `.?echo`, but not after the dots of a range (`0..echo x`)
+        // `.?echo`, but not after the dots of a range (`0..echo x`) nor in
+        // parenthesized type annotations `(todo : Int)` or GADT fields
         if matches!(word, "todo" | "echo") {
             let dot =
                 |at: usize| at >= 1 && bytes[at - 1] == b'.' && (at == 1 || bytes[at - 2] != b'.');
@@ -354,19 +377,27 @@ impl Lexer<'_> {
                 return true;
             }
             let rest = self.text[self.pos..].trim_start_matches(' ');
-            if rest.starts_with(':') && !rest.starts_with("::")
-                || rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>")
-            {
+            if rest.starts_with('=') && !rest.starts_with("==") && !rest.starts_with("=>") {
                 return true;
             }
+            if rest.starts_with(':') && !rest.starts_with("::") {
+                let in_braces = self.delims.last() == Some(&b'{');
+                let indented_line_start =
+                    self.delims.is_empty() && bytes[line_begin..start].iter().all(|&b| b == b' ');
+                if in_braces || indented_line_start {
+                    return true;
+                }
+            }
         }
-        let line_begin = bytes[..start]
-            .iter()
-            .rposition(|&b| b == b'\n')
-            .map_or(0, |i| i + 1);
         let mut before = self.text[line_begin..start].split_whitespace();
         let Some(last) = before.next_back() else {
             return false;
+        };
+        let is_let_excluded = |w: &str| {
+            matches!(
+                w,
+                "rec" | "assert" | "mut" | "lazy" | "catch" | "true" | "false"
+            )
         };
         match last {
             "foreign" => {
@@ -379,15 +410,14 @@ impl Lexer<'_> {
                         });
                 !foreign_preamble
             }
-            "pure" | "sync" | "async" | "effect" => before.next_back() == Some("foreign"),
-            "let" => {
-                before.next_back().is_none()
-                    && !matches!(word, "rec" | "assert" | "mut" | "lazy" | "catch")
+            "pure" | "sync" | "async" | "effect" | "blocked" => {
+                before.next_back() == Some("foreign")
             }
+            "let" => before.next_back().is_none() && !is_let_excluded(word),
             "rec" | "lazy" => {
                 before.next_back() == Some("let")
                     && before.next_back().is_none()
-                    && !matches!(word, "rec" | "assert" | "mut" | "lazy" | "catch")
+                    && !is_let_excluded(word)
             }
             "mut" => {
                 let is_let_head = match before.next_back() {
@@ -397,7 +427,7 @@ impl Lexer<'_> {
                     }
                     _ => false,
                 };
-                is_let_head && !matches!(word, "rec" | "assert" | "mut" | "lazy" | "catch")
+                is_let_head && !is_let_excluded(word)
             }
             _ => false,
         }
@@ -504,7 +534,13 @@ fn char_literal_end(text: &str, start: usize) -> Option<usize> {
     let body_end = match first {
         '\'' | '\n' | '\r' => return None,
         '\\' => match chars.next()? {
-            (i, 'u') if rest[i + 1..].starts_with('{') => i + 1 + rest[i + 1..].find('}')? + 1,
+            (i, 'u') if rest[i + 1..].starts_with('{') => {
+                let close = rest[i + 1..].find('}')?;
+                if rest[i + 1..i + 1 + close].contains(['\n', '\r']) {
+                    return None;
+                }
+                i + 1 + close + 1
+            }
             (i, c) if c != '\n' => i + c.len_utf8(),
             _ => return None,
         },

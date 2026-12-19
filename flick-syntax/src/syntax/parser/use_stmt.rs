@@ -5,10 +5,10 @@
 use super::{K, Parser, Rest, expr, pattern};
 use crate::diagnostics::codes;
 
-/// Whether a `use` statement starts here: the word `use`, then `<-` before
-/// the statement ends. Without the arrow `use` is a name, as in `use x`.
+/// Whether a `use` statement starts here: the word `use`, then patterns and
+/// `<-` before the statement ends. Without the arrow `use` is a name, as in `use x`.
 pub(super) fn at_use(p: &Parser) -> bool {
-    p.at_word("use") && expr::ahead(p, K::LArrow)
+    p.at_word("use") && expr::pattern_arrow_ahead(p, p.pos + 1, expr::ArrowPatternMode::Use)
 }
 
 /// `use p … <- e`, then the rest of the items of its block in a `Block`.

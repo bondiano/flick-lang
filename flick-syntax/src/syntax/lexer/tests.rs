@@ -462,3 +462,59 @@ fn placeholder_spans_survive_unicode_and_crlf() {
     assert!(tokens.contains(&(K::Placeholder, "_1")));
     assert_eq!(errors, ["FLICK-S020 _01"]);
 }
+
+#[test]
+fn boolean_literals_stay_keywords_in_let_patterns() {
+    for (src, word, expected) in [
+        ("let true = ok else 0", "true", K::TrueKw),
+        ("let false = ok else 0", "false", K::FalseKw),
+        ("let mut true = ok", "true", K::TrueKw),
+        ("let lazy false = ok", "false", K::FalseKw),
+        ("let rec true = ok", "true", K::TrueKw),
+        ("foreign blocked with \"reason\"", "with", K::Ident),
+    ] {
+        let (tokens, errors) = kinds(src);
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        let token = tokens
+            .iter()
+            .find(|(_, text)| *text == word)
+            .expect("word token");
+        assert_eq!(*token, (expected, word), "{src}");
+    }
+}
+
+#[test]
+fn debugging_keywords_stay_keywords_in_annotations_and_gadt_fields() {
+    for (src, word, expected) in [
+        ("(todo : Int)", "todo", K::TodoKw),
+        ("(echo : Int -> Int)", "echo", K::EchoKw),
+        ("(\n  todo : Int\n)", "todo", K::TodoKw),
+        ("{ x = (todo : Int) }", "todo", K::TodoKw),
+        ("type Expr a = | Wip todo : Expr Int", "todo", K::TodoKw),
+        ("type Expr a = | Wip Int todo : Expr Int", "todo", K::TodoKw),
+        ("{ todo : Float }", "todo", K::Ident),
+        ("{ a : Int; todo : Float }", "todo", K::Ident),
+        ("{ mut todo : Float }", "todo", K::Ident),
+        ("{ atomic todo : Float }", "todo", K::Ident),
+        ("{ @skip todo : Float }", "todo", K::Ident),
+        ("{\n  todo : Float\n}", "todo", K::Ident),
+        ("class C a =\n  todo : a -> a", "todo", K::Ident),
+    ] {
+        let (tokens, errors) = kinds(src);
+        assert!(errors.is_empty(), "{src}: {errors:?}");
+        let token = tokens
+            .iter()
+            .find(|(_, text)| *text == word)
+            .expect("word token");
+        assert_eq!(*token, (expected, word), "{src}");
+    }
+}
+
+#[test]
+fn unclosed_unicode_char_escape_does_not_cross_lines() {
+    let (tokens, _) = kinds("'\\u{61\n}'");
+    assert!(
+        tokens.iter().all(|(kind, _)| *kind != K::Char),
+        "{tokens:?}"
+    );
+}
