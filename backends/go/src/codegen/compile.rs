@@ -9,10 +9,11 @@ use flick_backend_support::opt::{TransientCaps, TransientPlan};
 use flick_backend_support::ownership::ModuleOwnershipPlan;
 use flick_backend_support::reach::{self, Key};
 use flick_backend_support::suites::suite_name;
-use flick_ir::{Expr, ExprKind, ItemKind, Module};
+use flick_ir::{ItemKind, Module};
 use flick_pretty::{Document, DocumentArena, Documentable};
 
-use super::file_emit::{InitMode, finish_output, main_run_call, root_keys};
+use super::const_inline::inline_value_hoisted_constants;
+use super::file_emit::{InitMode, finish_output, root_keys};
 use super::layout::{call, list};
 use super::main_file::item_order;
 use super::order::{
@@ -21,6 +22,7 @@ use super::order::{
 };
 use super::shape::Shape;
 use super::single_fiber::is_single_fiber_program;
+use super::sources::build_entry_file;
 use super::{
     Gen, Input, Output, RefSync, Unsupported, adt_derive, foreign_sig, go_type, names, own,
 };
@@ -101,89 +103,6 @@ fn go_with_mode(input: &Input, specialized: bool) -> Output {
         a,
         (start, slice::from_ref(&entry), specialized),
     )
-}
-
-/// Inlines optimizer-hoisted `$c_*` constants whose Go representation is already
-/// an allocation-free stack value (`Opt` or closed value `Adt`), keeping
-/// heap-allocated `*flickrt.Data` constants hoisted as package variables.
-fn inline_value_hoisted_constants<'a>(
-    module: &'a Module,
-    lang: &flick_backend_support::Known<'_>,
-    decls: &go_type::TypeDecls<'_>,
-) -> Cow<'a, Module> {
-    let mut inlinable: HashMap<&str, &Expr> = HashMap::new();
-    for item in &module.items {
-        if let ItemKind::Value {
-            name,
-            dicts,
-            ty,
-            body,
-            ..
-        } = &item.kind
-            && name.starts_with("$c_")
-            && dicts.is_empty()
-            && match go_type::GoType::of(lang, decls, ty.as_deref().or(body.ty.as_deref())) {
-                Some(go_type::GoType::Opt(_)) => true,
-                Some(go_type::GoType::Adt(s)) => {
-                    !s.is_pointer() || matches!(body.kind, ExprKind::Con(_))
-                }
-                _ => false,
-            }
-        {
-            inlinable.insert(name.as_str(), body);
-        }
-    }
-    if inlinable.is_empty() {
-        return Cow::Borrowed(module);
-    }
-    let replacements: HashMap<String, Expr> = inlinable
-        .into_iter()
-        .map(|(k, v)| (k.to_owned(), v.clone()))
-        .collect();
-    let mod_name = module.name.clone();
-    let mut cloned = module.clone();
-    for item in &mut cloned.items {
-        match &mut item.kind {
-            ItemKind::Value { name, body, .. } => {
-                if !replacements.contains_key(name) {
-                    replace_local_globals(body, &mod_name, &replacements);
-                }
-            }
-            ItemKind::Destructure { body, .. } => {
-                replace_local_globals(body, &mod_name, &replacements);
-            }
-            ItemKind::Instance { methods, .. } => {
-                for (_, m) in methods {
-                    replace_local_globals(m, &mod_name, &replacements);
-                }
-            }
-            ItemKind::Foreign(f) => {
-                if let Some(catch) = &mut f.catch {
-                    replace_local_globals(catch, &mod_name, &replacements);
-                }
-            }
-            ItemKind::Constructor(_) | ItemKind::Service { .. } => {}
-        }
-    }
-    Cow::Owned(cloned)
-}
-
-fn replace_local_globals(e: &mut Expr, module: &str, replacements: &HashMap<String, Expr>) {
-    if let ExprKind::Global {
-        module: m, name, ..
-    } = &e.kind
-        && m == module
-        && let Some(val) = replacements.get(name)
-    {
-        let mut copy = val.clone();
-        copy.span = e.span;
-        if copy.ty.is_none() {
-            copy.ty.clone_from(&e.ty);
-        }
-        *e = copy;
-        return;
-    }
-    e.each_child_mut(&mut |c| replace_local_globals(c, module, replacements));
 }
 
 /// What a test program runs: `flickrt.RunTests` on the `tests` of each suite.
@@ -441,6 +360,15 @@ fn emit_all_modules(
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum CompileTarget<'a> {
+    Main {
+        start: Document<'a>,
+        roots: &'a [String],
+    },
+    Sources,
+}
+
 /// The program of the items `roots` reach, whose `main.go`, of documents
 /// of `a`, initializes the modules of `roots` and runs `start`.
 fn compile<'a>(
@@ -449,10 +377,33 @@ fn compile<'a>(
     decls: &go_type::TypeDecls<'_>,
     index: &HashMap<Key, (usize, usize)>,
     a: &'a DocumentArena<'a>,
-    (start, roots, specialized): (Document<'a>, &[String], bool),
+    (start, roots, specialized): (Document<'a>, &'a [String], bool),
+) -> Output {
+    let (reached, missing) = reach::reachable(modules, index, &root_keys(input, roots));
+    compile_reached(
+        input,
+        modules,
+        decls,
+        index,
+        a,
+        (reached, missing),
+        CompileTarget::Main { start, roots },
+        specialized,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn compile_reached<'a>(
+    input: &Input,
+    modules: &[&Module],
+    decls: &go_type::TypeDecls<'_>,
+    index: &HashMap<Key, (usize, usize)>,
+    a: &'a DocumentArena<'a>,
+    (reached, missing): (HashSet<(usize, usize)>, Vec<String>),
+    target: CompileTarget<'a>,
+    specialized: bool,
 ) -> Output {
     let mut diagnostics = Vec::new();
-    let (reached, missing) = reach::reachable(modules, index, &root_keys(input, roots));
     for module in missing {
         diagnostics.push(Unsupported::new(format!(
             "the module `{module}` of a package is not available on the go target yet"
@@ -475,10 +426,13 @@ fn compile<'a>(
         own::records(modules, input.lang, decls),
         own::fields(modules, input.lang, decls),
     );
-    let ref_sync = if is_single_fiber_program(input, modules, &reached, specialized) {
-        RefSync::SingleFiber
-    } else {
-        RefSync::Concurrent
+    let ref_sync = match target {
+        CompileTarget::Main { .. }
+            if is_single_fiber_program(input, modules, &reached, specialized) =>
+        {
+            RefSync::SingleFiber
+        }
+        CompileTarget::Main { .. } | CompileTarget::Sources => RefSync::Concurrent,
     };
     let ctx = ModuleEmitCtx {
         input,
@@ -502,7 +456,6 @@ fn compile<'a>(
     let mut sources = BTreeMap::new();
     let mut go_imports = BTreeSet::new();
     let mut list_conversions = Vec::new();
-    // the modules each module's initialization reads
     let mut deps: HashMap<String, BTreeSet<String>> = HashMap::new();
     let mut has_init: HashSet<String> = HashSet::new();
     let mut type_shapes = TypeShapes::default();
@@ -521,24 +474,24 @@ fn compile<'a>(
     }
     list_conversions.sort();
     list_conversions.dedup();
-    let run = main_run_call(
+    let entry_file = build_entry_file(
         a,
+        input,
         modules,
         &shapes,
         index,
         &reached,
         &skipped_instance_dicts,
         item_initializers,
-        roots,
         &deps,
         &has_init,
-        start,
+        target,
     );
     finish_output(
         a,
         modules,
         &reached,
-        run,
+        entry_file,
         files,
         sources,
         type_shapes,

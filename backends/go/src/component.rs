@@ -72,6 +72,19 @@ fn go_options() -> Vec<OptionDescriptor> {
             choices: vec!["app".into(), "library".into()],
             verbs: vec![Verb::Build],
         },
+        OptionDescriptor {
+            parameter: Parameter {
+                name: "sources-only".into(),
+                kind: ValueKind::Flag,
+                multiple: false,
+                required: false,
+                help: "Emit Go source files without running `go build` (also works for library projects without a `main` entry).".into(),
+            },
+            default: Some("false".into()),
+            implicit_value: None,
+            choices: vec![],
+            verbs: vec![Verb::Build],
+        },
     ]
 }
 
