@@ -46,6 +46,8 @@ struct Records {
     misses: Vec<String>,
     /// Each cache entry or stored object refused as damaged, and why.
     rejected: Vec<String>,
+    /// What the remote store refused or why it stopped being asked.
+    remote: Vec<String>,
 }
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -60,6 +62,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     reasons: Vec::new(),
     misses: Vec::new(),
     rejected: Vec::new(),
+    remote: Vec::new(),
 });
 
 fn records() -> MutexGuard<'static, Records> {
@@ -137,6 +140,10 @@ impl<S: Subscriber> Layer<S> for Collect {
                 ..
             } => records.rejected.push(rejected),
             Fields {
+                remote: Some(remote),
+                ..
+            } => records.remote.push(remote),
+            Fields {
                 module: Some(module),
                 reason: Some(reason),
                 ..
@@ -177,6 +184,7 @@ struct Fields {
     stage: Option<String>,
     miss: Option<String>,
     rejected: Option<String>,
+    remote: Option<String>,
     module: Option<String>,
     reason: Option<String>,
     message: Option<String>,
@@ -207,6 +215,7 @@ impl Visit for Fields {
             "stage" => &mut self.stage,
             "miss" => &mut self.miss,
             "rejected" => &mut self.rejected,
+            "remote" => &mut self.remote,
             "module" => &mut self.module,
             "reason" => &mut self.reason,
             "message" => &mut self.message,
@@ -230,6 +239,7 @@ struct Report {
     reasons: Vec<(String, String)>,
     misses: Vec<String>,
     rejected: Vec<String>,
+    remote: Vec<String>,
 }
 
 impl Report {
@@ -268,6 +278,7 @@ impl Report {
             reasons: records.reasons,
             misses: records.misses,
             rejected: records.rejected,
+            remote: records.remote,
         }
     }
 
@@ -327,6 +338,9 @@ impl Report {
         for rejected in &self.rejected {
             let _ = writeln!(out, "Rejected as damaged: {rejected}");
         }
+        for remote in &self.remote {
+            let _ = writeln!(out, "Remote store: {remote}");
+        }
         out
     }
 
@@ -355,6 +369,7 @@ impl Report {
                 .collect::<Vec<_>>(),
             "cache-misses": self.misses,
             "rejected": self.rejected,
+            "remote-store": self.remote,
         });
         format!("{event}\n")
     }
@@ -372,6 +387,7 @@ fn collected() -> Records {
         reasons: Vec::new(),
         misses: Vec::new(),
         rejected: Vec::new(),
+        remote: Vec::new(),
     };
     mem::replace(&mut *records(), empty)
 }
@@ -435,6 +451,7 @@ mod tests {
             ],
             misses: vec!["`config` differs".to_owned()],
             rejected: vec!["build-artifacts-cbor-v1 a.entry: shorter than its checksum".to_owned()],
+            remote: vec!["unreachable: timed out; asked nothing more".to_owned()],
         };
         let report = Report::of(records, at(7));
         assert_eq!(
@@ -456,6 +473,7 @@ Module cache: 1 reused, 0 taken from the store, 2 checked
   C: import A ← source
 Build cache missed: `config` differs
 Rejected as damaged: build-artifacts-cbor-v1 a.entry: shorter than its checksum
+Remote store: unreachable: timed out; asked nothing more
 "
         );
         let json: serde_json::Value = serde_json::from_str(&report.json()).expect("one object");
@@ -485,6 +503,7 @@ Rejected as damaged: build-artifacts-cbor-v1 a.entry: shorter than its checksum
             reasons: Vec::new(),
             misses: Vec::new(),
             rejected: Vec::new(),
+            remote: Vec::new(),
         };
         let report = Report::of(records, began + Duration::from_millis(1));
         assert_eq!(
