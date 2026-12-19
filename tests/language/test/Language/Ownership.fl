@@ -1,6 +1,6 @@
 // Ownership runtime contracts: typestate recovery, one-shot tasks and lazy cells,
-// defer/errdefer cleanup handoff, bounded synchronous borrows, owned channels,
-// and one-shot fibers.
+// defer/errdefer cleanup handoff, owner handoffs, bounded synchronous borrows,
+// owned channels, and one-shot fibers.
 module Language.Ownership exposing (tests)
 
 import Test
@@ -75,6 +75,27 @@ let read_id_local loc = loc.id
 
 read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
 let read_count_local loc = loc.count
+
+// --- Handoffs of an exclusive owner ---
+
+type alias CounterSlot = { tag : Int; box : Owned Counter }
+
+bump_owned : Owned Counter ->{} Owned Counter
+let bump_owned o =
+  o.count = o.count + 1
+  o
+
+finish_owned : Owned Counter -> Int ->{} Int
+let finish_owned o extra =
+  let n = borrow_owned o read_count_local
+  ignore o
+  n + extra
+
+try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+let try_bump ok o = if ok then Ok (bump_owned o) else Err o
+
+run_once_owned : Once (Unit ->{} Int) ->{} Int
+let run_once_owned f = f ()
 
 tests : List Test.Test
 let tests = [
@@ -195,6 +216,25 @@ let tests = [
       ignore c1
       ignore c2
       Test.check (Test.equal (3, 4, 67, 10, 67) (a, b, c, id1, final_count))
+    }),
+  Test.effect_test
+    "owned handoff through bindings, records, joins and one-shot callables"
+    (task {
+      let a = make_counter 1 0
+      let b = a
+      let first = borrow_owned b bump_local
+      let slot : CounterSlot = { tag = 5; box = b }
+      let { tag; box } = slot
+      let joined = if tag > 0 then bump_owned box else box
+      let recovered =
+        match try_bump false joined with
+        | Ok o -> o
+        | Err o -> o
+      let finish = finish_owned recovered
+      let total = finish 10
+      let c = make_counter 2 3
+      let once = run_once_owned (fun () -> finish_owned (bump_owned c) 0)
+      Test.check (Test.equal (1, 12, 4) (first, total, once))
     }),
   Test.effect_test
     "queue offer_owned, take, closed rejection, and close_drain"

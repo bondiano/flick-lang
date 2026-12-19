@@ -6,7 +6,7 @@
 //! Copied non-overridden slots must satisfy `Dup`; atomic slots copy via
 //! per-slot `SeqCst` atomic loads rather than claiming a multi-slot snapshot.
 
-use super::{Checker, K, Node, Span, StorageShape, Type, codes, slot_parts};
+use super::{Checker, K, Node, ShapeOwner, Span, StorageShape, Type, codes, slot_parts};
 use crate::types::typing::{StorageSpreadInfo, range};
 
 impl Checker<'_> {
@@ -77,6 +77,9 @@ impl Checker<'_> {
             return Type::Error;
         }
         let owner = self.resolve_storage_owner(shape, at, true);
+        if shape.owner == ShapeOwner::Exclusive {
+            self.check_exclusive_fields(&row, items, self.span(operand));
+        }
         let result_ty = expected.unwrap_or(source_ty).clone();
         let region = shape.region().cloned();
         self.check_storage_store(source_ty, region.as_ref(), self.span(operand));

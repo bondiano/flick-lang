@@ -12,13 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use flick_core::diagnostics::Diagnostic;
 use flick_core::repl::{DependentPhrase, IncompatibleDef, ProjectRevision};
 use reedline::ExternalPrinter;
+use serde_json::{Value, json};
 
 use super::engine::{ReloadMode, ReloadOutcome, WatchReloadHandle};
+use super::watch_trace;
 
 /// Default poll interval for `--watch`.
 const POLL_INTERVAL: Duration = Duration::from_millis(80);
@@ -301,16 +303,32 @@ fn watch_loop(
         if current == baseline {
             continue;
         }
+        let detected = Instant::now();
+        watch_trace::emit("detected", || Value::Null);
         // Wait for rapid editor saves to settle.
         let settled = wait_until_settled(stop, paths, current, settle_window);
         if stop.load(Ordering::Acquire) {
             break;
         }
+        watch_trace::phase("debounce", detected, || Value::Null);
         baseline = settled;
-        let Some(event) = WatchEvent::from_outcome(reload(ReloadMode::HotSwap)) else {
+        let outcome = reload(ReloadMode::HotSwap);
+        watch_trace::emit("reloaded", || json!({ "outcome": outcome_name(&outcome) }));
+        let Some(event) = WatchEvent::from_outcome(outcome) else {
             continue;
         };
         publish_watch_event(event, session_epoch, printer, on_event);
+        watch_trace::emit("printed", || Value::Null);
+    }
+}
+
+const fn outcome_name(outcome: &ReloadOutcome) -> &'static str {
+    match outcome {
+        ReloadOutcome::Unchanged => "unchanged",
+        ReloadOutcome::HotSwapped { .. } => "hot-swapped",
+        ReloadOutcome::FullReloaded { .. } => "full-reloaded",
+        ReloadOutcome::NeedsConfirmation { .. } => "needs-confirmation",
+        ReloadOutcome::Error { .. } => "error",
     }
 }
 

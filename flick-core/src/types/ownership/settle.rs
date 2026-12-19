@@ -43,6 +43,7 @@ impl Checker<'_> {
     /// `FLICK-T106`..`FLICK-T110` for any missing `Dup` or `Discard` permission.
     #[allow(clippy::too_many_lines)]
     pub(in crate::types) fn settle_ownership(&mut self) {
+        self.settle_owned_forms();
         if lang::module_of(Lang::Dup).is_none() || lang::module_of(Lang::Discard).is_none() {
             self.cx.ownership.checks.clear();
             return;

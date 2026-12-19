@@ -112,6 +112,7 @@ impl Checker<'_> {
         };
         let ty = self.default_kinds(&ty);
         self.validate_scheme_quantified_constraints(&ty, self.span(node));
+        self.check_owned_payloads(&ty, self.span(node));
         let ty = self.live_scheme(&self.hidden_rows(&ty));
         #[cfg(feature = "ide")]
         self.typing.signature_types.insert(node.range(), ty.clone());
@@ -129,6 +130,7 @@ impl Checker<'_> {
         self.cx.tyvars.truncate(mark);
         let ty = self.default_kinds(&ty);
         self.validate_scheme_quantified_constraints(&ty, self.span(node));
+        self.check_owned_payloads(&ty, self.span(node));
         self.place_qualifiers(&ty)
     }
 

@@ -1,0 +1,203 @@
+// Rejected reuse of exclusive `Owned` storage after a transfer through a
+// binding, destructuring, `let ... else`, a loop, partial application, a
+// one-shot closure, a record or a branch; and `Owned` records that would
+// hold shared mutable storage, built directly, by a spread, by a generic
+// function or named by a written type.
+module App.OwnedMovesFail exposing (..)
+
+type alias Counter = { name : String; mut count : Int }
+
+type alias Slot = { tag : Int; box : Owned Counter }
+
+fresh : String ->{} Owned Counter
+let fresh name = { name = name; count = 0 }
+
+take_owned : Owned Counter ->{} Int
+let take_owned o =
+  o.count = o.count + 1
+  o.count
+
+take_with : Owned Counter -> Int ->{} Int
+let take_with o n = take_owned o + n
+
+run_reusable : (Unit ->{} Int) ->{} Int
+let run_reusable f = f ()
+
+// The original binding is used after the transfer to `b`.
+use_after_binding : Unit ->{} Int
+let use_after_binding () =
+  let a = fresh "a"
+  let b = a
+  take_owned b + take_owned a
+
+// The pattern variable is moved twice after destructuring.
+use_after_destructure : Unit ->{} Int
+let use_after_destructure () =
+  let (o, n) = (fresh "t", 1)
+  let kept = o
+  take_owned kept + take_owned o + n
+
+// `let ... else` moves the scrutinee's owner into the pattern.
+use_after_let_else : Unit ->{} Int
+let use_after_let_else () =
+  let a = fresh "l"
+  let Some o = Some a else 0
+  take_owned o + take_owned a
+
+// An outer owner cannot move inside a loop body.
+move_in_loop : Int ->{} Int
+let move_in_loop n =
+  let a = fresh "w"
+  let mut total = 0
+  let mut i = 0
+  while i < n do {
+    total = total + take_owned a
+    i = i + 1
+  }
+  total
+
+// Partial application moves the owner; the result is one-shot.
+use_after_partial : Unit ->{} Int
+let use_after_partial () =
+  let a = fresh "p"
+  let g = take_with a
+  g 1 + take_owned a
+
+partial_twice : Unit ->{} Int
+let partial_twice () =
+  let g = take_with (fresh "q")
+  g 1 + g 2
+
+// Capturing the owner moves it into a one-shot closure.
+use_after_capture : Unit ->{} Int
+let use_after_capture () =
+  let a = fresh "c"
+  let f () = take_owned a
+  f () + take_owned a
+
+capture_as_reusable : Unit ->{} Int
+let capture_as_reusable () =
+  let a = fresh "r"
+  run_reusable (fun () -> take_owned a)
+
+// Packing moves the owner, and the record keeps the restriction.
+use_after_pack : Unit ->{} Int
+let use_after_pack () =
+  let a = fresh "k"
+  let slot : Slot = { tag = 1; box = a }
+  slot.tag + take_owned a
+
+duplicate_packed : Unit ->{} (Slot, Slot)
+let duplicate_packed () =
+  let slot : Slot = { tag = 1; box = fresh "d" }
+  (slot, slot)
+
+// A branch consumes the owner; the later unconditional use is rejected and
+// points at the move in the branch.
+use_after_branch_move : Bool ->{} Int
+let use_after_branch_move flag =
+  let a = fresh "b"
+  let n = if flag then take_owned a else 0
+  n + take_owned a
+
+use_after_match_move : Option Int ->{} Int
+let use_after_match_move opt =
+  let a = fresh "m"
+  let n =
+    match opt with
+    | Some k -> take_with a k
+    | None -> 0
+  n + take_owned a
+
+// An `Owned` record never holds state another binding can alias, so two
+// aliases cannot be repackaged as one exclusive value.
+type alias Cell = { mut x : Int }
+
+type Boxed = Boxed Cell
+
+pack_alias : Unit ->{} Int
+let pack_alias () =
+  let c : Cell = { x = 1 }
+  let alias = c
+  let o : Owned { mut inner : Cell } = { inner = c }
+  alias.x = 5
+  o.inner.x
+
+spread_override_alias :
+  Owned { mut inner : Cell; mut n : Int } -> Cell ->{} Owned { mut inner : Cell; mut n : Int }
+let spread_override_alias src c = { ...src; inner = c }
+
+spread_shares_inner :
+  Owned { mut inner : Cell; mut n : Int } ->{} Owned { mut inner : Cell; mut n : Int }
+let spread_shares_inner src = { ...src; n = 2 }
+
+fresh_inner_read_out : Unit ->{} Int
+let fresh_inner_read_out () =
+  let o : Owned { mut inner : Cell } = { inner = { x = 1 } }
+  let leak = o.inner
+  leak.x
+
+pack_reachable :
+  List Cell -> Ref Int -> Boxed ->{} Owned { mut cells : List Cell; mut r : Ref Int; boxed : Boxed }
+let pack_reachable cells r boxed = { cells = cells; r = r; boxed = boxed }
+
+// A generic owner cannot be instantiated over shared mutable storage, even
+// through an alias or a function value; a written type cannot form one either.
+type alias Box a = Owned { mut v : a }
+
+wrap : a ->{} Owned { mut v : a }
+let wrap x = { v = x }
+
+box_of : a ->{} Box a
+let box_of x = { v = x }
+
+instantiate_wrap : Cell ->{} Int
+let instantiate_wrap c =
+  let o = wrap c
+  o.v.x
+
+instantiate_alias : Cell ->{} Int
+let instantiate_alias c =
+  let o = box_of c
+  o.v.x
+
+instantiate_function_value : Cell ->{} Int
+let instantiate_function_value c =
+  let f = wrap
+  let o = f c
+  o.v.x
+
+annotated_alias : Unit ->{} Unit
+let annotated_alias () =
+  let b : Box Cell = { v = { x = 1 } }
+  ignore b
+
+//~ FLICK-T106 @31:29-31:30 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @38:32-38:33 `o` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @45:29-45:30 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @54:32-54:33 cannot move `a` of type `Owned Counter` inside a loop; it may run more than once: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @64:20-64:21 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @69:9-69:10 `g` of type `Once (Int ->{} Int)` was already moved and cannot be used again: `Once` is declared `linear` and cannot be duplicated
+//~ FLICK-T106 @76:21-76:22 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T108 @81:17-81:39 closure captures `a` of type `Owned Counter` and can only run once (`Once`), not as a reusable function: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @88:25-88:26 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @93:10-93:14 `slot` of type `Slot` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @101:18-101:19 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T106 @110:18-110:19 `a` of type `Owned Counter` was already moved and cannot be used again: `Owned` is declared `affine` and cannot be duplicated
+//~ FLICK-T117 @122:11-122:37 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @122:42-122:51 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @127:3-127:95 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @128:45-128:54 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @131:3-131:87 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @132:36-132:39 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @136:11-136:37 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @136:42-136:59 an `Owned` record cannot hold field `inner` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @141:3-141:101 an `Owned` record cannot hold field `boxed` of type `Boxed`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @142:38-142:51 an `Owned` record cannot hold field `cells` of type `List Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @142:53-142:58 an `Owned` record cannot hold field `r` of type `Ref Int`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @142:60-142:73 an `Owned` record cannot hold field `boxed` of type `Boxed`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @156:11-156:15 an `Owned` record cannot hold field `v` of type `{ mut x : Int }`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @161:11-161:17 an `Owned` record cannot hold field `v` of type `{ mut x : Int }`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @167:11-167:12 an `Owned` record cannot hold field `v` of type `{ mut x : Int }`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @172:11-172:19 an `Owned` record cannot hold field `v` of type `Cell`: it reaches mutable storage that other bindings can alias
+//~ FLICK-T117 @172:24-172:37 an `Owned` record cannot hold field `v` of type `Cell`: it reaches mutable storage that other bindings can alias

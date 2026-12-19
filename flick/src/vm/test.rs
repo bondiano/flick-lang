@@ -43,6 +43,20 @@ impl TestSetup {
     pub(crate) const fn target(&self) -> &TargetOverride {
         &self.target
     }
+
+    /// Runs only `suites` of the paths asked for; `false` when none is left,
+    /// as no path asked for runs every suite.
+    pub(crate) fn narrow(&mut self, suites: Vec<PathBuf>) -> bool {
+        let wanted = &self.wanted;
+        let kept: Vec<PathBuf> = (suites.into_iter())
+            .filter(|suite| wanted.is_empty() || wanted.contains(suite))
+            .collect();
+        if kept.is_empty() {
+            return false;
+        }
+        self.wanted = kept;
+        true
+    }
 }
 
 /// What a run prints, and whether a test of it failed or was interrupted.
