@@ -150,7 +150,7 @@ pub mod wire;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
-pub use crate::syntax::structure::{ProviderLists, ShortFunctions, Thresholds};
+pub use crate::syntax::structure::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
@@ -519,6 +519,13 @@ fn finish_run_in_mode<'a>(
 ) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     checker.mode = mode;
     checker.top.max_params_by_function = context.max_params_by_function;
+    checker.top.set_exported(
+        interface
+            .exports
+            .iter()
+            .filter(|e| e.entity.module == module.name && e.entity.namespace == Namespace::Value)
+            .map(|e| e.entity.name.clone()),
+    );
     checker
         .classes
         .local
@@ -546,22 +553,7 @@ fn finish_run_in_mode<'a>(
             Vec::new(),
         );
     }
-    for export in &interface.exports {
-        if export.entity.module == module.name
-            && export.entity.namespace == Namespace::Value
-            && !checker.top.has_signature(&export.entity.name)
-            && checker
-                .env
-                .value(&export.entity)
-                .is_some_and(|ty| ty.contains(&mut |part| matches!(part, Type::Exists { .. })))
-        {
-            checker.error(
-                codes::T064,
-                export.at.map_or_else(|| Span::new(module.file, 0, 0), |[start, end]| Span::new(module.file, start, end)),
-                format!("public value `{}` contains an abstract module witness; write an explicit `exists K : Sig. T` signature immediately above its definition", export.entity.name),
-            );
-        }
-    }
+    checker.check_public_witnesses(module.name, interface);
     checker.report_holes();
     checker.record_call_sites();
     checker.discharge_proofs();

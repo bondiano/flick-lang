@@ -1,7 +1,7 @@
 //! Queries over top-level items: signature spans, value lookup, and
 //! unresolved-type checks.
 
-use super::State;
+use super::{State, covers};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
 use crate::source::Span;
@@ -11,6 +11,47 @@ use crate::types::Checker;
 use crate::types::convert::is_type;
 use crate::types::kinds::Kind;
 use crate::types::ty::Type;
+
+impl<'a> Checker<'a> {
+    /// The signature of the top-level declaration around `span`.
+    pub(in crate::types) fn signature_around(&self, span: Span) -> Option<&'a Node> {
+        self.top.items.iter().find_map(|item| {
+            let (start, end) = item.decl.range();
+            (start <= span.start && span.end <= end)
+                .then_some(item.sig)
+                .flatten()
+        })
+    }
+
+    /// The top-level declaration containing `span`: a paired signature and
+    /// definition share one owner, and any other top-level declaration (such
+    /// as a `class`, `instance`, or `type` declaration) owns only itself.
+    pub(in crate::types) fn owner_of(&self, span: Span) -> Option<(u32, u32)> {
+        let within = |node: &Node| {
+            let (start, end) = node.range();
+            (start <= span.start && span.end <= end)
+                || (span.start < self.generated && covers(node, span.start, self.generated))
+        };
+        if let Some(item) = self
+            .top
+            .items
+            .iter()
+            .find(|item| item.sig.is_some_and(within) || within(item.decl))
+        {
+            return Some(item.decl.range());
+        }
+        self.root?
+            .nodes()
+            .find(|node| within(node))
+            .map(Node::range)
+    }
+
+    /// The top-level declaration whose text holds `span`, if any.
+    pub(in crate::types) fn decl_at(&self, span: Span) -> Option<&'a Node> {
+        let inside = |d: &Node| d.range().0 <= span.start && span.end <= d.range().1;
+        (self.top.items.iter()).map(|i| i.decl).find(|d| inside(d))
+    }
+}
 
 impl Checker<'_> {
     /// Where the top-level declaration being checked ends.

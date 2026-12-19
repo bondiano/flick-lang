@@ -22,6 +22,7 @@ mod signatures;
 mod unsigned;
 
 pub(super) use signatures::PendingSignature;
+pub(in crate::types) use unsigned::{UnsignedBody, UnsignedMark};
 
 /// The parts of a `let`.
 pub struct LetParts<'n> {
@@ -275,19 +276,18 @@ impl Checker<'_> {
         if let Some((scheme, explicit)) = signature {
             self.local_signed_let(decl, &parts, &name, at, scheme, explicit);
         } else {
-            if parts.rec {
-                let ty = self.fresh();
-                self.push_local(&name, at, ty);
-            }
-            let ty = self.unsigned(decl, &parts, &name);
-            if parts.rec {
-                self.cx.locals.pop();
-            } else if parts.params.is_empty() && parts.header.is_some() {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.typing
-                    .pending_local_schemes
-                    .push((decl.range(), ty.clone()));
-            }
+            let ty = if parts.rec {
+                self.local_unsigned_rec(decl, &parts, &name, at)
+            } else {
+                let ty = self.unsigned(decl, &parts, &name);
+                if parts.params.is_empty() && parts.header.is_some() {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    self.typing
+                        .pending_local_schemes
+                        .push((decl.range(), ty.clone()));
+                }
+                ty
+            };
             if parts.is_function() || matches!(ty, Type::Forall { .. }) {
                 self.record_ir_local_scheme(decl.range(), &ty);
             }

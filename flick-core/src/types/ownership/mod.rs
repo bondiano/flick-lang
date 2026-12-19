@@ -155,7 +155,7 @@ pub(in crate::types) struct ResumeFrame {
 }
 
 /// Per-item ownership checking state stored inside [`super::ItemCx`].
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(in crate::types) struct State {
     pub states: Vec<MoveState>,

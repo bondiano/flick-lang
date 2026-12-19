@@ -273,7 +273,6 @@ let claim flag n =
     assert_eq!(
         report(unsigned_rejected),
         [
-            "FLICK-T004 `let take_flag flag =\n  let previous = Ref.get flag\n  Ref.set flag (not previous)\n  previous`: function `take_flag` needs a signature right above its `let`",
             "FLICK-T077 `Positive.prove n`: cannot prove the check of `Positive` holds for this value: nothing here establishes `n > 0`; `Positive.parse n` checks it when the program runs"
         ]
     );

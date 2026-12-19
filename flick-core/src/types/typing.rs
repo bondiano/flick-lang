@@ -34,9 +34,11 @@ pub use owner_productivity::{OwnerAbstract, OwnerProductivity, OwnerRawHead};
 mod owners;
 pub use owner_templates::{OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates};
 mod record;
+mod rollback;
 mod stages;
 pub use owners::{ForeignOwnerNode, ForeignOwnerPolicy, Owner, StageKey};
 use owners::{OwnerContext, OwnerStage};
+pub(super) use rollback::TypingMark;
 
 /// A pending constructor use before the module is solved: `(range, ctor_entity, kinded_type_args)`.
 #[cfg(not(target_arch = "wasm32"))]

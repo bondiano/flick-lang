@@ -171,6 +171,7 @@ effect/host_root
 codegen/service_dictionary
 codegen/service_place
 codegen/provider_lists
+codegen/private_recursion
 codegen/scope_run
 codegen/service_child
 codegen/service_reprovide
