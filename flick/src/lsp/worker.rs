@@ -249,15 +249,17 @@ mod tests {
 
     #[test]
     fn a_deferred_request_ends_the_debounce_before_the_next_edit() {
+        use std::{env, io};
+
         use super::super::Server;
         use serde_json::json;
 
         // Feed the worker a complete burst before it starts, without relying
         // on a scheduling delay shorter than the debounce.
-        let mut server = Server::new(Box::new(std::io::sink()));
+        let mut server = Server::new(Box::new(io::sink()));
         let (tasks, received) = mpsc::channel();
         server.worker.tasks = tasks;
-        let path = std::env::temp_dir().join("flick-lsp-debounce/A.fl");
+        let path = env::temp_dir().join("flick-lsp-debounce/A.fl");
         server
             .docs
             .insert(path.clone(), "module A exposing (..)\n".into());
