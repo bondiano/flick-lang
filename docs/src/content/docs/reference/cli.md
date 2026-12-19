@@ -226,7 +226,9 @@ Flick verifies the pinned catalog, the compiler binary, the locked package
 action and the object's digest before reuse. A miss builds from local
 inputs. `--offline` uses previously admitted objects from the same policy.
 The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
-describes the catalog and its publication.
+describes the catalog and its publication. Pinned VM programs can fetch
+missing objects from a remote store that `FLICK_STORE_REMOTE_POLICY` names;
+the [VM reference](../vm/) describes its policy.
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
