@@ -248,7 +248,7 @@ fn wrap_generated_program(p: &generate::Program) -> String {
         _ => "program",
     };
     format!(
-        "{base}\nmain : Unit ->{{}} Unit\nlet main () =\n  let _ = provide (Layer.succeed Log {{ log = fun _ -> () }}) {{\n    provide (Layer.succeed Counter {{ next = fun () -> 0 }}) {{\n      try\n        let _ = {call}\n        ()\n      with\n      | _ -> ()\n    }}\n  }}\n  ()\n"
+        "{base}\nmain : Unit ->{{}} Unit\nlet main () =\n  let _ = provide (Layer.succeed Log {{ log = fun _ -> () }}), (Layer.succeed Counter {{ next = fun () -> 0 }}) {{\n    try\n      let _ = {call}\n      ()\n    with\n    | _ -> ()\n  }}\n  ()\n"
     )
 }
 
