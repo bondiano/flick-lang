@@ -40,6 +40,7 @@ pub struct PrepareOpts {
     pub seq_next_fuse: bool,
     pub dict_spec: bool,
     pub match_unpack: bool,
+    pub tagged_sum_returns: bool,
 }
 
 impl Default for PrepareOpts {
@@ -67,6 +68,7 @@ impl PrepareOpts {
             seq_next_fuse: true,
             dict_spec: true,
             match_unpack: true,
+            tagged_sum_returns: true,
         }
     }
 
@@ -88,6 +90,7 @@ impl PrepareOpts {
             seq_next_fuse: false,
             dict_spec: false,
             match_unpack: false,
+            tagged_sum_returns: false,
         }
     }
 
