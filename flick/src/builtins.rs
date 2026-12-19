@@ -63,6 +63,21 @@ pub fn prepare() -> Result<(), Diagnostic> {
     prepare_in(false)
 }
 
+/// Check the language server's fallback packages at startup. A verified
+/// cache record belongs to this binary and these exact package sources.
+/// Wait for a document to select this world before keeping its interfaces
+/// for the lifetime of the server. A cold or damaged cache still needs a
+/// full check here so an incompatible std fails before initialization.
+pub fn validate_fallback() -> Result<(), Diagnostic> {
+    roles_fit()?;
+    if let Some((dir, _, name)) = location(false)
+        && read_saved(&dir.join(name), INTERFACES_RECORD).is_some()
+    {
+        return Ok(());
+    }
+    prepare()
+}
+
 /// [`prepare`], for checks with `stages_by_class` or without, each with a file
 /// of its own. Once a process for each: a watching command, the passes of
 /// `--fix` and a build inside `run` ask again.

@@ -1,7 +1,8 @@
 //! The analysis worker: document changes are analyzed off the message loop,
 //! so a long analysis never holds up a request the editor sends meanwhile.
 //!
-//! A change is debounced for [`DEBOUNCE`] and only the last job of each
+//! A change is debounced for up to [`DEBOUNCE`], or until a request needs
+//! the pending analysis. Only the last job of each
 //! context in that window is analyzed. Each job carries a generation; the
 //! server publishes a result only when it is still the latest one asked for
 //! its context, so a slow analysis of an old revision is cancelled in
@@ -38,6 +39,8 @@ pub(super) struct Done {
 
 enum Task {
     Analyze(Job),
+    /// A request is waiting for pending analysis. End this debounce window.
+    Flush,
     /// Forget the cached modules of a context, or of every context.
     Clear(Option<Context>),
     /// Forget the cached modules of every context outside this set.
@@ -81,6 +84,10 @@ impl Worker {
     pub fn submit(&self, job: Job) {
         // a dead worker is noticed when `poll` finds its results disconnected
         let _ = self.tasks.send(Task::Analyze(job));
+    }
+
+    pub fn flush(&self) {
+        let _ = self.tasks.send(Task::Flush);
     }
 
     /// Forgets cached modules: one context's, or all of them.
@@ -138,6 +145,7 @@ fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: O
     loop {
         match tasks.recv() {
             Ok(Task::Analyze(job)) => queue(&mut queued, job),
+            Ok(Task::Flush) => continue,
             Ok(Task::Clear(context)) => {
                 clear(&mut caches, context);
                 len.store(caches.len(), Ordering::Relaxed);
@@ -167,6 +175,7 @@ fn run(tasks: Receiver<Task>, done: Sender<Done>, len: Arc<AtomicUsize>, wake: O
             }
             match tasks.recv_timeout(left) {
                 Ok(Task::Analyze(job)) => queue(&mut queued, job),
+                Ok(Task::Flush) => break,
                 Ok(Task::Clear(context)) => {
                     clear(&mut caches, context);
                     len.store(caches.len(), Ordering::Relaxed);
@@ -236,6 +245,38 @@ mod tests {
             docs: HashMap::new(),
             generation,
         }
+    }
+
+    #[test]
+    fn a_deferred_request_ends_the_debounce_before_the_next_edit() {
+        use std::{env, io};
+
+        use super::super::Server;
+        use serde_json::json;
+
+        // Feed the worker a complete burst before it starts, without relying
+        // on a scheduling delay shorter than the debounce.
+        let mut server = Server::new(Box::new(io::sink()));
+        let (tasks, received) = mpsc::channel();
+        server.worker.tasks = tasks;
+        let path = env::temp_dir().join("flick-lsp-debounce/A.fl");
+        server
+            .docs
+            .insert(path.clone(), "module A exposing (..)\n".into());
+        server.refresh(&path);
+        let requested = server.generation;
+        server.defer(json!(1), "workspace/symbol", json!({ "query": "A" }));
+        server.refresh(&path);
+        server
+            .worker
+            .tasks
+            .send(Task::Stop)
+            .expect("worker connected");
+
+        let (finished, done) = mpsc::channel();
+        run(received, finished, Arc::default(), None);
+        let generations: Vec<_> = done.try_iter().map(|job| job.generation).collect();
+        assert_eq!(generations, [requested]);
     }
 
     #[test]
