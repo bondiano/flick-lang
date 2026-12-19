@@ -326,7 +326,7 @@ const main = async () => {
     writeFileSync(path.join(root, "target/perf-vm-comparison.md"), `${comparisonMd}\n`);
 
     // the flick-bench corpus (bench-pin.json): VM ns per instruction and Flick's ratios to Rust
-    const corpus = runFlickBench({ root, flick, vmRuntime });
+    const corpus = runFlickBench({ root, flick, vmRuntime, withGo });
     Object.assign(values, corpus);
     console.log(`flick-bench: ${Object.entries(corpus).map(([k, v]) => `${k}=${v}`).join(", ")}`);
 
