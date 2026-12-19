@@ -84,6 +84,23 @@ fn rejects_an_unregistered_foreign_at_the_declaration_before_emission() {
     assert_eq!(emit(&ir, &roots), Err(expected));
 }
 
+#[test]
+fn refuses_arenas_by_name_before_emission() {
+    let ty = super::int();
+    let (root, foreign) = binding("make", "flick:rt", "arenaMake", &ty, &ty);
+    let mut ir = program(vec![("make", root)]);
+    ir.modules[0].items.push(foreign);
+    let roots = [("Example".into(), "make".into())];
+    let expected = CodegenError {
+        span: Some(span()),
+        message: "direct Wasm does not support arenas: `Example.make_foreign` needs the vm, \
+                  js or go target"
+            .into(),
+    };
+    assert_eq!(check(&ir, &roots), Err(expected.clone()));
+    assert_eq!(emit(&ir, &roots), Err(expected));
+}
+
 fn codec() -> (Store<()>, Instance) {
     let string = named("Prelude", "String");
     let bytes = named("Example", "Bytes");
