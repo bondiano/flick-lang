@@ -15,12 +15,15 @@ import type {
   DocSectionPayload,
   InspectCommand,
   MeasureResult,
+  ReloadSourceResult,
   ReplBackend,
   ReplEvalOutcome,
+  SaveSourceResult,
 } from "./protocol.ts";
-import { ReplSessionHost } from "./session-host.ts";
+import { ReplSessionHost, type SourcePaneText } from "./session-host.ts";
 import {
   SHARE_PARAM,
+  SOURCE_MODULE,
   buildReplShareUrl,
   decodeReplShareHash,
   extractLetBangBinders,
@@ -339,6 +342,8 @@ let host: ReplSessionHost | undefined;
 let editor: ReplEditor | undefined;
 let cellEditor: ReplCellEditor | undefined;
 let cellEditMountSeq = 0;
+let sourceEditor: ReplCellEditor | undefined;
+let sourceMountSeq = 0;
 let editorModulePromise: Promise<EditorModule> | undefined;
 let disposeShellBindings: (() => void) | undefined;
 
@@ -564,6 +569,93 @@ export const mountCellEditor = async (
   mounted.view.focus();
   focusViewWhenVisible(mounted.view);
   return true;
+};
+
+/** Mounts the source pane's editor on `#fr-source-cm` once the pane renders it. */
+export const mountSourceEditor = async (text: string, label: string): Promise<boolean> => {
+  const seq = ++sourceMountSeq;
+  sourceEditor?.view.destroy();
+  sourceEditor = undefined;
+  const [loaded, parent] = await Promise.all([loadEditorModule(), waitForElement("fr-source-cm", seq)]);
+  if (seq !== sourceMountSeq || parent === null) return false;
+  parent.replaceChildren();
+  sourceEditor = loaded.createSourceEditor(parent, text, label, () => notify("fr-source-save"));
+  return true;
+};
+
+/** Destroys the source pane's editor, keeping nothing of its text. */
+export const unmountSourceEditor = (): void => {
+  sourceMountSeq++;
+  sourceEditor?.view.destroy();
+  sourceEditor = undefined;
+};
+
+export const sourceEditorText = (): string => sourceEditor?.view.state.doc.toString() ?? "";
+
+const waitForElement = (id: string, seq: number): Promise<HTMLElement | null> =>
+  new Promise((resolve) => {
+    const probe = (attempt: number): void => {
+      const el = document.getElementById(id);
+      if (seq !== sourceMountSeq || el instanceof HTMLElement || attempt >= 12) {
+        resolve(seq === sourceMountSeq && el instanceof HTMLElement ? el : null);
+        return;
+      }
+      requestAnimationFrame(() => probe(attempt + 1));
+    };
+    probe(0);
+  });
+
+/**
+ * A save of the source pane, as Flick reads it: `incompatible` is the reload
+ * report of a refused save that breaks committed phrases, and a full reload
+ * gives the `let!` bindings it lost and the phrases that did not replay.
+ */
+export interface SourceSave {
+  readonly ok: boolean;
+  readonly revision: number;
+  readonly diagnostics: ReadonlyArray<{ severity: string; message: string; line: number; column: number }>;
+  readonly incompatible: string;
+  readonly lost: ReadonlyArray<string>;
+  readonly failed: ReadonlyArray<string>;
+}
+
+const sourceSave = (saved: SaveSourceResult, reload?: ReloadSourceResult): SourceSave => ({
+  ok: saved.ok,
+  revision: saved.revision,
+  diagnostics: saved.diagnostics.map((d) => ({
+    severity: d.severity,
+    message: d.code ? `${d.code}: ${d.message}` : d.message,
+    line: d.start[0] + 1,
+    column: d.start[1] + 1,
+  })),
+  incompatible: saved.incompatible ?? "",
+  lost: reload?.lostBindings ?? [],
+  failed: (reload?.failedPhrases ?? []).map((p) => `<repl:${p.id}> ${p.source}\n  ${p.message}`),
+});
+
+export const saveSource = async (text: string): Promise<SourceSave> =>
+  sourceSave(await getHost().saveSource(text));
+
+export const reloadSource = async (text: string, locale: string): Promise<SourceSave> => {
+  const reloaded = await getHost().reloadSource(text, normalizeLocale(locale));
+  return sourceSave(reloaded, reloaded);
+};
+
+/** The session's watches calculated at one accepted revision, as Flick reads them. */
+export interface WatchRuns {
+  readonly revision: number;
+  readonly results: ReadonlyArray<{ status: string; value: string; ty: string; message: string }>;
+}
+
+export const runWatches = async (exprs: ReadonlyArray<string>): Promise<WatchRuns> => {
+  const runs = await getHost().runWatches(exprs);
+  return {
+    revision: runs.revision,
+    results: runs.watches.map((w) =>
+      w.status === "current"
+        ? { status: w.status, value: w.value, ty: w.type, message: "" }
+        : { status: w.status, value: "", ty: "", message: w.message }),
+  };
 };
 
 /** Destroys the active inline cell CodeMirror instance, if any. */
@@ -958,7 +1050,13 @@ export interface BootRestoreRecord {
   readonly hash_changed: boolean;
   readonly saved_build: string;
   readonly current_build: string;
+  /** The source pane's text and watches a link or the autosave brings back, unsaved. */
+  readonly source: string;
+  readonly watches: ReadonlyArray<string>;
 }
+
+type RestoredSession = Omit<BootRestoreRecord, "packages" | "offered" | "source" | "watches"> &
+  Partial<SourcePaneText>;
 
 const normalizeLocale = (locale: string): "en" | "ru" => (locale === "ru" ? "ru" : "en");
 
@@ -1005,12 +1103,12 @@ const rehydrateCells = (
  * button) or the last autosaved IndexedDB session on page load.
  */
 export const restoreOnBoot = async (locale: string): Promise<BootRestoreRecord> => {
-  const restored = await restoreSession(locale);
+  const { source = "", watches = [], ...restored } = await restoreSession(locale);
   const host = getHost();
-  return { ...restored, packages: host.packages, offered: await host.offeredPackages() };
+  return { ...restored, source, watches, packages: host.packages, offered: await host.offeredPackages() };
 };
 
-const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "packages" | "offered">> => {
+const restoreSession = async (locale: string): Promise<RestoredSession> => {
   const loc = normalizeLocale(locale);
   const share = await decodeReplShareHash(location.hash);
 
@@ -1043,10 +1141,23 @@ const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "
     const cells: Array<BridgeCellRecord> = [];
     const pendingBinders = new Set<string>();
     let nextId = 1;
+    // the pane is not saved yet: from the first phrase that uses it on, every phrase waits
+    const sourceNames = new Set(share.session.source === "" ? [] : [SOURCE_MODULE]);
+    let waitsForSource = false;
 
     for (const rawPhrase of share.session.phrases) {
       const trimmed = rawPhrase.trim();
       if (trimmed.length === 0) continue;
+      waitsForSource ||= mentionsAnyIdentifier(trimmed, sourceNames);
+      if (waitsForSource) {
+        cells.push({
+          id: nextId++,
+          input: rawPhrase,
+          backend: targetBackend,
+          output: emptyOutput({ tag: "pending_let_bang", message: "depends_on_source" }),
+        });
+        continue;
+      }
       if (isLetBangPhrase(trimmed)) {
         for (const binder of extractLetBangBinders(trimmed)) {
           pendingBinders.add(binder);
@@ -1087,6 +1198,8 @@ const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "
       hash_changed: false,
       saved_build: "",
       current_build: "",
+      source: share.session.source,
+      watches: share.session.watches,
     };
   }
 
@@ -1127,6 +1240,7 @@ const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "
         hash_changed: false,
         saved_build: "",
         current_build: "",
+        ...restored.pane,
       };
     case "restored_fallback":
       return {
@@ -1139,6 +1253,7 @@ const restoreSession = async (locale: string): Promise<Omit<BootRestoreRecord, "
         hash_changed: restored.hashChanged,
         saved_build: restored.savedBuild,
         current_build: restored.currentBuild,
+        ...restored.pane,
       };
   }
 };
@@ -1193,6 +1308,8 @@ export const imageList = async (
 export const persistAutosave = async (
   cells: ReadonlyArray<BridgeCellRecord>,
   history: ReadonlyArray<string>,
+  source: string,
+  watches: ReadonlyArray<string>,
 ): Promise<boolean> => {
   const storedCells: Array<StoredAutosaveCell> = cells
     .filter((c) => c.output.tag !== "help" && c.output.tag !== "bytecode" && c.output.tag !== "doc")
@@ -1211,7 +1328,7 @@ export const persistAutosave = async (
       stderr: c.output.stderr,
       message: c.output.message,
     }));
-  return getHost().saveAutosaveSession(storedCells, history);
+  return getHost().saveAutosaveSession(storedCells, history, { source, watches });
 };
 
 export const clearAutosaveAndHash = async (): Promise<boolean> => {
@@ -1229,10 +1346,12 @@ export const clearAutosaveAndHash = async (): Promise<boolean> => {
 export const shareSessionLink = async (
   backend: string,
   phrases: ReadonlyArray<string>,
+  source: string,
+  watches: ReadonlyArray<string>,
 ): Promise<string> => {
   const hostPhrases = getHost().sessionPhrases();
   const effectivePhrases = hostPhrases.length > phrases.length ? hostPhrases : phrases;
-  if (effectivePhrases.length === 0) return "empty";
+  if (effectivePhrases.length === 0 && source === "" && watches.length === 0) return "empty";
   const target: ReplBackend = backend === "js" ? "js" : "vm";
   let url: string;
   try {
@@ -1240,6 +1359,8 @@ export const shareSessionLink = async (
       backend: target,
       phrases: effectivePhrases,
       packages: getHost().packages,
+      source,
+      watches,
     });
   } catch (err) {
     return err instanceof RangeError ? "too-large" : "unavailable";
