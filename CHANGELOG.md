@@ -8,6 +8,17 @@ break programs.
 
 ### Language and libraries
 
+- **Budgeted arenas.** `Arena.make_in` reserves a byte budget from an
+  explicit `Arena.allocator` of a location (`Arena.managed_memory`,
+  `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`).
+  `Arena.place` keeps a value in a slot and `Arena.buffer_in` builds a
+  mutable buffer of fixed-width scalars with `Arena.read`, `Arena.write` and
+  `Arena.copy_out`. Each request costs its padding, its payload and a
+  16-byte slot record on every target; a request that does not fit fails
+  with `Exhausted` and changes nothing. The VM, JavaScript and Go allocate in
+  managed memory. A build for JavaScript or Go refuses another location
+  with `FLICK-T133` at its witness, the VM refuses it at run time with
+  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
