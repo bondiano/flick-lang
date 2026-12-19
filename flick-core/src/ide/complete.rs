@@ -371,6 +371,7 @@ impl Ide<'_> {
         // the record a step of a path reads, or a bare `.` that starts an
         // accessor, whose place expects a function of a record
         let receiver = (self.placeholder_receiver(file, offset))
+            .or_else(|| self.update_path_receiver(file, offset))
             .or_else(|| self.receiver_at_dot(m, offset))
             .or_else(|| {
                 let ty = m

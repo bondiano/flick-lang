@@ -152,7 +152,14 @@ type alias Counters = { title : String; mut count : Int; atomic requests : Int }
 ```
 
 `{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
-including its type. A plain identifier without `= value` puns the field with
+including its type. Dotted paths such as `{ ...state; user.address.city = "London" }`
+update nested immutable records directly, evaluating `state` once, evaluating
+right-hand values once in source order, and merging sibling paths that share a
+prefix (`{ ...state; user.name = "Ada"; user.age = 30 }`) into a single rebuild
+of `state.user`. A dotted path requires a preceding `...base` spread and
+non-storage structural record intermediate fields (`FLICK-T003`); duplicate
+paths and overlapping parent/child paths are rejected (`FLICK-T014`). A plain
+identifier without `= value` puns the field with
 the binding of the same name: `{ name; email }` means `{ name = name; email = email }`,
 and `{ ...r; name; tab = 1 }` mixes punned and explicit fields (`flick fmt`
 canonicalizes bare `{ x = x }` to `{ x }`). Reserved record-label keywords

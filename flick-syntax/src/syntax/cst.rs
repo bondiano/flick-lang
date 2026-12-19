@@ -133,6 +133,38 @@ impl Node {
             .and_then(|n| n.child_tokens().find(|t| t.kind == SyntaxKind::Ident))
     }
 
+    /// The path of field label tokens of a `RecordField`: `[a]` for `a = expr`
+    /// or punned `{ a }`, `[a, b, c]` for a dotted update `a.b.c = expr`.
+    pub fn record_field_path(&self) -> Vec<Token> {
+        if self.kind != SyntaxKind::RecordField {
+            return Vec::new();
+        }
+        let mut path = Vec::new();
+        for tok in self.child_tokens() {
+            if tok.kind == SyntaxKind::Eq {
+                break;
+            }
+            if matches!(tok.kind, SyntaxKind::Ident | SyntaxKind::Con) {
+                path.push(tok);
+            }
+        }
+        if path.is_empty()
+            && let Some(tok) = self
+                .nodes()
+                .next()
+                .filter(|n| n.kind == SyntaxKind::NameExpr)
+                .and_then(|n| n.child_tokens().find(|t| t.kind == SyntaxKind::Ident))
+        {
+            path.push(tok);
+        }
+        path
+    }
+
+    /// Whether this `RecordField` updates a dotted path (`a.b = expr`).
+    pub fn is_dotted_record_field(&self) -> bool {
+        self.kind == SyntaxKind::RecordField && self.has_token(SyntaxKind::Dot)
+    }
+
     /// Whether this `RecordField` is punned (`{ name }`), holding a bare
     /// `NameExpr` with no `=` token.
     pub fn is_punned_record_field(&self) -> bool {

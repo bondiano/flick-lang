@@ -385,8 +385,13 @@ blocks of `task`, `scope`, `provide`, `sql`, `ui`, `rec` and plugins.
    - if the block starts on the same line, it holds one statement; it
      continues on lines indented deeper than the line it started on (and
      deeper than any enclosing brace block), and ends at any other line;
-   - after `then` and `else`, `{` opens a brace block of statements, as after
-     `do` and `loop`; a record there goes in parentheses (`FLICK-T074`).
+   - after `then` and `else`, `{` opens a brace block of statements when it
+     updates `let mut` variables or runs statements, as after `do` and `loop`.
+     Unambiguous record spreads (`{ ...item; done = true }`) and record
+     literals whose labels do not name an in-scope `let mut` variable work
+     directly without parentheses; when a label collides with an in-scope
+     `let mut` variable in a record position, wrap the record in parentheses
+     (`FLICK-T074`).
 3. A line that starts at the block column with an infix operator other than
    `-`, with `|`, `then`, `else`, `with`, `catch`, `where`, or with a closing delimiter
    continues the statement instead of starting a new one. This is what lets

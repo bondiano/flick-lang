@@ -61,6 +61,72 @@ impl Ide<'_> {
         expected.types().iter().find_map(|t| parameter(t, index))
     }
 
+    /// The nested record type reached by a dotted update path prefix inside a
+    /// record spread (`{ ...state; user.` or `{ ...state; user.address.`).
+    pub(super) fn update_path_receiver(&self, file: FileId, offset: u32) -> Option<Type> {
+        let m = self.module(file)?;
+        let text = &self.sources.get(file).text;
+        let before = &text[..offset as usize];
+        let path_start = before
+            .trim_end_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '.')
+            .len();
+        let prefix = &before[path_start..];
+        if prefix.is_empty() || prefix.starts_with('.') || prefix.ends_with('.') {
+            return None;
+        }
+        let before_prefix = &before[..path_start];
+        let entry_boundary = before_prefix.trim_end_matches([' ', '\t']);
+        if !(entry_boundary.ends_with(';') || entry_boundary.ends_with('\n'))
+            || entry_boundary.trim_end().ends_with('=')
+        {
+            return None;
+        }
+        let brace = opening(before_prefix, '{')? as usize;
+        let inside = &before_prefix[brace + 1..];
+        let spread_trimmed = inside.trim_start();
+        let after_dots = spread_trimmed.strip_prefix("...")?;
+        let spread_start = brace + 1 + (inside.len() - spread_trimmed.len()) + 3;
+        let spread_end_rel = after_dots.find([';', '\n']).unwrap_or(after_dots.len());
+        let spread_slice = &after_dots[..spread_end_rel];
+        let spread_expr = spread_slice.trim();
+        if spread_expr.is_empty() {
+            return None;
+        }
+        let spread_expr_start =
+            spread_start + (spread_slice.len() - spread_slice.trim_start().len());
+        let spread_expr_end = spread_expr_start + spread_expr.len();
+        let mut ty = match spread_expr {
+            "_" => self.placeholder_type(file, &text[..spread_expr_start], 1),
+            _ if spread_expr.starts_with('_')
+                && spread_expr[1..].chars().all(|c| c.is_ascii_digit()) =>
+            {
+                self.placeholder_type(
+                    file,
+                    &text[..spread_expr_start],
+                    placeholder_index(spread_expr)?,
+                )
+            }
+            _ => {
+                let start = u32::try_from(spread_expr_start).ok()?;
+                let end = u32::try_from(spread_expr_end).ok()?;
+                m.typing.types.get(&(start, end)).cloned().or_else(|| {
+                    m.typing
+                        .types
+                        .iter()
+                        .filter(|(r, _)| r.0 >= start && r.1 == end)
+                        .max_by_key(|(r, _)| r.1 - r.0)
+                        .map(|(_, t)| t.clone())
+                })
+            }
+        }?;
+        for seg in prefix.split('.') {
+            let mut fields = Vec::new();
+            self.record_fields(file, &ty, &mut fields, 0);
+            ty = fields.into_iter().find(|(l, _)| l == seg)?.1;
+        }
+        Some(ty)
+    }
+
     /// The labels a record update `{ ...r; ` may set at `offset`, its root
     /// a placeholder or a name: the fields of `r`'s record not yet written.
     pub(super) fn update_fields(&self, file: FileId, offset: u32) -> Option<Vec<Completion>> {

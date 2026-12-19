@@ -5,6 +5,7 @@ Record field modes and contextual labels
 type alias Counters = { mut count : Int; atomic requests : Int; atomic : Bool }
 let atomic = { requests = 0 }
 let punned = { ...base; name; email; count = 1 }
+let nested = { ...state; user.address.city = "London" }
 type alias Old = { @tag atomic hits : Int }
 
 ---
@@ -18,5 +19,7 @@ type alias Old = { @tag atomic hits : Int }
   (keyword) (identifier) (operator) (braces (identifier) (operator) (number))
   (keyword) (identifier) (operator)
   (braces (operator) (identifier) (operator) (identifier) (operator) (identifier) (operator) (identifier) (operator) (number))
+  (keyword) (identifier) (operator)
+  (braces (operator) (identifier) (operator) (identifier) (member) (member) (operator) (string))
   (keyword) (identifier) (constructor) (operator)
   (braces (attribute) (identifier) (identifier) (operator) (constructor)))

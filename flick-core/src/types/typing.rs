@@ -79,6 +79,9 @@ pub struct Typing {
     pub storage_accesses: HashMap<Range, flick_ir::StorageOwner>,
     /// Fresh shallow spreads `{ ...r; f = v }` on mutable/atomic storage records.
     pub storage_spreads: HashMap<Range, StorageSpreadInfo>,
+    /// Braced `if` branches (`then { a = 1; b = 2 }`) resolved as unambiguous
+    /// record literals rather than statement blocks.
+    pub braced_records: HashSet<Range>,
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,

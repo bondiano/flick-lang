@@ -38,6 +38,19 @@ let open_x r = r.x
 open_bump_x : { x : Int | r } -> { x : Int | r }
 let open_bump_x r = { ...r; x = r.x + 1 }
 
+finish_item : { title : String; done : Bool } -> { title : String; done : Bool }
+let finish_item item = if item.done then item else { ...item; done = true }
+
+pick_pair : Bool -> { a : Int; b : Int }
+let pick_pair ok =
+  if ok then {
+    a = 1
+    b = 2
+  } else {
+    a = 0
+    b = 0
+  }
+
 encode_json_text : Schema a -> a -> String
 let encode_json_text s value =
   match Codec.encode_result (Codec.json s) value with
@@ -224,6 +237,52 @@ let tests = [
       Test.equal { x = 20; y = 9 } updated,
       Test.equal "Ada" u.name,
       Test.equal { name = "Grace"; age = 36; tags = ["dev"] } u2,
+    ]
+  ),
+  Test.test
+    "nested record update paths merge siblings and evaluate base once in source order"
+    (fun () ->
+      let mut trace = ""
+      let next = {
+        ...(
+          match () with
+          | () ->
+            trace = trace ++ "S"
+            {
+              user = { name = "Al"; age = 20; address = { city = "Oslo"; zip = "0001" } }
+              active = false
+            }
+        )
+        user.name =
+          trace = trace ++ "N"
+          "Ada"
+        active =
+          trace = trace ++ "A"
+          true
+        user.address.city =
+          trace = trace ++ "C"
+          "London"
+        user.age =
+          trace = trace ++ "G"
+          30
+      }
+      Test.all [
+        Test.equal "SNACG" trace,
+        Test.equal "Ada" next.user.name,
+        Test.equal 30 next.user.age,
+        Test.equal "London" next.user.address.city,
+        Test.equal "0001" next.user.address.zip,
+        Test.equal true next.active,
+      ]
+    ),
+  Test.test "unambiguous record spreads and literals work in if branches without parens" (fun () ->
+    let done_item = finish_item { title = "task"; done = false }
+    let kept_item = finish_item { title = "done"; done = true }
+    Test.all [
+      Test.equal { title = "task"; done = true } done_item,
+      Test.equal { title = "done"; done = true } kept_item,
+      Test.equal { a = 1; b = 2 } (pick_pair true),
+      Test.equal { a = 0; b = 0 } (pick_pair false),
     ]
   ),
 ]

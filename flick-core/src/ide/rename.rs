@@ -223,9 +223,7 @@ impl Ide<'_> {
             if text.get(*s as usize..*e as usize) != Some(old) {
                 return Err("an occurrence has no exact mapping to the name".into());
             }
-            if let Some(fields::PunKind::Literal) =
-                fields::pun(self.module(*f).map(|m| &m.tree), *s)
-            {
+            if let Some(fields::PunKind::Literal) = fields::pun(self.module(*f), *s) {
                 return Err(format!(
                     "cannot rename `{old}`: `{{ {old} }}` at {} also names the record field `{old}`: write `{{ {old} = {old} }}` first",
                     self.place(*f, *s)

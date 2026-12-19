@@ -32,7 +32,11 @@ impl Ide<'_> {
         matches!(path.as_slice(), [.., leaf] if leaf.is_punned_record_field())
             || matches!(
                 path.as_slice(),
-                [.., parent, leaf] if parent.is_punned_record_field() && leaf.kind == K::NameExpr
+                [.., parent, leaf]
+                    if (parent.is_punned_record_field()
+                        || (parent.kind == K::Block
+                            && m.typing.braced_records.contains(&parent.range())))
+                        && leaf.kind == K::NameExpr
             )
     }
 

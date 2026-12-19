@@ -292,6 +292,11 @@ fn previous_label(root: &Node, range: (u32, u32)) -> Option<(u32, u32)> {
         [.., parent, node] => (*node, *parent),
         _ => return None,
     };
+    if node.kind == K::RecordField {
+        let segs = node.record_field_path();
+        let at = segs.iter().position(|t| (t.start, t.end) == range)?;
+        return segs.get(at.checked_sub(1)?).map(|t| (t.start, t.end));
+    }
     if field_label(node) != Some(range) {
         return None;
     }

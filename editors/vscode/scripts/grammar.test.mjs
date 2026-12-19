@@ -188,6 +188,8 @@ test("word boundaries prevent spurious keyword matches on partial identifiers an
     ["let x = obj.result", "result"],
     ["let result_value = 1", "result_value"],
     ["let r = { catch = f }", "catch"],
+    ["let r = { ...state; user.catch = f }", "catch"],
+    ["let r = { ...state; user.orelse = f }", "orelse"],
     ["type T = { catch : Int }", "catch"],
     ["let { catch = h } = r", "catch"],
     ["let x = r.catch", "catch"],
