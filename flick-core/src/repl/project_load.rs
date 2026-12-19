@@ -354,6 +354,9 @@ impl Session {
     /// [`Session::project_revision`] by one.
     pub fn commit_loaded_compilation(&mut self, compilation: &Compilation) -> ProjectRevision {
         self.last_failed_reload_fingerprint = None;
+        // `:test --affected` reads it; the browser runs no tests
+        #[cfg(not(target_arch = "wasm32"))]
+        self.record_change(compilation);
         for compiled in &compilation.modules {
             if compiled.name.starts_with("Repl.") || compiled.test {
                 continue;

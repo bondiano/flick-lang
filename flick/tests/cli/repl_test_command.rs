@@ -84,11 +84,11 @@ fn fixture(name: &str) -> (PathBuf, PathBuf) {
     (dir, marker)
 }
 
-fn text(bytes: &[u8]) -> String {
+pub(super) fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
 }
 
-fn cli(dir: &Path, args: &[&str]) -> Output {
+pub(super) fn cli(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_flick"))
         .args(["test", "--target", "vm"])
         .args(args)
@@ -99,7 +99,7 @@ fn cli(dir: &Path, args: &[&str]) -> Output {
 }
 
 /// The reports without their run time, which differs between runs.
-fn timeless(report: &str) -> String {
+pub(super) fn timeless(report: &str) -> String {
     let lines = report.lines().map(|line| {
         if line.starts_with("  Time   ") {
             "  Time   _"
@@ -111,14 +111,14 @@ fn timeless(report: &str) -> String {
 }
 
 /// A live `flick repl` in a project, read up to the result of a phrase.
-struct Repl {
+pub(super) struct Repl {
     child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
 
 impl Repl {
-    fn start(dir: &Path) -> Self {
+    pub(super) fn start(dir: &Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_flick"))
             // a failing run is an error, which ends a session read from a pipe
             .args(["repl", "--keep-going"])
@@ -165,14 +165,14 @@ impl Repl {
     }
 
     /// `command`'s output, then the value of `probe`, which must print `shown`.
-    fn run(&mut self, command: &str, probe: &str, shown: &str) -> String {
+    pub(super) fn run(&mut self, command: &str, probe: &str, shown: &str) -> String {
         self.send(command);
         self.send(probe);
         self.read_until(shown)
     }
 
     /// How the session ended, and its stderr.
-    fn quit(mut self) -> (ExitStatus, String) {
+    pub(super) fn quit(mut self) -> (ExitStatus, String) {
         self.send(":quit");
         drop(self.stdin);
         let output = self.child.wait_with_output().expect("wait for the repl");
