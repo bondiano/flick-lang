@@ -179,14 +179,14 @@ fn curried_constructors_use_nil_safe_field_unboxing() {
 fn patterns_handle_destructure_neg_zero_literal_and_mixed_or_bindings() {
     let out = build(
         "module App exposing (main)\n\nimport Int\nimport Host\nimport Platform\n\n\
-         type Pair = Pair Int Float (Int -> Int)\n\
-         type Mix a = Num Int | Any a | Many (Int -> Int)\n\n\
-         destr : Pair -> Float\n\
+         type Pair a = Pair Int Float a\n\
+         type Mix a =\n  | Num Int : Mix a\n  | Any a : Mix a\n  | Many : Mix Bool\n\n\
+         destr : Pair a -> Float\n\
          let destr p =\n  let Pair n x _ = p\n  Int.to_float n + x\n\n\
-         is_neg_zero : Pair -> Bool\n\
+         is_neg_zero : Pair a -> Bool\n\
          let is_neg_zero p =\n  match p with\n  | Pair 0 -0.0 _ -> true\n  | Pair _ _ _ -> false\n\n\
          extract : Mix Int -> Int\n\
-         let extract m =\n  match m with\n  | Num n | Any n -> n\n  | Many _ -> 0\n\n\
+         let extract m =\n  match m with\n  | Num n | Any n -> n\n\n\
          main : Unit ->{Host.Console; AppError} Unit\n\
          let main () = Platform.stdout_line (show (destr (Pair 2 3.5 (_ + 1)), is_neg_zero (Pair 0 (-0.0) (_ + 1)), extract (Num 4)))\n",
     );

@@ -53,8 +53,9 @@ impl RecordSlot {
     pub(super) fn contains_value(&self) -> bool {
         match self {
             RecordSlot::Value => true,
-            RecordSlot::Scalar(_) | RecordSlot::Ordering | RecordSlot::Adt(_) => false,
+            RecordSlot::Scalar(_) | RecordSlot::Ordering => false,
             RecordSlot::Record(r) => r.contains_value(),
+            RecordSlot::Adt(a) => a.contains_value(),
             RecordSlot::Tuple(t) => t.contains_value(),
             RecordSlot::List(elem) => elem.contains_value(),
         }
@@ -279,10 +280,6 @@ impl RecordShape {
 
     pub(super) fn contains_value(&self) -> bool {
         self.fields.iter().any(|(_, s)| s.contains_value())
-    }
-
-    pub(super) fn has_value_slots(&self) -> bool {
-        self.contains_value()
     }
 
     pub(super) fn has_pointers(&self) -> bool {
