@@ -335,3 +335,184 @@ let main () =
         );
     }
 }
+
+const CLAUSE_FUN_SRC: &str = r#"module App.Main exposing (main)
+
+import EqHash
+import HashMap
+import Host
+import List
+import Platform
+import Ref
+
+type EnvRef =
+  | E0 (HashMap.HashMap EqHash.Canonical String Int)
+  | E1 EnvRef Int
+  | E2 EnvRef Int Int
+  | E3 EnvRef Int Int Int
+
+type alias Step = Int -> Int
+
+local_slot : Int -> EnvRef -> Int
+let rec local_slot idx = fun
+  | E0 _ -> 0
+  | E1 p v0 -> if idx == 0 then v0 else local_slot (idx - 1) p
+  | E2 p v0 v1 -> if idx == 0 then v0 else if idx == 1 then v1 else local_slot (idx - 2) p
+  | E3 p v0 v1 v2 -> if idx == 0 then v0 else if idx == 1 then v1 else if idx == 2 then v2 else local_slot (idx - 3) p
+
+combine_clauses : Int -> Int -> Int -> Int
+let combine_clauses base = fun
+  | 0, y -> base + y
+  | x, y -> base + x * y
+
+mk_step : Int -> Step
+let mk_step bias = fun
+  | 0 -> bias
+  | x -> bias + x
+
+log_slot : Ref Int -> Int -> EnvRef ->{Host.Console} Int
+let log_slot counter idx = fun
+  | E0 _ ->
+      let cur = Ref.get counter
+      let _ = Ref.set counter (cur + 1)
+      cur
+  | E1 _ v0 ->
+      let cur = Ref.get counter
+      let _ = Ref.set counter (cur + 1)
+      v0 + idx + cur
+  | E2 _ v0 v1 ->
+      let cur = Ref.get counter
+      let _ = Ref.set counter (cur + 1)
+      (if idx == 0 then v0 else v1) + cur
+  | E3 _ v0 v1 v2 ->
+      let cur = Ref.get counter
+      let _ = Ref.set counter (cur + 1)
+      (if idx == 0 then v0 else if idx == 1 then v1 else v2) + cur
+
+eff_outer_clause : Ref Int -> Int ->{Host.Console} (EnvRef -> Int)
+let eff_outer_clause counter idx = fun
+  | E0 _ -> idx
+  | E1 _ v0 -> v0 + idx
+  | E2 _ v0 v1 -> v0 + v1 + idx
+  | E3 _ v0 v1 v2 -> v0 + v1 + v2 + idx
+
+choose_poly : Bool -> (forall a. a -> a)
+let choose_poly _ = fun | x -> x
+
+choose_show : Bool -> (forall a. Show a => a -> String)
+let choose_show _ = fun | x -> show x
+
+sum_saturated : Int -> EnvRef -> Int -> Int
+let rec sum_saturated n env acc =
+  if n <= 0 then acc
+  else sum_saturated (n - 1) env (acc + local_slot (n % 5) env)
+
+main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+let main () =
+  let n = List.length (Platform.args ())
+  let env = E3 (E2 (E0 HashMap.empty) 10 20) 1 2 3
+  // Saturated recursive call to multi-clause function.
+  let sat = sum_saturated (6 + n) env 0
+  // Local trailing clause function.
+  local_pick : Int -> EnvRef -> Int
+  let local_pick k = fun
+    | E0 _ -> 0
+    | E1 _ v0 -> v0 + k
+    | E2 _ v0 v1 -> v0 + v1 + k
+    | E3 _ v0 v1 v2 -> v0 + v1 + v2 + k
+  let loc = local_pick (2 + n) env
+  // Multi-argument `fun | a, b -> ...` and alias-typed clause function.
+  let comb = combine_clauses (5 + n) 3 4 + combine_clauses 5 0 7
+  let step_v = mk_step (10 + n) 4 + mk_step 10 0
+  // Partial application of flattened pure clause function.
+  let partial_slot = local_slot (1 + n)
+  let p1 = partial_slot env
+  let p2 = partial_slot (E1 (E0 HashMap.empty) 99)
+  // Pure outer + effectful inner: partial application must NOT run the effect.
+  let ctr = Ref.make 0
+  let deferred = log_slot ctr (1 + n)
+  let before_call = Ref.get ctr
+  let eff1 = deferred env
+  let eff2 = log_slot ctr (2 + n) env
+  let after_calls = Ref.get ctr
+  // Effectful outer + pure inner: stage boundary stays intact.
+  let pure_inner = eff_outer_clause ctr (4 + n)
+  let outer_res = pure_inner env
+  // Higher-rank partial applications work at multiple instantiations.
+  let poly_id = choose_poly (n >= 0)
+  let poly_show = choose_show (n >= 0)
+  let hr = poly_show (poly_id 7) ++ ":" ++ poly_id "ok"
+  Platform.stdout_line (show (sat, loc, comb, step_v, p1, p2, before_call, eff1, eff2, after_calls, outer_res, hr))
+"#;
+
+fn extract_go_fn<'a>(go: &'a str, prefix: &str) -> &'a str {
+    let start = go
+        .find(prefix)
+        .unwrap_or_else(|| panic!("missing `{prefix}` in:\n{go}"));
+    let rest = &go[start..];
+    let end = rest[1..].find("\nfunc ").map_or(rest.len(), |i| i + 1);
+    &rest[..end]
+}
+
+#[test]
+fn trailing_clause_fun_flattens_into_direct_go_arity_without_closure_or_apply() {
+    for release in [false, true] {
+        let (art, diags, _) =
+            build_go_with(CLAUSE_FUN_SRC, &[], release, &SpecializeConfig::default());
+        assert!(diags.is_empty(), "release={release}: {diags:#?}");
+        let main_go = find_go_file(&art, "m_App_Main.go");
+
+        // Direct 2-arg and 3-arg signatures with no closure allocation or Apply.
+        let local_slot_fn = extract_go_fn(main_go, "func F_App_Main__local_slot(");
+        assert!(
+            local_slot_fn.contains("l_idx int32")
+                && local_slot_fn.contains("l__x24_clause")
+                && local_slot_fn.contains("for {")
+                && !local_slot_fn.contains("flickrt.Fn")
+                && !local_slot_fn.contains("flickrt.Apply"),
+            "release={release} expected direct TCO local_slot:\n{local_slot_fn}"
+        );
+
+        let sum_fn = extract_go_fn(main_go, "func F_App_Main__sum_saturated(");
+        assert!(
+            sum_fn.contains("F_App_Main__local_slot(")
+                && !sum_fn.contains("flickrt.Fn")
+                && !sum_fn.contains("flickrt.Apply"),
+            "release={release} expected direct saturated call in sum_saturated:\n{sum_fn}"
+        );
+
+        let combine_fn = extract_go_fn(main_go, "func F_App_Main__combine_clauses(");
+        assert!(
+            combine_fn.contains("l_base int32")
+                && combine_fn.contains("l__x24_clause int32")
+                && combine_fn.contains("l__x24_clause_x24_1 int32")
+                && !combine_fn.contains("flickrt.Fn")
+                && !combine_fn.contains("flickrt.Apply"),
+            "release={release} expected direct 3-arg combine_clauses:\n{combine_fn}"
+        );
+
+        let log_fn = extract_go_fn(main_go, "func F_App_Main__log_slot(");
+        assert!(
+            log_fn.contains("l_idx int32")
+                && log_fn.contains("l__x24_clause")
+                && !log_fn.contains("flickrt.Fn")
+                && !log_fn.contains("flickrt.Apply"),
+            "release={release} expected direct 3-arg log_slot:\n{log_fn}"
+        );
+
+        // Effectful outer stage remains 2-arg (counter, idx) returning a closure.
+        let eff_outer_fn = extract_go_fn(main_go, "func F_App_Main__eff_outer_clause(");
+        let eff_outer_sig = eff_outer_fn.lines().next().unwrap_or("");
+        assert!(
+            eff_outer_sig.contains("l_idx int32)") && !eff_outer_sig.contains("l__x24_clause"),
+            "release={release} eff_outer_clause must not merge across effectful outer stage:\n{eff_outer_fn}"
+        );
+
+        let out = run_emitted_go(&art);
+        assert_eq!(
+            out.trim(),
+            "(38, 8, 29, 24, 2, 0, 0, 2, 4, 2, 10, \"7:ok\")",
+            "release={release}"
+        );
+    }
+}

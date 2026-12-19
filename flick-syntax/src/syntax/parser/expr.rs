@@ -2,8 +2,12 @@
 
 use super::conditional::if_expr;
 use super::control::{control_expr, defer_stmt, is_defer_head, while_ahead};
+pub(super) use super::expr_blocks::{
+    ArrowPatternMode, for_expr, pattern_arrow_ahead, starts_expr_at,
+};
+use super::expr_blocks::{at_and, do_expr};
 use super::handlers::{catch_expr, match_expr, provide_expr, try_expr};
-use super::use_stmt::{at_use, use_in_do, use_stmt};
+use super::use_stmt::{at_use, use_stmt};
 use super::{Ctx, Done, K, Parser, accessor, decl, pack, pattern, plugin, sections};
 use crate::diagnostics::codes;
 use crate::syntax::heads::OPEN;
@@ -154,7 +158,9 @@ fn prefix(p: &mut Parser) -> Option<Done> {
         K::Ident if p.at_word("pack") && pack::pack_ahead(p) => Some(pack::pack_expr(p)),
         K::Ident if p.at_word("unpack") && pack::unpack_ahead(p) => Some(pack::unpack_expr(p)),
         K::Ident if is_defer_head(p) => Some(defer_stmt(p)),
-        K::Ident if p.at_word("loop") && p.nth(1) == K::LBrace => Some(control_expr(p)),
+        K::Ident if !p.flags.no_brace && p.at_word("loop") && p.nth(1) == K::LBrace => {
+            Some(control_expr(p))
+        }
         K::Ident if p.at_word("while") && while_ahead(p) => Some(control_expr(p)),
         K::Label | K::BreakKw | K::ContinueKw => Some(control_expr(p)),
         K::FunKw => Some(fun_expr(p)),
@@ -298,7 +304,7 @@ pub(super) fn at_arg_start(p: &Parser) -> bool {
         // an accessor, even a dot alone
         | K::Dot => true,
         K::LazyKw => p.nth(1) == K::LBrace,
-        K::LBrace => !p.no_brace,
+        K::LBrace => !p.flags.no_brace,
         _ => false,
     }
 }
@@ -379,7 +385,7 @@ fn todo(p: &mut Parser) -> K {
 pub(super) fn atom(p: &mut Parser) -> Option<Done> {
     let m = p.start();
     let kind = match p.current() {
-        K::Ident if !p.no_brace && p.at_word("result") && p.nth(1) == K::LBrace => {
+        K::Ident if !p.flags.no_brace && p.at_word("result") && p.nth(1) == K::LBrace => {
             p.bump_as(K::ResultKw);
             p.braces(K::Block, stmt, |_| false);
             K::ResultExpr
@@ -410,7 +416,7 @@ pub(super) fn atom(p: &mut Parser) -> Option<Done> {
             });
             K::ListExpr
         }
-        K::LBrace if !p.no_brace => record(p),
+        K::LBrace if !p.flags.no_brace => record(p),
         K::DoKw => do_expr(p),
         K::ForKw => for_expr(p),
         K::TaskKw => {
@@ -482,10 +488,10 @@ fn interpolation(p: &mut Parser) -> K {
 }
 
 pub(super) fn head_without_braces(p: &mut Parser, head: fn(&mut Parser)) {
-    let saved = p.no_brace;
-    p.no_brace = true;
+    let saved = p.flags.no_brace;
+    p.flags.no_brace = true;
     head(p);
-    p.no_brace = saved;
+    p.flags.no_brace = saved;
 }
 
 /// `{ f = v; ...base; … }`; returns the node kind.
@@ -527,127 +533,6 @@ fn record_field(p: &mut Parser) {
         p.body(K::Block, stmt);
     }
     p.complete(m, K::RecordField);
-}
-
-fn do_expr(p: &mut Parser) -> K {
-    let span = p.here_span();
-    p.bump();
-    if p.at(K::LBrace) {
-        p.braces(K::Block, do_stmt, |_| false);
-    } else {
-        p.error_at(
-            codes::S010,
-            span,
-            "a `do` block takes braces: `do { x <- e; … }`".into(),
-        );
-    }
-    K::DoExpr
-}
-
-/// `for { clauses } yield e`, or the clauses inline, separated by `;` or a
-/// guard's `if`: `[for x <- xs if x > 0 yield x]`. `do body` instead of
-/// `yield e` runs the body for each element.
-pub(super) fn for_expr(p: &mut Parser) -> K {
-    p.bump();
-    if p.at(K::LBrace) {
-        p.braces(K::Block, do_stmt, |_| false);
-    } else {
-        let m = p.start();
-        loop {
-            for_clause(p);
-            if !(p.eat(K::Semi) || p.at(K::IfKw)) {
-                break;
-            }
-        }
-        p.complete(m, K::Block);
-    }
-    if p.eat(K::DoKw) {
-        if p.at(K::LBrace) {
-            p.braces(K::Block, stmt, |_| false);
-        } else {
-            p.body(K::Block, stmt);
-        }
-    } else if p.expect(K::YieldKw) {
-        expr(p);
-    }
-    K::ForExpr
-}
-
-/// A clause of an inline `for`: a guard, a `let` or a binding.
-fn for_clause(p: &mut Parser) {
-    match p.current() {
-        K::IfKw => {
-            let m = p.start();
-            p.bump();
-            expr(p);
-            p.complete(m, K::GuardStmt);
-        }
-        K::LetKw => decl::let_decl(p),
-        _ => {
-            let m = p.start();
-            pattern::pattern(p);
-            p.expect(K::LArrow);
-            expr(p);
-            p.complete(m, K::BindStmt);
-        }
-    }
-}
-
-/// A statement of `do { … }`: `pattern <- e`, a guard `if c` without `then`,
-/// or a statement of an ordinary block.
-fn do_stmt(p: &mut Parser) {
-    if at_use(p) {
-        use_in_do(p);
-    } else if p.at(K::IfKw) && !ahead(p, K::ThenKw) {
-        let m = p.start();
-        p.bump();
-        expr(p);
-        p.complete(m, K::GuardStmt);
-    } else if !p.at(K::LetKw) && ahead(p, K::LArrow) {
-        let first = bind_stmt(p);
-        if at_and(p) {
-            let m = p.precede(first);
-            while at_and(p) {
-                p.bump_as(K::AndKw);
-                bind_stmt(p);
-            }
-            p.complete(m, K::BindGroup);
-        }
-    } else {
-        stmt(p);
-    }
-}
-
-fn bind_stmt(p: &mut Parser) -> Done {
-    let m = p.start();
-    pattern::pattern(p);
-    p.expect(K::LArrow);
-    expr(p);
-    p.complete(m, K::BindStmt)
-}
-
-/// Whether the word `and` joins another binding to a `do` group here.
-fn at_and(p: &Parser) -> bool {
-    p.at_word("and") && ahead(p, K::LArrow)
-}
-
-/// Whether `kind` comes before the current statement ends, outside brackets.
-pub(super) fn ahead(p: &Parser, kind: K) -> bool {
-    let mut depth = 0u32;
-    for i in p.pos..p.toks.len() {
-        if i > p.pos && p.sep_at(i).is_some() {
-            return false;
-        }
-        match p.toks[i].kind {
-            K::Eof => return false,
-            K::LParen | K::LBracket | K::LBrace => depth += 1,
-            K::RParen | K::RBracket | K::RBrace | K::Semi | K::Eq if depth == 0 => return false,
-            K::RParen | K::RBracket | K::RBrace => depth -= 1,
-            k if depth == 0 && k == kind => return true,
-            _ => {}
-        }
-    }
-    false
 }
 
 fn fun_expr(p: &mut Parser) -> Done {
