@@ -195,6 +195,11 @@ pub use implicit::{
 pub use implicit::{flick_version_mismatch, read_package};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
+#[cfg(feature = "ide")]
+pub(crate) use lints::canonical::{
+    has_excluded_construct, is_compound_expr, placeable as section_placeable,
+    section_text as format_section_text,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};

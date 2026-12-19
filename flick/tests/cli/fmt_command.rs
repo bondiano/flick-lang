@@ -315,6 +315,59 @@ fn fmt_writes_the_canonical_functions_of_a_project() {
     );
 }
 
+#[test]
+fn fmt_only_rewrites_narrowed_short_functions() {
+    let source = "\
+module App.Main exposing (main)
+
+import Host
+import List
+
+type alias Model = { a : Int; label : String }
+
+swap_sub : Int -> Int -> Int
+let swap_sub = fun a b -> b - a
+
+bump_a : Model -> Model
+let bump_a = fun m -> { ...m; a = m.a + 1 }
+
+clamp : Int -> Int
+let clamp = fun x -> if x > 0 then x else 0
+
+inc_all : List Int -> List Int
+let inc_all xs = List.map (fun x -> x + 1) xs
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let m = bump_a { a = clamp (swap_sub 1 3); label = \"ok\" }
+  Host.Console.print_line (show (inc_all [m.a]))
+";
+    let dir = common::project(
+        "fmt_narrowed_t097",
+        &[("flick.toml", &manifest("")), ("src/App/Main.fl", source)],
+    );
+    let main = dir.join("src/App/Main.fl");
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    let formatted = fs::read_to_string(&main).expect("read");
+    assert!(
+        formatted.contains("let swap_sub = fun a b -> b - a"),
+        "numbered placeholder rewrite must stay opt-in:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let bump_a = fun m -> { ...m; a = m.a + 1 }"),
+        "record spread lambda must stay named:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let clamp = fun x -> if x > 0 then x else 0"),
+        "conditional lambda must stay named:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let inc_all = List.map (+ 1) _"),
+        "simple canonical forms are still shortened:\n{formatted}"
+    );
+    assert!(common::flick_in(&dir, &["fmt", "--check"]).status.success());
+}
+
 /// `--stdin --stdin-filepath` formats the editor's text in its project,
 /// in place of the file on disk.
 #[test]

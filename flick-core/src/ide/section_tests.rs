@@ -188,3 +188,42 @@ let pairs ps = List.map (fun (a, b) -> a - b) ps
     let (markdown, _) = ide.hover(file, fun).expect("a hover");
     assert!(markdown.contains("a parameter is a pattern"), "{markdown}");
 }
+
+#[test]
+fn hover_explains_why_numbered_and_complex_funs_keep_named_parameters() {
+    let text = "module App.Main exposing (..)
+
+type alias Model = { a : Int; name : String }
+
+swap : Int -> Int -> Int
+let swap = fun a b -> b - a
+
+update_a : Model -> Model
+let update_a = fun m -> { ...m; a = 1 }
+
+branch : Bool -> Int
+let branch = fun b -> if b then 1 else 0
+
+compound : Int -> Int
+let compound = fun x -> x * 2 + 1
+";
+    let f = fixture_of(&[("src/App/Main.fl", text)]);
+    let file = f.file("App.Main");
+    let ide = f.ide();
+
+    let (swap_md, _) = ide
+        .hover(file, f.at("App.Main", "fun a b", 0))
+        .expect("swap hover");
+    assert!(
+        swap_md.contains("numbered placeholders"),
+        "expected numbered placeholder explanation, got: {swap_md}"
+    );
+
+    for needle in ["fun m ->", "fun b ->", "fun x ->"] {
+        let (md, _) = ide.hover(file, f.at("App.Main", needle, 0)).expect(needle);
+        assert!(
+            md.contains("control flow, a record, or a compound expression"),
+            "{needle}: {md}"
+        );
+    }
+}
