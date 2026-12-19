@@ -49,7 +49,7 @@ let caches () =
     else
       Int.to_float (String.length key.name) + key.n
   let cache : Cache.Cache Key {Missing} Float =
-    Cache.make { lookup = lookup; capacity = 10; timeToLive = None }
+    Cache.make { lookup; capacity = 10; timeToLive = None }
   let a = Cache.get { name = "ab"; n = 1 } cache
   // an equal record is the same key
   let again = Cache.get { name = "ab"; n = 1 } cache

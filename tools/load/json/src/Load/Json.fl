@@ -43,7 +43,7 @@ let get_item _ =
     match Json.parse stored with
     | Ok doc -> Codec.decode item doc
     | Err e -> Fail.fail e
-  let made = { ...base; id = id; label = "item " ++ id; price = base.price * 2 }
+  let made = { ...base; id; label = "item " ++ id; price = base.price * 2 }
   Http.ServerResponse.schema_json item made Http.ServerResponse.defaults
 
 main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
@@ -60,7 +60,7 @@ let main () =
             Http.Router.route (Some Http.Method.GET) "/item/:id" get_item,
           ]
         let server =
-          Http.Server.serve { host = "127.0.0.1"; port = port; gracefulShutdownTimeout = None } app
+          Http.Server.serve { host = "127.0.0.1"; port; gracefulShutdownTimeout = None } app
         Platform.stdout_line
           ("listening on " ++ Http.Server.format_address (Http.Server.address server))
         Deferred.await_ (Deferred.make ())

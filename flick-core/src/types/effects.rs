@@ -387,7 +387,7 @@ impl Checker<'_> {
         if own.0.is_some() {
             own
         } else {
-            self.editable_place(effects.written, at)
+            self.editable_place(effects.written.clone(), at)
         }
     }
 
@@ -400,7 +400,7 @@ impl Checker<'_> {
                 if tail.0.is_some() {
                     tail
                 } else {
-                    self.local(r.written)
+                    self.local(r.written.clone())
                 }
             }
             _ => Written::default(),
@@ -418,7 +418,7 @@ impl Checker<'_> {
                 if tail.0.is_some() {
                     tail
                 } else {
-                    self.editable_place(r.written, at)
+                    self.editable_place(r.written.clone(), at)
                 }
             }
             _ => Written::default(),
@@ -427,17 +427,17 @@ impl Checker<'_> {
 
     /// `place` when it is in this module, which a fix may edit.
     pub(super) fn local(&self, place: Written) -> Written {
-        Written(place.0.filter(|(span, _)| span.file == self.file))
+        Written(place.0.filter(|b| b.0.file == self.file))
     }
 
     /// `place` when it is in this module and belongs to the same declaration as
     /// `at`, so a diagnostic in one binding never suggests editing another
     /// binding's signature.
     pub(super) fn editable_place(&self, place: Written, at: Span) -> Written {
-        Written(place.0.filter(|(span, _)| {
-            span.file == self.file
+        Written(place.0.filter(|b| {
+            b.0.file == self.file
                 && self
-                    .owner_of(*span)
+                    .owner_of(b.0)
                     .is_some_and(|owner| Some(owner) == self.owner_of(at))
         }))
     }

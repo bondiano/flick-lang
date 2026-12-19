@@ -73,7 +73,7 @@ let to target children = Ui.route_link { route = page; url = Page.url; to = targ
 avatar : Ui
 let avatar =
   match Ui.safe_url "/default-avatar.svg" with
-  | Some src -> Ui.image { src = src; alt = "ada"; class_name = "user-pic" }
+  | Some src -> Ui.image { src; alt = "ada"; class_name = "user-pic" }
   | None -> Ui.empty
 
 view : Ui.View Unit

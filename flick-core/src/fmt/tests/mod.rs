@@ -19,6 +19,7 @@ mod let_else;
 mod orelse;
 mod plugins;
 mod provide;
+mod record_punning;
 mod sections;
 mod storage;
 mod type_let;

@@ -123,4 +123,4 @@ let run root name out =
       FileSystem.write_file_string
         { flag = None; mode = None }
         out
-        (surface { root = root; name = name } resolved file ++ "\n")
+        (surface { root; name } resolved file ++ "\n")

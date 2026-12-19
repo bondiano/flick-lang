@@ -216,7 +216,7 @@ let main () = { z = 1; a = 2 }
         .flat_map(|f| f.body.instructions.iter())
         .filter_map(|instr| match instr {
             Instruction::Let {
-                value: Operation::Record { fields },
+                value: Operation::Record { fields, .. },
                 ..
             } => Some(fields.iter().map(|(l, _)| l.clone()).collect()),
             _ => None,

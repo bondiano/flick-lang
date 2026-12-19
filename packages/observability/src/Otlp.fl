@@ -66,8 +66,8 @@ type alias Settings = {
 /// JSON, no gzip, no headers or attributes.
 settings : String -> String -> Settings
 let settings url service_name = {
-  url = url
-  service_name = service_name
+  url
+  service_name
   service_version = None
   attributes = []
   headers = []

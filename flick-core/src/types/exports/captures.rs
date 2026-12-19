@@ -37,7 +37,8 @@ impl Checker<'_> {
                 Type::Row(Row {
                     entries,
                     tail: tail.map(Box::new),
-                    written: row.written,
+                    optional: None,
+                    written: row.written.clone(),
                 })
             }
             Type::Union(left, right) => Type::Union(

@@ -69,6 +69,8 @@ pub mod repl_errors;
 pub mod repl_packages;
 pub mod repl_phrases;
 pub mod repl_project;
+#[cfg(feature = "vm")]
+pub mod repl_promote;
 pub mod repl_redef;
 pub mod repl_resilience;
 #[cfg(feature = "vm")]

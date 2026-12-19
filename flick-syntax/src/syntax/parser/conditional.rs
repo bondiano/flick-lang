@@ -27,8 +27,8 @@ fn branch(p: &mut Parser) {
     if !p.at(K::LBrace) {
         p.body(K::Block, stmt);
     } else if record_spread_ahead(p) {
-        // A record used as the branch value needs parentheses; FLICK-T074
-        // supplies the fix after the parser preserves the complete record.
+        // A top-level `...` spread inside braces is unambiguously a record
+        // update expression rather than a statement block.
         let m = p.start();
         expr(p);
         p.complete(m, K::Block);

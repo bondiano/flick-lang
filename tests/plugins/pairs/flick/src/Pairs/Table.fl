@@ -25,7 +25,7 @@ let rec read_columns block tokens cols =
           | Err ds -> Err ds
           | Ok (value, after) ->
             let (_, next) = C.eat ";" block after
-            let col = { label = Source.text_of block key.span; ty = ty; value = value }
+            let col = { label = Source.text_of block key.span; ty; value }
             read_columns block next ([col] ++ cols)
   | _ -> Ok (List.reverse cols)
 
@@ -39,7 +39,7 @@ build : B.Span -> String -> String -> List Column -> B.Arena
 let build at name docs columns =
   let (types, a) = List.fold_left (quoted at true) ([], Q.empty) columns
   let (record, b) = Q.ty at (B.TyRecord (List.reverse types)) a
-  let (alias, c) = Q.decl at (B.DeclAlias { name = name; params = []; ty = record }) b
+  let (alias, c) = Q.decl at (B.DeclAlias { name; params = []; ty = record }) b
   let (doc, d) =
     if docs == "" then (alias, c) else Q.decl at (B.DeclDoc { text = docs; decl = alias }) c
   let (ty, e) = Q.ty at (B.TyName name) d

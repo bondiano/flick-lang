@@ -109,11 +109,11 @@ rec {
       ascend
         by
         (Node {
-          rank = rank
-          priority = priority
-          order = order
-          value = value
-          left = left
+          rank
+          priority
+          order
+          value
+          left
           right = made
         })
         up
@@ -138,9 +138,9 @@ let push priority value (PriorityQueue queue) =
   let single =
     Node {
       rank = 1
-      priority = priority
+      priority
       order = queue.next
-      value = value
+      value
       left = Leaf
       right = Leaf
     }

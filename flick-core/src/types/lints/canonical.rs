@@ -1,21 +1,28 @@
 //! T097: a `fun`, a section, an application hole or a composition that a
-//! shorter form spells the same. Each replacement desugars back to the
-//! function it replaces: a section or an application hole is checked and
+//! shorter unambiguous form spells the same. Each replacement desugars back to
+//! the function it replaces: a section or an application hole is checked and
 //! lowered as exactly that `fun` (`types/sections.rs`, `types/holes.rs`), so
 //! types, stages, captures and the order of evaluation stay; a reference or
 //! a partial application only where making it runs nothing
 //! ([`forwarding`]). A candidate must cost strictly less: fewer tokens, then
 //! the earlier family of reference, accessor, bare operator, partial
-//! application, operator section, application hole, anonymous section,
-//! numbered section, composition, lambda.
+//! application, operator section, application hole, simple anonymous section,
+//! composition, lambda. Numbered placeholders (`_1`, `_2`) and complex bodies
+//! (control flow, record spreads, multi-field records, nested compound
+//! expressions) stay opt-in syntax and are never forced by T097.
 
 mod declarations;
 mod forwarding;
+mod sections;
+
+#[cfg(feature = "ide")]
+pub(crate) use sections::is_compound_expr;
+use sections::simple_anonymous_body;
+pub(crate) use sections::{has_excluded_construct, placeable, section_text};
 
 use super::super::holes::has_hole;
 use super::super::pipes::composes;
 use super::super::sections::section_holes;
-use std::fmt::Write as _;
 use std::ptr;
 
 use super::super::{Checker, ShortFunctions};
@@ -86,26 +93,6 @@ struct Function<'n> {
     /// Each parameter's uses in `body`, by range.
     uses: Vec<Vec<(u32, u32)>>,
     body: &'n Node,
-}
-
-/// What may not stand between a section's parentheses and its hole: an owner
-/// of holes of its own, or a barrier.
-fn owns_holes(kind: K) -> bool {
-    matches!(
-        kind,
-        K::ParenExpr
-            | K::TupleExpr
-            | K::SectionExpr
-            | K::OperatorSection
-            | K::FunExpr
-            | K::ClauseFunExpr
-            | K::LetDecl
-            | K::TaskExpr
-            | K::LazyExpr
-            | K::ScopeExpr
-            | K::ProvideExpr
-            | K::PluginExpr
-    )
 }
 
 impl Checker<'_> {
@@ -362,7 +349,7 @@ impl Checker<'_> {
             if f.uses.len() == 2 && once && is_use(lhs, 0) && is_use(rhs, 1) {
                 out.push((format!("({op_text})"), Family::Operator));
             }
-            if f.uses.len() == 1 && once {
+            if f.uses.len() == 1 && once && !has_excluded_construct(body) {
                 if is_use(lhs, 0) && !mentions(rhs) && op.kind != K::Minus {
                     out.push((
                         format!("({op_text} {})", self.source_of(rhs).trim()),
@@ -392,82 +379,25 @@ impl Checker<'_> {
         }
         out.extend(self.forwarding_forms(f));
         out.extend(self.identity_form(f));
-        let placeable = |anonymous: bool| {
-            f.uses
-                .iter()
-                .flatten()
-                .all(|&range| Self::placeable(body, range, anonymous))
-        };
         // a hole alone is no section: `fun x -> x` is `identity`, above
         let bare = f.uses.iter().flatten().any(|&r| r == body.range());
-        // a section reads as one expression of at most two parameters
-        let short = !self.source_of(body).contains('\n') && f.uses.len() <= 2;
-        if short && !bare && f.uses.iter().all(|u| !u.is_empty()) {
-            if f.uses.len() == 1 && once && f.family != Family::Anonymous && placeable(true) {
-                out.push((self.section_text(body, f, true), Family::Anonymous));
-            }
-            // a numbered section is for a repeated or reordered parameter:
-            // `fun a b -> f a b` and `fun a b -> a + g b` keep their names
-            let mut firsts: Vec<(u32, u32)> =
-                f.uses.iter().filter_map(|u| u.first().copied()).collect();
-            let in_order = firsts.windows(2).all(|w| w[0] < w[1]);
-            firsts.clear();
-            if f.family == Family::Lambda && !(once && in_order) && placeable(false) {
-                out.push((self.section_text(body, f, false), Family::Numbered));
-            }
+        // only unambiguous single-parameter anonymous sections are enforced;
+        // numbered placeholders (`_1`, `_2`) and complex bodies stay opt-in
+        let short = !self.source_of(body).contains('\n') && f.uses.len() == 1;
+        if short
+            && !bare
+            && once
+            && f.family != Family::Anonymous
+            && let Some(&use_range) = f.uses[0].first()
+            && simple_anonymous_body(body, use_range)
+            && placeable(body, use_range, true)
+        {
+            out.push((
+                section_text(self.text, body, &f.uses, true),
+                Family::Anonymous,
+            ));
         }
         out
-    }
-
-    /// Whether the use at `range` would be a hole of parentheses around
-    /// `body`: nothing between owns it, and an `_` is no application argument.
-    fn placeable(body: &Node, range: (u32, u32), anonymous: bool) -> bool {
-        fn path<'n>(node: &'n Node, range: (u32, u32), out: &mut Vec<(&'n Node, usize)>) -> bool {
-            for (i, child) in node.nodes().enumerate() {
-                let (s, e) = child.range();
-                if s <= range.0 && range.1 <= e {
-                    out.push((node, i));
-                    return child.range() == range || path(child, range, out);
-                }
-            }
-            false
-        }
-        let mut steps = Vec::new();
-        if body.range() != range && !path(body, range, &mut steps) {
-            return false;
-        }
-        let inner = steps.iter().skip(1).all(|(n, _)| !owns_holes(n.kind));
-        let root = body.range() == range || !owns_holes(body.kind) || body.kind == K::TupleExpr;
-        let argument = steps
-            .last()
-            .is_some_and(|(n, i)| n.kind == K::AppExpr && *i > 0);
-        inner && root && !(anonymous && argument)
-    }
-
-    /// `body` as a section: each use of parameter `i` written `_i`, or `_`.
-    fn section_text(&self, body: &Node, f: &Function, anonymous: bool) -> String {
-        let (start, end) = body.range();
-        let mut uses: Vec<((u32, u32), usize)> = (f.uses.iter().enumerate())
-            .flat_map(|(i, u)| u.iter().map(move |&r| (r, i + 1)))
-            .collect();
-        uses.sort_unstable();
-        let mut out = String::new();
-        let mut at = start as usize;
-        for ((s, e), i) in uses {
-            out.push_str(&self.text[at..s as usize]);
-            if anonymous {
-                out.push('_');
-            } else {
-                let _ = write!(out, "_{i}");
-            }
-            at = e as usize;
-        }
-        out.push_str(&self.text[at..end as usize]);
-        if body.kind == K::TupleExpr {
-            out
-        } else {
-            format!("({out})")
-        }
     }
 }
 

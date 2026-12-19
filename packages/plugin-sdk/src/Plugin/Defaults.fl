@@ -8,9 +8,9 @@ import Bytes
 
 command_error : String -> String -> CommandDiagnostic
 let command_error code message = {
-  code = code
+  code
   severity = CommandSeverityError
-  message = message
+  message
   notes = []
   span = None
   help = None

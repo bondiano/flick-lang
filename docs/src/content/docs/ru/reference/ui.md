@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: 4a49cb5bad778ff4
+source_hash: "1ea71bd7ebf59cf9"
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -316,11 +316,19 @@ React и состояние политики событий этого ключ�
 `let name = Ui.view (fun (props : P) -> e)`:
 
 ```flick
-component badge (props : { label : String }) = ui { text props.label }
+component badge (props : { label : String; tone? : String }) =
+  ui {
+    span { class_name = Option.with_default "neutral" props.tone }
+      text props.label
+  }
 
 component card (person : { name : String; label : String }) =
   ui { div { class_name = "card" } (text person.name) (Ui.render badge { label = person.label }) }
 ```
+
+Опциональные поля записей (`tone? : String`) работают в props компонентов так
+же, как в любой записи: вызывающий код может опустить их (подставится `None`)
+или передать явный `Option` (`{ label = "new"; tone = Some "accent" }`).
 
 Операторы перед последним выражением — setup каждого экземпляра. Он
 выполняется один раз, когда экземпляр монтируется, с сервисом `Setup s`

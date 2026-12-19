@@ -8,7 +8,7 @@ type alias Counter = { name : String; mut count : Int }
 type alias Slot = { tag : Int; box : Owned Counter }
 
 fresh : String ->{} Owned Counter
-let fresh name = { name = name; count = 0 }
+let fresh name = { name; count = 0 }
 
 take_owned : Owned Counter ->{} Int
 let take_owned o =
@@ -136,7 +136,7 @@ nest :
   Ticket ->
   List Int ->{}
   Owned { mut child : Owned Counter; mut ticket : Ticket; mut items : List Int; label : String }
-let nest child ticket items = { child = child; ticket = ticket; items = items; label = "n" }
+let nest child ticket items = { child; ticket; items; label = "n" }
 
 // A generic owner is instantiated freely over data and over nested owners.
 wrap : forall (affine a). a ->{} Owned { mut v : a }

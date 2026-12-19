@@ -180,6 +180,21 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
                 "{mn} {d}, r{iterator}, -> {some_pc:04}, else {none_pc:04}, fb {fallback_pc:04} ; [fused: seq-next]"
             )
         }
+        Instr::SwitchTag(op) => {
+            let arms = op
+                .arms
+                .iter()
+                .map(|arm| {
+                    let tname = prepared.tags.get(arm.tag).map_or("?", String::as_str);
+                    format!("{tname} -> {:04}", arm.target_pc)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{mn} r{}, [{arms}], default -> {:04} ; [fused: switch-tag]",
+                op.object, op.default_pc
+            )
+        }
         _ => return None,
     };
     Some(text)

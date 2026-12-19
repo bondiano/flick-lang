@@ -31,4 +31,4 @@ let key_share stacked key current =
       current + 5
     else
       current
-  { handled = handled; share = clamp_share share }
+  { handled; share = clamp_share share }

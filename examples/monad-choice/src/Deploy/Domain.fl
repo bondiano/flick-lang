@@ -189,12 +189,12 @@ let evaluate tier { topology; storage; cache; rollout } =
       rollout_slug rollout,
     ]
   {
-    tier = tier
-    topology = topology
-    storage = storage
-    cache = cache
-    rollout = rollout
-    summary = summary
+    tier
+    topology
+    storage
+    cache
+    rollout
+    summary
     monthlyCostUsd =
       topology_cost topology + storage_cost storage + cache_cost cache + rollout_cost rollout
     p95LatencyMs = compute_latency topology storage cache rollout

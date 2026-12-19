@@ -421,7 +421,12 @@ impl<'c> Checker<'c> {
     }
 
     /// A record literal against a record type.
-    fn check_record(&mut self, node: &Node, row: &super::ty::Row, expected: &Type) -> Type {
+    pub(super) fn check_record(
+        &mut self,
+        node: &Node,
+        row: &super::ty::Row,
+        expected: &Type,
+    ) -> Type {
         let row = self.store.zonk_row(row);
         let actual = if let Some(captures) = self.whnf_captured(expected).1 {
             let row = super::ty::Row {
@@ -431,6 +436,7 @@ impl<'c> Checker<'c> {
                     .map(|(n, t)| (n, self.data_field(&t, &captures)))
                     .collect(),
                 tail: row.tail,
+                optional: row.optional,
                 ..super::ty::Row::default()
             };
             // each field holds within the bound where it is checked; the
@@ -654,9 +660,6 @@ impl<'c> Checker<'c> {
             let fits = self.expect(&unit, expected, span);
             self.explain_since(since, expected, keyword, &why);
             if let Some(then) = children.get(1) {
-                if self.record_in_braces(node, then) {
-                    return;
-                }
                 if fits {
                     let since = self.diagnostics.len();
                     self.with_fact(fact, true, |this| this.check(then, &unit));
@@ -675,18 +678,20 @@ impl<'c> Checker<'c> {
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
         if let Some(then) = children.get(1)
-            && !self.record_in_braces(node, then)
+            && self.with_fact(fact, true, |this| {
+                this.check_if_branch(node, then, expected)
+            })
         {
-            self.with_fact(fact, true, |this| this.check(then, expected));
             branch_snaps.push(self.ownership_snapshot());
         }
         for branch in children.iter().skip(2) {
-            if self.record_in_braces(node, branch) {
-                continue;
-            }
             self.ownership_restore(&before);
             let since = self.diagnostics.len();
-            self.with_fact(fact, false, |this| this.check(branch, expected));
+            if !self.with_fact(fact, false, |this| {
+                this.check_if_branch(node, branch, expected)
+            }) {
+                continue;
+            }
             branch_snaps.push(self.ownership_snapshot());
             if open {
                 let then = self.span(children[1]);

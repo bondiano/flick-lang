@@ -715,6 +715,30 @@ pub enum Instr {
         none_pc: usize,
         fallback_pc: usize,
     },
+    /// Indexed multi-way tagged constructor switch (`#2250`): validates that
+    /// `object` is an ordinary constructor and dispatches in O(1) over interned
+    /// tag IDs to the matching arm's `target_pc` (checking `arity`/`dicts`), or
+    /// jumps to `default_pc` when no arm tag matches.
+    SwitchTag(Box<SwitchTagOp>),
+}
+
+/// One constructor arm in [`Instr::SwitchTag`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub struct SwitchTagArm {
+    pub tag: usize,
+    pub arity: usize,
+    pub dicts: usize,
+    pub target_pc: usize,
+}
+
+/// Boxed payload for [`Instr::SwitchTag`], keeping `size_of::<Instr>()` compact.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub struct SwitchTagOp {
+    pub object: usize,
+    pub arms: Vec<SwitchTagArm>,
+    pub default_pc: usize,
 }
 
 /// Boxed payload for [`Instr::DirectCall`] / [`Instr::TailCallDirect`],

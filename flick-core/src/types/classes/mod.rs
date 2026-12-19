@@ -22,6 +22,7 @@ mod solve;
 mod solve_fundep;
 mod solve_fundep_subsumption;
 mod solve_support;
+mod structural_default;
 mod variance_match;
 mod via;
 

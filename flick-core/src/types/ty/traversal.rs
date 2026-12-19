@@ -1,3 +1,45 @@
+impl Row {
+    /// Optional field labels as a sorted, deduplicated slice.
+    pub fn optional_slice(&self) -> &[Elem] {
+        self.optional.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether any field in this row is declared optional.
+    pub fn has_optional(&self) -> bool {
+        self.optional.as_deref().is_some_and(|v| !v.is_empty())
+    }
+
+    /// Whether `label` is declared optional (`label? : T`) in this row.
+    pub fn is_optional(&self, label: &(impl Label + ?Sized)) -> bool {
+        self.optional_slice()
+            .binary_search_by(|l| label.against(l))
+            .is_ok()
+    }
+
+    /// If `label` is declared optional in this row and `ty` is `Option T`, returns `Some(T)`.
+    pub fn optional_payload<'a>(&self, label: &Elem, ty: &'a Type) -> Option<&'a Type> {
+        match ty {
+            Type::App { head, arg } if self.is_optional(label) && head.is_lang(Lang::Option) => {
+                Some(arg)
+            }
+            _ => None,
+        }
+    }
+
+    /// Normalizes optional field markers: sorts, deduplicates, and collapses
+    /// empty vectors to `None`.
+    pub fn box_optional(mut optional: Vec<Elem>) -> Option<Box<Vec<Elem>>> {
+        if optional.is_empty() {
+            return None;
+        }
+        if optional.len() >= 2 {
+            optional.sort();
+            optional.dedup();
+        }
+        Some(Box::new(optional))
+    }
+}
+
 impl Type {
     /// Applies `f` to every direct child type.
     #[must_use]
@@ -5,7 +47,8 @@ impl Type {
         let row = |row: &Row, f: &mut dyn FnMut(&Type) -> Type| Row {
             entries: row.entries.iter().map(|(l, t)| (l.clone(), f(t))).collect(),
             tail: row.tail.as_ref().map(|t| Box::new(f(t))),
-            written: row.written,
+            optional: row.optional.clone(),
+            written: row.written.clone(),
         };
         match self {
             Type::App { head, arg } => Type::app(f(head), f(arg)),
@@ -22,7 +65,7 @@ impl Type {
                         sync: e.sync,
                         direct: e.direct,
                         provides: e.provides.as_ref().map(&mut *f),
-                        written: e.written,
+                        written: e.written.clone(),
                     })
                 }),
                 result: Box::new(f(result)),

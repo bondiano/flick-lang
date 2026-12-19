@@ -81,6 +81,7 @@ impl Ide<'_> {
         out.extend(self.try_to_catch(file, start));
         out.extend(self.to_accessor(file, start));
         out.extend(self.to_function(file, start));
+        out.extend(self.shorten_to_section(file, start));
         out.extend(self.expand_section(file, start));
         out.extend(self.expand_nested(file, start));
         out.extend(self.number_placeholder(file, start));

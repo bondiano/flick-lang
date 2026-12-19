@@ -1253,6 +1253,27 @@ without committing to a target-specific physical ABI layout:
   matches total field capacity, **and** has a compatible `CellLayout`. Two typed
   cells with the same field count and incompatible layouts fall back to dropping
   the candidate and allocating a replacement (`stats.reuse_fallbacks += 1`).
+- **C struct cells (`ValueRep::CStruct(i)`, #2178)**: native VM lowering
+  lays out every `@c "struct"` whose fields are plain data (fixed-width
+  numbers, `Bool`, and such structs nested inline) in the program's table
+  `Program::c_structs`: natural C alignment, offsets in declaration order,
+  trailing padding, and sizes that are the same on every supported host.
+  Positional constructors (`Construct`), the record of a tagged record or
+  unboxed record struct (`Record`), and matches on them carry
+  `ValueRep::CStruct(i)`, so a target may store the fields as the C bytes of
+  layout `i`. A C struct has **cell semantics**, not aggregate semantics: it
+  is the same heap object as a `Cell`, because the memory IR has no by-value
+  record and two of the three struct forms are records. It is never a reuse
+  candidate: `memory::validate` rejects `DropReuse` and `Reuse*` on it, and
+  the reuse pass neither takes nor gives tokens for it, since reuse would
+  write Flick values into the C bytes. Validation also checks the table, at
+  image load time too: a nested struct comes earlier in the table, fields
+  are aligned, inside the struct and apart, a tag or type has one layout,
+  and each operation matches its layout's tag, labels and field count.
+  Structs with counted fields (strings, bytes, handles, pointers, callbacks)
+  keep the ordinary cell. The Reference and the Engine keep tagged objects for
+  C structs; the Lean machine gives `cStruct` the same steps as `cell`
+  (`Formal/MemoryMachine/Syntax.lean`).
 - **Explicit abstract lowering (`AggregatePolicy`)**:
   `perceus::lower_with_aggregates` and `perceus::lower_roots_with_aggregates`
   lower caller-selected types/constructors as `ValueRep::Aggregate` and attach

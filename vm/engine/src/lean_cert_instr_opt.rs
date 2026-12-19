@@ -166,6 +166,18 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
             format!(".{ctor} {d} {iterator} {some_pc} {none_pc} {fallback_pc}")
         }
+        Instr::SwitchTag(op) => {
+            let arms = list(op.arms.iter().map(|arm| {
+                format!(
+                    "({}, {}, {}, {})",
+                    ids.id(image.tags[arm.tag].as_str()),
+                    arm.arity,
+                    arm.dicts,
+                    arm.target_pc
+                )
+            }));
+            format!(".{ctor} {} {arms} {}", op.object, op.default_pc)
+        }
         _ => return None,
     };
     Some(rendered)

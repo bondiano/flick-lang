@@ -41,7 +41,7 @@ let callbacks path = scope {
   let read () = FileSystem.read_all file
   let later = [task { read () }, task { FileSystem.read_all file }]
   let (first, second) = open_two path
-  let record = { read = read; file = first }
+  let record = { read; file = first }
   record.read ()
 }
 

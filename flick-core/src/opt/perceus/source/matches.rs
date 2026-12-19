@@ -2,6 +2,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(not(target_arch = "wasm32"))]
+use flick_ir::IrType;
+
 use crate::ir::Arm;
 
 use super::{
@@ -107,10 +110,23 @@ impl Lower<'_> {
         } else {
             ValueRep::Cell
         };
-        let scrutinee_shape = if scrutinee_rep.is_aggregate() {
-            CandidateShape::Never
-        } else {
+        // a C struct scrutinee is never a reuse candidate
+        #[cfg(not(target_arch = "wasm32"))]
+        let scrutinee_rep = arms
+            .iter()
+            .find_map(|arm| match &arm.pat {
+                Pat::Con(con, _) => self.c_structs.value_rep(&con.module, &con.ty),
+                _ => None,
+            })
+            .or_else(|| match scrut_ty.map(|ty| &**ty) {
+                Some(IrType::Named { module, name, .. }) => self.c_structs.value_rep(module, name),
+                _ => None,
+            })
+            .unwrap_or(scrutinee_rep);
+        let scrutinee_shape = if scrutinee_rep.is_cell() {
             reuse::arms_scrutinee_shape(arms.iter().map(|arm| &arm.pat))
+        } else {
+            CandidateShape::Never
         };
         for arm in arms.iter().rev() {
             let bindings = memory::pattern_bindings(&arm.pat)
