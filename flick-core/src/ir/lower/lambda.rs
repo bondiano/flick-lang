@@ -10,7 +10,12 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::patterns::clause_arity;
+use crate::types::lang::{self, Lang};
 use crate::types::{Range, StageKey, is_pattern};
+
+/// Maximum combined parameter count for flattened lambdas, matching the
+/// 64-bit stage effects mask used by code generation.
+const MAX_FLATTENED_PARAMS: usize = 64;
 
 impl Lower<'_> {
     /// The `n` parameters of the function the checker typed at `key`, as
@@ -100,7 +105,8 @@ impl Lower<'_> {
         stages: Option<Vec<Stage>>,
         span: Span,
     ) -> Expr {
-        self.function_with(params, |l| l.expr(body), stages, span)
+        let flatten_clause = is_clause_fun_body(body);
+        self.function_with_flatten(params, |l| l.expr(body), stages, span, flatten_clause)
     }
 
     /// [`Self::function`] whose body `body` lowers, with the parameters in
@@ -111,6 +117,17 @@ impl Lower<'_> {
         body: impl FnOnce(&mut Self) -> Expr,
         stages: Option<Vec<Stage>>,
         span: Span,
+    ) -> Expr {
+        self.function_with_flatten(params, body, stages, span, false)
+    }
+
+    fn function_with_flatten(
+        &mut self,
+        params: &[&Node],
+        body: impl FnOnce(&mut Self) -> Expr,
+        stages: Option<Vec<Stage>>,
+        span: Span,
+        flatten_clause: bool,
     ) -> Expr {
         let mark = self.scope.len();
         let stages = stages.unwrap_or_default();
@@ -137,14 +154,14 @@ impl Lower<'_> {
         }
         let body = self.result_boundary(body);
         self.scope.truncate(mark);
-        self.lambda_of_indexed(kept_params, &kept_indices, body, span)
+        self.lambda_of_indexed(kept_params, &kept_indices, body, span, flatten_clause)
     }
 
     /// The lambda of `params` and `body`, the function at `span`, with the
     /// owner entries its stages registered.
     pub(super) fn lambda_of(&mut self, params: Vec<Param>, body: Expr, span: Span) -> Expr {
         let indices: Vec<usize> = (0..params.len()).collect();
-        self.lambda_of_indexed(params, &indices, body, span)
+        self.lambda_of_indexed(params, &indices, body, span, false)
     }
 
     fn lambda_of_indexed(
@@ -153,6 +170,7 @@ impl Lower<'_> {
         indices: &[usize],
         mut body: Expr,
         span: Span,
+        flatten_clause: bool,
     ) -> Expr {
         let key = (span.start, span.end);
         if self.typing.storage_at_once.contains(&key) {
@@ -196,6 +214,17 @@ impl Lower<'_> {
             }
             body
         } else {
+            let mut params = params;
+            if flatten_clause
+                && self.can_flatten_lambda(key, &params, &body)
+                && let ExprKind::Lambda {
+                    params: inner_params,
+                    body: inner_body,
+                } = body.kind
+            {
+                params.extend(inner_params);
+                body = *inner_body;
+            }
             let ty = types::lambda_type(&params, &body);
             Expr::with_ty(
                 ExprKind::Lambda {
@@ -207,6 +236,102 @@ impl Lower<'_> {
             )
         }
     }
+
+    /// Whether a pure outer lambda can merge directly with a trailing inner
+    /// multi-clause lambda without altering staging, quantification, binder
+    /// uniqueness, or the outer expression's declared function type.
+    fn can_flatten_lambda(&self, key: Range, params: &[Param], body: &Expr) -> bool {
+        if !params.iter().all(|p| p.stage == Stage::Pure) {
+            return false;
+        }
+        let ExprKind::Lambda {
+            params: inner_params,
+            ..
+        } = &body.kind
+        else {
+            return false;
+        };
+        let total = params.len().saturating_add(inner_params.len());
+        if total > MAX_FLATTENED_PARAMS {
+            return false;
+        }
+        if body
+            .ty
+            .as_deref()
+            .is_some_and(|ty| plain_fun_arity(ty) < inner_params.len())
+        {
+            return false;
+        }
+        if self
+            .ir_type(key)
+            .as_deref()
+            .is_some_and(|ty| outer_fun_arity(ty) < total)
+        {
+            return false;
+        }
+        let mut outer_binders = Vec::new();
+        for param in params {
+            param.pat.binders(&mut outer_binders);
+        }
+        let mut inner_binders = Vec::new();
+        for param in inner_params {
+            param.pat.binders(&mut inner_binders);
+        }
+        !outer_binders.iter().any(|b| inner_binders.contains(b))
+    }
+}
+
+/// Whether `node` is a trailing `fun | ...` clause table (optionally wrapped
+/// in a single-expression block, parentheses, or type annotation).
+fn is_clause_fun_body(mut node: &Node) -> bool {
+    loop {
+        match node.kind {
+            K::ClauseFunExpr => return true,
+            K::Block | K::ParenExpr => {
+                let mut children = node.nodes();
+                let Some(only) = children.next() else {
+                    return false;
+                };
+                if children.next().is_some() {
+                    return false;
+                }
+                node = only;
+            }
+            K::AnnotExpr => {
+                let Some(inner) = node.nodes().next() else {
+                    return false;
+                };
+                node = inner;
+            }
+            _ => return false,
+        }
+    }
+}
+
+/// Counts direct `IrType::Fun` layers without crossing `Forall` or `FuncRef`.
+fn plain_fun_arity(mut ty: &IrType) -> usize {
+    let mut arity = 0;
+    while let IrType::Fun { result, .. } = ty {
+        arity += 1;
+        ty = result;
+    }
+    arity
+}
+
+/// Counts outer `IrType::Fun` layers matching `flick_ir::validate`'s
+/// `check_lambda` (allowing an outermost `FuncRef` or `Forall`, but not
+/// crossing intermediate `Forall` quantifiers).
+fn outer_fun_arity(mut ty: &IrType) -> usize {
+    if let IrType::Named { module, name, args } = ty
+        && lang::item(Lang::FuncRef).is(module, name)
+        && let [inner] = args.as_slice()
+    {
+        ty = inner;
+    }
+    while let IrType::Forall { body, .. } = ty {
+        ty = body;
+    }
+    plain_fun_arity(ty)
 }
 
 /// A reference to a binder allocated by `hidden_params`.
