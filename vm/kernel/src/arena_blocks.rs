@@ -128,11 +128,12 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
             if owners[current_owner].is_closed() {
                 return Err(Ok(DefectSpec::arena_owner_closed()));
             }
-            let budget = size(&args[1]).map_err(Err)?;
-            let placed = location_support(int(&args[0]).map_err(Err)?)
-                .is_empty()
-                .then(|| heap.k_place_arena(execution, budget))
-                .flatten()
+            // a budget below one byte is refused, as on every target
+            let budget = usize::try_from(int(&args[1]).map_err(Err)?).ok().filter(|&b| b > 0);
+            let supported = location_support(int(&args[0]).map_err(Err)?).is_empty();
+            let placed = budget
+                .filter(|_| supported)
+                .and_then(|budget| heap.k_place_arena(execution, budget))
                 .map(|(_, handle, root)| {
                     owners[current_owner].arenas.push(root);
                     handle

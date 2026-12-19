@@ -104,10 +104,7 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck(format!("`{p}` outside every region")))?;
                 let owner = self.live(owner)?;
                 let budget = int(bytes)?;
-                if budget < 0 {
-                    return Err(stuck(format!("a negative arena budget {budget}")));
-                }
-                if !support(int(code)?).is_empty() {
+                if budget < 1 || !support(int(code)?).is_empty() {
                     return Ok(Control::Ret(option(None)));
                 }
                 let cap = self.object(p, Some(owner));

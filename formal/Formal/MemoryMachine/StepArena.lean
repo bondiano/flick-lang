@@ -13,7 +13,8 @@ arena, or one whose owner closed, is a read after close (G002), as for
 
 The reason a location cannot be allocated in is target-decided, so
 `support` asks the host oracle. The machine allocates in managed memory
-alone (location 0), as the VM does: `makeIn` refuses every other location.
+alone (location 0), as the VM does: `makeIn` refuses every other location
+and a budget below one byte, as every target does.
 `Option` and `Result` values are tagged objects in declaration order
 (`None`/`Err` 0, `Some`/`Ok` 1).
 -/
@@ -79,8 +80,7 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
       | none => s.enterUnwind (.die .arenaOwnerClosed)
       | some o =>
           if o.phase == .closed then s.enterUnwind (.die .arenaOwnerClosed)
-          else if budget < 0 then arenaFault s vals
-          else if code = managedLocation then
+          else if code = managedLocation ∧ 0 < budget then
             let aid := s.nextArena
             let ar : ArenaRecord := ⟨aid, [], false, some (.fresh budget.toNat)⟩
             let s1 := { s.setOwner { o with arenas := o.arenas ++ [ar] } with nextArena := aid + 1 }
