@@ -397,7 +397,7 @@ fn exclusive_storage_holds_no_shared_mutable_storage() {
     rejected_by(check(&Term::lam("_", int(0)), &signature), "Owned");
 }
 
-fn owned_counter() -> Term {
+pub(super) fn owned_counter() -> Term {
     konst(
         Const::Storage(Storage::Alloc(
             StorageOwner::Exclusive,
@@ -439,7 +439,7 @@ fn borrow_rejects_a_returned_closure_over_its_view() {
     assert_eq!(t, ty("Int"));
 }
 
-fn load(region: &str, view: &str) -> Term {
+pub(super) fn load(region: &str, view: &str) -> Term {
     konst(
         Const::Storage(Storage::Load(
             StorageOwner::Local(region.into()),
@@ -449,7 +449,7 @@ fn load(region: &str, view: &str) -> Term {
     )
 }
 
-fn store(region: &str, view: &str, value: Term) -> Term {
+pub(super) fn store(region: &str, view: &str, value: Term) -> Term {
     konst(
         Const::Storage(Storage::Store(
             StorageOwner::Local(region.into()),

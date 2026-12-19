@@ -57,6 +57,13 @@ signature and golden certificates.
   `passes_local` shows that a function passing its row through, instantiated
   with local state alone, runs only local steps and raises, and
   `own_step_survives` that a step of its own stays whatever the row becomes.
+  For callback loans, `nested_loan_local` and `nested_loans_close` show that
+  an exclusive loan nested in another's callback is a local step there and
+  that a closed nest leaves nothing; `shared_loan_local`,
+  `shared_loan_reads_only` and `shared_loan_alone_pure` that a shared loan's
+  callback only reads the views around it; and `field_loan_freezes_view` and
+  `field_loan_local` that a loan of a view's field never steps the view's
+  region and is a local step of the enclosing callback.
   Local arrays (`Formal/LocalArray.lean`): `set_outside` and `first_invalid`
   show that an index outside the array fails and leaves it as it was,
   `get_set_same` and `get_set_other` that a write changes its own slot alone,
@@ -74,7 +81,9 @@ signature and golden certificates.
   `unconsumed_linear_fails_exit` enforce scope-exit obligation discharge for
   linear values; `loan_blocks_move_and_discharge`,
   `exclusive_loan_blocks_nested_borrow`,
-  `shared_loan_allows_nested_shared_blocks_exclusive`, and
+  `shared_loan_allows_nested_shared_blocks_exclusive`,
+  `field_loan_freezes_binding`,
+  `shared_field_loan_keeps_binding_readable`, and
   `loan_confined_excludes_handle` enforce bounded loan confinement;
   `channel_handoff_atomic_no_competing_cleanup` and
   `errdefer_blocks_competing_defer` establish atomic transfer and absence of

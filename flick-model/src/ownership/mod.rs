@@ -100,7 +100,15 @@ pub enum MoveState {
     Live,
     Moved,
     MaybeMoved,
-    Borrowed { exclusive: bool, region: u32 },
+    Borrowed {
+        exclusive: bool,
+        region: u32,
+    },
+    /// An exclusive loan of a field of the binding is live: the binding is
+    /// frozen, whatever its permission, until the loan ends.
+    Lending {
+        region: u32,
+    },
 }
 
 /// Ownership error reported by the executable model.
@@ -144,6 +152,9 @@ impl UsageEnv {
         let Some((ty, state)) = self.bindings.get_mut(&id) else {
             return Err(OwnershipError::UnknownBinding(id));
         };
+        if let MoveState::Lending { .. } = *state {
+            return Err(OwnershipError::UseWhileBorrowed(id));
+        }
         if ty.perm().allows_dup() {
             return Ok(ty.clone());
         }
@@ -153,7 +164,9 @@ impl UsageEnv {
                 Ok(ty.clone())
             }
             MoveState::Moved | MoveState::MaybeMoved => Err(OwnershipError::UseAfterMove(id)),
-            MoveState::Borrowed { .. } => Err(OwnershipError::UseWhileBorrowed(id)),
+            MoveState::Borrowed { .. } | MoveState::Lending { .. } => {
+                Err(OwnershipError::UseWhileBorrowed(id))
+            }
         }
     }
 
@@ -197,9 +210,45 @@ impl UsageEnv {
                     prev,
                 ))
             }
-            MoveState::Borrowed { .. } => Err(OwnershipError::ConflictingBorrow(id)),
+            MoveState::Borrowed { .. } | MoveState::Lending { .. } => {
+                Err(OwnershipError::ConflictingBorrow(id))
+            }
             MoveState::Moved | MoveState::MaybeMoved => Err(OwnershipError::UseAfterMove(id)),
         }
+    }
+
+    /// Enters a bounded synchronous borrow of a field of binding `id`, lent
+    /// in place, returning the binding's prior state. An exclusive loan
+    /// freezes the whole binding; a shared one leaves it readable.
+    ///
+    /// # Errors
+    /// Returns [`OwnershipError`] when `id` is moved, frozen, or has an
+    /// incompatible active loan.
+    pub fn enter_field_borrow(
+        &mut self,
+        id: u32,
+        exclusive: bool,
+        region: u32,
+    ) -> Result<MoveState, OwnershipError> {
+        let Some((_, state)) = self.bindings.get_mut(&id) else {
+            return Err(OwnershipError::UnknownBinding(id));
+        };
+        let prev = *state;
+        *state = match prev {
+            MoveState::Live if exclusive => MoveState::Lending { region },
+            MoveState::Live
+            | MoveState::Borrowed {
+                exclusive: false, ..
+            } if !exclusive => MoveState::Borrowed {
+                exclusive: false,
+                region,
+            },
+            MoveState::Moved | MoveState::MaybeMoved => {
+                return Err(OwnershipError::UseAfterMove(id));
+            }
+            _ => return Err(OwnershipError::ConflictingBorrow(id)),
+        };
+        Ok(prev)
     }
 
     /// Ends a bounded synchronous borrow, verifying that `result` does not escape `region`.
