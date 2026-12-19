@@ -19,7 +19,8 @@ use super::interners::{
     FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag, shape_fields,
 };
 use super::layout::{
-    OBJ_FLAG_COLD_PAYLOAD, OBJ_RECORD, OBJ_TAGGED, word0_flags, word0_kind, word1_aux_id,
+    HEADER_WORDS, OBJ_FLAG_COLD_PAYLOAD, OBJ_RECORD, OBJ_TAGGED, word0_flags, word0_kind,
+    word0_slot_count, word1_aux_id,
 };
 use super::val::FlatVal;
 use crate::heap::Error;
@@ -209,6 +210,25 @@ impl FlatHeap {
             Some(ColdObject::CStruct(data)) => Some(data),
             _ => None,
         }
+    }
+
+    /// The C struct `val` holds, borrowed: `val` itself, or the C record in
+    /// the tagged wrapper of a tagged record struct.
+    #[must_use]
+    pub fn c_struct_within(&self, val: FlatVal) -> Option<&CStructData> {
+        if let Some(data) = self.c_struct(val) {
+            return Some(data);
+        }
+        let ptr = self.check_ptr(val).ok()?;
+        let w0 = self.word0(ptr);
+        if word0_kind(w0) != OBJ_TAGGED
+            || word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD != 0
+            || word0_slot_count(w0) != 1
+        {
+            return None;
+        }
+        let inner = self.c_struct(FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS]))?;
+        matches!(inner.layout.kind, CKind::TaggedRecord(_)).then_some(inner)
     }
 
     /// Allocates a C struct of `layout` from its owned fields in value order,

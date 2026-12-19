@@ -602,17 +602,21 @@ foreign geom_off_resize from "./geom" "geom_off_resize"
   the changed copy, so its result type is that struct and the argument itself
   stays as it was. A `pointer` naming any other parameter, or a `pointer mut`
   with another result type, fails at load time with `FLICK-P012` naming the
-  binding. The VM passes copies in C buffers for now (on the Engine, two copies
-  for `pointer` and four for `pointer mut`).
+  binding. On the Engine, a struct whose fields are all plain data (fixed-width
+  numbers, `Bool` and such structs) is stored in its C layout, so `pointer`
+  lends C that struct in place, with no copy; `pointer mut` copies it (four
+  copies: out of the VM's heap, into the C buffer, and back). A struct with a
+  counted field, or one the Engine got back from C or from Reference, is
+  copied into a C buffer for `pointer` too.
 - **Opaque handles, `@c from`, and `owned i`:** an opaque nominal `type Handle`
   crosses as `void *`, borrowed by default. `@c from "<lib>" "<free_sym>"`
   attaches a `void (*)(void *)` C finalizer invoked once when the handle's VM
   reference count reaches zero across normal return, `scope` exit, typed `raise`,
   and defect unwind; `owned i` transfers ownership to C and disarms the VM
   finalizer (subsequent borrows raise a defect rather than touching freed C memory).
-- **Copies:** on the Engine, a `Bytes` argument is lent to C in place, straight
-  from the VM's heap, until the call returns, and scalars, handles and pointers
-  cross without a copy. A `String` (copied into a C string), a by-value
+- **Copies:** on the Engine, a `Bytes` argument, and a plain-data struct passed
+  by `pointer`, are lent to C in place, straight from the VM's heap, until the
+  call returns, and scalars, handles and pointers cross without a copy. A `String` (copied into a C string), a by-value
   `@c "struct"` and a `FuncRef`'s closure are copied. `ffi_calls` and
   `ffi_copies` of `ExecutionCounters`
   (`flick_vm::engine::native::execute_prepared_with_counters`) count both.
