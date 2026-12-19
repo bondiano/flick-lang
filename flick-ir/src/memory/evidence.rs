@@ -129,7 +129,7 @@ fn validate_memory_ownership(
 fn matches_storage(value: &Operation, op: &StorageOp) -> bool {
     match (value, op) {
         (
-            Operation::Record { fields } | Operation::ReuseRecord { fields, .. },
+            Operation::Record { fields, .. } | Operation::ReuseRecord { fields, .. },
             StorageOp::Alloc { labels, .. },
         ) => {
             let mut labels = labels.clone();

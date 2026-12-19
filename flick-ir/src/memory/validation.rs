@@ -25,6 +25,7 @@ pub fn validate_program_with_externals(
     external_globals: &BTreeSet<Name>,
 ) -> Result<(), Error> {
     program.validate_evidence()?;
+    c_struct_layouts(&program.c_structs)?;
     let mut own_globals = BTreeSet::new();
     let mut globals: BTreeSet<&Name> = external_globals.iter().collect();
     for global in &program.globals {
@@ -86,6 +87,38 @@ fn symbols(block: &Block, program: &Program, globals: &BTreeSet<&Name>) -> Resul
                         kind: *kind,
                         actual: args.len(),
                     });
+                }
+                Operation::Construct {
+                    tag, fields, rep, ..
+                }
+                | Operation::ConstructWithDicts {
+                    tag, fields, rep, ..
+                } if !rep.is_cell() && !rep.is_aggregate() => {
+                    let layout = c_struct_of(program, *rep)?;
+                    let fits = matches!(&layout.form, CStructForm::Tagged { tag: own } if own == tag)
+                        && layout.fields.len() == fields.len()
+                        && !matches!(value, Operation::ConstructWithDicts { dicts, .. } if !dicts.is_empty());
+                    if !fits {
+                        return Err(Error::CStructMismatch(tag.clone()));
+                    }
+                }
+                Operation::Record { fields, rep } if !rep.is_cell() && !rep.is_aggregate() => {
+                    let labels = match &c_struct_of(program, *rep)?.form {
+                        CStructForm::TaggedRecord { labels, .. }
+                        | CStructForm::Record { labels, .. } => labels,
+                        CStructForm::Tagged { tag } => return Err(Error::CStructMismatch(tag.clone())),
+                    };
+                    if !fields.iter().map(|(label, _)| label).eq(labels.iter()) {
+                        return Err(Error::CStructMismatch(labels.join(",")));
+                    }
+                }
+                Operation::Project { rep, .. }
+                | Operation::Match { rep, .. }
+                | Operation::Reuse { rep, .. }
+                | Operation::ReuseWithDicts { rep, .. } => {
+                    if rep.c_struct().is_some() {
+                        c_struct_of(program, *rep)?;
+                    }
                 }
                 Operation::ForeignCall { spec, args } if args.len() != spec.expected_args() => {
                     return Err(Error::ForeignArity {
@@ -158,27 +191,20 @@ fn check(
                 }
                 match value {
                     Operation::DropReuse(object) | Operation::ReuseRecord { object, .. }
-                        if reps.get(object) == Some(&ValueRep::Aggregate) =>
+                        if reps.get(object).is_some_and(|rep| !rep.is_cell()) =>
                     {
                         return Err(Error::AggregateReuseCandidate(*object));
                     }
                     Operation::Reuse { object, rep, .. }
                     | Operation::ReuseWithDicts { object, rep, .. }
-                        if rep.is_aggregate() || reps.get(object) == Some(&ValueRep::Aggregate) =>
+                        if !rep.is_cell() || reps.get(object).is_some_and(|rep| !rep.is_cell()) =>
                     {
                         return Err(Error::AggregateReuseCandidate(*object));
                     }
-                    Operation::Project {
-                        object,
-                        rep: ValueRep::Aggregate,
-                        ..
-                    }
-                    | Operation::Match {
-                        object,
-                        rep: ValueRep::Aggregate,
-                        ..
-                    } => {
-                        reps.entry(*object).or_insert(ValueRep::Aggregate);
+                    Operation::Project { object, rep, .. } | Operation::Match { object, rep, .. }
+                        if !rep.is_cell() =>
+                    {
+                        reps.entry(*object).or_insert(*rep);
                     }
                     _ => {}
                 }
@@ -220,4 +246,61 @@ fn check(
             check(else_, tokens, defined, reps)
         }
     }
+}
+
+fn c_struct_of(program: &Program, rep: ValueRep) -> Result<&CStructLayout, Error> {
+    let index = rep.c_struct().unwrap_or(u32::MAX);
+    usize::try_from(index)
+        .ok()
+        .and_then(|index| program.c_structs.get(index))
+        .ok_or(Error::UnknownCStruct(index))
+}
+
+/// Checks that each layout nests only earlier ones, so nesting is acyclic,
+/// that its fields are aligned, inside it and apart, and that a record form
+/// names one label per field and a tag has one layout.
+fn c_struct_layouts(layouts: &[CStructLayout]) -> Result<(), Error> {
+    let mut tags = BTreeSet::new();
+    for (index, layout) in layouts.iter().enumerate() {
+        let invalid = |reason| Error::InvalidCStruct { index, reason };
+        if !layout.align.is_power_of_two() || layout.size % layout.align != 0 {
+            return Err(invalid("its size is not a multiple of a power-of-two alignment"));
+        }
+        let mut spans = Vec::with_capacity(layout.fields.len());
+        for field in &layout.fields {
+            let (size, align) = match field.ty {
+                CField::Struct(nested) => usize::try_from(nested)
+                    .ok()
+                    .filter(|&nested| nested < index)
+                    .map(|nested| (layouts[nested].size, layouts[nested].align))
+                    .ok_or(invalid("a nested struct does not come earlier in the table"))?,
+                scalar => {
+                    let size = scalar.scalar_size().unwrap_or(1);
+                    (size, size)
+                }
+            };
+            let end = field.offset.checked_add(size);
+            if field.offset % align != 0 || align > layout.align || end.is_none_or(|end| end > layout.size) {
+                return Err(invalid("a field is misaligned or outside the struct"));
+            }
+            spans.push((field.offset, field.offset + size));
+        }
+        spans.sort_unstable();
+        if spans.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(invalid("two fields overlap"));
+        }
+        let fresh = match &layout.form {
+            CStructForm::Tagged { tag } => tags.insert(tag.as_str()),
+            CStructForm::TaggedRecord { tag, labels } => {
+                labels.len() == layout.fields.len() && tags.insert(tag.as_str())
+            }
+            CStructForm::Record { name, labels } => {
+                labels.len() == layout.fields.len() && tags.insert(name.as_str())
+            }
+        };
+        if !fresh {
+            return Err(invalid("its tag or type has another layout, or its labels do not match its fields"));
+        }
+    }
+    Ok(())
 }

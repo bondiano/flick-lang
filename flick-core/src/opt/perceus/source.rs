@@ -11,6 +11,8 @@ mod app_fail;
 mod c_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod c_abi_call;
+#[cfg(not(target_arch = "wasm32"))]
+mod c_structs;
 mod cli;
 mod code_builder;
 pub use aggregates::{AggregatePolicy, FallbackTarget};
@@ -340,33 +342,6 @@ pub fn lower_roots_with_aggregates<'a>(
     )
 }
 
-/// [`lower_roots_with_aggregates`] for native `flick/vm` execution, lowering
-/// user C `foreign` bindings (`from "<library>" "<symbol>"`) with populated
-/// [`flick_ir::memory::CCallAbi`] descriptors while keeping `flick:*` closed.
-pub fn lower_roots_for_vm<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-    module_dirs: BTreeMap<String, String>,
-    aggregates: AggregatePolicy,
-    allow_native_c_ffi: bool,
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        false,
-        false,
-        allow_native_c_ffi,
-        true,
-        module_dirs,
-        BTreeSet::new(),
-        aggregates,
-    )
-}
-
 /// [`lower_roots_with_declarations`] with FBIP reuse disabled (pure `dup`/`drop`
 /// baseline for measuring allocations and comparing reused vs non-reused execution).
 pub fn lower_roots_with_declarations_without_reuse<'a>(
@@ -488,11 +463,82 @@ fn lower_in<'a>(
     let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
     #[cfg(target_arch = "wasm32")]
     let _ = allow_native_c_ffi;
-    let mut sources = HashMap::new();
     let reached =
         flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
     #[cfg(not(target_arch = "wasm32"))]
     let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
+    let sources = global_sources(&module_vec, reached)?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let (c_structs, c_layouts) = c_structs::CStructs::plan(
+        allow_native_c_ffi,
+        &c_catalog,
+        declarations.as_ref(),
+        &module_dirs,
+    );
+    #[cfg(target_arch = "wasm32")]
+    let c_layouts = Vec::new();
+    let bridge_families = if allow_foreign_bridge {
+        foreign_bridge::detect_families(&sources, roots)
+    } else {
+        foreign_bridge::BridgeFamilies::default()
+    };
+    let mut lower = Lower {
+        declarations,
+        #[cfg(not(target_arch = "wasm32"))]
+        c_catalog,
+        allow_foreign_bridge,
+        stdlib_foreign_only,
+        #[cfg(not(target_arch = "wasm32"))]
+        allow_native_c_ffi,
+        #[cfg(not(target_arch = "wasm32"))]
+        c_structs,
+        enable_reuse,
+        aggregates,
+        #[cfg(not(target_arch = "wasm32"))]
+        ownership_plans,
+        current_in_fallback: false,
+        higher_rank_locals: HashMap::new(),
+        bridge_families,
+        module_dirs,
+        sources,
+        external_globals,
+        initializers: HashMap::new(),
+        queued_globals: HashSet::new(),
+        pending_globals: VecDeque::new(),
+        program: Program {
+            c_structs: c_layouts,
+            ..Program::default()
+        },
+        next: 0,
+        loop_counter: 0,
+        iterable_loops: HashMap::new(),
+        active_for_loop: None,
+        in_for_each_body: HashSet::new(),
+        debug_owner: None,
+        debug_types: HashMap::new(),
+        debug_entry: false,
+    };
+    for root in roots {
+        lower.enqueue_global(root, None);
+    }
+    while let Some((name, span)) = lower.pending_globals.pop_front() {
+        lower.global(&name, span)?;
+    }
+    if allow_foreign_bridge {
+        foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
+    }
+    memory::validate_program_with_externals(&lower.program, &lower.external_globals)
+        .map_err(LowerError::Program)?;
+    Ok(lower.program)
+}
+
+/// Maps every global of `modules` to its item, rejecting duplicates and the
+/// private storage a reached module needs but the VM does not support.
+fn global_sources<'a>(
+    module_vec: &[&'a Module],
+    reached: Vec<bool>,
+) -> Result<HashMap<Name, &'a Item>, LowerError> {
+    let mut sources = HashMap::new();
     for (&module, needed) in module_vec.iter().zip(reached) {
         if needed {
             let mut missing = None;
@@ -534,54 +580,7 @@ fn lower_in<'a>(
             }
         }
     }
-    let bridge_families = if allow_foreign_bridge {
-        foreign_bridge::detect_families(&sources, roots)
-    } else {
-        foreign_bridge::BridgeFamilies::default()
-    };
-    let mut lower = Lower {
-        declarations,
-        #[cfg(not(target_arch = "wasm32"))]
-        c_catalog,
-        allow_foreign_bridge,
-        stdlib_foreign_only,
-        #[cfg(not(target_arch = "wasm32"))]
-        allow_native_c_ffi,
-        enable_reuse,
-        aggregates,
-        #[cfg(not(target_arch = "wasm32"))]
-        ownership_plans,
-        current_in_fallback: false,
-        higher_rank_locals: HashMap::new(),
-        bridge_families,
-        module_dirs,
-        sources,
-        external_globals,
-        initializers: HashMap::new(),
-        queued_globals: HashSet::new(),
-        pending_globals: VecDeque::new(),
-        program: Program::default(),
-        next: 0,
-        loop_counter: 0,
-        iterable_loops: HashMap::new(),
-        active_for_loop: None,
-        in_for_each_body: HashSet::new(),
-        debug_owner: None,
-        debug_types: HashMap::new(),
-        debug_entry: false,
-    };
-    for root in roots {
-        lower.enqueue_global(root, None);
-    }
-    while let Some((name, span)) = lower.pending_globals.pop_front() {
-        lower.global(&name, span)?;
-    }
-    if allow_foreign_bridge {
-        foreign_bridge::resolve_routes(&mut lower.program, lower.bridge_families);
-    }
-    memory::validate_program_with_externals(&lower.program, &lower.external_globals)
-        .map_err(LowerError::Program)?;
-    Ok(lower.program)
+    Ok(sources)
 }
 
 #[expect(
@@ -596,6 +595,8 @@ struct Lower<'a> {
     stdlib_foreign_only: bool,
     #[cfg(not(target_arch = "wasm32"))]
     allow_native_c_ffi: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    c_structs: c_structs::CStructs,
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     #[cfg(not(target_arch = "wasm32"))]
@@ -625,6 +626,7 @@ struct Lower<'a> {
 
 use code_builder::{Code, SpannedBlock, SpannedFunction};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
+include!("source/vm_roots.rs");
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");
 include!("source/saturated_intrinsics.rs");

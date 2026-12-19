@@ -491,8 +491,7 @@ mod tests {
                 let_(
                     3,
                     Operation::Record {
-                        fields: vec![("x".into(), 1), ("y".into(), 2)],
-                    },
+                        fields: vec![("x".into(), 1), ("y".into(), 2)], rep: ValueRep::Cell },
                 ),
             ],
             3,

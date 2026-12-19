@@ -139,6 +139,7 @@ impl Instr {
             Self::StringCharCodeAtBranch { .. } => InstrKind::StringCharCodeAtBranch,
             Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
             Self::SeqNextBranch { .. } => InstrKind::SeqNextBranch,
+            Self::SwitchTag(_) => InstrKind::SwitchTag,
         }
     }
 
@@ -283,6 +284,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -434,6 +436,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }

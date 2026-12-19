@@ -305,6 +305,15 @@ fn build_basic_blocks(instructions: &[Instr]) -> (Vec<(usize, usize)>, BTreeMap<
                     leaders.insert(pc + 1);
                 }
             }
+            Instr::SwitchTag(op) => {
+                for arm in &op.arms {
+                    leaders.insert(arm.target_pc);
+                }
+                leaders.insert(op.default_pc);
+                if pc + 1 < len {
+                    leaders.insert(pc + 1);
+                }
+            }
             Instr::Jump { target }
             | Instr::GuardInlined {
                 miss_pc: target, ..

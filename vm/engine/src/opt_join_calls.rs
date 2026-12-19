@@ -519,6 +519,12 @@ pub(super) fn thread_jumps(instrs: &mut [Instr]) {
                 *eq_pc = resolve(*eq_pc);
                 *gt_pc = resolve(*gt_pc);
             }
+            Instr::SwitchTag(op) => {
+                for arm in &mut op.arms {
+                    arm.target_pc = resolve(arm.target_pc);
+                }
+                op.default_pc = resolve(op.default_pc);
+            }
             _ => {}
         }
     }

@@ -83,6 +83,7 @@ fn base() -> Vec<Instruction> {
             3,
             Operation::Record {
                 fields: vec![("read".into(), 2)],
+                rep: ValueRep::Cell,
             },
         ),
         intrinsic(4, Intrinsic::LayerSucceed, &[1, 3]),
@@ -91,6 +92,7 @@ fn base() -> Vec<Instruction> {
             6,
             Operation::Record {
                 fields: vec![("read".into(), 5)],
+                rep: ValueRep::Cell,
             },
         ),
         intrinsic(7, Intrinsic::LayerSucceed, &[1, 6]),
@@ -258,6 +260,7 @@ fn run_owner_program() -> Program {
             4,
             Operation::Record {
                 fields: vec![("owner".into(), 3)],
+                rep: ValueRep::Cell,
             },
         ),
         bind(5, Operation::ServiceTag("Left".into())),

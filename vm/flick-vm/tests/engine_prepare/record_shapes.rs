@@ -423,6 +423,7 @@ fn different_open_reads_of_one_shape_keep_distinct_cache_entries() {
             2,
             Operation::Record {
                 fields: vec![("x".into(), 0), ("a".into(), 1)],
+                rep: ValueRep::Cell,
             },
         ),
         let_op(
