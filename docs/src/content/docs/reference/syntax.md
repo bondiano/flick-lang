@@ -465,7 +465,9 @@ file        = [module_header] { import } { decl | module_application }
 module_header = ["private"] "module" ModulePath { module_params } [":" contract] ["exposing" exposing]
 module_params = "(" Con ":" contract { "," Con ":" contract } ")"   // a parameterized module
 contract    = ModulePath | module_params "->" contract ["with" "type" …]
-import      = "import" ModulePath ["as" Con] ["exposing" exposing]
+import      = "import" ModulePath (import_group | ["as" Con] ["exposing" exposing])
+import_group = "." "{" import_item { "," import_item } [","] "}"
+import_item = ModulePath ["as" Con] ["exposing" exposing]
 exposing    = "(" item { "," item } [","] ")"
 item        = name | Con | Con "(..)" | ".." | "plugin" name   // see plugins.md
             | "module" ModulePath   // in a module header only, see modules.md

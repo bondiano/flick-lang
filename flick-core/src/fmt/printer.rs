@@ -170,7 +170,8 @@ impl<'a> Printer<'a> {
             | K::TuplePat
             | K::TupleType
             | K::ListType
-            | K::Exposing => self.bracket(n, &[]),
+            | K::Exposing
+            | K::ImportGroup => self.bracket(n, &[]),
             K::RecordExpr | K::RecordType | K::RecordPat => self.record(n, &[]),
             K::RecordField => self.field(n),
             K::RecordTypeField => self.record_type_field(n),
@@ -343,7 +344,7 @@ fn edge(n: &Node, last: bool) -> Option<(K, K)> {
 /// Whether two tokens on one line are separated by a space; each comes
 /// with the kind of the node it belongs to.
 fn space((a, a_parent): (K, K), (b, b_parent): (K, K)) -> bool {
-    let tight_braces = |parent: K| matches!(parent, K::EffectAnnot | K::RowType);
+    let tight_braces = |parent: K| matches!(parent, K::EffectAnnot | K::RowType | K::ImportGroup);
     let opener = |kind: K| {
         matches!(
             kind,

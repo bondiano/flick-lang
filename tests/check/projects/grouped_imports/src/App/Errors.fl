@@ -1,0 +1,11 @@
+module App.Errors exposing (answer, module App.Domain.Accounts)
+//                                         ^^^^^^^^^^^^^^^^^^^ FLICK-R011 grouped imports bind the short qualifier `Accounts`
+
+import App.Domain.{Accounts, Missing, Articles}
+//                           ^^^^^^^ FLICK-R003 unknown module `App.Domain.Missing`
+//                                    ^^^^^^^^ FLICK-R012 `App.Domain.Articles` is imported but never used
+import App.Other.{Accounts}
+//                ^^^^^^^^ FLICK-R010 qualifier `Accounts` is ambiguous
+
+answer : Int
+let answer = Accounts.id

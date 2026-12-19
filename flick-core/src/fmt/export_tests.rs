@@ -84,3 +84,49 @@ type alias Item = {
     let fmt_commented = format(commented, FileId::new(0)).expect("format commented");
     assert_eq!(fmt_commented, commented);
 }
+
+#[test]
+fn formats_grouped_imports_idempotently() {
+    let single = "\
+module Demo exposing (x)
+
+import Conduit.Server.{ Accounts,   Articles as Art exposing (Article) }
+
+x : Int
+let x = 1
+";
+    let expected_single = "\
+module Demo exposing (x)
+
+import Conduit.Server.{Accounts, Articles as Art exposing (Article)}
+
+x : Int
+let x = 1
+";
+    let once = format(single, FileId::new(0)).expect("format single");
+    assert_eq!(once, expected_single);
+    assert_eq!(format(&once, FileId::new(0)).expect("twice"), once);
+
+    let trailing = "\
+module Demo exposing (x)
+
+import Conduit.Server.{Accounts, Articles,}
+
+x : Int
+let x = 1
+";
+    let expected_multi = "\
+module Demo exposing (x)
+
+import Conduit.Server.{
+  Accounts,
+  Articles,
+}
+
+x : Int
+let x = 1
+";
+    let once = format(trailing, FileId::new(0)).expect("format multi");
+    assert_eq!(once, expected_multi);
+    assert_eq!(format(&once, FileId::new(0)).expect("twice"), once);
+}

@@ -196,13 +196,74 @@ fn import(p: &mut Parser) {
     let m = p.start();
     p.bump();
     module_path(p);
+    let at_group = p.at(K::Dot)
+        && p.adjacent()
+        && p.toks
+            .get(p.pos + 1)
+            .is_some_and(|t| t.kind == K::LBrace && t.start == p.raw().end);
+    if at_group {
+        import_group(p);
+        if p.at(K::AsKw) || p.at(K::ExposingKw) {
+            let tok = p.raw();
+            p.error_at(
+                codes::S007,
+                p.span(tok.start, tok.end),
+                "`as` and `exposing` belong on each item inside `{ … }`, not on the import group"
+                    .into(),
+            );
+            if p.eat(K::AsKw) {
+                p.expect(K::Con);
+            }
+            if p.at(K::ExposingKw) {
+                exposing(p, expose_item);
+            }
+        }
+    } else {
+        if p.eat(K::AsKw) {
+            p.expect(K::Con);
+        }
+        if p.at(K::ExposingKw) {
+            exposing(p, expose_item);
+        }
+    }
+    p.complete(m, K::ImportDecl);
+}
+
+fn import_group(p: &mut Parser) {
+    let m = p.start();
+    p.bump();
+    let open = p.raw();
+    let empty = p.nth(1) == K::RBrace;
+    p.delimited(K::RBrace, import_item);
+    if empty {
+        p.error_at(
+            codes::S007,
+            p.span(open.start, open.end),
+            "a grouped import needs at least one module".into(),
+        );
+    }
+    p.complete(m, K::ImportGroup);
+}
+
+fn import_item(p: &mut Parser) {
+    let m = p.start();
+    module_path(p);
+    if p.at(K::Dot) && p.nth(1) == K::LBrace {
+        let dot = p.raw();
+        p.error_at(
+            codes::S007,
+            p.span(dot.start, dot.end),
+            "nested grouped imports are not allowed".into(),
+        );
+        import_group(p);
+    }
     if p.eat(K::AsKw) {
         p.expect(K::Con);
     }
     if p.at(K::ExposingKw) {
         exposing(p, expose_item);
     }
-    p.complete(m, K::ImportDecl);
+    p.complete(m, K::ImportItem);
 }
 
 fn exposing(p: &mut Parser, item: fn(&mut Parser)) {
