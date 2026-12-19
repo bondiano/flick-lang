@@ -68,20 +68,8 @@ impl Remote {
         {
             return None;
         }
-        let agent = ureq::AgentBuilder::new()
-            .user_agent(concat!("flick/", env!("CARGO_PKG_VERSION")))
-            .redirects(0)
-            .timeout(Duration::from_secs(5))
-            .build();
-        let base = agent.get(&policy.endpoint).request_url().ok()?;
-        let url = base.as_url();
-        if url.query().is_some()
-            || url.fragment().is_some()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || (base.scheme() != "https"
-                && !(base.scheme() == "http" && base.host() == "127.0.0.1"))
-        {
+        let agent = agent();
+        if !plain_endpoint(&agent, &policy.endpoint) {
             return None;
         }
         let compiler = compiler_digest()?;
@@ -166,6 +154,29 @@ impl Remote {
         let _ = objects::publish(index, dir, action, address, &bytes);
         Some(modules)
     }
+}
+
+/// The agent of a remote cache: no redirects, and five seconds at most.
+pub(crate) fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .user_agent(concat!("flick/", env!("CARGO_PKG_VERSION")))
+        .redirects(0)
+        .timeout(Duration::from_secs(5))
+        .build()
+}
+
+/// Whether `endpoint` is an HTTPS address, or HTTP on this machine, with no
+/// credentials, query or fragment.
+pub(crate) fn plain_endpoint(agent: &ureq::Agent, endpoint: &str) -> bool {
+    let Ok(base) = agent.get(endpoint).request_url() else {
+        return false;
+    };
+    let url = base.as_url();
+    url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && (base.scheme() == "https" || (base.scheme() == "http" && base.host() == "127.0.0.1"))
 }
 
 fn compiler_digest() -> Option<String> {
