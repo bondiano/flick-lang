@@ -88,7 +88,10 @@ let main () =
 
 /// On the Engine a plain-data struct is stored in C layout, so `pointer` lends
 /// C its bytes in place: no copy, also for a tagged record whose fields are
-/// stored at their declared offsets in another order than its labels.
+/// stored at their declared offsets in another order than its labels (`max`
+/// sorts before `min`, and `box_min_x_at` tells them apart).
+/// A struct that C returns by value is read back as an ordinary cell, so
+/// passing it on by `pointer` copies it (2, after the 3 of the call by value).
 /// `pointer mut` still copies the struct out of the flat heap and into its C
 /// buffer, and reads the change back out of the buffer and into the heap (4).
 #[test]
@@ -102,17 +105,23 @@ box_area_at : Box2 -> Float
 foreign pure box_area_at from "./flick_test_ffi_sample" "sample_rect_area_at"
   pointer 0
 
+box_min_x_at : Box2 -> Float
+foreign pure box_min_x_at from "./flick_test_ffi_sample" "sample_rect_min_x_at"
+  pointer 0
+
 main : Unit -> Int
 let main () =
   let r = Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) 4u8
   let b = Box2 {{ weight = 1u8; max = Vec2 3.0 3.0; min = Vec2 1.0 2.0 }}
-  if sample_rect_area_at r == 10.0 && box_area_at b == 3.0 && grown (sample_rect_grow_at r 1.0) then 1 else 0
+  let lent = sample_rect_area_at r == 10.0 && box_area_at b == 3.0 && box_min_x_at b == 1.0
+  let back = sample_rect_area_at (sample_rect_grow r 1.0) == 25.0
+  if lent && back && grown (sample_rect_grow_at r 1.0) then 1 else 0
 "#
     ));
     let (result, counters) = engine_run(&lowered);
     assert_eq!(result, 1);
-    assert_eq!(counters.ffi_calls, 3);
-    assert_eq!(counters.ffi_copies, 4, "{counters:?}");
+    assert_eq!(counters.ffi_calls, 6, "{counters:?}");
+    assert_eq!(counters.ffi_copies, 3 + 2 + 4, "{counters:?}");
     assert_int_on_all_tiers(&lowered, 1);
 }
 
