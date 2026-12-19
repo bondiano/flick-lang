@@ -183,7 +183,13 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             object,
             expected: field,
         } => format!(".{ctor} {dst} {object} {field}"),
-        Instr::Record { dst, fields } => format!(".{ctor} {dst} {}", labelled(ids, fields)),
+        Instr::Record { dst, fields, rep } => {
+            format!(
+                ".{ctor} {dst} {} {}",
+                labelled(ids, fields),
+                value_rep(*rep)
+            )
+        }
         Instr::Field {
             site,
             dst,

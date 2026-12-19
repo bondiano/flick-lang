@@ -383,7 +383,11 @@ impl EvalCtx<'_> {
                     layout: layout.as_deref().cloned(),
                 });
             }
-            Instr::Record { dst, fields } => {
+            Instr::Record { dst, fields, rep } => {
+                // a pooled record has no rep, and a C struct must keep its C layout
+                if !rep.is_cell() {
+                    return None;
+                }
                 let mut seen = BTreeSet::new();
                 let mut built = Vec::with_capacity(fields.len());
                 for (name, slot) in fields {

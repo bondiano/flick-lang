@@ -2,6 +2,9 @@
 //! patterns attached to [`Prepared`] so Engine execution incurs zero runtime
 //! string allocations on `Construct`, `Match`, `Record`, and `Field` paths.
 
+use std::sync::Arc;
+
+use flick_vm_core::flat::c_struct::{self, CLayout};
 use flick_vm_core::flat::patterns::CompiledFlatPat;
 use flick_vm_core::flat::{FieldId, ShapeId, TagId, intern_field, intern_shape, intern_tag};
 use flick_vm_core::record_shapes::canonical_record_key_cmp;
@@ -28,12 +31,15 @@ pub struct FlatPreparedTables {
     pub field_slots: Vec<FieldId>,
     pub updates: Vec<Vec<FieldId>>,
     pub patterns: Vec<CompiledFlatPat>,
+    /// The resolved `Prepared::c_structs`, indexed by `ValueRep::CStruct`.
+    pub c_layouts: Vec<Arc<CLayout>>,
 }
 
 impl FlatPreparedTables {
     #[must_use]
     pub fn matches(&self, prepared: &Prepared) -> bool {
         self.tag_ids.len() == prepared.tags.len()
+            && self.c_layouts.len() == prepared.c_structs.len()
             && self.field_sites.len() == prepared.record_read_sites
             && self.pool_records.len() == prepared.dict_pool.len()
             && self.fn_aux.len() == prepared.functions.len()
@@ -67,6 +73,7 @@ impl FlatPreparedTables {
             field_slots: Vec::new(),
             updates: Vec::new(),
             patterns: Vec::new(),
+            c_layouts: c_struct::resolve(&prepared.c_structs),
         };
         for func in &prepared.functions {
             let mut aux_row = Vec::with_capacity(func.instructions.len());

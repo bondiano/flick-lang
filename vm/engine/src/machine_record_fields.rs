@@ -177,12 +177,15 @@ impl Machine<'_, '_> {
         }
         let w1 = self.heap.word1(ptr);
         let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
+        let cold_shape = || match self.heap.cold_get(word1_aux_id(w1)) {
+            Some(ColdObject::LargeRecord { shape, .. }) => Some(*shape),
+            Some(ColdObject::CStruct(data)) => data.shape(),
+            _ => None,
+        };
         let shape = if !cold_payload {
             ShapeId::from_raw(word1_aux_id(w1))
-        } else if let Some(ColdObject::LargeRecord { shape, .. }) =
-            self.heap.cold_get(word1_aux_id(w1))
-        {
-            *shape
+        } else if let Some(shape) = cold_shape() {
+            shape
         } else {
             if let Some(inst) = self.instrumentation.as_deref_mut() {
                 inst.metrics.record_name_reads += 1;
@@ -225,14 +228,14 @@ impl Machine<'_, '_> {
             }
             slot
         };
-        let value = if !cold_payload {
-            self.heap.slot(ptr, slot)
-        } else if let Some(ColdObject::LargeRecord { fields, .. }) =
-            self.heap.cold_get(word1_aux_id(w1))
-        {
-            fields[slot]
+        let value = if cold_payload {
+            match self.heap.cold_get(word1_aux_id(w1)) {
+                Some(ColdObject::LargeRecord { fields, .. }) => fields[slot],
+                Some(ColdObject::CStruct(data)) => data.field(slot).ok_or(Error::ExpectedRecord)?,
+                _ => return Err(Error::ExpectedRecord),
+            }
         } else {
-            return Err(Error::ExpectedRecord);
+            self.heap.slot(ptr, slot)
         };
         self.heap.admit_ordinary(value)?;
         self.heap.dup(value)

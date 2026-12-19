@@ -406,6 +406,7 @@ pub(crate) fn export_ptr(
                         let out = export_val_slice(flat, cold, fields, state)?;
                         alloc_cold_tagged(cold, tag.as_str(), *ordinary_fields, out)
                     }
+                    Some(c @ ColdObject::CStruct(_)) => export_cold(flat, cold, ptr, c, state)?,
                     _ => return Err(Error::ExpectedObject),
                 }
             } else {
@@ -429,6 +430,7 @@ pub(crate) fn export_ptr(
                         }
                         cold.allocate(Data::Record(RecordFields::Named(pairs)))
                     }
+                    Some(c @ ColdObject::CStruct(_)) => export_cold(flat, cold, ptr, c, state)?,
                     _ => return Err(Error::ExpectedRecord),
                 }
             } else {
