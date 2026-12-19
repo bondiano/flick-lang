@@ -154,7 +154,7 @@ impl Checker<'_> {
         } = *step;
         if let Some(ref b) = state.borrow {
             if i == 0 {
-                self.after_borrow_receiver(b, arg);
+                self.after_borrow_receiver(b);
             } else if i == 1 {
                 self.after_borrow_callback(b);
             }
@@ -191,6 +191,9 @@ impl Checker<'_> {
         let result = self.instantiate(&result, span);
         let mut next =
             self.application_result(result, ty, argument, state.parametric && i == 0, span);
+        if let (Some(borrow), 1) = (&state.borrow, i) {
+            next = self.loan_result(borrow, arg, next);
+        }
         self.refine_after_arg(i == 0, is_layer_arg, state.layer_run_ro.as_ref(), &mut next);
         self.ownership_partial_apply(next, argument)
     }

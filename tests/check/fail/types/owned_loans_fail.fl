@@ -1,0 +1,181 @@
+// A callback loan of an `Owned` record: the view and anything that reaches it
+// must not outlive the callback, however the callback's result is written.
+module OwnedLoansFail exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+// A reader of a mutable field, returned as the callback's whole body.
+returned_reader : Unit ->{} Int
+let returned_reader () =
+  let c = make_counter 1
+  let read = borrow_owned c (fun loc -> fun () -> loc.count)
+  ignore c
+  read ()
+//~ FLICK-T118 @14:41-14:60 cannot outlive the callback it is lent to
+
+// A writer that would update the owner after the loan has closed.
+returned_writer : Unit ->{} Unit
+let returned_writer () =
+  let c = make_counter 1
+  let write = borrow_owned c (fun loc -> fun () -> loc.count = 7)
+  ignore c
+  write ()
+//~ FLICK-T118 @23:42-23:65 cannot outlive the callback it is lent to
+
+// A shared loan holds the view as well, even for a reader of a plain field.
+returned_shared_reader : Unit ->{} Int
+let returned_shared_reader () =
+  let c = make_counter 1
+  let read = borrow_read c (fun loc -> fun () -> loc.id)
+  ignore c
+  read ()
+//~ FLICK-T118 @32:40-32:56 cannot outlive the callback it is lent to
+
+// The same reader after a statement in the callback's body.
+returned_after_update : Unit ->{} Int
+let returned_after_update () =
+  let c = make_counter 1
+  let read =
+    borrow_owned c (fun loc ->
+      loc.count = 3
+      fun () -> loc.count
+    )
+  ignore c
+  read ()
+//~ FLICK-T118 @44:7-44:26 cannot outlive the callback it is lent to
+
+// The reader under a branch of the callback's body.
+returned_from_branch : Bool ->{} Int
+let returned_from_branch flag =
+  let c = make_counter 1
+  let read = borrow_owned c (fun loc -> if flag then fun () -> loc.count else fun () -> 0)
+  ignore c
+  read ()
+//~ FLICK-T118 @54:54-54:73 cannot outlive the callback it is lent to
+
+type Hidden =
+  | Hide a : Hidden
+
+take_owned : Owned Counter -> Int
+let take_owned c =
+  ignore c
+  0
+
+// The view inside a record.
+view_in_record : Unit ->{} Int
+let view_in_record () =
+  let c = make_counter 1
+  let held =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      { view = loc }
+    )
+  ignore held
+  ignore c
+  0
+//~ FLICK-T118 @74:7-74:21 cannot outlive the callback it is lent to
+
+// The view behind an existential, whose type no longer names it.
+view_hidden : Unit ->{} Hidden
+let view_hidden () =
+  let c = make_counter 1
+  let hidden =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      Hide loc
+    )
+  ignore c
+  hidden
+//~ FLICK-T118 @88:7-88:15 cannot outlive the callback it is lent to
+
+// A task that would run after the loan has closed.
+task_over_view : Unit ->{} Int
+let task_over_view () =
+  let c = make_counter 1
+  let job =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      task { loc.id }
+    )
+  ignore c
+  ignore job
+  0
+//~ FLICK-T118 @101:7-101:22 cannot outlive the callback it is lent to
+
+// The owner read inside its own exclusive loan.
+owner_read_inside : Unit ->{} Int
+let owner_read_inside () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      borrow_read c .id
+    )
+  ignore c
+  n
+//~ FLICK-T119 @115:19-115:20 is lent to a callback
+
+// The owner moved inside its own loan, through a helper.
+owner_moved_inside : Unit ->{} Int
+let owner_moved_inside () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      take_owned c
+    )
+  ignore c
+  n
+//~ FLICK-T119 @128:18-128:19 is lent to a callback
+
+// The owner captured by a closure made inside its own loan.
+owner_captured_inside : Unit ->{} Int
+let owner_captured_inside () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      let later = fun () -> take_owned c
+      loc.count = 2
+      later ()
+    )
+  ignore c
+  n
+//~ FLICK-T119 @140:40-140:41 is lent to a callback
+
+// A second exclusive loan of the same owner.
+second_exclusive_loan : Unit ->{} Int
+let second_exclusive_loan () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      loc.count = 2
+      borrow_owned c (fun inner ->
+        inner.count = 3
+        inner.count
+      )
+    )
+  ignore c
+  n
+//~ FLICK-E001 @155:7-158:8 permits only mutation in its declared region
+//~ FLICK-T119 @155:20-155:21 is lent to a callback
+
+// An error cannot leave the callback, and the loan stays closed under `try`.
+type error Stop = Stop Int
+
+error_leaves_callback : Unit ->{} Int
+let error_leaves_callback () =
+  let c = make_counter 1
+  let n =
+    try
+      borrow_owned c (fun loc ->
+        loc.count = 1
+        Fail.fail (Stop loc.count)
+      )
+    with
+    | Stop k -> k
+  ignore c
+  n
+//~ FLICK-E002 @175:9-175:35 does not allow error `Stop`
