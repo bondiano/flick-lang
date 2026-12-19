@@ -86,10 +86,10 @@ struct LinkedCall {
     _lib: raw::LoadedLibrary,
     func_addr: usize,
     /// The binding's C types, and the signature libffi calls, in which a
-    /// struct passed by pointer (`pointers`, by parameter index) is a `void *`.
+    /// struct passed by pointer is a `void *` (`pointers`: `(index, mutable)`).
     abi: CCallAbi,
     call_abi: CCallAbi,
-    pointers: Vec<usize>,
+    pointers: Vec<(usize, bool)>,
     /// The binding's name, and the `FuncRef` parameters C keeps after the
     /// call (`keep`) or no longer calls (`release`).
     binding: String,
@@ -220,8 +220,27 @@ impl LinkedFfiBackend for LinkedFfiInner {
             &linked.keeps,
             &linked.releases,
         );
+        let mut outcome = res?;
+        // a `pointer mut` binding returns the struct C changed in place
+        if let FfiCallOutcome::Value(Value::Unit) = outcome
+            && let Some(&(idx, _)) = linked.pointers.iter().find(|&&(_, mutable)| mutable)
+            && let Some((_, changed)) = arena.structs.iter().find(|(at, _)| *at == idx)
+        {
+            outcome = match marshal_read::read_c_value(
+                invoker.heap_mut(),
+                &linked.abi.params[idx],
+                changed.as_bytes(),
+                false,
+                &linked.finalizers,
+            ) {
+                Ok(val) => FfiCallOutcome::Value(val),
+                Err(CallbackTrap::Defect(spec)) => FfiCallOutcome::Defect(spec),
+                Err(CallbackTrap::Raised(v)) => FfiCallOutcome::Raised(v),
+                Err(CallbackTrap::Failed(c)) => FfiCallOutcome::Failed(c),
+                Err(CallbackTrap::Fault(err)) => return Err(err),
+            };
+        }
         drop(arena);
-        let outcome = res?;
         if matches!(outcome, FfiCallOutcome::Value(_)) && marshal::read_copies(&linked.abi.ret) {
             invoker.record_copies(1);
         }

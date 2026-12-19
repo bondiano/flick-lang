@@ -75,7 +75,8 @@ pub fn validate_foreign_metadata(descriptor: &Descriptor) -> Result<(), String> 
                 word.name
             ));
         }
-        if !seen_words.insert(word.name.as_str()) {
+        // one word may have forms told apart by their argument count
+        if !seen_words.insert((word.name.as_str(), word.args.len())) {
             return Err(format!("duplicate foreign adapter word `{}`", word.name));
         }
         for arg in &word.args {

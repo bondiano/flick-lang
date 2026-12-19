@@ -1,5 +1,5 @@
 //! `@c "struct"` values through the Rust sample library (#1829): nested
-//! structs by value and by pointer (`pointer i`), and wrong
+//! structs by value and by pointer (`pointer i`, `pointer mut i`), and wrong
 //! layouts that fail before `main` with a diagnostic naming the binding.
 #![cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 
@@ -36,6 +36,10 @@ foreign pure sample_rect_grow from "./flick_test_ffi_sample" "sample_rect_grow"
 sample_rect_area_at : Rect -> Float
 foreign pure sample_rect_area_at from "./flick_test_ffi_sample" "sample_rect_area_at"
   pointer 0
+
+sample_rect_grow_at : Rect -> Float -> Rect
+foreign pure sample_rect_grow_at from "./flick_test_ffi_sample" "sample_rect_grow_at"
+  pointer mut 0
 
 grown : Rect -> Bool
 let grown = fun
@@ -75,14 +79,16 @@ let main () =
   let r = Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) 4u8
   let by_value = sample_rect_area r == 10.0 && grown (sample_rect_grow r 1.0)
   let by_pointer = sample_rect_area_at r == 10.0 && sample_rect_area_at (sample_rect_grow r 1.0) == 25.0
-  (if by_value then 0 else 1) + (if by_pointer then 0 else 2)
+  let in_out = grown (sample_rect_grow_at r 1.0) && sample_rect_area r == 10.0
+  (if by_value then 0 else 1) + (if by_pointer then 0 else 2) + (if in_out then 0 else 4)
 "
     ));
     assert_int_on_all_tiers(&lowered, 0);
 }
 
 /// By value, a struct is copied out of the flat heap (1). By pointer, it is
-/// also copied into its C buffer (2). #2178 brings `pointer` to 0.
+/// also copied into its C buffer (2); `pointer mut` reads the change back out
+/// of the buffer and into the flat heap (4). #2178 brings `pointer` to 0.
 #[test]
 fn structs_by_pointer_are_counted_as_copies() {
     let lowered = compile_sample_source(&format!(
@@ -90,20 +96,25 @@ fn structs_by_pointer_are_counted_as_copies() {
 main : Unit -> Int
 let main () =
   let r = Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) 4u8
-  if sample_rect_area_at r == 10.0 then 1 else 0
+  if sample_rect_area_at r == 10.0 && grown (sample_rect_grow_at r 1.0) then 1 else 0
 "
     ));
     let (result, counters) = engine_run(&lowered);
     assert_eq!(result, 1);
-    assert_eq!(counters.ffi_calls, 1);
-    assert_eq!(counters.ffi_copies, 2, "{counters:?}");
+    assert_eq!(counters.ffi_calls, 2);
+    assert_eq!(counters.ffi_copies, 2 + 4, "{counters:?}");
 }
 
-/// A `pointer` word that names no `@c "struct"` parameter, or one parameter
-/// twice, fails at load time.
+/// A `pointer` word that names no `@c "struct"` parameter or one parameter
+/// twice, or a `pointer mut` whose result is another type, fails at load time.
 #[test]
 fn a_wrong_pointer_layout_fails_before_main_naming_its_binding() {
-    for word in ["pointer 1", "pointer 2", "pointer 0\n  pointer 0"] {
+    for word in [
+        "pointer 1",
+        "pointer 2",
+        "pointer 0\n  pointer 0",
+        "pointer mut 0",
+    ] {
         let lowered = compile_sample_source(&format!(
             r#"{BINDINGS}
 sample_bad : Rect -> Float -> Float

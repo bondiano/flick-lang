@@ -70,8 +70,8 @@ pub(super) struct CallArena<'a> {
     pub(super) cstrings: Vec<CString>,
     pub(super) byte_views: Vec<Box<[u8]>>,
     pub(super) loans: Vec<Loan>,
-    /// The C copies of the structs passed by pointer, alive for the call.
-    pub(super) structs: Vec<AlignedBuf>,
+    /// The C copies of the structs passed by pointer, by parameter index.
+    pub(super) structs: Vec<(usize, AlignedBuf)>,
     /// The program's trampolines and the binding called; none for a
     /// callback's result, which cannot be a `FuncRef`.
     callbacks: Option<(&'a Callbacks, &'a str)>,
@@ -396,7 +396,7 @@ pub(super) fn marshal_call_args(
     owned_indices: &[usize],
     args: &[Value],
     lent: &[Option<usize>],
-    pointers: &[usize],
+    pointers: &[(usize, bool)],
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
     arena: &mut CallArena<'_>,
 ) -> Result<Vec<AlignedBuf>, CallbackTrap> {
@@ -417,7 +417,7 @@ pub(super) fn marshal_call_args(
             continue;
         }
         let is_owned = owned_indices.contains(&idx);
-        if pointers.contains(&idx) {
+        if pointers.iter().any(|&(pointer, _)| pointer == idx) {
             let mut target = AlignedBuf::zeroed(type_layout(param_ty).size);
             write_flick_to_c(
                 heap,
@@ -431,7 +431,7 @@ pub(super) fn marshal_call_args(
             )?;
             let mut buf = AlignedBuf::zeroed(8);
             write_usize(buf.as_bytes_mut(), target.as_bytes().as_ptr() as usize);
-            arena.structs.push(target);
+            arena.structs.push((idx, target));
             bufs.push(buf);
             continue;
         }
