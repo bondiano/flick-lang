@@ -78,8 +78,7 @@ impl Checker<'_> {
 
     /// `⊢ p : θ ⇒ Δ`, `Γ, Δ ⊢ g : Bool`, `Γ, Δ ⊢ e : τ'`.
     pub(super) fn arm(&mut self, arm: &Arm, scrutinee: &Type, result: &Type) -> Check<()> {
-        let bound = self.pattern(&arm.pat, scrutinee)?;
-        self.arm_with_bound(arm, bound, result)
+        self.arm_in_scope(arm, result, |this| this.pattern(&arm.pat, scrutinee))
     }
 
     pub(super) fn arm_with_bound(
@@ -88,16 +87,28 @@ impl Checker<'_> {
         bound: Vec<(Name, Type)>,
         result: &Type,
     ) -> Check<()> {
+        self.arm_in_scope(arm, result, |_| Ok(bound))
+    }
+
+    fn arm_in_scope(
+        &mut self,
+        arm: &Arm,
+        result: &Type,
+        bind: impl FnOnce(&mut Self) -> Check<Vec<(Name, Type)>>,
+    ) -> Check<()> {
         // what the arm learns of the rigid variables holds in it only
         let learned = self.equalities.len();
         let rows = self.row_equalities.len();
         let caps = self.cap_equalities.len();
         let outlives = self.regions.facts.len();
         let outer = mem::replace(&mut self.stage, Stage::Pure);
-        // only the pattern of a `match` arm tells the rows it meets
-        let error_rows = self.error_rows.take();
-        let mut checked = self.arm_body(arm, bound, result);
-        self.error_rows = error_rows;
+        let mut checked = bind(self).and_then(|bound| {
+            // only the pattern of a `match` arm tells the rows it meets
+            let error_rows = self.error_rows.take();
+            let res = self.arm_body(arm, bound, result);
+            self.error_rows = error_rows;
+            res
+        });
         let mut inner = mem::replace(&mut self.stage, outer);
         let learned_facts = self.equalities.len() != learned
             || self.row_equalities.len() != rows
