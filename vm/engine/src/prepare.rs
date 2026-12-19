@@ -30,6 +30,7 @@ use super::opt_scalarize_call::optimize_scalarized_calls;
 use super::opt_seq_next::optimize_seq_next;
 use super::opt_short_apply::optimize_short_applies;
 use super::opt_switch_tag::optimize_switch_tag;
+use super::opt_synth::MAX_SYNTH_FUNCTIONS;
 use super::opt_unit_memo::optimize_try_unit_arm;
 use super::prepare_fuse;
 
@@ -247,6 +248,11 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();
     prepared.rebuild_flat_tables();
+    debug_assert!(
+        prepared.spec_origins.len() <= MAX_SYNTH_FUNCTIONS,
+        "prepared synthesized function count {} exceeded MAX_SYNTH_FUNCTIONS ({MAX_SYNTH_FUNCTIONS})",
+        prepared.spec_origins.len()
+    );
 }
 
 /// Prepares `entry` under `opts`, with plugin calls when `plugins` are linked
