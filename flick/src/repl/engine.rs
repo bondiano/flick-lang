@@ -297,10 +297,13 @@ pub trait ReplEngine {
     /// Pins, lists or unpins pure project expressions (`:watch`,
     /// `:watches`, `:unwatch`); accepted reloads refresh them.
     fn watch(&mut self, _op: WatchOp, _interrupt: Arc<AtomicBool>) -> WatchReply {
-        WatchReply::Refused(format!(
-            "`:watch` is not supported by the {} REPL engine",
-            self.backend_name()
-        ))
+        WatchReply::Refused(
+            format!(
+                "`:watch` is not supported by the {} REPL engine",
+                self.backend_name()
+            )
+            .into(),
+        )
     }
 
     /// Returns the currently accepted project/`:load` revision (`0` when no
