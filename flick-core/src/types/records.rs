@@ -178,9 +178,7 @@ impl Checker<'_> {
             .enumerate()
             .filter(|(_, n)| n.kind == K::RecordField)
         {
-            if let Some(label) =
-                (field.child_tokens()).find(|t| matches!(t.kind, K::Ident | K::Con))
-            {
+            if let Some(label) = field.record_field_label() {
                 let name = label.text(self.text);
                 if items[index + 1..].iter().any(|item| {
                     item.kind == K::RecordSpread
@@ -205,10 +203,7 @@ impl Checker<'_> {
         #[cfg(feature = "ide")]
         let mut labels = Vec::new();
         for field in node.nodes().filter(|n| n.kind == K::RecordField) {
-            let Some(label) = field
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-            else {
+            let Some(label) = field.record_field_label() else {
                 continue;
             };
             #[cfg(feature = "ide")]

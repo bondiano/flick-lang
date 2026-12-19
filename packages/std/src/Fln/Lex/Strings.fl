@@ -92,9 +92,9 @@ let parse_quoted_string_mode keep_spans opened =
     let ch = if pos >= len then -1 else Option.with_default (-1) (String.char_code_at pos src)
     if ch < 0 || ch == 10 || ch == 13 then
       let c = {
-        src = src
-        len = len
-        pos = pos
+        src
+        len
+        pos
         line = start_line
         col = start_col + (pos - start_pos)
       }
@@ -103,8 +103,8 @@ let parse_quoted_string_mode keep_spans opened =
       let seg = String.slice seg_start pos src
       let next_pos = pos + 1
       let closed = {
-        src = src
-        len = len
+        src
+        len
         pos = next_pos
         line = start_line
         col = start_col + (next_pos - start_pos)
@@ -115,9 +115,9 @@ let parse_quoted_string_mode keep_spans opened =
     else if ch == 92 then
       let seg = String.slice seg_start pos src
       let c = {
-        src = src
-        len = len
-        pos = pos
+        src
+        len
+        pos
         line = start_line
         col = start_col + (pos - start_pos)
       }

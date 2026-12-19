@@ -28,9 +28,9 @@ listing_of :
   Option Float ->{Async; HttpApi.ClientError, Unauthorized}
   ArticlesBody
 let listing_of jwt tag offset =
-  let query = { tag = tag; author = None; favorited = None; limit = Some 10; offset = offset }
+  let query = { tag; author = None; favorited = None; limit = Some 10; offset }
   Session.call
-    { path = (); query = query; headers = Session.credentials jwt; payload = () }
+    { path = (); query; headers = Session.credentials jwt; payload = () }
     Api.Articles.endpoints.list_articles
 
 /// The articles of a feed.
@@ -41,9 +41,9 @@ let load feed = task {
     let offset = Some (Int.to_float ((number - 1) * 10))
     match listing with
     | Following ->
-      let query = { limit = Some 10; offset = offset }
+      let query = { limit = Some 10; offset }
       Session.call
-        { path = (); query = query; headers = Session.credentials jwt; payload = () }
+        { path = (); query; headers = Session.credentials jwt; payload = () }
         Api.Articles.endpoints.feed
     | Global -> listing_of jwt None offset
     | Tagged t -> listing_of jwt (Some t) offset

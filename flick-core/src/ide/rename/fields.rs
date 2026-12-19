@@ -114,9 +114,13 @@ impl Ide<'_> {
             if text.get(*start as usize..*end as usize) != Some(label) {
                 return refuse("an occurrence has no exact mapping to the label".into());
             }
-            if pun(self.module(*file).map(|m| &m.tree), *start) {
+            if let Some(kind) = pun(self.module(*file).map(|m| &m.tree), *start) {
+                let verb = match kind {
+                    PunKind::Pattern => "binds",
+                    PunKind::Literal => "references",
+                };
                 return refuse(format!(
-                    "`{{ {label} }}` at {} also binds `{label}`: write `{{ {label} = {label} }}` first",
+                    "`{{ {label} }}` at {} also {verb} `{label}`: write `{{ {label} = {label} }}` first",
                     self.place(*file, *start)
                 ));
             }
@@ -321,20 +325,38 @@ impl Ide<'_> {
     }
 
     /// `path:line` of `offset` in `file`, as a refusal names it.
-    fn place(&self, file: FileId, offset: u32) -> String {
+    pub(super) fn place(&self, file: FileId, offset: u32) -> String {
         let source = self.sources.get(file);
         format!("{}:{}", source.path, source.line_col(offset).0 + 1)
     }
 }
 
-/// Whether the label at `start` is a record pattern's field that also binds
-/// its name, `{ name }`.
-fn pun(tree: Option<&Node>, start: u32) -> bool {
-    tree.is_some_and(|tree| {
-        let path = tree::path_to(tree, start);
-        path.last()
-            .is_some_and(|n| n.kind == K::RecordPatField && n.nodes().next().is_none())
-    })
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PunKind {
+    Pattern,
+    Literal,
+}
+
+/// Whether the label at `start` is a punned record pattern `{ name }` or
+/// punned record literal/update field `{ name }`.
+pub(super) fn pun(tree: Option<&Node>, start: u32) -> Option<PunKind> {
+    let tree = tree?;
+    let path = tree::path_to(tree, start);
+    if path
+        .last()
+        .is_some_and(|n| n.kind == K::RecordPatField && n.nodes().next().is_none())
+    {
+        return Some(PunKind::Pattern);
+    }
+    if matches!(path.as_slice(), [.., leaf] if leaf.is_punned_record_field())
+        || matches!(
+            path.as_slice(),
+            [.., parent, leaf] if parent.is_punned_record_field() && leaf.kind == K::NameExpr
+        )
+    {
+        return Some(PunKind::Literal);
+    }
+    None
 }
 
 /// The start of a label written as a type, `"name"` in `Record.Lacks "name" r`.

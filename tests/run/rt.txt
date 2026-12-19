@@ -458,6 +458,7 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
+codegen/record_punning
 codegen/record_spread
 codegen/transient_sessions
 runtime/resource_report

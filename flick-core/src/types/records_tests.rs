@@ -344,3 +344,63 @@ fn field_mode_diagnostics_report_label_required_and_actual_modes() {
         );
     }
 }
+
+#[test]
+fn record_field_punning_checks_literals_spreads_ownership_and_storage() {
+    let ok = r#"module Probe exposing (make, bump, shallow)
+
+type alias User = { name : String; age : Int }
+type alias Counter = { mut count : Int; label : String }
+
+make : String -> Int -> User
+let make name age = { name; age }
+
+bump : User -> Int -> User
+let bump user age = { ...user; age }
+
+shallow : Int -> Int
+let shallow count = mut s {
+  let c : Local s Counter = { count; label = "a" }
+  let next = { ...c; count }
+  next.count
+}
+"#;
+    let diags = check(ok);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    // Duplicate punned field triggers FLICK-T014.
+    let dup = r"module Probe exposing (f)
+f : Int -> { a : Int }
+let f a = { a; a }
+";
+    let dup_diags = check(dup);
+    assert!(
+        dup_diags.iter().any(|d| d.code == codes::T014),
+        "{dup_diags:?}"
+    );
+
+    // Unknown punned variable triggers FLICK-T001.
+    let missing = r"module Probe exposing (f)
+f : Unit -> { nope : Int }
+let f () = { nope }
+";
+    let missing_diags = check(missing);
+    assert!(
+        missing_diags.iter().any(|d| d.code == codes::T001),
+        "{missing_diags:?}"
+    );
+
+    // Ownership move: punning a linear (`!Dup`) value moves it, reporting FLICK-T106 on reuse.
+    let linear_move = r"module Probe exposing (bad)
+linear type Ticket = Ticket Int
+bad : Ticket -> ({ ticket : Ticket }, Ticket)
+let bad ticket =
+  let wrapped = { ticket }
+  (wrapped, ticket)
+";
+    let move_diags = check(linear_move);
+    assert!(
+        move_diags.iter().any(|d| d.code == codes::T106),
+        "expected FLICK-T106 on use after punned move, got {move_diags:?}"
+    );
+}

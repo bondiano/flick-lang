@@ -26,8 +26,7 @@ impl Lower<'_> {
                 }
             } else if entry.kind == K::RecordField {
                 let label = entry
-                    .child_tokens()
-                    .find(|t| matches!(t.kind, K::Ident | K::Con))
+                    .record_field_label()
                     .expect("checked record field has a label")
                     .text(self.text)
                     .to_owned();
@@ -77,8 +76,7 @@ impl Lower<'_> {
             .filter(|entry| entry.kind == K::RecordField)
             .map(|entry| {
                 let label = entry
-                    .child_tokens()
-                    .find(|t| matches!(t.kind, K::Ident | K::Con))
+                    .record_field_label()
                     .expect("checked storage spread field has a label")
                     .text(self.text)
                     .to_owned();
@@ -154,11 +152,7 @@ impl Lower<'_> {
         node.nodes()
             .filter(|n| n.kind == K::RecordField)
             .filter_map(|field| {
-                let label = field
-                    .child_tokens()
-                    .find(|t| matches!(t.kind, K::Ident | K::Con))?
-                    .text(self.text)
-                    .to_owned();
+                let label = field.record_field_label()?.text(self.text).to_owned();
                 let value = field.nodes().next()?;
                 Some((label, self.expr(value)))
             })

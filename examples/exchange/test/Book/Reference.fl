@@ -73,7 +73,7 @@ let remainder order left own events =
       match order.side with
       | Buy -> e.price >= price
       | Sell -> e.price <= price
-    (insert ahead { id = order.id; price = price; qty = left } own, events ++ [Rested order.id])
+    (insert ahead { id = order.id; price; qty = left } own, events ++ [Rested order.id])
 
 place : Order -> Model -> (Model, List Event)
 let place order model =
@@ -81,11 +81,11 @@ let place order model =
   | Buy ->
     let (left, asks, events) = fill order order.qty model.asks []
     let (bids, events) = remainder order left model.bids events
-    ({ bids = bids; asks = asks }, events)
+    ({ bids; asks }, events)
   | Sell ->
     let (left, bids, events) = fill order order.qty model.bids []
     let (asks, events) = remainder order left model.asks events
-    ({ bids = bids; asks = asks }, events)
+    ({ bids; asks }, events)
 
 /// The model after one command, and what happened.
 step : Command -> Model -> (Model, List Event)

@@ -23,6 +23,19 @@ struct Declared {
 }
 
 impl Ide<'_> {
+    /// Whether `offset` sits on a punned record literal/update field `{ name }`.
+    pub(super) fn is_punned_record_field_at(&self, file: FileId, offset: u32) -> bool {
+        let Some(m) = self.module(file) else {
+            return false;
+        };
+        let path = tree::path_to(&m.tree, offset);
+        matches!(path.as_slice(), [.., leaf] if leaf.is_punned_record_field())
+            || matches!(
+                path.as_slice(),
+                [.., parent, leaf] if parent.is_punned_record_field() && leaf.kind == K::NameExpr
+            )
+    }
+
     /// Hover on what the checker types beside names: plugin blocks, SQL,
     /// field labels.
     pub(super) fn embedded_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {

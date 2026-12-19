@@ -24,13 +24,13 @@ let move = ({ ..._2; x = _2.x + _1 })
 
 /// A record built in another order than its type's.
 reversed : Int -> Int -> Point
-let reversed y x = { y = y; x = x }
+let reversed y x = { y; x }
 
 rename : String -> User -> User
 let rename = ({ ..._2; name = _1 })
 
 nested : Int -> { outer : { inner : Int; keep : String }; n : Int }
-let nested n = { outer = { inner = n; keep = "k" }; n = n }
+let nested n = { outer = { inner = n; keep = "k" }; n }
 
 open_x : { x : a | r } -> a
 let open_x r = r.x
@@ -56,6 +56,9 @@ let sum_point { x; y } = x + y
 step_vec_loop : Int -> Vec2 -> Vec2
 let rec step_vec_loop n acc =
   if n <= 0 then acc else step_vec_loop (n - 1) { ...acc; x = acc.x + 0.5; y = acc.y + 1.0 }
+
+with_x : Point -> Int -> Point
+let with_x p x = { ...p; x }
 
 tests : List Test.Test
 let tests = [
@@ -204,6 +207,23 @@ let tests = [
       Test.equal 13 (sum_point { y = 9; x = 4 }),
       Test.equal { x = 3.0; y = 6.0 } walked,
       Test.equal true ({} == {}),
+    ]
+  ),
+  Test.test "record field punning in literals, spreads, and mixed records" (fun () ->
+    let x = 7
+    let y = 9
+    let p : Point = { x; y }
+    let name = "Ada"
+    let age = 36
+    let u : User = { name; age; tags = ["dev"] }
+    let next_name = "Grace"
+    let u2 = { ...u; name = next_name; age }
+    let updated = with_x p 20
+    Test.all [
+      Test.equal { x = 7; y = 9 } p,
+      Test.equal { x = 20; y = 9 } updated,
+      Test.equal "Ada" u.name,
+      Test.equal { name = "Grace"; age = 36; tags = ["dev"] } u2,
     ]
   ),
 ]

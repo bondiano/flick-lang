@@ -152,7 +152,12 @@ type alias Counters = { title : String; mut count : Int; atomic requests : Int }
 ```
 
 `{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
-including its type. Multiple spreads may appear anywhere; the rightmost entry
+including its type. A plain identifier without `= value` puns the field with
+the binding of the same name: `{ name; email }` means `{ name = name; email = email }`,
+and `{ ...r; name; tab = 1 }` mixes punned and explicit fields (`flick fmt`
+canonicalizes bare `{ x = x }` to `{ x }`). Reserved record-label keywords
+such as `catch` and `orelse` cannot be punned (`FLICK-S007`) and require
+`label = value`. Multiple spreads may appear anywhere; the rightmost entry
 for a label wins. A label explicitly written twice in a literal, or repeated
 in a record type or pattern, is `FLICK-T014`. Entries evaluate once in source
 order, including values that a later entry overwrites. Generic spread uses

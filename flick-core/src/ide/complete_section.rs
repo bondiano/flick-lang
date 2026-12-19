@@ -91,7 +91,16 @@ impl Ide<'_> {
             }
         }?;
         let written: BTreeSet<&str> = (spread[root_len..].split(';'))
-            .filter_map(|field| field.split_once('=').map(|(label, _)| label.trim()))
+            .filter_map(|field| {
+                if let Some((label, _)) = field.split_once('=') {
+                    Some(label.trim())
+                } else {
+                    let trimmed = field.trim();
+                    (!trimmed.is_empty()
+                        && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                    .then_some(trimmed)
+                }
+            })
             .collect();
         let mut fields = Vec::new();
         self.record_fields(file, &record, &mut fields, 0);

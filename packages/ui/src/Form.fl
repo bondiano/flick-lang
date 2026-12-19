@@ -117,8 +117,8 @@ let input form field label on_input =
     text = text form field
     problem = problem form field
     id = id form field
-    label = label
-    on_input = on_input
+    label
+    on_input
   }
 
 /// A field of a form as `deriving Form` writes it: its label, its schema and

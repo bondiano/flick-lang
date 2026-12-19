@@ -85,14 +85,14 @@ let rec find key tree =
 r_insert : Int -> Int -> RTree -> RTree
 let rec r_insert key value tree =
   match tree with
-  | RLeaf -> RNode { left = RLeaf; key = key; value = value; right = RLeaf }
+  | RLeaf -> RNode { left = RLeaf; key; value; right = RLeaf }
   | RNode node ->
     if key < node.key then
       RNode { ...node; left = r_insert key value node.left }
     else if key > node.key then
       RNode { ...node; right = r_insert key value node.right }
     else
-      RNode { ...node; value = value }
+      RNode { ...node; value }
 
 r_find : Int -> RTree -> Option Int
 let rec r_find key tree =

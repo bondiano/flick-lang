@@ -361,7 +361,7 @@ let decode_with_defaults schema default_val policy limits =
     match Codec.encode_result (Codec.fln schema) default_val with
     | Ok (Fln.Record fields) -> fields
     | _ -> []
-  decode_with { limits = limits; unknown_fields = policy; defaults = defaults } schema
+  decode_with { limits; unknown_fields = policy; defaults } schema
 
 /// Encodes `value` to a canonical `Fln.Value` with sorted record fields.
 encode_value : Schema a -> a -> Result SchemaError Fln.Value

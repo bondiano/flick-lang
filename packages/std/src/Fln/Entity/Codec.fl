@@ -67,7 +67,7 @@ let decode_component_with opts doc_ver (Registry m) node =
       | IgnoreUnknown -> Ok None
       | PreserveUnknown ->
         let raw_val = Fln.canonicalize (Fln.spanned_value payload_node)
-        Ok (Some (Component { tag = tag; payload = Raw raw_val }))
+        Ok (Some (Component { tag; payload = Raw raw_val }))
   | _ ->
     Err
       (Fln.DecodeError {
@@ -111,8 +111,7 @@ decode_bag_items :
   List Fln.SpannedValue ->
   ComponentBag ->
   Result Fln.DecodeError ComponentBag
-let decode_bag_items opts doc_ver registry =
-  collect_components { opts = opts; doc_ver = doc_ver; registry = registry }
+let decode_bag_items opts doc_ver registry = collect_components { opts; doc_ver; registry }
 
 /// Decodes a spanned list with the scene options, document version, and registry. Tags must be unique.
 decode_bag_spanned :

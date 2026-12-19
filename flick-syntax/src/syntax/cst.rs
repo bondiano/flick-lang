@@ -114,6 +114,36 @@ impl Node {
         self.child_tokens().any(|t| t.kind == kind)
     }
 
+    /// The label token of a `RecordField`: either the direct `Ident`/`Con`
+    /// token before `=` (`label = expr`), or the sole `Ident` token inside a
+    /// punned `NameExpr` (`{ label }`).
+    pub fn record_field_label(&self) -> Option<Token> {
+        if self.kind != SyntaxKind::RecordField {
+            return None;
+        }
+        if let Some(tok) = self
+            .child_tokens()
+            .find(|t| matches!(t.kind, SyntaxKind::Ident | SyntaxKind::Con))
+        {
+            return Some(tok);
+        }
+        self.nodes()
+            .next()
+            .filter(|n| n.kind == SyntaxKind::NameExpr)
+            .and_then(|n| n.child_tokens().find(|t| t.kind == SyntaxKind::Ident))
+    }
+
+    /// Whether this `RecordField` is punned (`{ name }`), holding a bare
+    /// `NameExpr` with no `=` token.
+    pub fn is_punned_record_field(&self) -> bool {
+        self.kind == SyntaxKind::RecordField
+            && !self.has_token(SyntaxKind::Eq)
+            && self
+                .nodes()
+                .next()
+                .is_some_and(|n| n.kind == SyntaxKind::NameExpr)
+    }
+
     /// Byte range of the non-trivia tokens; `0..0` for a node without any.
     #[inline(never)]
     pub fn range(&self) -> (u32, u32) {

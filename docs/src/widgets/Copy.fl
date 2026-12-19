@@ -45,7 +45,7 @@ let view input model m =
             let problem =
               try (copy_text input.source |> fun _ -> "") with
               | JsError failure -> failure.message
-            Atom.set model { copied = problem == ""; problem = problem }
+            Atom.set model { copied = problem == ""; problem }
           })
       }
         Elements.icon (if m.copied then "check" else "copy")
