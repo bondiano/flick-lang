@@ -14,6 +14,14 @@ break programs.
   `provide a, b { body }`, which runs the same; `flick fmt` and
   `flick check --fix` make it. Set the key to `"warn"` or `"off"` to keep
   nested blocks.
+- **Evaluation order in JS and Go.** Operands run in the order they are
+  written, as the language specifies, also where a build reads them in
+  another order: in release JS, the `String` functions that act on their
+  last argument (`slice`, `join`, `replace_all`, `contains`,
+  `starts_with`, `ends_with`, `split`), `Option.with_default` over
+  `List.get`, piped `Int.max` and `Int.min`, and unpiped `List.contains`;
+  in Go, `xs ++ [x]` and, in release builds, `List.fold_left f init xs`.
+  Before, an effect or defect written first could happen second.
 
 ### Tooling
 
