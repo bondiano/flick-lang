@@ -2,9 +2,9 @@
 
 | Directory | What |
 | - | - |
-| `vscode/` | VS Code extension: TextMate grammar, LSP client, Proof Goals view, and project REPL client |
+| `vscode/` | VS Code extension: TextMate grammar, language file icons, LSP client, Proof Goals view, and project REPL client |
 | `tree-sitter-flick/` | Token-level tree-sitter grammar (brackets nest, everything else is flat) |
-| `zed/` | Zed extension built on `tree-sitter-flick` with LSP launcher, `/flick-repl` slash command, and REPL tasks |
+| `zed/` | Zed extension built on `tree-sitter-flick` with LSP launcher, `Flick (Dark)` / `Flick (Light)` icon themes, `/flick-repl` slash command, and REPL tasks |
 | `emacs/` | Emacs package (`flick-repl.el`) connecting `*Flick: <project>*` comint buffers to the project REPL |
 
 Both highlight lexically; precise highlighting (types vs constructors,
@@ -64,6 +64,12 @@ streaming project REPL terminal (`flick repl --connect --start`) and send the
 phrase at cursor, selection, file, interrupt, or restart. The extension also
 provides the `/flick-repl` slash command (`eval`, `status`, `interrupt`,
 `restart`, `backend`).
+
+The extension bundles `Flick (Dark)` and `Flick (Light)` icon themes
+(`icon_themes/flick.json`) with icons for `.fl`, `.fln`, `flick.toml`,
+`flick.lock`, and `.fvm` while falling back to `Zed (Default)` for all other
+files and folders. Select them from `icon theme selector: toggle` or set
+`"icon_theme": { "mode": "system", "light": "Flick (Light)", "dark": "Flick (Dark)" }`.
 
 ## Emacs
 

@@ -24,11 +24,12 @@ const bundled = `"use strict";\nclass LanguageClient { start() {} }\nmodule.expo
 const requiring = `"use strict";\nconst { LanguageClient } = require("vscode-languageclient/node");\nmodule.exports = { LanguageClient };\n`;
 
 /** An unpacked VSIX holding what VS Code loads, with `bundle` in place of its script. */
-const vsix = ({ bundle = bundled, version = "0.1.0", grammar = "{}" } = {}) => {
+const vsix = ({ bundle = bundled, version = "0.1.0", grammar = "{}", icon = "<svg/>" } = {}) => {
   const dir = mkdtempSync(path.join(tmpdir(), "flick-vsix-"));
   const extension = path.join(dir, "extension");
   mkdirSync(path.join(extension, "dist"), { recursive: true });
   mkdirSync(path.join(extension, "syntaxes"), { recursive: true });
+  mkdirSync(path.join(extension, "icons"), { recursive: true });
   writeFileSync(
     path.join(extension, "package.json"),
     JSON.stringify({ name: "flick", version, main: "./dist/extension.js" }),
@@ -37,6 +38,9 @@ const vsix = ({ bundle = bundled, version = "0.1.0", grammar = "{}" } = {}) => {
   writeFileSync(path.join(extension, "syntaxes", "flick.tmLanguage.json"), grammar);
   writeFileSync(path.join(extension, "syntaxes", "fln.tmLanguage.json"), grammar);
   writeFileSync(path.join(extension, "language-configuration.json"), "{}");
+  for (const name of ["flick-dark.svg", "flick-light.svg", "fln-dark.svg", "fln-light.svg"]) {
+    writeFileSync(path.join(extension, "icons", name), icon);
+  }
   return dir;
 };
 
@@ -78,6 +82,8 @@ test("a bundle without the client fails, whatever else it holds", () => {
 test("a missing or empty file VS Code loads fails", () => {
   assert.throws(() => check(vsix({ grammar: "" })), /is empty/);
   assert.equal(runs(vsix({ grammar: "" })).status, 1);
+  assert.throws(() => check(vsix({ icon: "" })), /is empty/);
+  assert.equal(runs(vsix({ icon: "" })).status, 1);
 });
 
 test("another version than the release's fails", () => {
