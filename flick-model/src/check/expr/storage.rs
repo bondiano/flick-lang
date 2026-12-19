@@ -88,7 +88,7 @@ impl Checker<'_> {
         Self::qualify_hidden(result, &[captured])
     }
 
-    fn storage_region(&self, name: &Name) -> Check<Type> {
+    pub(in crate::check) fn storage_region(&self, name: &Name) -> Check<Type> {
         for (binding, inst) in self.tyvars.iter().rev() {
             if binding == name
                 && let Inst::Type(t) = inst
@@ -105,6 +105,12 @@ impl Checker<'_> {
             StorageOwner::Confined => Ok(CheckedOwner::Confined),
             StorageOwner::Exclusive => Ok(CheckedOwner::Exclusive),
         }
+    }
+
+    /// The step of a write to a view in `region`: an exclusive loan of one
+    /// of its fields makes it too.
+    pub(in crate::check) fn local_step(&mut self, region: Type) -> Check<()> {
+        self.storage_effect(&CheckedOwner::Local(Box::new(region)))
     }
 
     fn storage_effect(&mut self, owner: &CheckedOwner) -> Check<()> {
@@ -149,6 +155,9 @@ impl Checker<'_> {
         };
         let Some(index) = active else { return Ok(None) };
         self.shared_access(index, load)?;
+        if self.frozen_blocks.contains(&index) {
+            return error("Storage", "a view is frozen while a field of it is lent");
+        }
         let active = self.local_blocks[index].0.clone();
         self.unify(region, &active)?;
         self.local_blocks[index].1 += 1;
@@ -358,7 +367,7 @@ impl Checker<'_> {
                 error("Storage", "a local-state parameter requires a local arrow")
             }
             (Storage::Borrow(name, exclusive), [cell, callback]) => {
-                self.borrow_block(name, *exclusive, cell, callback)
+                self.loan(name, *exclusive, cell, callback)
             }
             (Storage::Alloc(owner, modes), [value]) => {
                 let owner = self.storage_owner(owner)?;

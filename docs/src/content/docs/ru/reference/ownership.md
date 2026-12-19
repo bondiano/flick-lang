@@ -1,6 +1,6 @@
 ---
 title: "Владение, линейность и заимствование"
-source_hash: "889d8b684b66905d"
+source_hash: "7f114dd56a28b3ba"
 ---
 
 Слой владения Flick статически отслеживает значения, которые нельзя дублировать
@@ -406,6 +406,66 @@ let copy_id c d =
     )
   ignore c
   ignore d
+  n
+```
+
+### Заём поля
+
+Обычное поле представления, которое хранит запись `Owned`, можно одолжить на
+месте: `borrow_owned lo.inner (fun li -> ...)` одалживает запись, которой
+владеет `lo.inner`, и ничего не забирает из `lo`. Заём поля получает свежий
+регион, поэтому `li`, как любое представление, остаётся внутри своего
+колбэка (`FLICK-T118`).
+
+- Исключительный заём поля замораживает его представление, пока колбэк не
+  вернётся. Назвать там `lo`, в том числе в вызове вспомогательной функции
+  или в другом займе его полей, нельзя (`FLICK-T119`), как и сделать любой
+  шаг в регионе `lo`, например вызвать замыкание, которое пишет в него.
+  Представления других владельцев вокруг займа остаются доступными для
+  записи, как во вложенных займах.
+- Разделяемый заём поля оставляет его представление доступным для чтения:
+  его колбэк читает изменяемые поля исключительных представлений вокруг,
+  включая `lo`, и ничего не меняет.
+- Поля вкладываются: `borrow_owned li.deeper (...)` внутри колбэка поля
+  одалживает следующее и, в свою очередь, замораживает `li`.
+- Внутри колбэка разделяемого займа поле одалживается только разделяемо;
+  исключительный заём там отклоняется (`FLICK-T119`). Внутри блока `mut` заём
+  поля — вызов среды выполнения (`FLICK-E001`), как и другие займы.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+field_example : Owned Holder ->{} Int
+let field_example h =
+  let n =
+    borrow_owned h (fun lo ->
+      let counted =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = counted
+      lo.seen + borrow_read lo.inner .id
+    )
+  ignore h
+  n
+```
+
+Использовать представление, пока его поле одолжено, нельзя:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+peek : Owned Holder ->{} Int
+let peek h =
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
   n
 ```
 

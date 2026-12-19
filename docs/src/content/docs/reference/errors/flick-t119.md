@@ -12,8 +12,11 @@ exclusive loan (`borrow_owned`) conflicts with any other loan of that owner.
 A shared loan's callback is pure, so no exclusive loan may start inside it,
 whatever owner it lends. Inside exclusive loans it may read the mutable fields
 of their views, but an assignment to one of them, or a call of a `->{mut s}`
-helper on it, is rejected too. The diagnostic points at the conflicting use,
-loan or write and at the call where the enclosing loan starts.
+helper on it, is rejected too. An exclusive loan of a view's field,
+`borrow_owned lo.inner (...)`, freezes the view `lo` in the same way: naming
+it, or stepping its region through a closure, is rejected until the field's
+callback returns. The diagnostic points at the conflicting use, loan or write
+and at the call where the enclosing loan starts.
 
 ```flick fail T119
 module App.Frozen exposing (..)

@@ -335,3 +335,55 @@ let copy () =
         "expected the shared loan's origin: {conflict:?}"
     );
 }
+
+#[test]
+fn a_frozen_view_points_at_its_use_and_the_field_loan() {
+    let source = "\
+module App.FieldLoan exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+type alias Holder = { tag : Int; inner : Owned Counter }
+
+make : Int ->{} Owned Holder
+let make n =
+  let c : Owned Counter = { id = n; count = 0 }
+  { tag = n; inner = c }
+
+peek : Unit ->{} Int
+let peek () =
+  let h = make 1
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
+  n
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/FieldLoan.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let at = |needle: &str| {
+        let start = u32::try_from(source.find(needle).expect("in source")).expect("small");
+        (start, start + u32::try_from(needle.len()).expect("short"))
+    };
+    let [conflict] = diagnostics.as_slice() else {
+        panic!("only the use of the frozen view is rejected: {diagnostics:?}");
+    };
+    assert_eq!(conflict.code, codes::T119);
+    let (start, _) = at("lo.tag");
+    assert_eq!(
+        conflict.span.map(|s| (s.start, s.end)),
+        Some((start, start + 2))
+    );
+    assert!(
+        conflict
+            .related
+            .iter()
+            .any(|r| (r.span.start, r.span.end) == at("borrow_owned lo.inner")),
+        "{:?}",
+        conflict.related
+    );
+}
