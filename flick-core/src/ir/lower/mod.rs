@@ -91,7 +91,7 @@ fn lower_inner<'a>(
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
     }
-    let root = lower.span(module.tree);
+    let root = all_fields::root_span(module);
     for (name, labels) in &typing.all_fields_instances {
         items.push(all_fields::instance(module.name, name, labels, root));
     }
