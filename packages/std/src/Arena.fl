@@ -258,7 +258,7 @@ let buffer_in arena layout fill =
       | Some handle -> Ok (Buffer handle)
       | None ->
         let requested = padding (offset arena) align + n * w + slot_bytes
-        Err (Exhausted { requested = requested; remaining = remaining arena })
+        Err (Exhausted { requested; remaining = remaining arena })
 
 capacity_of : Handle s m a ->{} Int
 foreign capacity_of from "flick:rt" "arenaCapacity"

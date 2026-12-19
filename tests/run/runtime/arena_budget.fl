@@ -33,8 +33,10 @@ type alias Size3 = Buffer.Size 3
 bytes3 : Arena.Placed s Buffer.Managed ->{Scope s} Result Failure (Bytes3 s)
 let bytes3 arena = Arena.buffer_in arena { element = Arena.u8; align = 1; capacity = three } 7
 
-word : Arena.Placed s Buffer.Managed ->{Scope s} Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
-let word arena = Arena.buffer_in arena { element = Arena.u32; align = 4; capacity = Buffer.one } 70000
+word :
+  Arena.Placed s Buffer.Managed ->{Scope s} Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
+let word arena =
+  Arena.buffer_in arena { element = Arena.u32; align = 4; capacity = Buffer.one } 70000
 
 contents : Bytes3 s ->{Scope s} String
 let contents b = show (Arena.copy_out b)
@@ -52,14 +54,16 @@ let fit bytes = scope {
       match Buffer.fin three 1 with
       | Some i -> Arena.write i 9 b
       | None -> ()
-      Platform.stdout_line ("budget " ++ show bytes ++ ": remaining " ++ show (Arena.remaining arena))
+      Platform.stdout_line
+        ("budget " ++ show bytes ++ ": remaining " ++ show (Arena.remaining arena))
       match word arena with
       | Ok w ->
         match Buffer.fin Buffer.one 0 with
         | Some i -> Platform.stdout_line ("word " ++ show (Arena.read i w))
         | None -> ()
       | Err failure -> Platform.stdout_line (describe failure)
-      Platform.stdout_line ("contents " ++ contents b ++ ", remaining " ++ show (Arena.remaining arena))
+      Platform.stdout_line
+        ("contents " ++ contents b ++ ", remaining " ++ show (Arena.remaining arena))
       match Arena.place arena "slot" with
       | Ok view -> Platform.stdout_line ("placed " ++ Arena.get view)
       | Err (failure, back) -> Platform.stdout_line (describe failure ++ ", kept " ++ back)
@@ -71,7 +75,7 @@ let layouts () = scope {
   | Err failure -> Platform.stdout_line (describe failure)
   | Ok arena ->
     let attempt align =
-      match Arena.buffer_in arena { element = Arena.u32; align = align; capacity = Buffer.one } 1 with
+      match Arena.buffer_in arena { element = Arena.u32; align; capacity = Buffer.one } 1 with
       | Ok _ -> "align " ++ show align ++ ": ok"
       | Err failure -> "align " ++ show align ++ ": " ++ describe failure
     Platform.stdout_line (attempt 2)
@@ -94,9 +98,16 @@ let huge arena =
 
 widths : Unit ->{Host.Console} Unit
 let widths () =
-  Platform.stdout_line (
-    show [Arena.width Arena.u8, Arena.width Arena.u16, Arena.width Arena.u32, Arena.width Arena.i32, Arena.width Arena.i64, Arena.width Arena.f32, Arena.width Arena.f64]
-  )
+  Platform.stdout_line
+    (show [
+      Arena.width Arena.u8,
+      Arena.width Arena.u16,
+      Arena.width Arena.u32,
+      Arena.width Arena.i32,
+      Arena.width Arena.i64,
+      Arena.width Arena.f32,
+      Arena.width Arena.f64,
+    ])
 
 main : Unit ->{Host.Console; AppError} Unit
 let main () =
