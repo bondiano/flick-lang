@@ -26,6 +26,7 @@ impl Env<'_> {
             &mut self.values,
             &mut self.parents,
             interface,
+            Type::clone,
         );
         for instance in &interface.instances {
             if !self

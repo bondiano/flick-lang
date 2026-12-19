@@ -5,8 +5,11 @@ title: "GADTs"
 In a generalized algebraic data type each constructor says which type it
 builds. A `match` then learns that type in a branch: an evaluator returns
 exactly what its input describes, and an expression that makes no sense does
-not compile. Everything on this page runs on JavaScript and Go. The rules in
-full are in [Kinds and types](../types/#gadts).
+not compile. Everything on this page runs on JavaScript and Go. For a
+step-by-step introduction that builds up to GADTs from type aliases, type-level
+functions and type classes, see
+[GADTs for dummies](../../handbook/gadts-for-dummies/). The rules in full are
+in [Kinds and types](../types/#gadts).
 
 Reach for a GADT when:
 

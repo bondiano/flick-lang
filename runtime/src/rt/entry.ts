@@ -94,28 +94,36 @@ export const mainHooks: Array<() => Promise<void>> = [];
  */
 export const runMain = async (main: (input: undefined) => unknown): Promise<void> => {
   installTraceSites(currentFiber);
-  const fiber = forkNow(() => withOwner(() => main(undefined), "main"), currentCtx());
-  let { exit } = fiber;
+  const notice = Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
+  let fiber: ReturnType<typeof forkNow> | undefined;
   let signalled: Signal | undefined;
-  if (exit === undefined) {
-    const notice = Number(env("FLICK_SHUTDOWN_NOTICE_MS") ?? 2000);
-    let timer: NodeJS.Timeout | undefined;
-    const stop = (name: Signal) => (): void => {
-      if (signalled !== undefined) return;
-      signalled = name;
-      timer = setTimeout(() => writeStderr("shutting down: waiting for cleanup to finish\n"), notice);
-      timer.unref();
-      fiber.interrupt(-1);
-    };
-    const onInt = stop("SIGINT");
-    const onTerm = stop("SIGTERM");
-    onSignal("SIGINT", onInt);
-    onSignal("SIGTERM", onTerm);
-    // a fiber waiting on nothing but a signal must not let the process exit
-    const keepAlive = setInterval(() => {}, 2 ** 30);
-    exit = await new Promise<Exit>((resolve) => {
-      fiber.observe(resolve);
-    });
+  let timer: NodeJS.Timeout | undefined;
+  const stop = (name: Signal) => (): void => {
+    if (signalled !== undefined) return;
+    signalled = name;
+    timer = setTimeout(() => writeStderr("shutting down: waiting for cleanup to finish\n"), notice);
+    timer.unref();
+    fiber?.interrupt(-1);
+  };
+  const onInt = stop("SIGINT");
+  const onTerm = stop("SIGTERM");
+  onSignal("SIGINT", onInt);
+  onSignal("SIGTERM", onTerm);
+  let keepAlive: NodeJS.Timeout | undefined;
+  let exit: Exit;
+  try {
+    const started = forkNow(() => withOwner(() => main(undefined), "main"), currentCtx());
+    fiber = started;
+    if (started.exit !== undefined) {
+      exit = started.exit;
+    } else {
+      // a fiber waiting on nothing but a signal must not let the process exit
+      keepAlive = setInterval(() => {}, 2 ** 30);
+      exit = await new Promise<Exit>((resolve) => {
+        started.observe(resolve);
+      });
+    }
+  } finally {
     clearTimeout(timer);
     clearInterval(keepAlive);
     offSignal("SIGINT", onInt);

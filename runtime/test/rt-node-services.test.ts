@@ -1,10 +1,12 @@
 // Runtime tests for #1084: Node services (`ChildProcess`, `FileSystem`,
 // `Path`, `Stdio`, `Terminal`) and `Http.FetchClient` on Flick's own runtime.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { none, some } from "../src/core/data.ts";
 import {
@@ -155,7 +157,7 @@ describe("rt Node services (#1084)", () => {
     assert.equal(groupSignals.length, 1);
   });
 
-  it("keeps prefixless temporary files and directories inside the requested directory", async () => {
+  it("keeps prefixless temporary files and directories inside a parent ending in X without stderr warnings", async () => {
     const base = await fs.mkdtemp(path.join(os.tmpdir(), "flick-fs-"));
     try {
       // If the parent becomes the mkdtemp prefix, a trailing X also triggers a Node warning.
@@ -166,12 +168,35 @@ describe("rt Node services (#1084)", () => {
         withOwner(function* (): Run {
           const file = String(yield ops.make_temp_file_scoped({ directory: some(parent), prefix: none, suffix: none }));
           const dir = String(yield ops.make_temp_directory_scoped({ directory: some(parent), prefix: some("") }));
-          return [path.dirname(path.dirname(file)), path.dirname(dir)];
+          const dirNone = String(yield ops.make_temp_directory_scoped({ directory: some(parent), prefix: none }));
+          return [path.dirname(path.dirname(file)), path.dirname(dir), path.dirname(dirNone)];
         }),
       );
       assert.equal(exit.cause, undefined);
-      assert.deepEqual(exit.value, [parent, parent]);
+      assert.deepEqual(exit.value, [parent, parent, parent]);
       assert.deepEqual(await fs.readdir(parent), []);
+
+      // Run in a fresh Node child process so Node's once-per-process mkdtemp warning
+      // would show up on stderr if the template ended with X.
+      const fsHelpersUrl = pathToFileURL(path.resolve(import.meta.dirname, "../dist/rt/node/fs_helpers.js")).href;
+      const script = [
+        `import { rm } from "node:fs/promises";`,
+        `import { makeTempDirPromise, makeTempFilePromise } from ${JSON.stringify(fsHelpersUrl)};`,
+        `const parent = ${JSON.stringify(parent)};`,
+        `const some = (value) => ({ _tag: "Some", value });`,
+        `const none = { _tag: "None" };`,
+        `const d1 = await makeTempDirPromise({ directory: some(parent), prefix: none });`,
+        `const d2 = await makeTempDirPromise({ directory: some(parent), prefix: some("") });`,
+        `const f1 = await makeTempFilePromise({ directory: some(parent), prefix: none, suffix: none });`,
+        `await rm(d1, { recursive: true, force: true });`,
+        `await rm(d2, { recursive: true, force: true });`,
+        `await rm(f1.dir, { recursive: true, force: true });`,
+      ].join("\n");
+      const child = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+        encoding: "utf8",
+      });
+      assert.equal(child.status, 0, child.stderr);
+      assert.equal(child.stderr, "");
     } finally {
       await fs.rm(base, { recursive: true, force: true });
     }

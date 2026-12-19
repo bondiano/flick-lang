@@ -1,21 +1,119 @@
 name: Perf
 
-# The performance baseline; its numbers are the artifact perf.json. Nightly
-# calls it; by hand it measures any ref, to find which commit moved a number.
+# Scheduled performance tracking, split into parallel jobs:
+# - Nightly (Tue–Sun 04:17 UTC, fast tier): compiler + LSP, VM, scaling + bundle-size
+# - Weekly (Monday 04:17 UTC, full tier): adds HTTP/SSR load, flick-bench, `just bench`,
+#   and updates the rolling weekly digest issue (`area:performance`).
+# Severe degradations automatically create or update a deduplicated issue
+# (`area:performance`, `bug`) per affected suite.
 on:
+  schedule:
+    - cron: "17 4 * * 0,2-6"
+    - cron: "17 4 * * 1"
   workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ""
+      tier:
+        type: string
+        default: fast
   workflow_dispatch:
     inputs:
       ref:
-        description: The ref to measure
+        description: "The ref to measure (default: current ref)"
         type: string
+        default: ""
+      tier:
+        description: "fast (compiler, vm, scaling-and-size) or full (+ load, flick-bench, bench)"
+        type: choice
+        default: full
+        options: [fast, full]
+      publish_report:
+        description: "Publish/update the rolling weekly digest issue"
+        type: boolean
+        default: false
+      create_issues:
+        description: "Create/update issues on severe degradation (auto-enabled on scheduled main runs)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  perf:
+  plan:
     runs-on: ubuntu-26.04
-    timeout-minutes: 100
+    timeout-minutes: 5
+    outputs:
+      tier: ${{ steps.decide.outputs.tier }}
+      run_heavy: ${{ steps.decide.outputs.run_heavy }}
+      publish_weekly: ${{ steps.decide.outputs.publish_weekly }}
+      sync_regressions: ${{ steps.decide.outputs.sync_regressions }}
+      dry_run: ${{ steps.decide.outputs.dry_run }}
     steps:
-      # The measured historical ref may predate the toolchain file.
+      - name: Decide perf tier and reporting policy
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SCHEDULE: ${{ github.event.schedule }}
+          REF: ${{ github.ref }}
+          INPUT_TIER: ${{ inputs.tier }}
+          INPUT_PUBLISH_REPORT: ${{ inputs.publish_report }}
+          INPUT_CREATE_ISSUES: ${{ inputs.create_issues }}
+        run: |
+          tier="fast"
+          publish_weekly="false"
+          sync_regressions="false"
+
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            if [ "$SCHEDULE" = "17 4 * * 1" ]; then
+              tier="full"
+              publish_weekly="true"
+            fi
+            if [ "$REF" = "refs/heads/main" ]; then
+              sync_regressions="true"
+            fi
+          else
+            if [ "${INPUT_TIER:-full}" = "full" ]; then
+              tier="full"
+            fi
+            if [ "$INPUT_PUBLISH_REPORT" = "true" ]; then
+              publish_weekly="true"
+            fi
+            if [ "$INPUT_CREATE_ISSUES" = "true" ]; then
+              sync_regressions="true"
+            fi
+          fi
+
+          run_heavy="false"
+          if [ "$tier" = "full" ]; then
+            run_heavy="true"
+          fi
+
+          dry_run="false"
+          if [ "$REF" != "refs/heads/main" ]; then
+            dry_run="true"
+          fi
+
+          {
+            echo "tier=$tier"
+            echo "run_heavy=$run_heavy"
+            echo "publish_weekly=$publish_weekly"
+            echo "sync_regressions=$sync_regressions"
+            echo "dry_run=$dry_run"
+          } >> "$GITHUB_OUTPUT"
+
+  # Fast nightly suite 1: compiler corpus, incremental build, wide-graph scaling, REPL, LSP.
+  compiler:
+    needs: plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.workflow_sha }}
@@ -25,6 +123,49 @@ jobs:
           ref: ${{ inputs.ref }}
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/.tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          set -o pipefail
+          just perf-suite compiler 2>&1 | tee perf-compiler.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-compiler
+          path: |
+            target/perf-compiler.json
+            target/perf-compiler-errors.json
+            target/perf-compiler-environment.json
+            perf-compiler.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Fast nightly suite 2: VM runtime binary size, dispatch, plugin call, ported workloads & deterministic counters.
+  vm:
+    needs: plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: cp .tool-versions "$RUNNER_TEMP/.tool-versions"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod
@@ -32,50 +173,356 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      # version comes from `packageManager` in package.json
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: ${{ runner.temp }}/.tool-versions
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # the log keeps what the run measured and the budget it passed
       - run: |
           set -o pipefail
-          just perf 2>&1 | tee perf.log
-      # the numbers a nightly is judged by, on the run itself
-      - if: ${{ !cancelled() }}
-        name: The numbers, and the budget a failure passed
+          just perf-suite vm 2>&1 | tee perf-vm.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-vm
+          path: |
+            target/perf-vm.json
+            target/perf-vm-errors.json
+            target/perf-vm-environment.json
+            target/perf-vm-comparison.md
+            perf-vm.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Fast nightly suite 3: compiler/VM scaling probes & browser bundle-size budgets (moved off PRs).
+  scaling-and-size:
+    needs: plan
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: cp .tool-versions "$RUNNER_TEMP/.tool-versions"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/.tool-versions
+          cache: pnpm
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm -C runtime build
+          pnpm -C packages/effect-ts build
+      - name: Run scaling tests and bundle-size budgets
         run: |
-          {
-            echo "## Performance"
-            echo
-            echo "Against \`tools/perf/budgets.json\`; \`perf.json\` and \`perf.log\` are artifacts."
-            echo
-            grep '^| ' perf.log || echo "no measurement table: the run failed before it measured"
-            if [ -f target/perf-vm-comparison.md ]; then
-              echo
-              echo "### VM Workload Comparison (reference)"
-              echo
-              cat target/perf-vm-comparison.md
-            fi
-            if grep -q '^error: ' perf.log; then
-              echo
-              echo "### Failed"
-              echo
-              echo '```'
-              grep '^error: ' perf.log
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+          set +e
+          mkdir -p target
+          errors=()
+          just perf-scaling 2>&1 | tee perf-scaling.log
+          if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+            errors+=("just perf-scaling failed (see perf-scaling.log)")
+          fi
+          just bundle-size 2>&1 | tee target/scaling-and-size.md
+          if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+            errors+=("just bundle-size exceeded a gzip budget (see scaling-and-size.md)")
+          fi
+          cpu=$(node -p "require('node:os').cpus()[0]?.model ?? ''")
+          node -e '
+            const fs = require("node:fs");
+            const errors = process.argv.slice(2);
+            fs.writeFileSync("target/scaling-and-size.json", JSON.stringify({
+              environment: { cpu: process.argv[1] },
+              errors,
+            }, null, 2) + "\n");
+          ' "$cpu" "${errors[@]}"
+          if [ "${#errors[@]}" -gt 0 ]; then
+            printf 'error: %s\n' "${errors[@]}" >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-scaling-and-size
+          path: |
+            target/scaling-and-size.json
+            target/scaling-and-size.md
+            perf-scaling.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  # Heavy weekly suite 1: HTTP JSON (Go, VM, JS), SSR load, and console micro-benchmarks.
+  load:
+    needs: plan
+    if: needs.plan.outputs.run_heavy == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: cp .tool-versions "$RUNNER_TEMP/.tool-versions"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/.tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          set -o pipefail
+          just perf-suite load 2>&1 | tee perf-load.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-load
+          path: |
+            target/perf-load.json
+            target/perf-load-errors.json
+            target/perf-load-environment.json
+            perf-load.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Heavy weekly suite 2: cross-language flick-bench corpus vs Rust.
+  flick-bench:
+    needs: plan
+    if: needs.plan.outputs.run_heavy == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: cp .tool-versions "$RUNNER_TEMP/.tool-versions"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: perf
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/.tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: |
+          set -o pipefail
+          just perf-suite flick-bench 2>&1 | tee perf-flick-bench.log
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-flick-bench
+          path: |
+            target/perf-flick-bench.json
+            target/perf-flick-bench-errors.json
+            target/perf-flick-bench-environment.json
+            target/perf-flick-bench.md
+            perf-flick-bench.log
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Heavy weekly suite 3: tools/bench Go & JS vs hand-written native CPU-time ratio budgets.
+  bench:
+    needs: plan
+    if: needs.plan.outputs.run_heavy == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - run: cp .tool-versions "$RUNNER_TEMP/.tool-versions"
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: e2e
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: runtime-go/go.mod
+          cache-dependency-path: runtime-go/go.sum
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: ${{ runner.temp }}/.tool-versions
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run tools/bench budgets
+        run: |
+          set +e
+          mkdir -p target
+          just bench 2>&1 | tee target/bench.md
+          status=${PIPESTATUS[0]}
+          cpu=$(node -p "require('node:os').cpus()[0]?.model ?? ''")
+          node -e '
+            const fs = require("node:fs");
+            const failed = Number(process.argv[2]) !== 0;
+            fs.writeFileSync("target/bench.json", JSON.stringify({
+              environment: { cpu: process.argv[1] },
+              errors: failed ? ["just bench exceeded one or more native CPU-time ratio budgets (see bench.md)"] : [],
+            }, null, 2) + "\n");
+          ' "$cpu" "$status"
+          exit "$status"
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: perf-suite-bench
+          path: |
+            target/bench.json
+            target/bench.md
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Aggregate suite artifacts, compare against prior baseline, publish Step Summary,
+  # update the weekly digest issue on Mondays, and create/update deduplicated issues
+  # on severe degradations.
+  report:
+    needs: [plan, compiler, vm, scaling-and-size, load, flick-bench, bench]
+    if: ${{ always() && !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: perf-suite-*
+          merge-multiple: true
+          path: target/perf-results
+      - name: Fetch previous perf baseline (best effort)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+        run: |
+          mkdir -p target/perf-prev
+          prev_id=$(gh run list --workflow perf.yml --branch main --limit 10 \
+            --json databaseId,status \
+            | jq -r --arg cur "$CURRENT_RUN_ID" '.[] | select(.status == "completed" and (.databaseId | tostring) != $cur) | .databaseId' \
+            | head -n 1 || true)
+          if [ -n "$prev_id" ]; then
+            gh run download "$prev_id" --name perf --dir target/perf-prev || true
+          fi
+      - name: Triage metrics and render reports
+        env:
+          TIER: ${{ needs.plan.outputs.tier }}
+          MEASURED_SHA: ${{ github.sha }}
+          MEASURED_REF: ${{ inputs.ref || github.ref_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMPILER: ${{ needs.compiler.result }}
+          VM: ${{ needs.vm.result }}
+          SCALING: ${{ needs.scaling-and-size.result }}
+          LOAD: ${{ needs.load.result }}
+          FLICK_BENCH: ${{ needs.flick-bench.result }}
+          BENCH: ${{ needs.bench.result }}
+        run: |
+          prev_args=()
+          if [ -f target/perf-prev/perf.json ]; then
+            prev_args=(--previous target/perf-prev/perf.json)
+          fi
+          node tools/perf/triage.mjs \
+            --results-dir target/perf-results \
+            --tier "$TIER" \
+            --sha "$MEASURED_SHA" \
+            --ref "$MEASURED_REF" \
+            --run-url "$RUN_URL" \
+            --run-id "$RUN_ID" \
+            --status "compiler=$COMPILER" \
+            --status "vm=$VM" \
+            --status "scaling-and-size=$SCALING" \
+            --status "load=$LOAD" \
+            --status "flick-bench=$FLICK_BENCH" \
+            --status "bench=$BENCH" \
+            "${prev_args[@]}" \
+            --out-json target/perf-triage.json \
+            --out-perf target/perf.json \
+            --out-summary target/perf-summary.md \
+            --out-weekly target/perf-weekly.md
+          cat target/perf-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish weekly digest and sync severe-degradation issues
+        if: needs.plan.outputs.publish_weekly == 'true' || needs.plan.outputs.sync_regressions == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH_WEEKLY: ${{ needs.plan.outputs.publish_weekly }}
+          SYNC_REGRESSIONS: ${{ needs.plan.outputs.sync_regressions }}
+          DRY_RUN: ${{ needs.plan.outputs.dry_run }}
+        run: |
+          args=(--triage target/perf-triage.json --weekly-md target/perf-weekly.md)
+          if [ "$PUBLISH_WEEKLY" = "true" ]; then args+=(--publish-weekly); fi
+          if [ "$SYNC_REGRESSIONS" = "true" ]; then args+=(--sync-regressions); fi
+          if [ "$DRY_RUN" = "true" ]; then args+=(--dry-run); fi
+          node .github/scripts/perf-issues.mjs "${args[@]}"
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: perf
           path: |
             target/perf.json
-            target/perf-errors.json
-            target/perf-environment.json
-            target/perf-vm-comparison.md
-            perf.log
+            target/perf-triage.json
+            target/perf-summary.md
+            target/perf-weekly.md
+            target/perf-results/perf-vm-comparison.md
+            target/perf-results/*.log
           if-no-files-found: warn
+          retention-days: 30
+      - name: Reflect failed suites in workflow status
+        env:
+          COMPILER: ${{ needs.compiler.result }}
+          VM: ${{ needs.vm.result }}
+          SCALING: ${{ needs.scaling-and-size.result }}
+          LOAD: ${{ needs.load.result }}
+          FLICK_BENCH: ${{ needs.flick-bench.result }}
+          BENCH: ${{ needs.bench.result }}
+        run: |
+          for result in "$COMPILER" "$VM" "$SCALING" "$LOAD" "$FLICK_BENCH" "$BENCH"; do
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "One or more performance suites failed (see summary and perf-triage.json)." >&2
+              exit 1
+            fi
+          done
