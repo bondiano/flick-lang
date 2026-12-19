@@ -14,10 +14,11 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{DirectCallOp, Instr, Prepared};
-use super::opt_direct_binary::populate_binary_closures;
+use super::opt_direct_binary::{
+    collect_static_closure_globals, is_hoistable_arg, populate_binary_closures,
+};
 use super::opt_direct_body::{
-    CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, is_unary_perform_shim,
-    synthesize_direct_function,
+    CurriedChain, analyze_curried_chain, is_unary_perform_shim, synthesize_direct_function,
 };
 use super::opt_direct_rec::sink_local_closures_to_apply;
 use super::opt_list_get_inline::is_option_match_helper_stub;
@@ -133,8 +134,7 @@ pub(super) fn optimize_direct_calls(
         }
     }
 
-    // 3. Pre-scan which candidates actually appear at a saturated call site so we
-    //    never synthesize dead unreferenced entry points.
+    let static_globals = collect_static_closure_globals(prepared, session_mode);
     let mut used_globals: BTreeSet<usize> = BTreeSet::new();
     let mut used_locals: BTreeSet<(usize, usize)> = BTreeSet::new();
     for func in &prepared.functions {
@@ -142,6 +142,7 @@ pub(super) fn optimize_direct_calls(
             &func.instructions,
             &global_chains,
             &local_chains,
+            &static_globals,
             &mut used_globals,
             &mut used_locals,
         );
@@ -221,12 +222,16 @@ pub(super) fn optimize_direct_calls(
     populate_binary_closures(prepared, &known_locals, session_mode, &mut next_ir);
 
     if !global_targets.is_empty() || !local_targets.is_empty() {
-        // 5. Rewrite saturated call sites across ALL functions (both original and
-        //    newly synthesized direct entry points, enabling self- and mutual-recursion!).
         let total_fns = prepared.functions.len();
         let _ = orig_fn_count;
         for func_idx in 0..total_fns {
-            rewrite_call_sites_in_function(prepared, func_idx, &global_targets, &local_targets);
+            rewrite_call_sites_in_function(
+                prepared,
+                func_idx,
+                &global_targets,
+                &local_targets,
+                &static_globals,
+            );
         }
     }
 
@@ -274,6 +279,7 @@ fn scan_used_candidates(
     instrs: &[Instr],
     global_chains: &BTreeMap<usize, (usize, CurriedChain)>,
     local_chains: &BTreeMap<(usize, usize), CurriedChain>,
+    static_globals: &BTreeSet<usize>,
     used_globals: &mut BTreeSet<usize>,
     used_locals: &mut BTreeSet<(usize, usize)>,
 ) {
@@ -294,6 +300,7 @@ fn scan_used_candidates(
                         chain.arity,
                         &jump_targets,
                         &fallback_pcs,
+                        static_globals,
                     )
                     .is_some()
                 {
@@ -315,6 +322,7 @@ fn scan_used_candidates(
                         chain.arity,
                         &jump_targets,
                         &fallback_pcs,
+                        static_globals,
                     )
                     .is_some()
                 {
@@ -337,6 +345,7 @@ fn rewrite_call_sites_in_function(
     func_idx: usize,
     global_targets: &BTreeMap<usize, GlobalTarget>,
     local_targets: &BTreeMap<(usize, usize), LocalTarget>,
+    static_globals: &BTreeSet<usize>,
 ) {
     let func = &prepared.functions[func_idx];
     let len = func.instructions.len();
@@ -361,6 +370,7 @@ fn rewrite_call_sites_in_function(
                         t.arity,
                         &jump_targets,
                         &fallback_pcs,
+                        static_globals,
                     )?;
                 Some(MatchedCallSite {
                     start_pc: pc,
@@ -388,6 +398,7 @@ fn rewrite_call_sites_in_function(
                         t.arity,
                         &jump_targets,
                         &fallback_pcs,
+                        static_globals,
                     )?;
                 let mut full_args = captures.clone();
                 full_args.append(&mut args);
@@ -475,9 +486,7 @@ fn rewrite_call_sites_in_function(
 
 type RawCallMatch = (usize, Vec<usize>, Vec<usize>, Vec<usize>, usize, bool);
 
-/// Matches a saturated curried call starting at `start_pc` (`Global` or `Closure`
-/// producing `init_fn_slot`), with `arity` sequential `Apply`/`TailApply` steps
-/// and only pure non-faulting intervening argument-computation instructions.
+#[expect(clippy::too_many_arguments, reason = "flat curried call-site matcher")]
 pub(super) fn match_curried_call_site(
     instrs: &[Instr],
     start_pc: usize,
@@ -486,6 +495,7 @@ pub(super) fn match_curried_call_site(
     arity: usize,
     jump_targets: &BTreeSet<usize>,
     fallback_pcs: &[bool],
+    static_globals: &BTreeSet<usize>,
 ) -> Option<RawCallMatch> {
     if arity == 0 {
         return None;
@@ -548,7 +558,7 @@ pub(super) fn match_curried_call_site(
                 return Some((pc, hoisted_pcs, chain_pcs, args, dst, true));
             }
             _ => {
-                if !is_hoistable_arg_instr(ins) {
+                if !is_hoistable_arg(ins, static_globals) {
                     return None;
                 }
                 for &s in chain_slots.iter().chain(cap_set.iter()).chain(args.iter()) {

@@ -15,6 +15,7 @@ use super::block_table::compute_block_lengths;
 use super::opcode::{
     CompiledFunction, FunctionDebug, Instr, PrepareError, PrepareOpts, Prepared, PreparedOp,
 };
+use super::opt_adt_fuse::{fold_bool_branches, optimize_adt_fuse};
 use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_dict_spec::optimize_dict_specs;
@@ -224,8 +225,14 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     if opts.join_calls {
         optimize_join_calls(prepared, session_mode);
     }
+    if opts.adt_fuse {
+        optimize_adt_fuse(prepared, session_mode);
+    }
     if opts.list_get_fuse {
         optimize_list_get(prepared, session_mode);
+    }
+    if opts.adt_fuse {
+        fold_bool_branches(prepared);
     }
     if opts.seq_next_fuse {
         optimize_seq_next(prepared);
