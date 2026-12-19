@@ -10,6 +10,7 @@ use flick_backend::{
     BackendId, Descriptor as BackendDescriptor, Environment, Mode, Profile, VersionRange,
     validate_value_abi,
 };
+use flick_core::ir::memory::{CField, CStructField, CStructForm, CStructLayout};
 use flick_vm::engine::DisasmScope;
 use flick_vm::engine::{self, native};
 use flick_vm::plugins::{ComponentPin, PluginError, Plugins, WasmtimePlugin, value_abi};
@@ -189,6 +190,41 @@ fn a_pass_returning_invalid_bytecode_is_refused_naming_the_plugin() {
     let error = run(Tier::EngineNative, &lowered, &plugins).expect_err("the verifier refuses it");
     assert!(
         error.contains("pass `mark_prepared` returned invalid bytecode"),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_pass_changing_the_c_struct_layouts_is_refused() {
+    let lowered = lower_fixture();
+    let add_layout = |bytecode: &[u8], _| {
+        let layout = CStructLayout {
+            form: CStructForm::Tagged {
+                tag: "Fixture.Forged".into(),
+            },
+            size: 8,
+            align: 8,
+            fields: vec![CStructField {
+                offset: 0,
+                ty: CField::Int64,
+            }],
+        };
+        let forged = ciborium::Value::serialized(&vec![layout]).expect("CBOR");
+        let mut value: ciborium::Value = ciborium::from_reader(bytecode).expect("CBOR");
+        let ciborium::Value::Map(entries) = &mut value else {
+            panic!("a prepared image is a map")
+        };
+        entries.retain(|(key, _)| key.as_text() != Some("c_structs"));
+        entries.push(("c_structs".into(), forged));
+        let mut out = Vec::new();
+        ciborium::into_writer(&value, &mut out).expect("CBOR");
+        out
+    };
+    let plugins = link(Arc::new(Native::new(add_layout)), &lowered).expect("the plugin links");
+    let error = run(Tier::Engine, &lowered, &plugins).expect_err("the pass is refused");
+    assert!(
+        error.contains("pass `mark_prepared` returned invalid bytecode")
+            && error.contains("C struct layouts"),
         "{error}"
     );
 }
