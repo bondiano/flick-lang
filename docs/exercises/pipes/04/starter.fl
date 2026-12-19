@@ -1,0 +1,14 @@
+module Main exposing (main, left_over)
+
+import Host
+import Platform
+
+left_over : Int -> Int
+let left_over budget =
+  [3, 1, 2]
+  |> List.map (fun n -> n * 10)
+  |> List.map (fun n -> budget - n)
+  |> List.fold_left (fun sum n -> sum + n) 0
+
+main : Unit ->{Host.Console} Unit
+let main () = Platform.stdout_line <| show <| left_over 100
