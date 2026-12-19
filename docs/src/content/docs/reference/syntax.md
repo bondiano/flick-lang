@@ -935,7 +935,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
 section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
 operand     = expr                              // binds tighter than its section_op, which is the root of the expression the missing operand completes
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
-record_entry = field "=" block | "..." expr
+record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -1305,7 +1305,8 @@ of an `instance`, when its variables remain implicitly quantified; it keeps one
 needed by recursion, type shadowing or a comment. Other rewrites are separators that change nothing: `;` between
 statements becomes a line break, and so does `;` between the fields of a
 broken record, a broken bracket gets a trailing `,`, a broken variant list starts with
-`|`, and empty rows of an arrow are dropped, which are the same type:
+`|`, a bare `{ x = x }` field (unqualified, not a reserved keyword, and with no
+comment between `=` and the name) is shortened to `{ x }`, and empty rows of an arrow are dropped, which are the same type:
 `->{none; E}` becomes `->{; E}`, `->{R; none}` becomes `->{R}`, and
 `->{none; none}` becomes `->{}`. `Eff none none a` stays as written. A call
 in parentheses and the same call on a line of its own under the call it is an

@@ -389,6 +389,7 @@ codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
 
+codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
 runtime/use_leases

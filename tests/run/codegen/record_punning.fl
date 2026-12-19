@@ -1,0 +1,22 @@
+// Record field punning in literals, updates, and mixed entries.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias State = { name : String; version : Int; tab : String }
+
+advance : State -> Int -> String -> State
+let advance state version tab = { ...state; version; tab }
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let name = "Ada"
+  let version = 1
+  let tab = "home"
+  let initial : State = { name; version; tab }
+  let updated = advance initial 2 "settings"
+  let mixed = { name; version = 3; tab = "docs" }
+  Platform.stdout_line (show initial)
+  Platform.stdout_line (show updated)
+  Platform.stdout_line (show mixed)

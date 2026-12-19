@@ -157,6 +157,34 @@ fn a_pattern_that_binds_the_label_refuses() {
 }
 
 #[test]
+fn a_punned_record_field_refuses_both_field_and_variable_rename() {
+    let main = format!(
+        "{MAIN}\nmake_user : String -> Address -> User\nlet make_user name address = {{ name; address }}\n"
+    );
+    refused(
+        &main,
+        &format!(
+            "`{{ name }}` at src/App/Main.fl:{} also references `name`: write `{{ name = name }}` first",
+            line(&main, "{ name; address }")
+        ),
+    );
+    let f = project(&main);
+    let file = f.file("App.Main");
+    // Renaming the local parameter `name` must not silently rename the record field label.
+    let param = f.at("App.Main", "let make_user name", 0) + 14;
+    assert_eq!(
+        f.ide().rename(file, param, "full_name"),
+        Err(format!(
+            "cannot rename `name`: `{{ name }}` at src/App/Main.fl:{} also names the record field `name`: write `{{ name = name }}` first",
+            line(&main, "{ name; address }")
+        ))
+    );
+    // Starting rename directly on the punned field also refuses cleanly.
+    let punned = f.at("App.Main", "{ name; address }", 0) + 2;
+    assert!(f.ide().rename(file, punned, "full_name").is_err());
+}
+
+#[test]
 fn a_new_place_among_the_labels_refuses() {
     assert_eq!(
         rename_user_name(MAIN, "a_name"),

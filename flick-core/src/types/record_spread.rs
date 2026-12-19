@@ -153,10 +153,7 @@ impl Checker<'_> {
                         .map_or(Type::Error, |operand| self.spread_operand(operand))
                 }
             } else if item.kind == K::RecordField {
-                let Some(label) = item
-                    .child_tokens()
-                    .find(|t| matches!(t.kind, K::Ident | K::Con))
-                else {
+                let Some(label) = item.record_field_label() else {
                     continue;
                 };
                 let name = label.text(self.text).to_owned();
@@ -240,8 +237,7 @@ impl Checker<'_> {
                 .next()
                 .is_none_or(|inner| self.spread_may_supply(inner, name)),
             K::RecordField => item
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
+                .record_field_label()
                 .is_none_or(|label| label.text(self.text) == name),
             _ => false,
         })

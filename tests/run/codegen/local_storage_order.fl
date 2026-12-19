@@ -10,7 +10,7 @@ type alias Cell = { mut value : Int }
 type error Stopped = Stopped
 
 make : Int ->{} Cell
-let make value = { value = value }
+let make value = { value }
 
 mark : Ref Int -> Int ->{} Unit
 let mark log digit = Ref.set log (Ref.get log * 10 + digit)

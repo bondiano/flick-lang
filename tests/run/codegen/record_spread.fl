@@ -8,7 +8,7 @@ import Ref
 source : String -> Int ->{Host.Console} { value : Int }
 let source label value =
   Platform.stdout_line label
-  { value = value }
+  { value }
 
 note : String -> Int ->{Host.Console} Int
 let note label value =
@@ -30,7 +30,7 @@ let main () =
   let ordered = { ...source "left" 1; value = note "field" 2; ...source "right" 3 }
   Platform.stdout_line (show ordered.value)
   let cell = Ref.make 1
-  let before = { cell = cell; value = 0 }
+  let before = { cell; value = 0 }
   let after = { ...before; value = "another type" }
   Ref.set after.cell 9
   Platform.stdout_line (show (Ref.get before.cell))

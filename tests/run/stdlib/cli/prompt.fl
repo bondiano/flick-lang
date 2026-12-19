@@ -14,7 +14,7 @@ import Queue
 import Ref
 
 key : String -> Terminal.UserInput
-let key name = { input = None; key = { name = name; ctrl = false; meta = false; shift = false } }
+let key name = { input = None; key = { name; ctrl = false; meta = false; shift = false } }
 
 typed : String -> List Terminal.UserInput
 let typed text =
@@ -64,8 +64,8 @@ let not_empty value = if value == "" then Err "required" else Ok value
 
 choice : String -> a -> Cli.Prompt.SelectChoice a
 let choice title value = {
-  title = title
-  value = value
+  title
+  value
   description = None
   disabled = false
   selected = false

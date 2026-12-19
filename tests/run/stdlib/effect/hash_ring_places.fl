@@ -12,12 +12,12 @@ let line label text = Platform.stdout_line (label ++ ": " ++ text)
 type alias Server = { name : String; zone : Float }
 
 node_of : String -> Server
-let node_of name = { name = name; zone = 0 }
+let node_of name = { name; zone = 0 }
 
 ring_of : Option Int -> List (String, Option Float) -> HashRing.HashRing Server
 let ring_of base nodes =
   List.fold_left
-    (fun ring (name, weight) -> HashRing.add { weight = weight } (node_of name) ring)
+    (fun ring (name, weight) -> HashRing.add { weight } (node_of name) ring)
     (HashRing.make { baseWeight = base } .name)
     nodes
 

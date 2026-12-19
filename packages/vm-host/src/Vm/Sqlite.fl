@@ -89,7 +89,7 @@ type alias Config = {
 /// The database at `path`, read-write and created when missing, without a
 /// timeout.
 config : String -> Config
-let config path = { path = path; read_only = false; statement_timeout_ms = None }
+let config path = { path; read_only = false; statement_timeout_ms = None }
 
 /// An open connection of the host.
 type Handle
@@ -150,7 +150,7 @@ let layer settings =
           Scope.add_finalizer (task { raw_close handle })
           handle
         })
-    let conn = Connection { handle = handle; lock = Some (Semaphore.make 1) }
+    let conn = Connection { handle; lock = Some (Semaphore.make 1) }
     Context.make Sqlite (operations conn)
   )
 

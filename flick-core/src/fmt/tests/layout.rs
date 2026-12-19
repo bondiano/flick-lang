@@ -199,13 +199,13 @@ fn follows_trailing_separators_and_blank_lines() {
 /// field whatever its value ends with, as it ends a statement.
 #[test]
 fn breaks_records_by_lines() {
-    let src = "let users_live =\n  Layer.succeed Users {\n    get = fun id ->\n      match find_name id with\n      | Some name -> { id = id; name = name }\n      | None -> Fail.fail (NotFound id);\n    count = fun () -> total;\n  }\nlet steps = {\n  names = users\n    |> List.map name\n    |> List.filter long;\n  run = task {\n    load ()\n    save ()\n  };\n  sum = 1 + 2 }\nlet nested = [\n  { ...base;\n    a = try load () with | NotFound _ -> 0;\n    b = { c = 1; d = 2 };\n  },\n]\ntype alias Open r = {\n  a : Int;\n  b : String\n  | r\n}\nlet f r =\n  let {\n    a;\n    b = p\n  } = r\n  a + p\nlet commented = {\n  a = 1; // one\n  b = 2\n}\nlet kept = {\n  a = 1; b = 2 }\nlet joined = { a = 1\n               b = 2 }\n";
+    let src = "let users_live =\n  Layer.succeed Users {\n    get = fun id ->\n      match find_name id with\n      | Some name -> { id; name }\n      | None -> Fail.fail (NotFound id);\n    count = fun () -> total;\n  }\nlet steps = {\n  names = users\n    |> List.map name\n    |> List.filter long;\n  run = task {\n    load ()\n    save ()\n  };\n  sum = 1 + 2 }\nlet nested = [\n  { ...base;\n    a = try load () with | NotFound _ -> 0;\n    b = { c = 1; d = 2 };\n  },\n]\ntype alias Open r = {\n  a : Int;\n  b : String\n  | r\n}\nlet f r =\n  let {\n    a;\n    b = p\n  } = r\n  a + p\nlet commented = {\n  a = 1; // one\n  b = 2\n}\nlet kept = {\n  a = 1; b = 2 }\nlet joined = { a = 1\n               b = 2 }\n";
     insta::assert_snapshot!(fmt(src), @r#"
     let users_live =
       Layer.succeed Users {
         get = fun id ->
           match find_name id with
-          | Some name -> { id = id; name = name }
+          | Some name -> { id; name }
           | None -> Fail.fail (NotFound id)
         count = fun () -> total
       }

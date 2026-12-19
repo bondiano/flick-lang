@@ -356,7 +356,7 @@ let pretty_node width indent v =
     | Record fields -> Ops.Record fields
     | Constructor path name args -> Ops.Con (Lex.format_con_name path name) args
     | _ -> Ops.Leaf (try_stringify v)
-  Ops.pretty view arg_needs_parens { width = width; indent = indent } v
+  Ops.pretty view arg_needs_parens { width; indent } v
 
 /// Pretty-prints a `Value` using the given target line width, failing on non-finite floats.
 try_pretty_with : Int -> Value -> Result String String
@@ -390,7 +390,7 @@ let canonical_pretty v = canonical_pretty_with 100 v
 
 /// Returns a decode error with a path and message but no span.
 decode_err : String -> String -> Result DecodeError a
-let decode_err path msg = Err (DecodeError { path = path; message = msg; span = None })
+let decode_err path msg = Err (DecodeError { path; message = msg; span = None })
 
 /// Prefixes a decode error path, preserving its message and span.
 prefix_err : String -> DecodeError -> DecodeError

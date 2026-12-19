@@ -73,6 +73,14 @@ impl<'t> Comments<'t> {
         self.peek().is_some_and(|c| c.start < at)
     }
 
+    /// Whether any remaining comment starts in `[from, to)`.
+    pub fn has_in(&self, from: u32, to: u32) -> bool {
+        self.list[self.next..]
+            .iter()
+            .take_while(|c| c.start < to)
+            .any(|c| c.start >= from)
+    }
+
     /// The comments on their own lines before `before`, to be written on
     /// lines of their own before the item that starts there. It stops at a
     /// comment with code before it on its line: [`inline`](Self::inline)

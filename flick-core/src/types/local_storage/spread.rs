@@ -89,10 +89,7 @@ impl Checker<'_> {
             if item.kind != K::RecordField {
                 continue;
             }
-            let Some(label) = item
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-            else {
+            let Some(label) = item.record_field_label() else {
                 continue;
             };
             let name = label.text(self.text).to_owned();

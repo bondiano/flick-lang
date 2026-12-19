@@ -86,11 +86,15 @@ one alias that may be this one (a row-polymorphic helper, a record passed
 through a generic function as in `List.map .name users`, an alias of another
 module's record), a record type written with the same fields, a foreign
 declaration, `@native` override or derived `Schema` that reaches the alias,
-`Record.label` of the label, a pattern `{ name }` that also binds it, a new
+`Record.label` of the label, a pattern `{ name }` that also binds it or a
+punned record field `{ name }` that also references the binding of the same
+name (renaming either the field or the variable refuses until written
+`{ name = name }`), a new
 name that is already a field or takes another place among the labels (which
 order comparisons and shown text), and analysis errors. Hover on a label
-shows the field's type, its `///` documentation and its alias; on an
-accessor, its function type.
+shows the field's type, its `///` documentation and its alias (and on a punned
+record field, the referenced binding as well); on an accessor, its function
+type.
 
 Hover resolves source bindings, not just the public export list. Private
 helpers such as a view or an error reporter show their written signatures

@@ -20,7 +20,7 @@ bio_of : Option (Option String) -> Result (List (String, List String)) (Option (
 let bio_of bio =
   Result.map
     .bio
-    (Validate.change { email = None; username = None; password = None; bio = bio; image = None })
+    (Validate.change { email = None; username = None; password = None; bio; image = None })
 
 /// The checks of the pure core.
 suite "core" {

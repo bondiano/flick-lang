@@ -594,6 +594,8 @@ mod proof_tests;
 #[cfg(test)]
 mod provide_tests;
 #[cfg(test)]
+mod record_punning_tests;
+#[cfg(test)]
 mod result_tests;
 #[cfg(test)]
 mod section_owner_tests;

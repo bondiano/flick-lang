@@ -85,6 +85,8 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("  use (a, b) _ <- pairs", "use").includes("keyword.other.flick"));
   assert.ok(scopesFor("let shared = lazy { load id }", "lazy").includes("keyword.control.flick"));
   assert.ok(scopesFor("let host = a orelse b", "orelse").includes("keyword.operator.word.flick"));
+  assert.ok(scopesFor("let r = { orelse }", "orelse").includes("keyword.operator.word.flick"));
+  assert.ok(scopesFor("let r = { catch }", "catch").includes("keyword.control.flick"));
   assert.ok(scopesFor("let x = a orelse b == c", "orelse").includes("keyword.operator.word.flick"));
   assert.ok(scopesFor("let r = result { work () }", "result").includes("keyword.control.flick"));
   assert.ok(scopesFor("load id catch | NotFound _ -> guest", "catch").includes("keyword.control.flick"));

@@ -122,6 +122,65 @@ fn a_field_before_a_non_overriding_spread_keeps_its_declared_record() {
 }
 
 #[test]
+fn punned_record_field_hover_definition_references_and_tokens_work() {
+    let source = "module App.Main exposing (..)\n\ntype alias User = {\n  /// The display name.\n  name : String\n  age : Int\n}\n\nmake : String -> Int -> User\nlet make name age = { name; age }\n\nbump : User -> Int -> User\nlet bump user age = { ...user; age }\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    let pun_name = f.at("App.Main", "{ name; age }", 0) + 2;
+    let pun_age = f.at("App.Main", "{ ...user; age }", 0) + 11;
+    let decl_name = f.at("App.Main", "name : String", 0);
+    let param_name = f.at("App.Main", "let make name", 0) + 9;
+
+    // Hover on punned field shows BOTH field type/docs and local binding.
+    let (hover, range) = ide.hover(file, pun_name).expect("punned hover");
+    assert_eq!(range, (pun_name, pun_name + 4));
+    assert!(hover.contains("field of `User`"), "{hover}");
+    assert!(hover.contains("The display name."), "{hover}");
+    assert!(
+        hover.contains("\n\n---\n\n```flick\nname : String\n```"),
+        "{hover}"
+    );
+
+    // Field definition reaches `User.name`; symbol definition reaches parameter `name`.
+    assert_eq!(
+        ide.field_definitions(file, pun_name),
+        [Location {
+            target: Target::File(file),
+            start: decl_name,
+            end: decl_name + 4,
+        }]
+    );
+    let (sym, _) = ide.symbol_at(file, pun_name).expect("local symbol");
+    let def = ide.definition(&sym).expect("param def");
+    assert_eq!((def.start, def.end), (param_name, param_name + 4));
+
+    // References to the local parameter include the punned occurrence.
+    let local_refs = ide.references(&sym);
+    assert!(
+        local_refs.contains(&(file, (pun_name, pun_name + 4))),
+        "{local_refs:?}"
+    );
+
+    // References to the field `User.age` include the punned spread update occurrence.
+    let decl_age = f.at("App.Main", "age : Int", 0);
+    let (field_sym, _) = ide.symbol_at(file, decl_age).expect("field symbol");
+    let field_refs = ide.references(&field_sym);
+    assert!(
+        field_refs.contains(&(file, (pun_age, pun_age + 3))),
+        "{field_refs:?}"
+    );
+
+    // Semantic tokens emit the punned identifier cleanly without duplicating the span.
+    let tokens = ide.semantic_tokens(file);
+    assert_eq!(
+        tokens.iter().filter(|&&(s, _, _)| s == pun_name).count(),
+        1,
+        "{tokens:?}"
+    );
+}
+
+#[test]
 fn a_constructor_shows_its_comment() {
     assert!(hover("Circle r", 0).contains("A round one, by its radius."));
 }

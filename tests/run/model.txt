@@ -156,6 +156,7 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 
+codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
 codegen/operation_hoist_providers

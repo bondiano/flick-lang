@@ -28,7 +28,7 @@ foreign stop from "./receiver.mjs" "stop"
 
 span : List (String, String) -> Tracer.SpanOptions
 let span attributes = {
-  attributes = attributes
+  attributes
   links = []
   parent = None
   root = false
