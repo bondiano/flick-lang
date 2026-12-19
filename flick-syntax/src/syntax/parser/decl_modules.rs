@@ -60,8 +60,13 @@ fn module_apply_decl(p: &mut Parser) {
     p.complete(m, K::ModuleApplyDecl);
 }
 
+fn at_module_expr_at(p: &Parser, offset: usize) -> bool {
+    matches!(p.nth(offset), K::Con | K::LParen)
+        || p.nth(offset) == K::ModuleKw && p.nth(offset + 1) == K::LParen
+}
+
 fn at_module_expr(p: &Parser) -> bool {
-    matches!(p.current(), K::Con | K::LParen) || p.at(K::ModuleKw) && p.nth(1) == K::LParen
+    at_module_expr_at(p, 0)
 }
 
 fn module_expr(p: &mut Parser) -> Option<Done> {

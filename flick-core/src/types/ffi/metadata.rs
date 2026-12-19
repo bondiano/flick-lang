@@ -182,7 +182,7 @@ impl Checker<'_> {
         seen_backend: &mut BTreeSet<String>,
         words: &mut Vec<BackendAdapter>,
     ) {
-        if let Some(spec) = backend.adapter(word).cloned() {
+        if let Some(spec) = backend.adapter_form(word, args.len()).cloned() {
             if !spec.repeatable && !seen_backend.insert(spec.name.clone()) {
                 self.bad_meta(item, &format!("duplicate foreign metadata `{word}`"));
                 return;

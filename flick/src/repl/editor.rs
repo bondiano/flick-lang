@@ -29,7 +29,7 @@ use super::highlighter::{EditorSnapshot, FlickHighlighter};
 use super::history::{self, DEFAULT_HISTORY_CAPACITY, ReplHistory};
 use super::measure::format_seconds;
 use super::validator::{FlickValidator, continuation_indent, validate_interactive_phrase};
-use super::watch::{ReplWatcher, build_watch_roots, external_printer_sink};
+use super::watch::{PRINTER_POLL, ReplWatcher, build_watch_roots, external_printer_sink};
 use super::{DispatchOutcome, DispatchState, InterruptHandle};
 
 use crate::args::DiagnosticsFormat;
@@ -222,7 +222,8 @@ fn build_reedline(
         .with_quick_completions(false)
         .with_history(Box::new(hist))
         .with_hinter(Box::new(hinter))
-        .with_edit_mode(Box::new(edit_mode));
+        .with_edit_mode(Box::new(edit_mode))
+        .with_poll_interval(PRINTER_POLL);
     if let Some(printer) = external_printer {
         line_editor = line_editor.with_external_printer(printer);
     }

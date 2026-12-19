@@ -185,7 +185,7 @@ fn fmt_handles_fln_files_stdin_comments_and_errors() {
     assert_eq!(fs::read_to_string(&file).expect("read"), expected);
     assert_eq!(flick(&["fmt", "--check", arg]).status.code(), Some(0));
 
-    // Leading comments are preserved; interior comments are left intact without deletion.
+    // Leading and interior comments are preserved while formatting layout.
     let with_header = "// header comment\nApp.Config {   host = \"https://example.com\" }\n";
     let header_out = flick_stdin(
         &["fmt", "--stdin", "--stdin-filepath", "header.fln"],
@@ -197,13 +197,28 @@ fn fmt_handles_fln_files_stdin_comments_and_errors() {
         "// header comment\nApp.Config { host = \"https://example.com\" }\n"
     );
 
-    let with_interior = "{\n  // keep me\n  a   =   1\n}\n";
+    let with_interior = "{\n  // keep me\n  a   =   1 // trailing\n}\n";
+    let expected_interior = "{\n  // keep me\n  a = 1 // trailing\n}\n";
     let interior_out = flick_stdin(
         &["fmt", "--stdin", "--stdin-filepath", "interior.fln"],
         with_interior,
     );
     assert_eq!(interior_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&interior_out.stdout), with_interior);
+    assert_eq!(
+        String::from_utf8_lossy(&interior_out.stdout),
+        expected_interior
+    );
+    let interior_again = flick_stdin(
+        &[
+            "fmt",
+            "--check",
+            "--stdin",
+            "--stdin-filepath",
+            "interior.fln",
+        ],
+        expected_interior,
+    );
+    assert_eq!(interior_again.status.code(), Some(0));
 
     // Malformed .fln reports FLICK-S007 with file:line:col
     let broken = flick_stdin(

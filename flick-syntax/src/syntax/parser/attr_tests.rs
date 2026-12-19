@@ -160,3 +160,35 @@ let not_a_type = 1
         ]
     );
 }
+
+#[test]
+fn attributes_stop_before_variant_forall_and_inline_mut_record_fields() {
+    for src in [
+        "type T =\n  | @meta.tag\n    forall a. Box a\n",
+        "type T = @meta.tag forall a. Box a\n",
+    ] {
+        assert_eq!(errors(src), Vec::<String>::new(), "{src}");
+        let tree = sexp(src);
+        assert!(
+            tree.contains(
+                "(Variant (Attribute @ meta . tag) forall (TypeParam a) . Box (NameType a))"
+            ),
+            "{src}: {tree}"
+        );
+    }
+
+    for (src, field) in [
+        (
+            "type R = R { @meta.skip mut x : Int }\n",
+            "(RecordTypeField (Attribute @ meta . skip) mut x : (NameType Int))",
+        ),
+        (
+            "type R = R { @meta.skip mut catch : Int }\n",
+            "(RecordTypeField (Attribute @ meta . skip) mut catch : (NameType Int))",
+        ),
+    ] {
+        assert_eq!(errors(src), Vec::<String>::new(), "{src}");
+        let tree = sexp(src);
+        assert!(tree.contains(field), "{src}: {tree}");
+    }
+}

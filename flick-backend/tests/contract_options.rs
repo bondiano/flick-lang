@@ -309,3 +309,43 @@ fn foreign_metadata_descriptors_are_validated_in_handshake() {
         );
     }
 }
+
+/// One adapter word may have several forms told apart by their number of
+/// arguments (`pointer <param>`, `pointer mut <param>`); two forms with the
+/// same number are a duplicate.
+#[test]
+fn an_adapter_word_has_forms_with_different_argument_counts() {
+    let param = AdapterArg {
+        name: "param".into(),
+        kind: AdapterArgKind::ParamIndex,
+    };
+    let form = |args: Vec<AdapterArg>| AdapterWord {
+        name: "pointer".into(),
+        args,
+        repeatable: true,
+        doc: String::new(),
+    };
+    let marked = AdapterArg {
+        name: "mut".into(),
+        kind: AdapterArgKind::Keyword(vec!["mut".into()]),
+    };
+    let mut desc = descriptor();
+    desc.foreign_adapters = vec![
+        form(vec![param.clone()]),
+        form(vec![marked.clone(), param.clone()]),
+    ];
+    assert_eq!(validate_foreign_metadata(&desc), Ok(()));
+    let req = request();
+    assert_eq!(handshake(&req.backend, &desc, &req.target), Ok(()));
+
+    let uint = AdapterArg {
+        name: "count".into(),
+        kind: AdapterArgKind::Uint,
+    };
+    desc.foreign_adapters = vec![form(vec![param.clone()]), form(vec![uint])];
+    let err = validate_foreign_metadata(&desc).expect_err("same argument count");
+    assert!(
+        err.contains("duplicate foreign adapter word `pointer`"),
+        "{err}"
+    );
+}

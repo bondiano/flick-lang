@@ -59,6 +59,15 @@ fn inline_module_has_a_scoped_declaration_body() {
     );
     assert!(tree.contains("(Members (Signature thread"), "{tree}");
     assert!(tree.contains("(LetDecl let (VarPat thread)"), "{tree}");
+
+    // Inline modules also parse without an `exposing` clause.
+    let plain = "module Inner =\n  x : Int\n  let x = 1\n";
+    assert!(errors(plain).is_empty(), "{:?}", errors(plain));
+    let plain_tree = sexp(plain);
+    assert!(
+        plain_tree.contains("(InlineModuleDecl module (ModulePath Inner) = (Members"),
+        "{plain_tree}"
+    );
 }
 
 #[test]
@@ -169,6 +178,33 @@ fn pack_and_unpack_lookahead_respects_shape_and_delimiter_nesting() {
          (Block (AppExpr (NameExpr unpack) (NameExpr x))) else \
          (Block (PackExpr pack (ModulePath Child) as (NameType AnswerSig))))))"
     );
+
+    // `let assert ... as "msg"` and infix `pack ... as ...` must not hijack `pack` / `unpack`.
+    assert_eq!(
+        sexp("let f unpack = let assert Some x = unpack as \"missing\""),
+        "(LetDecl let (VarPat f) (Params (VarPat unpack)) = (Block (LetDecl let assert \
+         (ConPat Some (VarPat x)) = (Block (NameExpr unpack)) as \"missing\")))"
+    );
+    assert_eq!(
+        sexp("let f unpack = let assert Some x = unpack y as \"missing\""),
+        "(LetDecl let (VarPat f) (Params (VarPat unpack)) = (Block (LetDecl let assert \
+         (ConPat Some (VarPat x)) = (Block (AppExpr (NameExpr unpack) (NameExpr y))) as \"missing\")))"
+    );
+    assert_eq!(
+        sexp("let f unpack = unpack <| pack M as S"),
+        "(LetDecl let (VarPat f) (Params (VarPat unpack)) = (Block (BinExpr (NameExpr unpack) <| \
+         (PackExpr pack (ModulePath M) as (NameType S)))))"
+    );
+    assert_eq!(
+        sexp("let f unpack = unpack x == pack M as S"),
+        "(LetDecl let (VarPat f) (Params (VarPat unpack)) = (Block (BinExpr \
+         (AppExpr (NameExpr unpack) (NameExpr x)) == (PackExpr pack (ModulePath M) as (NameType S)))))"
+    );
+    assert_eq!(
+        sexp("let f pack = let assert Some x = pack None as \"missing\""),
+        "(LetDecl let (VarPat f) (Params (VarPat pack)) = (Block (LetDecl let assert \
+         (ConPat Some (VarPat x)) = (Block (AppExpr (NameExpr pack) (NameExpr None))) as \"missing\")))"
+    );
 }
 
 #[test]
@@ -242,4 +278,16 @@ fn foreign_metadata_ends_before_a_bare_not() {
     let source = "foreign pure f from \"./f.mjs\" \"f\"\n  x not\n";
     let found = errors(source);
     assert!(!found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn foreign_metadata_reads_mut_as_a_word() {
+    // `mut` starts a `mut { }` block elsewhere; in metadata it is a word
+    let source = "foreign pure f from \"./geom\" \"f\"\n  pointer mut 0\n  pointer 1\n";
+    let tree = sexp(source);
+    assert!(
+        tree.contains("(MetaItem pointer (NameExpr mut) (Literal 0))"),
+        "{tree}"
+    );
+    assert!(tree.contains("(MetaItem pointer (Literal 1))"), "{tree}");
 }

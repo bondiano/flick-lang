@@ -1,5 +1,8 @@
 name: Nightly
 
+# Full exhaustive correctness verification on `main` (cross-platform Go/VM/semantic
+# identity, Lean proofs + generated certificates, 1M fuzzing, and Go oracles).
+# Performance benchmarks run on their own schedule in `perf.yml`.
 on:
   schedule:
     - cron: "17 2 * * *"
@@ -11,9 +14,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # the full set: CI with the go target on every platform
+  # the full CI matrix, including cross-platform Go, Lean, Nix, Postgres, Conduit, and model
   ci:
     uses: ./.github/workflows/ci.yml
+    with:
+      mode: full
+
+  # the full VM matrix, including tier-diff, runtime-matrix, wasm32 VM, and macOS/Windows C-FFI/graphics
+  vm:
+    uses: ./.github/workflows/vm.yml
+    with:
+      mode: full
+
+  # cross-platform semantic hash vectors across all 4 OS/arch targets
+  semantic-identity:
+    uses: ./.github/workflows/semantic-identity.yml
+    with:
+      mode: full
 
   fuzz:
     runs-on: ubuntu-26.04
@@ -57,10 +74,6 @@ jobs:
               echo '```'
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-
-  # the performance baseline
-  perf:
-    uses: ./.github/workflows/perf.yml
 
   # the Lean certificates of a run of generated programs
   # (`docs/formal/certificates.md`), each checked by Lean; the pull requests
@@ -109,7 +122,7 @@ jobs:
   # job fails this one too, so the run itself is red. It writes to the run's
   # own summary and artifacts only: no issue, no webhook, no other write.
   report:
-    needs: [ci, fuzz, perf, certs, go-oracles]
+    needs: [ci, vm, semantic-identity, fuzz, certs, go-oracles]
     if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-26.04
     timeout-minutes: 5
@@ -117,8 +130,9 @@ jobs:
       - name: The jobs, and what a failure left behind
         env:
           CI: ${{ needs.ci.result }}
+          VM: ${{ needs.vm.result }}
+          SEMANTIC: ${{ needs.semantic-identity.result }}
           FUZZ: ${{ needs.fuzz.result }}
-          PERF: ${{ needs.perf.result }}
           CERTS: ${{ needs.certs.result }}
           ORACLES: ${{ needs.go-oracles.result }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -128,22 +142,21 @@ jobs:
             echo
             echo "| job | what it holds | result |"
             echo "|---|---|---|"
-            echo "| \`ci\` | the full set, the go target on every platform | $CI |"
-            echo "| \`fuzz\` | 1 000 000 parser and formatter inputs | $FUZZ |"
-            echo "| \`perf\` | the budgets of \`tools/perf/budgets.json\` | $PERF |"
+            echo "| \`ci\` | the full CI matrix, Go on every platform, Lean, Nix, Postgres, Conduit, model | $CI |"
+            echo "| \`vm\` | the full VM matrix, tier-diff, wasm32 VM, C-FFI and graphics on macOS/Windows | $VM |"
+            echo "| \`semantic-identity\` | semantic hash vectors across all 4 OS/arch targets | $SEMANTIC |"
+            echo "| \`fuzz\` | 1 000 000 parser and VM verifier inputs | $FUZZ |"
             echo "| \`certs\` | the Lean certificates of 2000 generated programs | $CERTS |"
             echo "| \`go-oracles\` | the Go runtime's files generated from Node and Effect | $ORACLES |"
             echo
             echo "Run: $RUN"
             echo
-            echo "Artifacts: \`fuzz\` (\`fuzz.log\`: the count, the seed and the input), \`perf\` (\`perf.json\`, \`perf.log\`)"
+            echo "Artifacts: \`fuzz\` (\`fuzz.log\`: the count, the seed and the input)"
             echo
-            if [ "$CI" != success ] || [ "$FUZZ" != success ] || [ "$PERF" != success ] || [ "$CERTS" != success ] || [ "$ORACLES" != success ]; then
+            if [ "$CI" != success ] || [ "$VM" != success ] || [ "$SEMANTIC" != success ] || [ "$FUZZ" != success ] || [ "$CERTS" != success ] || [ "$ORACLES" != success ]; then
               echo "### Failed"
               echo
-              echo "Open the job above at $RUN. The suites are the ones a pull request runs,"
-              echo "so a red nightly usually starts from the last merge to \`main\`; \`perf\`"
-              echo "names the metric and the budget it passed, and \`fuzz\` the seed and input."
+              echo "Open the job above at $RUN. Performance baselines run separately in \`perf.yml\`."
               echo
               echo "A running nightly is cancelled by the next one; this job does not run"
               echo "for a cancelled run."

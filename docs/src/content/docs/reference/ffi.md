@@ -118,8 +118,8 @@ the binding in `check-target` (during both `flick check` / IDE analysis and
 | - | - | - |
 | `flick/js` | `this` (first argument is JS receiver `target.call(a0, a1, …)`), `cancel signal` (for `Async`: passes an `AbortSignal` last and aborts on interruption while the owner waits), `variadic` (last argument is `List a`, spread into the call) | [`@ts`](../codegen/#the-form-of-a-type) |
 | `flick/go` | `this` (receiver for `flickrt.CallMethod`), `cancel context` (and `cancel signal` for portable bindings; receives cancellation on `flickrt.Context` for `Async`), `variadic` (spreads last `List a` argument) | `@go` |
-| `flick/vm` | `pointer <param>` (passes a `@c "struct"` parameter as a `const T *` for the call), `keep <param>` and `release <param>` (C keeps a `FuncRef` parameter after the call until a binding releases it); see [the vm target](#the-vm-target) | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
-| Custom backends | Any non-colliding words declared in `descriptor.foreign-adapters` (flags, keyword choices, parameter indices, integers, strings, or words; repeatable or once) | Any non-colliding attributes declared in `descriptor.type-form-attributes` |
+| `flick/vm` | `pointer <param>` (passes a `@c "struct"` parameter as a `const T *` for the call), `pointer mut <param>` (as a `T *` to a copy C may change, which the binding returns), `keep <param>` and `release <param>` (C keeps a `FuncRef` parameter after the call until a binding releases it); see [the vm target](#the-vm-target) | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
+| Custom backends | Any non-colliding words declared in `descriptor.foreign-adapters` (flags, keyword choices, parameter indices, integers, strings, or words; repeatable or once). A word may have several forms with different numbers of arguments, and a metadata line takes the form with as many arguments as it has | Any non-colliding attributes declared in `descriptor.type-form-attributes` |
 
 A metadata line that does not fit the signature, the mode, or the active
 backend's adapter rules is `FLICK-F001`.
@@ -597,9 +597,13 @@ foreign geom_off_resize from "./geom" "geom_off_resize"
 - **Structs by pointer:** the metadata line `pointer <param>` passes the
   `@c "struct"` parameter `<param>` as a `const T *` that the C function borrows
   for the call; it must not keep the pointer or write through it, and Flick sees
-  no change. A `pointer` naming any other parameter fails at load time with
-  `FLICK-P012` naming the binding. The VM passes a copy in a C buffer for now
-  (on the Engine, two copies per call).
+  no change. `pointer mut <param>` passes a `T *` to a private copy that the C
+  function may change; the C function returns `void`, and the binding returns
+  the changed copy, so its result type is that struct and the argument itself
+  stays as it was. A `pointer` naming any other parameter, or a `pointer mut`
+  with another result type, fails at load time with `FLICK-P012` naming the
+  binding. The VM passes copies in C buffers for now (on the Engine, two copies
+  for `pointer` and four for `pointer mut`).
 - **Opaque handles, `@c from`, and `owned i`:** an opaque nominal `type Handle`
   crosses as `void *`, borrowed by default. `@c from "<lib>" "<free_sym>"`
   attaches a `void (*)(void *)` C finalizer invoked once when the handle's VM

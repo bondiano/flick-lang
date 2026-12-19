@@ -180,7 +180,7 @@ impl Checking<'_> {
                         } else {
                             match self.by_name.get(&i.module) {
                                 Some(&j) => comparable[j].clone(),
-                                None => self.from_packages.get(&i.module).map(comparable_copy),
+                                None => self.package_key(&i.module),
                             }
                         };
                     let interface = interface.map(|whole| {

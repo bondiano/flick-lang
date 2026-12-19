@@ -53,7 +53,7 @@ pub(super) fn runtime(r: Row, e: Row) -> Stage {
 
 mod storage;
 
-pub(in crate::check) use storage::fails;
+pub(in crate::check) use storage::{fails, state};
 
 include!("expr/inference.rs");
 include!("expr/applications_records.rs");

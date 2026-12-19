@@ -6,7 +6,7 @@ use std::path::Path;
 use super::Session;
 use super::reload::ProjectRevision;
 use crate::diagnostics::Severity;
-use crate::project::{Host, ModuleCache, normalize};
+use crate::project::{Compilation, Host, ModuleCache, normalize};
 
 /// Diagnostics of one unsaved buffer checked against an accepted revision.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,6 +37,15 @@ impl Session {
     /// as they were. Diagnostics of other modules are kept only for errors:
     /// their warnings are not about this edit.
     pub fn check_buffer(&mut self, path: &Path, text: &str) -> CheckedBuffer {
+        self.checked_buffer(path, text).0
+    }
+
+    /// [`Session::check_buffer`] and the compilation it checked.
+    pub(super) fn checked_buffer(
+        &mut self,
+        path: &Path,
+        text: &str,
+    ) -> (CheckedBuffer, Compilation) {
         let path = normalize(path);
         let mut roots = self.tracked_roots();
         if !roots.contains(&path) {
@@ -77,9 +86,10 @@ impl Session {
                 })
             })
             .collect();
-        CheckedBuffer {
+        let checked = CheckedBuffer {
             revision: self.project_revision,
             diagnostics,
-        }
+        };
+        (checked, compilation)
     }
 }

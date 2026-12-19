@@ -23,7 +23,9 @@ impl Checker<'_> {
     pub(super) fn index_literal(&mut self, node: &Node, expected: &Kind, cx: &mut Elab) -> Term {
         if let Some(token) = node.child_tokens().find(|t| t.kind == K::Char) {
             self.expect_kind(&Kind::Char, expected, node);
-            return Term::Lit(Lit::Char(char_value(token.text(self.text))));
+            return Term::Lit(Lit::Char(
+                literal::char_value(token.text(self.text)).unwrap_or('\0'),
+            ));
         }
         let Some(value) = self.literal_number(node) else {
             return reported();
@@ -330,16 +332,4 @@ fn article(kind: &Kind) -> String {
     let text = kind.to_string();
     let vowel = text.starts_with(['A', 'E', 'I', 'O', 'U']);
     format!("{} {text}", if vowel { "an" } else { "a" })
-}
-
-/// The scalar of a char literal: `'a'`, `'\n'`, `'\u{1F98C}'`.
-pub(super) fn char_value(text: &str) -> char {
-    let inner = text.strip_prefix('\'').and_then(|t| t.strip_suffix('\''));
-    let inner = inner.unwrap_or(text);
-    if inner == "\\'" {
-        return '\'';
-    }
-    // an invalid escape was reported by the lexer
-    let decoded = literal::string_value(&format!("\"{inner}\""));
-    decoded.chars().next().unwrap_or('\0')
 }

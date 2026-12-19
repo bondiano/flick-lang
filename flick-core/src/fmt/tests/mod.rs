@@ -12,6 +12,7 @@ mod classes;
 mod clause_fun;
 mod decl;
 mod deriving;
+mod foreign_meta;
 mod holes;
 mod layout;
 mod let_else;
@@ -120,4 +121,17 @@ fn the_repository_formats_canonically_and_idempotently() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn formats_variant_forall_with_space_after_dot() {
+    let src = "type T =\n  | @meta.tag\n    forall a.Box a\n\ntype AnyBox =\n  | forall (linear b).Pack b (b -> String) : AnyBox\n";
+    let expected = "type T = @meta.tag forall a. Box a\n\ntype AnyBox =\n  | forall (linear b). Pack b (b -> String) : AnyBox\n";
+    let out = fmt(src);
+    assert_eq!(out, expected);
+    assert_eq!(
+        fmt(&out),
+        expected,
+        "variant forall formatting must be idempotent"
+    );
 }

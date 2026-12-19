@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "node:test";
-import { aggregate } from "./flick-bench.mjs";
+import { aggregate, prepareFlickBench } from "./flick-bench.mjs";
 
 const row = (lang, variant, task, cpu, extra = {}) => ({
   lang, variant, task, level: "fast", scale: "small", threads: null, status: "ok", min_cpu_ms: cpu, ...extra,
@@ -26,4 +29,36 @@ test("aggregate takes geometric means of ratios to Rust at small scale", () => {
     "bench.vm.ns_per_instr": 60,
     "bench.vm.dispatches": 12,
   });
+});
+
+test("the pinned corpus migrates both levels without changing its source checkout", (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), "flick-bench-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const source = path.join(root, "source");
+  const dir = path.join(root, "run");
+  mkdirSync(path.join(source, "runner"), { recursive: true });
+  for (const file of ["Cargo.toml", "Cargo.lock", "go.mod"]) writeFileSync(path.join(source, file), "");
+  const projects = [];
+  for (const task of ["aoc2024-d06", "render-keyed-diff", "mt-histogram"]) {
+    for (const level of ["fast", "idiomatic"]) {
+      const project = path.join("tasks", task, "flick", level);
+      projects.push(project);
+      const cwd = path.join(source, project);
+      mkdirSync(cwd, { recursive: true });
+      writeFileSync(path.join(cwd, "flick.toml"), "[project]\n");
+      // Use Node as the compiler and record the migration command in each project.
+      writeFileSync(path.join(cwd, "migrate"), 'require("node:fs").writeFileSync("args", process.argv.slice(2).join(" "))');
+    }
+  }
+
+  prepareFlickBench(source, dir, { ...process.env, FLICK: process.execPath });
+  assert.equal(existsSync(path.join(dir, "go.mod")), false);
+  for (const project of projects) {
+    const cwd = path.join(dir, project);
+    assert.equal(readFileSync(path.join(cwd, "args"), "utf8"), "explicit-std --write");
+    assert.equal(readFileSync(path.join(source, project, "flick.toml"), "utf8"), "[project]\n");
+    const manifest = readFileSync(path.join(cwd, "flick.toml"), "utf8");
+    if (project.includes("aoc2024-d06")) assert.equal(manifest, "[project]\n");
+    else assert.match(manifest, /\[lint\]\nno-let-assert = false/);
+  }
 });

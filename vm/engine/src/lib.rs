@@ -116,6 +116,7 @@ mod opt_seq_next;
 mod opt_short_apply;
 mod opt_short_body;
 mod opt_slots;
+mod opt_synth;
 mod opt_tail_fwd;
 mod opt_try_fuse;
 mod opt_unit_memo;
@@ -164,7 +165,7 @@ pub use flick_vm_stdlib::test_helpers::{
 };
 pub use lean_cert::{TranslationCertificate, render_lean_certificates, translation_certificate};
 pub use opcode::{PrepareError, PrepareOpts, Prepared, PreparedStats};
-pub use opt_closure_spec::MAX_SPEC_FUNCTIONS;
+pub use opt_synth::{MAX_SPEC_FUNCTIONS, MAX_SYNTH_FUNCTIONS};
 pub use prepare::{prepare, prepare_rooted, prepare_with_opts};
 pub use profile::{DEFAULT_SAMPLE_INTERVAL, EngineMetrics, ProfileData, ProfileFrame};
 pub use run_stats::RunStats;

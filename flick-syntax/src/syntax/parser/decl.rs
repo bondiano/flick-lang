@@ -30,7 +30,9 @@ pub(super) fn declaration(p: &mut Parser) -> Done {
 fn top_decl(p: &mut Parser) {
     match p.current() {
         K::Ident if p.at_word("private") && p.nth(1) == K::ModuleKw => module_header(p),
-        K::ModuleKw if p.nth(1) == K::Con && p.nth(2) == K::Eq => module_apply_decl(p),
+        K::ModuleKw if p.nth(1) == K::Con && p.nth(2) == K::Eq && at_module_expr_at(p, 3) => {
+            module_apply_decl(p);
+        }
         K::ModuleKw => module_header(p),
         K::ImportKw => import(p),
         K::RecKw => rec_group(p),
@@ -216,11 +218,11 @@ fn rec_group(p: &mut Parser) {
 
 include!("decl_types.rs");
 
-pub(super) fn variants(p: &mut Parser, refinable: bool) {
+pub(super) fn variants(p: &mut Parser, refinable: bool, of_param: OfParam) {
     p.eat(K::Pipe);
-    variant(p, refinable);
+    variant(p, refinable, of_param);
     while p.eat(K::Pipe) {
-        variant(p, refinable);
+        variant(p, refinable, of_param);
     }
 }
 
@@ -228,10 +230,10 @@ pub(super) fn variants(p: &mut Parser, refinable: bool) {
 /// constructor of a `type` that builds a refined instance of it and may
 /// hold dictionaries; a field is an atomic type, so `Some (List a)` needs the
 /// parentheses.
-fn variant(p: &mut Parser, refinable: bool) {
+fn variant(p: &mut Parser, refinable: bool, mut of_param: OfParam) {
     let m = p.start();
     while p.at(K::At) {
-        attribute(p);
+        attribute_with(p, AttrStop::Variant);
     }
     if p.at(K::ForallKw) {
         if !refinable {
@@ -247,11 +249,14 @@ fn variant(p: &mut Parser, refinable: bool) {
         while matches!(p.current(), K::Ident | K::LParen) {
             any = true;
             if p.at(K::Ident) {
+                if p.text_of(p.raw()) == "of" {
+                    of_param = OfParam::Bound;
+                }
                 let b = p.start();
                 p.bump();
                 p.complete(b, K::TypeParam);
-            } else {
-                forall_param(p);
+            } else if forall_param(p) == OfParam::Bound {
+                of_param = OfParam::Bound;
             }
         }
         if !any {
@@ -275,7 +280,7 @@ fn variant(p: &mut Parser, refinable: bool) {
         p.complete(c, K::Context);
     }
     if p.expect(K::Con) {
-        if p.at_word("of") {
+        if of_param == OfParam::Unbound && p.at_word("of") && types::starts_atom(p.nth(1)) {
             let of = p.raw();
             p.error_at(
                 codes::S010,
@@ -321,45 +326,7 @@ fn variant(p: &mut Parser, refinable: bool) {
     p.complete(m, K::Variant);
 }
 
-/// `@name argument…` or `@ns.name argument…`: an attribute of a declaration,
-/// a constructor variant, or a record type field. Its arguments are words,
-/// strings, and numbers (including negative numbers such as `-1`).
-pub(super) fn attribute(p: &mut Parser) {
-    let m = p.start();
-    p.bump();
-    if p.at(K::Ident) || p.current().is_keyword() {
-        p.bump_as(K::Ident);
-        if p.raw().kind == K::Dot
-            && p.adjacent()
-            && let Some(next) = p.toks.get(p.pos + 1)
-            && next.start == p.raw().end
-            && (next.kind == K::Ident || next.kind.is_keyword())
-        {
-            p.bump();
-            p.bump_as(K::Ident);
-        }
-    } else {
-        p.expect(K::Ident);
-    }
-    // words, strings, and numbers: `@ts "ReadonlyArray<{0}>"`, `@default -1`
-    loop {
-        // Inline record field label (`{ @skip x : Int }`) starts the field, not an argument.
-        if (p.at(K::Ident) || p.at_record_label()) && p.nth(1) == K::Colon {
-            break;
-        }
-        if matches!(p.current(), K::String | K::Number | K::BigInt) {
-            p.bump();
-        } else if p.at(K::Minus) && matches!(p.nth(1), K::Number | K::BigInt) {
-            p.bump();
-            p.bump();
-        } else if p.at(K::Ident) || p.current().is_keyword() {
-            p.bump_as(K::Ident);
-        } else {
-            break;
-        }
-    }
-    p.complete(m, K::Attribute);
-}
+include!("decl_attrs.rs");
 
 fn deriving(p: &mut Parser) {
     if !p.at(K::DerivingKw) {
@@ -406,7 +373,7 @@ fn error_decl(p: &mut Parser) {
     p.bump();
     let name = p.at(K::Con).then(|| p.text_of(p.raw()));
     if p.expect(K::Con) {
-        type_params(p);
+        let of_param = type_params(p);
         if p.eat(K::Eq) {
             let con = p.raw();
             if con.kind == K::Con && Some(p.text_of(con)) != name {
@@ -419,7 +386,7 @@ fn error_decl(p: &mut Parser) {
                     ),
                 );
             }
-            variant(p, false);
+            variant(p, false, of_param);
         }
         deriving(p);
     }
@@ -587,7 +554,17 @@ pub(super) fn meta_item(p: &mut Parser) {
             p.bump();
         }
         // metadata takes words and values; an accessor is no metadata
-        while expr::at_arg_start(p) && !p.at(K::Dot) {
+        loop {
+            // `mut` is a word here (`pointer mut 0`), not a `mut { }` block
+            if p.at(K::MutKw) {
+                let arg = p.start();
+                p.bump_as(K::Ident);
+                p.complete(arg, K::NameExpr);
+                continue;
+            }
+            if !expr::at_arg_start(p) || p.at(K::Dot) {
+                break;
+            }
             let before = p.pos;
             expr::postfix(p);
             // a token that starts an argument but is no atom, a bare `not`,

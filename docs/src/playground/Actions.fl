@@ -334,27 +334,31 @@ let autorun model =
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 600))
     rerun model
 
+can_run : Model -> Bool
+let can_run m =
+  not m.running
+    && not m.loading
+    && not m.checking
+    && m.version != ""
+    && m.compile_error == ""
+    && errors m == 0
+
 /// Presses Run for a clean source that has not run yet, unless a tab of the
 /// compiler's output is open; while a run is on, the end of that run asks again.
 rerun : Atom.Writable Model ->{Atom.Write} Unit
 let rerun model =
   let m = Atom.current model
   let fresh = is_stale m
-  let idle = not m.running && not m.checking && not (wants_code m) && m.tab != TestList
-  if m.autorun && fresh && idle && errors m == 0 then notify "fp-run"
+  let idle = can_run m && not (wants_code m) && m.tab != TestList
+  if m.autorun && fresh && idle then
+    update model ({ ..._; silent_run = true })
+    notify "fp-run"
 
 set_run_mode : Atom.Writable Model -> RunMode ->{Atom.Write} Unit
 let set_run_mode model mode =
-  update model ({ ..._; run_mode = mode; tab = Output })
+  update model ({ ..._; run_mode = mode; tab = Output; silent_run = false })
   let cur = Atom.current model
-  let ready_to_run =
-    not cur.running
-      && not cur.loading
-      && not cur.checking
-      && cur.version != ""
-      && cur.compile_error == ""
-      && errors cur == 0
-  if ready_to_run && (cur.autorun || cur.execution.status != "") then notify "fp-run"
+  if can_run cur && (cur.autorun || cur.execution.status != "") then notify "fp-run"
 
 set_test_filter : Atom.Writable Model -> String ->{Atom.Write} Unit
 let set_test_filter model filter =
@@ -436,12 +440,14 @@ let select_test model full_name =
 
 run_all_tests : Atom.Writable Model ->{Atom.Write} Unit
 let run_all_tests model =
-  update model ({ ..._; run_mode = Tests; tab = Output })
+  update model ({ ..._; run_mode = Tests; tab = Output; silent_run = false })
   notify "fp-run"
 
 run_single_test : Atom.Writable Model -> String ->{Atom.Write} Unit
 let run_single_test model full_name =
-  update model ({ ..._; run_mode = Tests; test_filter = full_name; tab = Output })
+  update
+    model
+    ({ ..._; run_mode = Tests; test_filter = full_name; tab = Output; silent_run = false })
   notify "fp-run"
 
 /// Emits the current source for the current profile.
@@ -823,12 +829,15 @@ let run_program model =
     update model (fun m -> {
       ...m
       running = false
+      silent_run = false
       execution = { ...empty_execution; status = "stopped" }
     })
   else
+    let reveal = not m.silent_run
     update model (fun m -> {
       ...m
       running = true
+      silent_run = false
       tab = Output
       execution = empty_execution
       ran_source = m.source
@@ -837,7 +846,7 @@ let run_program model =
       ran_mode = m.run_mode
       ran_filter = m.test_filter
     })
-    reveal_output ()
+    if reveal then reveal_output ()
     let execution =
       try
         let prepared =

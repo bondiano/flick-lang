@@ -422,7 +422,7 @@ Untrusted `.fvm` images and Engine bytecode pass structural verification before 
 | Maximum CBOR nesting depth | `MAX_CBOR_DEPTH` | `96` |
 | Maximum CBOR items per section | `MAX_CBOR_ITEMS` | `2_000_000` |
 | Maximum native-code linear-memory arena | `NATIVE_REGION_ARENA_LIMIT` | `64 MiB` (`67_108_864` bytes) |
-| Maximum Engine tail-call arguments / specialized functions | `MAX_TAIL_ARGS` / `MAX_SPEC_FUNCTIONS` | `8` / `256` |
+| Maximum Engine tail-call arguments / synthesized functions | `MAX_TAIL_ARGS` / `MAX_SYNTH_FUNCTIONS` | `8` / `1_024` |
 
 `verify_bytecode` checks every function table, slot/register bound, branch target, terminator, constant/global/loop index, call arity, and handler frame invariant before the Engine executes it or compiles it to native code.
 

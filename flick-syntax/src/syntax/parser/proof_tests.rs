@@ -30,6 +30,18 @@ fn a_goal_of_types_and_a_premise_parameter() {
         tree.contains("(Premise ( (VarPat h) : (Goal (AppExpr (NameExpr equal)"),
         "{tree}"
     );
+    for src in [
+        "proof p (x : same_type) where equal x x = refl\n",
+        "proof p (x : equal) where equal x x = refl\n",
+        "proof p (x : holds) where equal x x = refl\n",
+        "proof p (f : equal -> equal) where equal f f = refl\n",
+        "proof p (f : equal a -> equal a) where equal f f = refl\n",
+    ] {
+        assert_eq!(errors(src), Vec::<String>::new(), "{src}");
+        let tree = sexp(src);
+        assert!(!tree.contains("Premise"), "{src}: {tree}");
+        assert!(tree.contains("AnnotPat"), "{src}: {tree}");
+    }
 }
 
 #[test]

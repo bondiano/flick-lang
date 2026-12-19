@@ -1269,7 +1269,14 @@ on other regions and every ordinary runtime effect, including runtime calls
 with empty service and error rows. The theorem `LocalState.mem_discharge`
 states this membership condition. A `->{mut s}` helper receives its caller’s
 region. Each block creates a fresh one, so passing a handle to an operation
-indexed by a different region fails. The existing `scope` rules govern
+indexed by a different region fails. A local function without a signature
+whose body takes local state is such a helper too: its region parameter
+binds a fresh region that its stage names, and (Let-Gen) quantifies that
+region ([generalization](core.md#25-generalization)), so a helper called in
+an inner block and in the outer one takes each block's region
+([`local_helpers.fl`](../../tests/run/codegen/local_helpers.fl)). A helper
+inside another binds a region of its own under another name, or none when
+it uses the outer helper's. The existing `scope` rules govern
 resource acquisition and finalization. A legacy `let mut` variable keeps
 its lexical binding and assignment semantics.
 
