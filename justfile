@@ -192,6 +192,10 @@ e2e-go: e2e-go-cases e2e-go-platform
 e2e-go-cases:
     FLICK_E2E_GO_ONLY=1 cargo test --profile e2e -p flick --test e2e -- --ignored --exact run_cases
 
+# The same cases using the compiler and test binary from a nextest archive.
+e2e-go-archived-cases archive:
+    FLICK_E2E_GO_ONLY=1 cargo nextest run --archive-file "{{archive}}" --extract-to . --run-ignored only -E 'binary_id(flick::e2e) & test(=run_cases)'
+
 # Go checks that apply once to the whole platform.
 e2e-go-platform:
     FLICK_E2E_GO_ONLY=1 cargo test --profile e2e -p flick --test go_main --test unicode_path -- --ignored exit_codes_follow_the_outcome_and_signals run_and_test_use_the_go_executable a_project_builds_runs_and_tests_under_a_non_ascii_path
@@ -229,7 +233,11 @@ e2e-js-packages: e2e-prepare
     FLICK_BIN={{flick}} pnpm -r --filter '!./docs' --filter '!./runtime' --workspace-concurrency=1 test
 
 # Check the full JS workspace, then test the docs package and built site.
-e2e-docs: docs-wasm e2e-js-prepare
+e2e-docs: e2e-docs-build
+    pnpm -C docs e2e
+
+# CI passes the checked site to the browser job.
+e2e-docs-build: docs-wasm e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
@@ -237,7 +245,6 @@ e2e-docs: docs-wasm e2e-js-prepare
     FLICK_BIN={{flick}} pnpm -C docs build
     node docs/scripts/links.mjs
     node docs/scripts/chunks.mjs
-    pnpm -C docs e2e
 
 # The e2e suites of the compiler but the cases of tests/run, on the Effect
 # runtime and on Flick's own, under nextest.
@@ -469,6 +476,22 @@ bench-quantified *args:
     pnpm -C runtime build
     pnpm -C packages/effect-ts build
     node tools/perf/quantified/run.mjs target/release/flick {{args}}
+
+# `base`, the last compiler before sections, is built in release in target/perf/sections/baseline
+# once. Writes tools/perf/sections/results/sections.json; `--rounds 3 --lsp-rounds 1 --out FILE` looks quickly.
+# Sections' cost and the change since `base`: check, fmt, LSP and run cases in section and explicit form
+perf-sections base="f718e14b41a39bf79b721a3d293eacc460278ebe" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo build --release -p flick
+    dir=target/perf/sections/baseline
+    if [ "$(cat "$dir/REVISION" 2>/dev/null)" != "{{base}}" ]; then
+        rm -rf "$dir" && mkdir -p "$dir"
+        git archive "{{base}}" | tar -x -C "$dir"
+        echo "{{base}}" > "$dir/REVISION"
+    fi
+    (cd "$dir" && cargo build --release -p flick)
+    node tools/perf/sections/run.mjs target/release/flick --base "$dir" --base-revision "{{base}}" {{args}}
 
 # Run the runtime cases `runs` times each on both targets with random interleavings
 # (FLICK_STRESS) and check every trace against λRT; prefixes pick other portable cases. Not in CI

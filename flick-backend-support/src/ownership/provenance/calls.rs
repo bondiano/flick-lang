@@ -26,6 +26,14 @@ impl Analyzer<'_> {
                 collect_free_vars(later, &mut next_live);
             }
             let p = self.eval_expr(arg, env, &next_live, in_sync_borrow);
+            // A fresh constructor retains its payload. A later argument of
+            // this same application can already update the retained record.
+            if matches!(head.kind, ExprKind::Con(_))
+                && let ExprKind::Local(n) | ExprKind::Var(n) = &arg.kind
+                && next_live.contains(n)
+            {
+                env.mark_shared(n);
+            }
             arg_provs.push(p);
         }
         match &head.kind {

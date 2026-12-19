@@ -73,6 +73,9 @@ let mixed n =
 both : Float ->{Jobs; Failed Float, Failed String} Float
 let both n = Jobs.count n
 
+bad_second : Unit ->{} Int
+let bad_second () = provide Layer.empty, 1 { 2 }
+
 //~ FLICK-E002 @22:14-22:26 the signature of `narrow` does not allow service `Log` and error `NotFound`, whi
 //~ FLICK-E002 @36:22-36:29 the signature of `application` does not allow service `Config` and error `Connec
 //~ FLICK-E002 @40:3-40:6 the signature of `load_guarded` does not allow error `NotFound`, which its body
@@ -83,3 +86,4 @@ let both n = Jobs.count n
 //~ FLICK-E007 @57:5-57:11 a handler matches errors declared with `type error`, but this pattern has type `
 //~ FLICK-T003 @70:11-70:23 expected `Failed Float`, found `Failed String`: `String` is not `Float`
 //~ FLICK-T003 @73:37-73:50 the row already holds `Failed Float`, so it cannot hold `Failed String` too: a
+//~ FLICK-T003 @77:42-77:43 `provide` takes a `Layer`, but this has type `Int`

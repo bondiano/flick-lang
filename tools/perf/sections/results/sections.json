@@ -1,0 +1,1422 @@
+{
+  "date": "2026-12-18T20:15:26.800Z",
+  "command": "node tools/perf/sections/run.mjs target/release/flick --base target/perf/sections/baseline --base-revision f718e14b41a39bf79b721a3d293eacc460278ebe",
+  "revision": "00797bdb013e1631513b200989a8e9feb7f7da2a",
+  "dirty": false,
+  "baseRevision": "f718e14b41a39bf79b721a3d293eacc460278ebe",
+  "compilers": {
+    "main": {
+      "binary": "target/release/flick",
+      "sha256": "570cce2c68c4eb76ce759d8bcda9bda7906d4bc4fd0b3eab9e34bc12c9d9040b",
+      "stdPath": "packages/std",
+      "cache": "target/perf/sections/run/cache/main"
+    },
+    "base": {
+      "binary": "target/perf/sections/baseline/target/release/flick",
+      "sha256": "716391006a3708c1c7b4715ff74c6ba2f18d989ad67f97fd6e1bbddde7314377",
+      "stdPath": "target/perf/sections/baseline/packages/std",
+      "cache": "target/perf/sections/run/cache/base"
+    }
+  },
+  "host": {
+    "cpu": "AMD Ryzen 9 9950X3D 16-Core Processor",
+    "logicalCpus": 32,
+    "memoryGiB": 60.4,
+    "os": "Linux 6.6.87.2-microsoft-standard-WSL2 x64"
+  },
+  "toolchains": {
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "node": "v24.22.3",
+    "go": "go version go1.27.4 linux/amd64",
+    "git": "git version 2.54.0"
+  },
+  "protocol": {
+    "rounds": 15,
+    "lspRounds": 5,
+    "lspRepeat": 20,
+    "process": "least user+sys CPU of alternated runs after one warm-up each (tools/bench/rusage)"
+  },
+  "phases": [
+    {
+      "phase": "check, warm",
+      "loadBefore": [
+        11.64,
+        25.94,
+        39.97
+      ],
+      "loadAfter": [
+        9.45,
+        22.5,
+        37.83
+      ],
+      "seconds": 67.4
+    },
+    {
+      "phase": "fmt --check, warm",
+      "loadBefore": [
+        9.45,
+        22.5,
+        37.83
+      ],
+      "loadAfter": [
+        9.64,
+        21.51,
+        37.1
+      ],
+      "seconds": 25.3
+    },
+    {
+      "phase": "check, cold",
+      "loadBefore": [
+        9.64,
+        21.51,
+        37.1
+      ],
+      "loadAfter": [
+        9.07,
+        13.2,
+        27.53
+      ],
+      "seconds": 402.1
+    },
+    {
+      "phase": "language server",
+      "loadBefore": [
+        9.07,
+        13.2,
+        27.53
+      ],
+      "loadAfter": [
+        5.32,
+        8.21,
+        13.21
+      ],
+      "seconds": 1135.5
+    },
+    {
+      "phase": "runtime",
+      "loadBefore": [
+        5.32,
+        8.21,
+        13.21
+      ],
+      "loadAfter": [
+        6.55,
+        8.17,
+        12.99
+      ],
+      "seconds": 40
+    }
+  ],
+  "corpus": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "sections": 18,
+      "sha256": {
+        "section": "db770826f147e66f646d3fa1b63b1647a86f00d60df208480ce2cdd5945a84ce",
+        "explicit": "57e451e6f55593e92426abb605222a36a4f0f9e5d704646ab7532b875c71ee0b",
+        "base": "57e451e6f55593e92426abb605222a36a4f0f9e5d704646ab7532b875c71ee0b"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": false,
+        "base": false
+      }
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "sections": 5,
+      "sha256": {
+        "section": "dbcb98a7932b0512c57ccb6bed9d9ae43e11c0fdfb13fa8a72ac65cfbe4b327d",
+        "explicit": "0fba01382c5e2cec588a6ee581fda598b507e23ef09f0e9a4973ab92351c3560",
+        "base": "0fba01382c5e2cec588a6ee581fda598b507e23ef09f0e9a4973ab92351c3560"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": false,
+        "base": false
+      }
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "sections": 12,
+      "sha256": {
+        "section": "666e33f12aad0faec224f88604d2886c1b975323e67655ce0342fa88a75d8195",
+        "explicit": "a02ef7e843de71f056ca6034e001793a154bd086ec45f85f9dd46fc097bcde2c",
+        "base": "a02ef7e843de71f056ca6034e001793a154bd086ec45f85f9dd46fc097bcde2c"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": false,
+        "base": false
+      }
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "sections": 6,
+      "sha256": {
+        "section": "3848355f275cae57c88db6e40e5008c9dee5befd71c34c4b7bb7756c73d9d088",
+        "explicit": "0b2b22ea1f9c785767097b02280ab28f68f0a551fcb9d9c895d27a83493fb24e",
+        "base": "0b2b22ea1f9c785767097b02280ab28f68f0a551fcb9d9c895d27a83493fb24e"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": true,
+        "base": false
+      }
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "sections": 22,
+      "sha256": {
+        "section": "b8ab291c83cac21538828da740229ec4af3d9caffd3b450862f2a4289986a868",
+        "explicit": "b08caf7970815d7c115ad28411cb6468c139cc0e7ddcd3db54b926a74195dc40",
+        "base": "b08caf7970815d7c115ad28411cb6468c139cc0e7ddcd3db54b926a74195dc40"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": true,
+        "base": false
+      }
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "sections": 2,
+      "sha256": {
+        "section": "10d26405c46df4dca887fda96e3c1f859bccedffc406004a0528c1c86317ea91",
+        "explicit": "b6cbc6fc2747e80df251a3e0517124b20600e74f3cd50eb157175a1d55dd9b47",
+        "base": "b6cbc6fc2747e80df251a3e0517124b20600e74f3cd50eb157175a1d55dd9b47"
+      },
+      "relaid": {
+        "section": false,
+        "explicit": true,
+        "base": false
+      }
+    }
+  ],
+  "check": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form",
+      "cpuMinMs": 53.442,
+      "wallMinMs": 41.188979,
+      "wallMedianMs": 46.829049
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 46.019,
+      "wallMinMs": 41.430228,
+      "wallMedianMs": 44.539452
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 51.945,
+      "wallMinMs": 41.821953,
+      "wallMedianMs": 43.416293
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 54.602,
+      "wallMinMs": 41.343806,
+      "wallMedianMs": 44.928304
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 53.272,
+      "wallMinMs": 42.132138,
+      "wallMedianMs": 45.234028
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 43.707,
+      "wallMinMs": 41.013849,
+      "wallMedianMs": 44.862556
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, section form",
+      "cpuMinMs": 42.767,
+      "wallMinMs": 32.188939,
+      "wallMedianMs": 34.411943
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 44.337,
+      "wallMinMs": 31.371176,
+      "wallMedianMs": 33.553662
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 45.918,
+      "wallMinMs": 32.496049,
+      "wallMedianMs": 34.642462
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 44.95,
+      "wallMinMs": 33.155434,
+      "wallMedianMs": 34.85925
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 45.222,
+      "wallMinMs": 32.502044,
+      "wallMedianMs": 35.08113
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 46.406,
+      "wallMinMs": 30.535368,
+      "wallMedianMs": 34.453441
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, section form",
+      "cpuMinMs": 39.835,
+      "wallMinMs": 31.417571,
+      "wallMedianMs": 33.906767
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 33.598,
+      "wallMinMs": 30.560023,
+      "wallMedianMs": 33.255041
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 43.059,
+      "wallMinMs": 32.359157,
+      "wallMedianMs": 32.692037
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 39.294,
+      "wallMinMs": 30.127981,
+      "wallMedianMs": 34.023284
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 48.847,
+      "wallMinMs": 31.790112,
+      "wallMedianMs": 33.395473
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 41.6,
+      "wallMinMs": 29.829042,
+      "wallMedianMs": 31.591604
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, section form",
+      "cpuMinMs": 39.531,
+      "wallMinMs": 29.319754,
+      "wallMedianMs": 30.880908
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 31.653,
+      "wallMinMs": 28.1849,
+      "wallMedianMs": 30.568063
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 34.55,
+      "wallMinMs": 28.493854,
+      "wallMedianMs": 29.673969
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 36.506,
+      "wallMinMs": 28.296927,
+      "wallMedianMs": 30.038244
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 44.44,
+      "wallMinMs": 29.153425,
+      "wallMedianMs": 31.149438
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 40.509,
+      "wallMinMs": 27.122008,
+      "wallMedianMs": 29.455704
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, section form",
+      "cpuMinMs": 317.251,
+      "wallMinMs": 306.659756,
+      "wallMedianMs": 321.770543
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 327.851,
+      "wallMinMs": 311.630626,
+      "wallMedianMs": 322.671869
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 324.33,
+      "wallMinMs": 314.607656,
+      "wallMedianMs": 320.210317
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 314.665,
+      "wallMinMs": 307.18356,
+      "wallMedianMs": 318.922714
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 324.426,
+      "wallMinMs": 312.549851,
+      "wallMedianMs": 324.580458
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 330.339,
+      "wallMinMs": 312.322787,
+      "wallMedianMs": 325.889039
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, section form",
+      "cpuMinMs": 73.028,
+      "wallMinMs": 63.613211,
+      "wallMedianMs": 65.911307
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, section form, lint off",
+      "cpuMinMs": 73.476,
+      "wallMinMs": 62.147477,
+      "wallMedianMs": 65.356022
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 71.464,
+      "wallMinMs": 61.580092,
+      "wallMedianMs": 65.525175
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, explicit form, lint warn",
+      "cpuMinMs": 72.354,
+      "wallMinMs": 61.731625,
+      "wallMedianMs": 65.760529
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 75.595,
+      "wallMinMs": 60.232896,
+      "wallMedianMs": 63.471223
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 69.843,
+      "wallMinMs": 59.033687,
+      "wallMedianMs": 62.60216
+    }
+  ],
+  "fmt": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form",
+      "cpuMinMs": 67.711,
+      "wallMinMs": 52.32032,
+      "wallMedianMs": 53.905466
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 3.477,
+      "wallMinMs": 3.575317,
+      "wallMedianMs": 4.289724
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 66.653,
+      "wallMinMs": 51.949674,
+      "wallMedianMs": 53.471099
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 3.638,
+      "wallMinMs": 3.76561,
+      "wallMedianMs": 4.337779
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 3.212,
+      "wallMinMs": 3.338829,
+      "wallMedianMs": 3.483745
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, section form",
+      "cpuMinMs": 53.288,
+      "wallMinMs": 39.123844,
+      "wallMedianMs": 41.977445
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 3.412,
+      "wallMinMs": 3.529746,
+      "wallMedianMs": 3.973598
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 57.754,
+      "wallMinMs": 40.313544,
+      "wallMedianMs": 42.424297
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 3.1,
+      "wallMinMs": 3.209657,
+      "wallMedianMs": 4.09778
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 2.741,
+      "wallMinMs": 2.905756,
+      "wallMedianMs": 3.52439
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, section form",
+      "cpuMinMs": 57.422,
+      "wallMinMs": 38.761872,
+      "wallMedianMs": 43.453888
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 3.462,
+      "wallMinMs": 3.558187,
+      "wallMedianMs": 4.246884
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 55.039,
+      "wallMinMs": 41.554543,
+      "wallMedianMs": 43.414458
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 3.608,
+      "wallMinMs": 3.740974,
+      "wallMedianMs": 4.333894
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 3.144,
+      "wallMinMs": 3.256597,
+      "wallMedianMs": 3.474865
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, section form",
+      "cpuMinMs": 52.746,
+      "wallMinMs": 38.228886,
+      "wallMedianMs": 39.342778
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 3.348,
+      "wallMinMs": 3.458241,
+      "wallMedianMs": 3.976183
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 48.942,
+      "wallMinMs": 36.949635,
+      "wallMedianMs": 39.512645
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 3.285,
+      "wallMinMs": 3.39714,
+      "wallMedianMs": 3.992349
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 2.84,
+      "wallMinMs": 2.950337,
+      "wallMedianMs": 3.202972
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, section form",
+      "cpuMinMs": 428.859,
+      "wallMinMs": 412.38689,
+      "wallMedianMs": 422.175491
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 5.748,
+      "wallMinMs": 5.862439,
+      "wallMedianMs": 6.711852
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 432.467,
+      "wallMinMs": 414.911575,
+      "wallMedianMs": 423.852023
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 5.904,
+      "wallMinMs": 6.044837,
+      "wallMedianMs": 6.876409
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 5.449,
+      "wallMinMs": 5.600605,
+      "wallMedianMs": 6.150002
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, section form",
+      "cpuMinMs": 82.393,
+      "wallMinMs": 72.674745,
+      "wallMedianMs": 74.574124
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, section form, layout only",
+      "cpuMinMs": 6.52,
+      "wallMinMs": 6.659361,
+      "wallMedianMs": 7.628132
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 88.486,
+      "wallMinMs": 73.456162,
+      "wallMedianMs": 74.425393
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, explicit form, layout only",
+      "cpuMinMs": 6.536,
+      "wallMinMs": 6.659866,
+      "wallMedianMs": 7.623232
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 5.721,
+      "wallMinMs": 5.818308,
+      "wallMedianMs": 6.123123
+    }
+  ],
+  "cold": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form",
+      "cpuMinMs": 9907.847,
+      "wallMinMs": 6092.864148,
+      "wallMedianMs": 6784.721878,
+      "stages": {
+        "Starting": 1.7,
+        "Resolving project": 5699.4,
+        "Preparing compiler": 556.1,
+        "Checking Flick modules": 30.7,
+        "backend descriptor cache": 0,
+        "backend component read": 2.2,
+        "backend component digest": 2.3,
+        "backend component init (wasmtime load)": 5693.2,
+        "lang items found": 4.1,
+        "built-in modules checked": 542.5,
+        "frontend parse": 0,
+        "built-in environment learned": 7.7,
+        "frontend entail": 7.8,
+        "frontend check": 12.4,
+        "App.Main": 12.7,
+        "Std.Prelude": 11.4
+      }
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form, no project",
+      "cpuMinMs": 4232.043,
+      "wallMinMs": 573.378314,
+      "wallMedianMs": 641.44731,
+      "stages": {
+        "Starting": 1.6,
+        "Resolving project": 0,
+        "Preparing compiler": 564.3,
+        "Checking Flick modules": 26.8,
+        "lang items found": 3.9,
+        "built-in modules checked": 549.3,
+        "frontend parse": 0,
+        "built-in environment learned": 6.9,
+        "frontend entail": 7.7,
+        "frontend check": 12.2,
+        "App.Main": 12.5,
+        "Std.Prelude": 10.6
+      }
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form",
+      "cpuMinMs": 9847.63,
+      "wallMinMs": 5941.152521,
+      "wallMedianMs": 6336.620257,
+      "stages": {
+        "Starting": 1.5,
+        "Resolving project": 5491.5,
+        "Preparing compiler": 549.9,
+        "Checking Flick modules": 29.3,
+        "backend descriptor cache": 0,
+        "backend component read": 1.8,
+        "backend component digest": 2.3,
+        "backend component init (wasmtime load)": 5485.9,
+        "lang items found": 4,
+        "built-in modules checked": 535.9,
+        "frontend parse": 0,
+        "built-in environment learned": 6.9,
+        "frontend entail": 7.7,
+        "frontend check": 12.3,
+        "App.Main": 12.6,
+        "Std.Prelude": 10.1
+      }
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form",
+      "cpuMinMs": 5819.349,
+      "wallMinMs": 5819.486886,
+      "wallMedianMs": 6263.768679,
+      "stages": {
+        "Starting": 2,
+        "Resolving project": 4080.2,
+        "Preparing compiler": 2238.9,
+        "Checking Flick modules": 25.7,
+        "lang items found": 9.8,
+        "built-in modules checked": 2224.2,
+        "built-in environment learned": 12.1,
+        "App.Main": 23.8
+      }
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 2019.893,
+      "wallMinMs": 2020.171754,
+      "wallMedianMs": 2352.575685,
+      "stages": {
+        "Starting": 1.5,
+        "Resolving project": 0,
+        "Preparing compiler": 2034.7,
+        "Checking Flick modules": 23.7,
+        "lang items found": 3.4,
+        "built-in modules checked": 2019.5,
+        "built-in environment learned": 11.8,
+        "App.Main": 22.7
+      }
+    }
+  ],
+  "lsp": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, section form",
+      "firstOpenMs": 583,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 31.7,
+        "p95": 33.7
+      },
+      "completion": {
+        "p50": 31.8,
+        "p95": 33
+      },
+      "interfaceEdit": {
+        "p50": 32.1,
+        "p95": 34.6
+      },
+      "rssPeakMiB": 334
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 614,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 34.8,
+        "p95": 35.5
+      },
+      "completion": {
+        "p50": 34.5,
+        "p95": 35
+      },
+      "interfaceEdit": {
+        "p50": 35,
+        "p95": 36.1
+      },
+      "rssPeakMiB": 331.8
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2132,
+      "hover": {
+        "p50": 0.4,
+        "p95": 0.5
+      },
+      "hoverAfterEdit": {
+        "p50": 30.4,
+        "p95": 31.4
+      },
+      "completion": {
+        "p50": 30.4,
+        "p95": 31.1
+      },
+      "interfaceEdit": {
+        "p50": 30.6,
+        "p95": 31.1
+      },
+      "rssPeakMiB": 87
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 41,
+      "hover": {
+        "p50": 0.4,
+        "p95": 0.5
+      },
+      "hoverAfterEdit": {
+        "p50": 27.3,
+        "p95": 27.7
+      },
+      "completion": {
+        "p50": 27.5,
+        "p95": 28
+      },
+      "interfaceEdit": {
+        "p50": 27.5,
+        "p95": 27.8
+      },
+      "rssPeakMiB": 49.5
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, section form",
+      "firstOpenMs": 602,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 25.2,
+        "p95": 25.7
+      },
+      "completion": {
+        "p50": 25.1,
+        "p95": 26.8
+      },
+      "interfaceEdit": {
+        "p50": 25.6,
+        "p95": 26.9
+      },
+      "rssPeakMiB": 333
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 601,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 24.7,
+        "p95": 25.8
+      },
+      "completion": {
+        "p50": 23.8,
+        "p95": 25
+      },
+      "interfaceEdit": {
+        "p50": 23.6,
+        "p95": 25.7
+      },
+      "rssPeakMiB": 334
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2074,
+      "hover": {
+        "p50": 0.3,
+        "p95": 0.4
+      },
+      "hoverAfterEdit": {
+        "p50": 19.7,
+        "p95": 20.4
+      },
+      "completion": {
+        "p50": 20.9,
+        "p95": 21.5
+      },
+      "interfaceEdit": {
+        "p50": 20.6,
+        "p95": 21.5
+      },
+      "rssPeakMiB": 86.8
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 33,
+      "hover": {
+        "p50": 0.3,
+        "p95": 0.5
+      },
+      "hoverAfterEdit": {
+        "p50": 18.4,
+        "p95": 18.8
+      },
+      "completion": {
+        "p50": 18.5,
+        "p95": 18.9
+      },
+      "interfaceEdit": {
+        "p50": 18.6,
+        "p95": 18.9
+      },
+      "rssPeakMiB": 49
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, section form",
+      "firstOpenMs": 631,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 26,
+        "p95": 27.2
+      },
+      "completion": {
+        "p50": 25.2,
+        "p95": 26.8
+      },
+      "interfaceEdit": {
+        "p50": 25.3,
+        "p95": 26.3
+      },
+      "rssPeakMiB": 333.2
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 596,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 25.2,
+        "p95": 25.9
+      },
+      "completion": {
+        "p50": 25,
+        "p95": 25.6
+      },
+      "interfaceEdit": {
+        "p50": 25.3,
+        "p95": 26.4
+      },
+      "rssPeakMiB": 336
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2156,
+      "hover": {
+        "p50": 0.4,
+        "p95": 0.4
+      },
+      "hoverAfterEdit": {
+        "p50": 20.5,
+        "p95": 21.1
+      },
+      "completion": {
+        "p50": 20.2,
+        "p95": 20.7
+      },
+      "interfaceEdit": {
+        "p50": 20.3,
+        "p95": 20.7
+      },
+      "rssPeakMiB": 87.4
+    },
+    {
+      "source": "tests/check/pass/types/sections.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 33,
+      "hover": {
+        "p50": 0.3,
+        "p95": 0.5
+      },
+      "hoverAfterEdit": {
+        "p50": 18.3,
+        "p95": 18.6
+      },
+      "completion": {
+        "p50": 18.4,
+        "p95": 18.8
+      },
+      "interfaceEdit": {
+        "p50": 18.5,
+        "p95": 18.9
+      },
+      "rssPeakMiB": 49.3
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, section form",
+      "firstOpenMs": 606,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 23.3,
+        "p95": 23.8
+      },
+      "completion": {
+        "p50": 22.9,
+        "p95": 23.9
+      },
+      "interfaceEdit": {
+        "p50": 23.4,
+        "p95": 23.8
+      },
+      "rssPeakMiB": 333.7
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 603,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 23.7,
+        "p95": 24.2
+      },
+      "completion": {
+        "p50": 23.2,
+        "p95": 23.6
+      },
+      "interfaceEdit": {
+        "p50": 22.8,
+        "p95": 24
+      },
+      "rssPeakMiB": 334
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2093,
+      "hover": {
+        "p50": 0.3,
+        "p95": 0.4
+      },
+      "hoverAfterEdit": {
+        "p50": 17.4,
+        "p95": 18.4
+      },
+      "completion": {
+        "p50": 18.7,
+        "p95": 19.2
+      },
+      "interfaceEdit": {
+        "p50": 18.6,
+        "p95": 19.4
+      },
+      "rssPeakMiB": 86.8
+    },
+    {
+      "source": "tests/check/pass/types/section_effects.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 32,
+      "hover": {
+        "p50": 0.3,
+        "p95": 0.4
+      },
+      "hoverAfterEdit": {
+        "p50": 16.9,
+        "p95": 17.4
+      },
+      "completion": {
+        "p50": 17.2,
+        "p95": 17.4
+      },
+      "interfaceEdit": {
+        "p50": 17.1,
+        "p95": 17.4
+      },
+      "rssPeakMiB": 48.8
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, section form",
+      "firstOpenMs": 869,
+      "hover": {
+        "p50": 0.6,
+        "p95": 0.8
+      },
+      "hoverAfterEdit": {
+        "p50": 298.1,
+        "p95": 303.8
+      },
+      "completion": {
+        "p50": 304.5,
+        "p95": 315.1
+      },
+      "interfaceEdit": {
+        "p50": 304,
+        "p95": 317.7
+      },
+      "rssPeakMiB": 334
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 823,
+      "hover": {
+        "p50": 0.7,
+        "p95": 0.7
+      },
+      "hoverAfterEdit": {
+        "p50": 305.3,
+        "p95": 321.2
+      },
+      "completion": {
+        "p50": 303.3,
+        "p95": 309.6
+      },
+      "interfaceEdit": {
+        "p50": 302.8,
+        "p95": 312.6
+      },
+      "rssPeakMiB": 333
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2233,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 319.5,
+        "p95": 327.2
+      },
+      "completion": {
+        "p50": 319.6,
+        "p95": 335.6
+      },
+      "interfaceEdit": {
+        "p50": 318.3,
+        "p95": 332.8
+      },
+      "rssPeakMiB": 87.5
+    },
+    {
+      "source": "tests/language/test/Language/Lists.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 315,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 305.1,
+        "p95": 320.9
+      },
+      "completion": {
+        "p50": 310.2,
+        "p95": 321.2
+      },
+      "interfaceEdit": {
+        "p50": 308.8,
+        "p95": 318.9
+      },
+      "rssPeakMiB": 53.8
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, section form",
+      "firstOpenMs": 604,
+      "hover": {
+        "p50": 0.6,
+        "p95": 0.7
+      },
+      "hoverAfterEdit": {
+        "p50": 54,
+        "p95": 56.3
+      },
+      "completion": {
+        "p50": 53.3,
+        "p95": 56.8
+      },
+      "interfaceEdit": {
+        "p50": 54,
+        "p95": 58.8
+      },
+      "rssPeakMiB": 333.8
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "main, explicit form",
+      "firstOpenMs": 609,
+      "hover": {
+        "p50": 0.7,
+        "p95": 0.8
+      },
+      "hoverAfterEdit": {
+        "p50": 56.5,
+        "p95": 58.3
+      },
+      "completion": {
+        "p50": 55.5,
+        "p95": 62.2
+      },
+      "interfaceEdit": {
+        "p50": 56.6,
+        "p95": 62.9
+      },
+      "rssPeakMiB": 333.3
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "baseline, explicit form",
+      "firstOpenMs": 2139,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 50.9,
+        "p95": 53.5
+      },
+      "completion": {
+        "p50": 50.6,
+        "p95": 55.4
+      },
+      "interfaceEdit": {
+        "p50": 51.1,
+        "p95": 56.5
+      },
+      "rssPeakMiB": 87.5
+    },
+    {
+      "source": "tests/language/test/Language/Schemas.fl",
+      "config": "baseline, explicit form, no project",
+      "firstOpenMs": 62,
+      "hover": {
+        "p50": 0.5,
+        "p95": 0.6
+      },
+      "hoverAfterEdit": {
+        "p50": 47.1,
+        "p95": 48.9
+      },
+      "completion": {
+        "p50": 45.7,
+        "p95": 48.8
+      },
+      "interfaceEdit": {
+        "p50": 46,
+        "p95": 47.3
+      },
+      "rssPeakMiB": 55.5
+    }
+  ],
+  "runtime": [
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "js (rt)",
+      "config": "main, section form",
+      "cpuMinMs": 32.193,
+      "wallMinMs": 30.304289,
+      "wallMedianMs": 32.718517,
+      "outputBytes": 98661,
+      "userBytes": 1631,
+      "userSha256": "b69312fe421c2b0e16df938751e6acd86b3dfe1be24f0d396a2e8e57ca0f4ee0"
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "js (rt)",
+      "config": "main, explicit form",
+      "cpuMinMs": 32.793,
+      "wallMinMs": 30.66855,
+      "wallMedianMs": 33.83358,
+      "outputBytes": 98608,
+      "userBytes": 1575,
+      "userSha256": "be536123cbce8fbf905b35e8c8bae0cdbb0ee65890a1e93408937a2d6f732e7f"
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "js (rt)",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 72.448,
+      "wallMinMs": 60.593047,
+      "wallMedianMs": 64.996328,
+      "outputBytes": 67076,
+      "userBytes": 2528,
+      "userSha256": "80ec2811d33f0fb385a0428b139a635cc8cf69a56be600b067821be034ec8510"
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "go",
+      "config": "main, section form",
+      "cpuMinMs": 1.201,
+      "wallMinMs": 1.079512,
+      "wallMedianMs": 1.200573,
+      "outputBytes": 2599699
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "go",
+      "config": "main, explicit form",
+      "cpuMinMs": 1.191,
+      "wallMinMs": 1.070702,
+      "wallMedianMs": 1.23409,
+      "outputBytes": 2599747
+    },
+    {
+      "source": "tests/run/codegen/sections.fl",
+      "target": "go",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 1.685,
+      "wallMinMs": 1.426163,
+      "wallMedianMs": 1.540815,
+      "outputBytes": 7267859
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "js (rt)",
+      "config": "main, section form",
+      "cpuMinMs": 31.711,
+      "wallMinMs": 29.53708,
+      "wallMedianMs": 31.767142,
+      "outputBytes": 97182,
+      "userBytes": 718,
+      "userSha256": "fbdea025fd88a1f082eeb534d546fec50c017d6ca8aedf96def93cc9225f2aed"
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "js (rt)",
+      "config": "main, explicit form",
+      "cpuMinMs": 31.998,
+      "wallMinMs": 28.978882,
+      "wallMedianMs": 32.30597,
+      "outputBytes": 97168,
+      "userBytes": 704,
+      "userSha256": "8e8b0a35895d2b69beb2980c78301de9480831070b1f1938c3bd464d4aa60f90"
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "js (rt)",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 72.596,
+      "wallMinMs": 60.552271,
+      "wallMedianMs": 66.502847,
+      "outputBytes": 53757,
+      "userBytes": 825,
+      "userSha256": "9c4567d477d5df29bed5be7ef95d0c2fba37d67d224db28bae102678a86f85ea"
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "go",
+      "config": "main, section form",
+      "cpuMinMs": 1.206,
+      "wallMinMs": 1.063027,
+      "wallMedianMs": 1.171829,
+      "outputBytes": 2589043
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "go",
+      "config": "main, explicit form",
+      "cpuMinMs": 1.209,
+      "wallMinMs": 1.035086,
+      "wallMedianMs": 1.172659,
+      "outputBytes": 2589115
+    },
+    {
+      "source": "tests/run/codegen/section_owners.fl",
+      "target": "go",
+      "config": "baseline, explicit form, no project",
+      "cpuMinMs": 1.233,
+      "wallMinMs": 1.087852,
+      "wallMedianMs": 1.205854,
+      "outputBytes": 2452844
+    }
+  ]
+}

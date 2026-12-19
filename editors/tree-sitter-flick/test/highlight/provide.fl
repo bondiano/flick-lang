@@ -1,0 +1,15 @@
+provide fake_terminal, File.node { run () }
+//^ keyword
+//      ^ variable
+//                   ^ punctuation.delimiter
+//                     ^ type
+//                         ^ property
+provide
+//^ keyword
+  a,
+// ^ punctuation.delimiter
+  S impl,
+//^ type
+//  ^ variable
+//      ^ punctuation.delimiter
+{ run () }

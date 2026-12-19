@@ -11,7 +11,6 @@ import Host
 import Platform
 
 type alias Point = { x : Int; y : Int }
-type alias Point3 = { x : Int; y : Int; z : Int }
 
 step_update : Int -> Point ->{} Point
 let rec step_update n p =
@@ -32,7 +31,9 @@ let rec step_rebuild_match n p =
     match p with
     | { x; y } -> step_rebuild_match (n - 1) { x = x + 2; y = y + 1 }
 
-drop_z : Point3 ->{} Point
+// Keep the input width open so the VM checks the three-to-two-field
+// mismatch at runtime. Perceus rules out a known mismatch statically.
+drop_z : forall r. { x : Int; y : Int; z : Int | r } ->{} Point
 let drop_z p =
   let { x; y; z } = p
   { x = x + z; y = y }

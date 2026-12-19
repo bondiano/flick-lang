@@ -123,61 +123,9 @@ jobs:
           tool: just@1.59.0
       - run: just feature-test
 
-  # Workspace typecheck and lint, docs tests with fresh WASM, and the site in Chromium
+  # JS workspace checks, then the built site in Chromium.
   e2e-js:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      # the e2e jobs build the same compiler, in the `e2e` profile
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.148
-      # version comes from `packageManager` in package.json
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      # the wasm-bindgen CLI `just docs-wasm` installs
-      - uses: actions/cache@v6
-        with:
-          path: target/tools
-          key: tools-${{ runner.os }}-wasm-bindgen-0.2.130
-      - name: Resolve latest release tag
-        id: release-tag
-        run: |
-          tag=$(node --input-type=module -e 'import { resolveLatestReleaseTag } from "./docs/scripts/build-release-wasm.mjs"; console.log(resolveLatestReleaseTag());')
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-      # the latest tagged release's browser compiler, shared with docs.yml
-      - if: steps.release-tag.outputs.tag != ''
-        uses: actions/cache@v6
-        with:
-          path: docs/public/compiler/release
-          key: release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}
-      # the browser the docs' Playwright tests drive
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-1.64.1
-      - run: pnpm install --frozen-lockfile && pnpm -C docs exec playwright install chromium
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-      - name: Install the pinned WASM optimizer
-        run: |
-          binaryen=$(nix build --no-link --print-out-paths .#binaryen)
-          echo "$binaryen/bin" >> "$GITHUB_PATH"
-      - run: just e2e-docs
+    uses: ./.github/workflows/ci-docs.yml
 
   # the documented commands of the type-level examples, run in the checkout
   # as their READMEs and the docs index give them, as a matrix in the job
@@ -457,17 +405,16 @@ jobs:
   # the portable cases of the parity harness, built and run without Node.
   # Linux x64 runs them in e2e-cases; check the other platforms in pull
   # requests too, so a green PR covers the platform checks required on main.
+  go-macos:
+    uses: ./.github/workflows/ci-go-macos.yml
+
   go:
-    name: go (${{ matrix.name || matrix.os }})
+    name: go (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: ubuntu-26.04-arm}
-          # Distribute the once-per-platform checks across the three builds.
-          - {os: macos-15, name: 'macos-15, 1/3', shard: 1/3, checks: go-test}
-          - {os: macos-15, name: 'macos-15, 2/3', shard: 2/3, checks: language-go}
-          - {os: macos-15, name: 'macos-15, 3/3', shard: 3/3, checks: e2e-go-platform}
           # a cold Rust cache costs about 23 minutes of build there; a job
           # that times out never saves the cache, so it would stay cold
           - {os: windows-latest, timeout: 45}
@@ -483,6 +430,10 @@ jobs:
           rustc --edition=2024 --test flick-core/src/build/paths.rs -o path-tests.exe
           ./path-tests.exe
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Only the shorter main run seeds Windows. A full portable suite
+          # can finish with too little of its 45 minutes left to upload target/.
+          save-if: ${{ runner.os != 'Windows' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
       - uses: actions/setup-go@v7
         with:
           go-version-file: runtime-go/go.mod
@@ -490,7 +441,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      # Windows is the slowest of the three: PRs and a push to main hold it
+      # Windows is the slowest platform: PRs and a push to main hold it
       # to tests/run/runtime; a nightly run and a release, which
       # call this workflow with another event or ref, run every portable case
       # there. `FLICK_E2E_ONLY` is a part of the native path of a case
@@ -499,10 +450,8 @@ jobs:
         shell: bash
         run: printf '%s\n' "FLICK_E2E_ONLY=runtime\\" >> "$GITHUB_ENV"
       - name: Portable cases on the Go target
-        env:
-          FLICK_E2E_SHARD: ${{ matrix.shard }}
         run: just e2e-go-cases
       # the node half and the comparison of both reports run in `just e2e`;
       # the compiler is the one the step above built for its tests
       - name: Go platform checks
-        run: just ${{ matrix.checks || 'go-test e2e-go-platform language-go' }}
+        run: just go-test e2e-go-platform language-go

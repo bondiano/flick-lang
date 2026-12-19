@@ -3,8 +3,14 @@ import CodeText from "./CodeText.astro";
 import { holdsCurrent, lineOf } from "./lines.ts";
 
 const { entry, sidebar } = Astro.locals.starlightRoute;
+// Snippet renders its own h1 on the server. Keep just the page anchor here.
+const snippet = entry.id === "snippet" || entry.id === "ru/snippet";
 const index = sidebar.findIndex(holdsCurrent);
 const section = sidebar[index];
 ---
-{section && section.type === "group" && <p class="doc-section" style={lineOf(index)}><span class="doc-section-token"></span><CodeText text={section.label} /></p>}
-<h1 id="_top"><CodeText text={entry.data.title} /></h1>
+{snippet ? <span id="_top"></span> : (
+  <>
+    {section && section.type === "group" && <p class="doc-section" style={lineOf(index)}><span class="doc-section-token"></span><CodeText text={section.label} /></p>}
+    <h1 id="_top"><CodeText text={entry.data.title} /></h1>
+  </>
+)}

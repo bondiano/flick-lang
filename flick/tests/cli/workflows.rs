@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 const OWNED: &[&str] = &[
     "backends.yml",
     "ci.yml",
+    "ci-docs.yml",
+    "ci-go-macos.yml",
     "docs.yml",
     "nightly.yml",
     "packages.yml",
@@ -267,5 +269,33 @@ fn docs_deploys_independently_on_push_and_dispatch() {
     assert!(
         gated.contains("build") && build.contains("actions/upload-pages-artifact"),
         "`docs.yml` `deploy` must deploy the artifact `build` uploads"
+    );
+}
+
+#[test]
+fn the_site_build_starts_with_both_wasm_jobs_finished() {
+    let jobs = jobs(&workflow("docs.yml"));
+    let build = &jobs["build"];
+    let inputs = needs(build);
+    for producer in ["wasm", "wasm-release"] {
+        assert!(
+            inputs.iter().any(|name| name == producer),
+            "the site build must not spend its timeout waiting for {producer} to get a runner"
+        );
+    }
+    assert!(
+        !build
+            .iter()
+            .any(|line| line.contains("until gh run download"))
+    );
+}
+
+#[test]
+fn the_full_windows_go_suite_does_not_upload_the_rust_cache() {
+    let jobs = jobs(&workflow("ci.yml"));
+    let go = jobs["go"].join("\n");
+    assert!(
+        go.contains("save-if: ${{ runner.os != 'Windows' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"),
+        "the full Windows suite can finish within its timeout and still time out uploading target/"
     );
 }

@@ -124,6 +124,20 @@ test("a char index is one character, and a loop label stays a label", () => {
   assert.ok(scopesFor("'outer: loop { break 'outer }", "'outer").includes("entity.name.label.flick"));
 });
 
+test("provide lists keep layer names, service implementations and separators distinct", () => {
+  const inline = "provide fake_terminal, File.node { run () }";
+  for (const [word, scope] of [
+    ["provide", "keyword.other.flick"], ["fake_terminal", "variable.other.flick"],
+    ["File", "entity.name.type.flick"], ["node", "variable.other.member.flick"],
+  ]) {
+    assert.ok(scopesFor(inline, word).includes(scope), word);
+  }
+  for (const line of [inline, "  a,", "  S impl,"]) {
+    assert.ok(scopesFor(line, ",").includes("punctuation.separator.flick"), line);
+  }
+  assert.ok(scopesFor("  S impl,", "impl").includes("variable.other.flick"));
+});
+
 test("clause functions highlight complete and incomplete rows", () => {
   const row = "  | return , Some x | Other x when x > 0 -> x";
   assert.ok(scopesFor(row, "return").includes("variable.other.flick"));
@@ -137,12 +151,14 @@ test("clause functions highlight complete and incomplete rows", () => {
   assert.ok(scopesFor("  | Some x,", ",").includes("punctuation.separator.flick"));
 });
 
-test("pressing Enter after a clause function head indents its rows", () => {
+test("pressing Enter after fun or provide indents its rows", () => {
   const url = new URL("../language-configuration.json", import.meta.url);
   const pattern = new RegExp(JSON.parse(readFileSync(url, "utf8")).indentationRules.increaseIndentPattern);
   assert.match("let zip = fun", pattern);
   assert.match("xs |> List.map (fun", pattern);
   assert.doesNotMatch("let f = config.fun", pattern);
+  assert.match("let run () = provide", pattern);
+  assert.doesNotMatch("let f = Layer.provide", pattern);
 });
 
 test("local state blocks keep mut reserved while local is an ordinary name", () => {

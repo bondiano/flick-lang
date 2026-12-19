@@ -6,6 +6,7 @@ use std::io::{self, Read};
 use std::path::Path;
 
 use sha2::{Digest, Sha256};
+use tracing::debug;
 
 use crate::saved;
 
@@ -21,30 +22,57 @@ fn digest(kind: &str, action: &str, payload: &[u8]) -> [u8; DIGEST_BYTES] {
     hash.finalize().into()
 }
 
-pub(super) fn write(path: &Path, kind: &str, action: &str, mut payload: Vec<u8>) -> io::Result<()> {
+/// The record of `payload`: the payload followed by its checksum.
+pub(crate) fn seal(kind: &str, action: &str, mut payload: Vec<u8>) -> Vec<u8> {
     payload.extend_from_slice(&digest(kind, action, &payload));
-    saved::write(path, &payload)
+    payload
+}
+
+pub(crate) fn write(path: &Path, kind: &str, action: &str, payload: Vec<u8>) -> io::Result<()> {
+    saved::write(path, &seal(kind, action, payload))
 }
 
 /// A missing, oversized or damaged entry is equivalent to a cold cache.
 /// Leave repair to the next successful writer. Unlinking here could remove
 /// a concurrent writer's replacement after we read the previous inode.
-pub(super) fn read(path: &Path, kind: &str, action: &str, limit: usize) -> Option<Vec<u8>> {
-    let file = File::open(path).ok()?;
-    let size = usize::try_from(file.metadata().ok()?.len()).ok()?;
-    let payload_len = size.checked_sub(DIGEST_BYTES)?;
+/// `--timings` lists each entry refused for something other than absence.
+pub(crate) fn read(path: &Path, kind: &str, action: &str, limit: usize) -> Option<Vec<u8>> {
+    match checked(path, kind, action, limit) {
+        Ok(payload) => payload,
+        Err(why) => {
+            let name = path.file_name().unwrap_or_default().to_string_lossy();
+            debug!(rejected = %format_args!("{kind} {name}: {why}"));
+            None
+        }
+    }
+}
+
+/// The payload of the entry at `path`, `None` if there is none, or why it
+/// is no entry of `kind` for `action`.
+fn checked(path: &Path, kind: &str, action: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("unreadable: {error}")),
+    };
+    let size = (file.metadata().ok())
+        .and_then(|meta| usize::try_from(meta.len()).ok())
+        .ok_or("unreadable size")?;
+    let payload_len = size
+        .checked_sub(DIGEST_BYTES)
+        .ok_or("shorter than its checksum")?;
     if payload_len > limit {
-        return None;
+        return Err(format!("larger than {limit} bytes"));
     }
     let mut bytes = Vec::with_capacity(size);
-    file.take(size as u64 + 1).read_to_end(&mut bytes).ok()?;
-    if bytes.len() != size {
-        return None;
+    let read = file.take(size as u64 + 1).read_to_end(&mut bytes);
+    if read.is_err() || bytes.len() != size {
+        return Err("changed while read".to_owned());
     }
     let (payload, checksum) = bytes.split_at(payload_len);
     if checksum != digest(kind, action, payload) {
-        return None;
+        return Err("its checksum does not match: damaged, cut short or another entry".to_owned());
     }
     bytes.truncate(payload_len);
-    Some(bytes)
+    Ok(Some(bytes))
 }

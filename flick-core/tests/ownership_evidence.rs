@@ -464,6 +464,31 @@ let main () =
 ";
 
 #[test]
+fn constructors_retain_record_arguments_before_later_updates() {
+    let source = "\
+module App.Main exposing (separate, together)
+
+type alias Point = { x : Int }
+type Shape = Box Point | Both Point Point
+
+separate : Int -> List Shape
+let separate n =
+  let r = { x = n }
+  [Box r, Box { ...r; x = n + 1 }]
+
+together : Int -> Shape
+let together n =
+  let r = { x = n }
+  Both r { ...r; x = n + 1 }
+";
+    let (compilation, _) = compile_modules(&[("App/Main.fl", source)]);
+    let module = &compilation.modules[0].ir;
+    let plan = ModuleOwnershipPlan::for_module(module, &|_, _| None);
+    assert_eq!(plan.stats.exclusive_updates, 0, "{:?}", plan.stats);
+    assert_eq!(plan.stats.declined_shared, 2, "{:?}", plan.stats);
+}
+
+#[test]
 fn ac3_ac4_js_and_go_optimize_exclusive_and_scratch_slots() {
     let (compilation, _) = compile_modules(&[("App/Main.fl", BACKEND_EVIDENCE_SRC)]);
     let builtins = build::builtin_modules();

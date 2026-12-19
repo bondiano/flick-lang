@@ -283,6 +283,9 @@ impl<'a> Printer<'a> {
     /// `provide layer { … }`, `rec { … }`, `sql table … { … }`, ….
     pub fn braced(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
         let a = self.a;
+        if n.kind == K::ProvideExpr && n.has_token(K::Comma) {
+            return self.provide_list(n, suffix);
+        }
         let Some(open) = position(n, K::LBrace) else {
             let doc = self.generic(n);
             let suffix = self.suffix(suffix);

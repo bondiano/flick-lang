@@ -20,6 +20,9 @@ const CALC: &str = "module App.Calc exposing (price)\n\nprice : Int -> Int\nlet 
 const CART: &str = "module App.Cart exposing (total, quote)\n\nimport App.Calc\n\ntotal : Int\nlet total = App.Calc.price 21\n\nquote : Int -> Int\nlet quote x = App.Calc.price x\n";
 const PAIR: &str = "(App.Cart.total, App.Cart.quote 21)";
 
+#[path = "vm_watch_cover_tests.rs"]
+mod cover;
+
 fn open(proj: &TempProject) -> VmReplEngine {
     let ctx = ProjectContext {
         start_dir: proj.dir.clone(),
@@ -327,7 +330,7 @@ fn a_calculation_cut_by_its_budget_or_interrupted_keeps_the_last_value() {
     );
 
     proj.write("src/App/Spin.fl", &SPIN.replace("= 10", "= 1000000000"));
-    engine.watch_budget_ms = 100;
+    engine.watch.budget_ms = 100;
     let summary = reload_summary(&mut engine);
     assert!(
         summary.ends_with(
@@ -337,7 +340,7 @@ fn a_calculation_cut_by_its_budget_or_interrupted_keeps_the_last_value() {
         "{summary}"
     );
 
-    engine.watch_budget_ms = 60_000;
+    engine.watch.budget_ms = 60_000;
     let interrupt = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&interrupt);
     let stopper = thread::spawn(move || {
@@ -457,7 +460,7 @@ fn ctrl_c_cancels_a_refresh_and_leaves_values_bindings_and_jobs_alone() {
     let proj = std_project("pin-cancel");
     proj.write("src/App/Spin.fl", SPIN);
     let mut engine = open(&proj);
-    engine.watch_budget_ms = 60_000;
+    engine.watch.budget_ms = 60_000;
     for import in ["import Platform", "import Effect", "import Duration"] {
         let _ = eval_result(&mut engine, import);
     }
@@ -486,7 +489,7 @@ fn ctrl_c_cancels_a_refresh_and_leaves_values_bindings_and_jobs_alone() {
     assert!(
         started.elapsed() < Duration::from_secs(30),
         "Ctrl-C, not the {} ms budget, ended the refresh",
-        engine.watch_budget_ms
+        engine.watch.budget_ms
     );
     assert!(
         summary.ends_with(

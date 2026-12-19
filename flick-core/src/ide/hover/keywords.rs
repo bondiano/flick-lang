@@ -41,8 +41,8 @@ impl Ide<'_> {
             ),
             K::ProvideKw => (
                 "provide … { … }",
-                "Runs its body with the services the layer builds; they leave \
-                 the row, and what building the layer needs is added.",
+                "Installs layers and service implementations from left to right. \
+                 Each one can use the services installed before it.",
             ),
             K::TryKw => (
                 "try … with",

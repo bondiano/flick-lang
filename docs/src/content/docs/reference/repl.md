@@ -484,8 +484,8 @@ backends:
 
 `:watch <expr>` pins an expression over project code and prints its value at
 the accepted project revision. After every accepted `:reload`, `:reload!` or
-`--watch` save, the REPL computes each watch again and prints it under the
-reload summary:
+`--watch` save, the REPL computes again each watch the change can reach and
+prints every watch under the reload summary:
 
 ```text
 flick> :watch (App.Cart.total, App.Cart.quote 21)
@@ -510,6 +510,7 @@ keeps its last value and says why:
 | Line | Meaning |
 | - | - |
 | `= v : T (rev 2)` | The value at revision 2, the accepted one. |
+| `= v : T (rev 3, carried from rev 2)` | Revision 3 changed nothing `v` was computed from, so it was not computed again. |
 | `= v : T (rev 1; rev 2 failed)` | Revision 2 raised an error, shown on the next lines; `v` is from revision 1. |
 | `= v : T (rev 1; rev 2 interrupted)` | `Ctrl-C` stopped the calculation at revision 2. |
 | `= v : T (rev 1; kept: save rejected)` | The save did not check, so revision 1 is still the accepted one. |
@@ -521,6 +522,24 @@ as they were. After a `--watch` save the watches are recomputed while the
 prompt waits for input, where `Ctrl-C` edits the line instead. A calculation
 that runs longer than 10 seconds stops and counts as failed. A calculation
 that is superseded or cancelled never replaces a result of a newer revision.
+
+A watch is computed again only when the accepted revision changes something
+its value reaches: a definition it uses, directly or through other
+definitions of project and package modules, private helpers included, the
+class instances chosen for it, and foreign declarations. When the REPL cannot
+be sure what a watch reaches, it computes every watch again and says why
+under the summary, in a line `every watch recalculated: …`. That happens when:
+
+- a type, constructor, class, effect or service declaration changes;
+- a loaded module or a session phrase gains or loses a name, which can change
+  what the names of a watch refer to;
+- a module is no longer loaded;
+- a watch reaches a module attached without its source.
+
+Built-in modules and the implementations of foreign functions do not change
+during a session. A watch whose last calculation failed, was interrupted or
+was kept always runs again. A module that no other module imports stays
+loaded after its file is deleted, until `:reload!`.
 
 A watch must be a pure value. Before it runs anything, `:watch` refuses:
 

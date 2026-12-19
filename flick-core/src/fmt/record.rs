@@ -6,7 +6,7 @@ use flick_pretty::docvec;
 use super::block::Value;
 use super::comments::Comment;
 use super::expr::Part;
-use super::printer::{Calls, Doc, INDENT, Item, Printer, nodes, position};
+use super::printer::{Calls, Doc, INDENT, Item, Printer, nodes, position, token};
 use crate::syntax::cst::{Element, Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 
@@ -54,6 +54,45 @@ fn last_two(n: &Node) -> (Option<Token>, Option<Token>) {
 }
 
 impl<'a> Printer<'a> {
+    /// Print the comma-linked providers together. Explicitly nested blocks
+    /// still have their own braces, so they never join this list.
+    pub fn provide_list(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
+        let Some(kw) = token(n, K::ProvideKw) else {
+            return self.generic(n);
+        };
+        let mut items = Vec::new();
+        let mut current = n;
+        loop {
+            let mut children = current.nodes();
+            let (Some(head), Some(body)) = (children.next(), children.next()) else {
+                return self.generic(n);
+            };
+            items.push(head);
+            if body.kind != K::ProvideExpr {
+                break;
+            }
+            current = body;
+        }
+        let Some(open) = position(current, K::LBrace) else {
+            return self.generic(n);
+        };
+        let Element::Token(brace) = current.children[open] else {
+            unreachable!("a token position")
+        };
+        let shape = Shape {
+            sep: ',',
+            pad: " ",
+            last: " ",
+            force: current.has_token(K::Comma)
+                || self.text[kw.end as usize..brace.start as usize].contains('\n'),
+            fill: false,
+        };
+        let keyword = self.tok(kw);
+        let head = self.comma_seq(keyword, &items, brace, &[], shape);
+        let body = self.braces(current, open, suffix);
+        docvec![self.a, head, body]
+    }
+
     /// `[a, b]`, `(a, b)`, `exposing (a, b)` and their patterns and types.
     pub fn bracket(&mut self, n: &'a Node, suffix: &[Part]) -> Doc<'a> {
         let outer = self.calls;
@@ -94,7 +133,7 @@ impl<'a> Printer<'a> {
             && items.windows(2).any(|w| {
                 !self.text[w[0].range().1 as usize..w[1].range().0 as usize].contains('\n')
             });
-        let mut shape = Shape {
+        let shape = Shape {
             sep: ',',
             pad: "",
             last: if single { "," } else { "" },
@@ -102,11 +141,27 @@ impl<'a> Printer<'a> {
             force: trailing && !fill,
             fill,
         };
+        let doc = self.comma_seq(opener, &items, close, suffix, shape);
+        if head.is_empty() {
+            doc
+        } else {
+            docvec![a, head, " ", doc]
+        }
+    }
+
+    fn comma_seq(
+        &mut self,
+        opener: Doc<'a>,
+        items: &[&'a Node],
+        close: Token,
+        suffix: &[Part],
+        mut shape: Shape,
+    ) -> Doc<'a> {
         let count = items.len();
         let mut index = 0;
         // a list broken whatever the width ends its last item with `,` too
-        let last_comma = trailing && !shape.fill && shape.last.is_empty();
-        let doc = self.seq(opener, &items, close, suffix, &mut shape, &mut |p, item| {
+        let last_comma = shape.force && shape.last.is_empty();
+        self.seq(opener, items, close, suffix, &mut shape, &mut |p, item| {
             index += 1;
             // a `,` may follow the item when the bracket breaks
             p.tail_inline = matches!(
@@ -123,12 +178,7 @@ impl<'a> Printer<'a> {
             }
             // the comma inside the item's group, which then makes room for it
             (p.with_suffix(item, &[Part::Text(",")]), ("", " "))
-        });
-        if head.is_empty() {
-            doc
-        } else {
-            docvec![a, head, " ", doc]
-        }
+        })
     }
 
     /// `{ a = 1; b = 2 }`, `{ ...r; a = 1 }`, `{ a : T | r }`, `{ a; b = p }`.
@@ -245,9 +295,14 @@ impl<'a> Printer<'a> {
             item.sep = sep;
         }
         let dangling = self.comments.leading(close.start);
-        let close = self.tok(close);
-        let suffix = self.suffix(suffix);
-        let close = docvec![a, close, suffix];
+        let close = if close.kind == K::LBrace {
+            // A provider list ends where its block starts. The block prints the brace.
+            a.empty()
+        } else {
+            let close = self.tok(close);
+            let suffix = self.suffix(suffix);
+            docvec![a, close, suffix]
+        };
         if items.is_empty() && after.is_none() && dangling.is_empty() {
             return docvec![a, opener, close];
         }

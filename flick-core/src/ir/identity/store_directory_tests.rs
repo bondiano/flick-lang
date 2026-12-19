@@ -14,6 +14,8 @@ use super::{
     VerifiedObject,
 };
 
+mod quarantine;
+
 /// A directory removed when the test ends.
 struct TempDir(PathBuf);
 
