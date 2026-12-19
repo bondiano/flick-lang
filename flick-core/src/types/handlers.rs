@@ -4,18 +4,23 @@
 //! adding what building it needs.
 
 use crate::types::Elem;
+use std::collections::HashMap;
 use std::mem;
 use std::slice;
 
-use super::Checker;
 use super::effects::Site;
 use super::env::{Form, Found};
-use super::handle::{Handled, arm_pattern, failed_pattern, operation_path};
+use super::gadt::columns::Coverage;
+use super::handle::{
+    Handled, arm_pattern, failed_pattern, operation_path, or_alternatives, unwrap_paren_pattern,
+};
 use super::infer::eff;
-use super::patterns::is_pattern;
+use super::mutation::Binding;
+use super::patterns::{Pat, is_pattern};
 use super::services::Operation;
 use super::ty::{Effects, Norm, Row, Type, Written, without};
 use super::typing::Ref;
+use super::{Checker, Local};
 use crate::diagnostics::{Diagnostic, Edit, codes};
 use crate::iface::{Entity, Namespace};
 use crate::source::{FileId, Span};
@@ -210,7 +215,7 @@ impl Checker<'_> {
             } else if arm_pattern(arm).is_some_and(|p| operation_path(p, self.text).is_some()) {
                 self.unknown_operation_arm(arm, &ty);
             } else {
-                self.error_arm(arm, &raised, &ty, &mut errors);
+                self.error_arm(arm, &raised, &ty, &mut errors, ErrorArmMode::Try);
             }
         }
         if region.is_some() {
@@ -304,53 +309,10 @@ impl Checker<'_> {
         let site = self.cx.stage.site;
         self.sub_row(needed, &rest, site, span, false);
     }
-
-    /// An arm for errors.
-    fn error_arm(&mut self, arm: &Node, raised: &Type, ty: &Type, caught: &mut Caught) {
-        let pattern = arm_pattern(arm).map(|p| failed_pattern(p, self.text).unwrap_or(p));
-        if pattern.is_some_and(catch_all) {
-            // it receives every error the body raises, whatever its uses ask for
-            let every = self.store.fresh_error_row();
-            let errors = Type::app(Type::lang(Lang::Errors), every.clone());
-            let (_, guarded, span) = self.arm(arm, &errors, ty);
-            if self.cx.stage.pure.is_none() {
-                self.sites.push(Site::Expected(errors, Written::default()));
-                self.sub_row(raised, &every, self.sites.len() - 1, span, true);
-            }
-            caught.all |= !guarded;
-            return;
-        }
-        let error = self.fresh();
-        let (pat, guarded, span) = self.arm(arm, &error, ty);
-        let covers = !guarded && self.covers_all(&pat);
-        let error = self.whnf(&error);
-        if let Type::Meta(_) = error {
-            let _ = self.unify(&error, &Type::app(Type::lang(Lang::Errors), raised.clone()));
-            caught.all |= covers;
-            return;
-        }
-        match self.error_label(&error) {
-            Some(label) => {
-                if covers && !caught.handled.iter().any(|(l, _)| *l == label) {
-                    caught.handled.push((label, error));
-                }
-            }
-            None if error == Type::Error => {}
-            None => {
-                let shown = self.show(&error);
-                self.error(
-                    codes::E007,
-                    span,
-                    format!(
-                        "a handler matches errors declared with `type error`, but this pattern has type `{shown}`"
-                    ),
-                );
-            }
-        }
-    }
 }
 
 include!("handlers/catch.rs");
+include!("handlers/errors.rs");
 include!("handlers/layer_run.rs");
 include!("handlers/providing.rs");
 include!("handlers/result.rs");
@@ -390,6 +352,9 @@ impl Checker<'_> {
 #[derive(Default)]
 struct Caught {
     handled: Vec<(Elem, Type)>,
+    /// Prior unguarded patterns per error label, for `FLICK-T010` redundancy
+    /// checks only (separate partial arms still do not merge for row subtraction).
+    prior_rows: HashMap<Elem, (Type, Vec<Vec<Pat>>)>,
     all: bool,
 }
 
@@ -405,3 +370,7 @@ fn catch_all(pattern: &Node) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+#[path = "handlers/tests.rs"]
+mod tests;

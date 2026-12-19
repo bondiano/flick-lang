@@ -463,6 +463,7 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
+codegen/multi_error_or
 codegen/nested_record_update
 codegen/optional_fields_default
 codegen/record_punning

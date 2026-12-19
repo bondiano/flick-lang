@@ -371,3 +371,54 @@ fn a_term_of_an_error_has_the_errors_of_its_row() {
     let of = mono(Type::fun(a_to(Type::con(T, "A")), Stage::Pure, a_to(both)));
     assert!(check(&widen, &of).is_err());
 }
+
+/// Multi-error or-patterns in `try` remove every covered error label, reject
+/// mismatched binder types across alternatives, and reject non-error patterns.
+#[test]
+fn try_multi_error_or_pattern_removes_all_covered_errors() {
+    let body = match_(
+        Term::bool(true),
+        vec![
+            arm(Pat::Lit(Lit::Bool(true)), raise(a_err())),
+            arm(Pat::Wild, raise(b_err())),
+        ],
+    );
+    let wildcard_or = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Wild])),
+        Pat::Con(con("B", "B", 1), Rc::from([Pat::Wild])),
+    ]));
+    let handled = task(Term::Try(
+        Rc::new(body.clone()),
+        Rc::from([arm(wildcard_or, int(0))]),
+    ));
+    assert!(check(&handled, &mono(eff(ty("Int")))).is_ok());
+
+    // `A` carries `Float` while `B` carries `String`: shared binder must fail unification.
+    let mismatched_binder = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Var("msg".into())])),
+        Pat::Con(con("B", "B", 1), Rc::from([Pat::Var("msg".into())])),
+    ]));
+    rejected_by(
+        check(
+            &task(Term::Try(
+                Rc::new(body.clone()),
+                Rc::from([arm(mismatched_binder, int(0))]),
+            )),
+            &mono(eff(ty("Int"))),
+        ),
+        "≡",
+    );
+
+    // A non-error pattern mixed into an error or-pattern is rejected (`FLICK-E007`).
+    let mixed = Pat::Or(Rc::from([
+        Pat::Con(con("A", "A", 1), Rc::from([Pat::Wild])),
+        Pat::Lit(Lit::Int(0)),
+    ]));
+    rejected_by(
+        check(
+            &task(Term::Try(Rc::new(body), Rc::from([arm(mixed, int(0))]))),
+            &mono(eff(ty("Int"))),
+        ),
+        "Try",
+    );
+}

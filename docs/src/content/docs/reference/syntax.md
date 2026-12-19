@@ -1224,6 +1224,10 @@ rest of the list. Or-patterns and guards follow Rust's rules (see [Variants, gua
 most once per pattern or per function's parameters (`FLICK-S012`), and a
 guard `when e` covers the whole arm. A `|` at the start of a line inside an
 arm's pattern continues the or-pattern; after `->` it starts the next arm.
+In `try … with` and `catch`, an or-pattern may also combine distinct
+`type error` constructors (`| NotFound p | Forbidden p -> …`), unifying the
+types of shared binders across alternatives; effect operations cannot be
+combined in an or-pattern (`FLICK-E007`).
 
 ```flick
 # type alias Point = { x : Float; y : Float }

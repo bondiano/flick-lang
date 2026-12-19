@@ -8,6 +8,7 @@ use crate::numeric::Num;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
+use crate::types::handle::failed_pattern;
 use crate::types::{Ref, dict_local};
 
 impl Lower<'_> {
@@ -89,6 +90,9 @@ impl Lower<'_> {
                 Pat::Or(alternatives)
             }
             K::ConPat => {
+                if let Some(inner) = failed_pattern(node, self.text) {
+                    return self.pattern(inner);
+                }
                 let Some(Ref::Constructor(c)) = self.typing.names.get(&node.range()) else {
                     panic!("the checker resolved the constructor pattern");
                 };
