@@ -19,6 +19,7 @@ codegen/numeric_classes
 codegen/orelse
 codegen/call_site
 codegen/eval_order
+codegen/operand_order
 codegen/local_functions
 codegen/local_generic
 codegen/bounded_buffer

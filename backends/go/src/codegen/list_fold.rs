@@ -115,7 +115,7 @@ impl<'a> Gen<'a> {
         }
         let (init_code, xs_code) = match (xs_expr, piped) {
             (Some(xs_e), _) => {
-                let pair = self.ordered_into(&[init_expr, xs_e], &[acc_ty.clone(), None]);
+                let pair = self.ordered_into_spilled(&[init_expr, xs_e], &[acc_ty.clone(), None]);
                 (pair[0], pair[1])
             }
             (None, Some((xs_v, _))) => {

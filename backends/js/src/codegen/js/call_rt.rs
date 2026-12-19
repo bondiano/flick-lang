@@ -23,7 +23,7 @@ impl<'d> Gen<'_, 'd> {
             // `Codec.decode_fln_value schema val`: `val` is a statically-typed pure `Fln.Value`
             ("Codec", "decode_fln_value", [schema, val]) => {
                 let (s_js, v_js) = if piped {
-                    let v = self.ordered(&[val, schema]);
+                    let v = self.ordered_spilled(&[val, schema]);
                     (v[1], v[0])
                 } else {
                     let v = self.ordered(&[schema, val]);
@@ -79,19 +79,19 @@ impl<'d> Gen<'_, 'd> {
                     let v = self.ordered(&[s, start, end]);
                     (v[1], v[2], v[0])
                 } else {
-                    let v = self.ordered(&[start, end, s]);
+                    let v = self.ordered_spilled(&[start, end, s]);
                     (v[0], v[1], v[2])
                 };
                 let method = self.field(str_js, "slice");
                 Some(call(self.a, method, &[start_js, end_js]))
             }
             ("join", [sep, xs]) => {
-                let (sep_js, xs_js) = self.ordered_pair(sep, xs, piped);
+                let (sep_js, xs_js) = self.method_operands(sep, xs, piped);
                 let method = self.field(xs_js, "join");
                 Some(call(self.a, method, &[sep_js]))
             }
             ("contains" | "starts_with" | "ends_with", [needle, s]) => {
-                let (needle_js, s_js) = self.ordered_pair(needle, s, piped);
+                let (needle_js, s_js) = self.method_operands(needle, s, piped);
                 let js_method = match name {
                     "contains" => "includes",
                     "starts_with" => "startsWith",
@@ -114,7 +114,7 @@ impl<'d> Gen<'_, 'd> {
             }
             ("split", [sep, s]) if matches!(&sep.kind, ExprKind::Lit(Lit::String(lit)) if !lit.is_empty()) =>
             {
-                let (sep_js, s_js) = self.ordered_pair(sep, s, piped);
+                let (sep_js, s_js) = self.method_operands(sep, s, piped);
                 let method = self.field(s_js, "split");
                 Some(call(self.a, method, &[sep_js]))
             }
@@ -124,7 +124,7 @@ impl<'d> Gen<'_, 'd> {
                     let v = self.ordered(&[s, pat, rep]);
                     (v[1], v[2], v[0])
                 } else {
-                    let v = self.ordered(&[pat, rep, s]);
+                    let v = self.ordered_spilled(&[pat, rep, s]);
                     (v[0], v[1], v[2])
                 };
                 let method = self.field(str_js, "replaceAll");
@@ -147,15 +147,15 @@ impl<'d> Gen<'_, 'd> {
                     (v[0], v[1], v[2])
                 }
                 (false, true) => {
-                    let v = self.ordered(&[fb, src_e, idx_e]);
+                    let v = self.ordered_spilled(&[fb, src_e, idx_e]);
                     (v[0], v[2], v[1])
                 }
                 (true, false) => {
-                    let v = self.ordered(&[idx_e, src_e, fb]);
+                    let v = self.ordered_spilled(&[idx_e, src_e, fb]);
                     (v[2], v[0], v[1])
                 }
                 (true, true) => {
-                    let v = self.ordered(&[src_e, idx_e, fb]);
+                    let v = self.ordered_spilled(&[src_e, idx_e, fb]);
                     (v[2], v[1], v[0])
                 }
             };
@@ -198,7 +198,7 @@ impl<'d> Gen<'_, 'd> {
         }
         let unboxed = matches!(&val.kind, ExprKind::Local(l) if self.unboxed_options.contains(&names::ident(l)));
         let (fb_js, val_js) = if outer_piped {
-            let v = self.ordered(&[val, fb]);
+            let v = self.ordered_spilled(&[val, fb]);
             (v[1], v[0])
         } else {
             let v = self.ordered(&[fb, val]);
@@ -230,5 +230,16 @@ impl<'d> Gen<'_, 'd> {
             ]
         };
         Js::code(doc, Head::Paren, &[o, fb_js])
+    }
+
+    /// `arg` and `receiver` of a method that reads its receiver first,
+    /// written `f arg receiver`, or `receiver |> f arg` when `piped`.
+    fn method_operands(&mut self, arg: &Expr, receiver: &Expr, piped: bool) -> (Js<'d>, Js<'d>) {
+        if piped {
+            self.ordered_pair(arg, receiver, true)
+        } else {
+            let v = self.ordered_spilled(&[arg, receiver]);
+            (v[0], v[1])
+        }
     }
 }

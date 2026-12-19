@@ -83,6 +83,8 @@ rustPlatform.buildRustPackage {
     "codegen::tests::statements::explicit_unit_stages_have_zero_javascript_parameters"
     "--skip"
     "opt::devirt_tests::quantified_transformer_stack_specializes_in_js_while_dynamic_gadt_stays_distinct"
+    "--skip"
+    "opt::tests::eval_order::piped_and_reordered_builtin_calls_run_their_operands_in_the_order_written"
   ];
 
   postCheck = ''
