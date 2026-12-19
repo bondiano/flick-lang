@@ -96,6 +96,12 @@ fn visit<'a>(
             work.extend(items.iter().rev().map(Work::Visit));
             return Ok(());
         }
+        Pat::As(inner, name) => {
+            sets.push(BTreeSet::from([name.clone()]));
+            work.push(Work::Join(2));
+            work.push(Work::Visit(inner));
+            return Ok(());
+        }
     };
     work.push(Work::Join(children.len()));
     work.extend(children.into_iter().rev().map(Work::Visit));

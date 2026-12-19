@@ -20,10 +20,13 @@ impl Checker<'_> {
         let mut all = false;
         let mut caught = Vec::new();
         for arm in arms {
+            let (core_pat, outer_aliases) = unwrap_as_outer(&arm.pat);
             let mut alts = Vec::new();
-            flatten_or_pats(&arm.pat, &mut alts);
+            flatten_or_pats(core_pat, &mut alts);
             if alts.len() <= 1 {
-                let theta = match alts.first().copied().unwrap_or(&arm.pat) {
+                let head = alts.first().copied().unwrap_or(core_pat);
+                let (head, _) = unwrap_as_outer(head);
+                let theta = match head {
                     Pat::Var(_) | Pat::Wild => {
                         all |= arm.guard.is_none();
                         let row = self.caught_row();
@@ -46,7 +49,15 @@ impl Checker<'_> {
                 self.arm(arm, &theta, t)?;
                 continue;
             }
-            self.multi_error_arm(arm, &alts, t, &mut handled, &mut all, &mut caught)?;
+            self.multi_error_arm(
+                arm,
+                &alts,
+                &outer_aliases,
+                t,
+                &mut handled,
+                &mut all,
+                &mut caught,
+            )?;
         }
         for row in &caught {
             self.within(raised, row)?;
@@ -59,10 +70,12 @@ impl Checker<'_> {
         Ok((rest, caught))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn multi_error_arm(
         &mut self,
         arm: &Arm,
         alts: &[&Pat],
+        outer_aliases: &[&Name],
         t: &Type,
         handled: &mut Row,
         all: &mut bool,
@@ -72,7 +85,8 @@ impl Checker<'_> {
         let mut groups: BTreeMap<Path, (Type, Vec<&Pat>)> = BTreeMap::new();
         let mut arm_all = false;
         for &alt in alts {
-            let theta = match alt {
+            let (head, _) = unwrap_as_outer(alt);
+            let theta = match head {
                 Pat::Var(_) | Pat::Wild => {
                     arm_all = true;
                     let row = self.caught_row();
@@ -119,7 +133,31 @@ impl Checker<'_> {
                 }
             }
         }
-        self.arm_with_bound(arm, bound.unwrap_or_default(), t)?;
+        let mut all_bound = bound.unwrap_or_default();
+        if !outer_aliases.is_empty() {
+            let alias_ty = if arm_all {
+                let row = self.caught_row();
+                caught.push(row.clone());
+                Type::Errors(row)
+            } else if groups.len() == 1 {
+                groups.values().next().expect("single group").0.clone()
+            } else {
+                let mut row = Row::none();
+                for (e, _) in groups.values() {
+                    if let Some((name, args)) = self.error_of(e) {
+                        row.elems.insert(name, args);
+                    }
+                }
+                Type::Errors(row)
+            };
+            for &alias in outer_aliases {
+                if all_bound.iter().any(|(n, _)| n == alias) {
+                    return error("Pattern", format!("`{alias}` is bound twice"));
+                }
+                all_bound.push((alias.clone(), alias_ty.clone()));
+            }
+        }
+        self.arm_with_bound(arm, all_bound, t)?;
         if arm.guard.is_none() {
             *all |= arm_all;
             for (_, (e, pats)) in groups {
@@ -132,6 +170,17 @@ impl Checker<'_> {
         }
         Ok(())
     }
+}
+
+/// Peels outer `Pat::As` wrappers, returning `(inner, aliases)` inner-to-outer.
+fn unwrap_as_outer(mut p: &Pat) -> (&Pat, Vec<&Name>) {
+    let mut aliases = Vec::new();
+    while let Pat::As(inner, name) = p {
+        aliases.push(name);
+        p = inner;
+    }
+    aliases.reverse();
+    (p, aliases)
 }
 
 /// Flattens nested `Pat::Or` alternatives into `out`.

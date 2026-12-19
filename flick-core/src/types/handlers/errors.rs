@@ -16,12 +16,19 @@ impl Checker<'_> {
             return;
         };
         let outer = failed_pattern(raw_pattern, self.text).unwrap_or(raw_pattern);
-        let alts = or_alternatives(outer);
+        let (core_pat, outer_aliases) = unwrap_as_outer(outer);
+        let alts = or_alternatives(core_pat);
         if alts.len() <= 1 {
             self.single_error_arm(arm, outer, raised, ty, caught);
             return;
         }
-        self.multi_error_arm(arm, (raw_pattern, &alts), (raised, ty), caught, mode);
+        self.multi_error_arm(
+            arm,
+            (raw_pattern, &alts, &outer_aliases),
+            (raised, ty),
+            caught,
+            mode,
+        );
     }
 
     fn single_error_arm(
@@ -82,12 +89,13 @@ impl Checker<'_> {
     fn multi_error_arm(
         &mut self,
         arm: &Node,
-        (raw_pattern, alts): (&Node, &[&Node]),
+        (raw_pattern, alts, outer_aliases): (&Node, &[&Node], &[&Node]),
         (raised, ty): (&Type, &Type),
         caught: &mut Caught,
         mode: ErrorArmMode,
     ) {
         let mark = self.cx.locals.len();
+        let checks_mark = self.cx.ownership.checks.len();
         let erased_arm = mem::replace(&mut self.cx.erased.match_arm, false);
         let frame = self.enter_arm();
         let mut rows = self.error_rows.take();
@@ -162,6 +170,28 @@ impl Checker<'_> {
                 first_valid_end = Some(self.cx.locals.len());
             }
             outcomes.push(outcome);
+        }
+
+        if !outer_aliases.is_empty() {
+            self.suppress_as_pattern_discards(checks_mark);
+            let alias_ty =
+                self.multi_error_alias_type(&outcomes, outer_aliases[0], &mut catch_all_rows);
+            let inner_end = self.cx.locals.len();
+            for &alias in outer_aliases {
+                let alias_span = self.span(alias);
+                for i in mark..inner_end {
+                    let first = self
+                        .local_binding_span(i)
+                        .unwrap_or_else(|| self.span(raw_pattern));
+                    self.record_use_after_move(
+                        i,
+                        first,
+                        alias_span,
+                        super::ownership::MoveErrorReason::AsPatternAlias,
+                    );
+                }
+                let _ = self.bind_pattern(alias, &alias_ty);
+            }
         }
 
         if erased_arm {
@@ -387,6 +417,41 @@ impl Checker<'_> {
             .entry(label.clone())
             .or_insert_with(|| (error, Vec::new()));
         entry.1.extend(arm_rows);
+    }
+
+    fn multi_error_alias_type(
+        &mut self,
+        outcomes: &[ErrorAltOutcome],
+        alias: &Node,
+        catch_all_rows: &mut Vec<(Type, Span)>,
+    ) -> Type {
+        let mut entries: Vec<(Elem, Type)> = Vec::new();
+        for outcome in outcomes {
+            match outcome {
+                ErrorAltOutcome::CatchAll { .. } => {
+                    let every = self.store.fresh_error_row();
+                    catch_all_rows.push((every.clone(), self.span(alias)));
+                    return Type::app(Type::lang(Lang::Errors), every);
+                }
+                ErrorAltOutcome::Pattern { ty, .. } => {
+                    let resolved = self.whnf(ty);
+                    if let Some(label) = self.error_label(&resolved)
+                        && !entries.iter().any(|(l, _)| l == &label)
+                    {
+                        entries.push((label, resolved));
+                    }
+                }
+                ErrorAltOutcome::Invalid => {}
+            }
+        }
+        if entries.len() == 1 {
+            return entries.remove(0).1;
+        }
+        if entries.is_empty() {
+            return Type::Error;
+        }
+        Row::sort_entries(&mut entries);
+        Type::app(Type::lang(Lang::Errors), Type::Row(Row::closed(entries)))
     }
 }
 

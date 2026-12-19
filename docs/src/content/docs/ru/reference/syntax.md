@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "a1cbac5b4ce23b1e"
+source_hash: "fdbb694ba92799c9"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -1255,7 +1255,8 @@ let deploy =
 ## Образцы
 
 ```text
-or_pattern   = pattern { "|" pattern }
+or_pattern   = as_pattern { "|" as_pattern }
+as_pattern   = pattern { "as" name }
 pattern      = Con { "." Con } { atom_pattern } | atom_pattern
 atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" | "false"
              | "()" | "(" or_pattern ")" | "(" or_pattern ":" type ")"
@@ -1264,6 +1265,15 @@ atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" |
 list_item    = or_pattern | "..." (name | "_")
              | "{" field ["=" or_pattern] { ";" | line break … } "}"
 ```
+
+As-образец `p as x` сопоставляет `p` и одновременно связывает `x` со всем
+совпавшим значением без повторного вычисления разбираемого выражения.
+Оператор `as` связывает сильнее `|` и слабее применения конструктора:
+`Some x as opt` читается как `(Some x) as opt`, `A | B as x` — как
+`A | (B as x)`, а `(A | B) as x` связывает весь or-образец. В `let`,
+`let ... else`, `let assert`, `do` и `for` верхнеуровневый `as`-образец
+работает напрямую (`let Some x as opt = …`), а в параметрах `fun` его нужно
+заключать в скобки так же, как конструкторы (`fun (Some x as opt) -> …`).
 
 Поле образца записи без `= pattern` связывает переменную с именем поля.
 `...rest` может стоять только последним в образце списка и связывает

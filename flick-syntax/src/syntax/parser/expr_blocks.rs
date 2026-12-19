@@ -104,7 +104,7 @@ fn for_clause(p: &mut Parser) {
         K::LetKw => decl::let_decl(p),
         _ => {
             let m = p.start();
-            pattern::pattern(p);
+            pattern::as_pattern(p);
             p.expect(K::LArrow);
             expr(p);
             p.complete(m, K::BindStmt);
@@ -142,7 +142,7 @@ fn do_stmt(p: &mut Parser) {
 
 fn bind_stmt(p: &mut Parser) -> Done {
     let m = p.start();
-    pattern::pattern(p);
+    pattern::as_pattern(p);
     p.expect(K::LArrow);
     expr(p);
     p.complete(m, K::BindStmt)
@@ -191,6 +191,7 @@ pub(super) fn pattern_arrow_ahead(p: &Parser, start: usize, mode: ArrowPatternMo
             | K::Con
             | K::Dot
             | K::Underscore
+            | K::AsKw
             | K::Number
             | K::BigInt
             | K::String

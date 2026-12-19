@@ -12,7 +12,8 @@ use super::effects::Site;
 use super::env::{Form, Found};
 use super::gadt::columns::Coverage;
 use super::handle::{
-    Handled, arm_pattern, failed_pattern, operation_path, or_alternatives, unwrap_paren_pattern,
+    Handled, arm_pattern, failed_pattern, operation_path, or_alternatives, unwrap_as_outer,
+    unwrap_paren_pattern,
 };
 use super::infer::eff;
 use super::mutation::Binding;
@@ -363,7 +364,7 @@ struct Caught {
 fn catch_all(pattern: &Node) -> bool {
     match pattern.kind {
         K::VarPat | K::WildcardPat => true,
-        K::ParenPat | K::AnnotPat => pattern
+        K::ParenPat | K::AnnotPat | K::AsPat => pattern
             .nodes()
             .find(|n| is_pattern(n.kind))
             .is_some_and(catch_all),

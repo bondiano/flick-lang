@@ -13,8 +13,8 @@ use super::layout::{
     OBJ_TAGGED, OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
 };
 use super::patterns::{
-    BasePlace, CompiledConRep, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc, Work, actual,
-    tagged, tagged_fields_info,
+    BasePlace, CompiledConRep, CompiledFlatCon, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc,
+    Work, actual, tagged, tagged_fields_info,
 };
 use super::val::FlatVal;
 use crate::accounting::FuelCounter;
@@ -102,33 +102,48 @@ pub(super) fn check<'p>(
                 }
                 CompiledConRep::Tagged => {}
             }
-            let (source, tag, ord, len) = tagged(flat, root, place, "constructor")?;
-            charge(
-                fuel,
-                con.tag_cost
-                    .saturating_add(tag.byte_len())
-                    .saturating_add(2),
-            )?;
-            if tag != con.tag {
-                return Ok(false);
-            }
-            layout(items.len(), len)?;
-            let actual_dicts = len - ord;
-            if ord != con.arity || actual_dicts != con.dicts {
-                return Err(Error::PatternEvidenceLayout {
-                    expected_fields: con.arity,
-                    actual_fields: ord,
-                    expected_dicts: con.dicts,
-                    actual_dicts,
-                });
-            }
-            tagged_children(items, source, place, 0, fuel, work)?;
-            Ok(true)
+            check_tagged_con(flat, root, con, items, place, fuel, work)
         }
-        CompiledFlatPat::Wild | CompiledFlatPat::Bind(_) | CompiledFlatPat::Or(_) => {
+        CompiledFlatPat::Wild
+        | CompiledFlatPat::Bind(_)
+        | CompiledFlatPat::Or(_)
+        | CompiledFlatPat::As(..) => {
             unreachable!("selection-only forms")
         }
     }
+}
+
+fn check_tagged_con<'p>(
+    flat: &FlatHeap,
+    root: FlatVal,
+    con: &CompiledFlatCon,
+    items: &'p [CompiledFlatPat],
+    place: &Place,
+    fuel: &mut u64,
+    work: &mut Vec<Work<'p>>,
+) -> Result<bool, Error> {
+    let (source, tag, ord, len) = tagged(flat, root, place, "constructor")?;
+    charge(
+        fuel,
+        con.tag_cost
+            .saturating_add(tag.byte_len())
+            .saturating_add(2),
+    )?;
+    if tag != con.tag {
+        return Ok(false);
+    }
+    layout(items.len(), len)?;
+    let actual_dicts = len - ord;
+    if ord != con.arity || actual_dicts != con.dicts {
+        return Err(Error::PatternEvidenceLayout {
+            expected_fields: con.arity,
+            actual_fields: ord,
+            expected_dicts: con.dicts,
+            actual_dicts,
+        });
+    }
+    tagged_children(items, source, place, 0, fuel, work)?;
+    Ok(true)
 }
 
 fn layout(expected: usize, actual: usize) -> Result<(), Error> {

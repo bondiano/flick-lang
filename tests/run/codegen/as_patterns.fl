@@ -1,0 +1,124 @@
+// Runtime behavior of as-patterns (`p as x`), including single scrutinee evaluation (#2280).
+module App.Main exposing (..)
+
+import Console
+import Host
+import Ref
+
+type Pair = Both Int Int | One Int
+
+type error NotFound = NotFound String
+
+type error Timeout = Timeout Int
+
+type alias User = { id : Int; name : String }
+
+fail_err : Bool ->{; NotFound, Timeout} Int
+let fail_err flag = if flag then Fail.fail (NotFound "missing") else Fail.fail (Timeout 408)
+
+fail_nf : Unit ->{; NotFound} String
+let fail_nf () =
+  let _ = Fail.fail (NotFound "c")
+  "ok"
+
+run_matches : Unit ->{Host.Console} Unit
+let run_matches () =
+  let r1 =
+    match Some (10, "hi") with
+    | Some ((a, b) as pair) as whole ->
+      let (p0, _) = pair
+      match whole with
+      | Some (c, d) -> show a ++ ":" ++ b ++ ":" ++ show p0 ++ ":" ++ show c ++ ":" ++ d
+      | None -> "bad"
+    | None -> "none"
+  Console.log r1
+
+  let u = { id = 7; name = "ada" }
+  let r2 =
+    match u with
+    | { id } as whole -> show id ++ ":" ++ whole.name
+  Console.log r2
+
+  let r3 =
+    match [1, 2, 3] with
+    | [h, ...t] as whole -> show h ++ ":" ++ show (List.length t) ++ ":" ++ show (List.length whole)
+    | [] -> "empty"
+  Console.log r3
+
+  let r4 =
+    match Both 3 4 with
+    | (Both _ _ | One _) as whole ->
+      match whole with
+      | Both a b -> show (a + b)
+      | One a -> show a
+  let r5 =
+    match One 9 with
+    | Both x _ as whole | One x as whole ->
+      match whole with
+      | Both a b -> show (x + a + b)
+      | One a -> show (x + a)
+  Console.log (r4 ++ "," ++ r5)
+
+run_bindings : Unit ->{Host.Console} Unit
+let run_bindings () =
+  let x as y = 5
+  let (p, q) as tup = (2, 3)
+  let (_, tup1) = tup
+  let Some v as opt = Some 42 else ()
+  let assert Some w as opt2 = opt as "must be Some"
+  let opt2_val = opt2 orelse 0
+  let f = fun ((a, b) as pair) ->
+    let (c, d) = pair
+    a + b + c + d
+  let from_do = do {
+    (k, _) as ok <- Some (11, 22)
+    let (_, j) = ok
+    Some (k + j)
+  }
+  let do_val = from_do orelse 0
+  Console.log (show (x + y + p + q + tup1 + v + w + opt2_val + f (20, 22) + do_val))
+
+  let count = Ref.make 0
+  let next_opt () =
+    let n = Ref.get count + 1
+    Ref.set count n
+    Some (n * 10)
+  let r6 =
+    match next_opt () with
+    | Some n as whole ->
+      match whole with
+      | Some m -> show n ++ ":" ++ show m ++ ":" ++ show (Ref.get count)
+      | None -> "none"
+    | None -> "none"
+  Console.log r6
+
+run_handlers : Unit ->{Host.Console} Unit
+let run_handlers () =
+  let e1 =
+    try
+      let _ = Fail.fail (NotFound "nf")
+      "ok"
+    with
+    | NotFound msg as err ->
+      match err with
+      | NotFound again -> msg ++ "/" ++ again
+  let e2 =
+    try
+      let _ = fail_err false
+      "ok"
+    with
+    | (NotFound _ | Timeout _) as err ->
+      let _ : Errors {NotFound, Timeout} = err
+      "multi"
+  let e3 =
+    fail_nf () catch
+    | NotFound msg as err ->
+      match err with
+      | NotFound again -> msg ++ "=" ++ again
+  Console.log (e1 ++ "|" ++ e2 ++ "|" ++ e3)
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  run_matches ()
+  run_bindings ()
+  run_handlers ()

@@ -424,7 +424,7 @@ fn around(m: &Analyzed, path: &[&Node], text: &str) -> (Vec<Type>, bool) {
             K::TuplePat if i >= 3 && column_group(node) => {
                 return clause_column(m, path[i - 3], node, child.range().0);
             }
-            K::OrPat | K::ParenPat => {
+            K::OrPat | K::ParenPat | K::AsPat => {
                 i -= 1;
                 continue;
             }

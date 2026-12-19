@@ -119,6 +119,7 @@ pub enum CompiledFlatPat {
     Record(Vec<(FieldId, CompiledFlatPat)>),
     Con(CompiledFlatCon, Vec<CompiledFlatPat>),
     Or(Vec<CompiledFlatPat>),
+    As(Box<CompiledFlatPat>, String),
 }
 
 impl CompiledFlatPat {
@@ -164,6 +165,7 @@ impl CompiledFlatPat {
                 )
             }
             Pat::Or(alts) => Self::Or(alts.iter().map(Self::compile).collect()),
+            Pat::As(inner, name) => Self::As(Box::new(Self::compile(inner)), name.clone()),
         }
     }
 }
@@ -403,6 +405,11 @@ fn select<'p>(
                 });
                 work.push(Work::EndOr);
                 work.push(Work::Check(&alternatives[0], place));
+                true
+            }
+            Work::Check(CompiledFlatPat::As(inner, name), place) => {
+                bindings.push((name.as_str(), place.clone()));
+                work.push(Work::Check(inner, place));
                 true
             }
             Work::Check(pat, place) => check(flat, root, pat, &place, fuel, &mut work)?,

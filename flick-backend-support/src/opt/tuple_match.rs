@@ -109,7 +109,9 @@ fn irrefutable(pattern: &Pat) -> bool {
     match pattern {
         Pat::Wild | Pat::Bind(_) => true,
         Pat::Tuple(items) => items.iter().all(irrefutable),
-        Pat::Lit(_) | Pat::List(..) | Pat::Record(_) | Pat::Con(..) | Pat::Or(_) => false,
+        Pat::Lit(_) | Pat::List(..) | Pat::Record(_) | Pat::Con(..) | Pat::Or(_) | Pat::As(..) => {
+            false
+        }
     }
 }
 

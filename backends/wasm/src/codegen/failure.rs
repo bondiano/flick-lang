@@ -208,6 +208,15 @@ impl Body {
                 self.ops([I::I32Const(0), I::End]);
                 Ok(())
             }
+            SpecPat::As(inner, name) => {
+                self.error_pattern(g, inner, error, span)?;
+                let local = *self.names.entry(name.clone()).or_insert_with(|| error);
+                self.ownership.kinds.insert(local, self.local_kind(error));
+                if local != error {
+                    self.ops([I::LocalGet(error), I::LocalSet(local)]);
+                }
+                Ok(())
+            }
             _ => Err(CodegenError::at(span, "unsupported Wasm error pattern")),
         }
     }

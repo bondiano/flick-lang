@@ -81,6 +81,35 @@ pub fn or_alternatives(pattern: &Node) -> Vec<&Node> {
     out
 }
 
+/// Peels outer `ParenPat` and `AsPat` wrappers, returning `(inner, aliases)`
+/// with alias `VarPat` nodes ordered inner-to-outer.
+pub fn unwrap_as_outer(mut pattern: &Node) -> (&Node, Vec<&Node>) {
+    let mut aliases = Vec::new();
+    loop {
+        match pattern.kind {
+            K::ParenPat => {
+                let Some(inner) = pattern.nodes().find(|n| is_pattern(n.kind)) else {
+                    break;
+                };
+                pattern = inner;
+            }
+            K::AsPat => {
+                let mut kids = pattern.nodes().filter(|n| is_pattern(n.kind));
+                let Some(inner) = kids.next() else {
+                    break;
+                };
+                if let Some(alias) = kids.next() {
+                    aliases.push(alias);
+                }
+                pattern = inner;
+            }
+            _ => break,
+        }
+    }
+    aliases.reverse();
+    (pattern, aliases)
+}
+
 /// Unwraps surrounding `ParenPat` wrappers.
 pub fn unwrap_paren_pattern(mut pattern: &Node) -> &Node {
     while pattern.kind == K::ParenPat {

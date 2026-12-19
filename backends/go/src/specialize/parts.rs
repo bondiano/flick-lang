@@ -208,6 +208,7 @@ pub(super) fn spec_pat_to_ir(pat: &SpecPat) -> Pat {
             Pat::Con(ctor.clone(), args.iter().map(spec_pat_to_ir).collect())
         }
         SpecPat::Or(alts) => Pat::Or(alts.iter().map(spec_pat_to_ir).collect()),
+        SpecPat::As(inner, name) => Pat::As(Box::new(spec_pat_to_ir(inner)), name.clone()),
     }
 }
 

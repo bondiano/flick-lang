@@ -37,6 +37,7 @@ codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
 codegen/apply_order
+codegen/as_patterns
 codegen/applicative_do
 codegen/bare_not
 codegen/call_site
