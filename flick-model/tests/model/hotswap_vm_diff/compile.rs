@@ -14,6 +14,7 @@ use flick_model::hotswap::{MigrationBatch, ModuleDef};
 use flick_model::syntax::{Const, Head, Lit, Pat, Prim, Term};
 use flick_vm::session::{MigrationBatchRequest, StateMigration};
 
+use super::free_vars::free_vars_in;
 use super::types::{convert_type, path_to_name};
 
 struct MiniCompiler {
@@ -79,62 +80,6 @@ impl MiniCompiler {
             },
         );
         id
-    }
-
-    fn free_vars_in(term: &Term, bound: &BTreeSet<String>, out: &mut BTreeSet<String>) {
-        match term {
-            Term::Var(v) => {
-                if !bound.contains(v.as_ref()) {
-                    out.insert(v.to_string());
-                }
-            }
-            Term::Lam(p, body) => {
-                let mut inner = bound.clone();
-                inner.insert(p.to_string());
-                Self::free_vars_in(body, &inner, out);
-            }
-            Term::App(f, a) => {
-                Self::free_vars_in(f, bound, out);
-                Self::free_vars_in(a, bound, out);
-            }
-            Term::Let(x, _, rhs, body) => {
-                Self::free_vars_in(rhs, bound, out);
-                let mut inner = bound.clone();
-                inner.insert(x.to_string());
-                Self::free_vars_in(body, &inner, out);
-            }
-            Term::LetRec(f, _, rhs, body) => {
-                let mut inner = bound.clone();
-                inner.insert(f.to_string());
-                Self::free_vars_in(rhs, &inner, out);
-                Self::free_vars_in(body, &inner, out);
-            }
-            Term::Tuple(es) => {
-                for e in es.iter() {
-                    Self::free_vars_in(e, bound, out);
-                }
-            }
-            Term::Record(fs) => {
-                for (_, e) in fs.iter() {
-                    Self::free_vars_in(e, bound, out);
-                }
-            }
-            Term::Match(scrut, arms) => {
-                Self::free_vars_in(scrut, bound, out);
-                for arm in arms.iter() {
-                    let mut inner = bound.clone();
-                    collect_pat_vars(&arm.pat, &mut inner);
-                    Self::free_vars_in(&arm.body, &inner, out);
-                }
-            }
-            Term::Apply(_, args) => {
-                for arg in args.iter() {
-                    Self::free_vars_in(arg, bound, out);
-                }
-            }
-            Term::Lit(_) | Term::Global(_) | Term::Loc(_) | Term::Die(_) => {}
-            other => panic!("unexpected term in free_vars_in: {other:?}"),
-        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -296,7 +241,7 @@ impl MiniCompiler {
                 let mut bound = BTreeSet::new();
                 bound.insert(param.to_string());
                 let mut fvs = BTreeSet::new();
-                Self::free_vars_in(body, &bound, &mut fvs);
+                free_vars_in(body, &bound, &mut fvs);
                 let captured_names: Vec<String> = fvs.into_iter().collect();
                 let mut capture_locals = Vec::with_capacity(captured_names.len());
                 for name in &captured_names {
@@ -394,7 +339,10 @@ impl MiniCompiler {
                 *next_local += 1;
                 instrs.push(Instruction::Let {
                     binding: dst,
-                    value: Operation::Record { fields: ir_fields },
+                    value: Operation::Record {
+                        fields: ir_fields,
+                        rep: ValueRep::Cell,
+                    },
                 });
                 dst
             }
@@ -437,21 +385,6 @@ impl MiniCompiler {
             }
             other => panic!("unsupported model term in hot-swap diff test: {other:?}"),
         }
-    }
-}
-
-fn collect_pat_vars(pat: &Pat, out: &mut BTreeSet<String>) {
-    match pat {
-        Pat::Var(v) => {
-            out.insert(v.to_string());
-        }
-        Pat::Tuple(ps) => {
-            for p in ps.iter() {
-                collect_pat_vars(p, out);
-            }
-        }
-        Pat::Wild | Pat::Lit(_) => {}
-        other => panic!("unexpected pattern in hot-swap diff test: {other:?}"),
     }
 }
 

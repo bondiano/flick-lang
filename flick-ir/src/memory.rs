@@ -29,6 +29,8 @@ pub use handlers::{HandlerEffect, HandlerOperation};
 mod intrinsics;
 pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic, LocalArrayIntrinsic};
 mod debug_info;
+mod value_rep;
+pub use value_rep::{CField, CStructField, CStructForm, CStructLayout, CellLayout, ValueRep};
 mod evidence;
 pub use debug_info::{DebugFunction, DebugFunctionKind, DebugInfo, DebugLocal, DebugSite};
 
@@ -130,6 +132,10 @@ pub struct Program {
         with = "op_metadata_serde"
     )]
     pub op_ownership: BTreeMap<(CodeId, usize), OwnershipEvidence>,
+    /// C layouts of the plain-data `@c "struct"` values, indexed by
+    /// [`ValueRep::CStruct`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub c_structs: Vec<CStructLayout>,
     /// Optional source names for a debugger; see [`DebugInfo`].
     #[serde(default, skip_serializing_if = "DebugInfo::is_empty")]
     pub debug: DebugInfo,
@@ -172,45 +178,6 @@ impl DictionaryEntry {
     }
 }
 
-/// Target-independent representation of a memory-IR value.
-///
-/// `Cell` is a heap-allocated reference-counted cell (or immediate scalar).
-/// `Aggregate` is a flat by-value aggregate whose ownership is the multiset
-/// of its boxed fields (`0` for immediate aggregates) and which has no heap
-/// cell identity of its own, so it can never be a `DropReuse` or `Reuse*`
-/// candidate.
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-pub enum ValueRep {
-    #[default]
-    Cell,
-    Aggregate,
-}
-
-impl ValueRep {
-    pub fn is_cell(&self) -> bool {
-        matches!(self, Self::Cell)
-    }
-
-    pub fn is_aggregate(&self) -> bool {
-        matches!(self, Self::Aggregate)
-    }
-}
-
-/// Target-independent heap-cell layout compatibility descriptor.
-///
-/// Distinguishes typed heap cells that share the same logical field count
-/// while having incompatible storage layouts (for example, different inline vs.
-/// boxed field shapes or alignment requirements) without committing to a
-/// specific target ABI.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct CellLayout {
-    pub capacity: usize,
-    pub align: u32,
-    pub ownership: String,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Operation {
     /// Strings and arbitrary-sized integers allocate; other literals are immediate.
@@ -245,6 +212,8 @@ pub enum Operation {
     /// Canonical UTF-16 label order after source-order field evaluation.
     Record {
         fields: Vec<(String, Local)>,
+        #[serde(default, skip_serializing_if = "ValueRep::is_cell")]
+        rep: ValueRep,
     },
     /// Like Project, borrows its receiver and returns an owned field token.
     Field {
@@ -523,6 +492,7 @@ mod tests {
 
     include!("memory/validation_tests.rs");
     include!("memory/aggregate_tests.rs");
+    include!("memory/c_struct_tests.rs");
     include!("memory/serialization_tests.rs");
     include!("memory/serialization_cli_tests.rs");
 }

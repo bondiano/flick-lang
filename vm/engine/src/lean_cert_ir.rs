@@ -6,6 +6,7 @@
 //! `IntrinsicKind`. Both sides of a certificate number identities through one
 //! [`LeanIds`], so the program and its bytecode name every identity alike.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Write as _};
 
@@ -265,7 +266,7 @@ impl LeanIds {
             Operation::Project { object, field, rep } => {
                 format!(".project {object} {field} {}", value_rep(*rep))
             }
-            Operation::Record { fields } => format!(".record {}", self.labelled(fields)),
+            Operation::Record { fields, .. } => format!(".record {}", self.labelled(fields)),
             Operation::Field { object, field } => {
                 format!(".field {object} {}", self.id(field.as_str()))
             }
@@ -460,10 +461,11 @@ pub(super) fn int(value: impl Display) -> String {
     }
 }
 
-pub(super) const fn value_rep(rep: ValueRep) -> &'static str {
+pub(super) fn value_rep(rep: ValueRep) -> Cow<'static, str> {
     match rep {
-        ValueRep::Cell => ".cell",
-        ValueRep::Aggregate => ".aggregate",
+        ValueRep::Cell => ".cell".into(),
+        ValueRep::Aggregate => ".aggregate".into(),
+        ValueRep::CStruct(index) => format!("(.cStruct {index})").into(),
     }
 }
 

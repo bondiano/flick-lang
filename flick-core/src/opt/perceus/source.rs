@@ -11,6 +11,8 @@ mod app_fail;
 mod c_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod c_abi_call;
+#[cfg(not(target_arch = "wasm32"))]
+mod c_structs;
 mod cli;
 mod code_builder;
 pub use aggregates::{AggregatePolicy, FallbackTarget};
@@ -340,33 +342,6 @@ pub fn lower_roots_with_aggregates<'a>(
     )
 }
 
-/// [`lower_roots_with_aggregates`] for native `flick/vm` execution, lowering
-/// user C `foreign` bindings (`from "<library>" "<symbol>"`) with populated
-/// [`flick_ir::memory::CCallAbi`] descriptors while keeping `flick:*` closed.
-pub fn lower_roots_for_vm<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-    module_dirs: BTreeMap<String, String>,
-    aggregates: AggregatePolicy,
-    allow_native_c_ffi: bool,
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        false,
-        false,
-        allow_native_c_ffi,
-        true,
-        module_dirs,
-        BTreeSet::new(),
-        aggregates,
-    )
-}
-
 /// [`lower_roots_with_declarations`] with FBIP reuse disabled (pure `dup`/`drop`
 /// baseline for measuring allocations and comparing reused vs non-reused execution).
 pub fn lower_roots_with_declarations_without_reuse<'a>(
@@ -534,6 +509,15 @@ fn lower_in<'a>(
             }
         }
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    let (c_structs, c_layouts) = c_structs::CStructs::plan(
+        allow_native_c_ffi,
+        &c_catalog,
+        declarations.as_ref(),
+        &module_dirs,
+    );
+    #[cfg(target_arch = "wasm32")]
+    let c_layouts = Vec::new();
     let bridge_families = if allow_foreign_bridge {
         foreign_bridge::detect_families(&sources, roots)
     } else {
@@ -547,6 +531,8 @@ fn lower_in<'a>(
         stdlib_foreign_only,
         #[cfg(not(target_arch = "wasm32"))]
         allow_native_c_ffi,
+        #[cfg(not(target_arch = "wasm32"))]
+        c_structs,
         enable_reuse,
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
@@ -560,7 +546,10 @@ fn lower_in<'a>(
         initializers: HashMap::new(),
         queued_globals: HashSet::new(),
         pending_globals: VecDeque::new(),
-        program: Program::default(),
+        program: Program {
+            c_structs: c_layouts,
+            ..Program::default()
+        },
         next: 0,
         loop_counter: 0,
         iterable_loops: HashMap::new(),
@@ -596,6 +585,8 @@ struct Lower<'a> {
     stdlib_foreign_only: bool,
     #[cfg(not(target_arch = "wasm32"))]
     allow_native_c_ffi: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    c_structs: c_structs::CStructs,
     enable_reuse: bool,
     aggregates: AggregatePolicy,
     #[cfg(not(target_arch = "wasm32"))]
@@ -625,6 +616,7 @@ struct Lower<'a> {
 
 use code_builder::{Code, SpannedBlock, SpannedFunction};
 use helpers::{abstract_params, dictionary, foreign_intrinsic, kept_for_call, lookup};
+include!("source/vm_roots.rs");
 include!("source/global_lowering.rs");
 include!("source/expression_lowering.rs");
 include!("source/saturated_intrinsics.rs");

@@ -216,8 +216,7 @@ fn lookalike_selector(kind: u8) -> Program {
                 bind(
                     3,
                     Operation::Record {
-                        fields: vec![("selected".into(), 2)],
-                    },
+                        fields: vec![("selected".into(), 2)], rep: ValueRep::Cell },
                 ),
             ],
             3,

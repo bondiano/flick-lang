@@ -132,6 +132,7 @@ fn http_bind_close_program() -> Program {
                             ("host".to_owned(), 0),
                             ("port".to_owned(), 1),
                         ],
+                        rep: ValueRep::Cell,
                     },
                 ),
                 let_(4, Operation::Literal(Lit::Unit)),

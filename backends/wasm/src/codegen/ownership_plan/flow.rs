@@ -76,7 +76,10 @@ impl Graph {
                     .iter()
                     .map(|(name, value)| Ok((name.clone(), self.expr(value, env)?)))
                     .collect::<Result<_>>()?;
-                self.emit(Operation::Record { fields })
+                self.emit(Operation::Record {
+                    fields,
+                    rep: ValueRep::Cell,
+                })
             }
             E::FieldByLabel { record, label } | E::FieldOffset { record, label, .. } => {
                 let object = self.expr(record, env)?;

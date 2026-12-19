@@ -304,6 +304,7 @@ fn engine_construct_match_record_field_fieldslot_zero_string_allocs() {
                     2,
                     Operation::Record {
                         fields: vec![("x".into(), 0), ("y".into(), 1)],
+                        rep: ValueRep::Cell,
                     },
                 ),
                 let_op(

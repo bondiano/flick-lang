@@ -138,6 +138,16 @@ impl Lower<'_> {
         block: &mut Code,
         span: Span,
     ) -> Result<Local, LowerError> {
+        // a record built right inside its C struct's constructor is the C struct
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(rep) = self.c_structs.record_rep(&con.module, &con.ty)
+            && let ExprKind::App { func, arg, .. } = &expr.kind
+            && matches!(func.kind, ExprKind::Con(_))
+            && let ExprKind::Record(fields) = &arg.kind
+        {
+            let record = self.record(fields, rep, env, block, arg.span)?;
+            return self.constructor(con, vec![record], expr.ty.as_ref(), block, span);
+        }
         let mut dicts = Vec::with_capacity(con.dicts);
         let mut args = Vec::with_capacity(con.arity);
         let box_gadt_fields = con.dicts > 0 && !self.current_in_fallback;
@@ -285,5 +295,23 @@ impl Lower<'_> {
             args.push(self.expr(arg_expr, env, block)?);
         }
         block.emit(Operation::Intrinsic { kind, args }, span)
+    }
+
+    /// A record literal: fields evaluated in written order, stored in
+    /// canonical label order.
+    pub(super) fn record(
+        &mut self,
+        fields: &[(String, Expr)],
+        rep: ValueRep,
+        env: &Env,
+        block: &mut Code,
+        span: Span,
+    ) -> Result<Local, LowerError> {
+        let mut fields: Vec<(String, _)> = fields
+            .iter()
+            .map(|(label, value)| Ok((label.clone(), self.expr(value, env, block)?)))
+            .collect::<Result<_, LowerError>>()?;
+        flick_ir::sort_by_utf16(&mut fields, |f| &f.0);
+        block.emit(Operation::Record { fields, rep }, span)
     }
 }

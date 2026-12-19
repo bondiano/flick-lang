@@ -42,6 +42,11 @@ impl<'a> CTypeCatalog<'a> {
         }
         Self { types, records }
     }
+
+    /// The declared types, in name order.
+    pub(super) fn type_names(&self) -> impl Iterator<Item = &Name> {
+        self.types.keys()
+    }
 }
 
 const MAX_C_TYPE_DEPTH: usize = 32;
@@ -54,6 +59,11 @@ pub(super) struct CAbiResolver<'a, 'b> {
 }
 
 impl CAbiResolver<'_, '_> {
+    /// Whether `module.name` is declared `@c "struct"`.
+    pub(super) fn is_c_struct(&self, module: &str, name: &str) -> bool {
+        self.c_form_of(module, name) == Some(CAttrForm::Struct)
+    }
+
     fn c_form_of(&self, module: &str, name: &str) -> Option<CAttrForm> {
         if let Some(decl) = self.catalog.types.get(&Name::new(module, name)) {
             for form in &decl.foreign_forms {
