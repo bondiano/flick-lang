@@ -442,6 +442,8 @@ fn a_derived_instance_has_its_methods_written_out() {
     );
 }
 
+#[path = "clause_fun_tests.rs"]
+mod clause_fun_tests;
 #[path = "eq_tests.rs"]
 mod eq_tests;
 #[cfg(not(target_arch = "wasm32"))]
