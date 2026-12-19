@@ -442,11 +442,15 @@ fn a_derived_instance_has_its_methods_written_out() {
     );
 }
 
+#[path = "clause_fun_tests.rs"]
+mod clause_fun_tests;
 #[path = "eq_tests.rs"]
 mod eq_tests;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "layout_tests.rs"]
 mod layout_tests;
+#[path = "local_helper_region_tests.rs"]
+mod local_helper_region_tests;
 #[path = "owner_tests.rs"]
 mod owner_tests;
 #[path = "quantified_gadt_tests.rs"]

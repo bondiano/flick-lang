@@ -24,6 +24,8 @@ codegen/local_generic
 codegen/bounded_buffer
 codegen/implicit_regions
 codegen/local_array
+codegen/local_helper_region
+codegen/local_helpers
 codegen/local_row_spread
 codegen/local_state_counter
 codegen/local_state_errors
@@ -154,6 +156,9 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 
+codegen/nested_record_update
+codegen/optional_fields_default
+codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
 codegen/operation_hoist_providers

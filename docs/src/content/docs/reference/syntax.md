@@ -385,8 +385,13 @@ blocks of `task`, `scope`, `provide`, `sql`, `ui`, `rec` and plugins.
    - if the block starts on the same line, it holds one statement; it
      continues on lines indented deeper than the line it started on (and
      deeper than any enclosing brace block), and ends at any other line;
-   - after `then` and `else`, `{` opens a brace block of statements, as after
-     `do` and `loop`; a record there goes in parentheses (`FLICK-T074`).
+   - after `then` and `else`, `{` opens a brace block of statements when it
+     updates `let mut` variables or runs statements, as after `do` and `loop`.
+     Unambiguous record spreads (`{ ...item; done = true }`) and record
+     literals whose labels do not name an in-scope `let mut` variable work
+     directly without parentheses; when a label collides with an in-scope
+     `let mut` variable in a record position, wrap the record in parentheses
+     (`FLICK-T074`).
 3. A line that starts at the block column with an infix operator other than
    `-`, with `|`, `then`, `else`, `with`, `catch`, `where`, or with a closing delimiter
    continues the statement instead of starting a new one. This is what lets
@@ -723,7 +728,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [services] [";" [row]] "}"       // a row of services, and its errors
-slot        = { attr } ["mut" | "atomic"] field ":" type
+slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
 - `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
@@ -935,7 +940,7 @@ atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
 section_op  = "+" | "-" | "*" | "/" | "%" | "**" | "++" | "==" | "!=" | "<" | "<=" | ">" | ">="
 operand     = expr                              // binds tighter than its section_op, which is the root of the expression the missing operand completes
 head_arg    = name | Con | Number | String | "." | "(" { token } ")"   // on the head's line
-record_entry = field "=" block | "..." expr
+record_entry = field "=" block | name | "..." expr
 accessor    = step { step }                     // no space inside
 do_stmt     = bind { "and" bind } | "if" expr | statement
 bind        = or_pattern "<-" expr
@@ -1305,7 +1310,8 @@ of an `instance`, when its variables remain implicitly quantified; it keeps one
 needed by recursion, type shadowing or a comment. Other rewrites are separators that change nothing: `;` between
 statements becomes a line break, and so does `;` between the fields of a
 broken record, a broken bracket gets a trailing `,`, a broken variant list starts with
-`|`, and empty rows of an arrow are dropped, which are the same type:
+`|`, a bare `{ x = x }` field (unqualified, not a reserved keyword, and with no
+comment between `=` and the name) is shortened to `{ x }`, and empty rows of an arrow are dropped, which are the same type:
 `->{none; E}` becomes `->{; E}`, `->{R; none}` becomes `->{R}`, and
 `->{none; none}` becomes `->{}`. `Eff none none a` stays as written. A call
 in parentheses and the same call on a line of its own under the call it is an

@@ -25,7 +25,7 @@ type alias StaticOptions = {
 /// The files below the directory, with the defaults.
 static_options : String -> StaticOptions
 let static_options root = {
-  root = root
+  root
   index = None
   spa = false
   cacheControl = None

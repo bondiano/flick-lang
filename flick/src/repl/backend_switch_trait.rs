@@ -6,8 +6,8 @@ use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
-    SessionPhraseKind,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
+    ReplCompletion, SearchLimit, SessionPhraseKind,
 };
 #[cfg(feature = "vm")]
 use flick_vm::runtime::Runtime;
@@ -390,6 +390,10 @@ impl ReplEngine for SwitchingReplEngine {
 
     fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
         self.active_mut().render_saved_module(module_name)
+    }
+
+    fn promote(&mut self, command: PromoteCommand) -> Result<Promoted, String> {
+        self.active_mut().promote(command)
     }
 
     fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {

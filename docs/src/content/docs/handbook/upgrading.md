@@ -530,9 +530,12 @@ and `loop`, so a branch can assign several variables:
 #   (low, high)
 ```
 
-A record right after `then` or `else` now goes in parentheses,
-`then ({ ...r; done = true })`. Written the old way it is `FLICK-T074`, and
-`flick check --fix --only T074` adds the parentheses.
+Unambiguous record spreads (`then { ...r; done = true }`) and record literals
+whose labels do not name an in-scope `let mut` variable work directly without
+parentheses. When a label collides with an in-scope `let mut` variable in a
+record position, wrap the record in parentheses (`then ({ a = 1; b = 2 })`):
+that case reports `FLICK-T074`, and `flick check --fix --only T074` adds the
+parentheses.
 
 ## Instances belong to one package
 

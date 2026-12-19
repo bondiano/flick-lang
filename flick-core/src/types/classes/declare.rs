@@ -266,7 +266,7 @@ impl<'n> Checker<'_> {
             );
             return false;
         }
-        if Self::structural(&cm, &cn)
+        if (Self::structural(&cm, &cn) || lang::is(Lang::DefaultClass, &cm, &cn))
             && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
         {
             self.diagnostics.push(

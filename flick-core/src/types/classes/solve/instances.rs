@@ -13,7 +13,7 @@ use crate::types::env::Instance;
 use crate::types::ty::Type;
 
 impl Checker<'_> {
-    pub(super) fn structural_quant_conflict(
+    pub(in crate::types::classes) fn structural_quant_conflict(
         &mut self,
         c: &Type,
         class: (&str, &str),

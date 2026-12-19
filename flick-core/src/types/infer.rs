@@ -6,6 +6,7 @@ use std::mem;
 
 use super::Checker;
 use super::convert::is_type;
+use super::local_storage::RegionName;
 use super::regions::Held;
 use super::ty::Type;
 use super::typing::Ref;
@@ -420,7 +421,12 @@ impl<'c> Checker<'c> {
     }
 
     /// A record literal against a record type.
-    fn check_record(&mut self, node: &Node, row: &super::ty::Row, expected: &Type) -> Type {
+    pub(super) fn check_record(
+        &mut self,
+        node: &Node,
+        row: &super::ty::Row,
+        expected: &Type,
+    ) -> Type {
         let row = self.store.zonk_row(row);
         let actual = if let Some(captures) = self.whnf_captured(expected).1 {
             let row = super::ty::Row {
@@ -430,6 +436,7 @@ impl<'c> Checker<'c> {
                     .map(|(n, t)| (n, self.data_field(&t, &captures)))
                     .collect(),
                 tail: row.tail,
+                optional: row.optional,
                 ..super::ty::Row::default()
             };
             // each field holds within the bound where it is checked; the
@@ -653,9 +660,6 @@ impl<'c> Checker<'c> {
             let fits = self.expect(&unit, expected, span);
             self.explain_since(since, expected, keyword, &why);
             if let Some(then) = children.get(1) {
-                if self.record_in_braces(node, then) {
-                    return;
-                }
                 if fits {
                     let since = self.diagnostics.len();
                     self.with_fact(fact, true, |this| this.check(then, &unit));
@@ -674,18 +678,20 @@ impl<'c> Checker<'c> {
         // an inferred `if` takes the type of its `then` branch
         let open = matches!(self.store.resolve(expected), Type::Meta(_));
         if let Some(then) = children.get(1)
-            && !self.record_in_braces(node, then)
+            && self.with_fact(fact, true, |this| {
+                this.check_if_branch(node, then, expected)
+            })
         {
-            self.with_fact(fact, true, |this| this.check(then, expected));
             branch_snaps.push(self.ownership_snapshot());
         }
         for branch in children.iter().skip(2) {
-            if self.record_in_braces(node, branch) {
-                continue;
-            }
             self.ownership_restore(&before);
             let since = self.diagnostics.len();
-            self.with_fact(fact, false, |this| this.check(branch, expected));
+            if !self.with_fact(fact, false, |this| {
+                this.check_if_branch(node, branch, expected)
+            }) {
+                continue;
+            }
             branch_snaps.push(self.ownership_snapshot());
             if open {
                 let then = self.span(children[1]);
@@ -938,41 +944,16 @@ impl<'c> Checker<'c> {
         if inferred && let Some(stage) = stages.last_mut() {
             stage.1 = Self::stage_effects(&inner);
         }
-        if let Some(region) = stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
-            let resolved = self.store.resolve(region);
-            let is_borrow =
-                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
-            let is_enclosing = self
-                .cx
-                .stage
-                .storage
-                .bound
-                .iter()
-                .any(|b| self.store.resolve(b) == resolved);
-            if !is_borrow && !is_enclosing {
-                self.typing
-                    .storage_helpers
-                    .insert(node.range(), self.storage_region_name(&resolved));
-            }
-        } else if let Some(region) = stages.iter().find_map(|(param, _)| {
-            let shape = self.storage_shape(param)?;
-            let region = shape.region()?;
-            let resolved = self.store.resolve(region);
-            let is_borrow =
-                matches!(resolved, Type::Skolem(id) if self.typing.borrow_regions.contains_key(&id));
-            (!is_borrow
-                && !self
-                    .cx
-                    .stage
-                    .storage
-                    .bound
-                    .iter()
-                    .any(|b| self.store.resolve(b) == resolved))
-            .then_some(resolved)
-        }) {
-            self.typing
-                .storage_helpers
-                .insert(node.range(), self.storage_region_name(&region));
+        let regions = match stages.last().and_then(|(_, e)| e.as_ref()?.local_region()) {
+            Some(region) => vec![region.clone()],
+            None => (stages.iter())
+                .filter_map(|(param, _)| self.storage_shape(param)?.region().cloned())
+                .collect(),
+        };
+        if !regions.is_empty() {
+            let enclosing = self.cx.stage.storage.bound.clone();
+            let helper = RegionName::Helper { regions, enclosing };
+            self.cx.region_names.push((node.range(), helper));
         }
         self.cx.regions.defer_owners.pop();
         self.leave_apart();

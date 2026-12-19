@@ -86,7 +86,7 @@ let directory model log selected = ui {
         "People"
         (picker "People" {
           items = people
-          selected = selected
+          selected
           key = fun (user : User) -> user.name
           render_item = fun (user : User) -> text user.name
           on_change =

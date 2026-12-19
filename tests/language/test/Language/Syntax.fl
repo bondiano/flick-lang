@@ -143,7 +143,7 @@ let tests = [
         let log = Ref.make []
         let root = fun (name : String) (city : Option (Option String)) ->
           ignore (noted log name 0)
-          Some { address = Some { city = city } }
+          Some { address = Some { city } }
         let found = (root "found" (Some (Some "Novosibirsk"))).?address.?city
         let unnamed = (root "unnamed" (Some None)).?address.?city
         let missing = (None : Option Pin).?address.?city

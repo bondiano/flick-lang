@@ -208,7 +208,16 @@ fn fln_std_reserved_keywords_match_fln_literals() {
             "fln crate should reject reserved record field `{word}`"
         );
     }
+    for placeholder in ["_0", "_1", "_01", "_255", "_256"] {
+        let doc = format!("{{ {placeholder} = 1 }}");
+        assert!(
+            parse_text("<test>", &doc).is_err(),
+            "fln crate should reject numbered placeholder record field `{placeholder}`"
+        );
+    }
     for allowed in [
+        "_1_value",
+        "value_1",
         "orelse",
         "catch",
         "echo",

@@ -4,15 +4,67 @@
 //! types and lowers each as exactly that function, so the rewrite keeps the
 //! program's meaning; it lengthens the code, so it is never applied unasked.
 
-use super::super::sections::{explicit, inner_owners, nested_function};
+use super::super::sections::{explicit, fun_body_uses, inner_owners, nested_function};
 use super::super::{Ide, tree};
 use super::{Action, edit};
+use crate::diagnostics::codes;
 use crate::source::FileId;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer;
-use crate::types::app_hole;
+use crate::types::{app_hole, format_section_text, section_placeable};
 
 impl Ide<'_> {
+    /// Shorten a `fun` around `offset` to an anonymous or numbered section
+    /// (`(_2 - _1)`, `(if _1 > 0 then _1 else 0)`, `({ ..._1; a = _1.a + 1 })`)
+    /// when `FLICK-T097` does not already offer a canonical quick fix for it.
+    pub(super) fn shorten_to_section(&self, file: FileId, offset: u32) -> Option<Action> {
+        let m = self.module(file)?;
+        let text = self.text(file);
+        let path = tree::path_to(&m.tree, offset);
+        let at = path.iter().rposition(|n| n.kind == K::FunExpr)?;
+        let fun = path[at];
+        let (fun_start, fun_end) = fun.range();
+        let reported = (self.analysis.diagnostics.iter()).any(|d| {
+            d.code == codes::T097
+                && d.span
+                    .is_some_and(|s| s.file == file && s.start <= fun_start && fun_end <= s.end)
+        });
+        if reported || fun.tokens().iter().any(|t| t.kind.is_comment()) {
+            return None;
+        }
+        let (body, uses) = fun_body_uses(fun, text)?;
+        if uses.is_empty()
+            || uses.len() > 2
+            || uses.iter().any(Vec::is_empty)
+            || body.text(text).contains('\n')
+            || uses.iter().flatten().any(|&r| r == body.range())
+        {
+            return None;
+        }
+        let anonymous =
+            uses.len() == 1 && uses[0].len() == 1 && section_placeable(body, uses[0][0], true);
+        if !anonymous
+            && !uses
+                .iter()
+                .flatten()
+                .all(|&r| section_placeable(body, r, false))
+        {
+            return None;
+        }
+        let replacement = format_section_text(text, body, &uses, anonymous);
+        let target = path
+            .get(at.wrapping_sub(1))
+            .copied()
+            .filter(|p| p.kind == K::ParenExpr && p.nodes().count() == 1)
+            .unwrap_or(fun);
+        let (start, end) = target.range();
+        Some(Action {
+            title: format!("shorten to section `{replacement}`"),
+            kind: "refactor.rewrite",
+            edits: vec![edit(file, start, end, replacement)],
+        })
+    }
+
     /// The innermost section or application with a hole around `offset`,
     /// written as a `fun` with parameters no name in scope has.
     pub(super) fn expand_section(&self, file: FileId, offset: u32) -> Option<Action> {

@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, PromoteCommand, Promoted,
+    ReplCompletion, SearchLimit,
 };
 use flick_core::types::show_signature;
 
@@ -434,6 +435,10 @@ impl ReplEngine for BackendReplEngine {
 
     fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
         self.session_lock().render_saved_module(module_name)
+    }
+
+    fn promote(&mut self, command: PromoteCommand) -> Result<Promoted, String> {
+        self.session_lock().promote(command)
     }
 
     fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {

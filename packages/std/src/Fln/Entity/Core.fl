@@ -49,8 +49,8 @@ type ComponentDef a =
 component : String -> Schema a -> ComponentDef a
 let component tag schema =
   ComponentDef {
-    tag = tag
-    schema = schema
+    tag
+    schema
     version = 1
     defaults = []
     unknown_fields = None
@@ -217,7 +217,7 @@ let get_raw tag (ComponentBag m) =
 /// Creates an empty entity with the given `id`.
 entity : String -> Entity
 let entity id =
-  Entity { id = id; name = None; tags = []; components = empty_bag; children = []; extras = [] }
+  Entity { id; name = None; tags = []; components = empty_bag; children = []; extras = [] }
 
 /// Sets an entity's display name.
 with_name : String -> Entity -> Entity

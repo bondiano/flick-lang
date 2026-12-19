@@ -53,6 +53,8 @@ mod store;
 #[cfg(feature = "native-project")]
 mod store_directory;
 #[cfg(feature = "native-project")]
+mod store_layered;
+#[cfg(feature = "native-project")]
 mod types;
 #[cfg(feature = "native-project")]
 pub use action::{
@@ -134,6 +136,8 @@ pub use store::{
 };
 #[cfg(feature = "native-project")]
 pub use store_directory::DirectoryHost;
+#[cfg(feature = "native-project")]
+pub use store_layered::LayeredHost;
 #[cfg(feature = "native-project")]
 pub use types::{
     CanonicalInterface, CanonicalType, NonCanonical, canonical_export,
@@ -254,6 +258,9 @@ mod store_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod store_directory_tests;
+
+#[cfg(all(test, feature = "native-project"))]
+mod store_layered_tests;
 
 #[cfg(all(test, feature = "native-project"))]
 mod manifest_tests;

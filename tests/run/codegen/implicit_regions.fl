@@ -13,7 +13,7 @@ type alias Counter = { mut value : Int }
 type error Full = Full Int
 
 counter : Int ->{mut s} Local s Counter
-let counter value = { value = value }
+let counter value = { value }
 
 increment : Local s Counter ->{mut s} Unit
 let increment c = c.value = c.value + 1

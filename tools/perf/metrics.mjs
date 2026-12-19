@@ -83,13 +83,85 @@ export const budgetOn = (entry, cpu = "") => {
   return own === undefined ? entry : { ...entry, budget: own.budget, runner: model };
 };
 
+/** Performance suites for parallel execution and fast (nightly) vs heavy (weekly) cadence. */
+export const SUITES = {
+  compiler: [
+    "check.corpus",
+    "fmt.corpus",
+    "build.mtl.miss",
+    "build.mtl.emit",
+    "build.mtl.hit",
+    "build.scaling.ratio",
+    "lsp.hover.p95",
+    "lsp.hover_after_edit.p95",
+    "lsp.completion_after_dot.p95",
+    "lsp.hover_after_interface_edit.p95",
+    "lsp.rss.peak",
+    "lsp.soak.rss.growth",
+    "repl.first_eval",
+    "repl.first_eval.cold",
+  ],
+  vm: [
+    "vm.runtime.binary",
+    "vm.dispatch",
+    "vm.plugin.call",
+    "vm.bench.numeric",
+    "vm.bench.numeric.dispatches",
+    "vm.bench.numeric.allocations",
+    "vm.bench.numeric.frames",
+    "vm.bench.numeric.native_calls",
+    "vm.bench.validation",
+    "vm.bench.validation.dispatches",
+    "vm.bench.validation.allocations",
+    "vm.bench.validation.frames",
+    "vm.bench.validation.native_calls",
+    "vm.bench.mtl",
+    "vm.bench.mtl.dispatches",
+    "vm.bench.mtl.allocations",
+    "vm.bench.mtl.frames",
+    "vm.bench.mtl.native_calls",
+  ],
+  load: [
+    "load.json.go.rps",
+    "load.json.go.binary",
+    "load.json.go.rss.peak",
+    "load.json.go.cold_start",
+    "load.json.vm.rps",
+    "load.json.vm.rss.peak",
+    "load.json.vm.cold_start",
+    "load.json.js.rps",
+    "load.json.js.rss.peak",
+    "load.json.js.cold_start",
+    "load.ssr.rps",
+    "load.ssr.rss.peak",
+    "load.ssr.cold_start",
+    "console.go",
+    "console.rt",
+  ],
+  "flick-bench": [
+    "bench.vm.ns_per_instr",
+    "bench.vm.interp.ratio",
+    "bench.vm.native.ratio",
+    "bench.go.ratio",
+    "bench.js.ratio",
+    "bench.vm.dispatches",
+  ],
+};
+
 /** Reports completed metrics even when a later stage failed. Missing metrics fail the run. */
-export const report = (values, budgets, failures = [], cpu = "") => {
+export const report = (values, budgets, failures = [], cpu = "", metricsList = null) => {
+  const selected = metricsList ?? Object.keys(METRICS);
   const rows = [];
   const errors = [...failures];
   const notes = [];
   const table = ["| metric | value | unit | budget |", "|---|---:|---|---:|"];
-  for (const [metric, { unit }] of Object.entries(METRICS)) {
+  for (const metric of selected) {
+    const def = METRICS[metric];
+    if (!def) {
+      errors.push(`unknown metric ${metric}`);
+      continue;
+    }
+    const { unit } = def;
     const value = values[metric];
     const budget = budgets[metric] && budgetOn(budgets[metric], cpu);
     if (budget === undefined) errors.push(`${metric} has no entry in tools/perf/budgets.json`);

@@ -247,7 +247,7 @@ let skip_trivia_with max_depth start =
       && Option.with_default (-1) (String.char_code_at (pos + 1) src) == 10 then
       go (pos + 2) (line + 1) 1 true
     else if ch == 9 then
-      let c = { src = src; len = len; pos = pos; line = line; col = col }
+      let c = { src; len; pos; line; col }
       err_span c (bump c) "tabs are not allowed outside strings and comments; use spaces"
     else if ch == 47
       && pos + 1 < len
@@ -260,14 +260,14 @@ let skip_trivia_with max_depth start =
     else if ch == 47
       && pos + 1 < len
       && Option.with_default (-1) (String.char_code_at (pos + 1) src) == 42 then
-      let c = { src = src; len = len; pos = pos; line = line; col = col }
+      let c = { src; len; pos; line; col }
       match skip_block_comment max_depth c 1 (bump_n 2 c) with
       | Ok next -> go next.pos next.line next.col (saw_nl || next.line > line)
       | Err e -> Err e
     else if pos == start.pos then
       Ok (start, false)
     else
-      Ok ({ src = src; len = len; pos = pos; line = line; col = col }, saw_nl)
+      Ok ({ src; len; pos; line; col }, saw_nl)
   go start.pos start.line start.col false
 
 /// Skips trivia with a block-comment depth limit of 200 and reports whether it crossed a line
@@ -354,8 +354,8 @@ let scan_ident start =
       pos
   let end_pos = go start.pos
   let end_c = {
-    src = src
-    len = len
+    src
+    len
     pos = end_pos
     line = start.line
     col = start.col + (end_pos - start.pos)

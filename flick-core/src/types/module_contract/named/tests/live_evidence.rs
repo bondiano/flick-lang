@@ -29,6 +29,7 @@ fn paired_semantic_label_root_follows_late_solution_but_literal_twin_does_not() 
                         ty: Type::Record(Row {
                             entries: Vec::new(),
                             tail: Some(Box::new(raw.clone())),
+                            optional: None,
                             written: Written::default(),
                         }),
                     }],

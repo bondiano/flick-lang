@@ -234,7 +234,7 @@ let paint_generated model =
     try
       let tokens = highlight m.emitted.code "javascript"
       let dts_tokens = highlight m.emitted.dts "typescript"
-      update model ({ ..._; generated_tokens = tokens; dts_tokens = dts_tokens })
+      update model ({ ..._; generated_tokens = tokens; dts_tokens })
     with
     | JsError failure -> syntax_failure model failure.message
 
@@ -244,7 +244,7 @@ let adopt_source model =
   // A later example selection may not have committed its textarea yet.
   if m.revision == 0 && m.source == first_source m.examples then
     let source = source_value ()
-    if source != m.source then update model ({ ..._; source = source })
+    if source != m.source then update model ({ ..._; source })
 
 paint_selected_test : Atom.Writable Model ->{Atom.Write} Unit
 let paint_selected_test model =
@@ -317,7 +317,7 @@ let refresh model =
         let failing = List.any (_.severity == "error") diagnostics
         let shown = (Atom.current model).tab
         let tab = if failing && shown == Output then Problems else shown
-        update model ({ ..._; checking = false; diagnostics = diagnostics; tab = tab })
+        update model ({ ..._; checking = false; diagnostics; tab })
         mark_diagnostics m.source diagnostics
         let current = Atom.current model
         if wants_code current && not failing && current.emitted_key != emit_key current then
@@ -334,27 +334,31 @@ let autorun model =
     Effect.sleep (Result.with_default Duration.zero (Duration.millis 600))
     rerun model
 
+can_run : Model -> Bool
+let can_run m =
+  not m.running
+    && not m.loading
+    && not m.checking
+    && m.version != ""
+    && m.compile_error == ""
+    && errors m == 0
+
 /// Presses Run for a clean source that has not run yet, unless a tab of the
 /// compiler's output is open; while a run is on, the end of that run asks again.
 rerun : Atom.Writable Model ->{Atom.Write} Unit
 let rerun model =
   let m = Atom.current model
   let fresh = is_stale m
-  let idle = not m.running && not m.checking && not (wants_code m) && m.tab != TestList
-  if m.autorun && fresh && idle && errors m == 0 then notify "fp-run"
+  let idle = can_run m && not (wants_code m) && m.tab != TestList
+  if m.autorun && fresh && idle then
+    update model ({ ..._; silent_run = true })
+    notify "fp-run"
 
 set_run_mode : Atom.Writable Model -> RunMode ->{Atom.Write} Unit
 let set_run_mode model mode =
-  update model ({ ..._; run_mode = mode; tab = Output })
+  update model ({ ..._; run_mode = mode; tab = Output; silent_run = false })
   let cur = Atom.current model
-  let ready_to_run =
-    not cur.running
-      && not cur.loading
-      && not cur.checking
-      && cur.version != ""
-      && cur.compile_error == ""
-      && errors cur == 0
-  if ready_to_run && (cur.autorun || cur.execution.status != "") then notify "fp-run"
+  if can_run cur && (cur.autorun || cur.execution.status != "") then notify "fp-run"
 
 set_test_filter : Atom.Writable Model -> String ->{Atom.Write} Unit
 let set_test_filter model filter =
@@ -436,12 +440,14 @@ let select_test model full_name =
 
 run_all_tests : Atom.Writable Model ->{Atom.Write} Unit
 let run_all_tests model =
-  update model ({ ..._; run_mode = Tests; tab = Output })
+  update model ({ ..._; run_mode = Tests; tab = Output; silent_run = false })
   notify "fp-run"
 
 run_single_test : Atom.Writable Model -> String ->{Atom.Write} Unit
 let run_single_test model full_name =
-  update model ({ ..._; run_mode = Tests; test_filter = full_name; tab = Output })
+  update
+    model
+    ({ ..._; run_mode = Tests; test_filter = full_name; tab = Output; silent_run = false })
   notify "fp-run"
 
 /// Emits the current source for the current profile.
@@ -462,7 +468,7 @@ let emit model =
       update model (fun m -> {
         ...m
         checking = false
-        emitted = emitted
+        emitted
         emitted_key = emit_key m
         diagnostics = emitted.diagnostics
         generated_tokens = []
@@ -491,9 +497,9 @@ let load_compiler model =
         ...m
         loading = false
         checking = true
-        version = version
-        tab = tab
-        offered = offered
+        version
+        tab
+        offered
       })
       adopt_source model
       refresh_editor_ide ()
@@ -545,8 +551,8 @@ let switch_compiler model target =
             ..._
             loading = false
             checking = true
-            version = version
-            offered = offered
+            version
+            offered
           })
         refresh_editor_ide ()
         notify "fp-compile"
@@ -557,7 +563,7 @@ let switch_compiler model target =
 
 edit : Atom.Writable Model -> String ->{Atom.Write} Unit
 let edit model source =
-  update model ({ ..._; source = source; lesson_result = "" })
+  update model ({ ..._; source; lesson_result = "" })
   save_draft source (Atom.current model).packages
   notify "fp-compile"
 
@@ -566,7 +572,7 @@ let edit model source =
 use_packages : Atom.Writable Model -> List String ->{Atom.Write} Unit
 let use_packages model packages =
   select_packages packages
-  update model ({ ..._; packages = packages; ran_source = "" })
+  update model ({ ..._; packages; ran_source = "" })
 
 /// Adds the official package `name` to the selection, or takes it out, and
 /// checks the source again.
@@ -673,7 +679,7 @@ let discard_draft model =
   set_editor_text source
   update model (fun m -> {
     ...m
-    source = source
+    source
     revision = m.revision + 1
     storage_notice = tr m.locale "Draft cleared." "Черновик удалён."
   })
@@ -823,12 +829,15 @@ let run_program model =
     update model (fun m -> {
       ...m
       running = false
+      silent_run = false
       execution = { ...empty_execution; status = "stopped" }
     })
   else
+    let reveal = not m.silent_run
     update model (fun m -> {
       ...m
       running = true
+      silent_run = false
       tab = Output
       execution = empty_execution
       ran_source = m.source
@@ -837,7 +846,7 @@ let run_program model =
       ran_mode = m.run_mode
       ran_filter = m.test_filter
     })
-    reveal_output ()
+    if reveal then reveal_output ()
     let execution =
       try
         let prepared =
@@ -849,7 +858,7 @@ let run_program model =
       with
       | TimeoutError -> { ...empty_execution; status = "timeout" }
       | JsError failure -> { ...empty_execution; status = "failure"; detail = failure.message }
-    update model ({ ..._; running = false; execution = execution })
+    update model ({ ..._; running = false; execution })
     runtime_messages model
     // an edit or mode switch made while this ran waits for its own pause, through a new check
     let current = Atom.current model

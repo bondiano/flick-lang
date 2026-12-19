@@ -196,3 +196,41 @@ test("the tour remembers where you stopped and shows resume progress without a f
   await expect(page.locator(".tour-progress")).toContainText("Вы остановились", { timeout: 30_000 });
   await expect(page.locator(".tour-progress a.lp-cta-tour")).toHaveAttribute("href", "./pipes/");
 });
+
+test("opening and autorunning a tour lesson on a small screen does not scroll down to the sandbox", async ({ page }) => {
+  const entry = shown.find((lesson) => lesson.expect === "run");
+  test.skip(entry === undefined, "no lesson runs");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`/tour/${entry?.id ?? ""}/`);
+  await ready(page);
+  await shows(page, entry as Lesson);
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  // Precondition: the result pane actually lies below the fold on this viewport.
+  const resultTop = await page.locator(".fp-result").evaluate((el) => el.getBoundingClientRect().top);
+  expect(resultTop).toBeGreaterThanOrEqual(844 * 0.6);
+
+  // Editing and letting autorun re-execute also leaves the scroll position alone.
+  await page.locator(".fp-toolbar").scrollIntoViewIfNeeded();
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText('module Main exposing (main)\n\nimport Host\nimport Platform\n\nmain : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line "autorun stay"\n');
+  const editorScroll = await page.evaluate(() => window.scrollY);
+  const resultTopFromEditor = await page.locator(".fp-result").evaluate((el) => el.getBoundingClientRect().top);
+  expect(resultTopFromEditor).toBeGreaterThanOrEqual(844 * 0.6);
+  await expect(page.locator(".fp-output")).toContainText("autorun stay", { timeout: 30_000 });
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => window.scrollY)).toBe(editorScroll);
+
+  // Pressing Run explicitly still reveals the output when it lies below the fold.
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".fp-output")).toContainText("autorun stay", { timeout: 30_000 });
+  await expect.poll(() => page.locator(".fp-result").evaluate((el) => el.getBoundingClientRect().top), { timeout: 5_000 }).toBeLessThan(844 * 0.6);
+
+  // A UI preview lesson autorunning on a small screen also stays at the top of the page.
+  await page.goto("/tour/app-ui/");
+  await ready(page);
+  await expect(page.frameLocator(".fp-frame iframe").locator("#app")).not.toBeEmpty({ timeout: 60_000 });
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});

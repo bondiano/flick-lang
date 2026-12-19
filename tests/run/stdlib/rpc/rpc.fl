@@ -41,8 +41,7 @@ let users = Rpc.group |> Rpc.add get_user |> Rpc.add count_to
 main : Unit ->{Host.Console, Async; AppError} Unit
 let main () =
   let handlers : Handlers none = {
-    get_user = fun id ->
-      if id == 1 then ({ id = 1; name = "Ada" }) else Fail.fail (NotFound { id = id })
+    get_user = fun id -> if id == 1 then ({ id = 1; name = "Ada" }) else Fail.fail (NotFound { id })
     count_to = fun n -> Stream.from_list (List.map Int.to_float (List.range 1 (Int.truncate n + 1)))
   }
   let options = Rpc.defaults

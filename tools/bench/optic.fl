@@ -18,7 +18,7 @@ corner : Optic.Lens Shape Point
 let corner = Optic.make_lens .corner ({ id = _2.id; corner = _1; tags = _2.tags })
 
 x_of : Optic.Lens Point Int
-let x_of = Optic.make_lens .x (fun x p -> { x = x; y = p.y })
+let x_of = Optic.make_lens .x (fun x p -> { x; y = p.y })
 
 corner_x : Optic.Lens Shape Int
 let corner_x = corner |> Optic.compose_lens x_of
@@ -39,7 +39,7 @@ let shapes seed =
   List.map
     (fun i ->
       let x = (i * 1103515245 + seed) % 1000003
-      { id = i; corner = { x = x; y = x % 97 }; tags = [x % 5, x % 7, x % 11] }
+      { id = i; corner = { x; y = x % 97 }; tags = [x % 5, x % 7, x % 11] }
     )
     (List.range 0 size)
 

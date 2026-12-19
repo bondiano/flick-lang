@@ -111,9 +111,9 @@ where lawful Monad Option = {
     interchange = ap_interchange
     map_is_applied = map_is_ap
   }
-  left_identity = left_identity
-  right_identity = right_identity
-  associativity = associativity
-  map_is_flat_map = map_is_flat_map
-  map2_is_flat_map = map2_is_flat_map
+  left_identity
+  right_identity
+  associativity
+  map_is_flat_map
+  map2_is_flat_map
 }

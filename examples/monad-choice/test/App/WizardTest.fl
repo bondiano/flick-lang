@@ -20,7 +20,7 @@ import Ref
 press : String -> Terminal.UserInput
 let press name = {
   input = None
-  key = { name = name; ctrl = false; meta = false; shift = false }
+  key = { name; ctrl = false; meta = false; shift = false }
 }
 
 terminal : Ref (List Terminal.UserInput) -> Layer none none {Tty}

@@ -17,6 +17,7 @@ mod control;
 mod decl;
 mod decl_context;
 mod expr;
+mod expr_blocks;
 mod fragment;
 mod handlers;
 mod holes;
@@ -32,7 +33,6 @@ mod type_let;
 mod types;
 mod use_stmt;
 
-use std::mem;
 use std::num::NonZeroU32;
 
 use SyntaxKind as K;
@@ -168,14 +168,25 @@ struct Rest<'t> {
     stop: fn(&Parser<'t>) -> bool,
 }
 
+/// Per-context parser flags saved and restored by [`Parser::push`] / [`Parser::pop`].
+#[derive(Debug, Clone, Copy, Default)]
+struct ContextFlags {
+    /// `provide e { … }` and `codec e { … }`: `{` ends the head expression.
+    no_brace: bool,
+    /// Inside the RHS of a `do` / `for { … }` binding: `and <pat> <-` starts a parallel binding.
+    in_do_bind: bool,
+    /// Inside inline `for` clauses before `do` / `yield`: `do` ends the `for` header.
+    in_for_head: bool,
+}
+
 pub(crate) struct Parser<'t> {
     text: &'t str,
     file: FileId,
     toks: Vec<Tok>,
     pos: usize,
     events: Vec<Event>,
-    /// Layout context stack: `(ctx, saved_no_brace, innermost_aligned_col)`.
-    ctx: Vec<(Ctx, bool, u32)>,
+    /// Layout context stack: `(ctx, saved_flags, innermost_aligned_col)`.
+    ctx: Vec<(Ctx, ContextFlags, u32)>,
     /// Token whose `Sep::Next` the current block already consumed.
     sep_taken: Option<usize>,
     errors: Vec<Diagnostic>,
@@ -183,8 +194,7 @@ pub(crate) struct Parser<'t> {
     /// The current statement already has a syntax error; later ones in it are
     /// consequences and stay quiet.
     failed: bool,
-    /// `provide e { … }` and `codec e { … }`: `{` ends the head expression.
-    no_brace: bool,
+    flags: ContextFlags,
     type_context: TypeContext,
     /// The heads of plugin blocks the imports so far exposed.
     plugin_heads: Vec<&'t str>,
@@ -238,7 +248,7 @@ impl<'t> Parser<'t> {
             errors: Vec::new(),
             last_error_at: None,
             failed: false,
-            no_brace: false,
+            flags: ContextFlags::default(),
             type_context: TypeContext::Type,
             plugin_heads: Vec::new(),
             catalog,
@@ -302,8 +312,12 @@ impl<'t> Parser<'t> {
             Ctx::Aligned { col } => col,
             Ctx::Inline { .. } | Ctx::Bracket => self.aligned_col(),
         };
-        self.ctx.push((ctx, self.no_brace, aligned));
-        self.no_brace = false;
+        self.ctx.push((ctx, self.flags, aligned));
+        self.flags.no_brace = false;
+        if matches!(ctx, Ctx::Bracket | Ctx::Aligned { .. }) {
+            self.flags.in_do_bind = false;
+            self.flags.in_for_head = false;
+        }
     }
 
     /// Starts a block aligned on the current token, which is its first item.
@@ -313,8 +327,8 @@ impl<'t> Parser<'t> {
     }
 
     fn pop(&mut self) {
-        let (_, no_brace, _) = self.ctx.pop().expect("balanced layout contexts");
-        self.no_brace = no_brace;
+        let (_, saved, _) = self.ctx.pop().expect("balanced layout contexts");
+        self.flags = saved;
     }
 
     /// The current token's column, for blocks that align on it.
@@ -539,94 +553,6 @@ impl<'t> Parser<'t> {
     fn leave(&mut self) {
         self.depth -= 1;
     }
-
-    // ---- blocks ----
-
-    /// Statements separated by line breaks at the block column, or by `;` in
-    /// braces. `glue` lets an item start without a separator (e.g. SQL clauses).
-    fn items(&mut self, item: fn(&mut Self), braces: bool, glue: fn(&Self) -> bool) {
-        self.items_with_stop(item, braces, glue, |_| false);
-    }
-
-    fn items_with_stop(
-        &mut self,
-        item: fn(&mut Self),
-        braces: bool,
-        glue: fn(&Self) -> bool,
-        stop: fn(&Self) -> bool,
-    ) {
-        let rest = Rest {
-            start: self.pos,
-            item,
-            braces,
-            glue,
-            stop,
-        };
-        self.items_from(rest, true);
-    }
-
-    /// The items of `rest` from here; `may_start` when the first needs no
-    /// separator before it. Whether there was one.
-    fn items_from(&mut self, mut rest: Rest<'t>, mut may_start: bool) -> bool {
-        let Rest {
-            item,
-            braces,
-            glue,
-            stop,
-            ..
-        } = rest;
-        let outer_rest = self.rest;
-        let mut any = false;
-        let mut item_failed = false;
-        loop {
-            if braces && self.raw().kind == K::RBrace {
-                break;
-            }
-            if stop(self) {
-                break;
-            }
-            match self.sep() {
-                Some(Sep::End) => break,
-                Some(Sep::Next) => self.sep_taken = Some(self.pos),
-                None if may_start || glue(self) => {}
-                // the closer belongs to an enclosing bracket
-                None if self.raw().kind.is_closer() && self.in_brackets() => break,
-                // a `;` after a block on its own lines ends that block and
-                // separates the items of the braces around it
-                None if !braces && self.raw().kind == K::Semi && self.in_brackets() => break,
-                None => {
-                    if !item_failed {
-                        self.unexpected();
-                    }
-                    self.recover();
-                    continue;
-                }
-            }
-            let before = self.pos;
-            let outer = mem::replace(&mut self.failed, false);
-            rest.start = before;
-            self.rest = Some(rest);
-            item(self);
-            any = true;
-            item_failed = self.failed;
-            self.failed = outer || item_failed;
-            may_start = false;
-            while braces && self.eat(K::Semi) {
-                may_start = true;
-            }
-            if self.pos == before {
-                let t = self.raw();
-                if t.kind == K::Eof || (t.kind.is_closer() && self.in_brackets()) {
-                    break;
-                }
-                let m = self.start();
-                self.bump();
-                self.complete(m, K::Error);
-            }
-        }
-        self.rest = outer_rest;
-        any
-    }
 }
 
 #[cfg(test)]
@@ -639,6 +565,8 @@ mod attr_tests;
 mod branch_tests;
 #[cfg(test)]
 mod clause_tests;
+#[cfg(test)]
+mod contextual_tests;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
@@ -665,6 +593,8 @@ mod plugin_tests;
 mod proof_tests;
 #[cfg(test)]
 mod provide_tests;
+#[cfg(test)]
+mod record_punning_tests;
 #[cfg(test)]
 mod result_tests;
 #[cfg(test)]

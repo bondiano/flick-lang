@@ -32,6 +32,13 @@ A build cut short by a crash or a power loss leaves a miss, never another progra
 
 Every object is checked against its address when it is read. A run that finds one damaged moves it to `cas/v1/quarantine` of the store, where it stays a week for inspection, and fails with `FLICK-P012` naming the object's place and the reason; the next build with `--store` keeps it anew. In a store the process cannot write, the damaged object stays in place and each run fails the same way.
 
+A store can also read from a remote one. Set `FLICK_STORE_REMOTE_POLICY` to the absolute path of an operator-owned JSON file with `endpoint` (HTTPS, or HTTP on 127.0.0.1), `namespace`, an optional `upload` list of object kinds (`interface`, `body`, `artifact`, `manifest`; none by default) and an optional `token_env`, the variable that holds a bearer token. The server keeps objects at `<endpoint>/<namespace>/cas/v1/objects/…`, the places they have in a local store, so a static file server over a store serves reads. An object the local store lacks is fetched, checked against its address and only then kept locally; a damaged, cut short or misdirected answer stays a miss, which `--timings` lists. A build with `--store` sends the remote only the kinds `upload` names, after asking whether it has them. Without the policy, or with `--offline`, nothing is sent. A server that does not answer within five seconds is not asked again in that run, and the build goes on from local inputs. The records of images stay in the local store: a node needs them, and fetches the objects they name.
+
+```json
+{ "endpoint": "https://cache.example.com/flick", "namespace": "team",
+  "upload": ["interface", "body", "artifact", "manifest"], "token_env": "FLICK_STORE_TOKEN" }
+```
+
 ```sh
 flick build --target vm --store ../pins      # main 01010f01…
 flick run --target vm --store ../pins --program 01010f01…
@@ -404,7 +411,7 @@ Untrusted `.fvm` images and Engine bytecode pass structural verification before 
 | Maximum CBOR nesting depth | `MAX_CBOR_DEPTH` | `96` |
 | Maximum CBOR items per section | `MAX_CBOR_ITEMS` | `2_000_000` |
 | Maximum native-code linear-memory arena | `NATIVE_REGION_ARENA_LIMIT` | `64 MiB` (`67_108_864` bytes) |
-| Maximum Engine tail-call arguments / specialized functions | `MAX_TAIL_ARGS` / `MAX_SPEC_FUNCTIONS` | `8` / `256` |
+| Maximum Engine tail-call arguments / synthesized functions | `MAX_TAIL_ARGS` / `MAX_SYNTH_FUNCTIONS` | `8` / `1_024` |
 
 `verify_bytecode` checks every function table, slot/register bound, branch target, terminator, constant/global/loop index, call arity, and handler frame invariant before the Engine executes it or compiles it to native code.
 

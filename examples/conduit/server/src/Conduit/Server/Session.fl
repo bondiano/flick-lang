@@ -102,7 +102,7 @@ let known header =
     | Some id -> People.by_id id
     | None -> None
   match account with
-  | Some found -> { account = found; token = token }
+  | Some found -> { account = found; token }
   | None -> refuse "is invalid"
 
 /// The session of a request: who signed it, if anyone.

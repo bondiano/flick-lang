@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use crate::machine_scalar_handlers::{MAX_SCALAR_SLOTS, ScalarSrc, UnfoldedScalarOp};
 use crate::opcode::{PoolNodeKind, PoolVal, Prepared};
+use crate::opt_synth::MAX_SYNTH_FUNCTIONS;
 use crate::verify_bytecode::BytecodeVerifyError;
 
 fn check_scalar_reg(label: &str, r: u8) -> Result<(), BytecodeVerifyError> {
@@ -101,6 +102,24 @@ fn verify_scalar_ops(
     Ok(())
 }
 
+fn verify_spec_origins(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
+    let fn_count = prepared.functions.len();
+    if prepared.spec_origins.len() > MAX_SYNTH_FUNCTIONS {
+        return Err(BytecodeVerifyError::module(format!(
+            "synthesized function count {} exceeds MAX_SYNTH_FUNCTIONS ({MAX_SYNTH_FUNCTIONS})",
+            prepared.spec_origins.len()
+        )));
+    }
+    for (&spec_code, &origin_code) in &prepared.spec_origins {
+        if spec_code >= fn_count || origin_code >= fn_count {
+            return Err(BytecodeVerifyError::module(format!(
+                "spec_origins[{spec_code}] = {origin_code} out of bounds (functions: {fn_count})"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerifyError> {
     if prepared.dictionary_label_ids.len() != prepared.dictionary_fields.len() {
         return Err(BytecodeVerifyError::module(format!(
@@ -123,13 +142,7 @@ pub(super) fn verify_opt_tables(prepared: &Prepared) -> Result<(), BytecodeVerif
     }
 
     let fn_count = prepared.functions.len();
-    for (&spec_code, &origin_code) in &prepared.spec_origins {
-        if spec_code >= fn_count || origin_code >= fn_count {
-            return Err(BytecodeVerifyError::module(format!(
-                "spec_origins[{spec_code}] = {origin_code} out of bounds (functions: {fn_count})"
-            )));
-        }
-    }
+    verify_spec_origins(prepared)?;
     for (&arm_code, tpl) in &prepared.scalar_arms {
         if arm_code >= fn_count {
             return Err(BytecodeVerifyError::module(format!(

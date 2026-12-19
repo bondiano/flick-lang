@@ -119,6 +119,7 @@ pub fn methods(
         "Ord" => "compare",
         "Hash" => "hash",
         "Show" => "show",
+        "Default" => "default",
         _ => return Vec::new(),
     };
     let Some(constructors) = constructors else {
@@ -143,6 +144,7 @@ pub fn methods(
         "Eq" => eq(&at, &variants),
         "Ord" => compare(&at, &variants),
         "Hash" => hash(&at, &variants),
+        "Default" => default_val(&at, &variants),
         _ => show(&at, &variants),
     };
     vec![(name.to_owned(), body)]
@@ -262,4 +264,12 @@ fn show(at: &At, variants: &[Variant]) -> Expr {
         arm(pattern(c, &xs), body)
     });
     at.lambda(&["a"], at.matched("a", arms.collect()))
+}
+
+fn default_val(at: &At, variants: &[Variant]) -> Expr {
+    let [(c, dicts)] = variants else {
+        return at.of(ExprKind::Lit(Lit::Unit));
+    };
+    let con = at.of(ExprKind::Con((*c).clone()));
+    at.call(con, dicts.iter().map(|d| at.method(d, "default", [])))
 }

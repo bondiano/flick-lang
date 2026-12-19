@@ -500,7 +500,7 @@ fn aggregate(cx: &mut Cx, scope: &Scope, name: &str, arg: &E, span: Span, phase:
 /// The runtime kind and type of `sum` or `avg` over values of `kind`.
 fn numeric(name: &str, kind: &str) -> Option<(&'static str, &'static str)> {
     Some(match (name, kind) {
-        (_, "number") => ("number", "Float"),
+        (_, "int" | "number") => ("number", "Float"),
         ("sum", "bigint") => ("bigint", "BigInt"),
         (_, "bigint" | "numeric") => ("numeric", "BigDecimal"),
         _ => return None,

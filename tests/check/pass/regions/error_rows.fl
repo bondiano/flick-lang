@@ -40,7 +40,7 @@ let show_local file =
 
 show_generic : File s ->{} { run : (Unit -> Unit)^{s}; other : Unit -> Unit }
 let show_generic file =
-  let k = { keep = keep }
+  let k = { keep }
   let run =
     try Fail.fail (Wrapped file) with
     | err -> { run = k.keep err }

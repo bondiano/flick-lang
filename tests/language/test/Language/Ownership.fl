@@ -63,7 +63,7 @@ let reconcile_upload u =
 type alias Counter = { id : Int; mut count : Int }
 
 make_counter : Int -> Int ->{} Owned Counter
-let make_counter id count = { id = id; count = count }
+let make_counter id count = { id; count }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
 let bump_local loc =

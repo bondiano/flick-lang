@@ -48,9 +48,7 @@ let main () =
     try
       scope {
         let server =
-          Http.Server.serve
-            { host = "127.0.0.1"; port = port; gracefulShutdownTimeout = None }
-            handle
+          Http.Server.serve { host = "127.0.0.1"; port; gracefulShutdownTimeout = None } handle
         Platform.stdout_line
           ("listening on " ++ Http.Server.format_address (Http.Server.address server))
         Effect.never ()

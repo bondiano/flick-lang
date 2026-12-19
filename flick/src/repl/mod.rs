@@ -31,6 +31,7 @@ mod dispatch_runtime;
 pub mod editor;
 pub mod engine;
 mod engine_types;
+mod execution_start;
 #[cfg(all(test, feature = "wasm-backends"))]
 mod go_conformance_tests;
 #[cfg(test)]
@@ -47,6 +48,7 @@ mod measure_tests;
 pub mod output;
 mod pager;
 mod project_cmds;
+mod promote_cmd;
 pub mod recovery;
 #[cfg(test)]
 mod recovery_crash_tests;
