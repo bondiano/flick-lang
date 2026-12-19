@@ -16,6 +16,7 @@ use super::layout::{
     OBJ_REUSE_TOKEN, OBJ_SERVICE_TAG, OBJ_STRING, word0_kind, word1_aux_id,
 };
 use super::val::FlatVal;
+use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::dict_labels::DictLabelId;
 use crate::heap::{AsciiState, Error};
@@ -224,12 +225,26 @@ impl FlatHeap {
     }
 
     pub fn alloc_arena(&mut self, execution: usize) -> (FlatId, FlatVal) {
+        self.alloc_placed_arena(execution, None)
+    }
+
+    /// An arena whose requests draw from `block`, with room for a slot per
+    /// request the block can pay for.
+    pub fn alloc_placed_arena(
+        &mut self,
+        execution: usize,
+        block: Option<Box<ArenaBlock>>,
+    ) -> (FlatId, FlatVal) {
+        let slots = block
+            .as_ref()
+            .map_or(0, |b| ArenaBlock::max_requests(b.budget()));
         let v = self.alloc_cold(
             OBJ_ARENA,
             0,
             ColdObject::Arena {
                 execution,
-                contents: Vec::new(),
+                contents: Vec::with_capacity(slots),
+                block,
             },
         );
         (FlatId::from_ptr_val(v).expect("arena id"), v)

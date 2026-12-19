@@ -15,6 +15,7 @@ fn assert_arena_protocol_fault(kind: Intrinsic, case: &str) {
             } else {
                 vec![]
             },
+            block: None,
         })),
         "layout" => Some(
             heap.literal(&Lit::String("not arena storage".into()))

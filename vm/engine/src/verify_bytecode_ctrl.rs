@@ -160,6 +160,13 @@ pub(super) fn verify_control_and_call_instr(
             args.len(),
             &format!("local array op {op:?}"),
         ),
+        Instr::Arena { op, args, .. } => check_arity(
+            func_idx,
+            pc,
+            op.arity(),
+            args.len(),
+            &format!("arena op {op:?}"),
+        ),
         Instr::LayerOp { op, args, .. } => check_arity(
             func_idx,
             pc,

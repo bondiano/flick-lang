@@ -159,6 +159,7 @@ fn worker_safe_classification_matches_pre_refactor_snapshot() {
     let mut expected_denied: BTreeMap<InstrKind, &'static str> = BTreeMap::from([
         (InstrKind::Cli, "a command-line operation"),
         (InstrKind::LocalArray, "a local array"),
+        (InstrKind::Arena, "a budgeted arena"),
         (InstrKind::LayerOp, "a dynamic context or scope operation"),
         (InstrKind::RefMake, "a `Ref`"),
         (InstrKind::RefGet, "a `Ref`"),

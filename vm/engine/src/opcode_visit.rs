@@ -218,6 +218,7 @@ impl Instr {
             | Self::GenerateStrict { args, .. }
             | Self::AsyncOp { args, .. }
             | Self::LocalArray { args, .. }
+            | Self::Arena { args, .. }
             | Self::LayerOp { args, .. }
             | Self::ReturnMulti { values: args } => {
                 for &slot in args {
@@ -471,6 +472,7 @@ impl Instr {
             | Self::LayerRun { dst, .. }
             | Self::AsyncOp { dst, .. }
             | Self::LocalArray { dst, .. }
+            | Self::Arena { dst, .. }
             | Self::LayerOp { dst, .. }
             | Self::Recovery { dst, .. }
             | Self::FromResult { dst, .. } => Some(*dst),

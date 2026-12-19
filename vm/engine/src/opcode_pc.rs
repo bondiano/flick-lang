@@ -161,6 +161,7 @@ impl Instr {
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
             | Self::LocalArray { .. }
+            | Self::Arena { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }
@@ -346,6 +347,7 @@ impl Instr {
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
             | Self::LocalArray { .. }
+            | Self::Arena { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }

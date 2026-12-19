@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 use std::fmt::{Debug, Display, Write as _};
 
 use flick_core::ir::memory::{
-    Block, CellLayout, DictionaryEntry, Exit, Function, Instruction, Intrinsic, Local,
-    LocalArrayIntrinsic as Array, Name, Operation, ValueRep,
+    ArenaIntrinsic, Block, CellLayout, DictionaryEntry, Exit, Function, Instruction, Intrinsic,
+    Local, LocalArrayIntrinsic as Array, Name, Operation, ValueRep,
 };
 use flick_core::ir::{Lit, Pat};
 use flick_core::types::OpClass;
@@ -60,6 +60,7 @@ impl LeanIds {
         let tag = |ids: &mut Self, ctor: &str| format!("(.{ctor} {})", ids.debug(&kind));
         match kind {
             Intrinsic::LocalArray(op) => format!("(.localArray .{})", array_op(op)),
+            Intrinsic::Arena(op) => format!("(.arena .{})", arena_op(op)),
             Intrinsic::RefMake => ".refMake".into(),
             Intrinsic::RefGet => ".refGet".into(),
             Intrinsic::RefSet => ".refSet".into(),
@@ -483,6 +484,22 @@ pub(super) fn list<T: Display>(items: impl IntoIterator<Item = T>) -> String {
 /// A Lean `Option` literal.
 pub(super) fn opt<T: Display>(value: Option<T>) -> String {
     value.map_or_else(|| "none".into(), |value| format!("(some {value})"))
+}
+
+fn arena_op(op: ArenaIntrinsic) -> &'static str {
+    match op {
+        ArenaIntrinsic::Support => "support",
+        ArenaIntrinsic::MakeIn => "makeIn",
+        ArenaIntrinsic::Remaining => "remaining",
+        ArenaIntrinsic::Offset => "offset",
+        ArenaIntrinsic::Place => "place",
+        ArenaIntrinsic::BufferIn => "bufferIn",
+        ArenaIntrinsic::Capacity => "capacity",
+        ArenaIntrinsic::Read => "read",
+        ArenaIntrinsic::Write => "write",
+        ArenaIntrinsic::Elements => "elements",
+        ArenaIntrinsic::Alignment => "alignment",
+    }
 }
 
 fn array_op(op: Array) -> &'static str {

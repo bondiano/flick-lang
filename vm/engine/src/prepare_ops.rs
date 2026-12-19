@@ -486,6 +486,11 @@ impl Lowering<'_> {
             (Intrinsic::LocalArray(op), _) => {
                 Ok(Self::translate_local_array(op, args, dst, tokens))
             }
+            (Intrinsic::Arena(op), _) => Ok(Instr::Arena {
+                dst,
+                op,
+                args: tokens.take_all(args),
+            }),
             (Intrinsic::Async(op), _) => Ok(Self::translate_async_op(op, args, dst, tokens)),
             (Intrinsic::Layer(op), _) => Ok(Self::translate_layer_op(op, args, dst, tokens)),
             _ => Self::translate_other_intrinsic(code, kind, args, dst, tokens, span),
