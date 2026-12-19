@@ -10,7 +10,9 @@ use super::Ide;
 use super::complete::{Completion, CompletionKind, item};
 use super::hints::strip;
 use super::paths::option_item;
+use super::tree;
 use crate::source::FileId;
+use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::{self, placeholder_index};
 use crate::types::{Type, show_type};
 
@@ -169,13 +171,89 @@ impl Ide<'_> {
             })
             .collect();
         let mut fields = Vec::new();
-        self.record_fields(file, &record, &mut fields, 0);
-        Some(
-            (fields.into_iter())
-                .filter(|(label, _)| !written.contains(label.as_str()))
-                .map(|(label, t)| item(&label, CompletionKind::Field, Some(show_type(&t))))
-                .collect(),
-        )
+        self.record_fields_info(file, &record, &mut fields, 0);
+        Some(record_field_completions(fields, &written))
+    }
+
+    /// The labels a record literal `{ ` or `{ a = 1; ` may set at `offset`
+    /// when its place expects a record type: missing required fields first,
+    /// followed by missing optional fields marked `(optional)`.
+    pub(super) fn record_literal_fields(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Option<Vec<Completion>> {
+        let m = self.module(file)?;
+        let text = &self.sources.get(file).text;
+        let before = &text[..offset as usize];
+        let label_start = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+        let line_trimmed = label_start.trim_end_matches([' ', '\t']);
+        let at_entry_start = if line_trimmed.ends_with('{') || line_trimmed.ends_with(';') {
+            true
+        } else if line_trimmed.ends_with('\n') {
+            let prev = line_trimmed.trim_end();
+            !prev.ends_with('=')
+                && !prev.ends_with(':')
+                && !prev.ends_with("->")
+                && !prev.ends_with('|')
+        } else {
+            false
+        };
+        if !at_entry_start {
+            return None;
+        }
+        let brace = opening(label_start, '{')?;
+        let path = tree::path_to(&m.tree, brace);
+        if path.iter().any(|n| {
+            matches!(
+                n.kind,
+                K::RecordType
+                    | K::EffectAnnot
+                    | K::TypeDecl
+                    | K::DoExpr
+                    | K::TaskExpr
+                    | K::LazyExpr
+                    | K::ScopeExpr
+                    | K::MutExpr
+                    | K::PluginExpr
+            )
+        }) {
+            return None;
+        }
+        let inside = &label_start[brace as usize + 1..];
+        if inside.trim_start().starts_with("...") {
+            return None;
+        }
+        let mut expected = self.around_types(file, brace);
+        if expected.is_empty() {
+            expected = self
+                .expected(file, brace)
+                .map_or_default(|e| e.types().to_vec());
+        }
+        let mut fields = Vec::new();
+        for ty in expected {
+            self.record_fields_info(file, &ty, &mut fields, 0);
+            if !fields.is_empty() {
+                break;
+            }
+        }
+        if fields.is_empty() {
+            return None;
+        }
+        let written: BTreeSet<&str> = inside
+            .split([';', '\n'])
+            .filter_map(|entry| {
+                if let Some((label, _)) = entry.split_once('=') {
+                    Some(label.trim())
+                } else {
+                    let trimmed = entry.trim();
+                    (!trimmed.is_empty()
+                        && trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
+                    .then_some(trimmed)
+                }
+            })
+            .collect();
+        Some(record_field_completions(fields, &written))
     }
 
     /// The placeholders a section may take at `offset`, where a word starting
@@ -219,6 +297,32 @@ impl Ide<'_> {
                 .collect(),
         )
     }
+}
+
+/// Formats record field completions with required fields ordered ahead of
+/// optional fields (which are annotated as `(optional)`).
+fn record_field_completions(
+    fields: Vec<(String, Type, bool)>,
+    written: &BTreeSet<&str>,
+) -> Vec<Completion> {
+    let mut items: Vec<Completion> = fields
+        .into_iter()
+        .filter(|(label, _, _)| !written.contains(label.as_str()))
+        .map(|(label, ty, optional)| {
+            let detail = if optional {
+                format!("{} (optional)", show_type(&ty))
+            } else {
+                show_type(&ty)
+            };
+            let mut c = item(&label, CompletionKind::Field, Some(detail));
+            if optional {
+                c.sort = 1;
+            }
+            c
+        })
+        .collect();
+    items.sort_by(|a, b| a.sort.cmp(&b.sort).then_with(|| a.label.cmp(&b.label)));
+    items
 }
 
 /// Parameter `index`, counted from 1, of the function type `ty`.

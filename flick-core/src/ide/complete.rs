@@ -181,8 +181,10 @@ impl Ide<'_> {
         }
         let mut items = if dotted {
             self.after_dot(file, offset)
-        } else if let Some(items) =
-            (self.update_fields(file, offset)).or_else(|| self.placeholder_names(file, offset))
+        } else if let Some(items) = self
+            .update_fields(file, offset)
+            .or_else(|| self.record_literal_fields(file, offset))
+            .or_else(|| self.placeholder_names(file, offset))
         {
             items
         } else {
@@ -393,10 +395,17 @@ impl Ide<'_> {
             return Vec::new();
         };
         let mut fields = Vec::new();
-        self.record_fields(file, &ty, &mut fields, 0);
+        self.record_fields_info(file, &ty, &mut fields, 0);
         fields
             .into_iter()
-            .map(|(label, t)| item(&label, CompletionKind::Field, Some(show_type(&t))))
+            .map(|(label, t, optional)| {
+                let detail = if optional {
+                    format!("{} (optional)", show_type(&t))
+                } else {
+                    show_type(&t)
+                };
+                item(&label, CompletionKind::Field, Some(detail))
+            })
             .collect()
     }
 }

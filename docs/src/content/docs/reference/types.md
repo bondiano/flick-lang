@@ -151,6 +151,39 @@ the field declaration.
 type alias Counters = { title : String; mut count : Int; atomic requests : Int }
 ```
 
+An immutable field declaration may mark the field optional with `field? : T`:
+
+```flick
+type alias Filter = {
+  slug? : String
+  tag? : String
+  limit : Int
+}
+
+by_slug : Filter
+let by_slug = { slug = Some "hello"; limit = 20 }
+```
+
+The underlying type and runtime representation of `field? : T` is `Option T`,
+so reading `r.field` or `.field` produces `Option T` and explicit values in
+literals or updates remain `Option T` (`Some v` or `None`, never auto-boxed).
+When a record literal or closed record spread is checked against an expected
+record type with optional fields, any omitted optional field synthesizes
+`None` while present fields evaluate in source order; omitting a required field
+is still a type error. In unification and value passing, `{ a : Int; b? : String }`
+and `{ a : Int; b : Option String }` are mutually compatible, while optionality
+governs omitted-field synthesis, `.iface` round-trips, and canonical type
+identity (`flick:type:v1`). Optionality cannot be combined with `mut` or
+`atomic` (`FLICK-S007`); `{ atomic? : Bool }` declares an ordinary optional
+field named `atomic`. In open rows (`{ a : Int; b? : String | r }`) and row
+operations, `Record.HasField` sees `Option T`; `Record.Overlay`, `Record.Remove`,
+`Record.UnionDisjoint`, `Row.FilterKeys`, and `Row.RenameKeys` preserve
+optionality on kept or renamed fields (the rightmost entry decides in
+`Overlay`), `Row.Labels` includes optional labels, and `Row.MapTypes` maps the
+`Option T` field type to required mapped fields. TypeScript `.d.ts` files
+project `field? : T` as `readonly field: $Option.Option<T>` because the runtime
+value is always an `Option`, never `undefined`.
+
 `{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
 including its type. Dotted paths such as `{ ...state; user.address.city = "London" }`
 update nested immutable records directly, evaluating `state` once, evaluating

@@ -263,7 +263,8 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                         .map(Box::new)
                 })
                 .transpose()?,
-            written: row.written,
+            optional: row.optional.clone(),
+            written: row.written.clone(),
         })
     }
 
@@ -297,7 +298,8 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                 .as_ref()
                 .map(|tail| self.ty(tail, &expected).map(Box::new))
                 .transpose()?,
-            written: row.written,
+            optional: None,
+            written: row.written.clone(),
         })
     }
 

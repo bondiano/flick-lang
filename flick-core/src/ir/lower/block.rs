@@ -46,6 +46,8 @@ impl Lower<'_> {
             let op = flick_ir::StorageOp::Alloc { owner, labels };
             return self.storage_expr(op, operands, node);
         }
+        let mut fields = fields;
+        self.append_omitted_optional_fields(node, &mut fields, span);
         let ty = self.ir_type(node.range());
         Expr::with_ty(ExprKind::Record(fields), span, ty)
     }

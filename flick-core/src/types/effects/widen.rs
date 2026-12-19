@@ -182,6 +182,7 @@ impl Checker<'_> {
             Type::Record(Row {
                 entries,
                 tail: None,
+                optional: row.optional,
                 written: Written::default(),
             })
         })
@@ -329,6 +330,7 @@ pub(in crate::types) fn clear_written(t: &Type) -> Type {
                 .map(|(l, t)| (l.clone(), clear_written(t)))
                 .collect(),
             tail: row.tail.as_ref().map(|t| Box::new(clear_written(t))),
+            optional: row.optional.clone(),
             written: Written::default(),
         }),
         _ => t.map_children(&mut clear_written),

@@ -1,5 +1,6 @@
 //! Right-biased composition of structural records.
 
+use std::collections::HashSet;
 use std::slice;
 
 use super::Checker;
@@ -40,9 +41,26 @@ impl Checker<'_> {
             }
         }
         let mut entries = Vec::with_capacity(left.entries.len() + right.entries.len());
-        for (label, ty) in left.entries {
-            if right.get(&label).is_some() {
+        let mut optional = Vec::new();
+        let Row {
+            entries: left_entries,
+            tail: left_tail,
+            optional: left_optional,
+            ..
+        } = left;
+        let Row {
+            entries: right_entries,
+            optional: right_optional,
+            ..
+        } = right;
+        let left_opt = left_optional.as_deref().map_or(&[][..], Vec::as_slice);
+        let right_opt = right_optional.as_deref().map_or(&[][..], Vec::as_slice);
+        for (label, ty) in left_entries {
+            if right_entries.iter().any(|(l, _)| l == &label) {
                 continue;
+            }
+            if left_opt.binary_search(&label).is_ok() {
+                optional.push(label.clone());
             }
             let ty = match left_captures.as_ref() {
                 Some(captures) => self.data_field(&ty, captures),
@@ -50,7 +68,10 @@ impl Checker<'_> {
             };
             entries.push((label, ty));
         }
-        for (label, ty) in right.entries {
+        for (label, ty) in right_entries {
+            if right_opt.binary_search(&label).is_ok() {
+                optional.push(label.clone());
+            }
             let ty = match right_captures.as_ref() {
                 Some(captures) => self.data_field(&ty, captures),
                 None => ty,
@@ -61,13 +82,14 @@ impl Checker<'_> {
         let record = Type::Record(Row {
             entries,
             // An explicit left label is already outside its remaining row.
-            tail: left.tail.map(|tail| {
+            tail: left_tail.map(|tail| {
                 if labels.is_empty() {
                     tail
                 } else {
                     Box::new(without(*tail, &labels))
                 }
             }),
+            optional: Row::box_optional(optional),
             ..Row::default()
         });
         if matches!(&record, Type::Record(row) if row.tail.is_some())
@@ -152,6 +174,7 @@ impl Checker<'_> {
             if let Some(shape) = self.storage_shape(&value) {
                 return self.finish_storage_spread(node, &items, operand, &value, &shape, None);
             }
+            let value = self.instantiate_default_spread_base(operand, value, &items, expected);
             leading_spread = Some(self.validate_plain_spread(operand, value));
         }
         let mut result: Option<Type> = None;
@@ -218,11 +241,64 @@ impl Checker<'_> {
         }
         self.solve_classes(false);
         let result = self.zonk(&result);
+        let result = self.fill_spread_optional_fields(node, result, expected);
         if expected.is_some() {
             result
         } else {
             let captures = self.captures_of(&result);
             self.data_value(&self.whnf(&result), captures)
+        }
+    }
+
+    fn fill_spread_optional_fields(
+        &mut self,
+        node: &Node,
+        result: Type,
+        expected: Option<&Row>,
+    ) -> Type {
+        let Some(exp_row) = expected else {
+            return result;
+        };
+        if !exp_row.has_optional() {
+            return result;
+        }
+        let (Type::Record(res_row), res_captures) = self.whnf_captured(&result) else {
+            return result;
+        };
+        if res_row.tail.is_some() {
+            return result;
+        }
+        let mut omitted_labels = Vec::new();
+        let mut omitted_entries = Vec::new();
+        for (label, ty) in &exp_row.entries {
+            if exp_row.is_optional(label) && res_row.get(label).is_none() {
+                omitted_labels.push(label.to_string());
+                omitted_entries.push((label.clone(), ty.clone()));
+            }
+        }
+        if omitted_labels.is_empty() {
+            return result;
+        }
+        self.typing
+            .omitted_optional_fields
+            .insert(node.range(), omitted_labels);
+        let mut merged = res_row.entries;
+        merged.extend(omitted_entries);
+        let mut opt: Vec<Elem> = res_row.optional.map_or_else(Vec::new, |v| *v);
+        opt.extend(exp_row.optional_slice().iter().cloned());
+        Row::sort_entries(&mut merged);
+        let filled = Type::Record(Row {
+            entries: merged,
+            tail: None,
+            optional: Row::box_optional(opt),
+            ..Row::default()
+        });
+        match res_captures {
+            Some(captures) => Type::Bounded {
+                ty: Box::new(filled),
+                captures: Box::new(captures),
+            },
+            None => filled,
         }
     }
 
@@ -282,6 +358,71 @@ impl Checker<'_> {
             &Type::Record(Row::closed(vec![(Elem::Named(name.clone()), ty.clone())])),
         );
         Some(Type::Record(Row::closed(vec![(Elem::Named(name), ty)])))
+    }
+
+    /// When a single leading spread operand has an unresolved `Default ?a`
+    /// constraint (e.g. `{ ...default; host = "localhost"; port = 8080 }`)
+    /// checked against a known closed record type, instantiates `?a` to the
+    /// sub-record of expected fields not completely replaced by top-level
+    /// field assignments.
+    fn instantiate_default_spread_base(
+        &mut self,
+        operand: &Node,
+        value: Type,
+        items: &[&Node],
+        expected: Option<&Row>,
+    ) -> Type {
+        let Some(exp_row) = expected else {
+            return value;
+        };
+        let (bare, _) = self.whnf_captured(&value);
+        if exp_row.tail.is_none()
+            && !items[1..].iter().any(|item| item.kind == K::RecordSpread)
+            && let Some(meta_id) = bare.inference_meta_root()
+        {
+            let has_default = self.classes.wanted.iter().any(|w| {
+                super::classes::args_of(&w.constraint, Lang::DefaultClass).is_some_and(|args| {
+                    matches!(
+                        args.as_slice(),
+                        [arg] if self.whnf_captured(arg).0.inference_meta_root() == Some(meta_id)
+                    )
+                })
+            });
+            if has_default {
+                let mut replaced = HashSet::new();
+                for &item in &items[1..] {
+                    if item.kind == K::RecordField {
+                        let path = item.record_field_path();
+                        if path.len() == 1 {
+                            replaced.insert(path[0].text(self.text));
+                        }
+                    }
+                }
+                let entries: Vec<(Elem, Type)> = exp_row
+                    .entries
+                    .iter()
+                    .filter(|(label, _)| label.name().is_none_or(|name| !replaced.contains(name)))
+                    .cloned()
+                    .collect();
+                let optional: Vec<Elem> = exp_row
+                    .optional_slice()
+                    .iter()
+                    .filter(|label| label.name().is_none_or(|name| !replaced.contains(name)))
+                    .cloned()
+                    .collect();
+                let target = Type::Record(Row {
+                    entries,
+                    tail: None,
+                    optional: Row::box_optional(optional),
+                    ..Row::default()
+                });
+                if self.unify(&bare, &target).is_ok() {
+                    self.note_value(operand.range(), &target);
+                    return self.zonk(&value);
+                }
+            }
+        }
+        value
     }
 
     /// Proves field absence without registering a use or inferring an operand early.

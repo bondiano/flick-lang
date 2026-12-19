@@ -339,3 +339,80 @@ let update (state : State) = { ...state; user.address. }
         .collect();
     assert_eq!(labels2, ["city", "zip"]);
 }
+
+#[test]
+fn optional_record_fields_hover_and_completion_prioritize_required_fields() {
+    let source = r#"module App.Main exposing (..)
+
+type alias Filter = {
+  /// Optional tag filter.
+  tag? : String
+  limit : Int
+  slug? : String
+  offset : Int
+}
+
+read : Filter -> Option String
+let read f = f.tag
+
+make_lit : Filter
+let make_lit = { slug = Some "hi";  }
+
+make_upd : Filter -> Filter
+let make_upd f = { ...f;  }
+"#;
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+
+    // Hover on the optional field declaration shows `tag? : String` and notes optionality.
+    let decl_at = f.at("App.Main", "tag? : String", 0);
+    let (decl_hover, _) = ide.hover(file, decl_at + 1).expect("decl hover");
+    assert!(
+        decl_hover.contains("tag? : String")
+            && decl_hover.contains("Optional tag filter.")
+            && decl_hover.contains("optional field of `Filter`"),
+        "{decl_hover}"
+    );
+
+    // Hover on `f.tag` shows `Option String` and notes optionality.
+    let use_at = f.at("App.Main", "f.tag", 0) + 2;
+    let (use_hover, _) = ide.hover(file, use_at).expect("field use hover");
+    assert!(
+        use_hover.contains("tag : Option String")
+            && use_hover.contains("optional field of `Filter`"),
+        "{use_hover}"
+    );
+
+    // Record literal completion lists missing required fields (`limit`, `offset`) before optional `tag`
+    // and omits already-written `slug`.
+    let lit_at = f.at("App.Main", "{ slug = Some \"hi\";  }", 0)
+        + u32::try_from("{ slug = Some \"hi\"; ".len()).expect("small");
+    let lit_items = ide.complete(file, lit_at, false);
+    let labels: Vec<&str> = lit_items.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(labels, vec!["limit", "offset", "tag"], "{lit_items:?}");
+    assert_eq!(lit_items[0].sort, 0);
+    assert_eq!(lit_items[1].sort, 0);
+    assert_eq!(lit_items[2].sort, 1);
+    assert!(
+        lit_items[2]
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("Option String") && d.contains("(optional)")),
+        "{:?}",
+        lit_items[2]
+    );
+
+    // Spread update completion also prioritizes required fields ahead of optional fields.
+    let upd_at =
+        f.at("App.Main", "{ ...f;  }", 0) + u32::try_from("{ ...f; ".len()).expect("small");
+    let upd_items = ide.complete(file, upd_at, false);
+    let upd_labels: Vec<&str> = upd_items.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        upd_labels,
+        vec!["limit", "offset", "slug", "tag"],
+        "{upd_items:?}"
+    );
+    assert_eq!(upd_items[0].sort, 0);
+    assert_eq!(upd_items[2].sort, 1);
+}

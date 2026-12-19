@@ -381,8 +381,8 @@ let second x = Db.read x
         assert!(e1.written.0.is_some(), "expected source span on first");
         assert!(e2.written.0.is_some(), "expected source span on second");
         assert_ne!(
-            e1.written.0.map(|(s, _)| s),
-            e2.written.0.map(|(s, _)| s),
+            e1.written.get().map(|(s, _)| s),
+            e2.written.get().map(|(s, _)| s),
             "expected distinct source spans"
         );
     }

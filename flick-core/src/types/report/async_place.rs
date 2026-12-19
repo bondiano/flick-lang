@@ -41,7 +41,7 @@ impl Checker<'_> {
                         Some(if own.0.is_some() {
                             own
                         } else {
-                            self.local(y.written)
+                            self.local(y.written.clone())
                         })
                     }
                     _ => None,

@@ -54,7 +54,13 @@ impl Checker<'_> {
         }
         let stmts: Vec<&Node> = block.nodes().collect();
         if stmts.is_empty() {
-            return BracedBranch::Statements;
+            return if self.expects_record_type(expected)
+                || self.sibling_branch_is_record(node, block)
+            {
+                BracedBranch::RecordLiteral
+            } else {
+                BracedBranch::Statements
+            };
         }
         let mut mut_assigns = 0usize;
         let mut total_assigns = 0usize;

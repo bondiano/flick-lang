@@ -1,6 +1,7 @@
 use crate::types::ForeignBackendSpec;
 use std::collections::HashMap;
 
+mod default_tests;
 mod fd_coherence;
 mod fd_resolution;
 mod quantified_cache;
