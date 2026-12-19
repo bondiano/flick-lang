@@ -396,3 +396,45 @@ fn exclusive_storage_holds_no_shared_mutable_storage() {
     let signature = mono(Type::Fun(Rc::new(owner), Stage::Pure, Rc::new(ty("Int"))));
     rejected_by(check(&Term::lam("_", int(0)), &signature), "Owned");
 }
+
+fn owned_counter() -> Term {
+    konst(
+        Const::Storage(Storage::Alloc(
+            StorageOwner::Exclusive,
+            Rc::from([("n".into(), StorageFieldMode::Mutable)]),
+        )),
+        vec![record(&[("n", int(0))])],
+    )
+}
+
+fn lend(region: &str, view: &str, body: Term) -> Term {
+    let_(
+        "c",
+        owned_counter(),
+        konst(
+            Const::Storage(Storage::Borrow(region.into())),
+            vec![var("c"), Term::lam(view, body)],
+        ),
+    )
+}
+
+#[test]
+fn borrow_rejects_a_returned_closure_over_its_view() {
+    let read = konst(
+        Const::Storage(Storage::Load(StorageOwner::Local("s".into()), "n".into())),
+        vec![var("v")],
+    );
+    let write = konst(
+        Const::Storage(Storage::Store(StorageOwner::Local("s".into()), "n".into())),
+        vec![var("v"), int(7)],
+    );
+    let touch = let_("_", var("v"), int(0));
+    for body in [read.clone(), write, touch] {
+        let err = infer(&lend("s", "v", Term::lam("_", body)))
+            .expect_err("the returned closure holds the loan")
+            .to_string();
+        assert!(err.contains("leaves its borrow"), "{err}");
+    }
+    let (t, _) = infer(&lend("s", "v", read)).expect("a scalar read leaves the loan");
+    assert_eq!(t, ty("Int"));
+}
