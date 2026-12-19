@@ -1,0 +1,133 @@
+// Local helpers without a signature in `mut` blocks. Each takes the region
+// its call supplies: two helpers in one block, a helper called from a lambda,
+// one in an inner block, one called in an inner block and in the outer one,
+// a helper inside a helper with its own region or with the outer one's, and
+// one that takes a handle. A recursive helper needs a signature.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value = value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+two : Int -> Int
+let two n = mut {
+  let once () =
+    let c = counter n
+    increment c
+    c.value
+  let twice () =
+    let d = counter n
+    increment d
+    increment d
+    d.value
+  once () + twice ()
+}
+
+through_lambda : Int -> Int
+let through_lambda n = mut {
+  let fresh () =
+    let c = counter n
+    increment c
+    c.value
+  let plus_one = fun () -> fresh () + 1
+  plus_one () + plus_one ()
+}
+
+inner_block : Int -> Int
+let inner_block n = mut {
+  let outer = counter n
+  let inner = mut {
+    let fresh () =
+      let c = counter n
+      increment c
+      c.value
+    fresh () + fresh ()
+  }
+  increment outer
+  inner + outer.value
+}
+
+across : Int -> Int
+let across n = mut {
+  let fresh () =
+    let c = counter n
+    increment c
+    c.value
+  let inner = mut { fresh () }
+  inner + fresh ()
+}
+
+nested_helpers : Int -> Int
+let nested_helpers n = mut {
+  let outer () =
+    let inner () =
+      let c = counter n
+      increment c
+      c.value
+    inner () + inner ()
+  outer ()
+}
+
+shared : Int -> Int
+let shared n = mut {
+  let outer () =
+    let c = counter n
+    let bump () =
+      increment c
+      c.value
+    bump () + bump ()
+  outer ()
+}
+
+signed_inside : Int -> Int
+let signed_inside n = mut {
+  let outer () =
+    inner : Unit ->{mut a} Int
+    let inner () =
+      let c = counter n
+      increment c
+      c.value
+    inner () * 10
+  outer () + 1
+}
+
+by_handle : Int -> Int
+let by_handle n = mut {
+  let bump cell =
+    increment cell
+    cell.value * n
+  let c = counter n
+  bump c + bump c
+}
+
+recursive : Int -> Int
+let recursive n = mut {
+  sum_to : Int ->{mut r} Int
+  let rec sum_to k =
+    if k == 0 then
+      0
+    else
+      let c = counter k
+      increment c
+      c.value + sum_to (k - 1)
+  sum_to n
+}
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (show (two 1))
+  Platform.stdout_line (show (through_lambda 1))
+  Platform.stdout_line (show (inner_block 1))
+  Platform.stdout_line (show (across 10))
+  Platform.stdout_line (show (nested_helpers 1))
+  Platform.stdout_line (show (shared 1))
+  Platform.stdout_line (show (signed_inside 1))
+  Platform.stdout_line (show (by_handle 1))
+  Platform.stdout_line (show (recursive 3))
