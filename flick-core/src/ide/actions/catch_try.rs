@@ -7,7 +7,9 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
 use crate::types::catch_to_try_text;
-use crate::types::handle::{arm_pattern, failed_pattern, operation_path, or_alternatives};
+use crate::types::handle::{
+    arm_pattern, failed_pattern, operation_path, or_alternatives, unwrap_as_outer,
+};
 
 impl Ide<'_> {
     /// Expands `expr catch | …` into the equivalent `try … with` expression.
@@ -159,7 +161,8 @@ fn has_non_catch_pattern(pattern: &Node, text: &str) -> bool {
     if failed_pattern(pattern, text).is_some() {
         return true;
     }
-    or_alternatives(pattern)
+    let (core, _) = unwrap_as_outer(pattern);
+    or_alternatives(core)
         .into_iter()
         .any(|alt| operation_path(alt, text).is_some() || failed_pattern(alt, text).is_some())
 }

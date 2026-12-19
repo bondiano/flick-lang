@@ -14,6 +14,7 @@ bootstrap/inline_pack_nominals
 bootstrap/packed_module
 bootstrap/stderr
 codegen/apply_order
+codegen/as_patterns
 codegen/applicative_do
 codegen/bigints
 codegen/fixed_width

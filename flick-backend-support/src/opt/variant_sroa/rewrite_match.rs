@@ -399,5 +399,9 @@ fn rename_pat_binders(pat: &mut Pat, suffix: &str) {
                 rename_pat_binders(p, suffix);
             }
         }
+        Pat::As(inner, name) => {
+            rename_pat_binders(inner, suffix);
+            name.push_str(suffix);
+        }
     }
 }

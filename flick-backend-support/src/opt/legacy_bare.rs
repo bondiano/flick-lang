@@ -208,5 +208,6 @@ fn strip_pat(pat: &mut Pat) {
                 strip_pat(p);
             }
         }
+        Pat::As(inner, _) => strip_pat(inner),
     }
 }

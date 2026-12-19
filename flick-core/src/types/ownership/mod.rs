@@ -36,6 +36,7 @@ pub(in crate::types) enum MoveErrorReason {
     Borrowed,
     ErrdeferRace,
     CompetingCleanup,
+    AsPatternAlias,
 }
 
 /// Saved ownership state across a control-flow split or join.

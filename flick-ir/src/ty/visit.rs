@@ -227,6 +227,7 @@ fn each_pat<'a>(pat: &'a Pat, f: &mut dyn FnMut(&'a TypeRef)) {
                 each_pat(p, f);
             }
         }
+        Pat::As(inner, _) => each_pat(inner, f),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }
@@ -450,6 +451,7 @@ fn each_pat_mut(pat: &mut Pat, f: &mut dyn FnMut(&mut TypeRef)) {
                 each_pat_mut(p, f);
             }
         }
+        Pat::As(inner, _) => each_pat_mut(inner, f),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }

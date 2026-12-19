@@ -133,7 +133,7 @@ pub fn descriptor() -> Descriptor {
     Descriptor {
         identity: request().backend.identity,
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.28.0", "0.29.0"),
+        ir: range("0.29.0", "0.30.0"),
         language: range("0.4.0", "0.5.0"),
         runtime_abis: vec![
             NamedRange {

@@ -302,6 +302,7 @@ impl Checker<'_> {
                     true
                 }
                 Pat::Or(ps) => ps.iter().all(|p| constructors(p, found)),
+                Pat::As(inner, _) => constructors(inner, found),
                 _ => false,
             }
         }

@@ -141,6 +141,15 @@ impl<'a> Gen<'a> {
             }
             Pat::Con(c, args) => self.tagged(c, args, subject, subject_ty, t),
             Pat::Or(alternatives) => self.test_or(alternatives, subject, subject_ty.as_ref(), t),
+            Pat::As(inner, name) => {
+                self.test(inner, subject, subject_ty.clone(), t);
+                t.binds.push((
+                    a.alloc_str(name),
+                    a.alloc_str(&names::local(name)),
+                    subject,
+                    subject_ty,
+                ));
+            }
         }
     }
 

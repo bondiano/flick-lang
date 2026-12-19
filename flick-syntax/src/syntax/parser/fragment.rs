@@ -189,7 +189,15 @@ pub fn parse_pat_at_with_catalog<'t>(
     heads: Heads<'t>,
     catalog: &'t HeadCatalog,
 ) -> Option<Fragment> {
-    fragment(text, file, tokens, heads, catalog, pattern::pattern, false)
+    fragment(
+        text,
+        file,
+        tokens,
+        heads,
+        catalog,
+        pattern::as_pattern,
+        false,
+    )
 }
 
 /// The declaration `tokens` start with, its tree the declaration itself.
@@ -321,7 +329,7 @@ fn place(p: &mut Parser, text: &str, end: u32) {
 
 /// A REPL `let! <pattern> = <expr>` after `let!`.
 pub(super) fn let_bang_rest(p: &mut Parser, m: super::Marker) {
-    super::pattern::pattern(p);
+    super::pattern::as_pattern(p);
     if p.eat(K::Colon) {
         super::types::type_(p);
     }

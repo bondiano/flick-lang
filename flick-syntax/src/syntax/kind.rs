@@ -424,6 +424,8 @@ syntax_kinds! {
         RecordPat,
         RecordPatField,
         AnnotPat,
+        /// `p as name`: binds `name` to the whole value matched by `p`.
+        AsPat,
         OrPat,
         /// `...rest` closing a list pattern; not a pattern by itself.
         RestPat,

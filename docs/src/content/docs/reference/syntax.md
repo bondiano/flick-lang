@@ -1210,7 +1210,8 @@ let deploy =
 ## Patterns
 
 ```text
-or_pattern   = pattern { "|" pattern }
+or_pattern   = as_pattern { "|" as_pattern }
+as_pattern   = pattern { "as" name }
 pattern      = Con { "." Con } { atom_pattern } | atom_pattern
 atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" | "false"
              | "()" | "(" or_pattern ")" | "(" or_pattern ":" type ")"
@@ -1219,6 +1220,15 @@ atom_pattern = "_" | name | Con | ["-"] Float | ["-"] BigInt | String | "true" |
 list_item    = or_pattern | "..." (name | "_")
              | "{" field ["=" or_pattern] { ";" | line break … } "}"
 ```
+
+An as-pattern `p as x` matches `p` and also binds `x` to the whole matched
+value without re-evaluating the scrutinee. `as` binds tighter than `|` and
+looser than constructor application: `Some x as opt` reads as
+`(Some x) as opt`, `A | B as x` reads as `A | (B as x)`, and `(A | B) as x`
+binds the whole or-pattern. In `let`, `let ... else`, `let assert`, `do`, and
+`for` bindings, top-level `as`-patterns work directly (`let Some x as opt = …`);
+in `fun` parameters, parenthesize them like constructor patterns
+(`fun (Some x as opt) -> …`).
 
 A record pattern field without `= pattern` binds a variable named like the
 field. `...rest` may only be the last item of a list pattern; it binds the

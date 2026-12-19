@@ -66,7 +66,8 @@ impl Checker<'_> {
             rejected_fail = true;
         }
         let outer = failed_pattern(pattern, self.text).unwrap_or(pattern);
-        let alts = or_alternatives(outer);
+        let (core_pat, _) = unwrap_as_outer(outer);
+        let alts = or_alternatives(core_pat);
         let mut op_count = 0;
         for alt in &alts {
             if let Some(inner_pat) = failed_pattern(alt, self.text) {

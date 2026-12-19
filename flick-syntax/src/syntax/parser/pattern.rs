@@ -5,15 +5,34 @@ use crate::diagnostics::codes;
 
 /// Alternatives `p | q | …` of a match arm or a parenthesized pattern.
 pub(super) fn or_pattern(p: &mut Parser) -> Option<Done> {
-    let first = pattern(p)?;
+    let first = as_pattern(p)?;
     if !p.at(K::Pipe) {
         return Some(first);
     }
     let m = p.precede(first);
     while p.eat(K::Pipe) {
-        pattern(p);
+        as_pattern(p);
     }
     Some(p.complete(m, K::OrPat))
+}
+
+/// An optional `p as name` binding around a constructor or atom pattern.
+pub(super) fn as_pattern(p: &mut Parser) -> Option<Done> {
+    let mut done = pattern(p)?;
+    while p.at(K::AsKw) {
+        let m = p.precede(done);
+        p.bump();
+        let name = p.start();
+        if p.at(K::Ident) {
+            p.bump();
+            p.complete(name, K::VarPat);
+        } else {
+            p.error_expected("a variable name after `as`");
+            p.complete(name, K::Error);
+        }
+        done = p.complete(m, K::AsPat);
+    }
+    Some(done)
 }
 
 /// A constructor applied to atom patterns, or an atom pattern.

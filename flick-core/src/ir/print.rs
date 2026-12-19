@@ -335,6 +335,7 @@ pub fn pat(p: &Pat) -> String {
         Pat::Con(c, args) if args.is_empty() => c.name.clone(),
         Pat::Con(c, args) => format!("({} {})", c.name, pats(args, " ")),
         Pat::Or(alts) => format!("({})", pats(alts, " | ")),
+        Pat::As(inner, name) => format!("({} as {name})", pat(inner)),
     }
 }
 
