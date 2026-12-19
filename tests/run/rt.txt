@@ -145,6 +145,7 @@ codegen/service_child
 codegen/service_dictionary
 codegen/service_place
 codegen/provider_lists
+codegen/private_recursion
 codegen/service_reprovide
 codegen/services
 codegen/shadowed_globals

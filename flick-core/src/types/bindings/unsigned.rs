@@ -1,16 +1,59 @@
 //! Inference and generalization of unsigned bindings.
-use super::{Checker, LetParts, Node, Type, codes};
+
 use std::mem;
 
+use super::{Checker, LetParts, Node, Type, codes};
+use crate::types::RequireSignatures;
+
+/// Result of checking the right-hand side of an unsigned `let` binding, before
+/// signature-requirement diagnostics and generalization.
+pub(in crate::types) struct UnsignedBody<'n> {
+    pub ty: Type,
+    pub runtime: bool,
+    pub header: bool,
+    pub errors: usize,
+    pub redundant: Option<&'n Node>,
+}
+
+/// Generalization boundary marks captured before checking an unsigned body.
+#[derive(Clone, Copy)]
+pub(in crate::types) struct UnsignedMark {
+    pub operands: (usize, usize),
+    pub wanted: u32,
+    pub check_mark: usize,
+}
+
 impl Checker<'_> {
-    pub fn unsigned(&mut self, decl: &Node, parts: &LetParts, name: &str) -> Type {
-        let function = parts.is_function();
+    pub(in crate::types) fn unsigned_mark(&self) -> UnsignedMark {
+        UnsignedMark {
+            operands: (self.cx.operators.len(), self.equalities.len()),
+            wanted: self.wanted_mark(),
+            check_mark: self.cx.ownership.checks.len(),
+        }
+    }
+    /// Whether an unsigned function named `name` (at the current lexical
+    /// level, recursive iff `rec`) must carry a signature right above its
+    /// `let`.
+    pub(in crate::types) fn requires_signature(&self, name: &str, rec: bool) -> bool {
+        match self.options.thresholds.require_signatures {
+            RequireSignatures::All => self.store.level == 0 || rec,
+            RequireSignatures::Exported => {
+                self.store.level == 0
+                    && (self.top.is_exported(name) || matches!(name, "main" | "tests"))
+            }
+        }
+    }
+
+    /// Checks the body of an unsigned `let` binding at `level + 1` without
+    /// emitting missing-signature diagnostics or generalizing yet.
+    pub(in crate::types) fn check_unsigned_body<'n>(
+        &mut self,
+        decl: &Node,
+        parts: &LetParts<'n>,
+        name: &str,
+    ) -> UnsignedBody<'n> {
         let header = self.header_types(decl, parts, false);
         self.recursive_value(decl, parts, name);
-        // the operators before the binding hold none of its variables
-        let operands = (self.cx.operators.len(), self.equalities.len());
-        let wanted = self.wanted_mark();
-        let check_mark = self.cx.ownership.checks.len();
         self.store.level += 1;
         let saved = mem::take(&mut self.cx.runtime);
         let signed = mem::take(&mut self.gadt.signed);
@@ -35,12 +78,31 @@ impl Checker<'_> {
         let runtime = mem::replace(&mut self.cx.runtime, saved);
         self.gadt.signed = signed;
         self.store.level -= 1;
-        let is_fun = matches!(self.whnf(&ty), Type::Fun { .. });
-        // a plugin's code needs no signature: no one reads it. Nor does a local
-        // function: nothing outside its body sees it
-        let local = self.store.level > 0 && !parts.rec;
+        UnsignedBody {
+            ty,
+            runtime,
+            header,
+            errors,
+            redundant,
+        }
+    }
+
+    /// Emits `FLICK-T005`, `FLICK-T004`, or redundant-annotation diagnostics
+    /// for an unsigned binding and returns whether the binding must stay
+    /// monomorphic because it required a signature.
+    pub(in crate::types) fn check_unsigned_signature(
+        &mut self,
+        decl: &Node,
+        parts: &LetParts,
+        name: &str,
+        checked: &UnsignedBody<'_>,
+    ) -> bool {
+        let function = parts.is_function();
+        let is_fun = matches!(self.whnf(&checked.ty), Type::Fun { .. });
+        let generated = self.span(decl).start >= self.generated;
         let has_native = decl.nodes().any(|n| n.kind == super::K::NativeOverride);
-        let signed = header || local || self.span(decl).start >= self.generated;
+        let needs_sig = !generated && self.requires_signature(name, parts.rec);
+        let signed = checked.header || !needs_sig;
         if let (true, Some(written), true) = (is_fun, parts.header, parts.params.is_empty()) {
             let written = self.text_of(written);
             self.error(
@@ -54,15 +116,35 @@ impl Checker<'_> {
             // the suggestion shows the rows the body needs, not their unknowns;
             // only this binding's own: an enclosing row still gathers its calls
             self.close_rows_above(Some(self.store.level));
-            self.missing_signature(name, &ty, self.span(decl), errors);
-        } else if let Some(header) = redundant {
-            self.redundant_annotation(decl, parts, header);
+            self.missing_signature(name, &checked.ty, self.span(decl), checked.errors);
+        } else {
+            if (function || is_fun) && self.store.level == 0 {
+                // close an inferred private top-level function's own stage rows
+                // so it gets its minimal rows rather than spurious tail vars
+                self.close_rows_above(Some(self.store.level));
+            }
+            if let Some(header) = checked.redundant {
+                self.redundant_annotation(decl, parts, header);
+            }
         }
-        // a type in a GADT branch may hold by its equalities only. A local
-        // function is generalized as a parenthesized `fun` is; a top-level or
-        // recursive one without a signature keeps the one type its uses give it
+        function && needs_sig
+    }
+
+    pub(in crate::types) fn finish_unsigned(
+        &mut self,
+        decl: &Node,
+        parts: &LetParts,
+        name: &str,
+        checked: UnsignedBody<'_>,
+        mark: UnsignedMark,
+    ) -> Type {
+        let mono_for_sig = self.check_unsigned_signature(decl, parts, name, &checked);
+        let UnsignedBody { ty, runtime, .. } = checked;
+        // a type in a GADT branch may hold by its equalities only. An unsigned
+        // function whose signature is not required generalizes; one that needs
+        // a signature keeps the single type its uses give it.
         if runtime
-            || (function && !local)
+            || mono_for_sig
             || !self.store.equalities.is_empty()
             || !self.store.row_equalities.is_empty()
         {
@@ -74,7 +156,7 @@ impl Checker<'_> {
                 self.lower_cells(&ty);
             }
             let prev_in_body = mem::replace(&mut self.cx.ownership.in_body, true);
-            let ty = self.generalize_since(&ty, operands, wanted, check_mark);
+            let ty = self.generalize_since(&ty, mark.operands, mark.wanted, mark.check_mark);
             self.cx.ownership.in_body = prev_in_body;
             // an annotation was checked as the value's type already
             if let (None, Some(body)) = (parts.header, parts.body) {
@@ -82,5 +164,12 @@ impl Checker<'_> {
             }
             ty
         }
+    }
+
+    pub fn unsigned(&mut self, decl: &Node, parts: &LetParts, name: &str) -> Type {
+        // the operators before the binding hold none of its variables
+        let mark = self.unsigned_mark();
+        let checked = self.check_unsigned_body(decl, parts, name);
+        self.finish_unsigned(decl, parts, name, checked, mark)
     }
 }

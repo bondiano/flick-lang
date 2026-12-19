@@ -7,10 +7,12 @@ use super::env::{Abi, Form, ModuleSignature, TypeDef};
 use super::regions;
 use super::services::Operation;
 use super::ty::Type;
+use crate::diagnostics::codes;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::doc;
 use crate::iface::{self, Decl, Entity, Export, Interface, Namespace};
 use crate::sort::sort_dyn;
+use crate::source::Span;
 use crate::syntax::ts_mark;
 
 #[cfg(test)]
@@ -19,6 +21,34 @@ mod captures;
 mod support;
 
 impl Checker<'_> {
+    /// Reports `FLICK-T064` for any exported value without an explicit
+    /// signature whose inferred type leaks an abstract existential witness.
+    pub(super) fn check_public_witnesses(&mut self, module: &str, interface: &Interface) {
+        for export in &interface.exports {
+            if export.entity.module == module
+                && export.entity.namespace == Namespace::Value
+                && !self.top.has_signature(&export.entity.name)
+                && self
+                    .env
+                    .value(&export.entity)
+                    .is_some_and(|ty| ty.contains(&mut |part| matches!(part, Type::Exists { .. })))
+            {
+                let span = export.at.map_or_else(
+                    || Span::new(self.file, 0, 0),
+                    |[start, end]| Span::new(self.file, start, end),
+                );
+                self.error(
+                    codes::T064,
+                    span,
+                    format!(
+                        "public value `{}` contains an abstract module witness; write an explicit `exists K : Sig. T` signature immediately above its definition",
+                        export.entity.name
+                    ),
+                );
+            }
+        }
+    }
+
     /// Stores the types and kinds of this module's exports.
     pub fn fill(&self, interface: &mut Interface) {
         // built-in instances are known to every module without an interface

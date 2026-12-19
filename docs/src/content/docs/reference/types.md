@@ -69,15 +69,21 @@ used without its argument and `Float String` are `FLICK-T002`.
 
 ## Signatures
 
-Every named function has its full signature right above its `let` (see [Direct effectful calls](../../spec/01-direct-calls/)): at
-the top level, and for a function made by partial application. A local function
-may omit it: its type is inferred and generalized as a lambda's is, so each use
-may give it other types. A recursive local function needs one.
-An instance method takes its signature from the class; repeating it is `FLICK-T059`.
-A top-level function without one is `FLICK-T004`, with the inferred type
-as a suggestion; types written in the `let` header are `FLICK-T005`; a
-signature without the definition right below it is `FLICK-T006`. Values that
-are not functions need no signature, and a local `let x : T = …` is a hint.
+By default (`[lint] require-signatures = "exported"`), exported functions,
+entry points (`main`, `tests`), `foreign` declarations, and functions with
+`@native` overrides must carry a full signature right above their `let` (see
+[Direct effectful calls](../../spec/01-direct-calls/)), including functions
+made by partial application. Private top-level functions and local functions
+(including local `let rec`) may omit it: their types and stages are inferred
+and generalized, while GADT refinement (`FLICK-T057`) and polymorphic
+recursion (`FLICK-T015`) still require an explicit signature. Setting
+`[lint] require-signatures = "all"` in `flick.toml` requires signatures on
+every top-level function and local `let rec`. An instance method takes its
+signature from the class; repeating it is `FLICK-T059`. A function missing a
+required signature is `FLICK-T004`, with the inferred type as a suggestion;
+types written in the `let` header are `FLICK-T005`; a signature without the
+definition right below it is `FLICK-T006`. Values that are not functions need
+no signature, and a local `let x : T = …` is a hint.
 
 `todo` can stand for a whole signature or part of one while editing. It is an
 error until replaced, so checking and building cannot succeed with it. The
