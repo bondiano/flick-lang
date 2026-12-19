@@ -1,0 +1,89 @@
+// A budgeted arena's buffer stays readable in its owner's finalizers on
+// success, on an abort that leaves the scope, and when its fiber is
+// interrupted; its block is released only after them.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import Deferred
+import Effect
+import Host
+import Platform
+
+effect Throw =
+  abort throw : forall a. String ->{} a
+
+type alias Pair s = Arena.Buffer s Buffer.Managed 2 UInt8
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+pair : Unit ->{Scope s} Option (Pair s)
+let pair () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 32) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      let layout = { element = Arena.u8; align = 1; capacity = Buffer.next Buffer.one }
+      Result.to_option (Arena.buffer_in arena layout 1)
+    | Err _ -> None
+  | _ -> None
+
+// sets the second element and reads both in a finalizer
+watch : Fiber.Provided {Host.Console} s => String -> Pair s ->{Scope s, Host.Console} Unit
+let watch label b =
+  match Buffer.fin (Buffer.next Buffer.one) 1 with
+  | Some i -> Arena.write i 2 b
+  | None -> ()
+  Scope.add_finalizer (task { say (label ++ " finalizer reads " ++ show (Arena.copy_out b)) })
+
+success : Unit ->{Host.Console} Unit
+let success () = scope {
+  match pair () with
+  | Some b -> watch "success" b
+  | None -> say "no pair"
+  say "success body"
+}
+
+failure : Unit ->{Host.Console} Unit
+let failure () =
+  let why =
+    try
+      scope {
+        match pair () with
+        | Some b -> watch "failure" b
+        | None -> say "no pair"
+        Throw.throw "failed"
+      }
+    with
+    | Throw.throw why -> why
+  say ("failure arm " ++ why)
+
+quiet : Failure e ->{} Unit
+let quiet _ = ()
+
+cancellation : Unit ->{Host.Console, Async} Unit
+let cancellation () = scope owner {
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let _child =
+    Fiber.spawn
+      owner
+      quiet
+      (task {
+        scope {
+          match pair () with
+          | Some b -> watch "cancelled" b
+          | None -> say "no pair"
+          ignore (Deferred.succeed () started)
+          Effect.never ()
+        }
+      })
+  Deferred.await_ started
+  say "cancelling"
+}
+
+main : Unit ->{Host.Console, Async; AppError} Unit
+let main () =
+  success ()
+  failure ()
+  cancellation ()

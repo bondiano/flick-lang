@@ -74,27 +74,28 @@ get : Value s (a^c) ->{} a^c
 foreign get from "flick:rt" "arenaGet"
   retention call
 
-/// A memory location an allocator can draw from.
-type Location m
+/// A memory location an allocator can draw from. A build for a target that
+/// cannot allocate in a location at all refuses a use of its witness.
+opaque type Location m = Location Int
 
 /// The target's ordinary memory. Every target with arenas supplies it.
 managed_memory : Location Managed
-foreign pure managed_memory from "flick:rt" "arenaManagedMemory"
+let managed_memory = Location 0
 
 /// The guest's WebAssembly linear memory.
 linear_memory : Location LinearMemory
-foreign pure linear_memory from "flick:rt" "arenaLinearMemory"
+let linear_memory = Location 1
 
 /// Internal RAM, where the host supplies an allocator for it.
 internal_ram : Location InternalRam
-foreign pure internal_ram from "flick:rt" "arenaInternalRam"
+let internal_ram = Location 2
 
 /// External RAM, where the host supplies an allocator for it.
 external_ram : Location ExternalRam
-foreign pure external_ram from "flick:rt" "arenaExternalRam"
+let external_ram = Location 3
 
-// The reason this target cannot allocate in `place`, or "" when it can.
-support : Location m ->{} String
+// The reason this target cannot allocate in the location, or "" when it can.
+support : Int ->{} String
 foreign support from "flick:rt" "arenaSupport"
 
 /// A source of memory in location `m`. It lives as long as the program, so
@@ -105,8 +106,10 @@ opaque type Allocator m = Allocator (Location m)
 /// refusal never falls back to another location.
 allocator : Location m ->{} Result Failure (Allocator m)
 let allocator place =
-  let reason = support place
-  if reason == "" then Ok (Allocator place) else Err (Unsupported reason)
+  match place with
+  | Location code ->
+    let reason = support code
+    if reason == "" then Ok (Allocator place) else Err (Unsupported reason)
 
 /// A number of bytes an arena may draw from its allocator.
 opaque type Budget = Budget Int
@@ -176,7 +179,7 @@ type Placed (s : Region) m
 slot_bytes : Int
 let slot_bytes = 16
 
-reserve_arena : Location m -> Int ->{Scope s} Option (Placed s m)
+reserve_arena : Int -> Int ->{Scope s} Option (Placed s m)
 foreign effect reserve_arena from "flick:rt" "arenaMakeIn"
   retention call
 
@@ -186,8 +189,8 @@ foreign effect reserve_arena from "flick:rt" "arenaMakeIn"
 make_in : Allocator m -> Budget ->{Scope s} Result Failure (Placed s m)
 let make_in source limit =
   match (source, limit) with
-  | (Allocator place, Budget n) ->
-    match reserve_arena place n with
+  | (Allocator (Location code), Budget n) ->
+    match reserve_arena code n with
     | Some arena -> Ok arena
     | None -> Err (Unsupported ("the allocator cannot reserve " ++ show n ++ " bytes"))
 
@@ -226,7 +229,7 @@ type alias Layout a n = { element : Element a; align : Int; capacity : Size n }
 
 // `spec` is the alignment times eight plus the element code.
 reserve_buffer : Placed s m -> Int -> Int -> a ->{Scope s} Option (Handle s m a)
-foreign effect reserve_buffer from "flick:rt" "arenaBufferIn"
+foreign reserve_buffer from "flick:rt" "arenaBufferIn"
   arity 4
   retention call
 
@@ -268,11 +271,11 @@ let capacity b =
   | Buffer handle -> capacity_of handle
 
 read_at : Handle s m a -> Int ->{Scope s} a
-foreign effect read_at from "flick:rt" "arenaRead"
+foreign read_at from "flick:rt" "arenaRead"
   retention call
 
 write_at : Handle s m a -> Int -> a ->{Scope s} Unit
-foreign effect write_at from "flick:rt" "arenaWrite"
+foreign write_at from "flick:rt" "arenaWrite"
   arity 3
   retention call
 
@@ -290,7 +293,7 @@ let write i x b =
   | Buffer handle -> write_at handle (Buffer.index i) x
 
 elements : Handle s m a ->{Scope s} List a
-foreign effect elements from "flick:rt" "arenaElements"
+foreign elements from "flick:rt" "arenaElements"
   retention call
 
 /// An explicit copy of the elements into an ordinary list, with its own
@@ -300,29 +303,24 @@ let copy_out b =
   match b with
   | Buffer handle -> elements handle
 
-// The alignment this target guarantees for the start of an arena block.
-base_alignment : Placed s m ->{} Int
-foreign base_alignment from "flick:rt" "arenaBaseAlignment"
+// The largest power of two the buffer's start is a multiple of, at most what
+// the target guarantees for the start of the block.
+alignment_of : Handle s m a ->{} Int
+foreign alignment_of from "flick:rt" "arenaAlignment"
   retention call
 
-start : Handle s m a ->{} Int
-foreign start from "flick:rt" "arenaStart"
-  retention call
-
+// The checked buffer itself, as evidence.
 certify : Buffer s m n a -> Aligned b (Buffer s m n a)
-foreign pure certify from "flick:rt" "arenaCertify"
+foreign pure certify from "flick:rt" "identity"
   retention call
 
-/// Evidence that the buffer starts on a multiple of `boundary` bytes, when
-/// the target guarantees that much for the block and the offset agrees.
-aligned : Size b -> Placed s m -> Buffer s m n a ->{} Option (Aligned b (Buffer s m n a))
-let aligned boundary arena b =
+/// Evidence that the buffer starts on a multiple of `boundary` bytes, checked
+/// on the actual start.
+aligned : Size b -> Buffer s m n a ->{} Option (Aligned b (Buffer s m n a))
+let aligned boundary b =
   match (Buffer.size boundary, b) with
   | (Some k, Buffer handle) ->
-    if
-      k >= 1 && Int.bit_and k (k - 1) == 0 && k <= base_alignment arena
-      && Int.bit_and (start handle) (k - 1) == 0
-    then
+    if k >= 1 && Int.bit_and k (k - 1) == 0 && k <= alignment_of handle then
       Some (certify b)
     else
       None
