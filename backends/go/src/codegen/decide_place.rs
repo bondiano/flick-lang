@@ -87,21 +87,48 @@ impl<'a> Gen<'a> {
                 } else {
                     match self.own_type(c) {
                         Some((ty, held)) => {
-                            let ty = a.alloc_str(&ty);
-                            match held {
-                                own::Held::Zero => {
-                                    unreachable!("a zero-size constructor has no fields")
+                            if let Some(bind) = w
+                                .type_switch_binds
+                                .iter_mut()
+                                .rev()
+                                .find(|b| b.place == from && b.ctor_ty == ty)
+                            {
+                                bind.used = true;
+                                let var = bind.var;
+                                match held {
+                                    own::Held::Zero => {
+                                        unreachable!("a zero-size constructor has no fields")
+                                    }
+                                    own::Held::Record(shape) => {
+                                        self.register_shape(&shape);
+                                        docvec![a, var, ".rec"]
+                                    }
+                                    own::Held::Fields(ref slots)
+                                        if slots.iter().any(Option::is_some) =>
+                                    {
+                                        docvec![a, var, ".f", *i]
+                                    }
+                                    own::Held::Fields(_) => docvec![a, var, ".f[", *i, "]"],
                                 }
-                                own::Held::Record(shape) => {
-                                    self.register_shape(&shape);
-                                    docvec![a, of, ".(*", ty, ").rec"]
+                            } else {
+                                let ty = a.alloc_str(&ty);
+                                match held {
+                                    own::Held::Zero => {
+                                        unreachable!("a zero-size constructor has no fields")
+                                    }
+                                    own::Held::Record(shape) => {
+                                        self.register_shape(&shape);
+                                        docvec![a, of, ".(*", ty, ").rec"]
+                                    }
+                                    own::Held::Fields(ref slots)
+                                        if slots.iter().any(Option::is_some) =>
+                                    {
+                                        docvec![a, of, ".(*", ty, ").f", *i]
+                                    }
+                                    own::Held::Fields(_) => {
+                                        docvec![a, of, ".(*", ty, ").f[", *i, "]"]
+                                    }
                                 }
-                                own::Held::Fields(ref slots)
-                                    if slots.iter().any(Option::is_some) =>
-                                {
-                                    docvec![a, of, ".(*", ty, ").f", *i]
-                                }
-                                own::Held::Fields(_) => docvec![a, of, ".(*", ty, ").f[", *i, "]"],
                             }
                         }
                         None => call(a, "flickrt.Get", [of, i.to_doc(a)]),
