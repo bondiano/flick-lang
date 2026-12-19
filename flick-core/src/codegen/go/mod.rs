@@ -13,6 +13,8 @@ mod compose_tests;
 #[cfg(test)]
 mod decide_tests;
 #[cfg(test)]
+mod direct_loop_tests;
+#[cfg(test)]
 mod direct_tests;
 #[cfg(test)]
 pub(crate) mod fixture_tests;

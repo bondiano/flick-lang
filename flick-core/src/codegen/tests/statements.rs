@@ -139,12 +139,18 @@ fn a_while_nothing_leaves_is_a_plain_loop_in_javascript() {
     // a local variable and a loop need nothing of the runtime
     let rt = on_rt(text);
     assert!(rt.contains("let acc = 0") && !rt.contains("import"), "{rt}");
-    // an exit still needs the flags that carry it out of nested blocks
+    // a statement-position exit emits direct `break;` without completion flags (#2249)
     let left = compile(&text.replace(
         "    i = i - 1\n",
         "    i = i - 1\n    if acc > 100 then break\n",
     ));
-    assert!(left.contains("$loop"), "{left}");
+    assert!(left.contains("break;") && !left.contains("$loop"), "{left}");
+    // an expression-position exit still falls back to completion flags
+    let expr_exit = compile(&text.replace(
+        "    i = i - 1\n",
+        "    i = i - 1\n    let _ = if acc > 100 then break else ()\n    ()\n",
+    ));
+    assert!(expr_exit.contains("$loop"), "{expr_exit}");
 }
 
 #[test]
@@ -240,4 +246,132 @@ fn an_applied_unit_lambda_is_called_without_an_argument() {
         picked.contains("((c ? (): any => 1 : (): any => 2) as any)(undefined)"),
         "{picked}"
     );
+}
+
+const DIRECT_LOOP_JS_SRC: &str = r"module App exposing (walk, sum_skip, match_switch_break, nested_single, expr_fallback, multi_level)
+
+type Step = Go Int | Skip | Stop Int | Double Int
+
+walk : Int -> Int -> Int
+let walk start hops =
+  let mut cur = start
+  let mut d = hops
+  loop {
+    if d <= 0 then break
+    cur = cur * 3 + 1
+    d = d - 1
+  }
+  cur
+
+sum_skip : Int -> Int
+let sum_skip n =
+  let mut i = 0
+  let mut acc = 0
+  loop {
+    if i >= n then break acc
+    i = i + 1
+    if i % 3 == 0 then continue
+    acc = acc + i
+  }
+
+match_switch_break : Int -> Int
+let match_switch_break n =
+  let mut i = 0
+  let mut acc = 0
+  loop {
+    let tag = i % 4
+    match tag with
+    | 0 -> acc = acc + 1
+    | 1 -> acc = acc + 2
+    | 2 ->
+      i = i + 1
+      continue
+    | 3 -> if acc >= n then break acc else acc = acc + 3
+    | _ -> break acc
+    i = i + 1
+  }
+
+nested_single : Int -> Int
+let nested_single n =
+  let mut total = 0
+  let mut i = 0
+  loop {
+    if i >= n then break total
+    let mut j = 0
+    loop {
+      if j >= i then break
+      total = total + 1
+      j = j + 1
+    }
+    i = i + 1
+  }
+
+expr_fallback : Int -> Int
+let expr_fallback n =
+  let mut i = 0
+  loop {
+    let v = if i >= n then break (i * 10) else i
+    i = v + 1
+  }
+
+multi_level : Int -> Int
+let multi_level limit =
+  let mut acc = 0
+  let mut i = 0
+  'outer: loop {
+    if i >= 10 then break acc
+    let mut j = 0
+    loop {
+      if j >= 10 then break
+      acc = acc + 1
+      if acc >= limit then break 'outer acc
+      j = j + 1
+    }
+    i = i + 1
+  }
+";
+
+#[test]
+fn direct_loop_emits_native_break_continue_and_falls_back_on_complex_exits_in_js() {
+    let source = DIRECT_LOOP_JS_SRC;
+    for release in [false, true] {
+        let js = compile_with(source, release, Labels::default()).code;
+        for name in ["walk", "sum_skip", "match_switch_break", "nested_single"] {
+            let body = super::export_of(&js, name);
+            assert!(
+                !body.contains("$step"),
+                "release={release} `{name}` unexpectedly kept $step:\n{body}"
+            );
+        }
+        assert!(
+            super::export_of(&js, "expr_fallback").contains("$step"),
+            "release={release} expr_fallback must fall back:\n{js}"
+        );
+        assert!(
+            super::export_of(&js, "multi_level").contains("$step"),
+            "release={release} multi_level must fall back:\n{js}"
+        );
+        if release {
+            let sw = super::export_of(&js, "match_switch_break");
+            assert!(
+                sw.contains("switch (") && sw.contains(": while (true)") && sw.contains("break $l"),
+                "release switch-in-loop must label outer loop for break:\n{sw}"
+            );
+        }
+        let probe = format!(
+            "{js}\n\
+             const got = [walk(1)(3), sum_skip(10), match_switch_break(15), nested_single(5), expr_fallback(4), multi_level(17)];\n\
+             const exp = [40, 37, 15, 10, 40, 17];\n\
+             if (JSON.stringify(got) !== JSON.stringify(exp)) throw Error('mismatch: ' + JSON.stringify(got));"
+        );
+        let run = Command::new("node")
+            .args(["--input-type=module", "-e", &probe])
+            .output()
+            .expect("run JS");
+        assert!(
+            run.status.success(),
+            "release={release}:\nstderr: {}\njs:\n{js}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 }

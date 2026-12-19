@@ -368,7 +368,9 @@ impl<'a> Gen<'a> {
                 self.discard(result);
             }
             ExprKind::Ignore(inner) => self.discard(inner),
-            ExprKind::Loop { .. } | ExprKind::ControlLoop { .. } => {
+            ExprKind::ControlLoop { .. } => self.control_loop_discard(e),
+            ExprKind::LoopExit { id, value } => self.emit_direct_loop_exit(id, value.as_deref()),
+            ExprKind::Loop { .. } => {
                 self.loop_expr(e);
             }
             ExprKind::Unwrap(inner) => {

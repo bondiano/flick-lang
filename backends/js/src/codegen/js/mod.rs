@@ -303,6 +303,10 @@ struct Gen<'a, 'd> {
     /// Validated per-module ownership, loan, and exclusivity plan in release (`#1678`).
     #[cfg(feature = "release-opt")]
     ownership_plan: ModuleOwnershipPlan,
+    /// Active single-level `ControlLoop` frames emitting direct JS `break`/`continue`.
+    direct_loops: Vec<control::DirectLoopFrame>,
+    /// Nesting depth of emitted JS `switch` statements (which intercept unlabeled `break`).
+    switch_depth: usize,
 }
 
 impl Gen<'_, '_> {

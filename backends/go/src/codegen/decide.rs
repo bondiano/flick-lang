@@ -88,6 +88,9 @@ impl<'a> Gen<'a> {
             return true;
         }
         let mut out: Vec<StmtItem<'a>> = Vec::new();
+        if out_mode.uses_loop() {
+            self.break_barrier_depth += 1;
+        }
         if shared {
             // the names of an arm gone to, assigned by each branch that goes there;
             // keep a typed Go type when every branch reaching the arm agrees on it
@@ -143,6 +146,9 @@ impl<'a> Gen<'a> {
         } else {
             let (tests, ()) = self.block(|g| g.node(&mut w, graph.root, None));
             out.extend(tests);
+        }
+        if out_mode.uses_loop() {
+            self.break_barrier_depth -= 1;
         }
         self.restore_local_env(saved_env);
         if out_mode.uses_loop() {

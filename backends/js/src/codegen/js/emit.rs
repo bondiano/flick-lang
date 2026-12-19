@@ -356,6 +356,8 @@ impl<'a, 'd> Gen<'a, 'd> {
             } else {
                 ModuleOwnershipPlan::empty()
             },
+            direct_loops: Vec::new(),
+            switch_depth: 0,
         }
     }
 }
