@@ -122,7 +122,7 @@ type Proxy a = Proxy Unit
 /// alone. A type of a column with a codec has no instance: a capture of it
 /// stands beside its column.
 class Param a t | a -> t =
-  /// How the runtime passes a value: `number`, `bigint`, `text`, ….
+  /// How the runtime passes a value: `int`, `number`, `bigint`, `text`, ….
   kind_of : Proxy a -> String
   /// Whether a value may be `NULL`.
   nullable_of : Proxy a -> Bool
@@ -135,7 +135,7 @@ class Param a t | a -> t =
 instance Param Int Int =
   let kind_of p =
     match p with
-    | Proxy _ -> "number"
+    | Proxy _ -> "int"
   let nullable_of p =
     match p with
     | Proxy _ -> false
@@ -149,7 +149,7 @@ instance Param Int Int =
 instance Param (Option Int) Int =
   let kind_of p =
     match p with
-    | Proxy _ -> "number"
+    | Proxy _ -> "int"
   let nullable_of p =
     match p with
     | Proxy _ -> true
@@ -442,7 +442,7 @@ class Numeric a s v | a -> s v =
   /// Gives the SQL cast appended to an `avg` result for this type.
   avg_cast : Proxy a -> String
 
-instance Numeric Int Int Int =
+instance Numeric Int Float Float =
   let sum_cast p =
     match p with
     | Proxy _ -> "::double precision"

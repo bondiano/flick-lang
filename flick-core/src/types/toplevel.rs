@@ -452,7 +452,7 @@ impl<'a> Checker<'a> {
         for &j in &members {
             self.top.items[j].state = State::Done;
         }
-        self.cx = outer;
+        self.leave_cx(outer);
         (
             self.store.level,
             self.store.equalities,

@@ -295,3 +295,51 @@ test("a commit whose answer is lost is commit_unknown", async () => {
   assert.ok(error !== undefined && "code" in error._0);
   assert.equal(error._0.code, "commit_unknown");
 });
+
+test("int columns decode 32-bit integers and reject floating-point OIDs and overflow", async () => {
+  const counters = sqlTable({
+    name: "counters",
+    columns: [
+      { name: "remaining", kind: "int", nullable: false, codec: undefined },
+      { name: "bonus", kind: "int", nullable: true, codec: undefined },
+      { name: "ratio", kind: "number", nullable: false, codec: undefined },
+    ],
+  });
+  const select = sqlTemplate({
+    text: 'SELECT "c"."remaining", "c"."bonus", "c"."ratio" FROM "counters" AS "c" WHERE ("c"."remaining" >= $1)',
+    tables: [counters],
+    params: [{ name: "min", nullable: false, sql_kind: "int" }],
+    columns: [
+      { name: "remaining", nullable: false, table: 0, column: "remaining" },
+      { name: "bonus", nullable: true, table: 0, column: "bonus" },
+      { name: "ratio", nullable: false, table: 0, column: "ratio" },
+    ],
+  });
+  const { pool, calls } = fakePool(() =>
+    rows(
+      [
+        ["3", "5", "1.5"],
+        ["4", null, "2.5"],
+      ],
+      [23, 23, 701],
+    ),
+  );
+  const result = await Effect.runPromise(databaseOf(pool).run_query(sqlBind(select, { min: 1 })));
+  assert.deepEqual(result, [
+    { remaining: 3, bonus: Option.some(5), ratio: 1.5 },
+    { remaining: 4, bonus: Option.none(), ratio: 2.5 },
+  ]);
+  assert.deepEqual(calls[0]?.values, [1]);
+
+  const badOid = fakePool(() => rows([["3", null, "1.5"]], [701, 23, 701]));
+  const oidExit = await Effect.runPromiseExit(databaseOf(badOid.pool).run_query(sqlBind(select, { min: 1 })));
+  assert.deepEqual(errorsOf(oidExit), [
+    { _tag: errorsOf(oidExit)[0]?._tag, _0: { column: "remaining", message: "expected a int column, the database sent type 701" } },
+  ]);
+
+  const overflow = fakePool(() => rows([["2147483648", null, "1.5"]], [23, 23, 701]));
+  const overflowExit = await Effect.runPromiseExit(databaseOf(overflow.pool).run_query(sqlBind(select, { min: 1 })));
+  assert.deepEqual(errorsOf(overflowExit), [
+    { _tag: errorsOf(overflowExit)[0]?._tag, _0: { column: "remaining", message: "2147483648 is not an Int" } },
+  ]);
+});

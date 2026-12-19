@@ -121,10 +121,23 @@ pub struct ForeignBackendSpec {
     pub value_abi: Option<ValueAbiSpec>,
 }
 
+/// Both forms of the `flick/vm` adapter word `pointer`.
+const POINTER_DOC: &str = "Pass the `@c \"struct\"` parameter `<param>` by pointer: `pointer <param>` as a `const T *` the C function borrows for the call, `pointer mut <param>` as a `T *` to a copy that the C function may change and that the binding returns (the C function returns `void`).";
+
 impl ForeignBackendSpec {
     /// Looks up a backend-declared foreign adapter word by name.
     pub fn adapter(&self, name: &str) -> Option<&AdapterWordSpec> {
         self.adapters.iter().find(|word| word.name == name)
+    }
+
+    /// The form of adapter word `name` that takes `args` arguments, when a
+    /// backend declares several (`pointer <param>`, `pointer mut <param>`),
+    /// else its first form.
+    pub fn adapter_form(&self, name: &str, args: usize) -> Option<&AdapterWordSpec> {
+        self.adapters
+            .iter()
+            .find(|word| word.name == name && word.args.len() == args)
+            .or_else(|| self.adapter(name))
     }
 
     /// Looks up a backend-declared type-form attribute by name (without `@`).
@@ -226,17 +239,25 @@ impl ForeignBackendSpec {
         Self {
             backend_id: "flick/vm".to_owned(),
             adapters: [
-                ("pointer", "Pass the `@c \"struct\"` parameter `<param>` as a `const T *` that the C function borrows for the call."),
-                ("keep", "C keeps the `FuncRef` parameter `<param>` after the call and may call it until a binding with `release <param>` releases it."),
-                ("release", "C no longer calls the `FuncRef` parameter `<param>` after the call: it is released."),
+                ("pointer", false, POINTER_DOC),
+                ("pointer", true, POINTER_DOC),
+                ("keep", false, "C keeps the `FuncRef` parameter `<param>` after the call and may call it until a binding with `release <param>` releases it."),
+                ("release", false, "C no longer calls the `FuncRef` parameter `<param>` after the call: it is released."),
             ]
             .into_iter()
-            .map(|(name, doc)| AdapterWordSpec {
+            .map(|(name, mutable, doc)| AdapterWordSpec {
                 name: name.to_owned(),
-                args: vec![AdapterArgSpec {
-                    name: "param".to_owned(),
-                    kind: AdapterArgKind::ParamIndex,
-                }],
+                args: mutable
+                    .then(|| AdapterArgSpec {
+                        name: "mut".to_owned(),
+                        kind: AdapterArgKind::Keyword(vec!["mut".to_owned()]),
+                    })
+                    .into_iter()
+                    .chain([AdapterArgSpec {
+                        name: "param".to_owned(),
+                        kind: AdapterArgKind::ParamIndex,
+                    }])
+                    .collect(),
                 repeatable: true,
                 doc: doc.to_owned(),
             })
@@ -259,11 +280,14 @@ impl ForeignBackendSpec {
     /// All foreign metadata words accepted under this backend: core contract
     /// words followed by backend-declared adapter words.
     pub fn all_foreign_words(&self) -> Vec<&str> {
-        CORE_FOREIGN_META
+        let mut words: Vec<&str> = CORE_FOREIGN_META
             .iter()
             .map(|item| item.name)
             .chain(self.adapters.iter().map(|word| word.name.as_str()))
-            .collect()
+            .collect();
+        // the forms of one word (`pointer`, `pointer mut`) are listed together
+        words.dedup();
+        words
     }
 }
 

@@ -189,6 +189,7 @@ impl<'b> Env<'b> {
             &mut self.values,
             &mut self.parents,
             interface,
+            Type::clone,
         );
     }
 
@@ -278,7 +279,7 @@ impl<'b> Env<'b> {
     pub fn value(&self, entity: &Entity) -> Option<&Type> {
         self.values
             .get(entity)
-            .or_else(|| self.builtins.values.get(entity))
+            .or_else(|| self.builtins.values.get(entity).map(AsRef::as_ref))
     }
 
     /// Top-level values and foreigns declared by the current module.

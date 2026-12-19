@@ -203,6 +203,14 @@ macro_rules! addresses {
             }
         }
 
+        /// The kind of object a domain tag names, such as `interface`.
+        pub(super) fn domain_kind(domain: u8) -> Option<&'static str> {
+            match domain {
+                $( $tag => Some($domain), )+
+                _ => None,
+            }
+        }
+
         $(
             $(#[$doc])*
             #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Hash)]

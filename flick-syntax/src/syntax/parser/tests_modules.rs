@@ -243,3 +243,15 @@ fn foreign_metadata_ends_before_a_bare_not() {
     let found = errors(source);
     assert!(!found.is_empty(), "{found:?}");
 }
+
+#[test]
+fn foreign_metadata_reads_mut_as_a_word() {
+    // `mut` starts a `mut { }` block elsewhere; in metadata it is a word
+    let source = "foreign pure f from \"./geom\" \"f\"\n  pointer mut 0\n  pointer 1\n";
+    let tree = sexp(source);
+    assert!(
+        tree.contains("(MetaItem pointer (NameExpr mut) (Literal 0))"),
+        "{tree}"
+    );
+    assert!(tree.contains("(MetaItem pointer (Literal 1))"), "{tree}");
+}

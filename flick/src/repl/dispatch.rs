@@ -490,6 +490,7 @@ fn write_response<WOut: Write, WErr: Write>(
             message,
         } => {
             output.write_stdout(&captured, stdout)?;
+            stdout.flush()?;
             match diagnostics_format {
                 DiagnosticsFormat::Human => writeln!(stderr, "error: {message}")?,
                 DiagnosticsFormat::Json => {
@@ -505,6 +506,7 @@ fn write_response<WOut: Write, WErr: Write>(
             ..
         } => {
             output.write_stdout(&captured, stdout)?;
+            stdout.flush()?;
             match diagnostics_format {
                 DiagnosticsFormat::Human => writeln!(stderr, "{hint}")?,
                 DiagnosticsFormat::Json => {
@@ -515,6 +517,7 @@ fn write_response<WOut: Write, WErr: Write>(
         }
         EngineResponse::Interrupted { stdout: captured } => {
             output.write_stdout(&captured, stdout)?;
+            stdout.flush()?;
             let line = match interrupt_note {
                 Some(note) => format!("interrupted ({note})"),
                 None => "interrupted".to_owned(),
@@ -532,6 +535,7 @@ fn write_response<WOut: Write, WErr: Write>(
             message,
         } => {
             output.write_stdout(&captured, stdout)?;
+            stdout.flush()?;
             match diagnostics_format {
                 DiagnosticsFormat::Human => writeln!(stderr, "{message}")?,
                 DiagnosticsFormat::Json => {
