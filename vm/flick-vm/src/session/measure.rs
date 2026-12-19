@@ -57,7 +57,26 @@ pub struct ProfileReport {
     pub profile: ProfileData,
 }
 
+/// Code bodies a session holds (`code_inventory`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CodeInventory {
+    /// Every function of the session program, retired ones included.
+    pub functions: usize,
+    /// Functions a hot swap or unload replaced that are kept until no live
+    /// value reaches them.
+    pub retired: usize,
+}
+
 impl VmSession {
+    /// Counts the code bodies this session holds.
+    #[must_use]
+    pub fn code_inventory(&self) -> CodeInventory {
+        CodeInventory {
+            functions: self.program.program().functions.len(),
+            retired: self.program.retired_codes.values().map(Vec::len).sum(),
+        }
+    }
+
     /// Runs `entry` ephemerally on the counted Reference heap and reports exact
     /// allocation, free, FBIP reuse, RC inc/dec, peak live, and leak counts.
     #[allow(clippy::too_many_arguments)]

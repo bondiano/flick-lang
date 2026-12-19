@@ -50,7 +50,7 @@ pub use hotswap_types::{
     SwapDefinitionsRequest, SwapReport,
 };
 pub use jobs::{JobId, JobInfo, JobStatus, KillOutcome};
-pub use measure::{AllocReport, AllocStats, ProfileReport, TimeReport};
+pub use measure::{AllocReport, AllocStats, CodeInventory, ProfileReport, TimeReport};
 pub use repl_step::ReplStepOutcome;
 pub use step::StepOutcome;
 
