@@ -51,6 +51,7 @@ fn c_program(layouts: Vec<CStructLayout>, body: Vec<Instruction>, result: Local)
 #[test]
 fn natural_c_layouts_match_repr_c() {
     use std::mem::{align_of, offset_of, size_of};
+    use std::slice;
 
     let padded = padded();
     let offsets: Vec<u32> = padded.fields.iter().map(|f| f.offset).collect();
@@ -61,7 +62,7 @@ fn natural_c_layouts_match_repr_c() {
         offset_of!(PaddedSample, precise),
         offset_of!(PaddedSample, tail_flag),
     ]
-    .map(|offset| u32::try_from(offset).unwrap());
+    .map(|offset| u32::try_from(offset).expect("small offset"));
     assert_eq!(offsets, expected);
     assert_eq!(padded.size as usize, size_of::<PaddedSample>());
     assert_eq!(padded.align as usize, align_of::<PaddedSample>());
@@ -73,7 +74,7 @@ fn natural_c_layouts_match_repr_c() {
             labels: vec!["inner".into(), "small".into(), "flag".into()],
         },
         &[(2, CField::UInt8), (0, CField::Struct(0)), (1, CField::Int16)],
-        &[padded.clone()],
+        slice::from_ref(&padded),
     )
     .expect("nested layout");
     let offsets: Vec<u32> = nested.fields.iter().map(|f| f.offset).collect();
@@ -82,7 +83,7 @@ fn natural_c_layouts_match_repr_c() {
         offset_of!(NestedSample, small),
         offset_of!(NestedSample, flag),
     ]
-    .map(|offset| u32::try_from(offset).unwrap());
+    .map(|offset| u32::try_from(offset).expect("small offset"));
     assert_eq!(offsets, expected);
     assert_eq!(nested.size as usize, size_of::<NestedSample>());
     assert_eq!(nested.fields[0].ty, CField::Struct(0));

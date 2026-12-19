@@ -363,11 +363,11 @@ fn record_let_shapes(
             pattern,
             rep,
         } => {
-            if !rep.is_cell() {
+            if rep.is_cell() {
+                matches.insert(binding, (*object, pattern_shape(pattern)));
+            } else {
                 shapes.insert(*object, CandidateShape::Never);
                 matches.insert(binding, (*object, CandidateShape::Never));
-            } else {
-                matches.insert(binding, (*object, pattern_shape(pattern)));
             }
         }
         Operation::BoxAggregate { value, .. } => {

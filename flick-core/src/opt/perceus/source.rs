@@ -463,52 +463,11 @@ fn lower_in<'a>(
     let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
     #[cfg(target_arch = "wasm32")]
     let _ = allow_native_c_ffi;
-    let mut sources = HashMap::new();
     let reached =
         flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
     #[cfg(not(target_arch = "wasm32"))]
     let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
-    for (&module, needed) in module_vec.iter().zip(reached) {
-        if needed {
-            let mut missing = None;
-            module.each_storage_requirement(|name, span| {
-                if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
-                    missing.get_or_insert_with(|| unsupported(name, span));
-                }
-            });
-            module.each_unsupported_private_storage(|name, span| {
-                missing.get_or_insert_with(|| unsupported(name, span));
-            });
-            if let Some(error) = missing {
-                return Err(error);
-            }
-        }
-        for item in &module.items {
-            let names = match &item.kind {
-                ItemKind::Value { name, .. } => vec![name.as_str()],
-                ItemKind::Foreign(value) => vec![value.name.as_str()],
-                ItemKind::Destructure { pattern, .. } => {
-                    let mut names = Vec::new();
-                    pattern.binders(&mut names);
-                    names
-                }
-                ItemKind::Instance { info, .. } => {
-                    let name = Name::new(&info.module, &format!("instance {}", info.name));
-                    if sources.insert(name.clone(), item).is_some() {
-                        return Err(LowerError::DuplicateGlobal(name));
-                    }
-                    continue;
-                }
-                ItemKind::Constructor(_) | ItemKind::Service { .. } => continue,
-            };
-            for name in names {
-                let name = Name::new(&module.name, name);
-                if sources.insert(name.clone(), item).is_some() {
-                    return Err(LowerError::DuplicateGlobal(name));
-                }
-            }
-        }
-    }
+    let sources = global_sources(&module_vec, reached)?;
     #[cfg(not(target_arch = "wasm32"))]
     let (c_structs, c_layouts) = c_structs::CStructs::plan(
         allow_native_c_ffi,
@@ -571,6 +530,57 @@ fn lower_in<'a>(
     memory::validate_program_with_externals(&lower.program, &lower.external_globals)
         .map_err(LowerError::Program)?;
     Ok(lower.program)
+}
+
+/// Maps every global of `modules` to its item, rejecting duplicates and the
+/// private storage a reached module needs but the VM does not support.
+fn global_sources<'a>(
+    module_vec: &[&'a Module],
+    reached: Vec<bool>,
+) -> Result<HashMap<Name, &'a Item>, LowerError> {
+    let mut sources = HashMap::new();
+    for (&module, needed) in module_vec.iter().zip(reached) {
+        if needed {
+            let mut missing = None;
+            module.each_storage_requirement(|name, span| {
+                if !flick_ir::PRIVATE_STORAGE_CAPABILITIES.contains(&name) {
+                    missing.get_or_insert_with(|| unsupported(name, span));
+                }
+            });
+            module.each_unsupported_private_storage(|name, span| {
+                missing.get_or_insert_with(|| unsupported(name, span));
+            });
+            if let Some(error) = missing {
+                return Err(error);
+            }
+        }
+        for item in &module.items {
+            let names = match &item.kind {
+                ItemKind::Value { name, .. } => vec![name.as_str()],
+                ItemKind::Foreign(value) => vec![value.name.as_str()],
+                ItemKind::Destructure { pattern, .. } => {
+                    let mut names = Vec::new();
+                    pattern.binders(&mut names);
+                    names
+                }
+                ItemKind::Instance { info, .. } => {
+                    let name = Name::new(&info.module, &format!("instance {}", info.name));
+                    if sources.insert(name.clone(), item).is_some() {
+                        return Err(LowerError::DuplicateGlobal(name));
+                    }
+                    continue;
+                }
+                ItemKind::Constructor(_) | ItemKind::Service { .. } => continue,
+            };
+            for name in names {
+                let name = Name::new(&module.name, name);
+                if sources.insert(name.clone(), item).is_some() {
+                    return Err(LowerError::DuplicateGlobal(name));
+                }
+            }
+        }
+    }
+    Ok(sources)
 }
 
 #[expect(

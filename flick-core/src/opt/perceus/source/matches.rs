@@ -123,10 +123,10 @@ impl Lower<'_> {
                 _ => None,
             })
             .unwrap_or(scrutinee_rep);
-        let scrutinee_shape = if !scrutinee_rep.is_cell() {
-            CandidateShape::Never
-        } else {
+        let scrutinee_shape = if scrutinee_rep.is_cell() {
             reuse::arms_scrutinee_shape(arms.iter().map(|arm| &arm.pat))
+        } else {
+            CandidateShape::Never
         };
         for arm in arms.iter().rev() {
             let bindings = memory::pattern_bindings(&arm.pat)
