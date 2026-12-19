@@ -183,6 +183,7 @@ impl Instr {
                 LazyMake { slot: [dst, task], copy: [local], clone: [], vec: [], opt: [] },
                 AsyncOp { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
                 LocalArray { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
+                Arena { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
                 LayerOp { slot: [dst], copy: [op], clone: [], vec: [args], opt: [] },
                 Recovery { slot: [dst], copy: [], clone: [], vec: [], opt: [selected] },
                 PerformScalar { slot: [dst, arg], copy: [op_id], clone: [], vec: [], opt: [] },

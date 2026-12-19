@@ -147,10 +147,12 @@ impl Machine<'_, '_> {
 
     fn trace_pop_finalizer(&mut self, owner: usize) {
         let base = self.trace_after(owner, 0, false);
+        // A finalizer popped while the trace is elsewhere, as when an abort
+        // discards the scope, is emitted when the owner retires instead.
         if let Some(rec) = self.trace.as_mut()
-            && let Some(fin_id) = rec.closing_fin_stacks.get_mut(&owner).and_then(Vec::pop)
             && rec.cursor_owner == owner
             && !rec.closed_owners.contains(&owner)
+            && let Some(fin_id) = rec.closing_fin_stacks.get_mut(&owner).and_then(Vec::pop)
         {
             rec.emit(
                 LeanRule::ScopeCloseFinalizer,

@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "245353f7200bfbe4"
+source_hash: "cfb89da81758169e"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -368,6 +368,86 @@ let read_after_close () = scope {
   fun () -> Arena.get view
 }
 ```
+
+### Арены с бюджетом
+
+`Arena.make` берёт слоты из обычной памяти цели без ограничения.
+`Arena.make_in` один раз резервирует бюджет в байтах у явного распределителя,
+и каждый следующий запрос либо помещается в остаток, либо завершается
+ошибкой:
+
+- `Arena.allocator : Arena.Location m ->{} Result Arena.Failure (Arena.Allocator m)`
+  даёт распределитель места: `Arena.managed_memory`, `Arena.linear_memory`,
+  `Arena.internal_ram` или `Arena.external_ram`. Распределитель живёт столько
+  же, сколько программа, поэтому переживает каждую арену, взятую у него, и
+  каждый финализатор этой арены. Отказ никогда не переходит к другому месту.
+- `Arena.budget : Int -> Option Arena.Budget` принимает один байт и больше.
+- `Arena.make_in : Arena.Allocator m -> Arena.Budget ->{Scope s} Result Arena.Failure (Arena.Placed s m)`
+  резервирует весь бюджет во владельце `s`, как и `Arena.make`. Блок
+  возвращается распределителю один раз, после финализаторов владельца,
+  чем бы ни завершилась область: успехом, ошибкой или прерыванием.
+- `Arena.place : Arena.Placed s m -> a^c ->{} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
+  хранит значение в слоте; при отказе значение возвращается.
+- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
+  создаёт `n` элементов фиксированной ширины, равных заполняющему значению.
+  Раскладка называет элемент (`Arena.u8`, `Arena.u16`, `Arena.u32`,
+  `Arena.i32`, `Arena.i64`, `Arena.f32` или `Arena.f64`), выравнивание и
+  ёмкость.
+- `Arena.read` и `Arena.write` принимают индекс `Fin n` и требуют живого
+  региона `s`, как и `Arena.copy_out`, которая копирует элементы в обычный
+  список. `Arena.capacity` и `Arena.remaining` чистые. `Arena.aligned` даёт
+  свидетельство `Aligned`, проверенное по фактическому началу буфера.
+
+Каждый запрос стоит своего выравнивающего заполнения, своих данных и
+`Arena.slot_bytes` (16 байт) на запись о слоте, на каждой цели. Размещение
+значения стоит только записи о слоте. Запрос, который не помещается,
+завершается `Exhausted { requested; remaining }`, раскладка с выравниванием,
+которое не является степенью двойки не меньше выравнивания элемента, —
+`InvalidLayout`, а переполнение размера — `Overflow`. Неудачный запрос
+оставляет каждый слот, каждый элемент и остаток бюджета без изменений.
+Запись никогда не выделяет память и не меняет бюджет.
+
+```flick
+# import Arena
+# import Buffer
+#
+default_and_explicit : Unit ->{} String
+let default_and_explicit () = scope {
+  let slots = Arena.make ()
+  let first = Arena.get (Arena.alloc slots "default")
+  match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
+      match Arena.buffer_in arena layout 7 with
+      | Ok bytes ->
+        // один байт данных и 16 байт записи о слоте из 64
+        first ++ " " ++ show (Arena.copy_out bytes) ++ " " ++ show (Arena.remaining arena)
+      | Err _ -> "exhausted"
+    | Err _ -> "no block"
+  | _ -> "no allocator"
+}
+```
+
+Буфер подчиняется тем же правилам, что и слот: чтение или запись после
+закрытия его области — это `FLICK-G002`, как и чтение внутри замыкания,
+которое переживает область. Внутри обратного вызова `borrow_owned`, в том
+числе вложенного, чтение или запись — это `FLICK-E001`: эффекты обратного
+вызова не могут включать `Scope s`.
+
+Какие места существуют, зависит от цели:
+
+| Цель | Управляемая память | Линейная память, внутренняя и внешняя RAM |
+| - | - | - |
+| VM (Reference и Engine) | выделяет | `Unsupported` с причиной во время выполнения; решает встраивающая программа |
+| JavaScript, Go | выделяет | отказ при сборке с `FLICK-T133` у свидетеля |
+| Прямой Wasm | арен нет: `FLICK-P012` при сборке | арен нет |
+
+`FLICK-T133` выдаёт драйвер сборки до запуска бэкенда, а не проверка
+типов: `flick check` принимает программу, потому что наличие места
+зависит от цели. Элементы хранятся в порядке little-endian, а блок
+начинается на границе 8 байт на каждой цели.
 
 ## Изменяемые ячейки, циклы и повторное использование на месте
 

@@ -1,4 +1,4 @@
-import Formal.MemoryMachine.StepBase
+import Formal.MemoryMachine.StepArena
 
 /-!
 # Intrinsic Operation Semantics (#979)
@@ -70,6 +70,7 @@ def stepIntrinsic (prog : Program) (s : State) (f : Frame) (rest : List Frame)
     (binding : Local) (kind : IntrinsicKind) (vals : List Val) : StepAction :=
   let sBase := { s with frames := f :: rest }
   match kind with
+  | .arena op => stepArena sBase f rest binding op vals
   | .localArray op =>
       match applyLocalArray op vals sBase.heap sBase.cells sBase.nextCell with
       | some (heap, cells, nextCell, result) =>
@@ -159,7 +160,7 @@ def stepIntrinsic (prog : Program) (s : State) (f : Frame) (rest : List Frame)
           if o.phase == .closed then .pure .intrinsic_arena_make (s0.enterUnwind (.die .arenaOwnerClosed))
           else
             let aid := s0.nextArena
-            let o' := { o with arenas := o.arenas ++ [⟨aid, [], false⟩] }
+            let o' := { o with arenas := o.arenas ++ [⟨aid, [], false, none⟩] }
             .pure .intrinsic_arena_make (storeTop { s0.setOwner o' with nextArena := aid + 1 } f rest binding (.arena aid))
       | none => .pure .intrinsic_arena_make (s0.enterUnwind (.die .arenaOwnerClosed))
   | .arenaAlloc =>

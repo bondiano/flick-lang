@@ -356,6 +356,85 @@ let read_after_close () = scope {
 }
 ```
 
+### Budgeted arenas
+
+`Arena.make` draws its slots from the target's ordinary memory with no
+limit. `Arena.make_in` reserves a byte budget from an explicit allocator
+once, and every later request either fits what remains or fails:
+
+- `Arena.allocator : Arena.Location m ->{} Result Arena.Failure (Arena.Allocator m)`
+  gives the allocator of a location: `Arena.managed_memory`,
+  `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`. An
+  allocator lives as long as the program, so it outlives every arena drawn
+  from it and every finalizer of that arena. A refusal never falls back to
+  another location.
+- `Arena.budget : Int -> Option Arena.Budget` accepts one byte or more.
+- `Arena.make_in : Arena.Allocator m -> Arena.Budget ->{Scope s} Result Arena.Failure (Arena.Placed s m)`
+  reserves the whole budget in the owner of `s`, as `Arena.make` does. The
+  block returns to its allocator once, after the owner's finalizers, whether
+  the scope succeeds, fails or is interrupted.
+- `Arena.place : Arena.Placed s m -> a^c ->{} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
+  keeps a value in a slot; a refusal hands the value back.
+- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
+  builds `n` fixed-width elements, all equal to the fill value. A layout
+  names the element (`Arena.u8`, `Arena.u16`, `Arena.u32`, `Arena.i32`,
+  `Arena.i64`, `Arena.f32` or `Arena.f64`), the alignment and the capacity.
+- `Arena.read` and `Arena.write` take a `Fin n` index and need region `s`
+  live, as does `Arena.copy_out`, which copies the elements into an ordinary
+  list. `Arena.capacity` and `Arena.remaining` are pure. `Arena.aligned`
+  gives `Aligned` evidence checked on the buffer's actual start.
+
+Every request costs its padding, its payload and `Arena.slot_bytes`
+(16 bytes) for its slot record, on every target. Placing a value costs only
+the slot record. A request that does not fit fails with
+`Exhausted { requested; remaining }`, a layout whose alignment is not a
+power of two at least the element's fails with `InvalidLayout`, and a size
+that overflows fails with `Overflow`. A failed request leaves every slot,
+every element and the remaining budget unchanged. A write never allocates
+and never changes the budget.
+
+```flick
+# import Arena
+# import Buffer
+#
+default_and_explicit : Unit ->{} String
+let default_and_explicit () = scope {
+  let slots = Arena.make ()
+  let first = Arena.get (Arena.alloc slots "default")
+  match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
+      match Arena.buffer_in arena layout 7 with
+      | Ok bytes ->
+        // one byte of payload and a 16-byte slot record out of 64
+        first ++ " " ++ show (Arena.copy_out bytes) ++ " " ++ show (Arena.remaining arena)
+      | Err _ -> "exhausted"
+    | Err _ -> "no block"
+  | _ -> "no allocator"
+}
+```
+
+A buffer follows the same rules as a slot: reading or writing it after its
+scope closes is `FLICK-G002`, and so is reading it inside a closure that
+outlives the scope. Inside a `borrow_owned` callback, a nested one included,
+a read or write is `FLICK-E001`: the callback's effects cannot include
+`Scope s`.
+
+Which locations exist depends on the target:
+
+| Target | Managed memory | Linear memory, internal and external RAM |
+| - | - | - |
+| VM (Reference and Engine) | allocates | `Unsupported` with a reason at run time; the embedder decides |
+| JavaScript, Go | allocates | refused at build time with `FLICK-T133` at the witness |
+| Direct Wasm | no arenas: `FLICK-P012` at build time | no arenas |
+
+`FLICK-T133` is raised by the build driver before the backend runs, not by
+the checker: `flick check` accepts the program, since whether a location
+exists depends on the target. Elements are little-endian, and a block starts
+on an 8-byte boundary on every target.
+
 ## Mutable cells, cycles, and in-place reuse
 
 Ordinary `Ref` cells (`Ref.make`, `Ref.get`, `Ref.set`, `Ref.modify`) are owned

@@ -9,7 +9,7 @@ use flick_ir::StorageFieldMode;
 use super::expr::{list, mono, option, prelude, runtime, scheme, seq, var};
 use super::generalize::{params, substitute};
 use super::{Check, Checker, error};
-use crate::syntax::{Const, Path, Prim, RegionOp, Term};
+use crate::syntax::{Const, Path, Prim, Term};
 use crate::translate::types::Types;
 use crate::types::{Caps, Kind, Row, Scheme, Stage, Type, Var};
 
@@ -101,9 +101,7 @@ impl Checker<'_> {
             // not recursive source references to them. Take a fresh full
             // scheme: pinning only its capture variables to `own` would
             // lose the bound on a freshly instantiated `a`.
-            Const::Region(p, RegionOp::ArenaMake | RegionOp::ArenaAlloc | RegionOp::ArenaGet) => {
-                return self.declared_global(p);
-            }
+            Const::Region(p, op) if op.is_arena() => return self.declared_global(p),
             // Preserve the existing region-binding rule, including its
             // owner/callback row matching. Normalizing all foreign schemes
             // independently still needs a general row-instantiation rule.

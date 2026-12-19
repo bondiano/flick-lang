@@ -12,6 +12,7 @@ pub mod marshal_cold;
 pub mod marshal_export;
 pub mod marshal_export_cold;
 pub mod ops;
+pub mod ops_arena_block;
 pub mod ops_closure;
 pub mod ops_engine;
 mod ops_equal;

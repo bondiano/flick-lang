@@ -261,6 +261,8 @@ pub enum Data {
     Arena {
         execution: usize,
         contents: Vec<Value>,
+        /// The reservation of a budgeted arena, released with its slots.
+        block: Option<Box<ArenaBlock>>,
     },
     Seq(SeqData),
     Iterator {

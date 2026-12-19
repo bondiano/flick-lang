@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::mem;
 use std::rc::Rc;
 
+use super::arena_blocks::Block;
 use super::{Control, Frame, Machine, Outcome, Step, stuck};
 use crate::handler::Handler;
 use crate::subst::{any, subst_in_region};
@@ -34,6 +35,8 @@ pub struct Region {
 pub struct Arena {
     pub owner: usize,
     pub slots: BTreeMap<usize, Term>,
+    /// The budget of an arena of `make_in`, detached with the slots.
+    pub block: Option<Block>,
 }
 
 /// The environments `θ` of the `provide`s around the place that
@@ -69,7 +72,7 @@ pub struct Lambda {
     /// Arena identity to owned storage, including empty closed tombstones.
     pub arenas: BTreeMap<usize, Arena>,
     /// View identity to arena identity: no strong contents edge.
-    views: HashMap<usize, usize>,
+    pub(super) views: HashMap<usize, usize>,
     /// Kept alive, so no new environment takes the address of one.
     pub ended: Vec<Rc<Env>>,
     /// Handlers that ended: a child that kept one uses it after its end.
@@ -237,7 +240,10 @@ impl Machine<'_> {
         let arenas = mem::take(&mut self.lambda.regions[pi].arenas);
         let detached: Vec<_> = arenas
             .iter()
-            .map(|id| mem::take(&mut self.lambda.arenas.get_mut(id).expect("owned arena").slots))
+            .map(|id| {
+                let arena = self.lambda.arenas.get_mut(id).expect("owned arena");
+                (mem::take(&mut arena.slots), arena.block.take())
+            })
             .collect();
         drop(detached);
         self.lambda.regions[pi].live = false;
@@ -262,7 +268,7 @@ impl Machine<'_> {
             .collect()
     }
 
-    fn object(&mut self, p: &Path, region: Option<usize>) -> Term {
+    pub(super) fn object(&mut self, p: &Path, region: Option<usize>) -> Term {
         self.lambda.objects += 1;
         Term::Cap(p.clone(), region, self.lambda.objects)
     }
@@ -305,9 +311,7 @@ impl Machine<'_> {
                 self.lambda.released.insert(*n);
                 Control::Ret(Term::unit())
             }
-            (RegionOp::ArenaMake | RegionOp::ArenaAlloc | RegionOp::ArenaGet, _) => {
-                return self.arena_step(p, op, args);
-            }
+            (op, _) if op.is_arena() => return self.arena_step(p, op, args),
             (RegionOp::Spawn, [Term::Own(pi), f, t]) => {
                 let pi = self.live(*pi)?;
                 let kept = self.kept();
@@ -370,13 +374,7 @@ impl Machine<'_> {
                 let Term::Cap(_, _, id) = &cap else {
                     unreachable!("an arena capability")
                 };
-                self.lambda.arenas.insert(
-                    *id,
-                    Arena {
-                        owner,
-                        slots: BTreeMap::new(),
-                    },
-                );
+                self.lambda.arenas.insert(*id, Self::arena(owner, None));
                 self.lambda.regions[owner].arenas.push(*id);
                 Control::Ret(cap)
             }
@@ -390,18 +388,7 @@ impl Machine<'_> {
                 if arena.owner != *owner {
                     return Err(stuck(format!("wrong owner of arena {id}")));
                 }
-                let view = self.object(p, Some(*owner));
-                let Term::Cap(_, _, view_id) = &view else {
-                    unreachable!("a view capability")
-                };
-                self.lambda.views.insert(*view_id, *id);
-                self.lambda
-                    .arenas
-                    .get_mut(id)
-                    .expect("validated arena")
-                    .slots
-                    .insert(*view_id, value.clone());
-                Control::Ret(view)
+                Control::Ret(self.slot(p, *owner, *id, value.clone()))
             }
             (RegionOp::ArenaGet, [Term::Cap(_, Some(owner), id)]) => {
                 if self.lambda.regions.get(*owner).is_none_or(|r| !r.live) {
@@ -417,7 +404,32 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck(format!("not an arena view: object {id}")))?;
                 Control::Ret(value.clone())
             }
-            (op, args) => return Err(stuck(format!("{op:?} of {args:?}"))),
+            (op, args) => return self.placed_step(p, op, args),
         })
+    }
+
+    pub(super) fn arena(owner: usize, block: Option<Block>) -> Arena {
+        Arena {
+            owner,
+            slots: BTreeMap::new(),
+            block,
+        }
+    }
+
+    /// Keeps `value` in a new slot of the validated arena `id` and returns
+    /// a nonowning view of it.
+    pub(super) fn slot(&mut self, p: &Path, owner: usize, id: usize, value: Term) -> Term {
+        let view = self.object(p, Some(owner));
+        let Term::Cap(_, _, view_id) = &view else {
+            unreachable!("a view capability")
+        };
+        self.lambda.views.insert(*view_id, id);
+        self.lambda
+            .arenas
+            .get_mut(&id)
+            .expect("validated arena")
+            .slots
+            .insert(*view_id, value);
+        view
     }
 }

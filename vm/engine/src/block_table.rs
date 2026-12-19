@@ -125,6 +125,7 @@ pub const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::LayerRun { .. }
         | Instr::AsyncOp { .. }
         | Instr::LocalArray { .. }
+        | Instr::Arena { .. }
         | Instr::LayerOp { .. }
         | Instr::Recovery { .. }
         | Instr::FromResult { .. }

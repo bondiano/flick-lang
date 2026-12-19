@@ -180,6 +180,7 @@ codes! {
     T117 = Types 117, "an `Owned` record holding shared mutable state";
     T118 = Types 118, "the view of a borrowed `Owned` record outliving its callback";
     T119 = Types 119, "a conflicting access to an `Owned` record during its loan";
+    T133 = Types 133, "an arena location the target cannot allocate in";
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";

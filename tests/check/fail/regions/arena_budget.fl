@@ -1,0 +1,91 @@
+// A budgeted arena's buffer is used only while its region is live, and never
+// inside a loan's callback, which allows no runtime call.
+module App.ArenaBudgetFail exposing (..)
+
+import Arena
+import Buffer
+
+type alias Box = { value : Int }
+
+type alias Bytes1 s = Arena.Buffer s Buffer.Managed 1 UInt8
+
+layout : Arena.Layout UInt8 1
+let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
+
+bytes1 : Unit ->{Scope s} Option (Bytes1 s)
+let bytes1 () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena -> Result.to_option (Arena.buffer_in arena layout 7)
+    | Err _ -> None
+  | _ -> None
+
+read_later : Unit ->{} (Unit ->{} List UInt8)
+let read_later () = scope {
+  match bytes1 () with
+  | None -> fun () -> []
+  | Some b -> fun () -> Arena.copy_out b
+}
+
+write_later : Unit ->{} (Buffer.Fin 1 -> Unit ->{} Unit)
+let write_later () = scope {
+  match bytes1 () with
+  | None -> fun _ () -> ()
+  | Some b -> fun i () -> Arena.write i 1 b
+}
+
+// a buffer cannot leave the scope of its region to be read in another one
+in_other_scope : Unit ->{} List UInt8
+let in_other_scope () = scope {
+  let kept = scope { bytes1 () }
+  match kept with
+  | None -> []
+  | Some b -> Arena.copy_out b
+}
+
+// outside every scope a read also lacks the `Scope` it needs
+outside_scope : Unit ->{} List UInt8
+let outside_scope () =
+  let kept = scope { bytes1 () }
+  match kept with
+  | None -> []
+  | Some b -> Arena.copy_out b
+
+in_loan : Owned Box -> Bytes1 s ->{Scope s} Int
+let in_loan owner b =
+  borrow_owned owner (fun view ->
+    ignore (Arena.copy_out b)
+    view.value
+  )
+
+write_in_loan : Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{Scope s} Int
+let write_in_loan owner i b =
+  borrow_owned owner (fun view ->
+    Arena.write i 2 b
+    view.value
+  )
+
+in_nested_loan : Owned Box -> Owned Box -> Bytes1 s ->{Scope s} Int
+let in_nested_loan outer inner b =
+  borrow_owned outer (fun o ->
+    borrow_owned inner (fun v ->
+      ignore (Arena.copy_out b)
+      o.value + v.value
+    )
+  )
+//~ FLICK-G002 @28:25-28:41
+//~ FLICK-G004 @28:25-28:41
+//~ FLICK-G002 @35:27-35:44
+//~ FLICK-G004 @35:27-35:44
+//~ FLICK-G002 @41:22-41:31
+//~ FLICK-G002 @43:5-43:9
+//~ FLICK-G002 @44:5-44:11
+//~ FLICK-G002 @50:22-50:31
+//~ FLICK-G002 @52:5-52:9
+//~ FLICK-G002 @53:5-53:11
+//~ FLICK-G004 @53:15-53:31
+//~ FLICK-E001 @58:13-58:29
+//~ FLICK-E001 @65:5-65:22
+//~ FLICK-E001 @72:5-75:6
+//~ FLICK-E001 @73:15-73:31

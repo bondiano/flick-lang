@@ -178,6 +178,9 @@ runtime/arena_layer_scope
 runtime/arena_owner_list
 runtime/arena_layer_finalizers
 runtime/arena_finalizers
+runtime/arena_budget
+runtime/arena_budget_release
+runtime/arena_budget_cancel
 codegen/release
 runtime/parallel
 runtime/scope_releases

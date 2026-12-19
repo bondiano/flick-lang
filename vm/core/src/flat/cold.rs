@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, VecDeque};
 use flick_core::ir::memory::{self, CodeId, MemorySpan};
 
 use super::val::FlatVal;
+use crate::arena_block::ArenaBlock;
 use crate::causes::DefectSpec;
 use crate::cli_data::CliMultiplicity;
 use crate::dict_labels::DictLabelId;
@@ -214,6 +215,8 @@ pub enum ColdObject {
     Arena {
         execution: usize,
         contents: Vec<FlatVal>,
+        /// The reservation of a budgeted arena, released with its slots.
+        block: Option<Box<ArenaBlock>>,
     },
     Lazy {
         execution: usize,
@@ -319,6 +322,12 @@ impl ColdObject {
             | Self::LargeTagged { fields, .. }
             | Self::LargeRecord { fields, .. }
             | Self::LargeAggregate { fields, .. } => 24 + fields.len() * 8,
+            // A budgeted arena's slot table never grows past what was reserved.
+            Self::Arena {
+                contents,
+                block: Some(block),
+                ..
+            } => 24 + contents.capacity() * 8 + block.reserved_bytes(),
             Self::Arena { contents, .. } => 24 + contents.len() * 8,
             Self::LargeClosure { captures, .. } | Self::Task { captures, .. } => {
                 24 + captures.len() * 8

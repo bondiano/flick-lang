@@ -5,7 +5,7 @@
 //! [`InstrKind`] variant is matched explicitly with no wildcard arm.
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
+    ArenaIntrinsic, AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
     ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
@@ -366,7 +366,7 @@ impl InstrKind {
                 dst,
                 code: idx(16),
                 captures: args_zero_or_fuzz(),
-                limit: if fuzz { Some(s1) } else { None },
+                limit: fuzz.then_some(s1),
             },
             Self::Yield => Instr::Yield { dst, value: s1 },
             Self::SeqOpen => Instr::SeqOpen { dst, source: s1 },
@@ -434,6 +434,11 @@ impl InstrKind {
                 op: LocalArrayIntrinsic::Store,
                 args: vec![s1, s2, s3],
             },
+            Self::Arena => Instr::Arena {
+                dst,
+                op: ArenaIntrinsic::Write,
+                args: vec![s1, s2, s3],
+            },
             Self::LayerOp => Instr::LayerOp {
                 dst,
                 op: LayerIntrinsic::ContextEmpty,
@@ -441,7 +446,7 @@ impl InstrKind {
             },
             Self::Recovery => Instr::Recovery {
                 dst,
-                selected: if fuzz { Some(s1) } else { None },
+                selected: fuzz.then_some(s1),
             },
             Self::FromResult => Instr::FromResult { dst, src: s1 },
             Self::Raise => Instr::Raise { src: s1 },
@@ -470,7 +475,7 @@ impl InstrKind {
             },
             Self::UnpackOwned => Instr::UnpackOwned {
                 object: s1,
-                reuse_dst: if fuzz { Some(s2) } else { None },
+                reuse_dst: fuzz.then_some(s2),
                 dsts: vec![(0, dst)],
                 hit_pc: pc1,
             },
@@ -491,14 +496,14 @@ impl InstrKind {
                 values: vec![s1, s2],
             },
             Self::ListGetBranch => Instr::ListGetBranch {
-                dst: if fuzz { Some(dst) } else { None },
+                dst: fuzz.then_some(dst),
                 index: s1,
                 list: s2,
                 some_pc: pc1,
                 none_pc: pc2,
             },
             Self::StringCharCodeAtBranch => Instr::StringCharCodeAtBranch {
-                dst: if fuzz { Some(dst) } else { None },
+                dst: fuzz.then_some(dst),
                 index: s1,
                 string: s2,
                 some_pc: pc1,
@@ -512,7 +517,7 @@ impl InstrKind {
                 gt_pc: pc1,
             },
             Self::SeqNextBranch => Instr::SeqNextBranch {
-                dst: if fuzz { Some(dst) } else { None },
+                dst: fuzz.then_some(dst),
                 iterator: s1,
                 some_pc: pc1,
                 none_pc: pc2,

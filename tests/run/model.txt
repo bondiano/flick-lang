@@ -108,6 +108,8 @@ runtime/arena_layer_scope
 runtime/arena_owner_list
 runtime/arena_layer_finalizers
 runtime/arena_finalizers
+runtime/arena_budget
+runtime/arena_budget_release
 codegen/loops_state
 codegen/loops
 codegen/loops_for_source
