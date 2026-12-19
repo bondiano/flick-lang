@@ -49,7 +49,7 @@ let main () =
             Http.Router.route (Some Http.Method.POST) Server.path functions,
           ]
         let listening =
-          Http.Server.serve { host = "127.0.0.1"; port = port; gracefulShutdownTimeout = None } app
+          Http.Server.serve { host = "127.0.0.1"; port; gracefulShutdownTimeout = None } app
         Platform.stdout_line
           ("listening on " ++ Http.Server.format_address (Http.Server.address listening))
         Deferred.await_ (Deferred.make ())
