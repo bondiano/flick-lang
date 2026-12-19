@@ -515,5 +515,8 @@ pub fn lower(
     )
 }
 
+mod direct;
+pub use direct::{DirectLoop, direct_loop};
+
 #[cfg(test)]
 mod tests;

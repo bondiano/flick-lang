@@ -7,41 +7,182 @@ use flick_backend_support::opt::transient::expr_key;
 use flick_ir::{Expr, ExprKind, Lit, Pat, Stmt};
 use flick_pretty::docvec;
 
-use super::go_type::{Typed, Want};
+use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, block, single};
 use super::transient_emit::ActiveSession;
 use super::{Gen, names};
 
+/// Lexical frame for a single-level `ControlLoop` emitting direct Go `for` /
+/// `break` / `continue` without completion flags (`#2249`).
+pub(super) struct DirectLoopFrame<'a> {
+    pub(super) id: String,
+    pub(super) result: Option<(&'a str, Option<GoType>)>,
+    pub(super) barrier_depth: usize,
+    pub(super) label: Option<&'a str>,
+    pub(super) used_label: bool,
+}
+
 impl<'a> Gen<'a> {
+    pub(super) fn control_loop_typed(&mut self, e: &Expr, want: Want<'_>) -> Typed<'a> {
+        let ExprKind::ControlLoop {
+            id,
+            condition,
+            body,
+            iterable,
+        } = &e.kind
+        else {
+            unreachable!("control_loop_typed called on non-ControlLoop");
+        };
+        let Some(info) = loops::direct_loop(id, condition.as_deref(), body, *iterable) else {
+            let lowered = loops::lower(
+                self.input.lang,
+                id,
+                condition.as_deref(),
+                body,
+                *iterable,
+                e.span,
+            );
+            return self.eval(&lowered, want);
+        };
+        if info.has_value_break {
+            let r_ty = match want {
+                Want::Exact(gt) => Some(gt.clone()),
+                Want::Value => None,
+                Want::Any => self.go_type_of(e.ty.as_deref()),
+            };
+            if let Some(gt) = &r_ty {
+                self.register_go_type(gt);
+            }
+            let r = self.temp();
+            let go_ty = self.go_type_name(r_ty.as_ref());
+            self.emit(docvec![self.a, "var ", r, " ", go_ty]);
+            self.emit_guard(r);
+            self.emit_direct_loop(id, condition.as_deref(), body, Some((r, r_ty.clone())));
+            Typed {
+                code: self.code(r),
+                ty: r_ty,
+            }
+        } else {
+            self.emit_direct_loop(id, condition.as_deref(), body, None);
+            Typed {
+                code: self.unit(),
+                ty: None,
+            }
+        }
+    }
+
+    pub(super) fn control_loop_discard(&mut self, e: &Expr) {
+        let ExprKind::ControlLoop {
+            id,
+            condition,
+            body,
+            iterable,
+        } = &e.kind
+        else {
+            unreachable!("control_loop_discard called on non-ControlLoop");
+        };
+        if loops::direct_loop(id, condition.as_deref(), body, *iterable).is_some() {
+            self.emit_direct_loop(id, condition.as_deref(), body, None);
+        } else {
+            let lowered = loops::lower(
+                self.input.lang,
+                id,
+                condition.as_deref(),
+                body,
+                *iterable,
+                e.span,
+            );
+            self.discard(&lowered);
+        }
+    }
+
+    fn emit_direct_loop(
+        &mut self,
+        id: &str,
+        condition: Option<&Expr>,
+        body: &Expr,
+        result: Option<(&'a str, Option<GoType>)>,
+    ) {
+        let a = self.a;
+        let saved_funcs = self.local_funcs.clone();
+        let prev_loop = self.in_go_loop;
+        self.in_go_loop = true;
+        self.break_barrier_depth += 1;
+        let barrier_depth = self.break_barrier_depth;
+        self.direct_loops.push(DirectLoopFrame {
+            id: id.to_owned(),
+            result,
+            barrier_depth,
+            label: None,
+            used_label: false,
+        });
+        let (stmts, ()) = self.block(|g| {
+            if let Some(cond) = condition {
+                let c = g.expr_bool(cond).doc;
+                g.emit(docvec![a, "if !", c, " ", single(a, "break")]);
+            }
+            g.discard(body);
+        });
+        let frame = self.direct_loops.pop().expect("matched direct loop frame");
+        self.break_barrier_depth -= 1;
+        self.in_go_loop = prev_loop;
+        self.local_funcs = saved_funcs;
+        if let Some(label) = frame.label.filter(|_| frame.used_label) {
+            self.emit(docvec![a, label, ": for ", block(a, stmts)]);
+        } else {
+            self.emit(docvec![a, "for ", block(a, stmts)]);
+        }
+    }
+
+    pub(super) fn emit_direct_loop_exit(&mut self, id: &str, value: Option<&Expr>) {
+        let a = self.a;
+        let idx = self
+            .direct_loops
+            .iter()
+            .rposition(|f| f.id == id)
+            .expect("direct loop exit must match an enclosing direct loop");
+        let result = self.direct_loops[idx].result.clone();
+        if let Some(val) = value {
+            if let Some((r, r_ty)) = result {
+                let v = self.expr_into(val, r_ty.as_ref());
+                self.emit(docvec![a, r, " = ", v]);
+            } else {
+                self.discard(val);
+            }
+        }
+        let needs_label = self.break_barrier_depth > self.direct_loops[idx].barrier_depth;
+        let kw = if value.is_some() { "break" } else { "continue" };
+        if needs_label {
+            let label = if let Some(existing) = self.direct_loops[idx].label {
+                existing
+            } else {
+                let fresh = a.alloc_str(&format!("loop_{}", self.temp()));
+                self.direct_loops[idx].label = Some(fresh);
+                fresh
+            };
+            self.direct_loops[idx].used_label = true;
+            self.emit(docvec![a, kw, " ", label]);
+        } else {
+            self.emit(kw);
+        }
+    }
+
     pub(super) fn loop_expr(&mut self, e: &Expr) -> Code<'a> {
         let a = self.a;
         match &e.kind {
-            ExprKind::ControlLoop {
-                id,
-                condition,
-                body,
-                iterable,
-            } => {
-                let lowered = loops::lower(
-                    self.input.lang,
-                    id,
-                    condition.as_deref(),
-                    body,
-                    *iterable,
-                    e.span,
-                );
-                self.expr(&lowered)
-            }
+            ExprKind::ControlLoop { .. } => self.control_loop_typed(e, Want::Value).code,
             ExprKind::LoopExit { .. } => unreachable!("loop exits are lowered with their loop"),
             ExprKind::Loop { condition, body } => {
                 let saved_funcs = self.local_funcs.clone();
                 let prev_loop = self.in_go_loop;
                 self.in_go_loop = true;
+                self.break_barrier_depth += 1;
                 let (stmts, ()) = self.block(|g| {
                     let c = g.expr_bool(condition).doc;
                     g.emit(docvec![a, "if !", c, " ", single(a, "break")]);
                     g.discard(body);
                 });
+                self.break_barrier_depth -= 1;
                 self.in_go_loop = prev_loop;
                 self.local_funcs = saved_funcs;
                 self.emit(docvec![a, "for ", block(a, stmts)]);
