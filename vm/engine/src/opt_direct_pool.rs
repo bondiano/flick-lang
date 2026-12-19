@@ -77,7 +77,6 @@ impl OutBuf {
     }
 }
 
-
 /// Lowers saturated calls to pooled captureless closures (`LoadPool`) and
 /// runs nested direct-call hoisting across self-contained `CallDirect`/`LoadPool`
 /// argument spans.
