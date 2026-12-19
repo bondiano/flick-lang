@@ -26,6 +26,11 @@ mod debug_names;
 mod derived;
 mod dictionaries;
 mod eff_combinators;
+mod entry_points;
+pub use entry_points::{
+    lower_roots_for_attach_client, lower_roots_with_declarations_without_list_fuse,
+    lower_roots_with_foreign_bridge, lower_roots_with_stdlib_bridge,
+};
 mod expr_builder;
 mod failures;
 mod foreign_bridge;
@@ -35,6 +40,8 @@ mod helpers;
 mod layers;
 mod lazy_scope;
 mod list_collections;
+#[cfg(not(target_arch = "wasm32"))]
+mod list_fuse;
 mod list_range;
 mod list_show;
 mod local_array;
@@ -184,6 +191,31 @@ use free::{free, given};
 
 type Env = HashMap<String, Local>;
 
+#[derive(Clone, Copy)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "internal lowering mode flags"
+)]
+struct LowerFlags {
+    allow_foreign_bridge: bool,
+    stdlib_foreign_only: bool,
+    allow_native_c_ffi: bool,
+    enable_reuse: bool,
+    enable_list_fuse: bool,
+}
+
+impl Default for LowerFlags {
+    fn default() -> Self {
+        Self {
+            allow_foreign_bridge: false,
+            stdlib_foreign_only: false,
+            allow_native_c_ffi: false,
+            enable_reuse: true,
+            enable_list_fuse: true,
+        }
+    }
+}
+
 /// Lowers the entry-reachable checked definitions, then inserts ownership
 /// operations in every generated function. Supply builtins as well as the
 /// compiled modules, as the other reference-model entry point does.
@@ -192,18 +224,7 @@ pub fn lower<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
     entry: &Name,
 ) -> Result<Program, LowerError> {
-    lower_in(
-        modules,
-        &[entry],
-        None,
-        false,
-        false,
-        false,
-        true,
-        BTreeMap::new(),
-        BTreeSet::new(),
-        AggregatePolicy::default(),
-    )
+    lower_with_aggregates(modules, entry, AggregatePolicy::default())
 }
 
 /// Lowers the entry-reachable checked definitions using an explicit
@@ -218,10 +239,7 @@ pub fn lower_with_aggregates<'a>(
         modules,
         &[entry],
         None,
-        false,
-        false,
-        false,
-        true,
+        LowerFlags::default(),
         BTreeMap::new(),
         BTreeSet::new(),
         aggregates,
@@ -239,10 +257,10 @@ pub fn lower_without_reuse<'a>(
         modules,
         &[entry],
         None,
-        false,
-        false,
-        false,
-        false,
+        LowerFlags {
+            enable_reuse: false,
+            ..LowerFlags::default()
+        },
         BTreeMap::new(),
         BTreeSet::new(),
         AggregatePolicy::default(),
@@ -268,20 +286,7 @@ pub fn lower_roots_with_declarations<'a>(
     declarations: impl IntoIterator<Item = &'a Interface>,
     roots: &[&Name],
 ) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        false,
-        false,
-        false,
-        true,
-        BTreeMap::new(),
-        BTreeSet::new(),
-        AggregatePolicy::default(),
-    )
+    lower_roots_with_aggregates(modules, declarations, roots, AggregatePolicy::default())
 }
 
 /// Lowers a `#743` [`SpecializedProgram`](flick_backend_support::specialize::SpecializedProgram)
@@ -330,10 +335,7 @@ pub fn lower_roots_with_aggregates<'a>(
         modules,
         roots,
         Some(declarations),
-        false,
-        false,
-        false,
-        true,
+        LowerFlags::default(),
         BTreeMap::new(),
         BTreeSet::new(),
         aggregates,
@@ -357,10 +359,10 @@ pub fn lower_roots_for_vm<'a>(
         modules,
         roots,
         Some(declarations),
-        false,
-        false,
-        allow_native_c_ffi,
-        true,
+        LowerFlags {
+            allow_native_c_ffi,
+            ..LowerFlags::default()
+        },
         module_dirs,
         BTreeSet::new(),
         aggregates,
@@ -380,120 +382,22 @@ pub fn lower_roots_with_declarations_without_reuse<'a>(
         modules,
         roots,
         Some(declarations),
-        false,
-        false,
-        false,
-        false,
+        LowerFlags {
+            enable_reuse: false,
+            ..LowerFlags::default()
+        },
         BTreeMap::new(),
         BTreeSet::new(),
         AggregatePolicy::default(),
     )
 }
 
-/// Explicitly opts into lowering unadapted `foreign` declarations to
-/// [`Operation::ForeignCall`] for callers that supply a counted host bridge.
-/// `module_dirs` maps module names to their source directory for resolving
-/// relative `./*.mjs` foreign modules.
-pub fn lower_roots_with_foreign_bridge<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-    module_dirs: BTreeMap<String, String>,
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        true,
-        false,
-        false,
-        true,
-        module_dirs,
-        BTreeSet::new(),
-        AggregatePolicy::default(),
-    )
-}
-
-/// Lowers `roots` bridging only built-in `flick:*` foreign declarations (such
-/// as `flick:http/*`) while continuing to reject unknown user foreign modules.
-pub fn lower_roots_with_stdlib_bridge<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-    module_dirs: BTreeMap<String, String>,
-    aggregates: AggregatePolicy,
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        true,
-        true,
-        cfg!(not(target_arch = "wasm32")),
-        true,
-        module_dirs,
-        BTreeSet::new(),
-        aggregates,
-    )
-}
-
-/// Lowers client-side REPL attach phrases or redefinitions referencing
-/// `external_globals` already resident in a remote VM session.
-pub fn lower_roots_for_attach_client<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    declarations: impl IntoIterator<Item = &'a Interface>,
-    roots: &[&Name],
-    external_globals: BTreeSet<Name>,
-    allow_stdlib_bridge: bool,
-) -> Result<Program, LowerError> {
-    let declarations =
-        scalar_context::ScalarContext::new(declarations).map_err(LowerError::Declarations)?;
-    lower_in(
-        modules,
-        roots,
-        Some(declarations),
-        allow_stdlib_bridge,
-        allow_stdlib_bridge,
-        cfg!(not(target_arch = "wasm32")),
-        true,
-        BTreeMap::new(),
-        external_globals,
-        AggregatePolicy::default(),
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    clippy::fn_params_excessive_bools,
-    reason = "internal Perceus lowering entry point shared by all public wrappers"
-)]
-fn lower_in<'a>(
-    modules: impl IntoIterator<Item = &'a Module>,
-    roots: &[&Name],
-    declarations: Option<scalar_context::ScalarContext<'a>>,
-    allow_foreign_bridge: bool,
-    stdlib_foreign_only: bool,
-    allow_native_c_ffi: bool,
-    enable_reuse: bool,
-    module_dirs: BTreeMap<String, String>,
-    external_globals: BTreeSet<Name>,
-    aggregates: AggregatePolicy,
-) -> Result<Program, LowerError> {
-    let module_vec: Vec<&'a Module> = modules.into_iter().collect();
-    #[cfg(not(target_arch = "wasm32"))]
-    let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
-    #[cfg(target_arch = "wasm32")]
-    let _ = allow_native_c_ffi;
+fn collect_module_sources<'a>(
+    module_vec: &[&'a Module],
+    reached: &[bool],
+) -> Result<HashMap<Name, &'a Item>, LowerError> {
     let mut sources = HashMap::new();
-    let reached =
-        flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
-    #[cfg(not(target_arch = "wasm32"))]
-    let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
-    for (&module, needed) in module_vec.iter().zip(reached) {
+    for (&module, &needed) in module_vec.iter().zip(reached) {
         if needed {
             let mut missing = None;
             module.each_storage_requirement(|name, span| {
@@ -534,6 +438,38 @@ fn lower_in<'a>(
             }
         }
     }
+    Ok(sources)
+}
+
+fn lower_in<'a>(
+    modules: impl IntoIterator<Item = &'a Module>,
+    roots: &[&Name],
+    declarations: Option<scalar_context::ScalarContext<'a>>,
+    flags: LowerFlags,
+    module_dirs: BTreeMap<String, String>,
+    external_globals: BTreeSet<Name>,
+    aggregates: AggregatePolicy,
+) -> Result<Program, LowerError> {
+    let LowerFlags {
+        allow_foreign_bridge,
+        stdlib_foreign_only,
+        allow_native_c_ffi,
+        enable_reuse,
+        enable_list_fuse,
+    } = flags;
+    let module_vec: Vec<&'a Module> = modules.into_iter().collect();
+    #[cfg(not(target_arch = "wasm32"))]
+    let c_catalog = c_abi::CTypeCatalog::from_modules(&module_vec);
+    #[cfg(not(target_arch = "wasm32"))]
+    let list_fuse =
+        enable_list_fuse.then(|| list_fuse::ListFuseContext::new(&module_vec, &external_globals));
+    #[cfg(target_arch = "wasm32")]
+    let _ = (allow_native_c_ffi, enable_list_fuse);
+    let reached =
+        flick_ir::Program::reached_from(&module_vec, roots.iter().map(|name| name.module.as_str()));
+    #[cfg(not(target_arch = "wasm32"))]
+    let ownership_plans = build_ownership_plans(&module_vec, &reached, enable_reuse);
+    let sources = collect_module_sources(&module_vec, &reached)?;
     let bridge_families = if allow_foreign_bridge {
         foreign_bridge::detect_families(&sources, roots)
     } else {
@@ -551,6 +487,8 @@ fn lower_in<'a>(
         aggregates,
         #[cfg(not(target_arch = "wasm32"))]
         ownership_plans,
+        #[cfg(not(target_arch = "wasm32"))]
+        list_fuse,
         current_in_fallback: false,
         higher_rank_locals: HashMap::new(),
         bridge_families,
@@ -600,6 +538,8 @@ struct Lower<'a> {
     aggregates: AggregatePolicy,
     #[cfg(not(target_arch = "wasm32"))]
     ownership_plans: BTreeMap<String, ModuleOwnershipPlan>,
+    #[cfg(not(target_arch = "wasm32"))]
+    list_fuse: Option<list_fuse::ListFuseContext>,
     current_in_fallback: bool,
     higher_rank_locals: HashMap<String, FallbackTarget>,
     bridge_families: foreign_bridge::BridgeFamilies,
