@@ -266,7 +266,9 @@ impl LeanIds {
             Operation::Project { object, field, rep } => {
                 format!(".project {object} {field} {}", value_rep(*rep))
             }
-            Operation::Record { fields, .. } => format!(".record {}", self.labelled(fields)),
+            Operation::Record { fields, rep } => {
+                format!(".record {} {}", self.labelled(fields), value_rep(*rep))
+            }
             Operation::Field { object, field } => {
                 format!(".field {object} {}", self.id(field.as_str()))
             }
