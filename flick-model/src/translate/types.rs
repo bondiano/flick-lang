@@ -286,6 +286,7 @@ impl<'a> Types<'a> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 let stage = match effects {
                     None => Stage::Pure,

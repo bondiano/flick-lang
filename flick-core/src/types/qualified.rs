@@ -350,11 +350,10 @@ impl Checker<'_> {
             .dictionary_constructors
             .insert(range(span), runtime_slots);
         let class = Type::apps(Type::con(&entity.module, &entity.name), args);
-        Some(Type::Fun {
-            param: Box::new(Type::Record(Row::closed(fields))),
-            effects: None,
-            result: Box::new(super::module_contract::dictionary_type(&class)?),
-        })
+        Some(Type::pure_fun(
+            Type::Record(Row::closed(fields)),
+            super::module_contract::dictionary_type(&class)?,
+        ))
     }
 
     /// `T.member`, the companion `T$member` of the type `T` in scope.

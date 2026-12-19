@@ -709,7 +709,8 @@ body, such as a value, a type, a record field or a `foreign` declaration,
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // the witness of an `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+            | ["~" | "erased"] (named_param | union) ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+named_param = "(" name ":" type ")"            // optional parameter name left of `->`
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
@@ -731,6 +732,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
 slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
+- An arrow parameter may optionally carry a documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff {Log} {} Int) ->{Log} Int`, or `erased (proof : Eq a b) -> a -> b`. The name does not bind a type variable and is ignored by type equality.
 - `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and
   failing with errors `e`; `a ->{} b` is a runtime call with both rows empty,
   never the same as `->` (see [Specification](../../spec/), [Values of computations and their execution](../../spec/02-computations/)). `-> {` with a space is an arrow to a record

@@ -233,6 +233,12 @@ summary, so the hint of a private function is never written, and a selected
 to expand and keeps the call. Rebuild packages that supply version 52 or earlier
 interfaces.
 
+Schema 54 adds the optional `param_name` field on `fun` type nodes for
+documentation-only named parameters `(name : T) -> R`, omitted when unnamed.
+Parameter names are stripped before computing `.iface` fingerprints, so adding
+or renaming a parameter name preserves downstream compilation caches. Rebuild
+packages that supply version 53 or earlier interfaces.
+
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every
 constructor pattern has as many fields as its constructor. A parameter's
@@ -301,8 +307,9 @@ one-step conversion between ground nominal types.
 ### Fingerprints
 
 The fingerprint of an interface is a 64-bit FNV-1a hash, as 16 hex digits,
-of its JSON without `dependencies`, `source`, `docs` and the `at` of exports:
-moving or documenting a declaration changes nothing for importers. Equal fingerprints mean that code
+of its JSON without `dependencies`, `source`, `docs`, the `at` of exports, and
+documentation-only `param_name` fields on function arrows: moving, documenting,
+or renaming parameter labels changes nothing for importers. Equal fingerprints mean that code
 compiled against one interface is valid against the other. `dependencies`
 records the fingerprint of every imported module's interface at build time.
 
@@ -316,7 +323,7 @@ class contracts match quantified superclasses up to class-parameter and binder
 alpha-renaming while checking exact class-parameter ownership.
 
 Persistent `.iface` files, `ModuleCache`/`ModuleStore`, and `PackageCache` are
-keyed by compiler and schema versions (`IFACE_VERSION = 53`, IR `0.28.0`) and
+keyed by compiler and schema versions (`IFACE_VERSION = 54`, IR `0.28.0`) and
 are independent of per-run local solver memoization:
 
 - Comment or documentation edits preserve `iface::fingerprint` and reuse
@@ -335,17 +342,18 @@ are independent of per-run local solver memoization:
 The verified cross-version compatibility matrix (pinned under
 `tests/compat/quantified/`) is:
 
-| Artifact | Producer revision / version | Current reader (`v53` / IR `0.28.0`) |
+| Artifact | Producer revision / version | Current reader (`v54` / IR `0.28.0`) |
 | - | - | - |
 | `.iface` v51 (plain pre-quantified or initial quantified) | Pre-v52 compilers (`iface-version: 51`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v52 (value summaries without inline hints) | Pre-v53 compilers (`iface-version: 52`) | Rejected by version (`FLICK-P010`); rebuild package |
-| `.iface` v53 (quantified superclasses + ABI with inline hints + `type module`) | Current compiler (`iface-version: 53`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
-| `.iface` v54+ (future unknown `form`) | Future compilers (`iface-version > 53`) | Rejected by `iface-version` before full payload decode |
+| `.iface` v53 (before optional `param_name` on `fun`) | Pre-v54 compilers (`iface-version: 53`) | Rejected by version (`FLICK-P010`); rebuild package |
+| `.iface` v54 (quantified superclasses + ABI with inline hints + `type module` + optional `param_name`) | Current compiler (`iface-version: 54`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
+| `.iface` v55+ (future unknown `form`) | Future compilers (`iface-version > 54`) | Rejected by `iface-version` before full payload decode |
 | Portable IR `0.24.0` to `0.27.0` / `0.29.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
 | Portable IR `0.28.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints) | Current compiler (`0.28.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.28.0` fail with `Error::Format` |
 | Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
 
-Compatibility outside this matrix (for example mixing pre-v53 `.iface` files or
+Compatibility outside this matrix (for example mixing pre-v54 `.iface` files or
 pre-`0.28.0` backend components without rebuilding) is unsupported and fails
 closed at version gates rather than silently reusing stale evidence.
 

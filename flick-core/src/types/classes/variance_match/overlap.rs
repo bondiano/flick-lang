@@ -334,11 +334,13 @@ impl<'c, 'a> OverlapSolver<'c, 'a> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 if !self.stages_compatible(mode, e1.as_deref(), e2.as_deref()) {

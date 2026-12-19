@@ -14,7 +14,7 @@ use super::lang::{self, Lang};
 use super::patterns::{Ctor, Pat, is_pattern};
 use super::regions::Scope;
 use super::services::{OpClass, Operation};
-use super::ty::{Effects, Row, Type, capture_label};
+use super::ty::{Effects, ParamName, Row, Type, capture_label};
 use super::typing::Ref;
 use crate::diagnostics::codes;
 use crate::source::Span;
@@ -273,6 +273,7 @@ impl Checker<'_> {
             param,
             effects,
             result,
+            ..
         } = value
         {
             params.push(*param);
@@ -403,6 +404,7 @@ impl Checker<'_> {
     /// this handler, needs what the handler needs, and holds its region.
     fn resume_type(&self, value: &Type, result: &Type, region: Option<&Type>) -> Type {
         let resume = Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(value.clone()),
             effects: Some(Box::new(Effects {
                 direct: self.direct_row(&self.cx.stage.services, &self.cx.stage.errors),

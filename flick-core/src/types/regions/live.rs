@@ -265,6 +265,7 @@ impl Checker<'_> {
                 captures: captures.clone(),
             },
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -286,6 +287,7 @@ impl Checker<'_> {
                     })
                 });
                 Type::Fun {
+                    param_name: param_name.clone(),
                     param: Box::new(param),
                     effects,
                     result: Box::new(self.elide(result, &held, kinds, path)),

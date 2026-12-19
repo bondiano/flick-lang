@@ -315,11 +315,13 @@ impl Refiner<'_, '_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 self.unify(p1, p2)?;

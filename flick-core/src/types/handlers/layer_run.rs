@@ -67,6 +67,7 @@ impl Checker<'_> {
                 param,
                 effects,
                 result,
+                ..
             } = cur
             else {
                 break;

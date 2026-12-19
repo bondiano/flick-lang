@@ -178,7 +178,7 @@ impl Checker<'_> {
         let parts: Vec<&Node> = ty.map_or_else(Vec::new, |a| {
             a.nodes().filter(|n| n.kind != K::EffectAnnot).collect()
         });
-        matches!(parts[..], [param, result] if text(param) == text(result))
+        matches!(parts[..], [param, result] if text(unwrap_named_param(param)) == text(result))
     }
 
     /// The top-level declaration around `at`.
@@ -411,6 +411,7 @@ pub(super) fn plain(t: &Type) -> bool {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 inner(param)
                     && inner(result)
@@ -432,5 +433,15 @@ pub(super) fn plain(t: &Type) -> bool {
             vars.iter().all(|v| v.kind != Kind::Region) && inner(body)
         }
         _ => inner(t),
+    }
+}
+
+fn unwrap_named_param(n: &Node) -> &Node {
+    if n.kind == K::NamedParamType {
+        n.nodes()
+            .find(|c| super::super::super::is_type(c.kind))
+            .unwrap_or(n)
+    } else {
+        n
     }
 }

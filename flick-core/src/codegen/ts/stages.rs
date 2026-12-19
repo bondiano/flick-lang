@@ -19,12 +19,13 @@ impl Projection<'_> {
         let mut stages = Vec::new();
         let mut t = body;
         while let Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } = t
         {
-            stages.push((t, &**param));
+            stages.push((t, param_name.as_deref(), &**param));
             // a curried stage closes over the arguments before it
             let next = uncaptured(result, vars)?;
             match (next, effects) {
@@ -39,7 +40,7 @@ impl Projection<'_> {
         for (name, ts) in generics {
             let at = stages
                 .iter()
-                .position(|(_, param)| mentions(param, name))
+                .position(|(_, _, param)| mentions(param, name))
                 .unwrap_or(last);
             placed[at].push(ts);
         }
@@ -52,7 +53,7 @@ impl Projection<'_> {
         };
         let mut out = with(last, self.ty(stages[last].0, vars)?);
         for i in (0..last).rev() {
-            let param = self.parameter(stages[i].1, vars)?;
+            let param = self.parameter(stages[i].1, stages[i].2, vars)?;
             out = with(i, format!("({param}) => {out}"));
         }
         Ok(out)
@@ -96,19 +97,23 @@ pub fn exported(scheme: &Type) -> Type {
             captures: captures.clone(),
         },
         Type::Fun {
+            param_name,
             param,
             effects: None,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: param.clone(),
             effects: None,
             result: Box::new(exported(result)),
         },
         Type::Fun {
+            param_name,
             param,
             effects: Some(e),
             result,
         } if e.sync && e.local_arrow().is_none() => Type::Fun {
+            param_name: param_name.clone(),
             param: param.clone(),
             effects: Some(Box::new(Effects {
                 sync: false,

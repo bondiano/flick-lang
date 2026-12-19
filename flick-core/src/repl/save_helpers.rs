@@ -94,6 +94,7 @@ pub(super) fn collect_external_type_modules(ty: &Type, out: &mut BTreeSet<String
             param,
             effects,
             result,
+            ..
         } => {
             collect_external_type_modules(param, out);
             collect_external_type_modules(result, out);

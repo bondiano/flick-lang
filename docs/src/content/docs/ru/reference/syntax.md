@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "ef3fb2ae1f64960c"
+source_hash: "a1cbac5b4ce23b1e"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -737,7 +737,8 @@ let describe = fun
 type        = "forall" name { name } "." type
             | "exists" Con ":" contract "." type    // свидетель `unpack`
             | union "=>" type                  // constraint(s): `Show a =>`, `(Show a, Eq a) =>`
-            | ["~" | "erased"] union ["->" [effects] type] // right associative; `~` marks a suspended parameter, `erased` an erased witness parameter
+            | ["~" | "erased"] (named_param | union) ["->" [effects] type] // правоассоциативна; `~` помечает отложенный параметр, `erased` — стираемый свидетель
+named_param = "(" name ":" type ")"            // необязательное имя параметра слева от `->`
             | "fun" atom_pattern { atom_pattern } "->" index_block
             | "if" type "then" index_block "else" index_block
             | "match" type "with" { "|" pattern "->" index_block }
@@ -759,6 +760,11 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
 slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
+- Параметр функциональной стрелки может нести необязательное документационное
+  имя: `(needle : String) -> (haystack : String) -> Bool`,
+  `~(action : Eff {Log} {} Int) ->{Log} Int` или
+  `erased (proof : Eq a b) -> a -> b`. Имя не связывает переменную типа и
+  игнорируется при проверке равенства типов.
 - `a -> b` — чистая функция. `a ->{r; e} b` — эффектная функция, которой
   нужны сервисы `r` и которая может завершиться с ошибками `e`.
   `a ->{} b` — эффектная функция с двумя пустыми строками; такая стрелка

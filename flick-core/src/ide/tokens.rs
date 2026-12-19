@@ -232,13 +232,18 @@ fn optional_marks(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     }
 }
 
-/// The labels of the fields record types write.
+/// The labels of the fields record types write, and the parameter names of
+/// `(name : T) -> R` arrows.
 fn written_labels(node: &Node, out: &mut Vec<(u32, u32, u32)>) {
     for child in node.nodes() {
         if child.kind == K::RecordTypeField
             && let Some(t) = child.child_tokens().find(|t| t.kind == K::Ident)
         {
             out.push((t.start, t.end, PROPERTY));
+        } else if child.kind == K::NamedParamType
+            && let Some(t) = child.child_tokens().find(|t| t.kind == K::Ident)
+        {
+            out.push((t.start, t.end, PARAMETER));
         }
         written_labels(child, out);
     }

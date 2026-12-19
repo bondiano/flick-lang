@@ -12,7 +12,7 @@ use crate::syntax::cst::{Node, Token};
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::lexer::lex;
 use crate::syntax::parse_type_at;
-use crate::types::{Binder, Effects, Elided, Kind, Scope, Type, lang::Lang};
+use crate::types::{Binder, Effects, Elided, Kind, ParamName, Scope, Type, lang::Lang};
 
 use super::query_rows::RowDomain;
 
@@ -201,7 +201,7 @@ impl<'a> QueryConverter<'a> {
     pub(super) fn convert_type(&mut self, node: &Node) -> Type {
         let children: Vec<&Node> = node.nodes().collect();
         match node.kind {
-            K::ParenType | K::SuspendedType | K::ErasedType => children
+            K::ParenType | K::SuspendedType | K::ErasedType | K::NamedParamType => children
                 .first()
                 .map_or(Type::Error, |inner| self.convert_type(inner)),
             K::UnitType => Type::lang(Lang::Unit),
@@ -279,6 +279,7 @@ impl<'a> QueryConverter<'a> {
         };
         let result = result_node.map_or(Type::Error, |n| self.convert_type(n));
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects,
             result: Box::new(result),

@@ -172,6 +172,7 @@ impl Encoder<'_> {
             Type::Index(idx) => node(7, [self.encode_index(idx)?]),
             Type::App { head, arg } => node(8, [self.encode_type(head)?, self.encode_type(arg)?]),
             Type::Fun {
+                param_name: _,
                 param,
                 effects,
                 result,

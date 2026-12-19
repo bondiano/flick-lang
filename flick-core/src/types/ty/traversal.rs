@@ -53,10 +53,12 @@ impl Type {
         match self {
             Type::App { head, arg } => Type::app(f(head), f(arg)),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => Type::Fun {
+                param_name: param_name.clone(),
                 param: Box::new(f(param)),
                 effects: effects.as_ref().map(|e| {
                     Box::new(Effects {
@@ -139,6 +141,7 @@ impl Type {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 f(param);
                 if let Some(e) = effects {

@@ -2,6 +2,7 @@
 //! type into lambdas, branches and literals, so a higher-rank parameter type
 //! from a signature reaches the callback that must satisfy it; [`Checker::infer`] synthesizes a type otherwise.
 
+use crate::types::ParamName;
 use std::mem;
 
 use super::Checker;
@@ -837,6 +838,7 @@ impl<'c> Checker<'c> {
                     param: ty,
                     effects,
                     result,
+                    ..
                 }) => {
                     rest = Some(*result);
                     last = Some(effects.clone());
@@ -1008,6 +1010,7 @@ impl<'c> Checker<'c> {
             stages.into_iter().zip(closures).enumerate().rev()
         {
             ty = Type::Fun {
+                param_name: ParamName::none(),
                 param: Box::new(param),
                 effects,
                 result: Box::new(ty),

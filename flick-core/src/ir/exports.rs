@@ -164,6 +164,7 @@ fn sync_stages(scheme: &Type) -> Option<usize> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
                     ty = result;

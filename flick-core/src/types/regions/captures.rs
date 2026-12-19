@@ -359,6 +359,7 @@ impl Checker<'_> {
                 }
             }
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -375,6 +376,7 @@ impl Checker<'_> {
                     result = qualify(result, held);
                 }
                 Type::Fun {
+                    param_name: param_name.clone(),
                     param: Box::new(param),
                     effects: effects.clone(),
                     result: Box::new(result),

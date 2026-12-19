@@ -22,7 +22,7 @@ use crate::syntax::patterns::clause_arity;
 use crate::types::bindings::{LetParts, UnsignedBody, UnsignedMark, let_parts};
 use crate::types::kinds::Kind;
 use crate::types::patterns::is_pattern;
-use crate::types::ty::{Effects, Type};
+use crate::types::ty::{Effects, ParamName, Type};
 use crate::types::typing::Range;
 use crate::types::{Checker, ItemCx, sugar_lints};
 
@@ -394,6 +394,7 @@ impl<'a> Checker<'a> {
                 None
             };
             ty = Type::Fun {
+                param_name: ParamName::none(),
                 param: Box::new(param),
                 effects,
                 result: Box::new(ty),

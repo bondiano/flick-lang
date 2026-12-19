@@ -112,12 +112,18 @@ impl Projection<'_> {
     }
 
     /// JS supplies undefined when the caller omits its Unit argument.
-    fn parameter(&self, t: &Type, vars: &Vars) -> Result<String, String> {
+    pub(super) fn parameter(
+        &self,
+        name: Option<&str>,
+        t: &Type,
+        vars: &Vars,
+    ) -> Result<String, String> {
         let ty = self.ty(t, vars)?;
+        let ident = name.map_or_else(|| "arg".to_owned(), names::ident);
         Ok(if ty == "undefined" {
-            "arg?: undefined".to_owned()
+            format!("{ident}?: undefined")
         } else {
-            format!("arg: {ty}")
+            format!("{ident}: {ty}")
         })
     }
 
@@ -206,6 +212,7 @@ impl Projection<'_> {
             },
             Type::Con { .. } | Type::App { .. } => self.applied(t, vars),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -213,7 +220,7 @@ impl Projection<'_> {
                 if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
                     return self.ty(result, vars);
                 }
-                let param = self.parameter(param, vars)?;
+                let param = self.parameter(param_name.as_deref(), param, vars)?;
                 let result = match effects {
                     // a Sync function returns its value, read in the context the runtime set
                     None => self.ty(result, vars)?,
@@ -487,6 +494,8 @@ mod overlay;
 mod projections;
 mod typed;
 pub use typed::{Typed, Typing};
+#[cfg(all(test, feature = "native-js"))]
+mod named_param_tests;
 #[cfg(all(test, feature = "native-js"))]
 mod native_tests;
 #[cfg(all(test, feature = "native-js"))]

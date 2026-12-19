@@ -67,6 +67,7 @@ pub fn main_kind(t: &Type) -> Result<MainKind, String> {
         param,
         effects,
         result,
+        ..
     } = body
     else {
         return Err(shape());

@@ -123,10 +123,12 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
         let mapped: Result<Type, Incomplete> = match ty {
             Type::App { head, arg } => self.application(head, arg),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => Ok(Type::Fun {
+                param_name: param_name.clone(),
                 param: Box::new(self.ty(param, &Kind::Type)?),
                 effects: effects
                     .as_ref()

@@ -272,6 +272,7 @@ impl<'a, 'c> IrTypeLower<'a, 'c> {
                 param,
                 effects,
                 result,
+                ..
             } => self.convert_fun(param, effects.as_deref(), result, depth),
             Type::Tuple(items) => {
                 let ir_items: Option<Vec<TypeRef>> =

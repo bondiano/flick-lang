@@ -121,6 +121,8 @@ row never makes a runtime arrow pure (see [Values of computations and their exec
 type it is checked against. Which rows a body's calls need, and where a
 runtime call may run at all, is the subject of [effects.md](../effects/).
 
+Any arrow parameter may carry an optional documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff r e a) -> R`, or `erased (proof : Eq a b) -> a -> b`. Parameter names are purely documentary — `(needle : String) -> Bool` and `String -> Bool` are identical types for type checking, unification, canonical identity, and `.iface` fingerprints — and are surfaced in editor hover, signature help, and generated TypeScript `.d.ts` declarations. A named parameter `(name : T)` outside the left-hand side of a function arrow is `FLICK-T002`.
+
 A `forall` may appear inside a signature's type. Checking then flows from the
 signature into the argument, so one callback can be used at several types:
 
