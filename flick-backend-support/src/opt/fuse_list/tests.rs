@@ -62,6 +62,14 @@ fn int_ty() -> TypeRef {
     })
 }
 
+fn bool_ty() -> TypeRef {
+    TypeRef::new(IrType::Named {
+        module: "Prelude".to_owned(),
+        name: "Bool".to_owned(),
+        args: Vec::new(),
+    })
+}
+
 fn list_int_ty() -> TypeRef {
     TypeRef::new(IrType::Named {
         module: "Prelude".to_owned(),
@@ -438,4 +446,73 @@ fn leaves_single_map_over_range_for_backend_preallocation() {
     assert!(has_global(&expr, "List", "map"));
     assert!(has_global(&expr, "List.Core", "range"));
     assert!(known.get(Lang::ListRange).is_some());
+}
+
+#[test]
+fn multi_step_range_keeps_single_step_and_fuses_two_steps() {
+    let table = lang_table();
+    let known = Known::of(&table);
+    let mk_range = || {
+        app(
+            app(global("List.Core", "range"), int_lit(0), None),
+            local("n", Some(int_ty())),
+            Some(list_int_ty()),
+        )
+    };
+    let pred = lam1(
+        "x",
+        Expr::with_ty(
+            ExprKind::Binary(
+                BinOp::Lt,
+                Box::new(local("x", Some(int_ty()))),
+                Box::new(int_lit(0)),
+            ),
+            span(),
+            Some(bool_ty()),
+        ),
+    );
+    let mut single = app(
+        app(global("List.Core", "any"), pred.clone(), None),
+        mk_range(),
+        Some(bool_ty()),
+    );
+    let mut fresh = 0;
+    assert!(!super::fuse_with(
+        &mut single,
+        &mut fresh,
+        &known,
+        super::FuseMode::MultiStepRange
+    ));
+    assert!(has_global(&single, "List.Core", "any"));
+
+    let mul = lam1(
+        "i",
+        Expr::with_ty(
+            ExprKind::Binary(
+                BinOp::Arith(Arith::Mul, Num::Int),
+                Box::new(local("i", Some(int_ty()))),
+                Box::new(int_lit(2)),
+            ),
+            span(),
+            Some(int_ty()),
+        ),
+    );
+    let mapped = app(
+        app(global("List", "map"), mul, None),
+        mk_range(),
+        Some(list_int_ty()),
+    );
+    let mut multi = app(
+        app(global("List.Core", "any"), pred, None),
+        mapped,
+        Some(bool_ty()),
+    );
+    assert!(super::fuse_with(
+        &mut multi,
+        &mut fresh,
+        &known,
+        super::FuseMode::MultiStepRange
+    ));
+    assert!(!has_global(&multi, "List.Core", "any"));
+    assert!(!has_global(&multi, "List", "map"));
 }

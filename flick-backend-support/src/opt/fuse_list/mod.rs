@@ -26,13 +26,18 @@ use recognize::{
 };
 use rewrite::{emit_fused_segment, wrap_step_expr, wrap_unfused_step};
 
-/// Controls whether chains rooted at statically known lists (`[…]` or
-/// `List.range` of literal ints) fuse immediately or defer so `#808`'s
-/// compile-time evaluator can fold them to constants first.
+/// Controls which chains fuse in a given pass:
+/// - `DeferKnownLists`: defers statically known lists (`[…]` or literal
+///   `List.range`) so `#808`'s compile-time evaluator can fold them first.
+/// - `All`: fuses every eligible chain (including single-step `List.range`).
+/// - `MultiStepRange`: requires `len >= 2` steps for `List.range` chains so
+///   single-step `range -> op` keeps the VM's native `ListRange` + `ListCallback`
+///   fast path while multi-stage pipelines fuse into one loop.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FuseMode {
     DeferKnownLists,
     All,
+    MultiStepRange,
 }
 
 /// Fuses `List` combinator chains throughout `e` top-down, including
@@ -241,17 +246,18 @@ fn select_segment(
     from_range_or_gen: bool,
     steps: &[Step],
     lang: &Known<'_>,
+    mode: FuseMode,
 ) -> Option<(Producer, usize, usize)> {
     let mut start_idx = 0usize;
     loop {
         let cur_from_rg = start_idx == 0 && from_range_or_gen;
         let end_idx = segment_end(&producer, steps, start_idx, cur_from_rg, prefix_total, lang);
         let len = end_idx - start_idx;
-        let single_range_map = cur_from_rg
+        let skip_single_range = cur_from_rg
             && len == 1
             && matches!(producer, Producer::Range { .. })
-            && steps[start_idx].kind == StepKind::Map;
-        let enough = if cur_from_rg && !single_range_map {
+            && (mode == FuseMode::MultiStepRange || steps[start_idx].kind == StepKind::Map);
+        let enough = if cur_from_rg && !skip_single_range {
             len >= 1
         } else {
             len >= 2
@@ -277,9 +283,14 @@ fn fuse_chain(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode)
     if mode == FuseMode::DeferKnownLists && producer.is_known_static() {
         return false;
     }
-    let Some((producer, start_idx, end_idx)) =
-        select_segment(producer, prefix_total, from_range_or_gen, &steps, lang)
-    else {
+    let Some((producer, start_idx, end_idx)) = select_segment(
+        producer,
+        prefix_total,
+        from_range_or_gen,
+        &steps,
+        lang,
+        mode,
+    ) else {
         return false;
     };
 
