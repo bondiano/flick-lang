@@ -415,6 +415,15 @@ fn is_non_replayable_command(input: &str) -> bool {
     let cmd = input.split_whitespace().next().unwrap_or("");
     matches!(
         cmd,
-        ":stash" | ":save" | ":load" | ":edit" | ":quit" | ":q" | ":help" | ":h" | ":image"
+        ":stash"
+            | ":save"
+            | ":load"
+            | ":edit"
+            | ":quit"
+            | ":q"
+            | ":help"
+            | ":h"
+            | ":image"
+            | ":promote"
     )
 }

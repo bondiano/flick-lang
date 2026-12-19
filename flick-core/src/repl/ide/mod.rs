@@ -42,8 +42,15 @@ pub(super) const EXPR_COMMANDS: &[&str] = &[
     ":debug", ":watch",
 ];
 pub(super) const TYPE_COMMANDS: &[&str] = &[":k", ":kind"];
-pub(super) const SYMBOL_COMMANDS: &[&str] =
-    &[":i", ":info", ":doc", ":deps", ":dependents", ":impact"];
+pub(super) const SYMBOL_COMMANDS: &[&str] = &[
+    ":i",
+    ":info",
+    ":doc",
+    ":deps",
+    ":dependents",
+    ":impact",
+    ":promote",
+];
 pub(super) const MODULE_COMMANDS: &[&str] = &[":browse", ":b", ":module"];
 
 pub(super) struct PendingAnalysis {

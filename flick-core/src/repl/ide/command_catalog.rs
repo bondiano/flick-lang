@@ -59,6 +59,11 @@ const REPL_COMMANDS: &[(&str, &str)] = &[
     ),
     #[cfg(not(target_arch = "wasm32"))]
     (
+        ":promote",
+        "preview moving a session definition into a project module; `:promote apply` writes it",
+    ),
+    #[cfg(not(target_arch = "wasm32"))]
+    (
         ":stash",
         "write every phrase and command verbatim (including failed ones) to a transcript file",
     ),
