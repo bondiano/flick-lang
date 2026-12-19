@@ -1,14 +1,16 @@
 //! Contextual module-value expressions: `pack <ModulePath> as <Sig>` and
 //! `unpack <expr> as <Con>(, <ident>)? in <body>`.
 
-use super::expr::{expr, stmt};
+use super::control::expects_operand;
+use super::expr::{expr, starts_expr_at, stmt};
 use super::{Done, K, Parser, decl, types};
 
 /// Whether `pack` at `p.pos` begins a module-pack expression
 /// `pack <ModulePath> as <Sig>`: a capitalized module path (`Con(.Con)*`
-/// without spaces) immediately followed by `as` at the current layout level.
-/// Never crosses into nested delimiters or mistakes an expression argument
-/// for a module path.
+/// without spaces) immediately followed by `as` and a signature start (`Con`
+/// or `(`) at the current layout level. Never crosses into nested delimiters,
+/// mistakes an expression argument for a module path, or captures
+/// `let assert … as "message"`.
 pub(super) fn pack_ahead(p: &Parser) -> bool {
     let mut i = p.pos + 1;
     if i >= p.toks.len() || p.sep_at(i).is_some() || p.toks[i].kind != K::Con {
@@ -24,36 +26,86 @@ pub(super) fn pack_ahead(p: &Parser) -> bool {
     {
         i += 2;
     }
-    i < p.toks.len() && p.sep_at(i).is_none() && p.toks[i].kind == K::AsKw
+    i + 1 < p.toks.len()
+        && p.sep_at(i).is_none()
+        && p.toks[i].kind == K::AsKw
+        && p.sep_at(i + 1).is_none()
+        && matches!(p.toks[i + 1].kind, K::Con | K::LParen)
 }
 
-/// Whether `unpack` at `p.pos` begins `unpack <expr> as <Con>... in <body>`:
-/// an `as` appears ahead at delimiter depth 0 before any layout boundary or
+/// Whether `as` at `i` starts an `unpack` binder `as <Con> [, <ident>] in`.
+fn unpack_as_clause_at(p: &Parser, i: usize) -> bool {
+    let at = |idx: usize, expected: K| {
+        idx < p.toks.len() && p.sep_at(idx).is_none() && p.toks[idx].kind == expected
+    };
+    if !at(i + 1, K::Con) {
+        return false;
+    }
+    at(i + 2, K::InKw) || (at(i + 2, K::Comma) && at(i + 3, K::Ident) && at(i + 4, K::InKw))
+}
+
+/// Whether `unpack` at `p.pos` begins `unpack <expr> as <Con>[, <ident>] in <body>`:
+/// an expression start follows `unpack`, and an `as <Con> [, <ident>] in`
+/// clause appears ahead at delimiter depth 0 before any layout boundary or
 /// enclosing separator/branch terminator.
 pub(super) fn unpack_ahead(p: &Parser) -> bool {
+    if !starts_expr_at(p, 1) {
+        return false;
+    }
     let mut depth = 0u32;
     let mut conditional = 0u32;
-    let mut match_or_try = false;
+    let mut for_loops = 0u32;
+    let mut arms = false;
+    let mut in_pattern = false;
+    let mut lambda = false;
     for i in p.pos + 1..p.toks.len() {
         let kind = p.toks[i].kind;
         if depth == 0 {
             if p.sep_at(i).is_some()
+                || (kind == K::Comma && !in_pattern)
                 || matches!(
                     kind,
-                    K::Comma | K::Semi | K::RParen | K::RBracket | K::RBrace
+                    K::Semi | K::RParen | K::RBracket | K::RBrace | K::Eq | K::WhereKw
                 )
             {
                 return false;
             }
             if kind == K::AsKw {
-                return true;
+                if unpack_as_clause_at(p, i) {
+                    return true;
+                }
+                if p.toks.get(i + 1).is_some_and(|t| t.kind == K::String) {
+                    return false;
+                }
             }
             match kind {
                 K::IfKw => conditional += 1,
                 K::ThenKw | K::ElseKw if conditional == 0 => return false,
                 K::ElseKw => conditional -= 1,
-                K::MatchKw | K::TryKw | K::CatchKw => match_or_try = true,
-                K::WithKw | K::Pipe if !match_or_try => return false,
+                K::ForKw => for_loops += 1,
+                K::YieldKw if for_loops == 0 => return false,
+                K::YieldKw => for_loops -= 1,
+                K::DoKw => {
+                    let is_do_block_operand =
+                        p.toks.get(i + 1).is_some_and(|t| t.kind == K::LBrace)
+                            && (i == p.pos + 1 || expects_operand(p.toks[i - 1].kind));
+                    if !is_do_block_operand {
+                        if for_loops > 0 {
+                            for_loops -= 1;
+                        } else {
+                            return false;
+                        }
+                    }
+                }
+                K::MatchKw | K::TryKw | K::CatchKw => arms = true,
+                K::WithKw | K::Pipe if !arms => return false,
+                K::FunKw => {
+                    lambda = true;
+                    arms |= p.toks.get(i + 1).is_some_and(|t| t.kind == K::Pipe);
+                }
+                K::Pipe => in_pattern = true,
+                K::Arrow if !arms && !lambda => return false,
+                K::WhenKw | K::Arrow => in_pattern = false,
                 _ => {}
             }
         }
