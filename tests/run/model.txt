@@ -34,6 +34,7 @@ codegen/local_state_recursion
 codegen/local_storage_order
 codegen/memory_layout
 codegen/storage_modes_and_writes
+codegen/owned_loans
 codegen/sections
 codegen/section_owners
 codegen/clause_functions
