@@ -227,15 +227,16 @@ impl Checker<'_> {
         }
     }
 
-    /// `name = value`.
+    /// `name = value` or `name op= value` (`+=`, `-=`, `*=`, `/=`, `%=`, `++=`).
     pub fn assign(&mut self, node: &Node) -> Type {
         let unit = Type::lang(Lang::Unit);
         let mut children = node.nodes();
         let (Some(target), value) = (children.next(), children.next()) else {
             return unit;
         };
+        let compound = compound_assign_op(node);
         if target.kind == K::FieldExpr {
-            self.write_storage_field(node, target, value);
+            self.write_storage_field(node, target, value, compound);
             return unit;
         }
         let Some(token) = target.child_tokens().find(|t| t.kind == K::Ident) else {
@@ -267,6 +268,31 @@ impl Checker<'_> {
         if self.mutable_use(index, span, true) {
             self.settled_assignment(index, &name, span);
         }
+        if let Some((base_op, op_str)) = compound {
+            if self.cx.locals[index].binding == Binding::LazyMut {
+                self.error(
+                    codes::T069,
+                    span,
+                    format!(
+                        "compound assignment `{op_str}` cannot be used on `let lazy mut` variable `{name}`: force it with `await` or assign with `=`"
+                    ),
+                );
+                if let Some(value) = value {
+                    self.infer(value);
+                }
+                return unit;
+            }
+            let ty = self.cx.locals[index].ty.clone();
+            self.note_type(span, &ty);
+            self.note_ir_value(target.range(), &ty);
+            self.record_compound_operator(node, &ty, base_op, op_str);
+            self.ownership_use_local(index, span);
+            if let Some(value) = value {
+                self.check_binding_store(value, &ty, index);
+                self.ownership_assign_local(index, span);
+            }
+            return unit;
+        }
         let ty =
             (self.lazy_assigned(index, node)).unwrap_or_else(|| self.cx.locals[index].ty.clone());
         self.note_type(span, &ty);
@@ -275,6 +301,27 @@ impl Checker<'_> {
             self.ownership_assign_local(index, span);
         }
         unit
+    }
+
+    pub(super) fn record_compound_operator(
+        &mut self,
+        node: &Node,
+        ty: &Type,
+        base_op: K,
+        op_str: &'static str,
+    ) {
+        let domain = if base_op == K::PlusPlus {
+            super::Domain::Concat
+        } else {
+            super::Domain::Numeric
+        };
+        self.cx.operators.push(super::Operator {
+            ty: ty.clone(),
+            span: self.span(node),
+            op: op_str,
+            domain,
+            givens: self.classes.givens.clone(),
+        });
     }
 
     /// `FLICK-T070` for an assignment of the local `index` inside a strict
@@ -389,4 +436,20 @@ impl Checker<'_> {
         };
         self.diagnostics.push(diagnostic);
     }
+}
+
+fn compound_assign_op(node: &Node) -> Option<(K, &'static str)> {
+    node.child_tokens().find_map(|t| {
+        let base = t.kind.compound_base_op()?;
+        let text = match t.kind {
+            K::PlusEq => "+=",
+            K::MinusEq => "-=",
+            K::StarEq => "*=",
+            K::SlashEq => "/=",
+            K::PercentEq => "%=",
+            K::PlusPlusEq => "++=",
+            _ => return None,
+        };
+        Some((base, text))
+    })
 }

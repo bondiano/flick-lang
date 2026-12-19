@@ -469,6 +469,7 @@ impl Checker<'_> {
         assignment: &Node,
         target: &Node,
         value: Option<&Node>,
+        compound: Option<(K, &'static str)>,
     ) {
         let Some(receiver) = target.nodes().next() else {
             return;
@@ -513,7 +514,11 @@ impl Checker<'_> {
         let (mode, field) = slot_parts(field);
         if mode != FieldMode::Mutable {
             let message = if mode == FieldMode::Atomic {
-                "is atomic; assignment requires mutable access (use an atomic store)"
+                if compound.is_some() {
+                    "is atomic; compound assignment is not atomic (use an explicit atomic operation)"
+                } else {
+                    "is atomic; assignment requires mutable access (use an atomic store)"
+                }
             } else {
                 "is immutable; assignment requires mutable access"
             };
@@ -521,6 +526,11 @@ impl Checker<'_> {
             return;
         }
         self.storage_operation(&shape, self.span(assignment), true);
+        if let Some((base_op, op_str)) = compound {
+            self.ownership_read_storage_field(name, field, at);
+            self.note_ir_value(target.range(), field);
+            self.record_compound_operator(assignment, field, base_op, op_str);
+        }
         self.ownership_discard_type(
             field,
             at,

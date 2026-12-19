@@ -69,3 +69,23 @@ fn a_variable_its_function_alone_uses_is_left() {
     let at = f.at("App.Main", "count", 0);
     assert!(action(&f, at, at, "keep").is_none());
 }
+
+#[test]
+fn compound_assignments_rewrite_with_get_and_set() {
+    let fixed = kept(
+        "module App.Main exposing (run)\n\nrun : Int ->{} Int\nlet run step =\n  let mut count = 1\n  count += 2\n  count *= step + 1\n  count += count\n  let later = task { count }\n  await later\n",
+        "count",
+    );
+    assert!(
+        fixed.contains("  Ref.set count (Ref.get count + 2)\n"),
+        "{fixed}"
+    );
+    assert!(
+        fixed.contains("  Ref.set count (Ref.get count * (step + 1))\n"),
+        "{fixed}"
+    );
+    assert!(
+        fixed.contains("  Ref.set count (Ref.get count + (Ref.get count))\n"),
+        "{fixed}"
+    );
+}

@@ -123,7 +123,7 @@ let examples =
 ### Operators and punctuation
 
 ```text
-( ) [ ] { } , ; : . .. ..< = -> <- => | ^ _ ? @
+( ) [ ] { } , ; : . .. ..< = += -= *= /= %= ++= -> <- => | ^ _ ? @
 |> <| orelse >> << || && == != < <= > >= ++ + - * / % ** not
 ```
 
@@ -900,9 +900,10 @@ region in its signature.
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | name "=" block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
+assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
 expr        = "fun" atom_pattern { atom_pattern } "->" block
             | "fun" fun_clause { fun_clause }
             | [label [":"]] "loop" "{" block "}"
