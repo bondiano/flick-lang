@@ -3,13 +3,13 @@
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::ptr::NonNull;
-use std::sync::{Arc, Mutex};
 
 use flick_core::ir::memory::{CPointerRepr, CStructRepr, CType};
 
+use super::callbacks::{Callbacks, Loan, PassedAt, Signature};
 use super::layout::{struct_layout, type_layout};
 pub(super) use super::marshal_read::{read_c_value, write_callback_return};
-use super::raw::{ActiveTrampoline, AlignedBuf, RawFinalizer};
+use super::raw::{AlignedBuf, RawFinalizer};
 use super::{CallbackTrap, NativeHandle};
 use flick_vm_core::{Data, DefectSpec, Error, Heap, Value};
 
@@ -64,39 +64,30 @@ fn native_handle_ref<'a>(heap: &'a Heap, val: &Value) -> Result<&'a NativeHandle
     }
 }
 
-/// Call-scoped temporary buffers keeping C strings, byte slices, and `FuncRef`
-/// trampolines alive across one `ffi_call`.
-pub(super) struct CallArena {
+/// Call-scoped temporary buffers keeping C strings, byte slices, and the
+/// loans of `FuncRef` trampolines alive across one `ffi_call`.
+pub(super) struct CallArena<'a> {
     pub(super) cstrings: Vec<CString>,
     pub(super) byte_views: Vec<Box<[u8]>>,
-    pub(super) trampolines: Vec<ActiveTrampoline>,
+    pub(super) loans: Vec<Loan>,
     /// The C copies of the structs passed by pointer, alive for the call.
     pub(super) structs: Vec<AlignedBuf>,
+    /// The program's trampolines and the binding called; none for a
+    /// callback's result, which cannot be a `FuncRef`.
+    callbacks: Option<(&'a Callbacks, &'a str)>,
+    /// The parameter being marshaled.
+    param: usize,
 }
 
-impl CallArena {
-    pub(super) fn new() -> Self {
+impl<'a> CallArena<'a> {
+    pub(super) fn new(callbacks: Option<(&'a Callbacks, &'a str)>) -> Self {
         Self {
             cstrings: Vec::new(),
             byte_views: Vec::new(),
-            trampolines: Vec::new(),
+            loans: Vec::new(),
             structs: Vec::new(),
-        }
-    }
-
-    pub(super) fn release_closures(&mut self, heap: &mut Heap) -> Result<(), Error> {
-        let mut closures = Vec::with_capacity(self.trampolines.len());
-        for tramp in &mut self.trampolines {
-            let val = tramp.take_closure_val();
-            if val != Value::Unit {
-                closures.push(val);
-            }
-        }
-        self.trampolines.clear();
-        if closures.is_empty() {
-            Ok(())
-        } else {
-            heap.drop_values(closures)
+            callbacks,
+            param: 0,
         }
     }
 }
@@ -114,8 +105,7 @@ pub(super) fn write_flick_to_c(
     is_owned: bool,
     copy_bytes_view: bool,
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
-    trap: &Arc<Mutex<Option<CallbackTrap>>>,
-    arena: &mut CallArena,
+    arena: &mut CallArena<'_>,
     dst: &mut [u8],
 ) -> Result<(), CallbackTrap> {
     match ty {
@@ -298,7 +288,6 @@ pub(super) fn write_flick_to_c(
                     is_owned,
                     copy_bytes_view,
                     finalizers,
-                    trap,
                     arena,
                     dst,
                 )
@@ -320,7 +309,6 @@ pub(super) fn write_flick_to_c(
                     false,
                     copy_bytes_view,
                     finalizers,
-                    trap,
                     arena,
                     &mut dst[offset..offset + f_size],
                 )?;
@@ -332,19 +320,23 @@ pub(super) fn write_flick_to_c(
             takes_unit,
             ret,
         } => {
-            let retained = heap.dup(val).map_err(CallbackTrap::Fault)?;
-            let closure_trampoline = ActiveTrampoline::try_new(
-                params.clone(),
-                *takes_unit,
-                (**ret).clone(),
-                finalizers.clone(),
-                retained,
-                Arc::clone(trap),
-            )
-            .map_err(CallbackTrap::Fault)?;
-            let code_addr = closure_trampoline.code_addr();
-            arena.trampolines.push(closure_trampoline);
-            write_usize(dst, code_addr);
+            let Some((callbacks, binding)) = arena.callbacks else {
+                return Err(CallbackTrap::Fault(Error::NativeFfi(
+                    "a `FuncRef` cannot cross to C as a callback's result".into(),
+                )));
+            };
+            let sig = Signature {
+                params,
+                takes_unit: *takes_unit,
+                ret,
+            };
+            let at = PassedAt {
+                binding,
+                param: arena.param,
+            };
+            let trampoline = callbacks.trampoline(heap, val, &sig, at, finalizers)?;
+            write_usize(dst, trampoline.code_addr());
+            arena.loans.push(Loan::new(arena.param, trampoline));
             Ok(())
         }
     }
@@ -406,8 +398,7 @@ pub(super) fn marshal_call_args(
     lent: &[Option<usize>],
     pointers: &[usize],
     finalizers: &BTreeMap<(String, String), RawFinalizer>,
-    trap: &Arc<Mutex<Option<CallbackTrap>>>,
-    arena: &mut CallArena,
+    arena: &mut CallArena<'_>,
 ) -> Result<Vec<AlignedBuf>, CallbackTrap> {
     let has_callbacks = abi_params.iter().any(contains_func_ref);
     let mut bufs = Vec::with_capacity(abi_params.len());
@@ -415,6 +406,7 @@ pub(super) fn marshal_call_args(
         if *param_ty == CType::Void {
             continue;
         }
+        arena.param = idx;
         let size = type_layout(param_ty).size.max(8);
         let mut buf = AlignedBuf::zeroed(size);
         if let Some(addr) = lent.get(idx).copied().flatten()
@@ -434,7 +426,6 @@ pub(super) fn marshal_call_args(
                 is_owned,
                 has_callbacks,
                 finalizers,
-                trap,
                 arena,
                 target.as_bytes_mut(),
             )?;
@@ -451,7 +442,6 @@ pub(super) fn marshal_call_args(
             is_owned,
             has_callbacks,
             finalizers,
-            trap,
             arena,
             buf.as_bytes_mut(),
         )?;

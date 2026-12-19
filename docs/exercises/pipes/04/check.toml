@@ -1,0 +1,11 @@
+export = "left_over"
+argument_types = ["number"]
+return_type = "number"
+output = "240"
+starter_error = "FLICK-T097"
+title = "Write it shorter"
+title_ru = "Запишите короче"
+task = "left_over multiplies each number by 10, subtracts it from budget and adds the results up, but the checker rejects its three functions as longer than they need to be (FLICK-T097). Write each one as a section."
+task_ru = "left_over умножает каждое число на 10, вычитает его из budget и складывает результаты, но проверка отклоняет три её функции как более длинные, чем нужно (FLICK-T097). Запишите каждую секцией."
+hints = ["A section gives an operator one operand: fun n -> n * 10 is (* 10).", "(budget -) takes the right operand and subtracts it from budget, and (+) is the operator itself."]
+hints_ru = ["Секция даёт оператору один операнд: fun n -> n * 10 — это (* 10).", "(budget -) принимает правый операнд и вычитает его из budget, а (+) — сам оператор."]

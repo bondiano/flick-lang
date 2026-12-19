@@ -156,6 +156,19 @@ fn a_package_tag_does_not_take_the_latest_release() {
 }
 
 #[test]
+fn the_release_keeps_package_bytes_identical_across_platforms() {
+    let build = jobs(&workflow("release.yml"))["build"].join("\n");
+    let (before_checkout, after_checkout) = build
+        .split_once("uses: actions/checkout@")
+        .expect("the release checks out its sources");
+    assert!(
+        before_checkout.contains("git config --global core.autocrlf false"),
+        "Windows CRLF conversion changes the official package checksums pinned in flick.lock"
+    );
+    assert!(after_checkout.contains("node tools/release/seed.mjs"));
+}
+
+#[test]
 fn the_installer_is_tested_where_every_pull_request_sees_it() {
     let text = workflow("ci.yml");
     let job = jobs(&text)

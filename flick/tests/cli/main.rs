@@ -72,6 +72,8 @@ pub mod repl_project;
 pub mod repl_redef;
 pub mod repl_resilience;
 #[cfg(feature = "vm")]
+pub mod repl_test_affected;
+#[cfg(feature = "vm")]
 pub mod repl_test_command;
 #[cfg(feature = "vm")]
 pub mod repl_watches;
