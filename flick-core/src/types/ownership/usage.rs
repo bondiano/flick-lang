@@ -51,7 +51,7 @@ impl Checker<'_> {
     /// Covers ordinary names, section placeholders `(_1, _1)`, holes, and pipes.
     pub(in crate::types) fn ownership_use_local(&mut self, index: usize, span: Span) {
         self.ownership_sync();
-        if index >= self.cx.locals.len() {
+        if index >= self.cx.locals.len() || self.frozen_use(index, span) {
             return;
         }
         // Check if `index` is the active `resume` continuation of a `control` arm.
@@ -398,7 +398,10 @@ impl Checker<'_> {
         ty: &Type,
         span: Span,
     ) {
-        if matches!(ty, Type::Error) || self.is_unconditionally_permitted(ty, Lang::Dup) {
+        if matches!(ty, Type::Error)
+            || self.reads_lent_path(span)
+            || self.is_unconditionally_permitted(ty, Lang::Dup)
+        {
             return;
         }
         self.cx
