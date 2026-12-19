@@ -298,11 +298,8 @@ The checker keeps the owner and the view apart:
   `try`, a loop or a `mut` block inside the callback is fine.
 
 Inside a callback the view may be aliased and passed to `->{mut s}` helpers;
-every alias ends with the loan. Shared loans of another owner may nest in any
-callback, and shared loans of one owner may nest inside each other. An
-exclusive loan inside another loan's callback is not supported yet
-(`FLICK-E001`). General non-lexical borrows and borrowing across suspension
-are out of scope.
+every alias ends with the loan. Loans nest as [described below](#nested-loans).
+General non-lexical borrows and borrowing across suspension are out of scope.
 
 ```flick
 type alias Counter = { id : Int; mut count : Int }
@@ -333,6 +330,66 @@ let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
   read ()
+```
+
+### Nested loans
+
+Loans of different owners nest inside each other's callbacks:
+
+- An exclusive loan may start right inside an exclusive loan's callback. Its
+  callback writes its own view and every view around it, at any depth. Each
+  view still stays inside its own loan (`FLICK-T118`).
+- A shared loan may start in any callback. Inside exclusive loans, its
+  callback reads the mutable fields of their views but changes nothing: an
+  assignment to such a view, or a call of a `->{mut s}` helper on it, is
+  rejected (`FLICK-T119`). Its own view still gives plain fields only.
+- Shared loans of one owner nest inside each other.
+- Lending an owner that is already lent is rejected at any depth
+  (`FLICK-T119`), and so is an exclusive loan inside a shared loan's
+  callback, which is pure.
+- These rules hold right inside a callback. A loan inside a `mut` block or a
+  `->{mut s}` function is an ordinary runtime call (`FLICK-E001`), even when
+  that block sits inside a callback.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+nested_example : Unit ->{} Int
+let nested_example () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      let written =
+        borrow_owned d (fun inner ->
+          inner.count = outer.count + 1
+          outer.count = inner.count
+          inner.count
+        )
+      written + borrow_read d (outer.count + _.id)
+    )
+  ignore c
+  ignore d
+  n
+```
+
+A shared loan's callback that writes a view around it is rejected:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+copy_id : Owned Counter -> Owned Counter ->{} Int
+let copy_id c d =
+  let n =
+    borrow_owned c (fun outer ->
+      borrow_read d (fun view ->
+        outer.count = view.id
+        view.id
+      )
+    )
+  ignore c
+  ignore d
+  n
 ```
 
 ## Channels, fibers, and standard library support

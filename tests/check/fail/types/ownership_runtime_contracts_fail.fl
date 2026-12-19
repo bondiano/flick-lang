@@ -253,7 +253,6 @@ foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
 //~ FLICK-E001 @159:7-159:21 permits only mutation in its declared region
 //~ FLICK-E001 @170:7-170:20 requires local state in region `s`
 //~ FLICK-T119 @179:50-179:51 `c` is lent to a callback
-//~ FLICK-E001 @188:7-191:8 must be pure
 //~ FLICK-T119 @188:20-188:21 `c` is lent to a callback
 //~ FLICK-C001 @199:36-199:46 `Dup Ticket` does not hold
 //~ FLICK-C001 @202:40-202:54 `Discard Ticket` does not hold

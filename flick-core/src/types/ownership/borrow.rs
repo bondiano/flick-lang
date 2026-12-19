@@ -1,8 +1,8 @@
 //! Deferred (`task`/`lazy`) capture checks, `defer`/`errdefer` cleanup handoff,
 //! and bounded synchronous callback borrows (`borrow_owned` / `borrow_read`).
 
+use super::loans::callback_lambda;
 use super::{DiscardReason, MoveErrorReason, MoveState, OwnershipCheck};
-use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -11,7 +11,6 @@ use crate::types::classes::Outcome;
 use crate::types::lang::{self, Lang};
 use crate::types::ty::Type;
 use crate::types::typing::Ref;
-use crate::types::unify::Mismatch;
 
 /// State saved while checking the arguments of a bounded `borrow_owned` / `borrow_read` call.
 pub(in crate::types) struct ActiveBorrow {
@@ -21,6 +20,8 @@ pub(in crate::types) struct ActiveBorrow {
     pub call_range: (u32, u32),
     /// Where the loan starts: the call up to its receiver.
     pub origin: Span,
+    /// The lambda or section written as the callback, if it is one.
+    pub lambda: Option<(u32, u32)>,
 }
 
 impl Checker<'_> {
@@ -239,13 +240,19 @@ impl Checker<'_> {
 
     /// Effective move state of local `index`, consulting enclosing closure
     /// snapshots when `index` is an outer local read inside a nested closure.
+    /// A closure starts its outer locals `Live`, so a `Live` snapshot defers
+    /// to the closures around it: an owner lent two callbacks out is lent.
     pub(in crate::types) fn effective_move_state(&self, index: usize) -> Option<MoveState> {
+        let mut live = None;
         for frame in self.cx.ownership.closures.iter().rev() {
             if index < frame.outer_mark {
-                return frame.saved_outer.get(index).copied();
+                match frame.saved_outer.get(index).copied() {
+                    Some(MoveState::Live) => live = Some(MoveState::Live),
+                    state => return state,
+                }
             }
         }
-        self.cx.ownership.states.get(index).copied()
+        live.or_else(|| self.cx.ownership.states.get(index).copied())
     }
 
     /// Detects a direct 2+-arg call to `Prelude.borrow_owned` (`Some(true)`) or
@@ -281,6 +288,7 @@ impl Checker<'_> {
             prev_state,
             call_range: (head.range().0, args[1].range().1),
             origin: Span::new(self.file, head.range().0, args[0].range().1),
+            lambda: callback_lambda(args[1]).map(Node::range),
         })
     }
 
@@ -340,11 +348,15 @@ impl Checker<'_> {
             .loans
             .push((region_name.clone(), borrow.origin));
         self.cx.regions.pending_borrow = Some((borrow.call_range, region_name, borrow.exclusive));
+        self.cx.regions.pending_loan = borrow
+            .lambda
+            .map(|range| (range, borrow.exclusive, borrow.origin));
         self.cx.ownership.in_borrow_callback = true;
     }
 
     /// Restores the borrowed receiver's state after callback argument 1 finishes.
     pub(in crate::types) fn after_borrow_callback(&mut self, borrow: &ActiveBorrow) {
+        self.cx.regions.pending_loan = None;
         self.cx.regions.pending_borrow = None;
         self.cx.ownership.in_borrow_callback = false;
         if let (Some(idx), Some(prev)) = (borrow.local, borrow.prev_state) {
@@ -364,124 +376,4 @@ impl Checker<'_> {
             }
         }
     }
-
-    /// Opens the region `skolem` of the loan named `name` as private storage,
-    /// so a closure or a value that reaches the view keeps it in its type.
-    pub(in crate::types) fn open_loan(&mut self, skolem: u32, name: &str) {
-        if let Some(&(_, at)) = self.cx.ownership.loans.iter().find(|(n, _)| n == name) {
-            self.cx.regions.storage_blocks.push((skolem, at));
-        }
-    }
-
-    /// The result of a loan call. The callback's value must not hold the
-    /// loan's region (`FLICK-T118`); the call's result then holds nothing of
-    /// it, whatever the callback needed live while it ran.
-    pub(in crate::types) fn loan_result(
-        &mut self,
-        borrow: &ActiveBorrow,
-        callback: &Node,
-        result: Type,
-    ) -> Type {
-        let name = format!("borrow@{}", borrow.call_range.0);
-        let region = self.typing.borrow_regions.iter().find(|(_, n)| **n == name);
-        let Some((&region, _)) = region else {
-            return result;
-        };
-        let loan = Type::Skolem(region);
-        if let Some(body) = callback_body(callback)
-            && let Some(held) = self.cx.regions.storage_values.get(&body.range())
-            && held
-                .entries
-                .iter()
-                .any(|(_, atom)| self.store.resolve(atom) == loan)
-        {
-            let span = self.span(last_value(body));
-            self.loan_escape(region, "the callback's result holds its view", span);
-        }
-        let Type::Bounded { ty, captures } = result else {
-            return result;
-        };
-        let Type::Row(mut row) = *captures else {
-            return Type::Bounded { ty, captures };
-        };
-        row.entries
-            .retain(|(_, atom)| self.store.resolve(atom) != loan);
-        if row.entries.is_empty() && row.tail.is_none() {
-            return *ty;
-        }
-        Type::Bounded {
-            ty,
-            captures: Box::new(Type::Row(row)),
-        }
-    }
-
-    /// Reports a value that would take a callback loan's region out of its
-    /// callback (`FLICK-T118`); `false` when `skolem` is no loan's region.
-    pub(in crate::types) fn loan_escape(&mut self, skolem: u32, head: &str, span: Span) -> bool {
-        let Some(name) = self.typing.borrow_regions.get(&skolem) else {
-            return false;
-        };
-        let origin = self.cx.ownership.loans.iter().find(|(n, _)| n == name);
-        // the value is reported once, where the unifier or a closure saw it first
-        if self
-            .diagnostics
-            .iter()
-            .any(|d| d.code == codes::T118 && d.span == Some(span))
-        {
-            return true;
-        }
-        let mut diagnostic = Diagnostic::error(
-            codes::T118,
-            format!(
-                "{head}: the view of a borrowed `Owned` record cannot outlive the callback it is lent to"
-            ),
-            span,
-        );
-        if let Some(&(_, at)) = origin {
-            diagnostic = diagnostic.with_related(at, "the loan starts here");
-        }
-        self.diagnostics.push(diagnostic);
-        true
-    }
-
-    /// Reports a closure that takes a loan's region along into a type that
-    /// was still unknown where the closure was written (`FLICK-T118`).
-    pub(in crate::types) fn closure_loan_escape(
-        &mut self,
-        mismatch: &Mismatch,
-        span: Span,
-    ) -> bool {
-        let mut reason = mismatch;
-        while let Mismatch::Observed { reason: inner, .. } = reason {
-            reason = inner;
-        }
-        match reason {
-            Mismatch::Escape(skolem) => {
-                self.loan_escape(*skolem, "this closure holds the view", span)
-            }
-            _ => false,
-        }
-    }
-}
-
-/// The body of a lambda written as a callback argument.
-fn callback_body(callback: &Node) -> Option<&Node> {
-    let mut node = callback;
-    while node.kind == K::ParenExpr {
-        node = node.nodes().next()?;
-    }
-    (node.kind == K::FunExpr)
-        .then(|| node.nodes().find(|n| n.kind == K::Block))
-        .flatten()
-}
-
-/// The expression whose value a block gives.
-fn last_value(block: &Node) -> &Node {
-    let mut node = block;
-    while node.kind == K::Block
-        && let Some(last) = node.nodes().last()
-    {
-        node = last;
-    }
-    node
 }
