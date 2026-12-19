@@ -43,7 +43,8 @@ pub fn strip_live(t: &Type) -> Type {
                     .map(|(l, t)| (l.clone(), strip_live(t)))
                     .collect(),
                 tail: row.tail.as_ref().map(|t| Box::new(strip_live(t))),
-                written: row.written,
+                optional: row.optional.clone(),
+                written: row.written.clone(),
             })
         }
         _ => t.map_children(&mut |c| strip_live(c)),

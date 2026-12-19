@@ -928,7 +928,7 @@ let share_session model =
 is_cli_only_command : String -> Bool
 let is_cli_only_command cmd =
   match cmd with
-  | ":load" | ":save" | ":stash" | ":edit" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" | ":js" | ":go" | ":tui" | ":debug" | ":bg" | ":jobs" | ":kill" | ":restart" | ":profile" | ":compare" | ":output" | ":paste" | ":set" | ":drop" | ":quit" | ":q" ->
+  | ":load" | ":save" | ":stash" | ":promote" | ":edit" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" | ":js" | ":go" | ":tui" | ":debug" | ":bg" | ":jobs" | ":kill" | ":restart" | ":profile" | ":compare" | ":output" | ":paste" | ":set" | ":drop" | ":quit" | ":q" ->
     true
   | _ -> false
 

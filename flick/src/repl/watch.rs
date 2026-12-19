@@ -8,6 +8,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -22,8 +23,14 @@ use serde_json::{Value, json};
 use super::engine::{ReloadMode, ReloadOutcome, WatchReloadHandle};
 use super::watch_trace;
 
-/// Default poll interval for `--watch`.
-const POLL_INTERVAL: Duration = Duration::from_millis(80);
+/// Default poll interval for `--watch`. One poll stats and hashes every
+/// watched file: about 12 µs for a three-module project and about 1 ms for
+/// the 195 files (1.1 MB) of `packages/std` in a release build.
+const POLL_INTERVAL: Duration = Duration::from_millis(40);
+
+/// How often reedline prints what the watcher sent while the prompt waits;
+/// its default is 100 ms. An idle tick only drains an empty channel.
+pub(super) const PRINTER_POLL: Duration = Duration::from_millis(20);
 
 /// Quiet settle window after detecting a change so multi-write saves finish.
 const SETTLE_WINDOW: Duration = Duration::from_millis(120);
@@ -457,12 +464,9 @@ fn hash_file_contents(path: &Path) -> u64 {
     let Ok(bytes) = fs::read(path) else {
         return 0;
     };
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for &b in &bytes {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
+    let mut hasher = DefaultHasher::new();
+    hasher.write(&bytes);
+    hasher.finish()
 }
 
 #[cfg(test)]

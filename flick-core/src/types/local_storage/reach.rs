@@ -3,6 +3,7 @@
 
 use super::{Checker, K, Lang, Node, Span, Type};
 use crate::diagnostics::Severity;
+use crate::types::records::braced_record_entry;
 use crate::types::ty::Norm;
 
 impl Checker<'_> {
@@ -60,6 +61,13 @@ impl Checker<'_> {
             }
         };
         match node.kind {
+            K::Block if self.typing.braced_records.contains(&node.range()) => {
+                for stmt in node.nodes() {
+                    if let Some((_, value)) = braced_record_entry(stmt) {
+                        add(value);
+                    }
+                }
+            }
             K::Block | K::DoExpr | K::OpenExpr | K::UnpackExpr => {
                 if let Some(value) = node.nodes().last() {
                     add(value);

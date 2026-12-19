@@ -14,7 +14,7 @@ traverse :
 let traverse witness visit record = Record.map_fields witness visit record
 
 one : p a => Record.ForFields p -> (forall t. p t => String -> t -> out) -> a -> List out
-let one witness visit value = traverse witness visit { value = value }
+let one witness visit value = traverse witness visit { value }
 
 tests : List Test.Test
 let tests = [

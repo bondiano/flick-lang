@@ -110,7 +110,7 @@ ask :
   HttpApi.Endpoint l (Request ->{Session; Unauthorized} String) ->{Async}
   String
 let ask base authorization endpoint =
-  let request = { path = (); query = (); headers = { authorization = authorization }; payload = () }
+  let request = { path = (); query = (); headers = { authorization }; payload = () }
   try HttpApi.call base endpoint request with
   | Unauthorized e -> "401 " ++ String.join ", " e.errors.token
   | HttpApi.ClientError e -> "client error " ++ e.message

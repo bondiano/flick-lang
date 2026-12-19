@@ -204,7 +204,7 @@ let with_node = List.filter_map (fun (shard, node) -> Option.map (shard, _) node
 make : { baseWeight : Option Int } -> (a -> String) -> HashRing a
 let make options key =
   HashRing {
-    key = key
+    key
     base = fmax (Int.to_float (Option.with_default 128 options.baseWeight)) 1
     nodes = []
     points = []
@@ -308,7 +308,7 @@ let get_shards requested (HashRing self) =
       hashes = self.hashes
       total = total_of self.nodes
       nodes = List.length self.nodes
-      count = count
+      count
     }
     let closest =
       List.sort_by
@@ -323,7 +323,7 @@ let get_shards requested (HashRing self) =
     let (spread, near) =
       List.map_accum
         { counts = HashMap.empty; full_count = 0 }
-        (fun sp (shard, at, _) -> given plan sp shard { at = at; allow_full = false })
+        (fun sp (shard, at, _) -> given plan sp shard { at; allow_full = false })
         closest
     let left =
       List.sort
@@ -336,7 +336,7 @@ let get_shards requested (HashRing self) =
         (fun sp shard ->
           let excluding = if sp.full_count == plan.nodes then None else Some sp.counts
           let at = nearest plan.points plan.hashes (hash ("shard-" ++ show shard)) excluding
-          given plan sp shard { at = at; allow_full = true }
+          given plan sp shard { at; allow_full = true }
         )
         left
     Some

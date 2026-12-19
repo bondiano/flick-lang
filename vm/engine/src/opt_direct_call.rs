@@ -8,7 +8,6 @@
 //! hot-swaps, debugger attachment, and Wasm native region fallthrough.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 use flick_core::ir::memory::{CodeId, MemorySpan};
 
@@ -25,12 +24,10 @@ use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_
 use super::opt_scalar_pass::match_static_global_closure;
 use super::opt_short_body::{analyze_short_pure, compute_recursive_codes};
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_DIRECT_FUNCTIONS, can_synth, register_synth_function};
 use super::opt_tail_fwd::forward_tail_calls;
 
-/// Hard cap on synthesized direct entry-point functions per prepared image.
-pub(super) const MAX_DIRECT_FUNCTIONS: usize = 256;
 const DET_DIRECT_CODE_BASE: CodeId = 0xA000_0000;
-static SESSION_DIRECT_CODE_NEXT: AtomicU32 = AtomicU32::new(0xB000_0000);
 
 #[derive(Clone)]
 pub(super) struct GlobalTarget {
@@ -161,7 +158,7 @@ pub(super) fn optimize_direct_calls(
     let mut local_targets: BTreeMap<(usize, usize), LocalTarget> = BTreeMap::new();
 
     for g_idx in used_globals {
-        if created >= MAX_DIRECT_FUNCTIONS {
+        if created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
             break;
         }
         let (init_code, chain) = &global_chains[&g_idx];
@@ -188,7 +185,7 @@ pub(super) fn optimize_direct_calls(
     }
 
     for key in used_locals {
-        if created >= MAX_DIRECT_FUNCTIONS {
+        if created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
             break;
         }
         let chain = &local_chains[&key];
@@ -242,32 +239,6 @@ pub(super) fn optimize_direct_calls(
         &mut next_ir,
         &mut created,
     );
-}
-
-pub(super) fn register_synth_function(
-    prepared: &mut Prepared,
-    func: super::opcode::CompiledFunction,
-    origin_code: usize,
-    session_mode: bool,
-    next_ir: &mut CodeId,
-) -> usize {
-    let new_idx = prepared.functions.len();
-    let syn_ir = if session_mode {
-        SESSION_DIRECT_CODE_NEXT.fetch_add(1, Ordering::Relaxed)
-    } else {
-        let id = *next_ir;
-        *next_ir = next_ir.saturating_add(1);
-        id
-    };
-    let mut origin = origin_code;
-    while let Some(&prev) = prepared.spec_origins.get(&origin) {
-        origin = prev;
-    }
-    prepared.functions.push(func);
-    prepared.ir_codes.push(syn_ir);
-    prepared.code_indices.insert(syn_ir, new_idx);
-    prepared.spec_origins.insert(new_idx, origin);
-    new_idx
 }
 
 fn scan_used_candidates(

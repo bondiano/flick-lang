@@ -85,6 +85,8 @@ test("contextual effect, sql, and control keywords receive expected TextMate sco
   assert.ok(scopesFor("  use (a, b) _ <- pairs", "use").includes("keyword.other.flick"));
   assert.ok(scopesFor("let shared = lazy { load id }", "lazy").includes("keyword.control.flick"));
   assert.ok(scopesFor("let host = a orelse b", "orelse").includes("keyword.operator.word.flick"));
+  assert.ok(scopesFor("let r = { orelse }", "orelse").includes("keyword.operator.word.flick"));
+  assert.ok(scopesFor("let r = { catch }", "catch").includes("keyword.control.flick"));
   assert.ok(scopesFor("let x = a orelse b == c", "orelse").includes("keyword.operator.word.flick"));
   assert.ok(scopesFor("let r = result { work () }", "result").includes("keyword.control.flick"));
   assert.ok(scopesFor("load id catch | NotFound _ -> guest", "catch").includes("keyword.control.flick"));
@@ -180,13 +182,18 @@ test("word boundaries prevent spurious keyword matches on partial identifiers an
     ["let f = .?orelse", "orelse"],
     ["let rec_val = { orelse = 1 }", "orelse"],
     ["type T = { orelse : Int }", "orelse"],
+    ["type T = { orelse? : Int }", "orelse"],
+    ["type T = { atomic? : Bool }", "atomic"],
     ["let orelse_val = 1", "orelse_val"],
     ["let result = 1", "result"],
     ["let x = (result) { field = 1 }", "result"],
     ["let x = obj.result", "result"],
     ["let result_value = 1", "result_value"],
     ["let r = { catch = f }", "catch"],
+    ["let r = { ...state; user.catch = f }", "catch"],
+    ["let r = { ...state; user.orelse = f }", "orelse"],
     ["type T = { catch : Int }", "catch"],
+    ["type T = { catch? : Int }", "catch"],
     ["let { catch = h } = r", "catch"],
     ["let x = r.catch", "catch"],
     ["let f = .catch", "catch"],

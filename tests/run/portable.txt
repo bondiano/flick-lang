@@ -389,6 +389,9 @@ codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
 
+codegen/nested_record_update
+codegen/optional_fields_default
+codegen/record_punning
 codegen/record_spread
 codegen/use_callbacks
 runtime/use_leases

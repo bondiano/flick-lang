@@ -295,6 +295,7 @@ lang_items! {
     HasMutableField = "has_mutable_field",
     HasAtomicField = "has_atomic_field",
     AllFields = "all_fields",
+    DefaultClass = "default_class",
     // The result-producing type-level operations on structural records.
     RowTruth = "row_truth",
     RowYes = "row_yes",

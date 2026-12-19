@@ -181,7 +181,7 @@ let snapshot dir =
       List.map_effect
         (fun (entrypoint, js) -> (entrypoint, exports_of (Path.join [dir, js]) entrypoint))
         files
-    { package = name; version = version; entrypoints = entrypoints; modules = modules }
+    { package = name; version; entrypoints; modules }
   | _ -> App.fail (file ++ " has no name or version")
 
 /// The snapshot as JSON, one export per line.

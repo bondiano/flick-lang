@@ -417,7 +417,7 @@ let parse_fast b lim text =
     if p0 < 0 || p0 >= len then
       None
     else
-      let parser = { builders = b; limits = lim; src = text; len = len }
+      let parser = { builders = b; limits = lim; src = text; len }
       match fast_parse_value parser 0 0 p0 with
       | FFail -> None
       | FOk node p1 _ ->

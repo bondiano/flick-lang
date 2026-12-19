@@ -105,7 +105,7 @@ let playground_button input model =
                 | JsError failure -> failure.message
               if problem != "" then
                 let current = Atom.current model
-                Atom.set model { ...current; problem = problem }
+                Atom.set model { ...current; problem }
             })
         }
           Elements.icon "external"
@@ -137,7 +137,7 @@ let view input model m =
                 let problem =
                   try (copy_text source |> fun _ -> "") with
                   | JsError failure -> failure.message
-                Atom.set model { ...m; copied = problem == ""; problem = problem }
+                Atom.set model { ...m; copied = problem == ""; problem }
               })
           }
             Elements.icon (if m.copied then "check" else "copy")

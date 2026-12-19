@@ -89,12 +89,30 @@ impl Checker<'_> {
             if item.kind != K::RecordField {
                 continue;
             }
-            let Some(label) = item
-                .child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-            else {
+            let path = item.record_field_path();
+            let Some(&label) = path.first() else {
                 continue;
             };
+            if path.len() > 1 {
+                let joined: Vec<&str> = path.iter().map(|t| t.text(self.text)).collect();
+                let path_span = Span::new(
+                    self.file,
+                    label.start,
+                    path.last().expect("non-empty path").end,
+                );
+                self.error(
+                    codes::T003,
+                    path_span,
+                    format!(
+                        "nested record update path `{}` is not supported on mutable storage records",
+                        joined.join(".")
+                    ),
+                );
+                if let Some(value) = item.nodes().next() {
+                    let _ = self.infer(value);
+                }
+                continue;
+            }
             let name = label.text(self.text).to_owned();
             let label_span = self.token_span(label);
             let duplicate = overridden.contains(&name);

@@ -345,3 +345,26 @@ fn rt_lifts_nested_generator_stages_and_keeps_mut_capture_nested() {
         "stage assigning outer let mut must stay nested:\n{mut_js}"
     );
 }
+
+#[test]
+fn trailing_clause_fun_flattens_into_js_worker_and_tco_loop() {
+    let src = "module App.Clause exposing (..)\n\
+               type Frm = F0 | F1 Frm Int | F2 Frm Int Int\n\
+               local_slot : Int -> Frm -> Int\n\
+               let rec local_slot idx = fun\n\
+               \x20 | F0 -> 0\n\
+               \x20 | F1 p v0 -> if idx == 0 then v0 else local_slot (idx - 1) p\n\
+               \x20 | F2 p v0 v1 -> if idx == 0 then v0 else if idx == 1 then v1 else local_slot (idx - 2) p\n\
+               sum_slots : Int -> Frm -> Int -> Int\n\
+               let rec sum_slots n frm acc =\n\
+               \x20 if n <= 0 then acc else sum_slots (n - 1) frm (acc + local_slot (n % 3) frm)\n";
+    let js = compile_with(src, true, Labels::default()).code;
+    assert!(
+        js.contains("const local_slot$2 = (idx$, $clause$) =>") && js.contains("for (;;)"),
+        "expected flattened 2-arg worker and TCO loop for local_slot:\n{js}"
+    );
+    assert!(
+        js.contains("local_slot$2(") && !js.contains("local_slot(n % 3"),
+        "expected saturated caller to invoke local_slot$2 directly:\n{js}"
+    );
+}

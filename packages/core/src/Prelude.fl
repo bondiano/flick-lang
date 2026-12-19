@@ -189,6 +189,12 @@ class Show a =
   /// Renders a value for inspection. Strings include quotes and escapes.
   show : a -> String
 
+@lang default_class
+/// Types with a canonical default value.
+class Default a =
+  /// The canonical default value of `a`.
+  default : a
+
 /// Values as a reader sees them, what a hole `\{e}` of a string holds: a
 /// `String` is itself, without the quotes of `show`.
 class Display a =

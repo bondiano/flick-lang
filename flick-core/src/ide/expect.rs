@@ -66,6 +66,17 @@ impl<'a> Ide<'a> {
 }
 
 impl Ide<'_> {
+    pub(super) fn around_types(&self, file: FileId, offset: u32) -> Vec<Type> {
+        self.analysis.by_file(file).map_or_default(|m| {
+            around(
+                m,
+                &tree::path_to(&m.tree, offset),
+                &self.sources.get(file).text,
+            )
+            .0
+        })
+    }
+
     /// The record a function expected at the bare `.` at `offset` takes: the
     /// parameter of the accessor that `.` starts, as in `let f : User -> String = .`.
     pub(super) fn expected_parameter(&self, file: FileId, offset: u32) -> Option<Type> {

@@ -1,0 +1,43 @@
+// Structural optional record fields (`field? : T`) and `Default` / `deriving Default`.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Filter = {
+  slug? : String
+  tag? : String
+  limit : Int
+}
+
+type alias Config = {
+  host : String
+  port : Int
+  tls : Bool
+  label? : String
+}
+
+type Wrapper a = Wrapper a Bool
+  deriving Show, Default
+
+opaque type alias Counter = Int
+  deriving Show, Default
+
+format_opt : Option String -> String
+let format_opt = Option.with_default "none"
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let f1 : Filter = { slug = Some "hello"; limit = 20 }
+  let f2 : Filter = { limit = 5 }
+  let cfg : Config = { ...default; host = "localhost"; port = 8080 }
+  let tup : (Int, Bool, String, Option Int, List Int) = default
+  let wrapped : Wrapper Int = default
+  let counter : Counter = default
+  Platform.stdout_line (format_opt f1.slug ++ ":" ++ format_opt f1.tag ++ ":" ++ show f1.limit)
+  Platform.stdout_line (format_opt f2.slug ++ ":" ++ format_opt f2.tag ++ ":" ++ show f2.limit)
+  Platform.stdout_line
+    (cfg.host ++ ":" ++ show cfg.port ++ ":" ++ show cfg.tls ++ ":" ++ format_opt cfg.label)
+  Platform.stdout_line (show tup)
+  Platform.stdout_line (show wrapped)
+  Platform.stdout_line (show counter)

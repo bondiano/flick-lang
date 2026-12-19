@@ -1,5 +1,5 @@
-// Braces after `then` and `else` hold statements; a record there is in
-// parentheses.
+// Braces after `then` and `else` hold statements when updating `let mut`
+// variables, and unambiguous record expressions directly without parentheses.
 module App.ThenBlock exposing (..)
 
 type alias Item = { title : String; done : Bool }
@@ -15,11 +15,41 @@ let ordered a b =
   (low, high)
 
 finish : Item -> Item
-let finish item = if item.done then item else ({ ...item; done = true })
+let finish item = if item.done then item else { ...item; done = true }
+
+finish_paren : Item -> Item
+let finish_paren item = if item.done then item else ({ ...item; done = true })
 
 first : Bool -> { id : Int; name : String }
-let first yes = if yes then ({ id = 1; name = "Ada" }) else ({ id = 2; name = "Bo" })
+let first yes =
+  if yes then {
+    id = 1
+    name = "Ada"
+  } else {
+    id = 2
+    name = "Bo"
+  }
 
-// a record update as the value of a block in braces is no record after `then`
+named : Int -> String -> Bool -> { id : Int; name : String }
+let named id name yes =
+  if yes then {
+    id = id
+    name = name
+  } else {
+    id = 0
+    name = ""
+  }
+
+punned : Int -> String -> Bool -> { id : Int; name : String }
+let punned id name yes =
+  if yes then {
+    id
+    name
+  } else {
+    id = 0
+    name = ""
+  }
+
+// a record update as the value of a block in braces is still valid
 reset : Item -> Item
 let reset item = if item.done then { { ...item; done = false } } else item

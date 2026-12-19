@@ -5,7 +5,7 @@ use flick_ir::Num;
 use fln_literals::{NumSuffix, split_number_suffix as split_fln_suffix};
 
 pub use fln_literals::{
-    bigint_digits, bigint_digits_value, bigint_to_decimal, bigint_value,
+    bigint_digits, bigint_digits_value, bigint_to_decimal, bigint_value, decode_char as char_value,
     decode_string as string_value, float32_value, integer_value, number_value, radix,
 };
 
@@ -64,5 +64,20 @@ mod tests {
         );
         assert_eq!(bigint_value("0x1F_FFn"), Some(0x1fff));
         assert_eq!(bigint_value("10"), None);
+    }
+
+    #[test]
+    fn chars_decode_scalars_quotes_and_escapes() {
+        assert_eq!(char_value("'a'"), Some('a'));
+        assert_eq!(char_value("'\"'"), Some('"'));
+        assert_eq!(char_value(r#"'\"'"#), Some('"'));
+        assert_eq!(char_value(r"'\''"), Some('\''));
+        assert_eq!(char_value(r"'\\'"), Some('\\'));
+        assert_eq!(char_value(r"'\n'"), Some('\n'));
+        assert_eq!(char_value(r"'\0'"), Some('\0'));
+        assert_eq!(char_value(r"'\u{1F98C}'"), Some('🦌'));
+        assert_eq!(char_value("'🙂'"), Some('🙂'));
+        assert_eq!(char_value("''"), None);
+        assert_eq!(char_value(r"'\q'"), None);
     }
 }

@@ -9,8 +9,8 @@ use std::sync::atomic::AtomicBool;
 
 use flick_core::ir::memory::Name as MemoryName;
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, ReplCompletion,
-    SearchLimit, Session,
+    CheckedBuffer, DependencyQuery, PrintOptions, PrintableValue, ProjectRevision, PromoteCommand,
+    Promoted, ReplCompletion, SearchLimit, Session,
 };
 use flick_core::types::show_signature;
 use flick_vm::repl_host::{ReplHost, ReplHostConfig};
@@ -505,6 +505,10 @@ impl ReplEngine for VmReplEngine {
 
     fn render_saved_module(&mut self, module_name: &str) -> Result<String, String> {
         self.vm_render_saved_module(module_name)
+    }
+
+    fn promote(&mut self, command: PromoteCommand) -> Result<Promoted, String> {
+        self.session.promote(command)
     }
 
     fn phrase_source(&self, phrase_id: Option<usize>) -> Option<String> {

@@ -12,16 +12,16 @@ let empty = Defaults.command_close Bytes.empty
 
 param : String -> B.CommandValueKind -> String -> B.CommandParameter
 let param name kind_ help = {
-  name = name
-  kind_ = kind_
-  help = help
+  name
+  kind_
+  help
   multiple = false
   required = true
 }
 
 greeting : String -> B.CommandDescriptor
 let greeting name = {
-  name = name
+  name
   summary = "the pairs plugin's `" ++ name ++ "`"
   positionals = [param "who" B.CommandValueKindText "whom to greet"]
   options = []
@@ -54,7 +54,7 @@ let argument name fallback invocation =
   Option.with_default fallback (Option.bind (List.head _.values) arg)
 
 file : String -> Bytes.Bytes -> B.CommandFile
-let file path bytes = { path = path; bytes = bytes; executable = false }
+let file path bytes = { path; bytes; executable = false }
 
 prefix_end : Bytes.Bytes -> Int -> Int
 let rec prefix_end bytes n =
@@ -90,7 +90,7 @@ let eval invocation =
   let step = {
     id = "eval"
     entry = "PairsEvalGen"
-    modules = [{ name = "PairsEvalGen"; source = source }]
+    modules = [{ name = "PairsEvalGen"; source }]
     arguments = []
     output = Some "eval.raw"
     origin = Option.bind origin found
@@ -165,6 +165,6 @@ let scaffold request =
     ]
     Ok {
       ...empty
-      files = files
+      files
       stdout = Bytes.encode_utf8 ("Next: pairs template `" ++ request.name ++ "` ready\n")
     }

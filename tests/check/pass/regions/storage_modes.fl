@@ -18,7 +18,7 @@ make_owned : Int ->{} Owned Counter
 let make_owned n = { value = n }
 
 make_named : String -> Int ->{} NamedCounter
-let make_named name n = { name = name; value = n }
+let make_named name n = { name; value = n }
 
 // Explicit and inferred allocation qualifiers agree.
 inferred_local : Unit -> Int

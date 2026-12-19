@@ -196,6 +196,11 @@ pub use implicit::{
 pub use implicit::{flick_version_mismatch, read_package};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
+#[cfg(feature = "ide")]
+pub(crate) use lints::canonical::{
+    has_excluded_construct, is_compound_expr, placeable as section_placeable,
+    section_text as format_section_text,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
@@ -225,10 +230,10 @@ pub use ty::{
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
-    Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
-    InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
-    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing,
-    default_method, passes_dictionary,
+    Constructor, DefaultShape, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo,
+    Identity, InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead,
+    OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo,
+    Typing, default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,
