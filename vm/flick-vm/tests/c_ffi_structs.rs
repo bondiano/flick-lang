@@ -86,23 +86,34 @@ let main () =
     assert_int_on_all_tiers(&lowered, 0);
 }
 
-/// By value, a struct is copied out of the flat heap (1). By pointer, it is
-/// also copied into its C buffer (2); `pointer mut` reads the change back out
-/// of the buffer and into the flat heap (4). #2178 brings `pointer` to 0.
+/// On the Engine a plain-data struct is stored in C layout, so `pointer` lends
+/// C its bytes in place: no copy, also for a tagged record whose fields are
+/// stored at their declared offsets in another order than its labels.
+/// `pointer mut` still copies the struct out of the flat heap and into its C
+/// buffer, and reads the change back out of the buffer and into the heap (4).
 #[test]
-fn structs_by_pointer_are_counted_as_copies() {
+fn structs_by_pointer_are_lent_in_place_and_pointer_mut_copies() {
     let lowered = compile_sample_source(&format!(
-        r"{BINDINGS}
+        r#"{BINDINGS}
+@c "struct"
+type Box2 = Box2 {{ min : Vec2; max : Vec2; weight : UInt8 }}
+
+box_area_at : Box2 -> Float
+foreign pure box_area_at from "./flick_test_ffi_sample" "sample_rect_area_at"
+  pointer 0
+
 main : Unit -> Int
 let main () =
   let r = Rect (Vec2 0.0 0.0) (Vec2 2.0 3.0) 4u8
-  if sample_rect_area_at r == 10.0 && grown (sample_rect_grow_at r 1.0) then 1 else 0
-"
+  let b = Box2 {{ weight = 1u8; max = Vec2 3.0 3.0; min = Vec2 1.0 2.0 }}
+  if sample_rect_area_at r == 10.0 && box_area_at b == 3.0 && grown (sample_rect_grow_at r 1.0) then 1 else 0
+"#
     ));
     let (result, counters) = engine_run(&lowered);
     assert_eq!(result, 1);
-    assert_eq!(counters.ffi_calls, 2);
-    assert_eq!(counters.ffi_copies, 2 + 4, "{counters:?}");
+    assert_eq!(counters.ffi_calls, 3);
+    assert_eq!(counters.ffi_copies, 4, "{counters:?}");
+    assert_int_on_all_tiers(&lowered, 1);
 }
 
 /// A `pointer` word that names no `@c "struct"` parameter or one parameter
