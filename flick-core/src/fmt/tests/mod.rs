@@ -12,6 +12,7 @@ mod classes;
 mod clause_fun;
 mod decl;
 mod deriving;
+mod foreign_meta;
 mod holes;
 mod layout;
 mod let_else;

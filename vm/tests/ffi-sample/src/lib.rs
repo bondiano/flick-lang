@@ -79,6 +79,19 @@ pub unsafe extern "C" fn sample_rect_area_at(r: *const Rect) -> f64 {
     unsafe { r.as_ref() }.map_or(-1.0, |r| sample_rect_area(*r))
 }
 
+/// Grows the rectangle at `r` by `by` in place (`pointer mut 0`).
+///
+/// # Safety
+///
+/// `r` points to a writable `Rect`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sample_rect_grow_at(r: *mut Rect, by: f64) {
+    // SAFETY: the caller passes a writable `Rect` for the call.
+    if let Some(r) = unsafe { r.as_mut() } {
+        *r = sample_rect_grow(*r, by);
+    }
+}
+
 /// The sum of the `len` bytes at `data`, which the VM lends for the call.
 ///
 /// # Safety

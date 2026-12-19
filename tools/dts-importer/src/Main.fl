@@ -72,7 +72,7 @@ with_node :
   Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError}
   Unit
 let with_node act () =
-  try provide FileSystem.node { provide Path.layer { act () } } with
+  try provide FileSystem.node, Path.layer { act () } with
   | PlatformError.PlatformError reason -> App.fail (show reason)
 
 main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit

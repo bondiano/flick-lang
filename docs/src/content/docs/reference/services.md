@@ -226,6 +226,13 @@ layer can use the services listed before it. In `configured`, the record
 `config` supplies `Config` while `users_live` builds `Users`, so the caller
 only needs to supply `Log`.
 
+A `provide` block whose body is only another `provide` block is written as
+one list: `[lint] provider-lists` reports it (`FLICK-T141`, an error by
+default), and its safe fix, which `flick fmt` makes, joins the providers
+with the outer ones first. A block with anything else in it, or with a
+comment between its last provider and the inner `provide` or between the
+closing braces, stays nested, since the list has no place for that comment.
+
 `Layer.merge a b` builds the services of both layers; two layers that build
 the same service are `FLICK-E004`. `Layer.override a b` merges them too and
 lets `b` replace what `a` builds.

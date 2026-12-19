@@ -127,23 +127,53 @@ fn word_params(
     Ok(out)
 }
 
+/// The parameters a binding passes by pointer, `(index, mutable)`: each
+/// `pointer i` and `pointer mut i` must name a `@c "struct"` parameter once,
+/// and a `pointer mut` struct, at most one, is also the binding's result.
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-type WordParams = (Vec<usize>, Vec<usize>, Vec<usize>);
+fn pointer_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<Vec<(usize, bool)>, String> {
+    let mut out: Vec<(usize, bool)> = Vec::new();
+    for word in spec.adapter.words_named("pointer") {
+        let (mutable, raw, name) = match word.args.as_slice() {
+            [AdapterArg::Int(raw)] => (false, raw, "pointer"),
+            [AdapterArg::Word(kw), AdapterArg::Int(raw)] if kw == "mut" => {
+                (true, raw, "pointer mut")
+            }
+            _ => return Err("`pointer` takes `<param>` or `mut <param>`".to_owned()),
+        };
+        let idx = usize::try_from(*raw).unwrap_or(usize::MAX);
+        let Some(ty @ CType::Struct { .. }) = abi.params.get(idx) else {
+            return Err(format!("`{name} {raw}` names no `@c \"struct\"` parameter"));
+        };
+        if mutable && abi.ret != *ty {
+            return Err(format!(
+                "`pointer mut {raw}` returns the changed struct, so the result must be parameter {raw}'s type"
+            ));
+        }
+        if mutable && out.iter().any(|&(_, other)| other) {
+            return Err("only one parameter can be `pointer mut`".to_owned());
+        }
+        if out.iter().any(|&(other, _)| other == idx) {
+            return Err(format!("parameter {raw} is passed by pointer twice"));
+        }
+        out.push((idx, mutable));
+    }
+    Ok(out)
+}
 
-/// The parameters a binding passes by pointer (`pointer i`), and the
+#[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
+type WordParams = (Vec<(usize, bool)>, Vec<usize>, Vec<usize>);
+
+/// The parameters a binding passes by pointer (`pointer [mut] i`), and the
 /// `FuncRef` parameters C keeps after the call (`keep i`) or no longer calls
 /// (`release i`); no parameter is both kept and released.
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
 fn adapter_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<WordParams, String> {
-    let structs = (
-        (|ty: &CType| matches!(ty, CType::Struct { .. })) as fn(&CType) -> bool,
-        "`@c \"struct\"`",
-    );
     let callbacks = (
         (|ty: &CType| matches!(ty, CType::FuncRef { .. })) as fn(&CType) -> bool,
         "`FuncRef`",
     );
-    let pointers = word_params(spec, abi, "pointer", structs)?;
+    let pointers = pointer_params(spec, abi)?;
     let keeps = word_params(spec, abi, "keep", callbacks)?;
     let releases = word_params(spec, abi, "release", callbacks)?;
     if let Some(both) = keeps.iter().find(|idx| releases.contains(idx)) {
@@ -152,11 +182,15 @@ fn adapter_params(spec: &ForeignCallSpec, abi: &CCallAbi) -> Result<WordParams, 
     Ok((pointers, keeps, releases))
 }
 
-/// The C signature libffi calls, in which a parameter passed by pointer is a `void *`.
+/// The C signature libffi calls: a parameter passed by pointer is a `void *`,
+/// and the C function of a `pointer mut` binding returns `void`.
 #[cfg(all(feature = "ffi", not(target_arch = "wasm32")))]
-fn call_abi(abi: &CCallAbi, pointers: &[usize]) -> CCallAbi {
+fn call_abi(abi: &CCallAbi, pointers: &[(usize, bool)]) -> CCallAbi {
     let mut out = abi.clone();
-    for &idx in pointers {
+    for &(idx, mutable) in pointers {
+        if mutable {
+            out.ret = CType::Void;
+        }
         if let CType::Struct {
             type_module,
             type_name,

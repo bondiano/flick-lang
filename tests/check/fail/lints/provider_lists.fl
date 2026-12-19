@@ -1,0 +1,52 @@
+// A `provide` block whose body is only another `provide` block is one
+// provider list (FLICK-T141), reported at the outermost block.
+module App.ProviderLists exposing (..)
+
+service Log =
+  write : String ->{} Unit
+
+service Clock =
+  now : Unit ->{} Int
+
+service Ids =
+  next : Unit ->{} Int
+
+two : Log.Impl -> Clock.Impl -> Unit ->{} Int
+let two log clock () =
+  provide Log log {
+    provide Clock clock { Clock.now () }
+  }
+
+outer_list : Log.Impl -> Clock.Impl -> Ids.Impl -> Unit ->{} Int
+let outer_list log clock ids () =
+  provide Log log, Clock clock {
+    provide Ids ids { Ids.next () }
+  }
+
+inner_list : Log.Impl -> Clock.Impl -> Ids.Impl -> Unit ->{} Int
+let inner_list log clock ids () =
+  provide Log log {
+    provide Clock clock, Ids ids { Ids.next () }
+  }
+
+chain : Log.Impl -> Clock.Impl -> Ids.Impl -> Unit ->{} Int
+let chain log clock ids () =
+  provide Log log {
+    provide Clock clock {
+      provide Ids ids { Ids.next () + Clock.now () }
+    }
+  }
+
+inside : Log.Impl -> Clock.Impl -> Unit ->{} Int
+let inside log clock () =
+  provide Log log {
+    provide Clock clock {
+      // a comment inside the inner block keeps its place
+      Clock.now ()
+    }
+  }
+//~ FLICK-T141 @16:3-16:10 a `provide` block that holds only another one is one provider list
+//~ FLICK-T141 @22:3-22:10 a `provide` block that holds only another one is one provider list
+//~ FLICK-T141 @28:3-28:10 a `provide` block that holds only another one is one provider list
+//~ FLICK-T141 @34:3-34:10 a `provide` block that holds only another one is one provider list
+//~ FLICK-T141 @42:3-42:10 a `provide` block that holds only another one is one provider list

@@ -166,6 +166,9 @@ pub struct Thresholds {
     /// `[lint] short-functions`: how a function with a shorter equivalent
     /// form is reported.
     pub short_functions: ShortFunctions,
+    /// `[lint] provider-lists`: how `provide` blocks nested directly in one
+    /// another are reported.
+    pub provider_lists: ProviderLists,
 }
 
 /// `[lint] short-functions`: a function a shorter accessor, operator or
@@ -178,6 +181,11 @@ pub enum ShortFunctions {
     Off,
 }
 
+/// `[lint] provider-lists`: a `provide` block that holds only another one
+/// is an error, a warning, or not reported, at the levels of
+/// `short-functions`.
+pub type ProviderLists = ShortFunctions;
+
 impl Default for Thresholds {
     fn default() -> Self {
         Thresholds {
@@ -186,6 +194,7 @@ impl Default for Thresholds {
             complexity: 10,
             params: 4,
             short_functions: ShortFunctions::default(),
+            provider_lists: ProviderLists::default(),
         }
     }
 }

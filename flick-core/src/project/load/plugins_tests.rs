@@ -22,6 +22,7 @@ mod metadata;
 mod names;
 mod nested;
 mod opened;
+mod provider_lists;
 mod published;
 mod reach;
 #[cfg(feature = "ide")]

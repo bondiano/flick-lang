@@ -310,9 +310,7 @@ outer : Read.Impl
 let outer = { read = fun () -> "wrong outer fallback" }
 
 answer : Unit ->{} String
-let answer () = provide Read outer {
-  provide (Layer.succeed Read broken) { Read.read () }
-}
+let answer () = provide Read outer, (Layer.succeed Read broken) { Read.read () }
 "#;
     for nonrecord in [false, true] {
         // Deliberately malformed checked IR exercises the source bridge's

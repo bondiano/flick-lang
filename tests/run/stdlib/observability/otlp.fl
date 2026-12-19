@@ -60,9 +60,10 @@ let main () =
   Platform.stdout_line (has got "\"shop\"")
   // no console logger, so only the collector gets the record
   let quiet : List (Logger.Logger Unit) = []
-  provide (Logger.layer { mergeWithExisting = false } quiet) {
-    provide (Otlp.logs { url = base ++ "/v1/logs"; service_name = "shop" }) { Effect.log "paid" }
-  }
+  provide
+    (Logger.layer { mergeWithExisting = false } quiet),
+    (Otlp.logs { url = base ++ "/v1/logs"; service_name = "shop" }),
+  { Effect.log "paid" }
   provide (Otlp.metrics { url = base ++ "/v1/metrics"; service_name = "shop" }) {
     Metric.update 1 checkouts
   }

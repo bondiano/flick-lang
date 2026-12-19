@@ -160,70 +160,68 @@ main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let res =
     try
-      provide FileSystem.node {
-        provide File.node {
-          let leaked_paths = Ref.make ("", "")
-          let inside_ok = scope {
-            let dir =
-              FileSystem.make_temp_directory_scoped {
-                directory = None
-                prefix = Some "flick-vm-fs-"
-              }
-            let tmp_file =
-              FileSystem.make_temp_file_scoped {
-                directory = None
-                prefix = Some "flick-vm-file-"
-                suffix = Some ".txt"
-              }
-            Ref.set leaked_paths (dir, tmp_file)
-            let p1 = dir ++ "/hello.txt"
-            File.write_text p1 "abc"
-            let t1 = File.read_text p1
-            let t2 = scope {
-              let h = File.open_scoped p1
-              File.read_all h
+      provide FileSystem.node, File.node {
+        let leaked_paths = Ref.make ("", "")
+        let inside_ok = scope {
+          let dir =
+            FileSystem.make_temp_directory_scoped {
+              directory = None
+              prefix = Some "flick-vm-fs-"
             }
-            let p2 = dir ++ "/bytes.bin"
-            FileSystem.write_file { flag = None; mode = None } p2 [65, 66, 67, 68]
-            let bs = FileSystem.read_file p2
-            let info = FileSystem.stat p2
-            let sub = dir ++ "/sub"
-            FileSystem.make_directory { recursive = true; mode = None } sub
-            FileSystem.copy_file p2 (sub ++ "/copy.bin")
-            let entries = FileSystem.read_directory false dir
-            let globbed = FileSystem.glob { root = Some dir; exclude = [] } "**/*.bin"
-            // Open file handle seek / read_alloc / write_all / file_stat / truncate / sync
-            let rw_path = dir ++ "/rw.bin"
-            let handle_ok = scope {
-              let f =
-                FileSystem.open
-                  { flag = Some FileSystem.WriteRead; mode = None; noFollow = false }
-                  rw_path
-              FileSystem.write_all [10, 20, 30, 40] f
-              FileSystem.sync f
-              let pos = FileSystem.seek 1n FileSystem.Start f
-              let chunk = FileSystem.read_alloc 2 None f
-              FileSystem.file_truncate (Some 2) f
-              let st = FileSystem.file_stat f
-              pos == 1n && chunk == Some [20, 30] && st.size == 2n
+          let tmp_file =
+            FileSystem.make_temp_file_scoped {
+              directory = None
+              prefix = Some "flick-vm-file-"
+              suffix = Some ".txt"
             }
-            let dir_exists_inside = FileSystem.exists dir
-            let tmp_exists_inside = FileSystem.exists tmp_file
-            t1 == "abc"
-              && t2 == "abc"
-              && bs == [65, 66, 67, 68]
-              && info.size == 4n
-              && List.length entries >= 3
-              && List.length globbed == 2
-              && handle_ok
-              && dir_exists_inside
-              && tmp_exists_inside
+          Ref.set leaked_paths (dir, tmp_file)
+          let p1 = dir ++ "/hello.txt"
+          File.write_text p1 "abc"
+          let t1 = File.read_text p1
+          let t2 = scope {
+            let h = File.open_scoped p1
+            File.read_all h
           }
-          let (dir_after, tmp_after) = Ref.get leaked_paths
-          let cleaned_dir = not (FileSystem.exists dir_after)
-          let cleaned_tmp = not (FileSystem.exists tmp_after)
-          show (inside_ok, cleaned_dir, cleaned_tmp)
+          let p2 = dir ++ "/bytes.bin"
+          FileSystem.write_file { flag = None; mode = None } p2 [65, 66, 67, 68]
+          let bs = FileSystem.read_file p2
+          let info = FileSystem.stat p2
+          let sub = dir ++ "/sub"
+          FileSystem.make_directory { recursive = true; mode = None } sub
+          FileSystem.copy_file p2 (sub ++ "/copy.bin")
+          let entries = FileSystem.read_directory false dir
+          let globbed = FileSystem.glob { root = Some dir; exclude = [] } "**/*.bin"
+          // Open file handle seek / read_alloc / write_all / file_stat / truncate / sync
+          let rw_path = dir ++ "/rw.bin"
+          let handle_ok = scope {
+            let f =
+              FileSystem.open
+                { flag = Some FileSystem.WriteRead; mode = None; noFollow = false }
+                rw_path
+            FileSystem.write_all [10, 20, 30, 40] f
+            FileSystem.sync f
+            let pos = FileSystem.seek 1n FileSystem.Start f
+            let chunk = FileSystem.read_alloc 2 None f
+            FileSystem.file_truncate (Some 2) f
+            let st = FileSystem.file_stat f
+            pos == 1n && chunk == Some [20, 30] && st.size == 2n
+          }
+          let dir_exists_inside = FileSystem.exists dir
+          let tmp_exists_inside = FileSystem.exists tmp_file
+          t1 == "abc"
+            && t2 == "abc"
+            && bs == [65, 66, 67, 68]
+            && info.size == 4n
+            && List.length entries >= 3
+            && List.length globbed == 2
+            && handle_ok
+            && dir_exists_inside
+            && tmp_exists_inside
         }
+        let (dir_after, tmp_after) = Ref.get leaked_paths
+        let cleaned_dir = not (FileSystem.exists dir_after)
+        let cleaned_tmp = not (FileSystem.exists tmp_after)
+        show (inside_ok, cleaned_dir, cleaned_tmp)
       }
     with
     | e -> "err"
@@ -303,18 +301,16 @@ main : Unit ->{Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let msg =
     try
-      provide Vm.Host.file_system {
-        provide Vm.Host.file {
-          scope {
-            let dir =
-              FileSystem.make_temp_directory_scoped {
-                directory = None
-                prefix = Some "flick-vm-host-pkg-"
-              }
-            let p = dir ++ "/greeting.txt"
-            File.write_text p "hello from vm/native"
-            File.read_text p
-          }
+      provide Vm.Host.file_system, Vm.Host.file {
+        scope {
+          let dir =
+            FileSystem.make_temp_directory_scoped {
+              directory = None
+              prefix = Some "flick-vm-host-pkg-"
+            }
+          let p = dir ++ "/greeting.txt"
+          File.write_text p "hello from vm/native"
+          File.read_text p
         }
       }
     with
