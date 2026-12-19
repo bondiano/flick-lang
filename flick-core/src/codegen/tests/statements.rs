@@ -266,29 +266,30 @@ let walk start hops =
 sum_skip : Int -> Int
 let sum_skip n =
   let mut i = 0
+  let mut rem3 = 0
   let mut acc = 0
   loop {
     if i >= n then break acc
     i = i + 1
-    if i % 3 == 0 then continue
+    rem3 = if rem3 == 2 then 0 else rem3 + 1
+    if rem3 == 0 then continue
     acc = acc + i
   }
 
 match_switch_break : Int -> Int
 let match_switch_break n =
-  let mut i = 0
+  let mut tag = 0
   let mut acc = 0
   loop {
-    let tag = i % 4
     match tag with
     | 0 -> acc = acc + 1
     | 1 -> acc = acc + 2
     | 2 ->
-      i = i + 1
+      tag = 3
       continue
     | 3 -> if acc >= n then break acc else acc = acc + 3
     | _ -> break acc
-    i = i + 1
+    tag = if tag == 3 then 0 else tag + 1
   }
 
 nested_single : Int -> Int
