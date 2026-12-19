@@ -18,11 +18,34 @@ default:
     @just --list
 
 # Static checks CI runs
-lint:
+lint: lint-workspace feature-check lint-wasm32 lint-style
+
+# Format, full-workspace Clippy and unused dependency check
+lint-workspace:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
-    just feature-check
+    cargo machete
+
+# Format, targeted-crate Clippy and unused dependency check (used by changed-scope CI)
+lint-targeted +crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cargo fmt --all --check
+    args=()
+    for crate in {{crates}}; do
+        if [ "$crate" != "-p" ]; then args+=(-p "$crate"); fi
+    done
+    cargo clippy "${args[@]}" --all-targets -- -D warnings
+    cargo machete
+
+# WebAssembly target Clippy checks (split by compiler vs VM for parallel CI)
+lint-wasm32: lint-wasm32-compiler lint-wasm32-vm
+
+lint-wasm32-compiler:
     cargo clippy -p flick-wasm --target wasm32-unknown-unknown -- -D warnings
+    cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
+
+lint-wasm32-vm:
     cargo clippy -p flick-vm-core --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-stdlib --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-kernel --target wasm32-unknown-unknown -- -D warnings
@@ -33,7 +56,9 @@ lint:
     cargo clippy -p flick-vm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-vm-wasm --target wasm32-unknown-unknown --features vm-plugins -- -D warnings
-    cargo machete
+
+# Repository style checks
+lint-style:
     node --test tools/style/*.test.mjs
     node tools/style/no-iife.mjs
 
@@ -58,6 +83,55 @@ unit *packages="--workspace --exclude flick-model":
 unit-crates *args:
     rm -f target/tmp/effect-coverage.md
     just unit --workspace --exclude flick-model --exclude flick {{args}}
+
+# Run unit tests only for selected crates (changed-scope CI). When `flick-ir`
+# is selected, also exercise its `json` feature tests.
+unit-crates-targeted +crates:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    rm -f target/tmp/effect-coverage.md
+    args=()
+    has_ir=0
+    for crate in {{crates}}; do
+        if [ "$crate" = "-p" ]; then continue; fi
+        args+=(-p "$crate")
+        if [ "$crate" = "flick-ir" ]; then has_ir=1; fi
+    done
+    cargo test "${args[@]}"
+    if [ "$has_ir" = 1 ]; then
+        cargo test -p flick-ir --features json
+    fi
+
+# Fast PR/main `flick-core` tests under nextest: excludes `scaling` (cron perf)
+# and `fuzz` (nightly fuzz). Part 1 also runs doctests.
+unit-core-fast part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{part}}" ] || [[ "{{part}}" == 1/* ]]; then
+        cargo test -p flick-core --features embedded-std,flick-backend-js/component --doc
+    fi
+    if [ -z "{{part}}" ]; then
+        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
+            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))'
+    else
+        cargo nextest run --profile ci -p flick-core --features embedded-std,flick-backend-js/component \
+            -E 'not (binary_id(flick-core::scaling) | binary_id(flick-core::fuzz))' \
+            --partition "count:{{part}}"
+    fi
+
+# Fast PR/main `flick-vm` tests in the `e2e` profile under nextest: excludes
+# `fuzz_vm` (nightly fuzz), `queue_perf` and `engine_opt_benches` (cron perf).
+unit-vm-fast part="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "{{part}}" ]; then
+        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
+            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))'
+    else
+        cargo nextest run --cargo-profile e2e --profile ci -p flick-vm --features flick-core/default \
+            -E 'not (binary_id(flick-vm::fuzz_vm) | binary_id(flick-vm::queue_perf) | binary_id(flick-vm::engine_opt_benches))' \
+            --partition "count:{{part}}"
+    fi
 
 # `flick`'s tests in the `e2e` profile (optimized, with debug assertions and
 # overflow checks): all, or the part `k/n` under nextest (`--bin flick` runs
@@ -123,7 +197,9 @@ anneal:
     cd flick-scalar/proof && cargo anneal verify --request request.json --shard-min-bodies 100 --receipt-out ../../target/anneal/receipt.json
 
 # Check each capability independently, without workspace feature unification
-feature-check:
+feature-check: feature-check-core feature-check-vm
+
+feature-check-core:
     cargo clippy -p flick-core --all-targets --no-default-features -- -D warnings
     for feature in native-js native-project ide contracts; do cargo clippy -p flick-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-backend --all-targets --no-default-features -- -D warnings
@@ -132,6 +208,9 @@ feature-check:
     cargo clippy -p flick-wasmtime-host --all-targets --all-features -- -D warnings
     cargo clippy -p flick-wasmtime-host --target wasm32-unknown-unknown -- -D warnings
     cargo clippy -p flick-ffi --all-targets --no-default-features -- -D warnings
+    cargo clippy -p flick --no-default-features -- -D warnings
+
+feature-check-vm:
     cargo clippy -p flick-vm-core --all-targets --no-default-features -- -D warnings
     for feature in record-shapes vm-plugins; do cargo clippy -p flick-vm-core --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
     cargo clippy -p flick-vm-stdlib --all-targets --no-default-features -- -D warnings
@@ -147,16 +226,19 @@ feature-check:
     cargo clippy -p flick-vm --all-targets --no-default-features -- -D warnings
     cargo clippy -p flick-vm --all-targets --no-default-features --features "native-host,record-shapes" -- -D warnings
     for feature in native-host record-shapes http sqlite ffi graphics window wasm-region-emit native-regions vm-plugins; do cargo clippy -p flick-vm --all-targets --no-default-features --features "$feature" -- -D warnings || exit $?; done
-    cargo clippy -p flick --no-default-features -- -D warnings
 
 # Exercise minimal and independently enabled compiler capabilities
-feature-test:
+feature-test: feature-test-core feature-test-vm
+
+feature-test-core:
     cargo test -p flick-core --no-default-features --features embedded-std --lib --test features
     for feature in native-js native-project ide contracts; do cargo test -p flick-core --no-default-features --test features --features "embedded-std,$feature" || exit $?; done
     cargo test -p flick-backend --no-default-features --lib --tests
     cargo test -p flick-wasmtime-host --no-default-features
     cargo test -p flick-wasmtime-host --all-features
     cargo test -p flick-ffi --no-default-features
+
+feature-test-vm:
     cargo test -p flick-vm --no-default-features --features "native-host,record-shapes" --lib --test native_loops --test native_regions --test wasm_deps
 
 # The Go runtime of the go target: vet and its unit tests.
@@ -237,7 +319,10 @@ e2e-docs: e2e-docs-build
     pnpm -C docs e2e
 
 # CI passes the checked site to the browser job.
-e2e-docs-build: docs-wasm e2e-js-prepare
+e2e-docs-build: docs-wasm e2e-docs-site
+
+# Check the JS workspace and build the docs site assuming playground WASM is already populated.
+e2e-docs-site: e2e-js-prepare
     node docs/scripts/parity.mjs
     FLICK_BIN={{flick}} pnpm -r typecheck
     FLICK_BIN={{flick}} pnpm -r lint
@@ -247,13 +332,14 @@ e2e-docs-build: docs-wasm e2e-js-prepare
     node docs/scripts/chunks.mjs
 
 # The e2e suites of the compiler but the cases of tests/run, on the Effect
-# runtime and on Flick's own, under nextest.
+# runtime and on Flick's own, under nextest. Optional `part` (`k/n`) shards across runners.
 # Every ignored test of `flick` and `flick-core` runs here: the selection is
 # "all their test targets, minus the exceptions", so a new suite is covered
 # without touching this recipe. Each exception belongs to the recipe named
 # beside it, and `flick/tests/ignored_tests.rs` holds this recipe to that.
-e2e-tests: e2e-prepare backend-fixtures
+e2e-tests part="": e2e-prepare backend-fixtures
     cargo nextest run --cargo-profile e2e --profile ci --run-ignored only -p flick -p flick-core \
+      {{ if part != "" { "--partition count:" + part } else { "" } }} \
       -E 'not (test(=run_cases) | test(~rt_cases) | binary_id(flick::sql_postgres) | binary_id(flick::conduit) | test(~dump) | test(~write_fixes_of_built_in_signatures) | test(~measure_large_adts) | test(~measure_typed_dsl_plugins))'
 
 # The documented commands of the type-level examples, run in the checkout
@@ -397,6 +483,17 @@ perf:
     # built beside `flick` it would also get the features `flick` turns on
     cargo build-vm-release
     node tools/perf/index.mjs target/release/flick
+
+# Run one performance suite (`compiler`, `vm`, `load`, `flick-bench`) for parallel cron perf jobs
+perf-suite suite *args:
+    cargo build --release -p flick
+    cargo build-vm-release
+    node tools/perf/index.mjs target/release/flick --suite {{suite}} {{args}}
+
+# Compiler and VM scaling / optimization counter regression suites (run on cron perf, not PRs)
+perf-scaling:
+    cargo test --profile e2e -p flick-core --test scaling
+    cargo test --profile e2e -p flick-vm --test queue_perf --test engine_opt_benches
 
 # A sampling CPU profile of the standalone VM running a `.fvm` image, with symbols and frame
 # pointers (`perf` on Linux): `just profile-vm app.fvm engine off -- args` (tier, then native code
@@ -580,22 +677,28 @@ fuzz iterations="1000000":
 # profile, as an unoptimized wasmtime compiles a component slowly
 wasm-plugins: wasm-plugin-tests wasm-default-backend
 
-wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests
+wasm-plugin-tests: wasm-backend-tests wasm-plugin-host-tests wasm-plugin-sdk-examples
 
-# The plugin half of wasm-plugin-tests (VM and CLI hosts, SDK, guests, typed-dsl), which CI runs beside wasm-backend-tests
+# The host and pairs plugin half of wasm-plugin-tests, run in parallel with wasm-plugin-sdk-examples
 wasm-plugin-host-tests: backend-fixtures backend-test-runtimes
-    just check-component vm-fixture
-    just check-component vm-bytes
-    cargo build -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
-    cargo clippy -p flick-test-pairs -p flick-test-meta -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
+    cargo build -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 --release
+    cargo clippy -p flick-test-pairs -p flick-test-meta --features guest --target wasm32-wasip2 -- -D warnings
     cargo clippy -p flick --features wasm-plugins --all-targets -- -D warnings
     cargo build -p flick --profile e2e --features wasm-plugins
-    {{flick}} --offline --project packages/plugin-sdk test --target vm
-    {{flick}} --offline --project packages/plugin-sdk/examples/hello build
     FLICK_BIN="{{flick}}" cargo test -p flick --profile e2e --features wasm-plugins --bin flick --test plugins
     cargo test -p flick --profile e2e --features wasm-plugins --test cli fetched_source_plugin_rebuilds
     {{flick}} --offline --project tests/plugins/pairs/flick build
     FLICK_PAIRS_COMPONENT="$PWD/tests/plugins/pairs/flick/dist/component.wasm" cargo test -p flick --profile e2e --features wasm-plugins --test plugins
+
+# The VM fixture components, plugin SDK and typed-dsl examples half of wasm-plugin-tests
+wasm-plugin-sdk-examples: backend-fixtures backend-test-runtimes
+    just check-component vm-fixture
+    just check-component vm-bytes
+    cargo build -p flick-example-typed-dsl --features guest --target wasm32-wasip2 --release
+    cargo clippy -p flick-example-typed-dsl --features guest --target wasm32-wasip2 -- -D warnings
+    cargo build -p flick --profile e2e --features wasm-plugins
+    {{flick}} --offline --project packages/plugin-sdk test --target vm
+    {{flick}} --offline --project packages/plugin-sdk/examples/hello build
     {{flick}} --offline --project examples/typed-dsl/plugin/flick build --profile release
     FLICK_BIN="{{flick}}" node examples/typed-dsl/check.mjs
     node --test tools/plugin-bench/summary.test.mjs
