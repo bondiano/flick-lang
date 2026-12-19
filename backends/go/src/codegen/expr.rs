@@ -364,9 +364,7 @@ impl<'a> Gen<'a> {
         arms: &[Arm],
         want: Want<'_>,
     ) -> Typed<'a> {
-        if self.specialized
-            && let Some(v) = self.try_schema_json_match(e, scrutinee, arms, want)
-        {
+        if let Some(v) = self.try_special_match_expr(e, scrutinee, arms, want) {
             return v;
         }
         let s = self.expr_typed(scrutinee);

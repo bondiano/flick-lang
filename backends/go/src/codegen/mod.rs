@@ -69,6 +69,7 @@ mod layout;
 mod list_cb_emit;
 mod list_conv;
 mod list_fold;
+mod list_get_match;
 mod list_lit_cmp;
 mod list_loops;
 mod list_ops;
