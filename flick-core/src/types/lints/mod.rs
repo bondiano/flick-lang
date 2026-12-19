@@ -2,8 +2,9 @@
 //! ([`structure`]), conditions that say more than they need
 //! ([`conditions`]), list and option code a library function says
 //! directly ([`collections`]), expressions with a shorter form
-//! ([`hygiene`]), functions with a shorter equivalent form ([`canonical`])
-//! and names and arms that hide something ([`scope`]). They
+//! ([`hygiene`]), functions with a shorter equivalent form ([`canonical`]),
+//! nested `provide` blocks one provider list says ([`providers`]) and names
+//! and arms that hide something ([`scope`]). They
 //! run once the module is solved, beside `sugar_lints`.
 
 mod canonical;
@@ -11,6 +12,7 @@ mod collections;
 mod conditions;
 mod const_eval;
 mod hygiene;
+mod providers;
 mod scope;
 mod structure;
 
@@ -36,6 +38,7 @@ impl Checker<'_> {
             K::IfExpr => self.if_lints(node),
             K::BinExpr => self.comparison_lints(node),
             K::MatchExpr => self.bool_match(node),
+            K::ProvideExpr => self.provider_lists(node),
             _ => {}
         }
         self.collection_lints(node);

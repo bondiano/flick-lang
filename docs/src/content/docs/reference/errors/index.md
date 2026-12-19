@@ -4,7 +4,7 @@ title: "Compiler errors"
 
 Every compiler code has an explanation and an example. Plugin codes belong to their packages and are explained with `flick explain <package>/<code>`.
 
-213 of the 330 codes have an example, 284 blocks in all: 75 report the code of their page, 195 are programs that check, and 14 are fragments the compiler cannot check, each with its reason in the repository (`docs/error-examples.txt`). The other 117 show a configuration or a shape instead.
+214 of the 331 codes have an example, 286 blocks in all: 76 report the code of their page, 196 are programs that check, and 14 are fragments the compiler cannot check, each with its reason in the repository (`docs/error-examples.txt`). The other 117 show a configuration or a shape instead.
 
 ## Syntax
 
@@ -180,6 +180,7 @@ Every compiler code has an explanation and an example. Plugin codes belong to th
 - [FLICK-T115](./flick-t115/)
 - [FLICK-T116](./flick-t116/)
 - [FLICK-T117](./flick-t117/)
+- [FLICK-T141](./flick-t141/)
 
 ## Effects
 

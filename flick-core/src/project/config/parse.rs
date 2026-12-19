@@ -8,12 +8,12 @@ use toml::{Spanned, de};
 
 use super::dependency::{RawDependency, dependencies};
 use super::deps::{RawGrants, RawHost, RawPackage, grants, host, package};
+use super::lint::{self, RawLint};
 use super::parse_targets::{RawBuild, RawTargets, parse_build, parse_targets};
 use super::workspace::RawWorkspace;
 use super::{Build, Config, Entry, Kind, MAIN_ENTRY, Manifest, Script};
 use crate::diagnostics::{Code, Diagnostic, Severity, codes};
 use crate::source::{FileId, Span};
-use crate::types::{ShortFunctions, Thresholds};
 
 pub const SCHEMA_VERSION: i64 = 1;
 
@@ -51,24 +51,6 @@ struct Raw {
 enum RawScript {
     One(String),
     Many(Vec<String>),
-}
-
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[serde(rename_all = "kebab-case")]
-struct RawLint {
-    #[serde(default)]
-    allow: Vec<Spanned<String>>,
-    no_let_assert: Option<bool>,
-    #[serde(default)]
-    unused_proof_premises: bool,
-    max_function_lines: Option<Spanned<i64>>,
-    max_nesting: Option<Spanned<i64>>,
-    max_complexity: Option<Spanned<i64>>,
-    max_params: Option<Spanned<i64>>,
-    #[serde(default)]
-    max_params_by_function: BTreeMap<String, Spanned<i64>>,
-    short_functions: Option<Spanned<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -252,17 +234,6 @@ fn scripts(
     Ok(scripts.into_iter().map(|(s, _)| s).collect())
 }
 
-fn function_name(name: &str, file: FileId) -> bool {
-    use crate::syntax::{kind::SyntaxKind as K, lexer::lex};
-    let valid = |part: &str, kind| {
-        let (tokens, errors) = lex(part, file);
-        errors.is_empty() && tokens.len() == 1 && tokens[0].kind == kind
-    };
-    name.rsplit_once('.').is_some_and(|(module, value)| {
-        valid(value, K::Ident) && module.split('.').all(|part| valid(part, K::Con))
-    })
-}
-
 /// The project of `[project]` with its other tables.
 #[allow(
     clippy::too_many_lines,
@@ -295,65 +266,7 @@ fn config(
             .map_err(|(code, message)| Diagnostic::error(code, message, span(name.span())))?,
     };
     let lint = raw.lint.map_or_default(Spanned::into_inner);
-    let allow = lint
-        .allow
-        .iter()
-        .map(|c| {
-            c.get_ref().parse::<Code>().map_err(|()| {
-                let message = format!(
-                    "unknown diagnostic code `{}` in `[lint] allow`",
-                    c.get_ref()
-                );
-                Diagnostic::error(codes::P005, message, span(c.span()))
-            })
-        })
-        .collect::<Result<_, _>>()?;
-    let threshold = |raw: &Option<Spanned<i64>>, key: &str, default: u32| match raw {
-        None => Ok(default),
-        Some(n) => u32::try_from(*n.get_ref())
-            .ok()
-            .filter(|&n| n > 0)
-            .ok_or_else(|| {
-                let message = format!("`[lint] {key}` is a positive integer");
-                Diagnostic::error(codes::P005, message, span(n.span()))
-            }),
-    };
-    let mut max_params_by_function = Vec::new();
-    for (name, value) in lint.max_params_by_function {
-        let at = span(value.span());
-        if !function_name(&name, at.file) {
-            let message =
-                format!("expected a qualified function name like `App.Main.derive`, got `{name}`");
-            return Err(Diagnostic::error(codes::P005, message, at));
-        }
-        let limit = threshold(&Some(value), "max-params-by-function", 0)?;
-        max_params_by_function.push((name, limit));
-    }
-    let defaults = Thresholds::default();
-    let thresholds = Thresholds {
-        function_lines: threshold(
-            &lint.max_function_lines,
-            "max-function-lines",
-            defaults.function_lines,
-        )?,
-        nesting: threshold(&lint.max_nesting, "max-nesting", defaults.nesting)?,
-        complexity: threshold(&lint.max_complexity, "max-complexity", defaults.complexity)?,
-        params: threshold(&lint.max_params, "max-params", defaults.params)?,
-        short_functions: match &lint.short_functions {
-            None => defaults.short_functions,
-            Some(level) => match level.get_ref().as_str() {
-                "require" => ShortFunctions::Require,
-                "warn" => ShortFunctions::Warn,
-                "off" => ShortFunctions::Off,
-                other => {
-                    let message = format!(
-                        "`[lint] short-functions` is \"require\", \"warn\" or \"off\", not \"{other}\""
-                    );
-                    return Err(Diagnostic::error(codes::P005, message, span(level.span())));
-                }
-            },
-        },
-    };
+    let (allow, max_params_by_function, thresholds) = lint::settings(&lint, span)?;
     let (dependencies, std_prelude) =
         dependencies(raw.dependencies.map_or_default(Spanned::into_inner), span)?;
     let package = match raw.package {

@@ -61,6 +61,7 @@ effect/effect_instances
 effect/host_root
 codegen/service_dictionary
 codegen/service_place
+codegen/provider_lists
 codegen/service_reprovide
 codegen/scope_run
 codegen/higher_rank

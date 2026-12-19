@@ -387,10 +387,10 @@ fn checked(page: &str, block: &Block, counts: &mut Counts, failures: &mut Vec<St
     } else {
         flick_core::check_with_packages(&sources, file, IMPLICIT_PACKAGES)
     };
-    // a `keep` block shows the long form T097 would shorten
+    // a `keep` block shows the long form T097 or T141 would rewrite
     let diagnostics: Vec<_> = diagnostics
         .into_iter()
-        .filter(|d| !(block.mode == Mode::Keep && d.code == codes::T097))
+        .filter(|d| !(block.mode == Mode::Keep && fmt::canonical::CODES.contains(&d.code)))
         .collect();
     let found: Vec<String> = diagnostics
         .iter()
