@@ -147,14 +147,15 @@ export class ArenaBuffer {
   write(index: number, value: unknown): void {
     const block = this.arena.block();
     const at = this.#at(index);
+    if (typeof value === "bigint") return block.setBigInt64(at, value, true);
+    if (typeof value !== "number") throw new TypeError("an arena element is a number");
     switch (this.code) {
-      case 0: return block.setUint8(at, value as number);
-      case 1: return block.setUint16(at, value as number, true);
-      case 2: return block.setUint32(at, value as number, true);
-      case 3: return block.setInt32(at, value as number, true);
-      case 4: return block.setBigInt64(at, value as bigint, true);
-      case 5: return block.setFloat32(at, value as number, true);
-      default: return block.setFloat64(at, value as number, true);
+      case 0: return block.setUint8(at, value);
+      case 1: return block.setUint16(at, value, true);
+      case 2: return block.setUint32(at, value, true);
+      case 3: return block.setInt32(at, value, true);
+      case 5: return block.setFloat32(at, value, true);
+      default: return block.setFloat64(at, value, true);
     }
   }
 }
