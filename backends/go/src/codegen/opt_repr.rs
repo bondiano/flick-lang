@@ -123,10 +123,22 @@ impl OptRepr {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<OptRepr> {
+        let raw_ty = ty?;
+        decls.cached_opt(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<OptRepr> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };

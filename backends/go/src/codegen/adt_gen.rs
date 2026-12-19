@@ -66,6 +66,12 @@ fn check_template<'a>(
 /// Checks whether `(start_mod, start_name)` reaches itself through constructor
 /// field types in `decls` (direct or mutual recursion across modules).
 pub(super) fn is_recursive_decl(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bool {
+    decls.cached_is_recursive(start_mod, start_name, || {
+        is_recursive_decl_uncached(decls, start_mod, start_name)
+    })
+}
+
+fn is_recursive_decl_uncached(decls: &TypeDecls, start_mod: &str, start_name: &str) -> bool {
     fn walk_type(
         decls: &TypeDecls<'_>,
         ty: &IrType,
@@ -252,10 +258,22 @@ impl AdtShape {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<AdtShape> {
+        let raw_ty = ty?;
+        decls.cached_adt(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<AdtShape> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Named { module, name, args } = &*unfolded else {
             return None;
         };

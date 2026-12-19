@@ -1,6 +1,8 @@
 //! Unit tests for recursive closed ADT Go pointer layouts (`*AR_...` / `*ARI_...`),
 //! mutual recursion, non-uniform recursion rejection, and `Option` safety.
 
+use std::collections::BTreeMap;
+
 use flick_backend_support::Known;
 use flick_ir::{ConstructorDecl, IrType, Lang, LangItem, Namespace, Rep, TypeDecl, TypeRef};
 
@@ -339,7 +341,7 @@ fn adt_show_strips_flattened_submodule_prefix() {
     decls.insert(("App", "Points$Pair"), own_decl(&pair_decl));
     let shape = AdtShape::of(&lang, &decls, Some(&named_ir("App", "Points$Pair", vec![])))
         .expect("Points$Pair eligible");
-    let mut shapes = std::collections::BTreeMap::new();
+    let mut shapes = BTreeMap::new();
     shapes.insert(shape, super::adt::AdtOps::SHOW);
     let emitted = super::adt_emit::file(
         &shapes,

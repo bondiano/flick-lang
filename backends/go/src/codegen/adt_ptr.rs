@@ -240,6 +240,10 @@ thread_local! {
     static PTR_BUILDER: RefCell<Option<PtrGroupBuilder>> = const { RefCell::new(None) };
 }
 
+pub(super) fn in_ptr_builder() -> bool {
+    PTR_BUILDER.with(|cell| cell.borrow().is_some())
+}
+
 struct TlsBuilderGuard {
     is_owner: bool,
 }
@@ -472,8 +476,8 @@ impl AdtShape {
                     parameterized: entry.parameterized,
                     is_result,
                     repr: entry.repr,
-                    variants: entry.variants,
-                    slots: entry.slots,
+                    variants: Vec::new(),
+                    slots: Vec::new(),
                     group: None,
                     group_index: idx,
                 },

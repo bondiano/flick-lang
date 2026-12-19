@@ -143,10 +143,22 @@ impl RecordShape {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<RecordShape> {
+        let raw_ty = ty?;
+        decls.cached_record(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<RecordShape> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Record { fields, tail: None } = &*unfolded else {
             return None;
         };

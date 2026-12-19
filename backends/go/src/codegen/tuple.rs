@@ -315,10 +315,22 @@ impl TupleShape {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<TupleShape> {
+        let raw_ty = ty?;
+        decls.cached_tuple(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<TupleShape> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Tuple(items) = &*unfolded else {
             return None;
         };
