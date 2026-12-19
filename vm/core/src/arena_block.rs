@@ -174,7 +174,9 @@ mod tests {
         for (budget, fits) in [(40, true), (39, false)] {
             let mut block = ArenaBlock::reserve(budget).expect("reserved");
             let bytes = block.reserve_buffer(1, 0, 3).expect("three bytes");
-            block.store(block.buffer(bytes).unwrap(), 1, 9).unwrap();
+            block
+                .store(block.buffer(bytes).expect("buffer"), 1, 9)
+                .expect("in bounds");
             let before = block.clone();
             // one byte of padding, four of payload, one slot record
             assert_eq!(block.reserve_buffer(4, 2, 1).is_some(), fits);
@@ -187,11 +189,13 @@ mod tests {
 
     #[test]
     fn elements_round_trip_little_endian_and_writes_keep_the_budget() {
-        let mut block = ArenaBlock::reserve(64).unwrap();
-        let index = block.reserve_buffer(8, 4, 2).unwrap();
-        let buffer = block.buffer(index).unwrap();
+        let mut block = ArenaBlock::reserve(64).expect("reserved");
+        let index = block.reserve_buffer(8, 4, 2).expect("fits");
+        let buffer = block.buffer(index).expect("buffer");
         let remaining = block.remaining();
-        block.store(buffer, 1, 0x0102_0304_0506_0708).unwrap();
+        block
+            .store(buffer, 1, 0x0102_0304_0506_0708)
+            .expect("in bounds");
         assert_eq!(block.load(buffer, 1), Some(0x0102_0304_0506_0708));
         assert_eq!(block.load(buffer, 0), Some(0));
         assert_eq!(block.load(buffer, 2), None);
@@ -200,17 +204,17 @@ mod tests {
 
     #[test]
     fn layouts_slots_and_alignment() {
-        let mut block = ArenaBlock::reserve(SLOT_BYTES).unwrap();
+        let mut block = ArenaBlock::reserve(SLOT_BYTES).expect("reserved");
         assert_eq!(block.reserve_buffer(2, 2, 1), None);
         assert_eq!(block.reserve_buffer(3, 0, 1), None);
         assert!(block.reserve_slot());
         assert!(!block.reserve_slot());
         assert_eq!(block.remaining(), 0);
         assert_eq!(ArenaBlock::reserve(0), None);
-        let mut block = ArenaBlock::reserve(64).unwrap();
-        let a = block.reserve_buffer(1, 0, 3).unwrap();
-        let b = block.reserve_buffer(4, 2, 1).unwrap();
-        assert_eq!(ArenaBlock::alignment(block.buffer(a).unwrap()), 8);
-        assert_eq!(ArenaBlock::alignment(block.buffer(b).unwrap()), 4);
+        let mut block = ArenaBlock::reserve(64).expect("reserved");
+        let a = block.reserve_buffer(1, 0, 3).expect("fits");
+        let b = block.reserve_buffer(4, 2, 1).expect("fits");
+        assert_eq!(ArenaBlock::alignment(block.buffer(a).expect("buffer")), 8);
+        assert_eq!(ArenaBlock::alignment(block.buffer(b).expect("buffer")), 4);
     }
 }
