@@ -1,11 +1,13 @@
 //! A C-ABI library written in Rust: an ordinary `cdylib` whose `extern "C"`
 //! functions the VM loads like any C library. It needs no Flick-specific SDK;
 //! each function is bound by a `foreign … from "./flick_test_ffi_sample" "<symbol>"`
-//! declaration (`c_ffi_sample.rs` and `c_ffi_copies.rs` in `vm/flick-vm/tests`).
+//! declaration (`c_ffi_sample.rs`, `c_ffi_copies.rs`, `c_ffi_structs.rs` and
+//! `c_ffi_registered.rs` in `vm/flick-vm/tests`).
 
 use std::ffi::{CStr, c_char, c_void};
 use std::slice;
 use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// `a + b`, wrapping like Flick's `Int`.
 #[unsafe(no_mangle)]
@@ -196,4 +198,53 @@ pub extern "C" fn sample_fold(
         return init;
     };
     (from..=to).fold(init, |acc, x| f(acc, x))
+}
+
+/// A handler that C keeps after the call that registers it.
+type Handler = extern "C" fn(i32) -> i32;
+
+/// The handler `sample_on` registered, which `sample_fire` calls.
+static HANDLER: Mutex<Option<Handler>> = Mutex::new(None);
+
+fn handler() -> MutexGuard<'static, Option<Handler>> {
+    HANDLER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The address of `f`, for comparing handlers.
+fn address(f: Option<Handler>) -> usize {
+    f.map_or(0, |f| f as usize)
+}
+
+/// Registers `f`, which C keeps after the call (`keep 0`).
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_on(f: Option<Handler>) {
+    *handler() = f;
+}
+
+/// Calls the registered handler with `x`, or returns -1 without one.
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_fire(x: i32) -> i32 {
+    // the lock is not held while the handler runs, so it may register another
+    let f = *handler();
+    f.map_or(-1, |f| f(x))
+}
+
+/// Unregisters `f` if it is the registered handler (`release 0`).
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_off(f: Option<Handler>) {
+    let mut registered = handler();
+    if address(*registered) == address(f) {
+        *registered = None;
+    }
+}
+
+/// Says it unregisters `f` but keeps it, like a buggy library: the VM must
+/// still fail cleanly when C calls it later.
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_off_forgetful(_f: Option<Handler>) {}
+
+/// Forgets the registered handler without calling it.
+#[unsafe(no_mangle)]
+pub extern "C" fn sample_reset() {
+    *handler() = None;
 }

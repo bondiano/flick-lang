@@ -3,7 +3,6 @@
 use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::mem::size_of;
-use std::sync::{Arc, Mutex};
 
 use flick_core::ir::memory::{CPointerRepr, CStructRepr, CType};
 
@@ -106,8 +105,7 @@ pub(super) fn write_callback_return(
             Ok(())
         }
         _ => {
-            let dummy_trap = Arc::new(Mutex::new(None));
-            let mut arena = CallArena::new();
+            let mut arena = CallArena::new(None);
             let res = write_flick_to_c(
                 heap,
                 ty,
@@ -115,7 +113,6 @@ pub(super) fn write_callback_return(
                 false,
                 true,
                 &BTreeMap::new(),
-                &dummy_trap,
                 &mut arena,
                 dst,
             );
