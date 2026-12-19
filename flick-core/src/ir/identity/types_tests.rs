@@ -7,7 +7,9 @@ mod sensitivity;
 
 use crate::iface::Namespace;
 use crate::ir::tests::check_text;
-use crate::types::{Atom, Binder, Effects, Elem, Elided, Kind, Ownership, Row, Scope, Type};
+use crate::types::{
+    Atom, Binder, Effects, Elem, Elided, Kind, Ownership, ParamName, Row, Scope, Type,
+};
 
 use super::{
     CanonicalInterface, CanonicalType, CborValue, DecodeLimits, InterfaceHash, NonCanonical,
@@ -143,6 +145,7 @@ fn alpha_renames_type_row_region_and_higher_rank_binders_identically() {
             ],
             constraints: vec![Type::app(Type::con("Prelude", "Show"), Type::Var(a.into()))],
             body: Box::new(Type::Fun {
+                param_name: ParamName::none(),
                 param: Box::new(inner_rank),
                 effects: Some(Box::new(eff)),
                 result: Box::new(Type::Captured {
@@ -280,6 +283,7 @@ fn normalizes_capture_rows_and_commutative_unions_after_de_bruijn() {
         ],
         constraints: vec![],
         body: Box::new(Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(unit_ty()),
             effects: Some(Box::new(Effects::new(row, Type::empty_row()))),
             result: Box::new(unit_ty()),
@@ -389,6 +393,7 @@ let second x = Db.read x
     assert_same_type(first_ty, second_ty);
 
     let make_captured = |elided: bool| Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(Type::Captured {
             ty: Box::new(int_ty()),
             captures: Box::new(Type::empty_row()),

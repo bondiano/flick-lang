@@ -80,10 +80,11 @@ impl Checker<'_> {
                 captures,
             }),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
-            } => self.widen_fun(param, effects, result, bound_live, added),
+            } => self.widen_fun(param_name, param, effects, result, bound_live, added),
             Type::Tuple(items) => self.widen_tuple(items, added),
             Type::Record(row) if row.tail.is_none() => self.widen_record(row, added),
             other @ Type::App { .. } => self.widen_app(other, bound_live, added),
@@ -93,6 +94,7 @@ impl Checker<'_> {
 
     fn widen_fun(
         &mut self,
+        param_name: super::super::ParamName,
         param: Box<Type>,
         effects: Option<Box<Effects>>,
         result: Box<Type>,
@@ -145,6 +147,7 @@ impl Checker<'_> {
             })
         });
         Some(Type::Fun {
+            param_name,
             param,
             effects,
             result: Box::new(next_result.unwrap_or(*result)),
@@ -306,10 +309,12 @@ impl Checker<'_> {
 pub(in crate::types) fn clear_written(t: &Type) -> Type {
     match t {
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(clear_written(param)),
             effects: effects.as_ref().map(|e| {
                 Box::new(Effects {

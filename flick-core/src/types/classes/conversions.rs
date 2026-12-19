@@ -26,6 +26,7 @@ impl Checker<'_> {
             param,
             effects: None,
             result,
+            ..
         } = self.conversion_type(&ty)
         else {
             return None;

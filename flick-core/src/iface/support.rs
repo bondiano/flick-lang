@@ -381,6 +381,7 @@ fn type_children<'a>(ty: &'a Type, pending: &mut Vec<Part<'a>>) {
             param,
             effects,
             result,
+            ..
         } => {
             pending.extend([Part::Type(param), Part::Type(result)]);
             if let Some(effects) = effects {

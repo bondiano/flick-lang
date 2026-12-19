@@ -23,7 +23,7 @@ use crate::types::env::{Builtins, Env};
 use crate::types::kinds::KindStore;
 use crate::types::unify::Store;
 use crate::types::{
-    Checker, ForeignBackendSpec, ItemCx, Limits, Options, Type, Watched, classes, gadt,
+    Checker, ForeignBackendSpec, ItemCx, Limits, Options, ParamName, Type, Watched, classes, gadt,
     module_contract, proofs, show_type, toplevel, typing::Typing,
 };
 
@@ -130,6 +130,7 @@ pub fn check_migration_scheme(
     builtins: &[Interface],
 ) -> Result<(), SchemeCompatibilityError> {
     let expected = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(old_ty.clone()),
         effects: None,
         result: Box::new(new_ty.clone()),
@@ -246,6 +247,7 @@ mod tests {
 
     fn pure_fun(param: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
             result: Box::new(result),
@@ -254,6 +256,7 @@ mod tests {
 
     fn rt_fun(param: Type, services: Type, errors: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: Some(Box::new(Effects::new(services, errors))),
             result: Box::new(result),

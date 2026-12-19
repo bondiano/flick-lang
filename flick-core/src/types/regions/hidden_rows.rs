@@ -204,12 +204,14 @@ impl Checker<'_> {
     ) -> Type {
         match t {
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => {
                 if effects.is_none() && matches!(param.as_ref(), Type::Erased(_)) {
                     return Type::Fun {
+                        param_name: param_name.clone(),
                         param: param.clone(),
                         effects: None,
                         result: Box::new(
@@ -228,6 +230,7 @@ impl Checker<'_> {
                 });
                 merge(&mut held, reached);
                 Type::Fun {
+                    param_name: param_name.clone(),
                     param: Box::new(param),
                     effects: effects.clone(),
                     result: Box::new(self.rows_of_stages(

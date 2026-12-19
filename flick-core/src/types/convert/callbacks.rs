@@ -44,6 +44,7 @@ pub(in crate::types) fn owner(constraints: &[Type], body: &Type, binder: &Binder
                 param,
                 effects,
                 result,
+                ..
             } => {
                 if let Some(e) = effects
                     && (occurs(&e.services, v) || occurs(&e.errors, v))

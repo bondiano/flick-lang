@@ -39,7 +39,7 @@ pub(in crate::types) use unfold::{AliasKey, Unfold, leave_alias};
 
 use super::Checker;
 use super::kinds::Kind;
-use super::ty::{Norm, Type, capture_label};
+use super::ty::{Norm, ParamName, Type, capture_label};
 use super::typing::Range;
 use super::unify::Mismatch;
 use crate::diagnostics;
@@ -506,6 +506,7 @@ fn push_atom(out: &mut Norm, t: &Type) {
 fn without_rows(t: &Type) -> Type {
     match t {
         Type::Fun { param, result, .. } => Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(without_rows(param)),
             effects: None,
             result: Box::new(without_rows(result)),

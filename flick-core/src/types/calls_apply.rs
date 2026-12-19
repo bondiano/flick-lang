@@ -94,6 +94,7 @@ impl Checker<'_> {
                     param,
                     effects,
                     result,
+                    ..
                 } => (param, effects, result),
                 other => return Err(other),
             };

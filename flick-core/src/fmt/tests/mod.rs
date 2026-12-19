@@ -16,6 +16,7 @@ mod foreign_meta;
 mod holes;
 mod layout;
 mod let_else;
+mod named_params;
 mod or_pat;
 mod orelse;
 mod plugins;

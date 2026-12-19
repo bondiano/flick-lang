@@ -98,11 +98,13 @@ fn match_type_inner(
                 param: p1,
                 effects: e1,
                 result: r1,
+                ..
             },
             Type::Fun {
                 param: p2,
                 effects: e2,
                 result: r2,
+                ..
             },
         ) => {
             let effects = match (e1, e2) {
@@ -246,11 +248,13 @@ pub fn unify_heads(left: &Type, right: &Type, subst: &mut Subst) -> bool {
                 param: p1,
                 effects: e1,
                 result: r1,
+                ..
             },
             Type::Fun {
                 param: p2,
                 effects: e2,
                 result: r2,
+                ..
             },
         ) => {
             let effects = match (e1, e2) {

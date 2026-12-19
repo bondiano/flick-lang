@@ -332,14 +332,14 @@ fn pinned_quantified_iface_compat_fixtures_match_expected_matrix() {
     use std::path::Path;
 
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/compat/quantified");
-    let v53_path = dir.join("iface_v53_quantified.json");
+    let v54_path = dir.join("iface_v54_quantified.json");
 
-    // Legacy pre-#1965 and #1965 v51 fixtures and the v52 one, written
-    // before value summaries carried inline hints, fail cleanly by version.
+    // Legacy pre-#1965 and #1965 v51 fixtures, v52, and v53 fail cleanly by version.
     for (fixture, module, version) in [
         ("iface_v51_pre1965_plain.json", "Compat.Plain", 51),
         ("iface_v51_1965_quantified.json", "Compat.Trans1965", 51),
         ("iface_v52_quantified.json", "Compat.Quant", 52),
+        ("iface_v53_quantified.json", "Compat.Quant", 53),
     ] {
         let bytes = fs::read(dir.join(fixture)).unwrap_or_else(|e| panic!("read {fixture}: {e}"));
         let err = read(&bytes, module).expect_err("an older version must be rejected");
@@ -349,22 +349,22 @@ fn pinned_quantified_iface_compat_fixtures_match_expected_matrix() {
         );
     }
 
-    // Future v54 fixture with unknown Form variant fails cleanly by version (not serde error).
-    let v54_bytes = fs::read(dir.join("iface_v54_future_unknown_form.json")).expect("read v54");
-    let v54_err = read(&v54_bytes, "Compat.Future").expect_err("v54 must be rejected");
+    // Future v55 fixture with unknown Form variant fails cleanly by version (not serde error).
+    let v55_bytes = fs::read(dir.join("iface_v55_future_unknown_form.json")).expect("read v55");
+    let v55_err = read(&v55_bytes, "Compat.Future").expect_err("v55 must be rejected");
     assert!(
-        v54_err.contains("`iface-version` 54"),
-        "expected version mismatch for v54, got {v54_err}"
+        v55_err.contains("`iface-version` 55"),
+        "expected version mismatch for v55, got {v55_err}"
     );
 
-    // Current pinned v53 fixture decodes, roundtrips, matches fresh compilation, and checks Compat.Use.
-    let v53_text = fs::read_to_string(&v53_path).expect("read v53");
-    let decoded = read(v53_text.as_bytes(), "Compat.Quant").expect("read pinned v53");
-    assert_eq!(write(&decoded).expect("re-serialize v53"), v53_text);
+    // Current pinned v54 fixture decodes, roundtrips, matches fresh compilation, and checks Compat.Use.
+    let v54_text = fs::read_to_string(&v54_path).expect("read v54");
+    let decoded = read(v54_text.as_bytes(), "Compat.Quant").expect("read pinned v54");
+    assert_eq!(write(&decoded).expect("re-serialize v54"), v54_text);
     let (fresh, _) = check_and_lower("Compat.Quant", QUANT_PRODUCER, &BTreeMap::new());
     assert_eq!(
         decoded, fresh,
-        "pinned v53 fixture must match fresh compilation"
+        "pinned v54 fixture must match fresh compilation"
     );
 
     let imports = BTreeMap::from([("Compat.Quant".to_owned(), decoded.clone())]);
@@ -398,8 +398,8 @@ fn pinned_quantified_iface_compat_fixtures_match_expected_matrix() {
         "mismatched quantified superclass head must fail type module contract"
     );
 
-    // Compiler mismatch on v53 reports compiler error, and malformed v53 fails without panicking.
-    let wrong_compiler = v53_text.replace(
+    // Compiler mismatch on v54 reports compiler error, and malformed v54 fails without panicking.
+    let wrong_compiler = v54_text.replace(
         &format!("\"compiler\": \"{}\"", crate::VERSION),
         "\"compiler\": \"0.0.1\"",
     );

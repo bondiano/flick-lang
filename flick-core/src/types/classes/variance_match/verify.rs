@@ -83,11 +83,13 @@ impl Checker<'_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 let stage_m = self.verify_stage_le(e1.as_deref(), &ca, e2.as_deref(), &cb);
@@ -258,17 +260,19 @@ impl Checker<'_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
-            ) => Type::Fun {
-                param: Box::new(self.meet_ty(p1, p2)?),
-                effects: self.join_effects(e1.as_deref(), e2.as_deref()).ok()?,
-                result: Box::new(self.join_ty(r1, r2)?),
-            },
+            ) => Type::fun(
+                self.meet_ty(p1, p2)?,
+                self.join_effects(e1.as_deref(), e2.as_deref()).ok()?,
+                self.join_ty(r1, r2)?,
+            ),
             (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
                 let mut out = Vec::with_capacity(xs.len());
                 for (x, y) in xs.iter().zip(ys) {
@@ -341,17 +345,19 @@ impl Checker<'_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
-            ) => Type::Fun {
-                param: Box::new(self.join_ty(p1, p2)?),
-                effects: self.meet_effects(e1.as_deref(), e2.as_deref()),
-                result: Box::new(self.meet_ty(r1, r2)?),
-            },
+            ) => Type::fun(
+                self.join_ty(p1, p2)?,
+                self.meet_effects(e1.as_deref(), e2.as_deref()),
+                self.meet_ty(r1, r2)?,
+            ),
             (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => {
                 let mut out = Vec::with_capacity(xs.len());
                 for (x, y) in xs.iter().zip(ys) {

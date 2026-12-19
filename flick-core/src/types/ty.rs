@@ -33,6 +33,8 @@ pub enum Type {
     /// `a -> b` when `effects` is `None`, `a ->{r; e} b` otherwise; an empty
     /// row never makes a runtime arrow pure.
     Fun {
+        #[serde(default, skip_serializing_if = "ParamName::is_none")]
+        param_name: ParamName,
         param: Box<Type>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         effects: Option<Box<Effects>>,
@@ -520,8 +522,18 @@ impl Type {
 
     pub fn pure_fun(param: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
+            result: Box::new(result),
+        }
+    }
+
+    pub fn fun(param: Type, effects: Option<Box<Effects>>, result: Type) -> Type {
+        Type::Fun {
+            param_name: ParamName::none(),
+            param: Box::new(param),
+            effects,
             result: Box::new(result),
         }
     }
@@ -566,6 +578,9 @@ impl Type {}
 
 mod elided;
 pub use elided::Elided;
+
+mod param_name;
+pub use param_name::ParamName;
 
 mod index;
 mod index_serde;

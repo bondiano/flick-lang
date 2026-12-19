@@ -467,6 +467,7 @@ fn mentions(t: &Type, names: &[String]) -> bool {
             param,
             effects,
             result,
+            ..
         } => {
             mentions(param, names)
                 || mentions(result, names)

@@ -93,7 +93,10 @@ impl<'a> Observer<'a, '_> {
                     else {
                         return Ok((descriptor, arguments));
                     };
-                    if *opaque || arguments.len() < params.len() || self.context.recursive.contains(&key) {
+                    if *opaque
+                        || arguments.len() < params.len()
+                        || self.context.recursive.contains(&key)
+                    {
                         return Ok((descriptor, arguments));
                     }
                     let frame = params
@@ -201,6 +204,7 @@ impl<'a> Observer<'a, '_> {
                     param,
                     effects,
                     result,
+                    ..
                 } => {
                     fun_args.push(self.wire_hint(
                         Descriptor {

@@ -227,10 +227,12 @@ pub(crate) fn subst_type(ty: &Type, subst: &BTreeMap<String, Type>) -> Type {
         Type::Var(name) => subst.get(name).cloned().unwrap_or_else(|| ty.clone()),
         Type::App { head, arg } => Type::app(subst_type(head, subst), subst_type(arg, subst)),
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(subst_type(param, subst)),
             effects: effects.clone(),
             result: Box::new(subst_type(result, subst)),

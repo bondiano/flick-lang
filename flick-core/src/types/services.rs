@@ -154,10 +154,12 @@ fn require(ty: Type, label: &str, service: &Type, never_suspends: bool) -> Type 
             body: Box::new(require(*body, label, service, never_suspends)),
         },
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name,
             param,
             effects: effects.map(|mut e| {
                 e.services = Type::Row(Row {

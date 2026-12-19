@@ -142,6 +142,7 @@ impl Matcher {
                 param,
                 effects,
                 result,
+                ..
             } => MType::Fun {
                 param: Box::new(self.lower_cand(param, false)),
                 effects: effects.as_ref().map(|e| {
@@ -209,6 +210,7 @@ impl Matcher {
                 param,
                 effects,
                 result,
+                ..
             } => MType::Fun {
                 param: Box::new(self.lower_query(param)),
                 effects: effects.as_ref().map(|e| {
