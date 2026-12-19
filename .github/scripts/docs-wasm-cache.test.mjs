@@ -200,41 +200,40 @@ test("wasm job caches docs/src/playground/wasm and skips build steps on hit", ()
   assert.doesNotMatch(steps[uploadIdx], /cache-hit != 'true'/, "upload-artifact must still run on cache hit");
 });
 
-test("build job restores playground and release WASM caches with matching keys before polling", () => {
-  const wasm = jobBlock(docsWorkflow, "wasm");
+test("the site build downloads both WASM artifacts from their cache directories", () => {
   const wasmRelease = jobBlock(docsWorkflow, "wasm-release");
   const build = jobBlock(docsWorkflow, "build");
-  const deploy = jobBlock(docsWorkflow, "deploy");
+  const site = stepByName(build, "Check and build the site");
+  assert.match(build, /needs:\s*\[wasm,\s*wasm-release\]/);
+  assert.match(jobBlock(docsWorkflow, "deploy"), /needs:\s*\[build,\s*examples\]/);
+  assert.match(wasmRelease, /tag:\s*\$\{\{ steps\.release-tag\.outputs\.tag \}\}/);
 
-  const wasmCacheKey = extractKey(stepByName(wasm, "Cache playground WASM"));
-  const buildWasmRestore = stepByName(build, "Restore cached playground WASM");
-  assert.match(buildWasmRestore, /uses:\s*actions\/cache\/restore@v6/);
-  assert.match(buildWasmRestore, /path:\s*docs\/src\/playground\/wasm/);
-  assert.equal(
-    extractKey(buildWasmRestore),
-    wasmCacheKey,
-    "build's playground WASM restore key must match wasm's cache key exactly",
-  );
-  assert.match(
-    stepByName(build, "Fetch the playground WASM"),
-    /if:\s*steps\.wasm-cache\.outputs\.cache-hit != 'true'/,
-  );
+  const releaseCache = stepByName(wasmRelease, "Cache release playground WASM");
+  assert.match(releaseCache, /uses:\s*actions\/cache@v6/);
+  assert.equal(extractKey(releaseCache), "release-wasm-${{ runner.os }}-${{ steps.release-tag.outputs.tag }}");
 
-  const releaseCacheKey = extractKey(stepByName(wasmRelease, "Cache release playground WASM"));
-  const buildReleaseRestore = stepByName(build, "Restore cached release playground WASM");
-  assert.match(buildReleaseRestore, /uses:\s*actions\/cache\/restore@v6/);
-  assert.match(buildReleaseRestore, /path:\s*docs\/public\/compiler\/release/);
-  assert.equal(
-    extractKey(buildReleaseRestore),
-    releaseCacheKey,
-    "build's release WASM restore key must match wasm-release's cache key exactly",
-  );
-  assert.match(
-    stepByName(build, "Fetch the release playground WASM"),
-    /if:\s*steps\.release-tag\.outputs\.tag != '' && steps\.release-cache\.outputs\.cache-hit != 'true'/,
-  );
+  for (const [producer, name, dir] of [
+    ["wasm", "playground-wasm", "docs/src/playground/wasm"],
+    ["wasm-release", "playground-release-wasm", "docs/public/compiler/release"],
+  ]) {
+    const job = jobBlock(docsWorkflow, producer);
+    const cache = producer === "wasm" ? stepByName(job, "Cache playground WASM") : releaseCache;
+    const upload = splitSteps(job).find((s) => s.includes("uses: actions/upload-artifact@"));
+    const download = splitSteps(build).find((s) => s.includes(`name: ${name}\n`));
+    assert.ok(upload && job.indexOf(upload) > job.indexOf(cache), `missing upload after cache for ${name}`);
+    assert.ok(download && build.indexOf(download) < build.indexOf(site), `missing download before site build for ${name}`);
+    assert.ok(upload.includes(`name: ${name}\n`));
+    assert.match(upload, /if-no-files-found:\s*error/);
+    assert.match(download, /uses:\s*actions\/download-artifact@/);
+    for (const step of [cache, upload, download]) {
+      assert.ok(step.includes(`path: ${dir}\n`), `expected ${dir} in step:\n${step}`);
+    }
 
-  assert.match(deploy, /needs:\s*\[build,\s*wasm,\s*wasm-release,\s*examples\]/);
+    // Always transfer a cache hit. Only the release bundle can be absent, when there is no tag.
+    const release = producer === "wasm-release";
+    assert.equal(upload.match(/^\s*if:\s*(.+)$/m)?.[1], release ? "steps.release-tag.outputs.tag != ''" : undefined);
+    assert.equal(download.match(/^\s*if:\s*(.+)$/m)?.[1], release ? "needs.wasm-release.outputs.tag != ''" : undefined);
+  }
 });
 
 test("playground WASM hashFiles key covers every crate, build script, package, and embedded input", () => {
