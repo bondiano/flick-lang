@@ -43,14 +43,14 @@ theorem alloc_preserves_flatSim {tagOfId : Nat → Nat} {shapeFields : Nat → O
     have hlt := hsim.domBound hp
     have hne : p ≠ hflat.nextPtr := Nat.ne_of_lt hlt
     simp [ρ', hne, hp]
-  have hi64 : ∀ {p rc n}, hflat.get p = some ⟨.i64, rc, .i64 n⟩ →
-      ∃ rc', hflat'.get p = some ⟨.i64, rc', .i64 n⟩ := by
-    intro p rc n hp
-    have hlt := hsim.flatBound hp
-    refine ⟨rc, ?_⟩
+  have hkeep : ∀ {p s}, hflat.get p = some s → hflat'.get p = some s := fun hp => by
     dsimp [hflat']
-    rw [FlatHeap.get_alloc_ne _ _ _ (Nat.ne_of_lt hlt)]
+    rw [FlatHeap.get_alloc_ne _ _ _ (Nat.ne_of_lt (hsim.flatBound hp))]
     exact hp
+  have hi64 : ∀ {p rc n}, hflat.get p = some ⟨.i64, rc, .i64 n⟩ →
+      ∃ rc', hflat'.get p = some ⟨.i64, rc', .i64 n⟩ := fun hp => ⟨_, hkeep hp⟩
+  have hcs : ∀ {p k rc l bs bx}, hflat.get p = some ⟨k, rc, .cStruct l bs bx⟩ →
+      ∃ rc', hflat'.get p = some ⟨k, rc', .cStruct l bs bx⟩ := fun hp => ⟨_, hkeep hp⟩
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro p₁ p₂ id h1 h2
     dsimp [ρ'] at h1 h2
@@ -104,7 +104,7 @@ theorem alloc_preserves_flatSim {tagOfId : Nat → Nat} {shapeFields : Nat → O
     · rw [Heap.get_alloc_ne _ _ hide] at he
       obtain ⟨p, s, hp, hfp, hrc, hslot⟩ := hsim.correspond he
       have hne : p ≠ hflat.nextPtr := Nat.ne_of_lt (hsim.flatBound hfp)
-      refine ⟨p, s, hext hp, ?_, hrc, slotSim_mono hext hi64 hslot⟩
+      refine ⟨p, s, hext hp, ?_, hrc, slotSim_mono hext hi64 hcs hslot⟩
       dsimp [hflat']
       rw [FlatHeap.get_alloc_ne _ _ _ hne]
       exact hfp
@@ -188,22 +188,11 @@ theorem incRc_preserves_flatSim {tagOfId : Nat → Nat}
     (hflat.incRc p).stringAllocs = hflat.stringAllocs := by
   refine ⟨?_, ?_⟩
   · have hi64 : ∀ {q rc n}, hflat.get q = some ⟨.i64, rc, .i64 n⟩ →
-        ∃ rc', (hflat.incRc p).get q = some ⟨.i64, rc', .i64 n⟩ := by
-      intro q rc n hq
-      dsimp [FlatHeap.incRc]
-      cases hgp : hflat.get p with
-      | none => exact ⟨rc, hq⟩
-      | some sp =>
-          by_cases hqp : q = p
-          · subst hqp
-            rw [hgp] at hq
-            injection hq with hq'
-            subst hq'
-            refine ⟨rc + 1, ?_⟩
-            rw [FlatHeap.get_set_self]
-          · refine ⟨rc, ?_⟩
-            rw [FlatHeap.get_set_ne _ _ hqp]
-            exact hq
+        ∃ rc', (hflat.incRc p).get q = some ⟨.i64, rc', .i64 n⟩ :=
+      fun hq => FlatHeap.get_incRc_keep hflat p hq
+    have hcs : ∀ {q k rc l bs bx}, hflat.get q = some ⟨k, rc, .cStruct l bs bx⟩ →
+        ∃ rc', (hflat.incRc p).get q = some ⟨k, rc', .cStruct l bs bx⟩ :=
+      fun hq => FlatHeap.get_incRc_keep hflat p hq
     refine ⟨hsim.mapInj, ?_, ?_, ?_, ?_, ?_⟩
     · intro q iq hq
       rw [FlatHeap.incRc_nextPtr]
@@ -245,7 +234,7 @@ theorem incRc_preserves_flatSim {tagOfId : Nat → Nat}
               cases hgp : hflat.get p with
               | none => exact hfq
               | some sp => rw [FlatHeap.get_set_ne _ _ hqp]; exact hfq
-            exact ⟨q, sq, hq, hfq', hrc, slotSim_mono (fun h => h) hi64 hsl⟩
+            exact ⟨q, sq, hq, hfq', hrc, slotSim_mono (fun h => h) hi64 hcs hsl⟩
       | some ei =>
           rw [hgi] at hje
           obtain ⟨p0, sp0, hp0, hfp0, hrc0, hsl0⟩ := hsim.correspond hgi
@@ -259,13 +248,13 @@ theorem incRc_preserves_flatSim {tagOfId : Nat → Nat}
             have hsetFlat : (hflat.incRc p0).get p0 = some { sp0 with rc := sp0.rc + 1 } := by
               simp [FlatHeap.incRc, hfp0, FlatHeap.get_set_self]
             refine ⟨p0, { sp0 with rc := sp0.rc + 1 }, hp, hsetFlat, by simp [hrc0], ?_⟩
-            exact slotSim_mono (fun h => h) hi64 hsl0
+            exact slotSim_mono (fun h => h) hi64 hcs hsl0
           · rw [Heap.get_set_ne _ _ hji] at hje
             obtain ⟨q, sq, hq, hfq, hrc, hsl⟩ := hsim.correspond hje
             have hqp : q ≠ p0 := fun h => hji (by rw [h] at hq; rw [hp] at hq; injection hq; exact Eq.symm ‹_›)
             have hfq' : (hflat.incRc p0).get q = some sq := by
               simp [FlatHeap.incRc, hfp0, FlatHeap.get_set_ne _ _ hqp, hfq]
-            exact ⟨q, sq, hq, hfq', hrc, slotSim_mono (fun h => h) hi64 hsl⟩
+            exact ⟨q, sq, hq, hfq', hrc, slotSim_mono (fun h => h) hi64 hcs hsl⟩
   · simp only [FlatHeap.incRc]
     cases hflat.get p <;> rfl
 

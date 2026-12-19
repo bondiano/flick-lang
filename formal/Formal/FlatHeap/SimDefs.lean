@@ -1,4 +1,4 @@
-import Formal.FlatHeap.Layout
+import Formal.FlatHeap.CStruct
 
 /-!
 # FlatHeap Simulation Relation Definitions & Map Lemmas (`Formal.FlatHeap.SimDefs`)
@@ -54,7 +54,18 @@ inductive ValSim (ρ : PtrMap) (tagOfId : Nat → Nat) (shapeFields : Nat → Op
   | obj {id : ObjId} {p : Nat} :
       ρ p = some id → ValSim ρ tagOfId shapeFields hflat (.obj id) (.ptr p)
 
-/-- Object-level simulation between a reference `HeapObj` and a flat `FlatSlot`. -/
+/-- Every field of a C struct payload reads back (`cField`) as a value related
+to the Reference field, and its box agrees with the struct's bytes. -/
+def CFieldsSim (ρ : PtrMap) (tagOfId : Nat → Nat) (shapeFields : Nat → Option (List Nat))
+    (hflat : FlatHeap) (lay : CLay) (bytes : List UInt8) (boxed : List FlatVal)
+    (fs : List Val) : Prop :=
+  All₂ (fun v i => ∃ fv, cField lay bytes boxed i = some fv ∧
+      ValSim ρ tagOfId shapeFields hflat v fv ∧ CBoxedAgrees hflat lay bytes boxed i)
+    fs (List.range boxed.length)
+
+/-- Object-level simulation between a reference `HeapObj` and a flat `FlatSlot`.
+A C struct has cell semantics: the Reference keeps an ordinary tagged cell
+(without a cell layout) or record for it. -/
 def SlotSim (ρ : PtrMap) (tagOfId : Nat → Nat) (shapeFields : Nat → Option (List Nat))
     (hflat : FlatHeap) (obj : HeapObj) (slot : FlatSlot) : Prop :=
   match obj, slot.payload with
@@ -71,6 +82,14 @@ def SlotSim (ρ : PtrMap) (tagOfId : Nat → Nat) (shapeFields : Nat → Option 
       All₂ (ValSim ρ tagOfId shapeFields hflat) cs fcs
   | .reuseToken rk cap lay, .reuseToken frk fcap flay =>
       slot.kind = .reuseToken ∧ rk = frk ∧ cap = fcap ∧ lay = flay
+  | .tagged tag ord fs lay, .cStruct cl bytes boxed =>
+      slot.kind = .tagged ∧ (∃ tid, cl.kind = .tagged tid ∧ tagOfId tid = tag) ∧
+      ord = fs.length ∧ lay = none ∧ CFieldsSim ρ tagOfId shapeFields hflat cl bytes boxed fs
+  | .record rfs, .cStruct cl bytes boxed =>
+      slot.kind = .record ∧
+      (∃ sid, (cl.kind = .record sid ∨ cl.kind = .taggedRecord sid) ∧
+        shapeFields sid = some (rfs.map Prod.fst)) ∧
+      CFieldsSim ρ tagOfId shapeFields hflat cl bytes boxed (rfs.map Prod.snd)
   | o, .cold co => slot.kind = .cold ∧ o = co
   | _, _ => False
 
@@ -139,12 +158,28 @@ theorem forall₂_record_mono {tagOfId : Nat → Nat}
   intro rfs zipped h
   exact h.imp (fun hab => ⟨hab.1, valSim_mono hext hi64 hab.2⟩)
 
-/-- Object-level simulation is monotone under pointer/i64 extension. -/
+theorem cFieldsSim_mono {tagOfId : Nat → Nat} {shapeFields : Nat → Option (List Nat)}
+    {ρ ρ' : PtrMap} {hflat hflat' : FlatHeap}
+    (hext : ∀ {p id}, ρ p = some id → ρ' p = some id)
+    (hi64 : ∀ {p rc n}, hflat.get p = some ⟨.i64, rc, .i64 n⟩ →
+      ∃ rc', hflat'.get p = some ⟨.i64, rc', .i64 n⟩)
+    (hcs : ∀ {p k rc l bs bx}, hflat.get p = some ⟨k, rc, .cStruct l bs bx⟩ →
+      ∃ rc', hflat'.get p = some ⟨k, rc', .cStruct l bs bx⟩)
+    {lay : CLay} {bytes : List UInt8} {boxed : List FlatVal} {fs : List Val}
+    (h : CFieldsSim ρ tagOfId shapeFields hflat lay bytes boxed fs) :
+    CFieldsSim ρ' tagOfId shapeFields hflat' lay bytes boxed fs :=
+  h.imp fun ⟨fv, hf, hv, ha⟩ => ⟨fv, hf, valSim_mono hext hi64 hv, cBoxedAgrees_mono hi64 hcs ha⟩
+
+/-- Object-level simulation is monotone under pointer extension that keeps
+boxed `i64` cells and C struct payloads (a C struct's boxes are checked
+against its bytes). -/
 theorem slotSim_mono {tagOfId : Nat → Nat} {shapeFields : Nat → Option (List Nat)}
     {ρ ρ' : PtrMap} {hflat hflat' : FlatHeap}
     (hext : ∀ {p id}, ρ p = some id → ρ' p = some id)
     (hi64 : ∀ {p rc n}, hflat.get p = some ⟨.i64, rc, .i64 n⟩ →
       ∃ rc', hflat'.get p = some ⟨.i64, rc', .i64 n⟩)
+    (hcs : ∀ {p k rc l bs bx}, hflat.get p = some ⟨k, rc, .cStruct l bs bx⟩ →
+      ∃ rc', hflat'.get p = some ⟨k, rc', .cStruct l bs bx⟩)
     {obj : HeapObj} {slot : FlatSlot}
     (h : SlotSim ρ tagOfId shapeFields hflat obj slot) :
     SlotSim ρ' tagOfId shapeFields hflat' obj slot := by
@@ -152,8 +187,12 @@ theorem slotSim_mono {tagOfId : Nat → Nat} {shapeFields : Nat → Option (List
   all_goals try exact h
   · obtain ⟨hk, htid, hord, hlay, hfs⟩ := h
     exact ⟨hk, htid, hord, hlay, forall₂_valSim_mono hext hi64 hfs⟩
+  · obtain ⟨hk, htid, hord, hlay, hfs⟩ := h
+    exact ⟨hk, htid, hord, hlay, cFieldsSim_mono hext hi64 hcs hfs⟩
   · obtain ⟨hk, fids, hsh, hlen, hzip⟩ := h
     exact ⟨hk, fids, hsh, hlen, forall₂_record_mono hext hi64 hzip⟩
+  · obtain ⟨hk, hsid, hfs⟩ := h
+    exact ⟨hk, hsid, cFieldsSim_mono hext hi64 hcs hfs⟩
   · obtain ⟨hk, hcd, hcs⟩ := h
     exact ⟨hk, hcd, forall₂_valSim_mono hext hi64 hcs⟩
 
@@ -241,6 +280,20 @@ theorem FlatHeap.get_set_self (h : FlatHeap) (p : Nat) (s : FlatSlot) :
 theorem FlatHeap.get_set_ne (h : FlatHeap) {p q : Nat} (s : FlatSlot) (hne : q ≠ p) :
     (h.set p s).get q = h.get q := by
   simp [FlatHeap.set, FlatHeap.get, flat_find?_set_ne _ _ hne]
+
+/-- `incRc` keeps every slot's kind and payload. -/
+theorem FlatHeap.get_incRc_keep (h : FlatHeap) (p : Nat) {q : Nat} {s : FlatSlot}
+    (hq : h.get q = some s) : ∃ rc', (h.incRc p).get q = some { s with rc := rc' } := by
+  unfold FlatHeap.incRc
+  cases hgp : h.get p with
+  | none => exact ⟨s.rc, hq⟩
+  | some sp =>
+      by_cases hqp : q = p
+      · subst hqp
+        rw [hgp] at hq
+        cases hq
+        exact ⟨_, FlatHeap.get_set_self _ _ _⟩
+      · exact ⟨s.rc, by rw [FlatHeap.get_set_ne _ _ hqp]; exact hq⟩
 
 theorem Heap.get_set_self (h : Heap) (id : ObjId) (e : HeapEntry) :
     (h.set id e).get id = some e := by
