@@ -181,6 +181,7 @@ func SqlRawQuery(pieces, decoder Value) Value {
 
 // sqlOIDs are the type OIDs each kind accepts.
 var sqlOIDs = map[string][]uint32{
+	"int":         {21, 23, 26},
 	"number":      {21, 23, 26, 700, 701},
 	"bigint":      {20},
 	"numeric":     {1700},
@@ -215,6 +216,12 @@ type sqlColumn struct {
 func encodeKind(kind string, v Value) (*string, string) {
 	text := func(s string) (*string, string) { return &s, "" }
 	switch kind {
+	case "int":
+		n, ok := v.(int32)
+		if !ok {
+			return nil, StringFromAny(v) + " is not an Int"
+		}
+		return text(strconv.FormatInt(int64(n), 10))
 	case "number":
 		x, ok := number(v)
 		if !ok || math.IsNaN(x) || math.IsInf(x, 0) {
@@ -254,6 +261,15 @@ var sqlInteger = lazyRegexp{pattern: `^-?\d+$`}
 // decodeKind is a value of a kind read from its text.
 func decodeKind(kind, text string) (Value, string) {
 	switch kind {
+	case "int":
+		if !sqlInteger.re().MatchString(text) {
+			return nil, text + " is not an Int"
+		}
+		n, err := strconv.ParseInt(text, 10, 32)
+		if err != nil {
+			return nil, text + " is not an Int"
+		}
+		return int32(n), ""
 	case "number":
 		x, ok := pgNumber(text)
 		if !ok {
