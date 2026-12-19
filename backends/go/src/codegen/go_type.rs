@@ -3,10 +3,10 @@
 //! value structs, concrete tuple value structs, and closed ADT structs / pointers.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, Lang, Module, TypeDecl, TypeInterner, TypeRef};
+use flick_ir::{IrType, ItemKind, Lang, Module, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
@@ -106,6 +106,10 @@ pub(crate) struct TypeDeclInfo<'a> {
     pub(super) decl: &'a TypeDecl,
     pub(super) own: bool,
     pub(super) package: Option<&'a str>,
+    /// Whether the module omitted constructors for this declared ADT (e.g.
+    /// `@native when go`), so runtime values use an opaque Go runtime type
+    /// instead of compiled Flick ADT structs.
+    pub(super) native_repr: bool,
 }
 
 /// Type declarations indexed by `(module, type_name)`.
@@ -115,12 +119,23 @@ pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> Typ
     let mut out = HashMap::new();
     for (is_own, slice) in [(true, own), (false, builtins)] {
         for m in slice {
+            let lowered_ctor_types: HashSet<&str> = m
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Constructor(c) => Some(c.ty.as_str()),
+                    _ => None,
+                })
+                .collect();
             for decl in &m.types {
+                let native_repr = !decl.constructors.is_empty()
+                    && !lowered_ctor_types.contains(decl.name.as_str());
                 out.entry((m.name.as_str(), decl.name.as_str()))
                     .or_insert(TypeDeclInfo {
                         decl,
                         own: is_own,
                         package: m.package.as_deref(),
+                        native_repr,
                     });
             }
         }
@@ -229,10 +244,11 @@ impl GoType {
 
     pub(super) fn contains_value(&self) -> bool {
         match self {
-            GoType::Scalar(_) | GoType::Ordering | GoType::Adt(_) => false,
+            GoType::Scalar(_) | GoType::Ordering => false,
             GoType::Fun(_) => true,
             GoType::Opt(r) => r.contains_value(),
             GoType::Record(r) => r.contains_value(),
+            GoType::Adt(a) => a.contains_value(),
             GoType::Tuple(t) => t.contains_value(),
             GoType::List(elem) => elem.contains_value(),
         }

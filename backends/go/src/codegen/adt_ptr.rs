@@ -30,6 +30,8 @@ pub(super) struct PtrAdtEntry {
 #[derive(Debug, Clone)]
 pub(super) struct PtrAdtGroup {
     pub(super) entries: Vec<PtrAdtEntry>,
+    /// Cycle-free reachability of boxed `flickrt.Value` slots per entry.
+    pub(super) has_value: Vec<bool>,
 }
 
 pub(super) fn attach_group_adt(adt: &mut AdtShape, group: &Arc<PtrAdtGroup>) {
@@ -45,6 +47,28 @@ pub(super) fn attach_group_adt(adt: &mut AdtShape, group: &Arc<PtrAdtGroup>) {
             adt.slots.clone_from(&entry.slots);
         }
         adt.group = Some(Arc::clone(group));
+        return;
+    }
+    if !adt.is_pointer() || adt.group.is_none() {
+        for slot in &mut adt.slots {
+            attach_group_adt_slot(slot, group);
+        }
+        for variant in &mut adt.variants {
+            for field in &mut variant.fields {
+                attach_group_adt_slot(&mut field.slot, group);
+            }
+        }
+    }
+}
+
+fn attach_group_adt_slot(slot: &mut AdtSlot, group: &Arc<PtrAdtGroup>) {
+    match slot {
+        AdtSlot::Adt(adt) => attach_group_adt(adt, group),
+        AdtSlot::Record(rec) => attach_group_record(rec, group),
+        AdtSlot::Tuple(tup) => attach_group_tuple(tup, group),
+        AdtSlot::Opt(opt) => attach_group_opt(opt, group),
+        AdtSlot::List(elem) => attach_group_go_type(elem, group),
+        AdtSlot::Value | AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => {}
     }
 }
 
@@ -79,7 +103,7 @@ fn attach_group_tuple(tup: &mut TupleShape, group: &Arc<PtrAdtGroup>) {
             TupleSlot::Tuple(inner) => attach_group_tuple(inner, group),
             TupleSlot::Opt(opt) => attach_group_opt(opt, group),
             TupleSlot::List(elem) => attach_group_go_type(elem, group),
-            TupleSlot::Scalar(_) | TupleSlot::Ordering => {}
+            TupleSlot::Value | TupleSlot::Scalar(_) | TupleSlot::Ordering => {}
         }
     }
 }
@@ -241,8 +265,114 @@ impl TlsBuilderGuard {
         PTR_BUILDER.with(|cell| {
             let builder = cell.borrow_mut().take()?;
             let entries: Option<Vec<PtrAdtEntry>> = builder.entries.into_iter().collect();
-            entries.map(|entries| Arc::new(PtrAdtGroup { entries }))
+            entries.map(|entries| {
+                let has_value = compute_group_has_value(&entries);
+                Arc::new(PtrAdtGroup { entries, has_value })
+            })
         })
+    }
+}
+
+fn compute_group_has_value(entries: &[PtrAdtEntry]) -> Vec<bool> {
+    let mut has_value = vec![false; entries.len()];
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for (i, entry) in entries.iter().enumerate() {
+            if !has_value[i]
+                && entry
+                    .slots
+                    .iter()
+                    .any(|s| adt_slot_has_value(s, entries, &has_value))
+            {
+                has_value[i] = true;
+                changed = true;
+            }
+        }
+    }
+    has_value
+}
+
+fn adt_shape_has_value(adt: &AdtShape, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    if adt.group.is_some() {
+        return adt.contains_value();
+    }
+    if adt.is_pointer()
+        && let Some(entry) = entries.get(adt.group_index)
+        && entry.module == adt.module
+        && entry.name == adt.name
+        && entry.repr == adt.repr
+    {
+        return has_value[adt.group_index];
+    }
+    adt.slots
+        .iter()
+        .any(|s| adt_slot_has_value(s, entries, has_value))
+}
+
+fn adt_slot_has_value(slot: &AdtSlot, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    match slot {
+        AdtSlot::Value => true,
+        AdtSlot::Scalar(_) | AdtSlot::Ordering | AdtSlot::Unit => false,
+        AdtSlot::Adt(a) => adt_shape_has_value(a, entries, has_value),
+        AdtSlot::Record(r) => record_has_value(r, entries, has_value),
+        AdtSlot::Tuple(t) => tuple_has_value(t, entries, has_value),
+        AdtSlot::Opt(o) => opt_has_value(o, entries, has_value),
+        AdtSlot::List(elem) => go_type_has_value(elem, entries, has_value),
+    }
+}
+
+fn record_has_value(rec: &RecordShape, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    rec.fields.iter().any(|(_, s)| match s {
+        RecordSlot::Value => true,
+        RecordSlot::Scalar(_) | RecordSlot::Ordering => false,
+        RecordSlot::Adt(a) => adt_shape_has_value(a, entries, has_value),
+        RecordSlot::Record(r) => record_has_value(r, entries, has_value),
+        RecordSlot::Tuple(t) => tuple_has_value(t, entries, has_value),
+        RecordSlot::List(elem) => go_type_has_value(elem, entries, has_value),
+    })
+}
+
+fn tuple_has_value(tup: &TupleShape, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    tup.fields.iter().any(|s| match s {
+        TupleSlot::Value => true,
+        TupleSlot::Scalar(_) | TupleSlot::Ordering => false,
+        TupleSlot::Adt(a) => adt_shape_has_value(a, entries, has_value),
+        TupleSlot::Record(r) => record_has_value(r, entries, has_value),
+        TupleSlot::Tuple(t) => tuple_has_value(t, entries, has_value),
+        TupleSlot::Opt(o) => opt_has_value(o, entries, has_value),
+        TupleSlot::List(elem) => go_type_has_value(elem, entries, has_value),
+    })
+}
+
+fn opt_has_value(opt: &OptRepr, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    match opt {
+        OptRepr::RefSentinel | OptRepr::Flag(OptPayload::Value) => true,
+        OptRepr::BoolSentinel
+        | OptRepr::Flag(
+            OptPayload::Int
+            | OptPayload::Float
+            | OptPayload::String
+            | OptPayload::BigInt
+            | OptPayload::Ordering,
+        ) => false,
+        OptRepr::Flag(OptPayload::Adt(a)) => adt_shape_has_value(a, entries, has_value),
+        OptRepr::Flag(OptPayload::Record(r)) => record_has_value(r, entries, has_value),
+        OptRepr::Flag(OptPayload::Tuple(t)) => tuple_has_value(t, entries, has_value),
+        OptRepr::Flag(OptPayload::List(elem)) => go_type_has_value(elem, entries, has_value),
+        OptRepr::Flag(OptPayload::Nested(inner)) => opt_has_value(inner, entries, has_value),
+    }
+}
+
+fn go_type_has_value(gt: &GoType, entries: &[PtrAdtEntry], has_value: &[bool]) -> bool {
+    match gt {
+        GoType::Scalar(_) | GoType::Ordering => false,
+        GoType::Fun(_) => true,
+        GoType::Adt(a) => adt_shape_has_value(a, entries, has_value),
+        GoType::Record(r) => record_has_value(r, entries, has_value),
+        GoType::Tuple(t) => tuple_has_value(t, entries, has_value),
+        GoType::Opt(o) => opt_has_value(o, entries, has_value),
+        GoType::List(elem) => go_type_has_value(elem, entries, has_value),
     }
 }
 
@@ -354,7 +484,7 @@ impl AdtShape {
                     key: (module.to_owned(), name.to_owned()),
                 };
                 let (variants, slots) = Self::build_variants(
-                    lang, decls, module, name, decl, package, is_result, repr, args, depth,
+                    lang, decls, module, name, decl, package, is_result, args, depth,
                 )?;
                 let entry = PtrAdtEntry {
                     module: module.to_owned(),

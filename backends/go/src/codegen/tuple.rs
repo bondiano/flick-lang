@@ -1,7 +1,6 @@
 //! Concrete tuple value structs (`Tup_...`) and typed `Prelude.Ordering`
 //! (`int8`: `-1` for `LT`, `0` for `EQ`, `1` for `GT`) on Go typed paths.
 
-use std::collections::HashSet;
 use std::fmt::Write;
 
 use flick_backend_support::Known;
@@ -13,6 +12,7 @@ use super::arith::Native;
 use super::go_type::{GoType, MAX_LAYOUT_DEPTH, OptRepr, TypeDecls, unfold_head};
 use super::layout::call;
 use super::record::RecordShape;
+pub(super) use super::tuple_subst::{could_be_go_type_under_subst, reaches_recursive_alias};
 
 /// Maximum estimated 64-bit Go struct size (in bytes) for passing a tuple by value.
 const MAX_TUPLE_BYTES: usize = 128;
@@ -66,9 +66,10 @@ pub(super) fn ord_con_of(lang: &Known, c: &Constructor) -> Option<OrdCon> {
     }
 }
 
-/// One typed element slot in a concrete `TupleShape`.
+/// One element slot in a concrete `TupleShape` (including boxed `flickrt.Value`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(super) enum TupleSlot {
+    Value,
     Scalar(Native),
     Ordering,
     Opt(OptRepr),
@@ -85,15 +86,23 @@ impl TupleSlot {
         ty: &IrType,
         depth: usize,
     ) -> Option<TupleSlot> {
-        if depth > MAX_LAYOUT_DEPTH {
+        if depth + 1 > MAX_LAYOUT_DEPTH {
             return None;
         }
         let unfolded = unfold_head(decls, ty).ok()?;
         match &*unfolded {
-            IrType::Tuple(_) => TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-                .map(|t| TupleSlot::Tuple(Box::new(t))),
+            IrType::Tuple(items) => {
+                if let Some(t) = TupleShape::of_depth(lang, decls, Some(&unfolded), depth + 1) {
+                    return Some(TupleSlot::Tuple(Box::new(t)));
+                }
+                if TupleShape::could_be_tuple_under_subst(lang, decls, items, depth + 1) {
+                    return None;
+                }
+                Some(TupleSlot::Value)
+            }
             IrType::Record { .. } => RecordShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
                 .map(TupleSlot::Record),
+            IrType::Fun { .. } => Some(TupleSlot::Value),
             IrType::Named { module, name, args } => {
                 if args.is_empty() && is_ordering_type(lang, module, name) {
                     return Some(TupleSlot::Ordering);
@@ -106,25 +115,42 @@ impl TupleSlot {
                         .map(TupleSlot::Opt);
                 }
                 if lang.is(Lang::List, module, name) {
-                    return match super::list_typed::list_of_depth(lang, decls, &unfolded, depth + 1)
+                    if args.len() != 1 {
+                        return None;
+                    }
+                    if let Some(GoType::List(elem)) =
+                        super::list_typed::list_of_depth(lang, decls, &unfolded, depth + 1)
                     {
-                        Some(GoType::List(elem)) => Some(TupleSlot::List(elem)),
-                        _ => None,
-                    };
+                        return Some(TupleSlot::List(elem));
+                    }
+                    if could_be_go_type_under_subst(lang, decls, &args[0], depth + 1) {
+                        return None;
+                    }
+                    return Some(TupleSlot::Value);
                 }
-                AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
-                    .map(|a| TupleSlot::Adt(Box::new(a)))
+                if lang.is(Lang::Errors, module, name)
+                    || lang.is(Lang::ServiceImpl, module, name)
+                    || lang.is(Lang::Field, module, name)
+                {
+                    return None;
+                }
+                if let Some(a) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1) {
+                    return Some(TupleSlot::Adt(Box::new(a)));
+                }
+                if AdtShape::could_be_adt_under_subst(lang, decls, &unfolded) {
+                    return None;
+                }
+                Some(TupleSlot::Value)
             }
-            IrType::Var(_)
-            | IrType::App { .. }
-            | IrType::Fun { .. }
-            | IrType::Forall { .. }
-            | IrType::Exists { .. } => None,
+            IrType::Var(_) | IrType::App { .. } | IrType::Forall { .. } | IrType::Exists { .. } => {
+                None
+            }
         }
     }
 
     pub(super) fn go_type(&self) -> String {
         match self {
+            TupleSlot::Value => "flickrt.Value".to_owned(),
             TupleSlot::Scalar(n) => n.go().to_owned(),
             TupleSlot::Ordering => "int8".to_owned(),
             TupleSlot::Opt(r) => r.go_type(),
@@ -135,23 +161,26 @@ impl TupleSlot {
         }
     }
 
-    pub(super) fn to_go_type(&self) -> GoType {
+    pub(super) fn to_go_type(&self) -> Option<GoType> {
         match self {
-            TupleSlot::Scalar(n) => GoType::Scalar(*n),
-            TupleSlot::Ordering => GoType::Ordering,
-            TupleSlot::Opt(r) => GoType::Opt(r.clone()),
-            TupleSlot::Record(r) => GoType::Record(r.clone()),
-            TupleSlot::Adt(a) => GoType::Adt((**a).clone()),
-            TupleSlot::Tuple(t) => GoType::Tuple((**t).clone()),
-            TupleSlot::List(elem) => GoType::List(elem.clone()),
+            TupleSlot::Value => None,
+            TupleSlot::Scalar(n) => Some(GoType::Scalar(*n)),
+            TupleSlot::Ordering => Some(GoType::Ordering),
+            TupleSlot::Opt(r) => Some(GoType::Opt(r.clone())),
+            TupleSlot::Record(r) => Some(GoType::Record(r.clone())),
+            TupleSlot::Adt(a) => Some(GoType::Adt((**a).clone())),
+            TupleSlot::Tuple(t) => Some(GoType::Tuple((**t).clone())),
+            TupleSlot::List(elem) => Some(GoType::List(elem.clone())),
         }
     }
 
     pub(super) fn contains_value(&self) -> bool {
         match self {
-            TupleSlot::Scalar(_) | TupleSlot::Ordering | TupleSlot::Adt(_) => false,
+            TupleSlot::Value => true,
+            TupleSlot::Scalar(_) | TupleSlot::Ordering => false,
             TupleSlot::Opt(r) => r.contains_value(),
             TupleSlot::Record(r) => r.contains_value(),
+            TupleSlot::Adt(a) => a.contains_value(),
             TupleSlot::Tuple(t) => t.contains_value(),
             TupleSlot::List(elem) => elem.contains_value(),
         }
@@ -159,7 +188,9 @@ impl TupleSlot {
 
     pub(super) fn has_pointers(&self) -> bool {
         match self {
-            TupleSlot::Scalar(Native::String | Native::BigInt) | TupleSlot::List(_) => true,
+            TupleSlot::Value
+            | TupleSlot::Scalar(Native::String | Native::BigInt)
+            | TupleSlot::List(_) => true,
             TupleSlot::Scalar(_) | TupleSlot::Ordering => false,
             TupleSlot::Opt(r) => r.has_pointers(),
             TupleSlot::Record(r) => r.has_pointers(),
@@ -170,6 +201,7 @@ impl TupleSlot {
 
     pub(super) fn size_align(&self) -> (usize, usize) {
         match self {
+            TupleSlot::Value => (16, 8),
             TupleSlot::Scalar(n) => native_size_align(*n),
             TupleSlot::Ordering => (1, 1),
             TupleSlot::Opt(r) => r.size_align(),
@@ -181,6 +213,9 @@ impl TupleSlot {
     }
 
     pub(super) fn layout_rank(&self) -> u8 {
+        if matches!(self, TupleSlot::Value) {
+            return 0;
+        }
         if self.has_pointers() {
             return 1;
         }
@@ -194,7 +229,8 @@ impl TupleSlot {
 
     pub(super) fn is_go_comparable(&self) -> bool {
         match self {
-            TupleSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt)
+            TupleSlot::Value
+            | TupleSlot::Scalar(Native::Float | Native::Float32 | Native::BigInt)
             | TupleSlot::List(_) => false,
             TupleSlot::Scalar(_) | TupleSlot::Ordering => true,
             TupleSlot::Opt(r) => r.is_go_comparable(),
@@ -206,6 +242,7 @@ impl TupleSlot {
 
     fn short_tag(&self) -> &'static str {
         match self {
+            TupleSlot::Value => "val",
             TupleSlot::Scalar(Native::Int) => "i32",
             TupleSlot::Scalar(Native::Float) => "f64",
             TupleSlot::Scalar(Native::Bool) => "b",
@@ -230,6 +267,7 @@ impl TupleSlot {
 
     fn feed_hash(&self, feed: &mut impl FnMut(&[u8])) {
         match self {
+            TupleSlot::Value => feed(&[0]),
             TupleSlot::Scalar(n) => feed(&[1, *n as u8]),
             TupleSlot::Ordering => feed(&[2]),
             TupleSlot::Opt(r) => {
@@ -401,7 +439,7 @@ impl TupleShape {
     }
 
     pub(super) fn field_go_type(&self, idx: usize) -> Option<GoType> {
-        self.fields.get(idx).map(TupleSlot::to_go_type)
+        self.fields.get(idx).and_then(TupleSlot::to_go_type)
     }
 
     pub(super) fn box_doc<'a>(&self, a: &'a DocumentArena<'a>, v: Document<'a>) -> Document<'a> {
@@ -424,115 +462,4 @@ impl TupleShape {
             call(a, a.alloc_str(&self.eq_fn()), [lhs, rhs])
         }
     }
-}
-
-pub(super) fn could_be_go_type_under_subst(
-    lang: &Known,
-    decls: &TypeDecls,
-    ty: &IrType,
-    depth: usize,
-) -> bool {
-    if depth > MAX_LAYOUT_DEPTH {
-        return true;
-    }
-    let Ok(unfolded) = unfold_head(decls, ty) else {
-        return true;
-    };
-    match &*unfolded {
-        IrType::Var(_) | IrType::App { .. } | IrType::Exists { .. } | IrType::Record { .. } => true,
-        IrType::Forall { constraints, .. } => constraints.is_empty(),
-        IrType::Fun { .. } => false,
-        IrType::Tuple(items) => TupleShape::could_be_tuple_under_subst(lang, decls, items, depth),
-        IrType::Named { module, name, args } => {
-            lang.is(Lang::Option, module, name)
-                || lang.is(Lang::Field, module, name)
-                || (lang.is(Lang::List, module, name)
-                    && args.len() == 1
-                    && (GoType::of_depth(lang, decls, Some(&args[0]), depth + 1).is_some()
-                        || could_be_go_type_under_subst(lang, decls, &args[0], depth + 1)))
-                || AdtShape::could_be_adt_under_subst(lang, decls, &unfolded)
-        }
-    }
-}
-
-pub(super) fn reaches_recursive_alias(decls: &TypeDecls<'_>, ty: &IrType) -> bool {
-    fn is_rec_alias(decls: &TypeDecls<'_>, m: &str, n: &str) -> bool {
-        fn walk(
-            decls: &TypeDecls<'_>,
-            t: &IrType,
-            target: (&str, &str),
-            seen: &mut HashSet<(String, String)>,
-        ) -> bool {
-            match t {
-                IrType::Named { module, name, args } => {
-                    if module == target.0 && name == target.1 {
-                        return true;
-                    }
-                    if args.iter().any(|a| walk(decls, a, target, seen)) {
-                        return true;
-                    }
-                    let Some(alias) = decls
-                        .get(&(module.as_str(), name.as_str()))
-                        .and_then(|info| info.decl.alias.as_deref())
-                    else {
-                        return false;
-                    };
-                    seen.insert((module.clone(), name.clone())) && walk(decls, alias, target, seen)
-                }
-                IrType::Var(_) => false,
-                IrType::App { head, args } => {
-                    walk(decls, head, target, seen)
-                        || args.iter().any(|a| walk(decls, a, target, seen))
-                }
-                IrType::Fun { param, result, .. } => {
-                    walk(decls, param, target, seen) || walk(decls, result, target, seen)
-                }
-                IrType::Tuple(items) => items.iter().any(|x| walk(decls, x, target, seen)),
-                IrType::Record { fields, .. } => {
-                    fields.iter().any(|(_, x)| walk(decls, x, target, seen))
-                }
-                IrType::Forall { body, .. } => walk(decls, body, target, seen),
-                IrType::Exists { contract, body, .. } => {
-                    walk(decls, contract, target, seen) || walk(decls, body, target, seen)
-                }
-            }
-        }
-        decls
-            .get(&(m, n))
-            .and_then(|info| info.decl.alias.as_deref())
-            .is_some_and(|alias| walk(decls, alias, (m, n), &mut HashSet::new()))
-    }
-
-    fn scan(decls: &TypeDecls<'_>, t: &IrType, visited: &mut HashSet<(String, String)>) -> bool {
-        match t {
-            IrType::Named { module, name, args } => {
-                if is_rec_alias(decls, module, name) || args.iter().any(|a| scan(decls, a, visited))
-                {
-                    return true;
-                }
-                let Some(alias) = decls
-                    .get(&(module.as_str(), name.as_str()))
-                    .and_then(|info| info.decl.alias.as_deref())
-                else {
-                    return false;
-                };
-                visited.insert((module.clone(), name.clone())) && scan(decls, alias, visited)
-            }
-            IrType::Var(_) => false,
-            IrType::App { head, args } => {
-                scan(decls, head, visited) || args.iter().any(|a| scan(decls, a, visited))
-            }
-            IrType::Fun { param, result, .. } => {
-                scan(decls, param, visited) || scan(decls, result, visited)
-            }
-            IrType::Tuple(items) => items.iter().any(|x| scan(decls, x, visited)),
-            IrType::Record { fields, .. } => fields.iter().any(|(_, x)| scan(decls, x, visited)),
-            IrType::Forall { body, .. } => scan(decls, body, visited),
-            IrType::Exists { contract, body, .. } => {
-                scan(decls, contract, visited) || scan(decls, body, visited)
-            }
-        }
-    }
-
-    scan(decls, ty, &mut HashSet::new())
 }

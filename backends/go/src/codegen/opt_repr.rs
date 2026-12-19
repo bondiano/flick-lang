@@ -222,6 +222,8 @@ impl OptRepr {
                 }
                 if let Some(adt) = AdtShape::of_depth(lang, decls, Some(&unfolded), depth + 1)
                     && adt.is_pointer()
+                    && (!adt.parameterized
+                        || super::adt_gen::is_recursive_decl(decls, module, name))
                 {
                     return Some(OptRepr::Flag(OptPayload::Adt(Box::new(adt))));
                 }
@@ -300,9 +302,9 @@ impl OptRepr {
                 | OptPayload::Float
                 | OptPayload::String
                 | OptPayload::BigInt
-                | OptPayload::Ordering
-                | OptPayload::Adt(_),
+                | OptPayload::Ordering,
             ) => false,
+            OptRepr::Flag(OptPayload::Adt(a)) => a.contains_value(),
             OptRepr::Flag(OptPayload::Record(r)) => r.contains_value(),
             OptRepr::Flag(OptPayload::Tuple(t)) => t.contains_value(),
             OptRepr::Flag(OptPayload::List(elem)) => elem.contains_value(),

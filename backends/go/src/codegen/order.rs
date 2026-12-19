@@ -409,7 +409,9 @@ fn close_tuples(ts: &mut TypeShapes) -> bool {
     for (tup, ops) in snapshot {
         let eq_w = ops.has(AdtOps::EQ_WITH);
         for slot in &tup.fields {
-            changed |= close_go_type(ts, &slot.to_go_type(), ops, eq_w);
+            if let Some(gt) = slot.to_go_type() {
+                changed |= close_go_type(ts, &gt, ops, eq_w);
+            }
         }
     }
     changed
