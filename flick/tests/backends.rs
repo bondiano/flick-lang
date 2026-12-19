@@ -1,5 +1,8 @@
 //! A backend package selection takes effect before any old output is restored.
 
+#[cfg(feature = "wasm-backends")]
+#[path = "backends/arena_locations.rs"]
+mod arena_locations;
 mod common;
 #[cfg(feature = "wasm-backends")]
 #[path = "backends/deep.rs"]
