@@ -8,10 +8,10 @@ use flick_vm_engine::native::region::CompiledRegionModule;
 pub use flick_vm_engine::{
     DEFAULT_SAMPLE_INTERVAL, DisasmFunction, DisasmGlobal, DisasmInstr, DisasmOp, DisasmPools,
     DisasmScope, DisasmStats, DisasmView, DiscoveredTest, EngineMetrics, MAX_SPEC_FUNCTIONS,
-    OnlyMode, PrepareError, PrepareOpts, Prepared, PreparedStats, ProfileData, ProfileFrame,
-    RunStats, TestCaseResult, TestRunOptions, TestRunOutcome, TranslationCertificate, block_table,
-    disassemble, format_forbid_only, inspect_disassembly, opcode, opcode_meta, profile,
-    render_lean_certificates, session_step, stepper, translation_certificate,
+    MAX_SYNTH_FUNCTIONS, OnlyMode, PrepareError, PrepareOpts, Prepared, PreparedStats, ProfileData,
+    ProfileFrame, RunStats, TestCaseResult, TestRunOptions, TestRunOutcome, TranslationCertificate,
+    block_table, disassemble, format_forbid_only, inspect_disassembly, opcode, opcode_meta,
+    profile, render_lean_certificates, session_step, stepper, translation_certificate,
 };
 
 use crate::reference::{

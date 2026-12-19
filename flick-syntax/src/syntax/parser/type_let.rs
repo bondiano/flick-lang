@@ -109,9 +109,9 @@ pub(super) fn kind_decl(p: &mut Parser) {
     let m = p.start();
     p.bump();
     if p.expect(K::Con) {
-        super::decl::type_params(p);
+        let of_param = super::decl::type_params(p);
         if p.expect(K::Eq) {
-            super::decl::variants(p, false);
+            super::decl::variants(p, false, of_param);
         }
     }
     p.complete(m, K::KindDecl);

@@ -7,12 +7,13 @@
 use std::collections::BTreeSet;
 
 use super::analysis::inspect_task;
-use super::deps::each_reference;
+use super::deps::{each_reference, item_names};
 use super::let_bang::{has_top_let_bang, is_internal_binding};
 use super::render::{Layout, Space, starts_declaration};
 use super::{PhraseOwn, Session};
 use crate::diagnostics::{Diagnostic, Severity};
 use crate::iface::Namespace;
+use crate::ir::Item;
 use crate::project::{Compilation, ModuleCache, TargetOverride};
 use crate::source::FileId;
 use crate::syntax::parse_repl_phrase;
@@ -202,8 +203,26 @@ impl Session {
         if !view.expression {
             return Some("`:watch` takes an expression, not a declaration".to_owned());
         }
-        if let Some((module, name)) = session_reference(&view.compilation) {
-            let mutable = Self::binding_scheme(&view.compilation, &module, &name)
+        Self::value_refusal(
+            &view.compilation,
+            None,
+            view.value_type.as_ref(),
+            view.signature.as_deref(),
+            view.is_task,
+        )
+    }
+
+    /// Why the value of `entry` (every binding of the view module when
+    /// `None`) cannot be watched.
+    pub(super) fn value_refusal(
+        compilation: &Compilation,
+        entry: Option<&str>,
+        value_type: Option<&Type>,
+        signature: Option<&str>,
+        is_task: bool,
+    ) -> Option<String> {
+        if let Some((module, name)) = session_reference(compilation, entry) {
+            let mutable = Self::binding_scheme(compilation, &module, &name)
                 .is_some_and(|ty| holds(&ty, Lang::Ref));
             let what = if mutable {
                 "is a live mutable value of this session"
@@ -214,8 +233,8 @@ impl Session {
                 "`{name}` ({module}) {what}: a watch sees only project code"
             ));
         }
-        let ty = view.value_type.as_ref()?;
-        let shown = view.signature.clone().unwrap_or_default();
+        let ty = value_type?;
+        let shown = signature.unwrap_or_default();
         if ty
             .contains(&mut |t| matches!(t, Type::Con { module, .. } if module.starts_with("Repl.")))
         {
@@ -223,7 +242,7 @@ impl Session {
                 "its type `{shown}` is declared in this session: a watch sees only project code"
             ));
         }
-        let reason = if view.is_task || holds(ty, Lang::Eff) {
+        let reason = if is_task || holds(ty, Lang::Eff) {
             "runs or holds effects"
         } else if ty.contains(&mut |t| {
             matches!(
@@ -251,12 +270,39 @@ fn holds(ty: &Type, item: Lang) -> bool {
     ty.contains(&mut |t| t.is_lang(item))
 }
 
-/// The first session value (a phrase binding, `it` or an instance) the view
-/// module names, as module and name.
-fn session_reference(compilation: &Compilation) -> Option<(String, String)> {
-    let module = compilation.modules.iter().find(|m| m.name == VIEW_MODULE)?;
+/// The items of the view module that `entry` reaches, its own first; every
+/// item when `entry` is `None`.
+pub(super) fn view_items<'a>(compilation: &'a Compilation, entry: Option<&str>) -> Vec<&'a Item> {
+    let Some(module) = compilation.modules.iter().find(|m| m.name == VIEW_MODULE) else {
+        return Vec::new();
+    };
+    let Some(entry) = entry else {
+        return module.ir.items.iter().collect();
+    };
+    let mut todo = vec![entry.to_owned()];
+    let mut seen = BTreeSet::new();
+    let mut items = Vec::new();
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        for item in (module.ir.items.iter()).filter(|item| item_names(item).contains(&name)) {
+            each_reference(item, &mut |_, module, name| {
+                if module == VIEW_MODULE {
+                    todo.push(name.to_owned());
+                }
+            });
+            items.push(item);
+        }
+    }
+    items
+}
+
+/// The first session value (a phrase binding, `it` or an instance) that
+/// `entry` names, as module and name.
+fn session_reference(compilation: &Compilation, entry: Option<&str>) -> Option<(String, String)> {
     let mut found = None;
-    for item in &module.ir.items {
+    for item in view_items(compilation, entry) {
         each_reference(item, &mut |_, module, name| {
             if found.is_none() && module.starts_with("Repl.") && module != VIEW_MODULE {
                 found = Some((module.to_owned(), name.to_owned()));
