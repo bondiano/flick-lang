@@ -167,6 +167,106 @@ let scoped_handoff h =
   }
 ```
 
+## Handing off exclusive storage (`Owned`)
+
+An `Owned r` handle is minted only where exclusive access is established: a
+storage record literal or a mutable record spread whose expected type is
+`Owned r`, such as the result of `make_counter` below. An existing
+`Local s r` handle or an ordinary mutable record does not become an owner
+by an annotation (`FLICK-T003`), and a `foreign pure` function cannot mint
+one (`FLICK-F001`).
+
+An owner never holds shared mutable state. No field of an `Owned` record may
+reach an ordinary mutable record, a `Local` handle or a `Ref`, directly or
+through a list, tuple, record or constructor (`FLICK-T117`). The rule holds
+where the record is built, where a signature or annotation names an `Owned`
+type, and where using a generic function fixes a type variable so that its
+`Owned` type would hold such a field. Nested `Owned` fields, linear values
+and immutable data are allowed, so two aliases of one mutable record cannot
+be repackaged as one exclusive value. Opaque standard library handles over
+mutable state, such as `SynchronizedRef` or `ScopedRef`, do not show that
+state in their types and are not covered yet: capability contracts for
+opaque types will close that gap.
+
+A transfer consumes the previous binding implicitly. Binding the owner to a
+new name, passing it as an argument, destructuring a result that holds it,
+matching it with `let … else`, packing it into a record, tuple or
+constructor, capturing it in a closure and partially applying a function to
+it all move it. A closure or partial application that holds an owner is a
+one-shot `Once` callable (`FLICK-T108` where a reusable function is
+expected), and a record that holds one is itself `affine`. A later use of
+the old binding fails with `FLICK-T106`; the diagnostic marks the use and
+labels the transfer site "value moved here".
+
+Control flow is tracked per path:
+
+- A branch that moves the owner makes every later unconditional use invalid,
+  and the error points at the move inside the branch.
+- A join stays usable when every continuing branch gives an owner back as its
+  value. A path that leaves early, such as the fallback of `let … else`, a
+  `break` or a `continue`, does not reach the join.
+- A loop body cannot move an owner declared outside the loop, unless it is a
+  `let mut` binding that the body assigns a new owner before every back-edge.
+
+On a recoverable failure the owner travels with the failure value, never
+through an effect error row. An operation that may refuse a transfer returns
+the owner in its result: `Queue.offer_owned : forall (e : ErrorRow) (linear a).
+a -> Queue e a ->{Async} Result a Unit` gives `Ok ()` when the queue took the
+owner and `Err returned` with the same owner when it did not. The caller's
+original binding stays moved on both paths; the owner continues only through
+`returned`. A raised error or an `abort` carries no owner back: it drops an
+`affine` owner, and it is rejected for a `linear` one (`FLICK-T107`,
+`FLICK-T110`).
+
+```flick
+type alias Counter = { id : Int; mut count : Int }
+
+make_counter : Int ->{} Owned Counter
+let make_counter id = { id = id; count = 0 }
+
+bump : Owned Counter ->{} Owned Counter
+let bump c =
+  c.count = c.count + 1
+  c
+
+try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+let try_bump ok c = if ok then Ok (bump c) else Err c
+
+handoff : Bool ->{} Int
+let handoff ok =
+  let first = make_counter 1
+  let moved = first
+  let back =
+    match try_bump ok moved with
+    | Ok c -> c
+    | Err c -> c
+  back.count
+```
+
+Using `first` after the transfer to `moved`, or after a branch that consumed
+it, is rejected:
+
+```flick fail T106
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+# take : Owned Counter ->{} Int
+# let take c = c.count
+consumed_on_a_branch : Bool ->{} Int
+let consumed_on_a_branch flag =
+  let first = make_counter 1
+  let n = if flag then take first else 0
+  n + take first
+```
+
+Packing an existing mutable record into an owner is rejected:
+
+```flick fail T117
+# type alias Cell = { mut x : Int }
+pack : Cell ->{} Owned { mut inner : Cell }
+let pack c = { inner = c }
+```
+
 ## Bounded synchronous borrows (`borrow_owned`, `borrow_read`)
 
 An `Owned r` handle (`affine type Owned a`) grants exclusive mutable storage
