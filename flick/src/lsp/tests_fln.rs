@@ -16,7 +16,7 @@ fn fln_documents_publish_diagnostics_format_and_clear_without_worker() {
     assert!(server.pending.is_empty(), "fln does not queue Flick worker");
     assert!(written_text(&written).contains("\"diagnostics\":[]"));
 
-    // Formatting returns a canonical edit
+    // Formatting returns a canonical edit and preserves interior comments
     let fmt = server
         .request(
             "textDocument/formatting",
@@ -24,6 +24,24 @@ fn fln_documents_publish_diagnostics_format_and_clear_without_worker() {
         )
         .expect("formatting");
     assert!(fmt.is_array(), "expected text edits: {fmt:?}");
+
+    server.notify(
+        "textDocument/didChange",
+        &json!({
+            "textDocument": { "uri": uri, "version": 2 },
+            "contentChanges": [{ "text": "{\n  // keep\n  host   =   \"localhost\"\n}\n" }]
+        }),
+    );
+    let fmt_comments = server
+        .request(
+            "textDocument/formatting",
+            &json!({ "textDocument": { "uri": uri }, "options": { "tabSize": 2, "insertSpaces": true } }),
+        )
+        .expect("formatting with comments");
+    assert_eq!(
+        fmt_comments[0]["newText"],
+        "{\n  // keep\n  host = \"localhost\"\n}\n"
+    );
 
     // Non-FLN IDE queries return empty/null cleanly without error
     assert_eq!(
@@ -59,7 +77,7 @@ fn fln_documents_publish_diagnostics_format_and_clear_without_worker() {
     server.notify(
         "textDocument/didChange",
         &json!({
-            "textDocument": { "uri": uri, "version": 2 },
+            "textDocument": { "uri": uri, "version": 3 },
             "contentChanges": [{ "text": "{\n  host = \"unterminated\n}" }]
         }),
     );
