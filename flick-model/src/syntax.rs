@@ -245,6 +245,8 @@ pub enum RegionOp {
     ArenaElements,
     /// The largest power of two a buffer's start is a multiple of, at most 8.
     ArenaAlignment,
+    /// Retypes a buffer as evidence of its alignment.
+    ArenaCertify,
 }
 
 impl RegionOp {

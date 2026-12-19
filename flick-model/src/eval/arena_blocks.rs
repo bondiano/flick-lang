@@ -96,6 +96,7 @@ impl Machine<'_> {
     /// `Arena.make_in` and the operations on what it makes.
     pub(super) fn placed_step(&mut self, p: &Path, op: RegionOp, args: &[Term]) -> Step {
         Ok(Control::Ret(match (op, args) {
+            (RegionOp::ArenaCertify, [buffer]) => buffer.clone(),
             (RegionOp::ArenaSupport, [code]) => Term::Lit(Lit::String(support(int(code)?).into())),
             (RegionOp::ArenaMakeIn, [code, bytes]) => {
                 let owner = self

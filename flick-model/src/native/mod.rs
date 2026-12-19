@@ -76,7 +76,6 @@ natives! {
     RT, "toFloat32", 1 => numbers::to_float32;
     RT, "toFloat64", 1 => numbers::number;
     RT, "toBigInt", 1 => numbers::bigint;
-    RT, "identity", 1 => identity;
     RT, "bytesLength", 1 => list_length;
     RT, "bytesFromList", 1 => binary::bytes_from_list;
     RT, "bytesToList", 1 => binary::bytes_to_list;
@@ -329,11 +328,6 @@ fn floats(args: &[Term]) -> Result<(f64, f64), String> {
         [Term::Lit(Lit::Float(a)), Term::Lit(Lit::Float(b))] => Ok((*a, *b)),
         _ => Err(format!("{args:?}")),
     }
-}
-
-/// A value the host only retypes, as evidence or a general form.
-fn identity(args: &[Term], _: &mut String) -> Result<Term, String> {
-    Ok(args[0].clone())
 }
 
 fn list_length(args: &[Term], _: &mut String) -> Result<Term, String> {

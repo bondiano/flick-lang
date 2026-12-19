@@ -421,6 +421,10 @@ fn foreign(path: Path, f: &ir::Foreign) -> Term {
         ("flick:rt", "refMake") => Some(Const::RefMake),
         ("flick:rt", "refGet") => Some(Const::RefGet),
         ("flick:rt", "refSet") => Some(Const::RefSet),
+        // alignment evidence only Arena may certify, trusted at its signature
+        ("flick:rt", "identity") if &*path.module == "Arena" => {
+            Some(Const::Region(path, RegionOp::ArenaCertify))
+        }
         (m, e) => region_op(m, e).map(|op| Const::Region(path, op)),
     };
     match core {
