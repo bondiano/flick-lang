@@ -1727,9 +1727,9 @@ dependencies = [
 
 [[package]]
 name = "fln"
-version = "0.1.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f28ad9c1035b1ad3febc6726733bd1ef3fd06b26df4b33f3b69ea0847951b978"
+checksum = "3f8a705307ca07d9123c0c0f3cb3efc8e76b07339e5e1a2c250b07a907110b71"
 dependencies = [
  "fln-ast",
  "fln-literals",
@@ -1737,18 +1737,18 @@ dependencies = [
 
 [[package]]
 name = "fln-ast"
-version = "0.1.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "37e9a701d8e7d33604ce6a2fe0f118b8f0364878c69a56f0590b21201bfe8953"
+checksum = "871d08ea49d044f15a3c8b4b0435bac5b9a6742a722ac85833d15322b47adcf4"
 dependencies = [
  "fln-literals",
 ]
 
 [[package]]
 name = "fln-literals"
-version = "0.1.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a34d8f01592fe7ad39c4d163cfbaa1b77dd5a331d33f0ea43499fb12f7c4e57"
+checksum = "049a4b6afde7ac2ae020f706d1c7e0ee421f5d45e420b1c42cb95755ffebc5cc"
 
 [[package]]
 name = "fnv"

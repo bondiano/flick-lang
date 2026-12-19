@@ -1,0 +1,151 @@
+name: CI Lint
+
+on:
+  workflow_call:
+    inputs:
+      lint_rust_scope:
+        type: string
+        default: workspace
+      lint_rust_packages:
+        type: string
+        default: ""
+      run_lint_rust:
+        type: string
+        default: "false"
+      run_lint_features_core:
+        type: string
+        default: "false"
+      run_lint_features_vm:
+        type: string
+        default: "false"
+      run_lint_wasm32_compiler:
+        type: string
+        default: "false"
+      run_lint_wasm32_vm:
+        type: string
+        default: "false"
+      run_zed:
+        type: string
+        default: "false"
+      run_emacs:
+        type: string
+        default: "false"
+
+jobs:
+  lint-rust:
+    if: inputs.run_lint_rust == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0,cargo-machete@0.9.2
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - if: inputs.lint_rust_scope == 'targeted'
+        env:
+          PACKAGES: ${{ inputs.lint_rust_packages }}
+        run: |
+          read -ra pkgs <<< "$PACKAGES"
+          just lint-targeted "${pkgs[@]}"
+      - if: inputs.lint_rust_scope != 'targeted'
+        run: just lint-workspace
+      - run: just lint-style
+
+  lint-features-core:
+    if: inputs.run_lint_features_core == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint-features-core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just feature-check-core
+
+  lint-features-vm:
+    if: inputs.run_lint_features_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint-features-vm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just feature-check-vm
+
+  lint-wasm32-compiler:
+    if: inputs.run_lint_wasm32_compiler == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint-wasm32
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just lint-wasm32-compiler
+
+  lint-wasm32-vm:
+    if: inputs.run_lint_wasm32_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: lint-wasm32-vm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just lint-wasm32-vm
+
+  zed:
+    if: inputs.run_zed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: zed
+          workspaces: editors/zed -> target/zed
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: |
+          rustup target add wasm32-wasip2
+          just zed
+          CARGO_TARGET_DIR=target/zed cargo test --manifest-path editors/zed/Cargo.toml --locked
+
+  emacs:
+    if: inputs.run_emacs == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - name: Install Emacs (no X)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
+      - run: just emacs

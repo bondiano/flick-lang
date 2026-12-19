@@ -8,8 +8,8 @@ use std::path::Path;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
 use flick_core::ir::identity::{
-    ActionError, ActionKey, ArtifactHash, ContentId, ContentStore, DecodeLimits, DirectoryHost,
-    VerifiedObject, parse_root, publish_program, resolve_program, root_text,
+    ActionError, ActionKey, ArtifactHash, ContentId, DecodeLimits, VerifiedObject, parse_root,
+    publish_program, resolve_program, root_text,
 };
 use flick_core::project::cache::Key;
 use flick_core::project::lock::LOCK_FILE;
@@ -17,6 +17,7 @@ use flick_core::project::{Compilation, Project, SidecarOptions, program_manifest
 use flick_core::source::SourceMap;
 use flick_vm::image::{VmImage, compiler_hash, format_hash, memory_ir_hash};
 
+use super::remote;
 use crate::artifact::Artifact;
 use crate::fetch::read_lock;
 use crate::sources::FsHost;
@@ -70,9 +71,9 @@ pub(super) fn pin(
     let (program, sidecar) = compilation
         .materialize_program_with_sidecar(&compiler, sources, &origins, &options)
         .map_err(|error| failed(format!("cannot pin the program: {error}")))?;
-    let store = ContentStore::new(DirectoryHost::new(dir));
+    let store = remote::store(dir);
     // the staging files that interrupted builds left
-    store.host().sweep();
+    store.host().local().sweep();
     let mut pinned = Vec::with_capacity(entries.len());
     for (name, module) in entries {
         let main = [(module.clone(), "main".to_owned())];
@@ -115,7 +116,7 @@ pub(super) fn restore(dir: &Path, root: &str, release: bool) -> Result<VmImage, 
             format!("`{root}` is no program root: 72 hexadecimal digits"),
         )
     })?;
-    let store = ContentStore::new(DirectoryHost::new(dir));
+    let store = remote::store(dir);
     // a missing or damaged object is set aside; building the program again
     // with `--store` keeps it anew
     let again = "; build it again with `--store`";

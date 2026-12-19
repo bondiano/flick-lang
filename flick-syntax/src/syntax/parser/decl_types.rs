@@ -70,35 +70,49 @@ fn modified_module_type_decl(p: &mut Parser) {
     module_type_decl(p);
 }
 
-/// `name`, `(name : Kind)`, or (when `allow_ownership`) `(linear|affine name [: Kind])`.
-pub(super) fn type_params(p: &mut Parser) {
-    type_params_with(p, false);
+/// Whether a type or `forall` parameter list bound a variable literally named `of`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OfParam {
+    Bound,
+    Unbound,
 }
 
-fn type_params_with(p: &mut Parser, allow_ownership: bool) {
+/// `name`, `(name : Kind)`, or (when `allow_ownership`) `(linear|affine name [: Kind])`.
+pub(super) fn type_params(p: &mut Parser) -> OfParam {
+    type_params_with(p, false)
+}
+
+fn type_params_with(p: &mut Parser, allow_ownership: bool) -> OfParam {
+    let mut of_param = OfParam::Unbound;
     while matches!(p.current(), K::Ident | K::LParen) {
         let m = p.start();
         if p.at(K::Ident) {
+            if p.text_of(p.raw()) == "of" {
+                of_param = OfParam::Bound;
+            }
             p.bump();
-        } else {
-            paren_type_param(p, allow_ownership);
+        } else if paren_type_param(p, allow_ownership) == OfParam::Bound {
+            of_param = OfParam::Bound;
         }
         p.complete(m, K::TypeParam);
     }
+    of_param
 }
 
 /// One parenthesized binder in a `forall`: `(linear a)`, `(affine a)`,
 /// `(linear a : Kind)`, `(affine a : Kind)`, or `(a : Kind)`.
-pub(super) fn forall_param(p: &mut Parser) {
+pub(super) fn forall_param(p: &mut Parser) -> OfParam {
     let m = p.start();
-    paren_type_param(p, true);
+    let of_param = paren_type_param(p, true);
     p.complete(m, K::TypeParam);
+    of_param
 }
 
-fn paren_type_param(p: &mut Parser, allow_ownership: bool) {
+fn paren_type_param(p: &mut Parser, allow_ownership: bool) -> OfParam {
     let opener = p.raw();
     p.bump();
     p.push(Ctx::Bracket);
+    let mut of_param = OfParam::Unbound;
     if let Some(kw) = ownership_word(p, 0)
         && p.nth(1) == K::Ident
     {
@@ -111,15 +125,24 @@ fn paren_type_param(p: &mut Parser, allow_ownership: bool) {
             );
         }
         p.bump_as(kw);
+        if p.text_of(p.raw()) == "of" {
+            of_param = OfParam::Bound;
+        }
         p.bump();
         if p.eat(K::Colon) {
             types::kind(p);
         }
-    } else if p.expect(K::Ident) && p.expect(K::Colon) {
-        types::kind(p);
+    } else {
+        if p.at(K::Ident) && p.text_of(p.raw()) == "of" {
+            of_param = OfParam::Bound;
+        }
+        if p.expect(K::Ident) && p.expect(K::Colon) {
+            types::kind(p);
+        }
     }
     p.pop();
     p.expect_closer(K::RParen, opener);
+    of_param
 }
 
 /// `[opaque] [linear | affine] [unboxed | untagged] type Name params …`.
@@ -149,13 +172,13 @@ fn type_decl(p: &mut Parser) {
             p.bump();
         }
         if p.expect(K::Con) {
-            type_params(p);
+            let of_param = type_params(p);
             if alias {
                 if p.expect(K::Eq) {
                     types::type_(p);
                 }
             } else if p.eat(K::Eq) {
-                variants(p, true);
+                variants(p, true, of_param);
             }
             while p.at(K::DerivingKw) {
                 deriving(p);

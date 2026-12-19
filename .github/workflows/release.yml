@@ -40,12 +40,24 @@ jobs:
             exit 1
           fi
 
-  # the timeouts of this reusable workflow's own jobs are set in ci.yml
+  # the timeouts of these reusable workflows' own jobs are set in their files
   checks:
     uses: ./.github/workflows/ci.yml
+    with:
+      mode: full
+
+  vm-checks:
+    uses: ./.github/workflows/vm.yml
+    with:
+      mode: full
+
+  semantic-checks:
+    uses: ./.github/workflows/semantic-identity.yml
+    with:
+      mode: full
 
   build:
-    needs: [version, checks]
+    needs: [version, checks, vm-checks, semantic-checks]
     name: Build ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -73,7 +85,7 @@ jobs:
           node-version-file: .tool-versions
       - run: |
           cargo build -p flick --release --locked --features wasm-plugins --target ${{ matrix.target }}
-          cargo build -p flick-vm --release --locked --bin flick-vm --target ${{ matrix.target }}
+          cargo build-vm-release --locked --target ${{ matrix.target }}
       - name: Seed official packages
         run: node tools/release/seed.mjs --out "target/${{ matrix.target }}/release/seed"
       - name: Package
@@ -117,7 +129,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   vsix:
-    needs: [version, checks]
+    needs: [version, checks, vm-checks, semantic-checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
@@ -157,7 +169,7 @@ jobs:
           if-no-files-found: error
 
   playground-wasm:
-    needs: [version, checks]
+    needs: [version, checks, vm-checks, semantic-checks]
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -193,7 +205,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [checks, build, npm, vsix, playground-wasm]
+    needs: [checks, vm-checks, semantic-checks, build, npm, vsix, playground-wasm]
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:

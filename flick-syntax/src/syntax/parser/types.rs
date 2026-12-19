@@ -76,7 +76,7 @@ fn arrow(p: &mut Parser) -> Option<Done> {
         p.bump();
         union(p);
         p.complete(m, K::SuspendedType)
-    } else if p.at_word("erased") && starts_erased_type(p) {
+    } else if p.at_word("erased") && starts_erased_type(p) && erased_arrow_ahead(p) {
         let m = p.start();
         p.bump();
         union(p);
@@ -140,6 +140,37 @@ fn starts_erased_type(p: &Parser) -> bool {
             p.nth(1),
             K::LParen | K::Con | K::Ident | K::LBrace | K::LBracket
         )
+}
+
+/// Whether `erased` at `p.pos` is followed by a type expression and `->` at
+/// delimiter depth 0 (`docs/reference/syntax.md`: "`erased` before a witness
+/// type argument followed by `->`"). Without `->`, `erased` stays an ordinary
+/// type variable applied to its arguments.
+fn erased_arrow_ahead(p: &Parser) -> bool {
+    let mut depth = 0u32;
+    for i in p.pos + 1..p.toks.len() {
+        let kind = p.toks[i].kind;
+        if depth > 0 {
+            match kind {
+                K::Eof => return false,
+                K::LParen | K::LBracket | K::LBrace => depth += 1,
+                K::RParen | K::RBracket | K::RBrace => depth -= 1,
+                _ => {}
+            }
+            continue;
+        }
+        if p.sep_at(i).is_some() {
+            return false;
+        }
+        match kind {
+            K::Arrow => return i > p.pos + 1,
+            K::LParen | K::LBracket | K::LBrace => depth += 1,
+            K::Dot | K::Caret | K::Underscore => {}
+            k if starts_atom(k) || (k.is_binary_op() && k != K::OrElse) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn field_mode(p: &Parser, tok: Tok) -> Option<K> {
@@ -311,7 +342,7 @@ pub(super) fn at_atom_start(p: &Parser) -> bool {
     starts_atom(p.current())
 }
 
-fn starts_atom(kind: K) -> bool {
+pub(super) fn starts_atom(kind: K) -> bool {
     matches!(
         kind,
         K::Ident
@@ -470,7 +501,7 @@ fn record_type_field(p: &mut Parser) {
     }
     let m = p.start();
     while p.at(K::At) {
-        decl::attribute(p);
+        decl::attribute_with(p, decl::AttrStop::RecordField);
         if p.sep() == Some(Sep::Next) {
             p.sep_taken = Some(p.pos);
         }

@@ -130,6 +130,8 @@ type alias Model = {
   ran_mode : RunMode
   ran_filter : String
   running : Bool
+  /// Suppresses scrolling the output pane into view for an automatic run (`rerun`).
+  silent_run : Bool
   initial_run_mode : RunMode
   run_mode : RunMode
   test_filter : String
@@ -376,6 +378,7 @@ let initial_model config =
     ran_mode = start_mode
     ran_filter = ""
     running = false
+    silent_run = false
     initial_run_mode = start_mode
     run_mode = start_mode
     test_filter = ""

@@ -11,6 +11,10 @@ module App.TypeLiterals exposing (
   astral,
   combining,
   newline,
+  quote,
+  quote_escaped,
+  quote_not_nul,
+  quote_pattern,
   built,
   rebuilt,
   digits,
@@ -63,6 +67,12 @@ type let Pred n =
 type Down : Nat -> Nat
 type let Down n = n - 1
 
+type IsQuote : Option (Char, Symbol) -> Truth
+type let IsQuote o =
+  match o with
+  | Some ('"', "") -> Yes
+  | _ -> No
+
 empty : Split (Symbol.Uncons "") -> Split None
 let empty s = s
 
@@ -75,6 +85,18 @@ let combining s = s
 
 newline : Split (Symbol.Uncons "\n") -> Split (Some ('\n', ""))
 let newline s = s
+
+quote : Split (Symbol.Uncons "\"") -> Split (Some ('"', ""))
+let quote s = s
+
+quote_escaped : Verdict ('"' == '\"') -> Verdict Yes
+let quote_escaped v = v
+
+quote_not_nul : Verdict ('"' == '\0') -> Verdict No
+let quote_not_nul v = v
+
+quote_pattern : Verdict (IsQuote (Symbol.Uncons "\"")) -> Verdict Yes
+let quote_pattern v = v
 
 built : Text (Symbol.Cons '🙂' "ё") -> Text "🙂ё"
 let built t = t

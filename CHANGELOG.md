@@ -36,6 +36,13 @@ break programs.
   that finds an object damaged moves it to `cas/v1/quarantine`, where it is
   kept for a week, and fails with `FLICK-P012`, which now says to build again
   with `--store`.
+- **Remote content store.** `FLICK_STORE_REMOTE_POLICY` names an operator's
+  JSON file with an HTTPS `endpoint`, a `namespace`, the object kinds to
+  `upload` (none by default) and an optional `token_env`. Pinned VM programs
+  then fetch the objects their store lacks, check each against its address
+  before keeping it, and send only the listed kinds. A damaged answer is a
+  miss, a server that does not answer within five seconds is not asked again
+  in that run, and without the policy, or with `--offline`, nothing is sent.
 
 ## 0.4.0 — 2026-12-19
 

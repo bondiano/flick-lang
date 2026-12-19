@@ -224,14 +224,14 @@ fn lsp_in_source_checkout_uses_local_std_without_cargo_env() {
         .expect("workspace root");
     let cache = Path::new(env!("CARGO_TARGET_TMPDIR")).join("checkout_std_lsp_cache");
     for dir in [repo.to_path_buf(), repo.join("examples/first-slice")] {
-        let output = Command::new(env!("CARGO_BIN_EXE_flick"))
+        let mut server = Command::new(env!("CARGO_BIN_EXE_flick"));
+        server
             .args(["lsp", "--stdio"])
             .current_dir(&dir)
             .env_remove("FLICK_STD_PATH")
             .env_remove("RUST_LOG")
-            .env("XDG_CACHE_HOME", &cache)
-            .output()
-            .expect("flick lsp runs");
+            .env("XDG_CACHE_HOME", &cache);
+        let output = server.output().expect("flick lsp runs");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
             stderr.contains("language server started"),
@@ -241,6 +241,16 @@ fn lsp_in_source_checkout_uses_local_std_without_cargo_env() {
         assert!(
             output.stdout.is_empty(),
             "protocol stdout stays empty on EOF"
+        );
+
+        // With no documents open, the working directory is only a fallback.
+        // Check the saved record without loading another set of interfaces.
+        let warm = server.env("RUST_LOG", "debug").output().expect("warm LSP");
+        let log = String::from_utf8_lossy(&warm.stderr);
+        assert!(log.contains("language server started"), "{log}");
+        assert!(
+            !log.contains("built-in interfaces read from their cache"),
+            "{log}"
         );
     }
 }
@@ -275,6 +285,19 @@ fn a_std_that_does_not_check_is_a_diagnostic() {
     assert!(stderr.contains("FLICK-P043"), "{stderr}");
     assert!(stderr.contains("`Markdown` of `std`"), "{stderr}");
     assert!(!stderr.contains("panicked"), "{stderr}");
+
+    let server = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["lsp", "--stdio"])
+        .current_dir(&app)
+        .env("FLICK_STD_PATH", &std)
+        .env("XDG_CACHE_HOME", root.join("cache"))
+        .env_remove("RUST_LOG")
+        .output()
+        .expect("LSP checks its fallback at startup");
+    let log = String::from_utf8_lossy(&server.stderr);
+    assert!(!server.status.success(), "{log}");
+    assert!(log.contains("FLICK-P043"), "{log}");
+    assert!(!log.contains("language server started"), "{log}");
 }
 
 /// Outside its checkout, a compiler built from source takes the `std` of that

@@ -17,11 +17,16 @@ const OWNED: &[&str] = &[
     "backends.yml",
     "ci.yml",
     "ci-docs.yml",
+    "ci-e2e.yml",
+    "ci-full.yml",
     "ci-go-macos.yml",
+    "ci-lint.yml",
     "docs.yml",
     "nightly.yml",
     "packages.yml",
     "perf.yml",
+    "semantic-identity.yml",
+    "vm.yml",
 ];
 
 fn root() -> PathBuf {
@@ -204,7 +209,14 @@ fn the_nightly_cancels_an_older_run_and_reports_what_failed() {
         .lines()
         .find(|line| line.trim_start().starts_with("needs:"))
         .expect("the report depends on what it reports");
-    for needed in ["ci", "fuzz", "perf"] {
+    for needed in [
+        "ci",
+        "vm",
+        "semantic-identity",
+        "fuzz",
+        "certs",
+        "go-oracles",
+    ] {
         assert!(
             needs.contains(needed),
             "the report must depend on `{needed}`: {needs}"
@@ -311,4 +323,115 @@ fn the_full_windows_go_suite_does_not_upload_the_rust_cache() {
         go.contains("save-if: ${{ runner.os != 'Windows' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}"),
         "the full Windows suite can finish within its timeout and still time out uploading target/"
     );
+}
+
+#[test]
+fn pr_ci_uses_changed_scope_and_gates_heavy_cross_platform_suites() {
+    for file in ["ci.yml", "vm.yml", "semantic-identity.yml"] {
+        let text = workflow(file);
+        let jobs = jobs(&text);
+        let changes = jobs
+            .get("changes")
+            .unwrap_or_else(|| panic!("{file} must define a `changes` scope job"))
+            .join("\n");
+        assert!(
+            changes.contains("node .github/scripts/ci-scope.mjs"),
+            "{file}: `changes` must invoke `.github/scripts/ci-scope.mjs`"
+        );
+    }
+
+    let ci = jobs(&workflow("ci.yml"));
+    for job in [
+        "go",
+        "go-macos",
+        "lean",
+        "model-vm",
+        "conduit-compat",
+        "e2e",
+        "lint",
+    ] {
+        let body = ci[job].join("\n");
+        assert!(
+            body.contains("needs: changes") && body.contains("if: needs.changes.outputs."),
+            "ci.yml: `{job}` must be gated by `changes` outputs"
+        );
+    }
+    // Performance/scaling/fuzz suites stay off PR unit/e2e jobs.
+    assert!(ci["unit-core"].join("\n").contains("just unit-core-fast"));
+    assert!(ci["unit-vm"].join("\n").contains("just unit-vm-fast"));
+    let ci_e2e = jobs(&workflow("ci-e2e.yml"));
+    assert!(
+        !ci_e2e["e2e-cases"].join("\n").contains("just bundle-size"),
+        "bundle-size belongs in scheduled perf.yml rather than PR e2e-cases"
+    );
+
+    let full = workflow("ci-full.yml");
+    assert!(
+        full.contains("types: [labeled]") && full.contains("ci:full"),
+        "ci-full.yml must trigger full runs on the `ci:full` PR label"
+    );
+    assert!(
+        full.contains("workflow_dispatch:"),
+        "ci-full.yml must support manual `workflow_dispatch`"
+    );
+}
+
+#[test]
+fn perf_runs_on_fast_nightly_and_full_weekly_crons_with_scoped_issue_permissions() {
+    let text = workflow("perf.yml");
+    assert!(
+        text.contains("cron: \"17 4 * * 0,2-6\"") && text.contains("cron: \"17 4 * * 1\""),
+        "perf.yml must define fast nightly (Tue-Sun) and full weekly (Monday) crons"
+    );
+    assert!(
+        text.contains("cancel-in-progress: true"),
+        "a newer perf run must supersede an older one"
+    );
+    let jobs = jobs(&text);
+    // Only `report` may request `issues: write`; benchmark jobs stay read-only.
+    for (name, body) in &jobs {
+        let joined = body.join("\n");
+        if name == "report" {
+            assert!(
+                joined.contains("issues: write"),
+                "perf.yml `report` needs `issues: write` for weekly digests and severe regressions"
+            );
+            assert!(
+                joined.contains("always()") && joined.contains("!cancelled()"),
+                "perf.yml `report` must run after suite failures and skip cancelled runs"
+            );
+            assert!(joined.contains("tools/perf/triage.mjs"));
+            assert!(joined.contains(".github/scripts/perf-issues.mjs"));
+            assert!(joined.contains("GITHUB_STEP_SUMMARY"));
+            let report_needs = needs(body);
+            for suite in [
+                "plan",
+                "compiler",
+                "vm",
+                "scaling-and-size",
+                "load",
+                "flick-bench",
+                "bench",
+            ] {
+                assert!(
+                    report_needs.iter().any(|n| n == suite),
+                    "perf.yml `report` must depend on `{suite}`: {report_needs:?}"
+                );
+            }
+        } else {
+            assert!(
+                !joined.contains("issues: write"),
+                "perf.yml `{name}` must not hold `issues: write`"
+            );
+        }
+    }
+    // Heavy weekly suites must stay gated on `run_heavy`.
+    for heavy in ["load", "flick-bench", "bench"] {
+        assert!(
+            jobs[heavy]
+                .join("\n")
+                .contains("needs.plan.outputs.run_heavy == 'true'"),
+            "perf.yml `{heavy}` must run only when `run_heavy == 'true'`"
+        );
+    }
 }

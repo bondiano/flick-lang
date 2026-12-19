@@ -26,7 +26,7 @@ enum Event {
 pub fn serve() -> ExitCode {
     logging::init();
     // the server cannot check a file without them; the editor shows the log
-    if let Err(diagnostic) = builtins::prepare() {
+    if let Err(diagnostic) = builtins::validate_fallback() {
         error!(code = %diagnostic.code, "{}", diagnostic.message);
         return ExitCode::FAILURE;
     }

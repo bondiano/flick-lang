@@ -17,7 +17,7 @@ impl Checking<'_> {
             for owner in origins.chain(callee.map(CalleeOrigin::signature_owner)) {
                 inputs.push(match self.by_name.get(owner) {
                     Some(&j) => comparable[j].clone(),
-                    None => self.from_packages.get(owner).map(comparable_copy),
+                    None => self.package_key(owner),
                 });
             }
             for argument in callee

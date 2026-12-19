@@ -2,3 +2,7 @@
 # instead of the one a released compiler fetches by its tag.
 [env]
 FLICK_STD_PATH = { value = "packages/std", relative = true }
+
+# Keep the standalone runtime's release and perf builds identical.
+[alias]
+build-vm-release = "build --config vm/flick-vm/release.toml --release -p flick-vm --bin flick-vm"

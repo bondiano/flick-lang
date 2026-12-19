@@ -4,7 +4,30 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: auto (changed scope on Linux) or full (all suites + cross-platform)"
+        type: choice
+        default: full
+        options: [full, auto]
+      area:
+        description: "Optional single-area override"
+        type: choice
+        default: all
+        options: [all, compiler, vm, docs, go, js, backends, plugins, formal, conduit, postgres]
   workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: full
+      area:
+        type: string
+        default: all
+
+permissions:
+  contents: read
+  pull-requests: read
 
 # Replace superseded checks on main and PRs. Each release tag has its own ref.
 concurrency:
@@ -12,34 +35,85 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
-  lint:
+  # Classify changed files against the Cargo workspace graph and repository areas.
+  # PRs and pushes to `main` run only affected Linux checks; nightly, release,
+  # `ci:full` PRs, and manual full dispatches run the complete matrix.
+  changes:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.scope.outputs.mode }}
+      is_full: ${{ steps.scope.outputs.is_full }}
+      lint_rust_scope: ${{ steps.scope.outputs.lint_rust_scope }}
+      lint_rust_packages: ${{ steps.scope.outputs.lint_rust_packages }}
+      unit_crates_packages: ${{ steps.scope.outputs.unit_crates_packages }}
+      run_ratchet: ${{ steps.scope.outputs.run_ratchet }}
+      run_lint_group: ${{ steps.scope.outputs.run_lint_group }}
+      run_e2e_group: ${{ steps.scope.outputs.run_e2e_group }}
+      run_zed: ${{ steps.scope.outputs.run_zed }}
+      run_emacs: ${{ steps.scope.outputs.run_emacs }}
+      run_lint_rust: ${{ steps.scope.outputs.run_lint_rust }}
+      run_lint_features_core: ${{ steps.scope.outputs.run_lint_features_core }}
+      run_lint_features_vm: ${{ steps.scope.outputs.run_lint_features_vm }}
+      run_lint_wasm32_compiler: ${{ steps.scope.outputs.run_lint_wasm32_compiler }}
+      run_lint_wasm32_vm: ${{ steps.scope.outputs.run_lint_wasm32_vm }}
+      run_unit_core: ${{ steps.scope.outputs.run_unit_core }}
+      run_docs_examples: ${{ steps.scope.outputs.run_docs_examples }}
+      run_unit_flick: ${{ steps.scope.outputs.run_unit_flick }}
+      run_unit_crates: ${{ steps.scope.outputs.run_unit_crates }}
+      run_unit_crates_effect_coverage: ${{ steps.scope.outputs.run_unit_crates_effect_coverage }}
+      run_unit_vm: ${{ steps.scope.outputs.run_unit_vm }}
+      run_features_core: ${{ steps.scope.outputs.run_features_core }}
+      run_features_vm: ${{ steps.scope.outputs.run_features_vm }}
+      run_e2e_tests: ${{ steps.scope.outputs.run_e2e_tests }}
+      run_e2e_cases: ${{ steps.scope.outputs.run_e2e_cases }}
+      run_js_packages: ${{ steps.scope.outputs.run_js_packages }}
+      run_go_linux: ${{ steps.scope.outputs.run_go_linux }}
+      run_kernel: ${{ steps.scope.outputs.run_kernel }}
+      run_memory_contract: ${{ steps.scope.outputs.run_memory_contract }}
+      run_backends: ${{ steps.scope.outputs.run_backends }}
+      run_plugins: ${{ steps.scope.outputs.run_plugins }}
+      run_default_backend_release: ${{ steps.scope.outputs.run_default_backend_release }}
+      run_docs: ${{ steps.scope.outputs.run_docs }}
+      run_type_level_examples: ${{ steps.scope.outputs.run_type_level_examples }}
+      run_lean: ${{ steps.scope.outputs.run_lean }}
+      run_nix: ${{ steps.scope.outputs.run_nix }}
+      run_postgres: ${{ steps.scope.outputs.run_postgres }}
+      run_conduit: ${{ steps.scope.outputs.run_conduit }}
+      run_model_reference: ${{ steps.scope.outputs.run_model_reference }}
+      run_model_vm: ${{ steps.scope.outputs.run_model_vm }}
+      run_go_cross_platform: ${{ steps.scope.outputs.run_go_cross_platform }}
     steps:
       - uses: actions/checkout@v7
-      # a pull request loosens no budget without a reason (`just ratchet`)
-      - if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          git fetch --depth=1 origin "$BASE"
-          node --test tools/perf/*.test.mjs tools/load/*.test.mjs
-          node tools/perf/ratchet.mjs FETCH_HEAD
-      # installs the toolchain, components and targets from rust-toolchain.toml
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
+      - uses: actions/setup-node@v7
         with:
-          tool: just@1.59.0,cargo-machete@0.9.2
-      - run: |
-          rustup target add wasm32-wasip2
-          just zed
-          CARGO_TARGET_DIR=target/zed cargo test --manifest-path editors/zed/Cargo.toml --locked
-      - run: just lint
+          node-version-file: .tool-versions
+      - name: Resolve CI scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_AREA: ${{ inputs.area }}
+          HAS_FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+        run: |
+          mode="auto"
+          if [ "$EVENT_NAME" = "workflow_call" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="${INPUT_MODE:-full}"
+          elif [ "$HAS_FULL_LABEL" = "true" ]; then
+            mode="full"
+          fi
+          area="${INPUT_AREA:-all}"
+          node .github/scripts/ci-scope.mjs \
+            --mode "$mode" \
+            --area "$area" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
 
-  # the root setup Action, as a user meets it: its installer resolves the
-  # compiler release, so it is tested where every pull request sees it, not
-  # only where a release is cut. It needs no Rust toolchain of its own
+  # the root setup Action and workflow scripts: runs on every PR and push without Rust
   actions:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -51,138 +125,84 @@ jobs:
       - run: node --test .github/actions/setup-flick/install.test.mjs
       - run: node --test .github/scripts/*.test.mjs tools/release/seed.test.mjs
 
-  emacs:
+  # Fast PR budget ratchet: verifies no perf/bundle/WASM budget loosened without a reason.
+  ratchet:
+    needs: changes
+    if: needs.changes.outputs.run_ratchet == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: taiki-e/install-action@v2
+      - uses: actions/setup-node@v7
         with:
-          tool: just@1.59.0
-      - name: Install Emacs (no X)
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
-      - run: just emacs
+          node-version-file: .tool-versions
+      - env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git fetch --depth=1 origin "$BASE"
+          node --test tools/perf/*.test.mjs tools/load/*.test.mjs
+          node tools/perf/ratchet.mjs FETCH_HEAD
 
-  # Split the optimized CLI tests in half. Run flick-core, flick-vm and the
-  # remaining workspace crates separately in dev, including doc-tests and scaling.
-  test:
-    name: test (${{ matrix.part.name }})
+  # Decomposed static checks (lint-rust, feature-check core/vm, wasm32 clippy, zed, emacs).
+  lint:
+    needs: changes
+    if: needs.changes.outputs.run_lint_group == 'true'
+    uses: ./.github/workflows/ci-lint.yml
+    with:
+      lint_rust_scope: ${{ needs.changes.outputs.lint_rust_scope }}
+      lint_rust_packages: ${{ needs.changes.outputs.lint_rust_packages }}
+      run_lint_rust: ${{ needs.changes.outputs.run_lint_rust }}
+      run_lint_features_core: ${{ needs.changes.outputs.run_lint_features_core }}
+      run_lint_features_vm: ${{ needs.changes.outputs.run_lint_features_vm }}
+      run_lint_wasm32_compiler: ${{ needs.changes.outputs.run_lint_wasm32_compiler }}
+      run_lint_wasm32_vm: ${{ needs.changes.outputs.run_lint_wasm32_vm }}
+      run_zed: ${{ needs.changes.outputs.run_zed }}
+      run_emacs: ${{ needs.changes.outputs.run_emacs }}
+
+  # Decomposed, sharded unit tests. Perf/scaling/fuzz binaries run on cron (`perf.yml` / `nightly.yml`).
+  unit-core:
+    name: unit-core (${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.run_unit_core == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 60
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        part:
-          - name: flick 1/2
-            cache-key: e2e
-            run: just unit-flick 1/2
-          - name: flick 2/2
-            cache-key: e2e
-            run: just unit-flick 2/2
-          # Keep the features these groups enable on each other.
-          - name: core
-            cache-key: core
-            run: just unit -p flick-core --features embedded-std,flick-backend-js/component
-          - name: crates
-            cache-key: crates
-            run: just unit-crates --exclude flick-core --exclude flick-vm --features flick-ir/json,flick-vm/default
-          - name: flick-vm
-            cache-key: flick-vm
-            run: just unit -p flick-vm --features flick-core/default
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.part.cache-key }}
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
+          shared-key: core
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      # some tests run pnpm; its version comes from `packageManager`
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-      - run: ${{ matrix.part.run }}
-      - if: matrix.part.name == 'crates'
-        run: just effect-coverage from-run >> "$GITHUB_STEP_SUMMARY"
+      - run: just unit-core-fast ${{ matrix.shard }}/2
 
-  features:
+  # Fast corpus check when only documentation files changed (skipped if unit-core runs).
+  docs-examples:
+    needs: changes
+    if: needs.changes.outputs.run_docs_examples == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0
-      - run: just feature-test
-
-  # JS workspace checks, then the built site in Chromium.
-  e2e-js:
-    uses: ./.github/workflows/ci-docs.yml
-
-  # the documented commands of the type-level examples, run in the checkout
-  # as their READMEs and the docs index give them, as a matrix in the job
-  # summary; on its own, since e2e-tests is near its time limit
-  type-level-examples:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 40
+    timeout-minutes: 20
+    env:
+      FLICK_STD_PATH: ${{ github.workspace }}/packages/std
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: e2e
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      - run: just type-level-examples
+      - run: cargo test --profile e2e -p flick-core --test corpus
 
-  # the e2e suites of the compiler but the cases of tests/run
-  e2e-tests:
+  unit-flick:
+    name: unit-flick (${{ matrix.shard }}/3)
+    needs: changes
+    if: needs.changes.outputs.run_unit_flick == 'true'
     runs-on: ubuntu-26.04
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: e2e
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0,cargo-nextest@0.9.148
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      - run: just e2e-tests
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: junit-${{ github.job }}
-          path: target/nextest/ci/junit.xml
-
-  # the cases of tests/run in shards: each runs all its passes, so the
-  # comparisons between the targets and profiles of a case stay in one job
-  e2e-cases:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 75
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -204,74 +224,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .tool-versions
-          cache: pnpm
-      # what the TypeScript output catches beyond the JS one is `tsc`, which
-      # typechecks the TypeScript passes either way: a pull request and a push
-      # to main build them without running them, and the nightly run and a
-      # release, which call this workflow with another event or ref, run them
-      - name: Only build the TypeScript passes for a pull request or a push to main
-        if: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') }}
-        run: echo 'FLICK_E2E_TS_BUILD_ONLY=1' >> "$GITHUB_ENV"
-      - run: just e2e-cases ${{ matrix.shard }}/3
-      # Reuse the prepared compiler and runtimes. The ignored tests alone
-      # can take 70 minutes of the 75 available in e2e-tests.
-      - if: matrix.shard == 1
-        run: just e2e-js-packages go-test language
-      - if: matrix.shard == 1
-        run: just bundle-size >> "$GITHUB_STEP_SUMMARY"
-      - if: matrix.shard == 2
-        run: just kernel
-      - if: matrix.shard == 3
-        run: just memory-contract smoke
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() && matrix.shard == 3 }}
-        with:
-          name: memory-contract-smoke
-          path: target/memory-contract/run-*/report.json
-      - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
-        with:
-          name: junit-${{ github.job }}-${{ matrix.shard }}
-          path: target/nextest/ci/junit.xml
+      - run: just unit-flick ${{ matrix.shard }}/3
 
-  # The release CLI uses the shipped backend. It can build while the other
-  # runner verifies fresh components, conformance and plugins with Wasmtime.
-  plugins:
-    name: ${{ matrix.part.name }}
-    strategy:
-      fail-fast: false
-      matrix:
-        # backends and plugins took 45-57 of 60 minutes as one job; each half
-        # takes about 30, and they share the dependencies of one cache. With a
-        # cold Rust cache a half runs longer, and a job that times out never
-        # saves the cache, so it would stay cold.
-        part:
-          - {name: backends, recipe: wasm-backend-tests, cache: plugins, timeout: 90}
-          - {name: plugins, recipe: wasm-plugin-host-tests, cache: plugins, timeout: 90}
-          - {name: default-backend-release, recipe: wasm-default-backend, cache: default-backend-release}
-    runs-on: ubuntu-26.04
-    timeout-minutes: ${{ matrix.part.timeout || 60 }}
-    steps:
-      - uses: actions/checkout@v7
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: ${{ matrix.part.cache }}
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just@1.59.0
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      - run: just ${{ matrix.part.recipe }}
-
-  postgres:
+  unit-crates:
+    needs: changes
+    if: needs.changes.outputs.run_unit_crates == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -279,69 +236,125 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: e2e
-      - uses: actions/setup-go@v7
+          shared-key: crates
+      - uses: taiki-e/install-action@v2
         with:
-          go-version-file: runtime-go/go.mod
-          cache-dependency-path: runtime-go/go.sum
+          tool: just@1.59.0
+      - if: needs.changes.outputs.unit_crates_packages == 'ALL'
+        run: just unit-crates --exclude flick-core --exclude flick-vm --features flick-ir/json,flick-vm/default
+      - if: needs.changes.outputs.unit_crates_packages != 'ALL'
+        env:
+          PACKAGES: ${{ needs.changes.outputs.unit_crates_packages }}
+        run: |
+          read -ra pkgs <<< "$PACKAGES"
+          just unit-crates-targeted "${pkgs[@]}"
+      - if: needs.changes.outputs.run_unit_crates_effect_coverage == 'true'
+        run: just effect-coverage from-run >> "$GITHUB_STEP_SUMMARY"
+
+  unit-vm:
+    name: unit-vm (${{ matrix.shard }}/2)
+    needs: changes
+    if: needs.changes.outputs.run_unit_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: flick-vm-e2e
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0,cargo-nextest@0.9.148
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - run: just unit-vm-fast ${{ matrix.shard }}/2
+
+  features-core:
+    needs: changes
+    if: needs.changes.outputs.run_features_core == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
         with:
-          node-version-file: .tool-versions
-          cache: pnpm
-      - run: just e2e-postgres
+          shared-key: features-core
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just feature-test-core
+
+  features-vm:
+    needs: changes
+    if: needs.changes.outputs.run_features_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: features-vm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - run: just feature-test-vm
+
+  # Sharded e2e suites, decoupled runtimes/kernel/memory-contract, backends, plugins, and postgres.
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.run_e2e_group == 'true'
+    uses: ./.github/workflows/ci-e2e.yml
+    with:
+      is_full: ${{ needs.changes.outputs.is_full }}
+      run_e2e_tests: ${{ needs.changes.outputs.run_e2e_tests }}
+      run_e2e_cases: ${{ needs.changes.outputs.run_e2e_cases }}
+      run_js_packages: ${{ needs.changes.outputs.run_js_packages }}
+      run_go_linux: ${{ needs.changes.outputs.run_go_linux }}
+      run_kernel: ${{ needs.changes.outputs.run_kernel }}
+      run_memory_contract: ${{ needs.changes.outputs.run_memory_contract }}
+      run_backends: ${{ needs.changes.outputs.run_backends }}
+      run_plugins: ${{ needs.changes.outputs.run_plugins }}
+      run_default_backend_release: ${{ needs.changes.outputs.run_default_backend_release }}
+      run_type_level_examples: ${{ needs.changes.outputs.run_type_level_examples }}
+      run_postgres: ${{ needs.changes.outputs.run_postgres }}
+
+  # JS workspace checks, then the built site in sharded Chromium.
+  e2e-js:
+    needs: changes
+    if: needs.changes.outputs.run_docs == 'true'
+    uses: ./.github/workflows/ci-docs.yml
 
   conduit-compat:
+    needs: changes
+    if: needs.changes.outputs.run_conduit == 'true'
     uses: ./.github/workflows/conduit-compat.yml
 
-  # the flake: evaluate every supported platform, build the package with the
-  # core test targets, and hold the dev shell to the versions the repository
-  # pins (rust-toolchain.toml and package.json)
   nix:
+    needs: changes
+    if: needs.changes.outputs.run_nix == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      # The source of the derivation is the whole checkout, so no cache of it
-      # can hit and every run builds the compiler anew. A pull request does
-      # that only when it changes the flake, what the flake pins or this
-      # workflow, whose steps it would otherwise never run; a push to
-      # main, the nightly run and a release always do. A comparison that
-      # fails counts as a change
-      - name: Whether the flake's inputs changed
-        id: flake
-        env:
-          BASE: ${{ github.event_name == 'pull_request' && github.base_ref || '' }}
-        run: |
-          changed=true
-          if [ -n "$BASE" ] && git fetch --depth=1 origin "$BASE" &&
-            git diff --quiet FETCH_HEAD HEAD -- flake.nix flake.lock nix Cargo.lock rust-toolchain.toml .github/workflows/ci.yml; then
-            changed=false
-          fi
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
       - uses: cachix/install-nix-action@v31
-        if: steps.flake.outputs.changed == 'true'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - name: Evaluate every supported platform
-        if: steps.flake.outputs.changed == 'true'
         run: nix flake check --all-systems --no-build
       - name: Build the package and its tests
-        if: steps.flake.outputs.changed == 'true'
         run: nix build .#flick --no-link
-      # the std of this checkout, as a released compiler would fetch it by tag
       - name: Smoke-test the binary
-        if: steps.flake.outputs.changed == 'true'
         run: |
           out=$(nix build .#flick --no-link --print-out-paths)
           "$out/bin/flick" --version
           FLICK_STD_PATH="$PWD/packages/std" "$out/bin/flick" --project examples/first-slice check
       - name: Dev shell versions
-        if: steps.flake.outputs.changed == 'true'
         run: |
           nix develop --command bash -euo pipefail -c '
             want_rust=$(sed -n "s/^channel = \"\(.*\)\"/\1/p" rust-toolchain.toml)
@@ -354,15 +367,10 @@ jobs:
             cargo machete --version
           '
 
-  # the reference model of λFlick (flick-model) against tests/run/model.txt,
-  # every pass fixture and docs example, the counted Host/FFI bridge suites,
-  # and the model properties on generated programs
-  model:
-    name: ${{ matrix.recipe }}
-    strategy:
-      fail-fast: false
-      matrix:
-        recipe: [model-vm, model-reference]
+  # Reference model and ignored VM model suites (full mode, or model/formal edits for model-reference).
+  model-reference:
+    needs: changes
+    if: needs.changes.outputs.run_model_reference == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
@@ -370,7 +378,7 @@ jobs:
       - run: rustup show active-toolchain || rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: ${{ matrix.recipe }}
+          shared-key: model-reference
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
@@ -383,11 +391,37 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm -C runtime build
           pnpm -C packages/effect-ts build
-      - run: just ${{ matrix.recipe }}
+      - run: just model-reference
 
-  # the Lean 4 mechanization of λFlick in formal/; elan installs the toolchain
-  # pinned in formal/lean-toolchain; --wfail turns a `sorry` (a warning) into a failure
+  model-vm:
+    needs: changes
+    if: needs.changes.outputs.run_model_vm == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: model-vm
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just@1.59.0
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+          cache: pnpm
+      - run: |
+          pnpm install --frozen-lockfile
+          pnpm -C runtime build
+          pnpm -C packages/effect-ts build
+      - run: just model-vm
+
+  # Lean 4 mechanization in formal/: runs when formal/ changes or in full mode.
   lean:
+    needs: changes
+    if: needs.changes.outputs.run_lean == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -401,22 +435,21 @@ jobs:
           lint: false
           use-mathlib-cache: false
 
-  # the go target on the other platforms it supports: the runtime's tests and
-  # the portable cases of the parity harness, built and run without Node.
-  # Linux x64 runs them in e2e-cases; check the other platforms in pull
-  # requests too, so a green PR covers the platform checks required on main.
+  # Cross-platform Go target (macOS, Linux ARM64, Windows): full/cron/release/ci:full only.
   go-macos:
+    needs: changes
+    if: needs.changes.outputs.run_go_cross_platform == 'true'
     uses: ./.github/workflows/ci-go-macos.yml
 
   go:
     name: go (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.run_go_cross_platform == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - {os: ubuntu-26.04-arm}
-          # a cold Rust cache costs about 23 minutes of build there; a job
-          # that times out never saves the cache, so it would stay cold
           - {os: windows-latest, timeout: 45}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout || 30 }}
@@ -441,17 +474,11 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: just@1.59.0
-      # Windows is the slowest platform: PRs and a push to main hold it
-      # to tests/run/runtime; a nightly run and a release, which
-      # call this workflow with another event or ref, run every portable case
-      # there. `FLICK_E2E_ONLY` is a part of the native path of a case
       - name: Only the runtime cases on Windows for pull requests and main
         if: ${{ runner.os == 'Windows' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')) }}
         shell: bash
         run: printf '%s\n' "FLICK_E2E_ONLY=runtime\\" >> "$GITHUB_ENV"
       - name: Portable cases on the Go target
         run: just e2e-go-cases
-      # the node half and the comparison of both reports run in `just e2e`;
-      # the compiler is the one the step above built for its tests
       - name: Go platform checks
         run: just go-test e2e-go-platform language-go

@@ -267,6 +267,7 @@ pub fn analyze(docs: &HashMap<PathBuf, String>, path: &Path, caches: &mut Caches
     if let Err(diagnostic) = builtins::prepare() {
         unfit = Some(diagnostic);
         world::enter_world(World::FIRST);
+        builtins::prepare().expect("fallback packages were validated at startup");
     }
     let world = world::current_world();
     let context = Context::of(docs, path);
@@ -517,6 +518,7 @@ pub(super) fn builtin_index(path: &Path) -> Option<usize> {
 /// Check library sources in the compiler's dependency order, not as project
 /// roots importing their own already-registered instances.
 pub(super) fn analyze_builtin(path: &Path, index: usize) -> Snapshot {
+    builtins::prepare().expect("built-in sources belong to a validated world");
     let (name, text) = types::builtin_sources()[index];
     let dependencies = &types::builtins()[..index];
     let mut sources = SourceMap::default();
