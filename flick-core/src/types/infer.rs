@@ -868,6 +868,7 @@ impl<'c> Checker<'c> {
             None => self.open_stage(),
         };
         stage.storage.infer = inferred;
+        self.loan_stage(node, &mut stage);
         if let Some(provide_base) = self.cx.regions.immediate_provide.take() {
             stage.provides = provide_base;
         }

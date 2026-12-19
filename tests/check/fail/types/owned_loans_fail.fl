@@ -159,7 +159,6 @@ let second_exclusive_loan () =
     )
   ignore c
   n
-//~ FLICK-E001 @155:7-158:8 permits only mutation in its declared region
 //~ FLICK-T119 @155:20-155:21 is lent to a callback
 
 // An error cannot leave the callback, and the loan stays closed under `try`.
@@ -178,4 +177,4 @@ let error_leaves_callback () =
     | Stop k -> k
   ignore c
   n
-//~ FLICK-E002 @175:9-175:35 does not allow error `Stop`
+//~ FLICK-E002 @174:9-174:35 does not allow error `Stop`

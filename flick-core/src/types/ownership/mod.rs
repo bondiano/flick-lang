@@ -4,6 +4,7 @@
 mod borrow;
 mod control_flow;
 mod generalize;
+mod loans;
 mod settle;
 #[cfg(test)]
 mod tests;
