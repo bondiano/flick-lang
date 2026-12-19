@@ -165,6 +165,17 @@ pub(super) fn opt_instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> O
             let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
             format!(".{ctor} {d} {iterator} {some_pc} {none_pc} {fallback_pc}")
         }
+        Instr::HamtGetBranch {
+            dst,
+            key,
+            map,
+            some_pc,
+            none_pc,
+            fallback_pc,
+        } => {
+            let d = dst.map_or_else(|| "none".to_owned(), |r| format!("(some {r})"));
+            format!(".{ctor} {d} {key} {map} {some_pc} {none_pc} {fallback_pc}")
+        }
         _ => return None,
     };
     Some(rendered)

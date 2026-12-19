@@ -255,7 +255,8 @@ impl Machine<'_, '_> {
             }
             Instr::ListGetBranch { .. }
             | Instr::StringCharCodeAtBranch { .. }
-            | Instr::SeqNextBranch { .. } => {
+            | Instr::SeqNextBranch { .. }
+            | Instr::HamtGetBranch { .. } => {
                 self.frame_mut().pc = self.exec_fused_branch(base, instr)?;
             }
             Instr::CompareOrdBranch {

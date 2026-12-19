@@ -138,6 +138,8 @@ inductive BInstr where
   | compareOrdBranch (left right ltPc eqPc gtPc : Nat)
   -- Fused list-iterator advancement and pattern-binding branch (#2112).
   | seqNextBranch (dst : Option Nat) (iter somePc nonePc fallbackPc : Nat)
+  -- Fused canonical primitive-key `HashMap.get` + `Option` consumer branch (#2116).
+  | hamtGetBranch (dst : Option Nat) (key map somePc nonePc fallbackPc : Nat)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Closed compile-time value operand in `BProgram.dictPool`. -/

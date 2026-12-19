@@ -19,6 +19,7 @@ use super::opt_closed_dict::optimize_closed_dicts;
 use super::opt_closure_spec::optimize_closure_specs;
 use super::opt_dict_spec::optimize_dict_specs;
 use super::opt_direct_call::optimize_direct_calls;
+use super::opt_hamt_get::optimize_hamt_get;
 use super::opt_join_calls::optimize_join_calls;
 use super::opt_list_get::optimize_list_get;
 use super::opt_match_unpack::optimize_match_unpack_and_ord;
@@ -236,6 +237,9 @@ pub(super) fn apply_prepare_opts(prepared: &mut Prepared, opts: PrepareOpts, ses
     }
     if opts.match_unpack {
         optimize_match_unpack_and_ord(prepared);
+    }
+    if opts.hamt_get_fuse {
+        optimize_hamt_get(prepared, session_mode);
     }
     renumber_field_sites(prepared);
     prepared.recompute_block_lengths();

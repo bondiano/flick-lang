@@ -97,6 +97,7 @@ mod opt_direct_body;
 mod opt_direct_call;
 mod opt_direct_pool;
 mod opt_direct_rec;
+mod opt_hamt_get;
 mod opt_join_calls;
 mod opt_list_get;
 mod opt_list_get_inline;

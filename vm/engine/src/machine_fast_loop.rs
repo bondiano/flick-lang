@@ -238,6 +238,29 @@ impl Machine<'_, '_> {
                     }
                     Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                 },
+                Instr::HamtGetBranch {
+                    dst,
+                    key,
+                    map,
+                    some_pc,
+                    none_pc,
+                    fallback_pc,
+                } => match self.exec_hamt_get_branch(
+                    base,
+                    *dst,
+                    *key,
+                    *map,
+                    *some_pc,
+                    *none_pc,
+                    *fallback_pc,
+                    Some(&mut sync),
+                ) {
+                    Ok(next_pc) => {
+                        pc = next_pc;
+                        continue;
+                    }
+                    Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                },
                 Instr::CompareOrdBranch {
                     left,
                     right,
