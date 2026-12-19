@@ -520,6 +520,43 @@ let tests = [
           ))
       }),
   ],
+  Test.group "multi-error or-patterns" [
+    Test.effect_test
+      "try and catch handle multiple errors in one arm"
+      (task {
+        let from_try =
+          List.map_effect
+            (fun (key, n) ->
+              try Some (lookup key n) with
+              | NotFound _ | Invalid _ -> None
+            )
+            [("a", 2), ("b", 2), ("a", 0)]
+        let from_catch =
+          List.map_effect
+            (fun (key, n) ->
+              Some (lookup key n) catch
+              | NotFound _ | Invalid _ -> None
+            )
+            [("a", 2), ("b", 2), ("a", 0)]
+        Test.check (Test.equal [Some 3, None, None] from_try)
+        Test.check (Test.equal [Some 3, None, None] from_catch)
+      }),
+    Test.effect_test
+      "multi-error or-pattern mixes shorthand and Fail.fail and preserves guards"
+      (task {
+        let handled =
+          List.map_effect
+            (fun (key, n) ->
+              try
+                try show (lookup key n) with
+                | NotFound _ | Fail.fail (Invalid _) when n == 0 -> "guarded"
+              with
+              | NotFound _ | Fail.fail (Invalid _) -> "fallback"
+            )
+            [("a", 2), ("b", 0), ("b", 2), ("a", 0), ("a", -5)]
+        Test.check (Test.equal ["3", "guarded", "fallback", "guarded", "fallback"] handled)
+      }),
+  ],
 ]
 
 show_lookup : Result (Errors {NotFound, Invalid}) Int -> String

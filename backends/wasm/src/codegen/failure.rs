@@ -133,32 +133,8 @@ impl Body {
         for arm in &handler.errors {
             let outer = self.names.clone();
             self.shadow_pattern(&arm.pat);
-            // The error row is erased. Test its concrete type before loading
-            // any variant or field from the payload.
-            let ty = match &arm.pat {
-                SpecPat::Con { ctor, .. } => Some(TypeRef::new(IrType::Named {
-                    module: ctor.module.clone(),
-                    name: ctor.ty.clone(),
-                    args: ctor.type_args.clone(),
-                })),
-                SpecPat::Wild | SpecPat::Bind(_) => None,
-                _ => return Err(CodegenError::at(span, "unsupported Wasm error pattern")),
-            };
             self.op(I::Block(BlockType::Empty));
-            if let Some(ty) = &ty {
-                let tag = g.layout_tag(ty)?;
-                self.ops([
-                    I::LocalGet(error),
-                    I::I32WrapI64,
-                    I::I32Const(4),
-                    I::I32Sub,
-                    I::I32Load(mem(0, 2)),
-                    I::I32Const(tag),
-                    I::I32Ne,
-                    I::BrIf(0),
-                ]);
-            }
-            self.pattern(g, &arm.pat, error, ty.as_ref(), span)?;
+            self.error_pattern(g, &arm.pat, error, span)?;
             self.ops([I::I32Eqz, I::BrIf(0)]);
             if let Some(guard) = &arm.guard {
                 self.expr(g, guard, false)?;
@@ -180,5 +156,59 @@ impl Body {
         self.propagate(g);
         self.op(I::End);
         Ok(())
+    }
+
+    /// Tests an error-handler pattern against an erased error pointer,
+    /// verifying each constructor's concrete layout tag before loading fields.
+    fn error_pattern(
+        &mut self,
+        g: &mut Generator<'_>,
+        pat: &SpecPat,
+        error: u32,
+        span: Span,
+    ) -> Result<()> {
+        match pat {
+            SpecPat::Con { ctor, .. } => {
+                let ty = TypeRef::new(IrType::Named {
+                    module: ctor.module.clone(),
+                    name: ctor.ty.clone(),
+                    args: ctor.type_args.clone(),
+                });
+                let tag = g.layout_tag(&ty)?;
+                self.ops([
+                    I::LocalGet(error),
+                    I::I32WrapI64,
+                    I::I32Const(4),
+                    I::I32Sub,
+                    I::I32Load(mem(0, 2)),
+                    I::I32Const(tag),
+                    I::I32Eq,
+                    I::If(BlockType::Result(ValType::I32)),
+                ]);
+                self.pattern(g, pat, error, Some(&ty), span)?;
+                self.ops([I::Else, I::I32Const(0), I::End]);
+                Ok(())
+            }
+            SpecPat::Wild | SpecPat::Bind(_) => self.pattern(g, pat, error, None, span),
+            SpecPat::Or(alternatives) => {
+                self.op(I::Block(BlockType::Result(ValType::I32)));
+                let mut names = Vec::new();
+                if let Some(first) = alternatives.first() {
+                    super::pattern::binders(first, &mut names);
+                }
+                for name in names {
+                    let slot = self.temp(ValType::I64);
+                    self.names.insert(name.into(), slot);
+                }
+                for alt in alternatives {
+                    self.op(I::I32Const(1));
+                    self.error_pattern(g, alt, error, span)?;
+                    self.ops([I::BrIf(0), I::Drop]);
+                }
+                self.ops([I::I32Const(0), I::End]);
+                Ok(())
+            }
+            _ => Err(CodegenError::at(span, "unsupported Wasm error pattern")),
+        }
     }
 }

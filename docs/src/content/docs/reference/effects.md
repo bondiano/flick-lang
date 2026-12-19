@@ -425,6 +425,26 @@ let find_optional id =
 
 An arm that matches something other than an error is `FLICK-E007`.
 
+A single error arm in `try … with` or `catch` may combine multiple declared
+error types with `|`. Every alternative must bind the same variable names
+with unified payload types (`FLICK-S012` / `FLICK-T003`), and each error
+whose alternatives in an unguarded arm cover all its values leaves the row.
+Mixing an error pattern with an effect operation (`| NotFound _ | Ask.ask ()`)
+is rejected (`FLICK-E007`), and redundant alternatives warn with `FLICK-T010`:
+
+```flick
+# type error Unauthorized = Unauthorized String
+# type error Forbidden = Forbidden String
+# type error NotFound = NotFound String
+# fetch : Int ->{; Unauthorized, Forbidden, NotFound} String
+# let fetch n = if n == 0 then Fail.fail (Unauthorized "u") else if n == 1 then Fail.fail (Forbidden "f") else Fail.fail (NotFound "n")
+#
+load_or_err : Int ->{} Result String String
+let load_or_err n =
+  try Ok (fetch n) with
+  | Unauthorized msg | Forbidden msg | NotFound msg -> Err msg
+```
+
 Postfix `catch` is typed-error-only sugar over `try … with` with the same
 evaluation order, row subtraction, capture and mutation rules:
 

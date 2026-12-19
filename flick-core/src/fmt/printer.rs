@@ -141,6 +141,7 @@ impl<'a> Printer<'a> {
             K::FunExpr | K::FunType => self.fun(n, &[]),
             K::ClauseFunExpr => self.clause_fun(n, &[]),
             K::Guard => self.guard(n),
+            K::OrPat => self.or_pat(n),
             K::TuplePat if column_group(n) => self.clause_columns(n),
             K::IfExpr | K::IfType => self.if_(n),
             K::MatchExpr | K::TryExpr | K::MatchType => self.match_(n),

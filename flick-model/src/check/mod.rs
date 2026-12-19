@@ -23,6 +23,7 @@ mod expr;
 mod generalize;
 mod handle;
 mod handlers;
+mod handlers_errors;
 mod match_errors;
 mod modules;
 mod overlay;

@@ -1,6 +1,6 @@
 ---
 title: "Эффекты и ошибки"
-source_hash: 234141fbf1f4d11b
+source_hash: "dd5905971307e3fd"
 ---
 
 Компилятор проверяет, где допустимы эффектные вызовы, какие сервисы и ошибки
@@ -449,6 +449,27 @@ let find_optional id =
 ```
 
 Ветвь с образцом, который соответствует не ошибке, вызывает `FLICK-E007`.
+
+Одна ветвь обработки ошибок в `try … with` или `catch` может объединять
+несколько объявленных типов ошибок через `|`. Все альтернативы должны
+связывать одни и те же имена с согласованными типами данных
+(`FLICK-S012` / `FLICK-T003`); каждая ошибка, чьи альтернативы в ветви без
+`when` покрывают все её значения, удаляется из строки. Смешивать образец
+ошибки с операцией эффекта (`| NotFound _ | Ask.ask ()`) запрещено
+(`FLICK-E007`), а избыточные альтернативы дают предупреждение `FLICK-T010`:
+
+```flick
+# type error Unauthorized = Unauthorized String
+# type error Forbidden = Forbidden String
+# type error NotFound = NotFound String
+# fetch : Int ->{; Unauthorized, Forbidden, NotFound} String
+# let fetch n = if n == 0 then Fail.fail (Unauthorized "u") else if n == 1 then Fail.fail (Forbidden "f") else Fail.fail (NotFound "n")
+#
+load_or_err : Int ->{} Result String String
+let load_or_err n =
+  try Ok (fetch n) with
+  | Unauthorized msg | Forbidden msg | NotFound msg -> Err msg
+```
 
 Постфиксный `catch` — синтаксический сахар над `try … with` только для
 типизированных ошибок с тем же порядком вычисления, вычитанием строк,

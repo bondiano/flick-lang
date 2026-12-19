@@ -1,0 +1,78 @@
+// Multi-error or-patterns in `try ... with` and postfix `catch`.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type error Unprocessable = Unprocessable String
+
+type error Unauthorized = Unauthorized String
+
+type error Forbidden = Forbidden String
+
+type error NotFound = NotFound String
+
+type error Timeout = Timeout
+
+type error Flag = Flag Bool
+
+fail_status : Int ->{; Unprocessable, Unauthorized, Forbidden, NotFound} String
+let fail_status code =
+  if code == 422 then
+    Fail.fail (Unprocessable "invalid")
+  else if code == 401 then
+    Fail.fail (Unauthorized "login")
+  else if code == 403 then
+    Fail.fail (Forbidden "denied")
+  else if code == 404 then
+    Fail.fail (NotFound "missing")
+  else
+    "ok"
+
+handle_try : Int ->{} String
+let handle_try code =
+  try fail_status code with
+  | Unprocessable msg | Unauthorized msg | Forbidden msg | NotFound msg -> "err:" ++ msg
+
+handle_catch : Int ->{} String
+let handle_catch code =
+  fail_status code catch
+  | Unprocessable msg | Unauthorized msg | Forbidden msg | NotFound msg -> "catch:" ++ msg
+
+handle_mixed_fail : Int ->{} String
+let handle_mixed_fail code =
+  try fail_status code with
+  | Unprocessable msg | Fail.fail (Unauthorized msg) | Forbidden msg | Fail.fail (NotFound msg) ->
+    "mix:" ++ msg
+
+fail_flag_or_timeout : Int ->{; Flag, Timeout} String
+let fail_flag_or_timeout k =
+  if k == 0 then
+    Fail.fail (Flag true)
+  else if k == 1 then
+    Fail.fail (Flag false)
+  else
+    Fail.fail Timeout
+
+handle_partial : Int ->{} String
+let handle_partial k =
+  try
+    fail_flag_or_timeout k catch
+    | Flag true | Timeout -> "handled"
+  with
+  | Flag _ -> "fell-through"
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  Platform.stdout_line (handle_try 422)
+  Platform.stdout_line (handle_try 401)
+  Platform.stdout_line (handle_try 403)
+  Platform.stdout_line (handle_try 404)
+  Platform.stdout_line (handle_try 200)
+  Platform.stdout_line (handle_catch 401)
+  Platform.stdout_line (handle_catch 404)
+  Platform.stdout_line (handle_mixed_fail 401)
+  Platform.stdout_line (handle_mixed_fail 404)
+  Platform.stdout_line (handle_partial 0)
+  Platform.stdout_line (handle_partial 1)
+  Platform.stdout_line (handle_partial 2)

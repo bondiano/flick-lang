@@ -320,7 +320,7 @@ impl Body {
     }
 }
 
-fn binders<'a>(pat: &'a SpecPat, names: &mut Vec<&'a str>) {
+pub(super) fn binders<'a>(pat: &'a SpecPat, names: &mut Vec<&'a str>) {
     match pat {
         SpecPat::Bind(name) => names.push(name),
         SpecPat::Tuple(items) | SpecPat::Con { args: items, .. } => {

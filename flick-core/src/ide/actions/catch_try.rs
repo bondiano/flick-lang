@@ -7,7 +7,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::parse;
 use crate::types::catch_to_try_text;
-use crate::types::handle::{arm_pattern, failed_pattern, operation_path};
+use crate::types::handle::{arm_pattern, failed_pattern, operation_path, or_alternatives};
 
 impl Ide<'_> {
     /// Expands `expr catch | …` into the equivalent `try … with` expression.
@@ -26,9 +26,7 @@ impl Ide<'_> {
         // covers invalid operation/return arms).
         for arm in node.nodes().filter(|n| n.kind == K::MatchArm) {
             if arm.has_token(K::ReturnKw)
-                || arm_pattern(arm).is_some_and(|p| {
-                    operation_path(p, text).is_some() || failed_pattern(p, text).is_some()
-                })
+                || arm_pattern(arm).is_some_and(|p| has_non_catch_pattern(p, text))
             {
                 return None;
             }
@@ -73,9 +71,7 @@ impl Ide<'_> {
         }
         for arm in &arms {
             if arm.has_token(K::ReturnKw)
-                || arm_pattern(arm).is_some_and(|p| {
-                    operation_path(p, text).is_some() || failed_pattern(p, text).is_some()
-                })
+                || arm_pattern(arm).is_some_and(|p| has_non_catch_pattern(p, text))
             {
                 return None;
             }
@@ -157,6 +153,15 @@ fn dedent_tail(text: &str, strip: usize) -> String {
         }
     }
     out
+}
+
+fn has_non_catch_pattern(pattern: &Node, text: &str) -> bool {
+    if failed_pattern(pattern, text).is_some() {
+        return true;
+    }
+    or_alternatives(pattern)
+        .into_iter()
+        .any(|alt| operation_path(alt, text).is_some() || failed_pattern(alt, text).is_some())
 }
 
 fn rewrites_cleanly(text: &str, file: FileId, start: u32, end: u32, replacement: &str) -> bool {
