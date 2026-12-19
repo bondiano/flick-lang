@@ -148,7 +148,6 @@ export const emittedBuiltinModules = (files: Readonly<Record<string, string>>): 
   return modules;
 };
 
-/** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 /** Why a replayed phrase did not come back, or `null` when it did. */
 const replayFailure = (res: Pick<SubmitResult, "outcome" | "taintedLost">): string | null => {
   if (res.taintedLost === true) return "it uses a lost `let!` binding";
@@ -163,6 +162,7 @@ const replayFailure = (res: Pick<SubmitResult, "outcome" | "taintedLost">): stri
   return "message" in outcome ? outcome.message : outcome.kind.replaceAll("_", " ");
 };
 
+/** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
   private readonly jsClient: WorkerClient<JsWorkerOperation, JsWorkerEvent>;
