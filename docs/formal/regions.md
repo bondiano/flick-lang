@@ -1302,7 +1302,14 @@ solved; a foreign binding with no Flick body declares it with `passes r`.
 `LocalState.passes_local` shows that such a function, its row instantiated
 with local state alone, takes only state steps and raises, and
 `LocalState.own_step_survives` that a `runtime` step of its own survives
-every instantiation, so local code keeps rejecting it.
+every instantiation, so local code keeps rejecting it. Under the unified-effect
+contract ([`core.md` §6](core.md#6-unified-pure-and-empty-row-stages-2275--ergo-05)),
+`UnifiedEffects.local_state_passes_unified` replaces the opaque `runtime` atom
+with explicit `Alloc`, `State`, and `IO` tags: a `passes r` function
+instantiated with a pure callback (`[]`) is pure, instantiated with `mut s`
+discharges to `[]`, and any `Alloc`/`State`/`IO` step in its own body survives
+both instantiation and `mut s` discharge; likewise, `Stage.use ⟨ρ; ε⟩ C = ⟨ρ + C; ε⟩`
+commutes unconditionally with row substitution (`Stage.use_subst`).
 
 An eager allocation inside a block contributes a state effect to its own
 `let` right-hand side. Its result has one monomorphic slot type even when
