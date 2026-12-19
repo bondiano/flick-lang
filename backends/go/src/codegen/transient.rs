@@ -40,7 +40,7 @@ impl<'a> Gen<'a> {
             };
             (ic, xc)
         } else {
-            let pair = self.ordered_into(&[fold.init, fold.xs], &[None, list_gt.clone()]);
+            let pair = self.ordered_into_spilled(&[fold.init, fold.xs], &[None, list_gt.clone()]);
             (pair[0], pair[1])
         };
         let (t_in, elem_gt) = self.emit_fold_input_slice(xs_code, list_gt.as_ref());
