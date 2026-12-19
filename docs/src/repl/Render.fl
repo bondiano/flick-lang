@@ -234,6 +234,11 @@ let render_pending_let_bang model m cell =
         m.locale
         "Depends on an unrun let! binding — run earlier let! phrases first, then click Run."
         "Зависит от незапущенной привязки let! — сначала запустите предыдущие let!, затем нажмите «Запустить»."
+    else if cell.output.message == "depends_on_source" then
+      tr
+        m.locale
+        "Uses the shared source module, or comes after a phrase that does: save it in the Source pane, then click Run."
+        "Использует присланный исходный модуль или идёт после фразы, которая его использует: сохраните его в панели «Исходник», затем нажмите «Запустить»."
     else
       tr
         m.locale
@@ -268,7 +273,7 @@ let cell_body model m cell =
     pre { class_name = "fr-inspect" }
       Ui.fragment (render_linked_text model out.formatted out.type_links)
   }
-  | "help" -> ui { pre { class_name = "fr-help" } (text out.message) }
+  | "help" | "watches" | "reload" -> ui { pre { class_name = "fr-" ++ out.tag } (text out.message) }
   | "declaration" -> render_decl_note (declaration_note m.locale out.message)
   | "pending_let_bang" -> render_pending_let_bang model m cell
   | "let_bang" | "info" -> render_note_if_present out.message

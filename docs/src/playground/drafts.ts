@@ -162,7 +162,7 @@ export const openReplSession = async (
   let url = baseUrl;
   if (phrases.length > 0 || packages.join(",") !== "std") {
     try {
-      url = await buildReplShareUrl(baseUrl, { backend: "vm", phrases, packages });
+      url = await buildReplShareUrl(baseUrl, { backend: "vm", phrases, packages, source: "", watches: [] });
     } catch (error) {
       return error instanceof RangeError ? "too-large" : "unavailable";
     }

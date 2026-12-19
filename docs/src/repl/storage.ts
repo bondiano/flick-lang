@@ -63,8 +63,11 @@ export interface StoredAutosaveSession {
   readonly cells: ReadonlyArray<StoredAutosaveCell>;
   readonly history: ReadonlyArray<string>;
   readonly savedAt: number;
-  /** The official packages the phrases saw; absent in a session saved before the picker, `std`. */
-  readonly packages?: ReadonlyArray<string> | undefined;
+  /** The official packages the phrases saw. */
+  readonly packages: ReadonlyArray<string>;
+  /** The source pane's text, empty when it holds nothing of its own, and its watches; both come back unsaved. */
+  readonly source: string;
+  readonly watches: ReadonlyArray<string>;
 }
 
 export type StorageResult<T> =
@@ -214,6 +217,8 @@ const normalizeAutosave = (raw: unknown): StoredAutosaveSession | null => {
   const rec = raw as Record<string, unknown>;
   const backend = rec.backend === "js" ? "js" : rec.backend === "vm" ? "vm" : null;
   if (backend === null) return null;
+  const { packages, source, watches } = rec;
+  if (!isStringList(packages) || typeof source !== "string" || !isStringList(watches)) return null;
   const imageBytes = rec.imageBytes === null || rec.imageBytes === undefined
     ? null
     : toUint8Array(rec.imageBytes);
@@ -230,11 +235,14 @@ const normalizeAutosave = (raw: unknown): StoredAutosaveSession | null => {
       ? rec.history.filter((item): item is string => typeof item === "string")
       : [],
     savedAt: typeof rec.savedAt === "number" ? rec.savedAt : 0,
-    ...(Array.isArray(rec.packages)
-      ? { packages: rec.packages.filter((item): item is string => typeof item === "string") }
-      : {}),
+    packages,
+    source,
+    watches,
   };
 };
+
+const isStringList = (value: unknown): value is ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 const describeError = (err: unknown): string =>
   err instanceof Error ? err.message : String(err ?? "IndexedDB unavailable");
@@ -400,15 +408,8 @@ export const createMemoryReplStorage = (): ReplStorage => {
       return Promise.resolve({ ok: true, value: undefined });
     },
     loadAutosave() {
-      return Promise.resolve({
-        ok: true,
-        value: autosave === null
-          ? null
-          : {
-              ...autosave,
-              imageBytes: autosave.imageBytes === null ? null : new Uint8Array(autosave.imageBytes),
-            },
-      });
+      // read back as IndexedDB reads it: a record of another shape is no session
+      return Promise.resolve({ ok: true, value: autosave === null ? null : normalizeAutosave(autosave) });
     },
     clearAutosave() {
       autosave = null;

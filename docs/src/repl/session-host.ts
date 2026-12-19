@@ -11,6 +11,7 @@
 // - Handles Stop interruption with cooperative flag signaling and worker restart.
 
 import type { BackendWorkerReply, BackendWorkerRequest } from "../playground/backend.worker.ts";
+import type { RawDiagnosticEvent } from "./excerpt.ts";
 import { formatMeasuredOutput, formatTimeSummary, shiftTypeLinksForValue } from "./measure.ts";
 import type {
   BytecodeResult,
@@ -32,11 +33,15 @@ import type {
   PrintLimits,
   ReplBackend,
   ReplEvalOutcome,
+  ReloadSourceResult,
   ReplSandboxConfig,
   RestoredPhraseInfo,
+  RunWatchesResult,
   SaveReplImageResult,
+  SaveSourceResult,
   SubmitResult,
   SwitchBackendReport,
+  UnreplayedPhrase,
   VmInitResult,
   VmWorkerEvent,
   VmWorkerOperation,
@@ -77,6 +82,12 @@ export interface ImageOperationResult {
   readonly storageAvailable: boolean;
 }
 
+/** The source pane's text (empty when it holds nothing of its own) and its watches. */
+export interface SourcePaneText {
+  readonly source: string;
+  readonly watches: ReadonlyArray<string>;
+}
+
 export type AutosaveRestoreOutcome =
   | { readonly kind: "unavailable" }
   | { readonly kind: "empty"; readonly storageAvailable: true }
@@ -87,6 +98,7 @@ export type AutosaveRestoreOutcome =
       readonly history: ReadonlyArray<string>;
       readonly lostBindings: ReadonlyArray<string>;
       readonly storageAvailable: true;
+      readonly pane: SourcePaneText;
     }
   | {
       readonly kind: "restored_fallback";
@@ -98,6 +110,7 @@ export type AutosaveRestoreOutcome =
       readonly savedBuild: string;
       readonly currentBuild: string;
       readonly storageAvailable: true;
+      readonly pane: SourcePaneText;
     };
 
 type HistoryEntry =
@@ -136,6 +149,20 @@ export const emittedBuiltinModules = (files: Readonly<Record<string, string>>): 
 };
 
 /** Stateful browser REPL controller managing VM (#1028), JS (#1029), and storage (#1031). */
+/** Why a replayed phrase did not come back, or `null` when it did. */
+const replayFailure = (res: Pick<SubmitResult, "outcome" | "taintedLost">): string | null => {
+  if (res.taintedLost === true) return "it uses a lost `let!` binding";
+  const outcome = res.outcome;
+  if (outcome.kind === "value" || outcome.kind === "declaration" || outcome.kind === "let_bang") return null;
+  if (outcome.kind === "diagnostics") {
+    const first = outcome.diagnostics[0] as RawDiagnosticEvent | undefined;
+    if (first?.message === undefined) return "it does not check";
+    return first.code ? `${first.code}: ${first.message}` : first.message;
+  }
+  if (outcome.kind === "typed_error") return outcome.rendered;
+  return "message" in outcome ? outcome.message : outcome.kind.replaceAll("_", " ");
+};
+
 export class ReplSessionHost {
   private readonly vmClient: WorkerClient<VmWorkerOperation, VmWorkerEvent>;
   private readonly jsClient: WorkerClient<JsWorkerOperation, JsWorkerEvent>;
@@ -871,6 +898,7 @@ export class ReplSessionHost {
   async saveAutosaveSession(
     cells: ReadonlyArray<StoredAutosaveCell>,
     history: ReadonlyArray<string>,
+    pane: SourcePaneText,
   ): Promise<boolean> {
     const buildInfo = await this.getBuildInfo();
     let imageBytes: Uint8Array | null = null;
@@ -895,6 +923,8 @@ export class ReplSessionHost {
       history,
       savedAt: Date.now(),
       packages: this.selectedPackages,
+      source: pane.source,
+      watches: pane.watches,
     });
     this.isStorageAvailable = res.ok;
     return res.ok;
@@ -922,11 +952,15 @@ export class ReplSessionHost {
     }
     this.isStorageAvailable = true;
     const saved = fetched.value;
-    if (saved === null || (saved.phrases.length === 0 && saved.cells.length === 0)) {
+    const pane = { source: saved?.source ?? "", watches: saved?.watches ?? [] };
+    if (
+      saved === null ||
+      (saved.phrases.length === 0 && saved.cells.length === 0 && pane.source === "" && pane.watches.length === 0)
+    ) {
       return { kind: "empty", storageAvailable: true };
     }
     // the phrases saw these packages, so the session sees them before they come back
-    const packages = saved.packages ?? ["std"];
+    const packages = saved.packages;
     if (packages.join(",") !== this.selectedPackages.join(",")) await this.selectPackages(packages);
 
     if (saved.backend === "vm" && saved.imageBytes !== null) {
@@ -955,6 +989,7 @@ export class ReplSessionHost {
             history: saved.history,
             lostBindings: loaded.lostBindings.map((l) => l.name),
             storageAvailable: true,
+            pane,
           };
         } catch {
           // Fall through to #1016 declaration replay + lost let! marking.
@@ -963,7 +998,7 @@ export class ReplSessionHost {
     }
 
     // #1016 fallback: replay declarations and mark let! values lost.
-    return this.replayFallbackSession(saved, buildInfo, locale);
+    return { ...(await this.replayFallbackSession(saved, buildInfo, locale)), pane };
   }
 
   private async replayFallbackSession(
@@ -977,7 +1012,7 @@ export class ReplSessionHost {
     },
     buildInfo: CompilerBuildInfo,
     locale: "en" | "ru",
-  ): Promise<AutosaveRestoreOutcome> {
+  ): Promise<Omit<Extract<AutosaveRestoreOutcome, { kind: "restored_fallback" }>, "pane">> {
     const target = saved.backend;
     this.currentBackend = target;
     if (target === "js") await this.ensureJs();
@@ -1042,11 +1077,12 @@ export class ReplSessionHost {
     };
   }
 
+  /** Replays a committed declaration; why it did not come back, or `null` when it did. */
   private async replayDeclarationFallback(
     target: ReplBackend,
     phraseId: number,
     source: string,
-  ): Promise<void> {
+  ): Promise<string | null> {
     if (target === "vm") {
       const res = await this.vmClient.request<SubmitResult>({
         action: "replay_declaration",
@@ -1056,10 +1092,10 @@ export class ReplSessionHost {
       });
       if (res.taintedLost !== true && res.compiled !== undefined) {
         this.recordHistory("declaration", source, "vm", phraseId);
-      } else {
-        this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+        return null;
       }
-      return;
+      this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+      return replayFailure(res) ?? "it did not replay";
     }
 
     const compiledRes = await this.vmClient.request<SubmitResult>({
@@ -1078,12 +1114,13 @@ export class ReplSessionHost {
         if (jsOutcome.kind === "declaration") {
           await this.confirmJsBuiltins(resolved.compiled.js.builtins);
           this.recordHistory("declaration", source, "js", phraseId);
-          return;
+          return null;
         }
       }
       await this.vmClient.request({ action: "drop_last" });
     }
     this.autosavePhrases.push({ id: phraseId, kind: "declaration", source });
+    return replayFailure(compiledRes) ?? "the JS backend did not take it";
   }
 
   async phraseSource(phraseId: number): Promise<string | null> {
@@ -1209,6 +1246,66 @@ export class ReplSessionHost {
     } finally {
       this.activeEval = false;
     }
+  }
+
+  /** Saves the source pane's module; a save that checks is the next accepted revision. */
+  async saveSource(text: string): Promise<SaveSourceResult> {
+    await this.ensureVm();
+    return this.vmClient.request<SaveSourceResult>({ action: "save_source", text });
+  }
+
+  /**
+   * Saves the source pane's module with a full reload, as the terminal's
+   * `:reload!` does: the session starts again at the next revision, its
+   * declarations, imports, handlers and layers replay against the new
+   * module, and every `let!` binding is lost. A save that does not check
+   * changes nothing.
+   */
+  async reloadSource(text: string, locale: "en" | "ru" = "en"): Promise<ReloadSourceResult> {
+    await this.ensureVm();
+    const saved = await this.vmClient.request<SaveSourceResult>({ action: "reload_source", text });
+    if (!saved.ok) return { ...saved, lostBindings: [], failedPhrases: [] };
+    const phrases = this.autosavePhrases;
+    const target = this.currentBackend;
+    this.history = [];
+    this.autosavePhrases = [];
+    this.historySeq = 0;
+    this.vmAppliedIds.clear();
+    this.jsAppliedIds.clear();
+    this.pausedAt = null;
+    if (this.jsInitialized && this.jsClient.alive) await this.jsClient.request({ action: "reset" });
+    const reason = locale === "ru" ? "полная перезагрузка исходника" : "a full reload of the source";
+    const lostBindings: Array<string> = [];
+    const failedPhrases: Array<UnreplayedPhrase> = [];
+    for (const phrase of phrases) {
+      let failure: string | null = null;
+      if (phrase.kind === "expression") {
+        this.autosavePhrases.push(phrase);
+      } else if (phrase.kind === "let_bang") {
+        const lost = await this.vmClient.request<EnterLostLetBangResult>({
+          action: "enter_lost_let_bang",
+          phraseId: phrase.id,
+          source: phrase.source,
+          binders: phrase.binders,
+          reason,
+        });
+        const binders = lost.binders ?? phrase.binders ?? [];
+        lostBindings.push(...binders.filter((name) => !lostBindings.includes(name)));
+        this.autosavePhrases.push({ ...phrase, binders });
+      } else if (phrase.kind === "declaration") {
+        failure = await this.replayDeclarationFallback(target, phrase.id, phrase.source);
+      } else {
+        failure = replayFailure({ outcome: await this.submitCommand(phrase.kind, phrase.source) });
+      }
+      if (failure !== null) failedPhrases.push({ id: phrase.id, source: phrase.source, message: failure });
+    }
+    return { ...saved, lostBindings, failedPhrases };
+  }
+
+  /** Calculates `exprs` at the accepted revision, each in a fresh VM. */
+  async runWatches(exprs: ReadonlyArray<string>, width = 80): Promise<RunWatchesResult> {
+    await this.ensureVm();
+    return this.vmClient.request<RunWatchesResult>({ action: "run_watches", exprs, width });
   }
 
   async measureTime(
