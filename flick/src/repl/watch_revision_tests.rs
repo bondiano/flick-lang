@@ -93,6 +93,19 @@ fn spawn_recording_watcher(
     (epoch, lines, events, watcher)
 }
 
+/// Writes `files` as one change: holding the watched-path list blocks the
+/// watcher's next snapshot, so it cannot reload between the writes. The pause
+/// between them outlasts the settle window, as on a stalled runner (#2311).
+fn write_together(proj: &TempProject, watcher: &ReplWatcher, files: &[(&str, &str)]) {
+    let _paused = watcher.paths.lock().expect("lock watched paths");
+    for (i, (path, text)) in files.iter().enumerate() {
+        if i > 0 {
+            thread::sleep(Duration::from_millis(120));
+        }
+        proj.write(path, text);
+    }
+}
+
 #[test]
 fn mixed_edit_with_failing_new_initializer_rolls_back_atomically() {
     let proj = TempProject::new("mixed-edit-atomicity");
@@ -198,6 +211,14 @@ let bonus = price 3
     engine.shutdown().expect("clean shutdown with zero leaks");
 }
 
+/// `price` takes a `String` now: incompatible with the running session.
+const CALC_TAKES_STRING: &str =
+    "module App.Calc exposing (price)\n\nprice : String -> Int\nlet price _ = 0\n";
+/// `App.Cart` checked against [`CALC_TAKES_STRING`].
+const CART_PASSES_STRINGS: &str = "module App.Cart exposing (total, quote)\nimport App.Calc\ntotal : Int\nlet total = App.Calc.price \"a\"\nquote : Int -> Int\nlet quote _ = App.Calc.price \"b\"\n";
+/// `App.Calc` that does not parse.
+const CALC_BROKEN: &str = "module App.Calc exposing (price)\nlet price = (";
+
 #[test]
 fn watch_listener_publishes_structured_revisions_errors_incompatibilities_and_zero_on_unchanged() {
     let proj = TempProject::new("watch-structured");
@@ -249,13 +270,13 @@ fn watch_listener_publishes_structured_revisions_errors_incompatibilities_and_ze
     );
 
     // 3. Incompatible edit -> structured WatchEvent::Incompatible, previous rev 2 stays usable.
-    proj.write(
-        "src/App/Calc.fl",
-        "module App.Calc exposing (price)\n\nprice : String -> Int\nlet price _ = 0\n",
-    );
-    proj.write(
-        "src/App/Cart.fl",
-        "module App.Cart exposing (total, quote)\nimport App.Calc\ntotal : Int\nlet total = App.Calc.price \"a\"\nquote : Int -> Int\nlet quote _ = App.Calc.price \"b\"\n",
+    write_together(
+        &proj,
+        &watcher,
+        &[
+            ("src/App/Calc.fl", CALC_TAKES_STRING),
+            ("src/App/Cart.fl", CART_PASSES_STRINGS),
+        ],
     );
     let WatchEvent::Incompatible {
         incompatible,
@@ -274,10 +295,13 @@ fn watch_listener_publishes_structured_revisions_errors_incompatibilities_and_ze
     assert_eq!(worker.project_revision(), ProjectRevision::new(2));
 
     // 4. Compile error -> structured WatchEvent::Error with diagnostics, rev 2 stays usable.
-    proj.write("src/App/Cart.fl", cart_v1);
-    proj.write(
-        "src/App/Calc.fl",
-        "module App.Calc exposing (price)\nlet price = (",
+    write_together(
+        &proj,
+        &watcher,
+        &[
+            ("src/App/Cart.fl", cart_v1),
+            ("src/App/Calc.fl", CALC_BROKEN),
+        ],
     );
     let WatchEvent::Error {
         diagnostics,
