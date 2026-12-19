@@ -194,7 +194,11 @@ impl Loader<'_> {
         if !from_meta.is_empty() {
             return from_meta;
         }
-        if let Some((_, text)) = self.source_of(module)
+        // Loaded modules returned above. The remaining sources are built-ins,
+        // which builtin_derived parses once per world with the std catalog.
+        // Extra plugin heads need the project-specific parse.
+        if !Arc::ptr_eq(&self.head_catalog, crate::syntax::std_head_catalog_arc())
+            && let Some((_, text)) = self.source_of(module)
             && text.contains("@derive")
         {
             let tree = parse_with_catalog(&text, FileId::default(), &self.head_catalog).tree;
