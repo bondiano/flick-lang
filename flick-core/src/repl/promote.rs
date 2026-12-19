@@ -303,7 +303,7 @@ impl Session {
             }
         }
         // the REPL opens the project's modules: their names, as the session used them
-        let mut named: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut named: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
         for (from, name) in moved.iter().flat_map(|&i| &self.phrases[i].deps) {
             let operator = !name.starts_with(|c: char| c.is_alphanumeric() || c == '_');
             let name = if operator {
@@ -311,13 +311,16 @@ impl Session {
             } else {
                 name.clone()
             };
-            named.entry(from.as_str()).or_default().push(name);
+            named.entry(from.as_str()).or_default().insert(name);
         }
         for from in used {
             let project = (self.loaded_modules.get(from)).is_some_and(|s| s.package.is_none());
             if project && have.insert(from.to_owned()) {
                 imports.push(match named.get(from) {
-                    Some(exposed) => format!("import {from} exposing ({})", exposed.join(", ")),
+                    Some(exposed) => {
+                        let exposed: Vec<&str> = exposed.iter().map(String::as_str).collect();
+                        format!("import {from} exposing ({})", exposed.join(", "))
+                    }
                     None => format!("import {from}"),
                 });
             }

@@ -234,3 +234,43 @@ fn a_name_the_destination_would_capture_disables_apply() {
         "{report}"
     );
 }
+
+#[test]
+fn a_session_type_moves_with_the_values_that_use_it() {
+    let host = MemHost::default();
+    let phrases = [
+        "type Color = Red | Blue",
+        "let paint c = match c with\n  | Red -> scale 1\n  | Blue -> scale 2",
+        "let both = paint Red + paint Blue + scale 3",
+    ];
+    let mut session = session(&host, &phrases);
+    let report = preview(&mut session, "both", "App.Util");
+    assert_eq!(
+        report,
+        "\
+promote `both` to App.Util (src/App/Util.fl) with `Color`, `Red`, `Blue`, `paint`
+--- src/App/Util.fl
++++ src/App/Util.fl (promoted)
+@@ -1,5 +1,17 @@
+-module App.Util exposing (label)
++module App.Util exposing (label, both)
++
++import App.Math exposing (scale)
+ 
+ // labels stay as they are
+ label : String -> String
+ let label s = s
++
++type Color = Red | Blue
++
++paint : Color -> Int
++let paint c = match c with
++  | Red -> scale 1
++  | Blue -> scale 2
++
++both : Int
++let both = paint Red + paint Blue + scale 3
+`:promote apply` writes it while the file stays as it is
+"
+    );
+}
