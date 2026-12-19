@@ -265,6 +265,22 @@ impl Checker<'_> {
                 entries.push((Elem::Named(name), ty));
             }
         }
+        if let Some(exp_row) = expected
+            && exp_row.has_optional()
+        {
+            let mut omitted = Vec::new();
+            for (label, ty) in &exp_row.entries {
+                if exp_row.is_optional(label) && !entries.iter().any(|(l, _)| l == label) {
+                    entries.push((label.clone(), ty.clone()));
+                    omitted.push(label.to_string());
+                }
+            }
+            if !omitted.is_empty() {
+                self.typing
+                    .omitted_optional_fields
+                    .insert(node.range(), omitted);
+            }
+        }
         let record = Type::Record(Row::closed(entries));
         #[cfg(feature = "ide")]
         {
@@ -306,6 +322,10 @@ pub(in crate::types) fn braced_record_entry(stmt: &Node) -> Option<(Token, &Node
         _ => None,
     }
 }
+
+#[cfg(test)]
+#[path = "optional_fields_tests.rs"]
+mod optional_fields_tests;
 
 #[cfg(test)]
 #[path = "records_tests.rs"]

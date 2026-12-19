@@ -56,12 +56,12 @@ impl Checker<'_> {
         };
         let added = format!("Scope {region}");
         let bound = self.local_place_at(&c.declared, c.span);
-        let written = match (bound.0, &self.sites[c.site]) {
-            (Some(_), _) => Some(bound),
-            (None, Site::Signature(_, written) | Site::Expected(_, written)) => {
-                Some(self.editable_place(*written, c.span))
+        let written = match (bound.0.is_some(), &self.sites[c.site]) {
+            (true, _) => Some(bound),
+            (false, Site::Signature(_, written) | Site::Expected(_, written)) => {
+                Some(self.editable_place(written.clone(), c.span))
             }
-            (None, Site::Inferred | Site::DeferCleanup { .. } | Site::Pure(_)) => None,
+            (false, Site::Inferred | Site::DeferCleanup { .. } | Site::Pure(_)) => None,
         };
         let edits: Vec<Edit> = written
             .and_then(|w| w.adding(&added, self.text))
@@ -128,10 +128,10 @@ impl Checker<'_> {
             Site::Signature(name, written) => (
                 format!("the signature of `{name}`"),
                 "its body",
-                Some(self.editable_place(*written, e.span)),
+                Some(self.editable_place(written.clone(), e.span)),
             ),
             Site::Expected(ty, written) => {
-                let editable = self.editable_place(*written, e.span);
+                let editable = self.editable_place(written.clone(), e.span);
                 (
                     format!("the expected type `{}`", self.show(ty)),
                     "this",
@@ -150,7 +150,7 @@ impl Checker<'_> {
             format!("{bound} does not allow {list}, which {needer} needs"),
             e.span,
         );
-        let bound_written = self.editable_place(e.bound, e.span);
+        let bound_written = self.editable_place(e.bound.clone(), e.span);
         let written = if bound_written.0.is_some() {
             Some(bound_written)
         } else {

@@ -436,6 +436,7 @@ impl<'c> Checker<'c> {
                     .map(|(n, t)| (n, self.data_field(&t, &captures)))
                     .collect(),
                 tail: row.tail,
+                optional: row.optional,
                 ..super::ty::Row::default()
             };
             // each field holds within the bound where it is checked; the

@@ -728,7 +728,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // indices
             | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [services] [";" [row]] "}"       // a row of services, and its errors
-slot        = { attr } ["mut" | "atomic"] field ":" type
+slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
 - `a -> b` is pure; `a ->{r; e} b` is a runtime call needing services `r` and

@@ -270,6 +270,7 @@ class ShowFn a =
     let scope_row = Type::Row(Row {
         entries: vec![(Elem::from(regions::scope()), scope_ty)],
         tail: None,
+        optional: None,
         written: Written::default(),
     });
     let scope_fn = Type::Fun {

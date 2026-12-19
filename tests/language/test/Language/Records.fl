@@ -19,6 +19,33 @@ type alias User = { name : String; age : Int; tags : List String }
 type BoxedRec = EmptyBox | Boxed { w : Int; h : Int; name : String }
   deriving Eq, Ord, Hash, Show, Schema
 
+type alias QueryFilter = {
+  slug? : String
+  tag? : String
+  limit : Int
+}
+
+type alias AllOptional = {
+  slug? : String
+  tag? : String
+}
+
+type alias ServerConfig = {
+  host : String
+  port : Int
+  tls : Bool
+  label? : String
+}
+
+type Marker = Marker
+  deriving Eq, Show, Default
+
+type PairBox a = PairBox a String
+  deriving Eq, Show, Default
+
+opaque type alias Port = Int
+  deriving Eq, Show, Default
+
 move : Int -> Point -> Point
 let move = ({ ..._2; x = _2.x + _1 })
 
@@ -283,6 +310,45 @@ let tests = [
       Test.equal { title = "done"; done = true } kept_item,
       Test.equal { a = 1; b = 2 } (pick_pair true),
       Test.equal { a = 0; b = 0 } (pick_pair false),
+    ]
+  ),
+  Test.test "structural optional record fields synthesize None and keep explicit Option" (fun () ->
+    let mut order = ""
+    let by_slug : QueryFilter = {
+      slug =
+        order = order ++ "s"
+        Some "hello"
+      limit =
+        order = order ++ "l"
+        20
+    }
+    let only_limit : QueryFilter = { limit = 5 }
+    let empty_opt : AllOptional = {}
+    let from_spread : QueryFilter = { ...{ limit = 15 } }
+    Test.all [
+      Test.equal "sl" order,
+      Test.equal (Some "hello") by_slug.slug,
+      Test.equal None by_slug.tag,
+      Test.equal 20 by_slug.limit,
+      Test.equal { slug = None; tag = None; limit = 5 } only_limit,
+      Test.equal { slug = None; tag = None } empty_opt,
+      Test.equal { slug = None; tag = None; limit = 15 } from_spread,
+    ]
+  ),
+  Test.test "Default instances cover builtins, tuples, records, and deriving Default" (fun () ->
+    let cfg : ServerConfig = { ...default; host = "localhost"; port = 8080 }
+    let base_cfg : ServerConfig = default
+    let pair : (Int, String, Bool, List Int, Option String) = default
+    let marker : Marker = default
+    let box : PairBox Int = default
+    let port : Port = default
+    Test.all [
+      Test.equal { host = ""; port = 0; tls = false; label = None } base_cfg,
+      Test.equal { host = "localhost"; port = 8080; tls = false; label = None } cfg,
+      Test.equal (0, "", false, [], None) pair,
+      Test.equal Marker marker,
+      Test.equal (PairBox 0 "") box,
+      Test.equal "0" (show port),
     ]
   ),
 ]

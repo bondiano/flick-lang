@@ -55,3 +55,28 @@ fn dotted_record_update_paths_parse_and_reject_missing_equals() {
         "trailing dot in record field path must fail to parse"
     );
 }
+
+#[test]
+fn optional_record_type_fields_parse_and_reject_mut_or_atomic_modifiers() {
+    let rec = sexp("type alias Filter = { slug? : String; tag? : String; limit : Int }\n");
+    assert!(
+        rec.contains(
+            "(RecordTypeField slug ? : (NameType String)) ; (RecordTypeField tag ? : (NameType String)) ; (RecordTypeField limit : (NameType Int))"
+        ),
+        "{rec}"
+    );
+    assert!(errors("type alias Open r = { a? : Int | r }\n").is_empty());
+    assert!(errors("type alias Contextual = { atomic? : Bool; catch? : String }\n").is_empty());
+    for src in [
+        "type alias BadMut = { mut count? : Int }\n",
+        "type alias BadAtomic = { atomic hits? : Int }\n",
+    ] {
+        let diags = parse(src, FileId::default()).diagnostics;
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.code == codes::S007 && d.message.contains("optional record field")),
+            "{src}: {diags:?}"
+        );
+    }
+}

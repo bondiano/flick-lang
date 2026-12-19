@@ -76,3 +76,24 @@ let d = if ok then { a = 1; b = 2 } else { a = 0; b = 0 }
     );
     assert_eq!(fmt(&formatted), formatted);
 }
+
+#[test]
+fn formats_optional_record_fields_canonically_and_idempotently() {
+    let source = "\
+type alias Filter = { slug ? : String; tag?: Int; atomic? : Bool }
+type alias Multi = {
+  slug ? : String
+  limit : Int
+}
+";
+    let formatted = fmt(source);
+    assert!(
+        formatted.contains("type alias Filter = { slug? : String; tag? : Int; atomic? : Bool }\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("  slug? : String\n  limit : Int\n"),
+        "{formatted}"
+    );
+    assert_eq!(fmt(&formatted), formatted);
+}

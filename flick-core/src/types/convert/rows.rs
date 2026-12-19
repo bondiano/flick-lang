@@ -55,7 +55,7 @@ impl Checker<'_> {
             // An invalid shorthand already has a diagnostic of its own.
             return Written(
                 self.sole_effect_set(node)
-                    .map(|name| (self.span(name), Shape::NamedSet)),
+                    .map(|name| Box::new((self.span(name), Shape::NamedSet))),
             );
         };
         let shape = match node.nodes().find(|n| n.kind == K::Row) {
@@ -87,7 +87,7 @@ impl Checker<'_> {
             }
         };
         let at = Span::new(self.span(node).file, brace.end, brace.end);
-        Written(Some((at, shape)))
+        Written::some(at, shape)
     }
 
     /// A row: `none`, `r`, `r1 + r2`, `A, B`, `A, B | r`, in braces or not; a
@@ -214,6 +214,7 @@ impl Checker<'_> {
 
     pub(super) fn record_type(&mut self, node: &Node, free: Free) -> Row {
         let mut entries: Vec<(Elem, Type)> = Vec::new();
+        let mut optional: Vec<Elem> = Vec::new();
         let mut tail = None;
         for child in node.nodes() {
             match child.kind {
@@ -230,10 +231,15 @@ impl Checker<'_> {
                         self.duplicate_label(&label_text, self.token_span(label));
                     } else {
                         let mode = fields::mode(child);
-                        entries.push((
-                            Elem::Named(label_text),
-                            super::super::local_storage::slot_type(mode, ty),
-                        ));
+                        let is_opt = child.has_token(K::Question);
+                        let elem = Elem::Named(label_text);
+                        let field_ty = if is_opt && mode == fields::FieldMode::Plain {
+                            optional.push(elem.clone());
+                            Type::app(Type::lang(Lang::Option), ty)
+                        } else {
+                            super::super::local_storage::slot_type(mode, ty)
+                        };
+                        entries.push((elem, field_ty));
                     }
                 }
                 K::RowTail => {
@@ -251,6 +257,7 @@ impl Checker<'_> {
         Row {
             entries,
             tail,
+            optional: Row::box_optional(optional),
             ..Row::default()
         }
     }
@@ -273,7 +280,7 @@ impl Checker<'_> {
 /// The empty row `none`, written at `span`: a fix that adds to it replaces it.
 pub(super) fn written_none(span: Span) -> Type {
     Type::Row(Row {
-        written: Written(Some((span, Shape::None))),
+        written: Written::some(span, Shape::None),
         ..Row::default()
     })
 }
@@ -294,6 +301,6 @@ pub(super) fn place_braces(ty: &mut Type, node: &Node, file: FileId) {
         } else {
             Shape::NoServices
         };
-        row.written = Written(Some((at, shape)));
+        row.written = Written::some(at, shape);
     }
 }

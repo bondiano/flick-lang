@@ -56,8 +56,10 @@ every instance should satisfy and that a bundle proves of an instance
 ([proofs](../proofs/#laws-and-bundles)).
 
 `Prelude` declares `Eq`, `Ord` (`compare : a -> a -> Ordering`, with
-`type Ordering = LT | EQ | GT`), `Hash` and `Show`, with instances for the
-built-in types, `List`, `Option` and `Result`; `Ref` has `Eq` (the same
+`type Ordering = LT | EQ | GT`), `Hash`, `Show`, and `Default` (`default : a`),
+with instances for the built-in types, `List`, `Option` and `Result` (`Default`
+gives `()`, `false`, `0`/`0.0`/`0n`, `""`, `[]`, and `None`, plus structural
+instances for tuples and closed immutable records); `Ref` has `Eq` (the same
 cell) but no `Hash`. `Display` (`display : a -> String`) is what a hole
 `\{e}` of a string inserts, with instances for `String`, `Int`, `Float` and
 `Bool`. `std` declares `Into a b` (`into : a -> b`), which its `Std.Prelude`
@@ -591,12 +593,20 @@ enforces an independent entailment depth guard of `64` (`ElabError::DepthLimit`)
 
 ## Records and tuples
 
-Immutable records and tuples have compiler-owned `Eq`, `Ord`, `Hash` and `Show`
-when each field has the instance; two transparent aliases of one form share
-them and cannot have their own. An open record needs the constraint on the
-whole record as an assumption. Records with `mut` or `atomic` fields, and
-storage handles (`Local s a`, `Owned a`), do not receive structural `Eq`,
-`Ord`, `Hash`, `Show`, or structural `==` because their slots can change.
+Immutable records and tuples have compiler-owned `Eq`, `Ord`, `Hash`, `Show`
+and `Default` when each field has the instance; two transparent aliases of one
+form share them and cannot have their own (`FLICK-C012`). An open record needs
+the constraint on the whole record as an assumption. Records with `mut` or
+`atomic` fields, and storage handles (`Local s a`, `Owned a`), do not receive
+structural `Eq`, `Ord`, `Hash`, `Show`, `Default`, or structural `==` because
+their slots can change.
+
+```flick
+type alias Options = { host : String; port : Int; tls : Bool; label? : String }
+
+local_options : Options
+let local_options = { ...default; host = "localhost"; port = 8080 }
+```
 
 ## Row primitives
 
@@ -743,12 +753,14 @@ type Tree a = Leaf | Node (Tree a) a (Tree a)
   deriving Eq, Show
 ```
 
-`deriving` makes instances of `Eq`, `Ord`, `Hash` and `Show` for an ADT, an
-error, a refined type or an opaque alias, requiring the class of each type
-parameter of kind `Type`. Every field needs an instance; `Hash` and `Ord`
-are derived only together with `Eq`, so all of them use the same fields. A
-transparent alias already has its form's instances. Failures are
-`FLICK-C013`.
+`deriving` makes instances of `Eq`, `Ord`, `Hash`, `Show` and `Default` for an
+ADT, an error, a refined type or an opaque alias, requiring the class of each
+type parameter of kind `Type`. Every field needs an instance; `Hash` and `Ord`
+are derived only together with `Eq`, so all of them use the same fields.
+`deriving Default` requires a single-constructor ADT, error, refined type or
+opaque alias and rejects zero-constructor or multi-constructor ADTs with
+`FLICK-C013`. A transparent alias already has its form's instances. Failures
+are `FLICK-C013`.
 
 A class marked `@derive` is derived by the plugin of its package, or of the
 package the attribute names, `@derive std` (see
@@ -809,28 +821,28 @@ derives for every type:
 ```flick
 # import Generic exposing (Generic(..), Sum(..), Con(..), Field(..))
 #
-# class GDefault rep =
-#   gdefault : rep
+# class GBlank rep =
+#   gblank : rep
 #
-# instance GDefault Unit =
-#   let gdefault = ()
+# instance GBlank Unit =
+#   let gblank = ()
 #
-# instance (Default a, GDefault rest) => GDefault (Field l a, rest) =
-#   let gdefault = (Field default, gdefault)
+# instance (Blank a, GBlank rest) => GBlank (Field l a, rest) =
+#   let gblank = (Field blank, gblank)
 #
-# instance GDefault fields => GDefault (Con n fields) =
-#   let gdefault = Con gdefault
+# instance GBlank fields => GBlank (Con n fields) =
+#   let gblank = Con gblank
 #
-class Default a =
-  default : a
-  default : (Generic a rep, GDefault rep) => a
-  let default = from_rep gdefault
+class Blank a =
+  blank : a
+  blank : (Generic a rep, GBlank rep) => a
+  let blank = from_rep gblank
 
 type Pair a = Pair a a
-  deriving Default    // instance Default a => Default (Pair a)
+  deriving Blank    // instance Blank a => Blank (Pair a)
 ```
 
-Where a type lacks what a default needs, as a `GDefault` of one of its
+Where a type lacks what a default needs, as a `GBlank` of one of its
 fields, the clause is `FLICK-C013`, as is a class with a method without a
 default or with more than one parameter.
 

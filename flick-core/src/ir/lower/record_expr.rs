@@ -12,44 +12,91 @@ impl Lower<'_> {
             return self.storage_expr(op, operands, node);
         }
         if !node.nodes().any(|n| n.kind == K::RecordSpread) {
-            return Expr::new(ExprKind::Record(self.fields(node)), span);
+            let mut fields = self.fields(node);
+            self.append_omitted_optional_fields(node, &mut fields, span);
+            return Expr::new(ExprKind::Record(fields), span);
         }
-        if node.nodes().any(Node::is_dotted_record_field) {
-            return self.nested_record_expr(node, span);
-        }
-        let mut segments = Vec::new();
-        let mut fields = Vec::new();
-        for entry in node.nodes() {
-            if entry.kind == K::RecordSpread {
-                if !fields.is_empty() {
-                    segments.push(record_segment(mem::take(&mut fields), span));
+        let result = if node.nodes().any(Node::is_dotted_record_field) {
+            self.nested_record_expr(node, span)
+        } else {
+            let mut segments = Vec::new();
+            let mut fields = Vec::new();
+            for entry in node.nodes() {
+                if entry.kind == K::RecordSpread {
+                    if !fields.is_empty() {
+                        segments.push(record_segment(mem::take(&mut fields), span));
+                    }
+                    if let Some(value) = entry.nodes().next() {
+                        segments.push(self.expr(value));
+                    }
+                } else if entry.kind == K::RecordField {
+                    let label = entry
+                        .record_field_label()
+                        .expect("checked record field has a label")
+                        .text(self.text)
+                        .to_owned();
+                    let value = entry
+                        .nodes()
+                        .next()
+                        .expect("checked record field has a value");
+                    fields.push((label, self.expr(value)));
                 }
-                if let Some(value) = entry.nodes().next() {
-                    segments.push(self.expr(value));
-                }
-            } else if entry.kind == K::RecordField {
-                let label = entry
-                    .record_field_label()
-                    .expect("checked record field has a label")
-                    .text(self.text)
-                    .to_owned();
-                let value = entry
-                    .nodes()
-                    .next()
-                    .expect("checked record field has a value");
-                fields.push((label, self.expr(value)));
             }
+            if !fields.is_empty() {
+                segments.push(record_segment(fields, span));
+            }
+            if segments.len() == 1 {
+                segments.insert(0, record_segment(Vec::new(), span));
+            }
+            segments
+                .into_iter()
+                .reduce(|left, right| make_overlay(left, right, span))
+                .expect("a checked spread record has at least one segment")
+        };
+        let mut omitted = Vec::new();
+        self.append_omitted_optional_fields(node, &mut omitted, span);
+        if omitted.is_empty() {
+            result
+        } else {
+            make_overlay(result, record_segment(omitted, span), span)
         }
-        if !fields.is_empty() {
-            segments.push(record_segment(fields, span));
+    }
+
+    /// Appends synthesized `None` entries for optional record fields (`field? : T`)
+    /// omitted from a record literal or spread checked against an expected record type.
+    fn append_omitted_optional_fields(
+        &self,
+        node: &Node,
+        fields: &mut Vec<(String, Expr)>,
+        span: Span,
+    ) {
+        let Some(omitted) = self.typing.omitted_optional_fields.get(&node.range()) else {
+            return;
+        };
+        let record_ty = self.ir_type(node.range());
+        for label in omitted {
+            let field_ty = record_field_ir_type(record_ty.as_deref(), label);
+            let type_args: Vec<flick_ir::TypeRef> = field_ty
+                .as_deref()
+                .and_then(|ty| match ty {
+                    flick_ir::IrType::Named { args, .. } if args.len() == 1 => {
+                        Some(args[0].clone())
+                    }
+                    _ => None,
+                })
+                .into_iter()
+                .collect();
+            let missing = Expr::with_ty(
+                ExprKind::Con(Constructor {
+                    arity: 0,
+                    type_args,
+                    ..super::enums::native(Lang::None, Lang::Option)
+                }),
+                span,
+                field_ty,
+            );
+            fields.push((label.clone(), missing));
         }
-        if segments.len() == 1 {
-            segments.insert(0, record_segment(Vec::new(), span));
-        }
-        segments
-            .into_iter()
-            .reduce(|left, right| make_overlay(left, right, span))
-            .expect("a checked spread record has at least one segment")
     }
 
     /// Lowers a spread record containing one or more dotted update paths

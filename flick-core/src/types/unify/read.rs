@@ -276,12 +276,15 @@ fn flatten_row(mut row: Row, semantic: bool) -> Row {
             *label = relabel(label, value);
         }
     }
+    let mut optional: Vec<Elem> = row.optional.take().map_or_else(Vec::new, |v| *v);
     while let Some(Type::Row(inner)) = row.tail.as_deref() {
         row.entries.extend(inner.entries.iter().cloned());
+        optional.extend(inner.optional_slice().iter().cloned());
         row.tail = inner.tail.clone();
     }
     row.sort();
     row.entries.dedup();
+    row.optional = Row::box_optional(optional);
     row
 }
 

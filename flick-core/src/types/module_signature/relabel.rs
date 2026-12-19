@@ -66,7 +66,8 @@ pub(in crate::types) fn substitute_contract_type(ty: &Type, subst: &[(String, Ty
                 Type::Row(super::Row {
                     entries,
                     tail: row.tail.as_deref().map(|t| Box::new(relabel(t, subst))),
-                    written: row.written,
+                    optional: row.optional.clone(),
+                    written: row.written.clone(),
                 })
             }
             Type::Without { row, gone } => {

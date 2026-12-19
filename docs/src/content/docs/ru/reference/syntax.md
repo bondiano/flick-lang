@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "04999f3c52b16a72"
+source_hash: "f0c73eb8c7b9086a"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -756,7 +756,7 @@ atom        = name | Con { "." Con } | "none" | "(" ")" | "(" type ")"
             | ["-"] number | char | "[" [type { "," type }] "]"   // индексы
             | "{" slot { (";" | line break) slot } ["|" union] "}"
             | "{" [services] [";" [row]] "}"       // строка сервисов и её ошибки
-slot        = { attr } ["mut" | "atomic"] field ":" type
+slot        = { attr } (["mut" | "atomic"] field | field "?") ":" type
 ```
 
 - `a -> b` — чистая функция. `a ->{r; e} b` — эффектная функция, которой
