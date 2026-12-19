@@ -361,14 +361,14 @@ pub fn update_fields(
     }
     let w1 = flat.word1(ptr);
     let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
-    let shape = if !cold_payload {
-        super::interners::ShapeId::from_raw(word1_aux_id(w1)).get()
-    } else {
+    let shape = if cold_payload {
         match flat.cold_get(word1_aux_id(w1)) {
             Some(ColdObject::LargeRecord { shape, .. }) => shape.get(),
             Some(ColdObject::CStruct(data)) => data.shape().ok_or(Error::ExpectedRecord)?.get(),
             _ => return Err(Error::ExpectedRecord),
         }
+    } else {
+        super::interners::ShapeId::from_raw(word1_aux_id(w1)).get()
     };
     for &fid in labels {
         let mut found = false;

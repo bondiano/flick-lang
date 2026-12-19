@@ -1,3 +1,4 @@
+use std::slice;
 use std::sync::Arc;
 
 use flick_core::ir::memory::{CField, CStructForm, CStructLayout};
@@ -99,7 +100,7 @@ fn a_nested_struct_is_inline_and_reads_back_as_the_nested_value() {
         tagged(
             "T.Outer",
             &[CField::Int8, CField::Struct(0), CField::Bool],
-            std::slice::from_ref(&inner),
+            slice::from_ref(&inner),
         ),
     ];
     let resolved = layouts(&table);

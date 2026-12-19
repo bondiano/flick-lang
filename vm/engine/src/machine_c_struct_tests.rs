@@ -33,10 +33,10 @@ fn layout(form: CStructForm, fields: &[(u32, CField)]) -> CStructLayout {
 }
 
 /// The outcome, shown before it is released, and the C structs allocated.
-fn run(main: Function, c_structs: Vec<CStructLayout>, opts: PrepareOpts) -> (String, usize) {
+fn run(main: &Function, c_structs: Vec<CStructLayout>, opts: PrepareOpts) -> (String, usize) {
     let entry = Name::new("App", "main");
     let program = Program {
-        functions: BTreeMap::from([(0, perceus::insert(&main).expect("valid main"))]),
+        functions: BTreeMap::from([(0, perceus::insert(main).expect("valid main"))]),
         globals: vec![Global {
             name: entry.clone(),
             initializer: 0,
@@ -102,7 +102,7 @@ fn construct_and_record_with_a_c_struct_rep_build_c_objects_read_by_field() {
             exit: Exit::Return(3),
         },
     };
-    let (outcome, c_structs) = run(main.clone(), vec![vec2.clone()], PrepareOpts::base());
+    let (outcome, c_structs) = run(&main, vec![vec2.clone()], PrepareOpts::base());
     assert_eq!(outcome, "Returned(Int64(-9000000000))");
     assert_eq!(c_structs, 1);
 
@@ -110,7 +110,7 @@ fn construct_and_record_with_a_c_struct_rep_build_c_objects_read_by_field() {
     let mut escaping = main;
     escaping.body.instructions.truncate(3);
     escaping.body.exit = Exit::Return(2);
-    let (outcome, c_structs) = run(escaping, vec![vec2], PrepareOpts::all());
+    let (outcome, c_structs) = run(&escaping, vec![vec2], PrepareOpts::all());
     assert!(outcome.starts_with("Returned(Object"), "{outcome}");
     assert_eq!(c_structs, 1);
 
@@ -145,7 +145,7 @@ fn construct_and_record_with_a_c_struct_rep_build_c_objects_read_by_field() {
             exit: Exit::Return(3),
         },
     };
-    let (outcome, c_structs) = run(main, vec![flat_record], PrepareOpts::base());
+    let (outcome, c_structs) = run(&main, vec![flat_record], PrepareOpts::base());
     assert_eq!(outcome, "Returned(Int(7))");
     assert_eq!(c_structs, 1);
 }
