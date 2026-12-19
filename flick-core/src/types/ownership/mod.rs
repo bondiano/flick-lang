@@ -24,7 +24,8 @@ pub(in crate::types) enum MoveState {
     Borrowed { span: Span, exclusive: bool },
 }
 
-/// Why a second or forbidden use triggered `FLICK-T106`.
+/// Why a second or forbidden use triggered `FLICK-T106`, or `FLICK-T119` for
+/// a use of an owner lent to a callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::types) enum MoveErrorReason {
     Moved,
@@ -167,6 +168,9 @@ pub(in crate::types) struct State {
     pub allowing_shared_borrow: Option<usize>,
     /// True while checking the immediate synchronous callback of `borrow_owned`/`borrow_read`.
     pub in_borrow_callback: bool,
+    /// Each callback loan's region name and where the loan starts: the call
+    /// up to its receiver.
+    pub loans: Vec<(String, Span)>,
     /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
     /// `Owned` payloads instantiated from schemes, checked at settlement.

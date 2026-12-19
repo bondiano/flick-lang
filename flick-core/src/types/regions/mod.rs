@@ -380,6 +380,9 @@ impl Checker<'_> {
     /// Reports a type that would take the region of a scope outside it;
     /// `false` when `skolem` is no scope's region.
     pub fn region_escape(&mut self, skolem: u32, head: &str, span: Span) -> bool {
+        if self.loan_escape(skolem, head, span) {
+            return true;
+        }
         if let Some((_, block)) = self
             .cx
             .regions

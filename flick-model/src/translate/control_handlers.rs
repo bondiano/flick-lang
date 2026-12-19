@@ -32,8 +32,12 @@ impl Tr<'_> {
         effectful(e, self.pure_local_depth > 0, self.pure_stage)
             || (!self.cells.is_empty() && self.cell_step(e))
     }
+    /// A loop whose steps only touch local storage recurses through the
+    /// local-state fixed point: the plain recursion types its own call as a
+    /// pure arrow. In a runtime stage any `mut` block or loan callback
+    /// reaches such a loop without a pure-local scope around it.
     pub(super) fn iteration_local_storage(&self, e: &ir::Expr) -> bool {
-        self.pure_local_depth > 0 && has_local_storage_step(e)
+        (self.pure_local_depth > 0 || !self.pure_stage) && has_local_storage_step(e)
     }
     fn cell_step(&self, e: &ir::Expr) -> bool {
         if matches!(
