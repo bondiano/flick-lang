@@ -404,3 +404,113 @@ let bad ticket =
         "expected FLICK-T106 on use after punned move, got {move_diags:?}"
     );
 }
+
+#[test]
+fn nested_record_update_paths_typecheck_and_diagnose_invalid_forms() {
+    let ok = r#"module Probe exposing (update_city, update_siblings, poly_update)
+
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; age : Int; address : Address }
+type alias State = { user : User; active : Bool }
+
+update_city : State -> State
+let update_city state = { ...state; user.address.city = "London" }
+
+update_siblings : State -> State
+let update_siblings state =
+  { ...state; user.name = "Ada"; active = true; user.age = 30; user.address.city = "Paris" }
+
+poly_update : Record.Overlay a { name : String } c => { user : a | b } -> { user : c | b }
+let poly_update s = { ...s; user.name = "Ada" }
+"#;
+    let diags = check(ok);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    // Dotted path without a base spread is rejected with FLICK-T003 at the path.
+    let no_spread = r"module Probe exposing (bad)
+let bad = { user.name = 1 }
+";
+    let no_spread_diags = check(no_spread);
+    assert!(
+        no_spread_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("requires a preceding")),
+        "{no_spread_diags:?}"
+    );
+
+    // Dotted path before any spread is also rejected with FLICK-T003.
+    let before_spread = r#"module Probe exposing (bad)
+type alias S = { user : { name : String } }
+bad : S -> S
+let bad s = { user.name = "A"; ...s }
+"#;
+    let before_diags = check(before_spread);
+    assert!(
+        before_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("requires a preceding")),
+        "{before_diags:?}"
+    );
+
+    // Non-record intermediate field reports FLICK-T003 at the offending segment.
+    let non_rec = r"module Probe exposing (bad)
+type alias S = { count : Int }
+bad : S -> S
+let bad s = { ...s; count.sub = 1 }
+";
+    let non_rec_diags = check(non_rec);
+    assert!(
+        non_rec_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("non-record")),
+        "{non_rec_diags:?}"
+    );
+
+    // Duplicate exact path reports FLICK-T014.
+    let dup = r#"module Probe exposing (bad)
+type alias S = { user : { name : String } }
+bad : S -> S
+let bad s = { ...s; user.name = "A"; user.name = "B" }
+"#;
+    let dup_diags = check(dup);
+    assert!(
+        dup_diags.iter().any(|d| d.code == codes::T014),
+        "{dup_diags:?}"
+    );
+
+    // Conflicting parent-and-child writes report FLICK-T014 in both orders.
+    for order in [
+        r#"let bad s = { ...s; user = { name = "A" }; user.name = "B" }"#,
+        r#"let bad s = { ...s; user.name = "A"; user = { name = "B" } }"#,
+    ] {
+        let src = format!(
+            "module Probe exposing (bad)\ntype alias S = {{ user : {{ name : String }} }}\nbad : S -> S\n{order}\n"
+        );
+        let conflict_diags = check(&src);
+        assert!(
+            conflict_diags
+                .iter()
+                .any(|d| d.code == codes::T014 && d.message.contains("overlaps")),
+            "{order}: {conflict_diags:?}"
+        );
+    }
+
+    // Mutable storage handles reject dotted update paths clearly in v1.
+    let storage = r"module Probe exposing (bad)
+type alias Inner = { count : Int }
+type alias Box = { mut inner : Inner }
+bad : Unit -> Int
+let bad () = mut s {
+  let b : Local s Box = { inner = { count = 0 } }
+  let next = { ...b; inner.count = 1 }
+  next.inner.count
+}
+";
+    let storage_diags = check(storage);
+    assert!(
+        storage_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("mutable storage")),
+        "{storage_diags:?}"
+    );
+}

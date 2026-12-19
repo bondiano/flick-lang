@@ -523,10 +523,9 @@ fn record_entry(p: &mut Parser) {
 fn record_field(p: &mut Parser) {
     let m = p.start();
     if p.at_record_label() {
-        if p.nth(1) == K::Eq {
+        if matches!(p.nth(1), K::Eq | K::Dot) {
             p.bump_as(K::Ident);
-            p.bump();
-            p.body(K::Block, stmt);
+            record_field_tail(p);
         } else {
             let tok = p.raw();
             let message = if tok.kind == K::CatchKw {
@@ -541,7 +540,7 @@ fn record_field(p: &mut Parser) {
             p.error_at(codes::S007, p.span(tok.start, tok.end), message);
             p.bump();
         }
-    } else if p.at(K::Ident) && p.nth(1) != K::Eq {
+    } else if p.at(K::Ident) && !matches!(p.nth(1), K::Eq | K::Dot) {
         // Punned record field `{ name }`: the identifier is both the label
         // and the bare value reference of the same name.
         let name = p.start();
@@ -549,9 +548,7 @@ fn record_field(p: &mut Parser) {
         p.complete(name, K::NameExpr);
     } else if matches!(p.current(), K::Ident | K::Con) {
         p.bump();
-        if p.expect(K::Eq) {
-            p.body(K::Block, stmt);
-        }
+        record_field_tail(p);
     } else {
         p.error_expected("a record field name");
         if p.eat(K::Eq) {
@@ -559,6 +556,22 @@ fn record_field(p: &mut Parser) {
         }
     }
     p.complete(m, K::RecordField);
+}
+
+fn record_field_tail(p: &mut Parser) {
+    while p.eat(K::Dot) {
+        if p.at_record_label() {
+            p.bump_as(K::Ident);
+        } else if matches!(p.current(), K::Ident | K::Con) {
+            p.bump();
+        } else {
+            p.error_expected("a field name");
+            break;
+        }
+    }
+    if p.expect(K::Eq) {
+        p.body(K::Block, stmt);
+    }
 }
 
 fn fun_expr(p: &mut Parser) -> Done {

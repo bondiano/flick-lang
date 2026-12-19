@@ -41,3 +41,38 @@ let e = { /* lead */ x = x }
     );
     assert_eq!(fmt(&formatted), formatted);
 }
+
+#[test]
+fn formats_nested_record_update_paths_without_punning_and_idempotently() {
+    let source = "\
+let a = { ...state; user.address.city = \"London\"; user.name = name }
+let b = {
+  ...state
+  user.name = \"Ada\"
+  user.address.city = city
+}
+let c = if item.done then item else { ...item; done = true }
+let d = if ok then { a = 1; b = 2 } else { a = 0; b = 0 }
+";
+    let formatted = fmt(source);
+    assert!(
+        formatted
+            .contains("let a = { ...state; user.address.city = \"London\"; user.name = name }\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("  user.name = \"Ada\"\n  user.address.city = city\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains("let c = if item.done then item else { ...item; done = true }\n"),
+        "{formatted}"
+    );
+    assert!(
+        formatted.contains(
+            "if ok then {\n    a = 1\n    b = 2\n  } else {\n    a = 0\n    b = 0\n  }\n"
+        ),
+        "{formatted}"
+    );
+    assert_eq!(fmt(&formatted), formatted);
+}

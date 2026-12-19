@@ -114,7 +114,7 @@ impl Ide<'_> {
             if text.get(*start as usize..*end as usize) != Some(label) {
                 return refuse("an occurrence has no exact mapping to the label".into());
             }
-            if let Some(kind) = pun(self.module(*file).map(|m| &m.tree), *start) {
+            if let Some(kind) = pun(self.module(*file), *start) {
                 let verb = match kind {
                     PunKind::Pattern => "binds",
                     PunKind::Literal => "references",
@@ -339,9 +339,9 @@ pub(super) enum PunKind {
 
 /// Whether the label at `start` is a punned record pattern `{ name }` or
 /// punned record literal/update field `{ name }`.
-pub(super) fn pun(tree: Option<&Node>, start: u32) -> Option<PunKind> {
-    let tree = tree?;
-    let path = tree::path_to(tree, start);
+pub(super) fn pun(module: Option<&Analyzed>, start: u32) -> Option<PunKind> {
+    let m = module?;
+    let path = tree::path_to(&m.tree, start);
     if path
         .last()
         .is_some_and(|n| n.kind == K::RecordPatField && n.nodes().next().is_none())
@@ -351,7 +351,11 @@ pub(super) fn pun(tree: Option<&Node>, start: u32) -> Option<PunKind> {
     if matches!(path.as_slice(), [.., leaf] if leaf.is_punned_record_field())
         || matches!(
             path.as_slice(),
-            [.., parent, leaf] if parent.is_punned_record_field() && leaf.kind == K::NameExpr
+            [.., parent, leaf]
+                if (parent.is_punned_record_field()
+                    || (parent.kind == K::Block
+                        && m.typing.braced_records.contains(&parent.range())))
+                    && leaf.kind == K::NameExpr
         )
     {
         return Some(PunKind::Literal);

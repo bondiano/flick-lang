@@ -34,3 +34,24 @@ fn record_field_punning_parses_in_literals_and_updates_and_rejects_reserved_keyw
         );
     }
 }
+
+#[test]
+fn dotted_record_update_paths_parse_and_reject_missing_equals() {
+    let nested = sexp("let next = { ...state; user.address.city = \"London\"; active = true }\n");
+    assert!(
+        nested.contains(
+            "(RecordField user . address . city = (Block (Literal \"London\"))) ; (RecordField active = (Block (Literal true)))"
+        ),
+        "{nested}"
+    );
+    assert!(errors("let next = { ...state; user.name = \"Ada\"; user.age = 30 }\n").is_empty());
+    assert!(errors("let next = { ...state; catch.handler = f; a.orelse = 1 }\n").is_empty());
+    assert!(
+        !errors("let bad = { ...state; user.address }\n").is_empty(),
+        "dotted record field without `=` must fail to parse"
+    );
+    assert!(
+        !errors("let bad = { ...state; user. }\n").is_empty(),
+        "trailing dot in record field path must fail to parse"
+    );
+}

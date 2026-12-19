@@ -14,6 +14,9 @@ impl Lower<'_> {
         if !node.nodes().any(|n| n.kind == K::RecordSpread) {
             return Expr::new(ExprKind::Record(self.fields(node)), span);
         }
+        if node.nodes().any(Node::is_dotted_record_field) {
+            return self.nested_record_expr(node, span);
+        }
         let mut segments = Vec::new();
         let mut fields = Vec::new();
         for entry in node.nodes() {
@@ -45,15 +48,129 @@ impl Lower<'_> {
         }
         segments
             .into_iter()
-            .reduce(|left, right| {
-                let ty = overlay_type(left.ty.as_deref(), right.ty.as_deref());
-                Expr::with_ty(
-                    ExprKind::RecordOverlay(Box::new(left), Box::new(right)),
-                    span,
-                    ty,
-                )
-            })
+            .reduce(|left, right| make_overlay(left, right, span))
             .expect("a checked spread record has at least one segment")
+    }
+
+    /// Lowers a spread record containing one or more dotted update paths
+    /// (`{ ...s; a.b.c = v; a.d = w }`): evaluates each base once, evaluates
+    /// value expressions in exact source order, projects each shared prefix
+    /// once, and merges sibling paths into a single nested overlay per level.
+    fn nested_record_expr(&mut self, node: &Node, span: Span) -> Expr {
+        let entries: Vec<&Node> = node.nodes().collect();
+        let mut stmts: Vec<Stmt> = Vec::new();
+        let mut current: Option<Expr> = None;
+        let mut index = 0;
+        while index < entries.len() {
+            let entry = entries[index];
+            if entry.kind == K::RecordSpread {
+                if let Some(value) = entry.nodes().next() {
+                    let spread = self.expr(value);
+                    current = Some(match current {
+                        Some(prev) => make_overlay(prev, spread, span),
+                        None => spread,
+                    });
+                }
+                index += 1;
+                continue;
+            }
+            if entry.kind != K::RecordField {
+                index += 1;
+                continue;
+            }
+            let group_start = index;
+            while index < entries.len() && entries[index].kind == K::RecordField {
+                index += 1;
+            }
+            let group = &entries[group_start..index];
+            if !group.iter().any(|f| f.is_dotted_record_field()) {
+                let mut fields = Vec::with_capacity(group.len());
+                for field in group {
+                    let label = field
+                        .record_field_label()
+                        .expect("checked record field has a label")
+                        .text(self.text)
+                        .to_owned();
+                    let value = field
+                        .nodes()
+                        .next()
+                        .expect("checked record field has a value");
+                    fields.push((label, self.expr(value)));
+                }
+                let seg = record_segment(fields, span);
+                current = Some(match current {
+                    Some(prev) => make_overlay(prev, seg, span),
+                    None => seg,
+                });
+                continue;
+            }
+            let base = current.take().expect("checked dotted path has a base spread");
+            let base_ty = base.ty.clone();
+            let base_name = self.hidden("$spread_base");
+            stmts.push(spread_let_bind(&base_name, base));
+
+            let mut trie = LowerTrie::default();
+            for field in group {
+                let path = field.record_field_path();
+                let Some(value_node) = field.nodes().next() else {
+                    continue;
+                };
+                let value_expr = self.expr(value_node);
+                let value_ty = value_expr.ty.clone();
+                let val_name = self.hidden("$spread_val");
+                stmts.push(spread_let_bind(&val_name, value_expr));
+                let segments: Vec<(String, (u32, u32))> = path
+                    .iter()
+                    .map(|t| (t.text(self.text).to_owned(), (t.start, t.end)))
+                    .collect();
+                trie.insert(&segments, val_name, value_ty);
+            }
+            let rebuilt = self.rebuild_nested_overlay(&mut stmts, &base_name, base_ty, trie, span);
+            current = Some(rebuilt);
+        }
+        let result = current.expect("checked spread record has at least one segment");
+        let ty = result.ty.clone().or_else(|| self.ir_type(node.range()));
+        if stmts.is_empty() {
+            result
+        } else {
+            Expr::with_ty(ExprKind::Block(stmts, Box::new(result)), span, ty)
+        }
+    }
+
+    fn rebuild_nested_overlay(
+        &mut self,
+        stmts: &mut Vec<Stmt>,
+        base_name: &str,
+        base_ty: Option<flick_ir::TypeRef>,
+        trie: LowerTrie,
+        span: Span,
+    ) -> Expr {
+        let mut fields = Vec::with_capacity(trie.leaves.len() + trie.branches.len());
+        for (label, val_name, val_ty) in trie.leaves {
+            fields.push((label, Expr::with_ty(ExprKind::Local(val_name), span, val_ty)));
+        }
+        for (label, seg_range, sub) in trie.branches {
+            let proj_ty = self
+                .ir_type(seg_range)
+                .or_else(|| record_field_ir_type(base_ty.as_deref(), &label));
+            let receiver = Expr::with_ty(
+                ExprKind::Local(base_name.to_owned()),
+                span,
+                base_ty.clone(),
+            );
+            let proj = Expr::with_ty(
+                ExprKind::Field(Box::new(receiver), label.clone().into()),
+                span,
+                proj_ty.clone(),
+            );
+            let proj_name = self.hidden("$spread_part");
+            stmts.push(spread_let_bind(&proj_name, proj));
+            let updated = self.rebuild_nested_overlay(stmts, &proj_name, proj_ty, sub, span);
+            fields.push((label, updated));
+        }
+        let left = Expr::with_ty(ExprKind::Local(base_name.to_owned()), span, base_ty);
+        let right = record_segment(fields, span);
+        make_overlay(left, right, span)
     }
 
     /// Lowers a fresh shallow update `{ ...r; f1 = v1; ... }` on a mutable or
@@ -157,6 +274,66 @@ impl Lower<'_> {
                 Some((label, self.expr(value)))
             })
             .collect()
+    }
+}
+
+fn make_overlay(left: Expr, right: Expr, span: Span) -> Expr {
+    let ty = overlay_type(left.ty.as_deref(), right.ty.as_deref());
+    Expr::with_ty(
+        ExprKind::RecordOverlay(Box::new(left), Box::new(right)),
+        span,
+        ty,
+    )
+}
+
+#[derive(Default)]
+struct LowerTrie {
+    leaves: Vec<(String, String, Option<flick_ir::TypeRef>)>,
+    branches: Vec<(String, (u32, u32), LowerTrie)>,
+}
+
+impl LowerTrie {
+    fn insert(
+        &mut self,
+        segments: &[(String, (u32, u32))],
+        val_name: String,
+        val_ty: Option<flick_ir::TypeRef>,
+    ) {
+        let Some(((head, seg_range), tail)) = segments.split_first() else {
+            return;
+        };
+        if tail.is_empty() {
+            self.leaves.push((head.clone(), val_name, val_ty));
+            return;
+        }
+        if let Some((_, _, sub)) = self.branches.iter_mut().find(|(k, _, _)| k == head) {
+            sub.insert(tail, val_name, val_ty);
+        } else {
+            let mut sub = LowerTrie::default();
+            sub.insert(tail, val_name, val_ty);
+            self.branches.push((head.clone(), *seg_range, sub));
+        }
+    }
+}
+
+fn record_field_ir_type(
+    ty: Option<&flick_ir::IrType>,
+    label: &str,
+) -> Option<flick_ir::TypeRef> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let Some(flick_ir::IrType::Record { fields, .. }) = ty else {
+            return None;
+        };
+        fields
+            .iter()
+            .find(|(name, _)| name == label)
+            .map(|(_, ty)| ty.clone())
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (ty, label);
+        None
     }
 }
 

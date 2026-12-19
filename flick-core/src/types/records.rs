@@ -30,7 +30,7 @@ impl Checker<'_> {
     /// The type of a field of a record whose fields are already known,
     /// found without copying the record type: reading every field of a wide
     /// record stays linear.
-    fn known_field(&self, record: &Type, label: &str) -> Option<Type> {
+    pub(in crate::types) fn known_field(&self, record: &Type, label: &str) -> Option<Type> {
         let record = self.store.resolve(record);
         if let Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } = &record {
             return self
@@ -63,7 +63,7 @@ impl Checker<'_> {
     }
 
     /// The labels a record type is known to have, for "did you mean".
-    fn labels(&self, record: &Type) -> Vec<String> {
+    pub(in crate::types) fn labels(&self, record: &Type) -> Vec<String> {
         let mut labels = Vec::new();
         let mut ty = self.whnf(record);
         while let Type::Record(row) = ty {
@@ -172,6 +172,14 @@ impl Checker<'_> {
     /// editor relates them to.
     #[cfg(feature = "ide")]
     pub(super) fn note_literal(&mut self, node: &Node, expected: &Type) {
+        if node.kind == K::Block {
+            for stmt in node.nodes() {
+                if let Some((label, _)) = braced_record_entry(stmt) {
+                    self.note_field(self.token_span(label), expected);
+                }
+            }
+            return;
+        }
         let items: Vec<_> = node.nodes().collect();
         for (index, field) in items
             .iter()
@@ -195,23 +203,52 @@ impl Checker<'_> {
     }
 
     /// A record literal; `expected` gives the types of fields it mentions.
+    /// Also checks braced `if`-branch record literals (`K::Block`).
     pub(super) fn record(&mut self, node: &Node, expected: Option<&Row>) -> Type {
-        if node.nodes().any(|child| child.kind == K::RecordSpread) {
+        if node.kind == K::RecordExpr && node.nodes().any(|child| child.kind == K::RecordSpread) {
             return self.spread_record(node, expected);
         }
         let mut entries: Vec<(Elem, Type)> = Vec::new();
         #[cfg(feature = "ide")]
         let mut labels = Vec::new();
-        for field in node.nodes().filter(|n| n.kind == K::RecordField) {
-            let Some(label) = field.record_field_label() else {
+        for child in node.nodes() {
+            let (label, value) = if node.kind == K::Block {
+                let Some(entry) = braced_record_entry(child) else {
+                    continue;
+                };
+                entry
+            } else if child.kind == K::RecordField {
+                let path = child.record_field_path();
+                if path.len() > 1 {
+                    let joined: Vec<&str> = path.iter().map(|t| t.text(self.text)).collect();
+                    let span = Span::new(
+                        self.file,
+                        path[0].start,
+                        path.last().expect("non-empty path").end,
+                    );
+                    self.error(
+                        codes::T003,
+                        span,
+                        format!(
+                            "nested record update path `{}` requires a preceding `...base` spread",
+                            joined.join(".")
+                        ),
+                    );
+                    if let Some(value) = child.nodes().next() {
+                        let _ = self.infer(value);
+                    }
+                    continue;
+                }
+                let (Some(&label), Some(value)) = (path.first(), child.nodes().next()) else {
+                    continue;
+                };
+                (label, value)
+            } else {
                 continue;
             };
             #[cfg(feature = "ide")]
             labels.push(self.token_span(label));
             let name = label.text(self.text).to_owned();
-            let Some(value) = field.nodes().next() else {
-                continue;
-            };
             let ty = match expected.and_then(|row| row.get(&name)) {
                 Some(ty) => {
                     let ty = ty.clone();
@@ -243,6 +280,30 @@ impl Checker<'_> {
         } else {
             record
         }
+    }
+}
+
+/// Extracts `(label, value_node)` from a statement inside a braced record
+/// literal (`if cond then { a = 1; b }`): either `label = expr` (`AssignStmt`)
+/// or a punned bare identifier (`NameExpr`).
+pub(in crate::types) fn braced_record_entry(stmt: &Node) -> Option<(Token, &Node)> {
+    match stmt.kind {
+        K::AssignStmt => {
+            let target = stmt.nodes().next().filter(|t| {
+                t.kind == K::NameExpr
+                    && !t.has_token(K::Dot)
+                    && t.child_tokens().filter(|t| t.kind == K::Ident).count() == 1
+            })?;
+            let label = target.child_tokens().find(|t| t.kind == K::Ident)?;
+            let value = stmt.nodes().nth(1)?;
+            Some((label, value))
+        }
+        K::NameExpr if !stmt.has_token(K::Dot) => {
+            let mut idents = stmt.child_tokens().filter(|t| t.kind == K::Ident);
+            let label = idents.next()?;
+            idents.next().is_none().then_some((label, stmt))
+        }
+        _ => None,
     }
 }
 

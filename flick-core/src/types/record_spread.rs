@@ -1,5 +1,7 @@
 //! Right-biased composition of structural records.
 
+use std::slice;
+
 use super::Checker;
 use super::lang::Lang;
 use super::ty::{Row, Type, without};
@@ -9,6 +11,9 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Elem;
+
+mod nested;
+use nested::PathTracker;
 
 impl Checker<'_> {
     /// The exact result when the right-hand side has no unknown labels.
@@ -80,6 +85,16 @@ impl Checker<'_> {
         if let Some(known) = self.known_record_overlay(&left, &right) {
             return known;
         }
+        let (out, captures) = self.overlay_abstract(left, right, span);
+        self.data_value(&out, captures)
+    }
+
+    pub(super) fn overlay_abstract(
+        &mut self,
+        left: Type,
+        right: Type,
+        span: Span,
+    ) -> (Type, super::ty::Norm) {
         let out = self.fresh();
         let mut captures = self.captures_of(&left);
         let right_captures = self.captures_of(&right);
@@ -89,7 +104,7 @@ impl Checker<'_> {
             Type::apps(Type::lang(Lang::Overlay), [left, right, out.clone()]),
             span,
         );
-        self.data_value(&out, captures)
+        (out, captures)
     }
 
     fn validate_plain_spread(&mut self, node: &Node, value: Type) -> Type {
@@ -139,11 +154,13 @@ impl Checker<'_> {
             }
             leading_spread = Some(self.validate_plain_spread(operand, value));
         }
-        let mut result = None;
-        let mut seen = Vec::new();
-        for (index, item) in items.iter().enumerate() {
-            let next = if item.kind == K::RecordSpread {
-                if index == 0
+        let mut result: Option<Type> = None;
+        let mut seen = PathTracker::default();
+        let mut index = 0;
+        while index < items.len() {
+            let item = items[index];
+            if item.kind == K::RecordSpread {
+                let next = if index == 0
                     && let Some(value) = leading_spread.take()
                 {
                     value
@@ -151,50 +168,49 @@ impl Checker<'_> {
                     item.nodes()
                         .next()
                         .map_or(Type::Error, |operand| self.spread_operand(operand))
-                }
-            } else if item.kind == K::RecordField {
-                let Some(label) = item.record_field_label() else {
-                    continue;
                 };
-                let name = label.text(self.text).to_owned();
-                if seen.contains(&name) {
-                    self.duplicate_label(&name, self.token_span(label));
-                }
-                seen.push(name.clone());
-                let Some(value) = item.nodes().next() else {
-                    continue;
-                };
-                let overridden = items[index + 1..].iter().any(|later| {
-                    later.kind == K::RecordSpread
-                        && later
-                            .nodes()
-                            .next()
-                            .is_none_or(|operand| self.spread_may_supply(operand, &name))
+                result = Some(match result {
+                    Some(previous) => self.overlay_type(previous, next, self.span(item)),
+                    None => next,
                 });
-                let contextual = (!overridden)
-                    .then(|| expected.and_then(|row| row.get(&name)))
-                    .flatten();
-                let ty = if let Some(expected) = contextual {
-                    self.field_path.push(name.clone());
-                    let actual = self.check_value(value, expected);
-                    self.field_path.pop();
-                    actual
-                } else {
-                    self.infer(value)
-                };
-                #[cfg(feature = "ide")]
-                self.note_field(
-                    self.token_span(label),
-                    &Type::Record(Row::closed(vec![(Elem::Named(name.clone()), ty.clone())])),
-                );
-                Type::Record(Row::closed(vec![(Elem::Named(name), ty)]))
-            } else {
+                index += 1;
                 continue;
-            };
-            result = Some(match result {
-                Some(previous) => self.overlay_type(previous, next, self.span(item)),
-                None => next,
-            });
+            }
+            if item.kind != K::RecordField {
+                index += 1;
+                continue;
+            }
+            let group_start = index;
+            while index < items.len() && items[index].kind == K::RecordField {
+                index += 1;
+            }
+            let group: Vec<(&Node, usize)> = items[group_start..index]
+                .iter()
+                .enumerate()
+                .map(|(offset, &field)| (field, group_start + offset))
+                .collect();
+            let has_dotted = group
+                .iter()
+                .any(|(field, _)| field.is_dotted_record_field());
+            if has_dotted && let Some(cur_ty) = result {
+                result = Some(
+                    self.check_nested_field_group(cur_ty, &group, &items, expected, &mut seen),
+                );
+                continue;
+            }
+            for &(field, field_index) in &group {
+                if let Some(next) = self.check_plain_spread_field(
+                    field,
+                    &items[field_index + 1..],
+                    expected,
+                    &mut seen,
+                ) {
+                    result = Some(match result {
+                        Some(previous) => self.overlay_type(previous, next, self.span(field)),
+                        None => next,
+                    });
+                }
+            }
         }
         let mut result = result.unwrap_or_else(|| Type::Record(Row::default()));
         if items.len() == 1 && items[0].kind == K::RecordSpread {
@@ -208,6 +224,64 @@ impl Checker<'_> {
             let captures = self.captures_of(&result);
             self.data_value(&self.whnf(&result), captures)
         }
+    }
+
+    fn check_plain_spread_field(
+        &mut self,
+        field: &Node,
+        later_items: &[&Node],
+        expected: Option<&Row>,
+        seen: &mut PathTracker,
+    ) -> Option<Type> {
+        let path = field.record_field_path();
+        let &label = path.first()?;
+        if path.len() > 1 {
+            let joined: Vec<&str> = path.iter().map(|t| t.text(self.text)).collect();
+            let span = Span::new(
+                self.file,
+                label.start,
+                path.last().expect("non-empty path").end,
+            );
+            self.error(
+                codes::T003,
+                span,
+                format!(
+                    "nested record update path `{}` requires a preceding `...base` spread",
+                    joined.join(".")
+                ),
+            );
+            if let Some(value) = field.nodes().next() {
+                let _ = self.infer(value);
+            }
+            return None;
+        }
+        let name = label.text(self.text).to_owned();
+        let _ = seen.record(slice::from_ref(&name), self.token_span(label), self);
+        let value = field.nodes().next()?;
+        let overridden = later_items.iter().any(|later| {
+            later.kind == K::RecordSpread
+                && later
+                    .nodes()
+                    .next()
+                    .is_none_or(|operand| self.spread_may_supply(operand, &name))
+        });
+        let contextual = (!overridden)
+            .then(|| expected.and_then(|row| row.get(&name)))
+            .flatten();
+        let ty = if let Some(expected) = contextual {
+            self.field_path.push(name.clone());
+            let actual = self.check_value(value, expected);
+            self.field_path.pop();
+            actual
+        } else {
+            self.infer(value)
+        };
+        #[cfg(feature = "ide")]
+        self.note_field(
+            self.token_span(label),
+            &Type::Record(Row::closed(vec![(Elem::Named(name.clone()), ty.clone())])),
+        );
+        Some(Type::Record(Row::closed(vec![(Elem::Named(name), ty)])))
     }
 
     /// Proves field absence without registering a use or inferring an operand early.

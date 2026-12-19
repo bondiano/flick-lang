@@ -244,3 +244,98 @@ let profile_json = codec Profile.schema {
         }
     }
 }
+
+#[test]
+fn nested_record_update_path_supports_hover_definition_completion_and_rename() {
+    let source = r#"module App.Main exposing (..)
+
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; address : Address }
+type alias State = { user : User; active : Bool }
+
+update : State -> State
+let update state = { ...state; user.address.city = "London" }
+"#;
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+
+    // Hover and go-to-definition on every segment of `user.address.city`.
+    let path_at = f.at("App.Main", "user.address.city", 0);
+    for (offset, label, ty, owner, decl_needle) in [
+        (path_at + 1, "user", "User", "State", "user : User"),
+        (
+            path_at + 6,
+            "address",
+            "Address",
+            "User",
+            "address : Address",
+        ),
+        (path_at + 14, "city", "String", "Address", "city : String"),
+    ] {
+        let (shown, _) = ide.hover(file, offset).expect("segment hover");
+        assert!(
+            shown.contains(&format!("{label} : {ty}"))
+                && shown.contains(&format!("field of `{owner}`")),
+            "{label}: {shown}"
+        );
+        let defs = ide.field_definitions(file, offset);
+        assert_eq!(
+            defs.len(),
+            1,
+            "expected 1 definition for {label}, got {defs:?}"
+        );
+        assert_eq!(defs[0].start, f.at("App.Main", decl_needle, 0));
+    }
+
+    // Renaming any segment (`city`, `address`, `user`) renames both the
+    // declaration and the segment inside `user.address.city`.
+    for (offset, old, new_name) in [
+        (path_at + 14, "city", "city_name"),
+        (path_at + 6, "address", "addr"),
+        (path_at + 1, "user", "user_data"),
+    ] {
+        let edits = ide
+            .rename(file, offset, new_name)
+            .unwrap_or_else(|e| panic!("rename {old} -> {new_name} failed: {e}"));
+        assert!(
+            edits
+                .iter()
+                .any(|(_, range)| range.0 <= offset && offset <= range.1),
+            "rename of `{old}` must include the dotted update segment: {edits:?}"
+        );
+    }
+
+    // Completion after `user.` and `user.address.` inside `{ ...state; ... }`.
+    let partial_user = r"module App.Main exposing (..)
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; address : Address }
+type alias State = { user : User; active : Bool }
+let update (state : State) = { ...state; user. }
+";
+    let f1 = fixture_of(&[("src/App/Main.fl", partial_user)]);
+    let at_user = f1.at("App.Main", "user.", 0) + 4;
+    let labels1: Vec<String> = f1
+        .ide()
+        .complete(f1.file("App.Main"), at_user, true)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels1, ["address", "name"]);
+
+    let partial_addr = r"module App.Main exposing (..)
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; address : Address }
+type alias State = { user : User; active : Bool }
+let update (state : State) = { ...state; user.address. }
+";
+    let f2 = fixture_of(&[("src/App/Main.fl", partial_addr)]);
+    let at_addr = f2.at("App.Main", "user.address.", 0) + 12;
+    let labels2: Vec<String> = f2
+        .ide()
+        .complete(f2.file("App.Main"), at_addr, true)
+        .into_iter()
+        .map(|c| c.label)
+        .collect();
+    assert_eq!(labels2, ["city", "zip"]);
+}
