@@ -84,6 +84,10 @@ theorem stepIntrinsic_rel (htr : translate p = .ok bp) {s b : State} (ho : Outsi
       refine store_rel ?_ (by simpa using hm) rfl hh _
       exact ⟨by simp [State.core], by simpa using ho.2.1, by simpa using fibers_interrupt ho.2.2 _⟩
     · simp only [ActRel]; exact halt_rel' (by parts_tac) _
+  case arena op =>
+    simp only [stepIntrinsic, stepArena, arenaNext, withBuffer, withBlock, storeTagged, arenaFault,
+      arenaClosed, State.liveArena, State.setArena, State.getOwner] <;>
+    (repeat' split) <;> simp only [ActRel] <;> rel_tac
   all_goals
     simp only [stepIntrinsic, faultDrop, State.getCell, State.getOwner, State.getLazy] <;>
     (repeat' split) <;> simp only [ActRel] <;> rel_tac

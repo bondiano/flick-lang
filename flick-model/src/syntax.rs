@@ -221,15 +221,57 @@ pub enum RegionOp {
     ArenaAlloc,
     /// Reads an ordinary value from a live arena slot.
     ArenaGet,
+    /// The reason the model cannot allocate in a location, or "".
+    ArenaSupport,
+    /// `Arena.make_in`: a budgeted arena whose block the region owns.
+    ArenaMakeIn,
+    /// What the budget of a budgeted arena has left.
+    ArenaRemaining,
+    /// The payload and padding a budgeted arena has given out.
+    ArenaOffset,
+    /// Keeps a value in a slot of a budgeted arena, or hands it back.
+    ArenaPlace,
+    /// Builds a buffer of fixed-width elements in a budgeted arena.
+    ArenaBufferIn,
+    /// The number of elements of a buffer.
+    ArenaCapacity,
+    /// Reads an element of a live buffer.
+    ArenaRead,
+    /// Replaces an element of a live buffer without allocating.
+    ArenaWrite,
+    /// Copies the elements of a live buffer into a list.
+    ArenaElements,
+    /// The largest power of two a buffer's start is a multiple of, at most 8.
+    ArenaAlignment,
 }
 
 impl RegionOp {
     pub fn arity(self) -> usize {
         match self {
-            RegionOp::Spawn => 3,
-            RegionOp::AcquireRelease | RegionOp::ArenaAlloc => 2,
+            RegionOp::ArenaBufferIn => 4,
+            RegionOp::Spawn | RegionOp::ArenaWrite => 3,
+            RegionOp::AcquireRelease
+            | RegionOp::ArenaAlloc
+            | RegionOp::ArenaMakeIn
+            | RegionOp::ArenaPlace
+            | RegionOp::ArenaRead => 2,
             _ => 1,
         }
+    }
+
+    /// Whether this is an operation of `Arena`, typed at its declaration.
+    pub fn is_arena(self) -> bool {
+        !matches!(
+            self,
+            RegionOp::Acquire
+                | RegionOp::Use
+                | RegionOp::Make
+                | RegionOp::Release
+                | RegionOp::Spawn
+                | RegionOp::AddFinalizer
+                | RegionOp::AddClose
+                | RegionOp::AcquireRelease
+        )
     }
 }
 

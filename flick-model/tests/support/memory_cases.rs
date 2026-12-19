@@ -53,6 +53,8 @@ pub const MEMORY_SOURCE_CASES: &[&str] = &[
     "runtime/arena_scope",
     "runtime/arena_layer_scope",
     "runtime/arena_owner_list",
+    "runtime/arena_budget",
+    "runtime/arena_budget_release",
     "runtime/counted_layer_merge",
     "effect/row_without",
     "stdlib/effect/mutable_ref",

@@ -2,5 +2,3 @@ success body
 success finalizer reads [1, 2]
 failure finalizer reads [1, 2]
 failure arm failed
-cancelling
-cancelled finalizer reads [1, 2]

@@ -248,6 +248,42 @@ info: 'Flick.Memory.Soundness.close_owner_with_late_arenas_balanced' depends on 
 #guard_msgs in
 #print axioms Flick.MemoryMachine.step_deterministic
 
+/-- info: 'Flick.MemoryMachine.ArenaBlock.exact_fit_succeeds' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.exact_fit_succeeds
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.one_byte_short_fails' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.one_byte_short_fails
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.reserveBuffer_some' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.reserveBuffer_some
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.write_keeps_budget' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.write_keeps_budget
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.write_read' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.write_read
+
+/-- info: 'Flick.MemoryMachine.write_after_close' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.write_after_close
+
+/-- info: 'Flick.MemoryMachine.write_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.write_step
+
+/-- info: 'Flick.MemoryMachine.refused_buffer_keeps_owners' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.refused_buffer_keeps_owners
+
+/-- info: 'Flick.MemoryMachine.refused_place_keeps_owners' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.refused_place_keeps_owners
+
 /-- info: 'Flick.MemoryMachine.multiStep_deterministic' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.multiStep_deterministic

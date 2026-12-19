@@ -1,3 +1,5 @@
+import Formal.MemoryMachine.ArenaBlock
+
 /-!
 # Full Memory IR Syntax and Rule Names (#979)
 
@@ -106,6 +108,7 @@ inductive IntrinsicKind where
   | arenaMake
   | arenaAlloc
   | arenaGet
+  | arena (op : ArenaOp)
   | raise
   | try_
   | fromResult
@@ -403,7 +406,7 @@ def IntrinsicKind.ruleName : IntrinsicKind → RuleName
   | .fiberJoin => .fiber_join
   | .fiberYield => .fiber_yield
   | .fiberInterrupt => .fiber_interrupt
-  | .asyncOther _ | .localArray _ => .op_intrinsic
+  | .asyncOther _ | .localArray _ | .arena _ => .op_intrinsic
   | .hostPrint | .hostPrimitive _ | .hostService _ | .cli _ => .host_call
   | .pure _ => .intrinsic_pure
 

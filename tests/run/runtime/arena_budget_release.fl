@@ -1,12 +1,10 @@
 // A budgeted arena's buffer stays readable in its owner's finalizers on
-// success, on an abort that leaves the scope, and when its fiber is
-// interrupted; its block is released only after them.
+// success and on an abort that leaves the scope; its block is released only
+// after them. arena_budget_cancel covers an interrupted fiber.
 module App.Main exposing (main)
 
 import Arena
 import Buffer
-import Deferred
-import Effect
 import Host
 import Platform
 
@@ -59,31 +57,7 @@ let failure () =
     | Throw.throw why -> why
   say ("failure arm " ++ why)
 
-quiet : Failure e ->{} Unit
-let quiet _ = ()
-
-cancellation : Unit ->{Host.Console, Async} Unit
-let cancellation () = scope owner {
-  let started : Deferred.Deferred none Unit = Deferred.make ()
-  let _child =
-    Fiber.spawn
-      owner
-      quiet
-      (task {
-        scope {
-          match pair () with
-          | Some b -> watch "cancelled" b
-          | None -> say "no pair"
-          ignore (Deferred.succeed () started)
-          Effect.never ()
-        }
-      })
-  Deferred.await_ started
-  say "cancelling"
-}
-
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Host.Console; AppError} Unit
 let main () =
   success ()
   failure ()
-  cancellation ()

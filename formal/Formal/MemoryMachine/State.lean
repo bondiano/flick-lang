@@ -224,6 +224,8 @@ structure ArenaRecord where
   id : ArenaId
   slots : List Val
   retired : Bool
+  /-- The block of an arena of `Arena.make_in`; close releases it. -/
+  block : Option (ArenaBlock Val) := none
   deriving Repr, BEq, Inhabited
 
 /-- Lexical scope/owner record tracking C0–C6 close state. -/
