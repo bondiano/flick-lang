@@ -18,6 +18,7 @@ mod bindings;
 pub mod compat;
 mod constants;
 mod dicts;
+mod exclusive;
 mod expr;
 mod generalize;
 mod handle;
@@ -150,6 +151,8 @@ pub struct Checker<'d> {
     overlay_givens: Vec<[Type; 3]>,
     /// Operands of `<`, `<=`, `>`, `>=`, checked once their type is known.
     ordered: Vec<Type>,
+    /// `Owned` payloads that instantiating a scheme fixed, checked at the end.
+    owned_forms: Vec<Type>,
     /// `for` sources whose container type was still a meta at `Const::SeqIter`:
     /// `(source_type, element_meta, Iterable givens in scope)`.
     iterables: Vec<(Type, Type, Vec<Type>)>,
@@ -223,6 +226,7 @@ impl<'d> Checker<'d> {
             overlays: Vec::new(),
             overlay_givens: Vec::new(),
             ordered: Vec::new(),
+            owned_forms: Vec::new(),
             iterables: Vec::new(),
             rigid: 0,
             witness_levels: HashMap::new(),
@@ -249,6 +253,7 @@ impl<'d> Checker<'d> {
     pub fn check_top(&mut self, e: &Term, scheme: &Scheme) -> Check<()> {
         self.stage = Stage::Pure;
         let tyvars = self.tyvars.len();
+        self.exclusive_written(&scheme.body)?;
         let (expected, rigid) = self.skolemize(scheme, true);
         if let Some((path, s)) = self.own.take() {
             let own = generalize::own_regions(&self.live_scheme(&s), &s.vars, &rigid);
@@ -311,6 +316,7 @@ impl<'d> Checker<'d> {
         }
         self.settle_calls()?;
         self.settle()?;
+        self.settle_owned_forms()?;
         self.check_row_instances()?;
         self.close_widened_rows()?;
         self.solve_overlays(true)?;
