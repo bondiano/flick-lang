@@ -35,6 +35,7 @@ fn main(body: &str, result: &str) -> String {
     format!(
         "module Main exposing (main, answer, is_even, is_odd, table)
 
+import Clock
 import Host
 import Platform
 
@@ -55,8 +56,8 @@ let base = [1, 2, 3]
 table : Unit -> List Int
 let table () = base
 
-main : Unit ->{{Host.Console}} Unit
-let main () = Platform.stdout_line \"main\"
+main : Unit ->{{Host.Console, Host.Clock}} Unit
+let main () = if Clock.current_time_millis () > 0 then Platform.stdout_line \"main\" else ()
 "
     )
 }
@@ -111,10 +112,10 @@ fn call_with(
 
 /// A failed call: nothing printed on stdout, and `reason` on stderr.
 fn refused(ran: (Option<i32>, String, String), reason: &str) {
-    let (code, out, err) = &ran;
+    let (code, out, err) = ran;
     assert!(
-        *code != Some(0) && out.is_empty() && err.contains(reason),
-        "{ran:?}"
+        code != Some(0) && out.is_empty() && err.contains(reason),
+        "{code:?} {out:?} {err:?}"
     );
 }
 
@@ -220,6 +221,9 @@ fn a_reference_or_call_the_pinned_code_does_not_take_runs_nothing() {
         call_with(&dir, &store, answer, &["--vm-tier", "engine"], &["1"]),
         "`--code` runs on the Reference tier",
     );
+    // the member needs no capability, though the image's `main` reads the clock
+    let pure = call_with(&dir, &store, answer, &["--capabilities", "pure"], &["1"]);
+    assert_eq!(pure, (Some(0), "2\n".to_owned(), String::new()));
 }
 
 #[test]
