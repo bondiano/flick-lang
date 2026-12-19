@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "76b490d846a505d0"
+source_hash: "ba64e84ebbcb2836"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -42,6 +42,7 @@ dialect = "postgresql"
 allow = ["FLICK-T021"]
 no-let-assert = true
 short-functions = "require"
+provider-lists = "require"
 unused-proof-premises = false
 max-function-lines = 60
 max-nesting = 4
@@ -71,6 +72,7 @@ max-params = 4
 | `lint.allow` | коды предупреждений, о которых не сообщается, например `"FLICK-T021"`; ошибки отключить нельзя | `[]` |
 | `lint.no-let-assert` | Запрещает `let assert` в блоках (`FLICK-T027`) в `flick check`, `build`, `test` и редакторе. Значение `false` разрешает [проверку образца](../types/#образцы) для внутренних инвариантов. | `true` |
 | `lint.short-functions` | `"require"` делает `fun`, секцию, дырку применения или композицию, у которой есть более короткая равносильная форма (сама функция, аксессор, оператор, частичное применение, секция оператора или выражения, дырка применения), ошибкой с безопасным исправлением (`FLICK-T097`), `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
+| `lint.provider-lists` | `"require"` делает блок `provide`, тело которого — только другой блок `provide`, ошибкой с безопасным исправлением, которое записывает их провайдеры одним списком, внешние первыми (`FLICK-T141`); `"warn"` — предупреждением, `"off"` ничего не сообщает | `"require"` |
 | `lint.unused-proof-premises` | `true` включает предупреждение о неиспользуемых посылках проверенных доказательств (`FLICK-T092`) в `flick prove` и редакторе | `false` |
 | `lint.max-function-lines` | сколько строк может занимать тело функции, дальше — `FLICK-T036` | `60` |
 | `lint.max-nesting` | насколько глубоко вкладываются `if`, `match`, `fun`, `do`, `task` и `for`, дальше — `FLICK-T037` | `4` |
@@ -164,6 +166,7 @@ max-params = 4
 | `sql.dialect` указывает известный, но пока не поддерживаемый диалект | `FLICK-P022` |
 | `sql.dialect` содержит неизвестное имя диалекта; в сообщении перечислены известные имена | `FLICK-P023` |
 | `lint.allow` содержит неизвестный код | `FLICK-P005` |
+| `lint.short-functions` или `lint.provider-lists` — не `"require"`, `"warn"` и не `"off"` | `FLICK-P005` |
 
 ### Окружения, хост-пакеты и условия `when`
 

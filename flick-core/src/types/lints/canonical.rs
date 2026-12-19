@@ -472,7 +472,7 @@ impl Checker<'_> {
 }
 
 /// The immediate parent node of `target` under `root`.
-fn parent_of<'n>(root: &'n Node, target: &Node) -> Option<&'n Node> {
+pub(super) fn parent_of<'n>(root: &'n Node, target: &Node) -> Option<&'n Node> {
     if ptr::eq(root, target) {
         return None;
     }

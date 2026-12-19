@@ -178,6 +178,7 @@ codes! {
     T115 = Types 115, "evidence a matched constructor holds conflicts with other evidence";
     T116 = Types 116, "a quantified constraint premise beyond rank 2";
     T117 = Types 117, "an `Owned` record holding shared mutable state";
+    T141 = Types 141, "a `provide` block that holds only another `provide` block";
     E001 = Effects 1, "runtime call in a pure position";
     E002 = Effects 2, "services or errors not allowed by the bound";
     E003 = Effects 3, "argument runs before the function that takes an Eff";

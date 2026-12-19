@@ -1,22 +1,27 @@
-//! The canonical function forms a formatter writes before the layout: the
-//! safe `FLICK-T097` fixes an analysis reports, made and analysed again
-//! until none is left. `flick fmt`, the language server and the browser
+//! The canonical forms a formatter writes before the layout: the safe
+//! fixes of the shorter function forms (`FLICK-T097`) and of the provider
+//! lists (`FLICK-T141`) an analysis reports, made and analysed again until
+//! none is left. `flick fmt`, the language server and the browser
 //! compiler each analyse with what they hold (a project on disk, the open
 //! documents, one module) and share this loop.
 
-use crate::diagnostics::{Diagnostic, Edit, apply_fixes, codes};
+use crate::diagnostics::{Code, Diagnostic, Edit, apply_fixes, codes};
 use crate::source::FileId;
 
 /// How many times the forms are analysed and shortened at most: each pass
-/// makes functions strictly shorter, so a fixed point comes long before.
+/// makes functions strictly shorter or merges blocks, so a fixed point comes
+/// long before.
 pub const PASSES: usize = 10;
 
-/// The edits of the safe `FLICK-T097` fixes of `diagnostics` in `file`,
-/// whose source is `text`; a fix checked against another text is left out.
+/// The codes whose safe fixes write the canonical forms.
+pub const CODES: [Code; 2] = [codes::T097, codes::T141];
+
+/// The edits of the safe [`CODES`] fixes of `diagnostics` in `file`, whose
+/// source is `text`; a fix checked against another text is left out.
 #[must_use]
 pub fn shortenings<'d>(diagnostics: &'d [Diagnostic], file: FileId, text: &str) -> Vec<&'d [Edit]> {
     (diagnostics.iter())
-        .filter(|d| d.code == codes::T097)
+        .filter(|d| CODES.contains(&d.code))
         .flat_map(|d| &d.fixes)
         .filter(|fix| fix.safe && fix.edits.first().is_some_and(|e| e.span.file == file))
         .filter(|fix| fix.current(text))

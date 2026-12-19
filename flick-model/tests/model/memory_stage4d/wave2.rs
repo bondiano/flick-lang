@@ -199,9 +199,9 @@ let main () =
   let fallen_back = try Config.get_with (fun () -> env) (Config.string "HOST") with | Config.ConfigError m -> m
   let current = try provide (ConfigProvider.layer own) { Config.get_with (fun () -> env) (Config.string "NAME") } with | Config.ConfigError m -> m
   Platform.stdout_line ("get_with " ++ fallen_back ++ " " ++ current)
-  let added = try provide (ConfigProvider.layer env) { provide (ConfigProvider.layer_add { asPrimary = true } own) { Config.get (Config.all [Config.string "NAME", Config.string "HOST"]) } } with | Config.ConfigError m -> [m]
+  let added = try provide (ConfigProvider.layer env), (ConfigProvider.layer_add { asPrimary = true } own) { Config.get (Config.all [Config.string "NAME", Config.string "HOST"]) } with | Config.ConfigError m -> [m]
   Platform.stdout_line ("layer_add " ++ show added)
-  let added_to_host = try provide host_env { provide (ConfigProvider.layer_add { asPrimary = false } own) { Config.get (Config.all [Config.string "NAME", Config.string "MODE"]) } } with | Config.ConfigError m -> [m]
+  let added_to_host = try provide host_env, (ConfigProvider.layer_add { asPrimary = false } own) { Config.get (Config.all [Config.string "NAME", Config.string "MODE"]) } with | Config.ConfigError m -> [m]
   Platform.stdout_line ("layer_add to the host " ++ show added_to_host)
   let process = ConfigProvider.from_env { preserveEmptyStrings = false }
   Platform.stdout_line ("from_env " ++ (try Config.parse process (Config.string "FLICK_NO_SUCH_VARIABLE") with | Config.ConfigError _ -> "missing"))

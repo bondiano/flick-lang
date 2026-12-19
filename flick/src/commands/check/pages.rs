@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use flick_core::diagnostics::{Diagnostic, Severity, codes};
+use flick_core::fmt::canonical;
 use flick_core::markdown::{self, Block, Mode};
 use flick_core::source::{FileId, SourceMap};
 
@@ -70,9 +71,9 @@ fn check_blocks(page: &str, packages: &[&str]) -> Vec<(Block, Vec<Diagnostic>)> 
             let mut sources = SourceMap::default();
             let file = sources.add("", block.text.as_str());
             let mut diagnostics = flick_core::check_with_packages(&sources, file, packages);
-            // a `keep` block shows the long form T097 would shorten
+            // a `keep` block shows the long form T097 or T141 would rewrite
             if block.mode == Mode::Keep {
-                diagnostics.retain(|d| d.code != codes::T097);
+                diagnostics.retain(|d| !canonical::CODES.contains(&d.code));
             }
             (block, diagnostics)
         })

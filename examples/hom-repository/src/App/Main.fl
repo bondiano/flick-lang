@@ -35,9 +35,7 @@ let success () =
   let outcome =
     Effect.exit
       (task {
-        provide live {
-          provide logging messages { provide Logged.layer { "\{Logged.get "a"} \{Alias.get "b"}" } }
-        }
+        provide live, logging messages, Logged.layer { "\{Logged.get "a"} \{Alias.get "b"}" }
       })
   Platform.stdout_line "value=\{Option.with_default "failed" (Exit.value outcome)}"
   Platform.stdout_line "logs=\{String.join "|" (Ref.get messages)}"
@@ -47,8 +45,7 @@ failure : Int -> String ->{Host.Console} Unit
 let failure mode name =
   let state = Ref.make Driver.initial
   let outcome =
-    Effect.exit
-      (task { provide Driver.live mode state { provide Base.layer { Fail.fail BodyError } } })
+    Effect.exit (task { provide Driver.live mode state, Base.layer { Fail.fail BodyError } })
   Platform.stdout_line "\{name} failed=\{Exit.is_failure outcome}"
   report name (Ref.get state)
 
@@ -58,11 +55,9 @@ let interruption () =
   let outcome =
     Effect.exit
       (task {
-        provide Driver.live 0 state {
-          provide Base.layer {
-            let _ = Base.get "interrupted"
-            Effect.interrupt ()
-          }
+        provide Driver.live 0 state, Base.layer {
+          let _ = Base.get "interrupted"
+          Effect.interrupt ()
         }
       })
   let interrupted =

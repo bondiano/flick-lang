@@ -47,8 +47,8 @@ let main () =
     ConfigProvider.from_env_record { preserveEmptyStrings = false } [
       ("OTEL_EXPORTER_OTLP_ENDPOINT", base),
     ]
-  provide (ConfigProvider.layer quiet) {
-    provide (Otlp.from_config None) { Tracer.with_span "ignored" span Effect.void }
+  provide (ConfigProvider.layer quiet), (Otlp.from_config None) {
+    Tracer.with_span "ignored" span Effect.void
   }
   Platform.stdout_line
     ("without an exporter, sent: " ++ show (String.contains "ignored" (received ())))
@@ -58,15 +58,15 @@ let main () =
       ("OTEL_EXPORTER_OTLP_ENDPOINT", base),
       ("OTEL_SERVICE_NAME", "shop"),
     ]
-  provide (ConfigProvider.layer env) {
-    provide (Otlp.from_config None) { Tracer.with_span "checkout" span Effect.void }
+  provide (ConfigProvider.layer env), (Otlp.from_config None) {
+    Tracer.with_span "checkout" span Effect.void
   }
   let got = received ()
   Platform.stdout_line (has got "/v1/traces")
   Platform.stdout_line (has got "\"checkout\"")
   Platform.stdout_line (has got "\"shop\"")
-  provide (ConfigProvider.layer env) {
-    provide (Otlp.from_config (Some "store")) { Tracer.with_span "named" span Effect.void }
+  provide (ConfigProvider.layer env), (Otlp.from_config (Some "store")) {
+    Tracer.with_span "named" span Effect.void
   }
   Platform.stdout_line (has (received ()) "\"store\"")
   let host_vars = [
@@ -81,11 +81,9 @@ let main () =
         List.find (fun (key, _) -> key == name) host_vars |> Option.map (fun (_, value) -> value)
       vars = fun () -> host_vars
     }
-  provide host_env {
-    provide (Otlp.from_config None) { Tracer.with_span "hosted" span Effect.void }
-  }
+  provide host_env, (Otlp.from_config None) { Tracer.with_span "hosted" span Effect.void }
   Platform.stdout_line (has (received ()) "\"from-host\"")
   let traces = Otlp.traces { url = base ++ "/v1/traces"; service_name = "versioned" }
-  provide host_env { provide traces { Tracer.with_span "exported" span Effect.void } }
+  provide host_env, traces { Tracer.with_span "exported" span Effect.void }
   Platform.stdout_line (has (received ()) "\"9.8.7\"")
   stop ()
