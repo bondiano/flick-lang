@@ -8,7 +8,8 @@ use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use flick_core::repl::{
-    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, ReplCompletion, SearchLimit,
+    CheckedBuffer, DependencyQuery, PrintOptions, ProjectRevision, PromoteCommand, Promoted,
+    ReplCompletion, SearchLimit,
 };
 
 #[cfg(feature = "vm")]
@@ -229,6 +230,10 @@ pub(super) enum WorkerRequest {
         module_name: String,
         reply: Sender<Result<Result<String, String>, String>>,
     },
+    Promote {
+        command: PromoteCommand,
+        reply: Sender<Result<Result<Promoted, String>, String>>,
+    },
     PhraseSource {
         phrase_id: Option<usize>,
         reply: Sender<Result<Option<String>, String>>,
@@ -432,6 +437,11 @@ pub(super) fn worker_main<E, F>(
             }
             WorkerRequest::RenderSavedModule { module_name, reply } => {
                 if send_guarded(&reply, || engine.render_saved_module(&module_name)) {
+                    return;
+                }
+            }
+            WorkerRequest::Promote { command, reply } => {
+                if send_guarded(&reply, || engine.promote(command)) {
                     return;
                 }
             }

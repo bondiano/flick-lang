@@ -562,6 +562,61 @@ A refused expression runs nothing and prints nothing of its own. Watches
 belong to the session's VM: `:restart`, crash recovery and `:backend`
 drop them, and `:load` does not recompute them.
 
+### Promoting a definition to a module
+
+`:promote <name> <Module>` previews moving a definition from the session into
+a project module, as a diff of the module's file on disk. The definition
+travels with the session definitions it uses, each the one it used when it was
+entered, so a name shadowed later changes nothing. The preview adds the imports
+they need, a signature for a definition entered without one, and the name to
+the module's `exposing (...)` list. Other session phrases and the rest of the
+file stay as they are:
+
+```text
+flick> let x = 1
+flick> let chosen () = x
+flick> let x = 2
+flick> :promote chosen App.Lib
+promote `chosen` to App.Lib (src/App/Lib.fl) with `x`
+--- src/App/Lib.fl
++++ src/App/Lib.fl (promoted)
+@@ -1,5 +1,11 @@
+-module App.Lib exposing (greeting)
++module App.Lib exposing (greeting, chosen)
+ 
+ // greetings stay as they are
+ greeting : String
+ let greeting = "hi"
++
++x : Int
++let x = 1
++
++chosen : Unit -> Int
++let chosen () = x
+`:promote apply` writes it while the file stays as it is
+flick> :promote apply
+promoted `chosen` to App.Lib (src/App/Lib.fl); `:reload` loads it
+```
+
+Nothing is renamed or replaced. The preview lists what cannot move, and apply
+is then disabled:
+
+- a name the module already defines;
+- a name two of the moved definitions define, as `x` above would be if
+  `chosen` used both of them;
+- a live `let!` binding or the value of an expression: promotion never runs
+  their effects again;
+- a name another module keeps private;
+- a file that does not check, or that would bind a name to something other
+  than what the session used.
+
+`:promote apply` writes the latest preview. It first compares the file with
+the one the preview read, then checks the promoted file in its project again.
+A file changed since the preview, a definition entered again, or a failed check
+writes nothing and leaves the file byte for byte; preview again with
+`:promote <name> <Module>`. The write itself is atomic: a staging file renamed
+over the module. Each preview replaces the one pending before it.
+
 ## Replaying transcripts
 
 `flick repl --replay <file>` runs a transcript without a terminal and checks
@@ -842,6 +897,7 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:alloc [--check-leaks] <expr>` | — | Measure exact Reference VM heap allocations, frees, FBIP reuse, RC ops, and peak live objects. |
 | `:profile [--interval <n>] [--folded <f>] <expr>` | — | Sample VM frame stack with source-mapped profile and optional flamegraph output. |
 | `:save <file.fl> [Mod]` | — | Save latest declarations and `let!` session to a checked `.fl` module. |
+| `:promote <name> <Mod>` / `:promote apply` | — | Preview moving a session definition, with the session definitions it uses, into a project module as a diff; apply writes the reviewed preview atomically. |
 | `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
 | `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
