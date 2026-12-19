@@ -16,7 +16,7 @@ With twenty watches, an edit they all depend on takes 604 ms (p95 645 ms). Each 
 
 Execution is under 3% of save-to-value for every single save measured. Neither Tier 1, native regions nor a record field cache can noticeably shorten this workload, so the record representation stays the baseline. The time that can be won back is in the fixed waits and in checking and lowering each watch separately.
 
-The live heap stays at four objects. The code the session holds grows by 4.6 functions with every accepted save and is never reclaimed (see [Retained state](#retained-state)).
+The live heap stays at four objects. The code the session holds grew by 4.6 functions with every accepted save and was never reclaimed, until #2263 fixed it (see [Retained state](#retained-state)).
 
 ## Setup
 
@@ -129,6 +129,8 @@ The trace samples the live session after each refresh finishes, when it is idle:
 Cold sessions stay near 601–610 MiB of RSS, because they compiled the standard library in the same process.
 
 The code grows by 4.6 functions per accepted save, roughly one copy of the project's code each time. A hot swap lowers the whole compilation, and `stage_swap` loads every function of it under new code IDs. Only the replaced initializers of the swapped bindings are retired, and those are reclaimed once nothing reaches them. The fresh copies of everything else are never referenced and never removed. The growth is proportional to project size times the number of saves.
+
+[#2263](https://github.com/bondiano/flick-lang/issues/2263) fixed this: `stage_swap` now keeps only the incoming code that an installed initializer reaches. In a debug-build rerun of this bench, the session held 11 functions after every one of 20 accepted saves, with one watch and with twenty.
 
 Each watch calculation uses its own VM host, which is shut down afterwards. A leak fails the watch, so no watch heap outlives its calculation.
 

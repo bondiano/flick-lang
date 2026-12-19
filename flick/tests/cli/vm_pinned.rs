@@ -11,6 +11,11 @@ use std::time::{Duration, SystemTime};
 use crate::common::project;
 use crate::vm::{VM_TIERS, flick_no_path, stderr, stdout};
 
+#[path = "vm_pinned/remote.rs"]
+mod remote;
+#[path = "vm_pinned/server.rs"]
+mod server;
+
 const MANIFEST: &str = concat!(
     "schema-version = 1\n\n[project]\nkind = \"app\"\nentry = \"Main\"\n\n",
     "[package]\nname = \"greeter\"\nversion = \"0.1.0\"\n\n",

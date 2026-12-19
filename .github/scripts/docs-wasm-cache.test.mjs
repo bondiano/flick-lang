@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const docsWorkflow = readFileSync(path.join(repoRoot, ".github/workflows/docs.yml"), "utf8");
+const ciDocsWorkflow = readFileSync(path.join(repoRoot, ".github/workflows/ci-docs.yml"), "utf8");
 
 function jobBlock(workflow, name) {
   const marker = `\n  ${name}:\n`;
@@ -352,4 +353,10 @@ test("playground WASM hashFiles key covers every crate, build script, package, a
       }
     }
   }
+});
+
+test("ci-docs.yml shares the exact playground WASM cache key with docs.yml", () => {
+  const docsPatterns = extractHashFilesPatterns(stepByName(jobBlock(docsWorkflow, "wasm"), "Cache playground WASM"));
+  const ciDocsPatterns = extractHashFilesPatterns(stepByName(jobBlock(ciDocsWorkflow, "build"), "Cache playground WASM"));
+  assert.deepEqual(ciDocsPatterns, docsPatterns);
 });

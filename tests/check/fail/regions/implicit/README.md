@@ -94,7 +94,7 @@ Flick's runtime print that output for the explicit forms.
 | `bumped`: a counter in a `List.map` callback | E001 | ✗ E001 in the callback | ✓ callback | ✓ callback | `bumped`; R1: `elaborated.fl` |
 | `offsets`: an outer counter and callback counters | E001 | ✗ E001 in the callback | ✓ body and callback | ✗ E001 in the callback | `offsets`; R1, R3: `elaborated.fl` |
 | `record_into`: `->{}` arrow with `Ref.set` | E001 | — declines, E001 stays | ✓ body, `Ref.set` stays a step | ✓ body | `record_into` |
-| `local_total`: an unannotated local helper | E001 at its calls | ✓ body, helper `->{mut s}`; builds fail (#2191) | ✓ helper body, helper pure | ✓ body; builds fail (#2191) | `local_total_masked`; the whole-body form is #2191's program |
+| `local_total`: an unannotated local helper | E001 at its calls | ✓ body, helper `->{mut s}`; built only since #2191 | ✓ helper body, helper pure | ✓ body; built only since #2191 | `local_total_masked`; the whole-body form is `local_helper_region.fl` |
 | `nested`: a cell in an inner `let` block | E001 | ✓ one region | ✓ one region | ✓ one region | `nested`; `nested_explicit` (two regions) prints the same |
 | `merged`: an array holds a cell | E001 | ✓ one region | ✓ one region | ✓ one region | `merged`; written-out nesting is T003 (`split`) |
 | `capped`: a handled local error | E001 | ✓ | ✓ | ✓ | `capped` |
@@ -157,15 +157,17 @@ Flick's runtime print that output for the explicit forms.
    an accepted callback into E001.
 4. Under every rule, a rejected program is reported against a block that
    the source does not contain.
-5. A bug that predates this study (#2191): an unannotated local helper
-   inferred as a local arrow inside a block passes `flick check`, but it
-   reaches the IR as `RegionParam { region: "_" }`. Every backend then
-   rejects the storage IR (`FLICK-P013`), and the model rejects the term.
-   This is the form that R1 and R3 give `local_total`, so its explicit
-   whole-body form is the program of #2191 rather than a fixture here: a
-   pass fixture would add a model disagreement, and that list only
-   shrinks. The model prototype checks R1 and R3 on `local_total_masked`,
-   whose erased term has no such parameter.
+5. A bug that predated this study (#2191), since fixed: an unannotated
+   local helper inferred as a local arrow inside a block passed
+   `flick check` but reached the IR as `RegionParam { region: "_" }`, which
+   every backend (`FLICK-P013`) and the model rejected. The helper now
+   binds the region its scheme quantifies, and each call supplies the
+   caller's. The whole-body form of `local_total` is
+   [`local_helper_region.fl`](../../../../run/codegen/local_helper_region.fl),
+   and its neighbours are in
+   [`local_helpers.fl`](../../../../run/codegen/local_helpers.fl); both build
+   and run on the model. The model prototype checks R1 and R3 on
+   `local_total_masked`, whose erased term has no such parameter.
 
 ## Recommendation
 
@@ -176,7 +178,7 @@ programs that are rejected today. It saves one `mut { … }` per function,
 does not cover callbacks, and moves diagnostics to an unwritten block. A
 safe fix on `FLICK-E001` that inserts R1's block would give the same
 convenience without changing the language. Revisit R1 only if that fix
-proves insufficient. Its form for local helpers first needs #2191.
+proves insufficient. Its form for local helpers builds since #2191.
 
 ## Decision
 
