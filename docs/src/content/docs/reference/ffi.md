@@ -118,7 +118,7 @@ the binding in `check-target` (during both `flick check` / IDE analysis and
 | - | - | - |
 | `flick/js` | `this` (first argument is JS receiver `target.call(a0, a1, …)`), `cancel signal` (for `Async`: passes an `AbortSignal` last and aborts on interruption while the owner waits), `variadic` (last argument is `List a`, spread into the call) | [`@ts`](../codegen/#the-form-of-a-type) |
 | `flick/go` | `this` (receiver for `flickrt.CallMethod`), `cancel context` (and `cancel signal` for portable bindings; receives cancellation on `flickrt.Context` for `Async`), `variadic` (spreads last `List a` argument) | `@go` |
-| `flick/vm` | — | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
+| `flick/vm` | `pointer <param>` (passes a `@c "struct"` parameter as a `const T *` for the call), `keep <param>` and `release <param>` (C keeps a `FuncRef` parameter after the call until a binding releases it); see [the vm target](#the-vm-target) | `@c` (`@c "struct"`, `@c "pointer"`, `@c from "<lib>" "<free>"`, `@c none`) |
 | Custom backends | Any non-colliding words declared in `descriptor.foreign-adapters` (flags, keyword choices, parameter indices, integers, strings, or words; repeatable or once) | Any non-colliding attributes declared in `descriptor.type-form-attributes` |
 
 A metadata line that does not fit the signature, the mode, or the active
@@ -565,6 +565,14 @@ foreign pure geom_scale from "./geom" "geom_scale"
 
 geom_fold : Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
 foreign geom_fold from "./geom" "geom_fold"
+
+geom_on_resize : FuncRef (Int -> Int) ->{} Unit
+foreign geom_on_resize from "./geom" "geom_on_resize"
+  keep 0
+
+geom_off_resize : FuncRef (Int -> Int) ->{} Unit
+foreign geom_off_resize from "./geom" "geom_off_resize"
+  release 0
 ```
 
 - **Load-time symbol resolution:** every referenced shared library and C function
@@ -606,10 +614,22 @@ foreign geom_fold from "./geom" "geom_fold"
   (`flick_vm::engine::native::execute_prepared_with_counters`) count both.
   Reference gives the same results and may copy.
 - **`FuncRef` callbacks:** `FuncRef (a -> b)` passes as a C function pointer via
-  a `libffi` closure trampoline bound to the owning VM thread. Calling the
-  trampoline from a foreign OS thread never unwinds across C frames; it returns
-  zeroed storage to C and raises a defect on the owning VM when the call returns.
-  Bare closures (`a -> b`) and `catch` are refused (`FLICK-F013`, `FLICK-F001`).
+  a `libffi` closure trampoline bound to the owning VM thread. There is one
+  trampoline per function and C signature for the life of the program, so a
+  function always passes as the same address, and C can compare or unregister it.
+  A callback is call-scoped by default: C may call it only until the call it was
+  passed to returns. The metadata line `keep <param>` lets C keep the `FuncRef`
+  parameter `<param>` after the call and call it during later calls into C, until
+  a binding with `release <param>` releases it when its own call returns. A `keep`
+  or `release` naming any other parameter, or both naming one, fails at load time
+  with `FLICK-P012` naming the binding.
+- **Callbacks C must not call:** C calling a call-scoped callback after its call
+  returned, a released callback, a callback outside any call into C, or any
+  callback from a foreign OS thread never unwinds across C frames. C gets zeroed
+  storage, and the VM fails with a defect when the C call returns. The defect names
+  the binding that passed the callback and the one that released it, so no user
+  code runs after the call. Bare closures (`a -> b`) and `catch` are refused
+  (`FLICK-F013`, `FLICK-F001`).
 - **Sandbox and non-`ffi` builds:** revoking `Capability::Ffi` (`flick-vm run --deny ffi`
   or `--deny-capability ffi`) blocks native C bindings before any library is loaded. On
   `wasm32` (`flick-vm-wasm`) and builds without the `ffi` feature, native C
