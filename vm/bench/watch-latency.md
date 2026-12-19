@@ -108,6 +108,8 @@ What each phase covers:
 
 The sum of detect, debounce and deliver has a floor of 120 ms and a ceiling near 300 ms whatever the project does. Per-watch checking and lowering grow linearly with the number of watches, because each watch compiles its own view module.
 
+Since [#2264](https://github.com/bondiano/flick-lang/issues/2264), a refresh checks and lowers all its recalculated watches together, in one view module with one binding each. Each watch still runs in its own host. In a rerun of this bench with twenty watches (warm cache, dependent edit), p50 went from 633 ms to 245 ms. *watch-check* fell from 199 ms to 9 ms and *watch-lower* from 180 ms to 8 ms. A 300 ms burst now makes five reloads, as with one watch, because each refresh ends before the next save arrives.
+
 ## Counts
 
 - **Checks:** one project check per save, plus one per recalculated watch: 2 per dependent save with one watch, 21 with twenty, and 1 per unrelated save.
