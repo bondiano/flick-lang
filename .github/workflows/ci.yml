@@ -63,8 +63,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends emacs-nox
       - run: just emacs
 
-  # Split the optimized CLI tests in half. Run flick-core, flick-vm and the
-  # remaining workspace crates separately in dev, including doc-tests and scaling.
+  # Split the optimized CLI tests in half and run flick-vm in the e2e profile
+  # (optimized with debug assertions and overflow checks) so its sweeps do not
+  # approach the 60-minute limit on cold caches. Keep flick-core and the
+  # remaining workspace crates in dev, including doc-tests and scaling.
   test:
     name: test (${{ matrix.part.name }})
     runs-on: ubuntu-26.04
@@ -87,8 +89,8 @@ jobs:
             cache-key: crates
             run: just unit-crates --exclude flick-core --exclude flick-vm --features flick-ir/json,flick-vm/default
           - name: flick-vm
-            cache-key: flick-vm
-            run: just unit -p flick-vm --features flick-core/default
+            cache-key: flick-vm-e2e
+            run: just unit --profile e2e -p flick-vm --features flick-core/default
     steps:
       - uses: actions/checkout@v7
       - run: rustup show active-toolchain || rustup toolchain install
