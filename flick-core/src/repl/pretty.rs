@@ -1,9 +1,8 @@
 //! Width-aware `flick-pretty` structural printer for REPL results (`value : Type`)
 //! with optional semantic ANSI coloring.
 
-use std::fmt::Write as _;
-
 use flick_pretty::{Document, DocumentArena, docvec};
+use fln_literals::{EscapeHexCase, write_escaped_string_with_case};
 
 use super::value::{PrintOptions, PrintableValue};
 use crate::types::{Type, show_signature};
@@ -71,20 +70,7 @@ pub fn format_value_with_type(
 pub fn escape_flick_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 2);
     out.push('"');
-    for ch in raw.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\0' => out.push_str("\\0"),
-            c if c.is_control() => {
-                let _ = write!(out, "\\u{{{:x}}}", u32::from(c));
-            }
-            c => out.push(c),
-        }
-    }
+    let _ = write_escaped_string_with_case(raw, EscapeHexCase::Lower, &mut out);
     out.push('"');
     out
 }
