@@ -88,7 +88,7 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
         };
 
     if let Some(listen_raw) = options.listen.as_deref() {
-        return run_listen_mode(engine, listen_raw, &project_root);
+        return run_listen_mode(engine, listen_raw, &project_root, options.watch);
     }
 
     let interrupt = Arc::new(AtomicBool::new(false));
@@ -245,9 +245,14 @@ fn run_replay_mode(
     )
 }
 
-fn run_listen_mode(engine: SwitchingReplEngine, listen_raw: &str, project_root: &Path) -> ExitCode {
+fn run_listen_mode(
+    engine: SwitchingReplEngine,
+    listen_raw: &str,
+    project_root: &Path,
+    watch: bool,
+) -> ExitCode {
     let listen_target = repl::listen::parse_listen_target(listen_raw);
-    match repl::listen::serve_listen(engine, &listen_target, project_root) {
+    match repl::listen::serve_listen(engine, &listen_target, project_root, watch) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("repl server error: {err}");
