@@ -121,6 +121,7 @@ codegen/storage_modes_and_writes
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
+codegen/operand_order
 codegen/orelse
 codegen/patterns
 codegen/pure_main
@@ -147,6 +148,7 @@ effect/effect_params
 effect/effect_instances
 effect/host_root
 codegen/stage_order
+codegen/string_operand_order
 codegen/strings_utf16
 codegen/tags
 codegen/task_twice

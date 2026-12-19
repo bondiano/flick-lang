@@ -15,6 +15,8 @@ mod decide_tests;
 #[cfg(test)]
 mod direct_tests;
 #[cfg(test)]
+mod eval_order_tests;
+#[cfg(test)]
 pub(crate) mod fixture_tests;
 #[cfg(test)]
 mod foreign_pkg_tests;
