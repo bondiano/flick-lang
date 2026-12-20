@@ -275,6 +275,10 @@ impl Checker<'_> {
         // a higher-rank parameter's binders are not in scope outside `e`
         let open = if bind_tyvars { Vec::new() } else { self.open_metas() };
         let (mut body, rigid) = self.skolemize(s, bind_tyvars);
+        if !bind_tyvars {
+            let regions = s.vars.iter().zip(&rigid).filter(|((_, k), _)| *k == Kind::Region);
+            (self.regions.leases).extend(regions.map(|(_, r)| Var::Named(r.clone())));
+        }
         if let Some((f, own)) = rec {
             let own = own_regions(own, &s.vars, &rigid);
             self.locals.push((f.clone(), own));

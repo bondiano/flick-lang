@@ -61,6 +61,9 @@ pub(super) struct Regions {
     open: Vec<Name>,
     /// The variables of kind `Region`: a signature's and metas.
     pub(super) kinds: HashSet<Var>,
+    /// The regions a higher-rank parameter's `∀` binds: a value one bounds
+    /// is a lease, which cannot leave the callback whatever its type.
+    pub(super) leases: HashSet<Var>,
     /// The errors of each step under a `scope`, with the `scope`s open.
     raised: Vec<(Row, Vec<Name>)>,
     /// `Outlives C ϱ` an instance needs, with the facts `Θ` in force there.
@@ -186,6 +189,12 @@ impl Checker<'_> {
                     self.reach_into(&Type::Bounded(t.clone(), c.clone()), out, bounded, position);
                 }
             }
+            // a bound by a callback's own region is a lease: the value
+            // reaches the region and what its type reaches, whatever that type
+            Type::Bounded(t, c) if !position && self.names_lease(c) => {
+                *out = out.union(&self.zonk_caps(c));
+                go(t, out);
+            }
             Type::Bounded(t, c) => match self.resolve(t) {
                 Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => bounded.push((v, c.clone())),
                 _ if self.holds_nothing(t) => {}
@@ -261,6 +270,18 @@ impl Checker<'_> {
 
     pub(super) fn is_region(&self, v: &Var) -> bool {
         self.regions.kinds.contains(v)
+    }
+
+    /// Whether a bound names a region, which `α ∈ X` does not discharge.
+    pub(super) fn names_region(&self, c: &Caps) -> bool {
+        self.zonk_caps(c).atoms.iter().any(|v| self.is_region(v))
+    }
+
+    fn names_lease(&self, c: &Caps) -> bool {
+        self.zonk_caps(c)
+            .atoms
+            .iter()
+            .any(|v| self.regions.leases.contains(v))
     }
 
     fn scalar(&self, t: &Type) -> bool {
