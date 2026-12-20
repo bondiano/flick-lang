@@ -150,7 +150,7 @@ pub mod wire;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::logic::{ProofSearchRequest, ProofSearchResult, ProofSearchStatus};
-pub use crate::syntax::structure::{ProviderLists, ShortFunctions, Thresholds};
+pub use crate::syntax::structure::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
 pub use applicative_do::{and_keys, group_key, pure_argument};
 pub use bindings::{LetParts, let_parts, signature_name};
 use builtins::builtin_env;
@@ -166,7 +166,8 @@ pub use builtins::{
 pub use class_members::class_defaults;
 pub(crate) use classes::super_slot;
 pub use classes::{
-    Dict, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod, ViaTransport, match_type, which,
+    CoercedMethod, Dict, DictCoercion, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod,
+    ViaTransport, match_type, which,
 };
 pub use comprehension::{comprehension, for_parts};
 pub use contracts::ContractInfo;
@@ -195,6 +196,11 @@ pub use implicit::{
 pub use implicit::{flick_version_mismatch, read_package};
 pub use interpolation::{hole_key, holes};
 pub use kinds::Kind;
+#[cfg(feature = "ide")]
+pub(crate) use lints::canonical::{
+    has_excluded_construct, is_compound_expr, placeable as section_placeable,
+    section_text as format_section_text,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use options::ModuleFileLookup;
 pub use options::{Limits, Options, PluginAttribute};
@@ -219,15 +225,16 @@ pub(crate) use ts_forms::describe_targets;
 pub(crate) use ts_forms::is_reserved_core_attribute;
 pub use ty::level::*;
 pub use ty::{
-    Binder, Effects, Elided, MetaOccurrence, Ownership, Row, Scope, ScopeId, Stage, Type, stage_of,
+    Binder, Effects, Elided, MetaOccurrence, Ownership, ParamName, Row, Scope, ScopeId, Stage,
+    Type, stage_of,
 };
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
-    Constructor, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo, Identity,
-    InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead, OwnerTypeExpr,
-    OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo, Typing,
-    default_method, passes_dictionary,
+    AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
+    ForeignOwnerPolicy, GenericInfo, Identity, InstanceInfo, Lift, Owner, OwnerAbstract,
+    OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates, Range, Ref,
+    StageKey, StorageSpreadInfo, Typing, default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,
@@ -433,7 +440,7 @@ fn checker_in<'a>(
         indices: type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
-        sites: Vec::new(),
+        sites: vec![effects::Site::ModuleInit],
         literals: Vec::new(),
         signatures: Vec::new(),
         equalities: Vec::new(),
@@ -514,6 +521,13 @@ fn finish_run_in_mode<'a>(
 ) -> (Vec<Diagnostic>, Typing, Vec<(Span, Dict)>) {
     checker.mode = mode;
     checker.top.max_params_by_function = context.max_params_by_function;
+    checker.top.set_exported(
+        interface
+            .exports
+            .iter()
+            .filter(|e| e.entity.module == module.name && e.entity.namespace == Namespace::Value)
+            .map(|e| e.entity.name.clone()),
+    );
     checker
         .classes
         .local
@@ -541,22 +555,7 @@ fn finish_run_in_mode<'a>(
             Vec::new(),
         );
     }
-    for export in &interface.exports {
-        if export.entity.module == module.name
-            && export.entity.namespace == Namespace::Value
-            && !checker.top.has_signature(&export.entity.name)
-            && checker
-                .env
-                .value(&export.entity)
-                .is_some_and(|ty| ty.contains(&mut |part| matches!(part, Type::Exists { .. })))
-        {
-            checker.error(
-                codes::T064,
-                export.at.map_or_else(|| Span::new(module.file, 0, 0), |[start, end]| Span::new(module.file, start, end)),
-                format!("public value `{}` contains an abstract module witness; write an explicit `exists K : Sig. T` signature immediately above its definition", export.entity.name),
-            );
-        }
-    }
+    checker.check_public_witnesses(module.name, interface);
     checker.report_holes();
     checker.record_call_sites();
     checker.discharge_proofs();

@@ -32,12 +32,18 @@ fn rep(value: &Rep) -> CborValue {
 
 pub(super) fn lift(value: &Lift) -> CborValue {
     match value {
-        Lift::Stage { from, to, result } => node(
+        Lift::Stage {
+            param,
+            from,
+            to,
+            result,
+        } => node(
             0,
             [
                 stage(*from),
                 stage(*to),
                 result.as_deref().map_or(CborValue::Null, lift),
+                param.as_deref().map_or(CborValue::Null, lift),
             ],
         ),
         Lift::Eff(inner) => node(1, [lift(inner)]),

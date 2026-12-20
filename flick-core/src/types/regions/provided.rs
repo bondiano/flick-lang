@@ -17,8 +17,9 @@ use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::types::Checker;
 use crate::types::classes::args_of;
+use crate::types::effects::sealed;
 use crate::types::gadt::branch::type_eqs;
-use crate::types::lang::{self, Lang};
+use crate::types::lang::Lang;
 use crate::types::ty::{Row, Type};
 
 /// A `provide` around the code being checked.
@@ -42,7 +43,6 @@ pub struct Lexical {
     givens: Vec<Type>,
     services: Type,
     site: usize,
-    pure: bool,
 }
 
 /// A `Provided row owner` constraint, with the services settled so far.
@@ -105,7 +105,6 @@ impl Checker<'_> {
             givens: self.classes.givens.clone(),
             services: self.cx.stage.services.clone(),
             site: self.cx.stage.site,
-            pure: self.cx.stage.pure.is_some(),
         }
     }
 
@@ -208,8 +207,8 @@ impl Checker<'_> {
                 }
                 continue;
             }
-            // `Async` is the root's: no owner provides it
-            let root = lang::label(Lang::Async) == label.name();
+            // `Async`, `Alloc`, `State`, and `IO` are the root's: no owner provides them
+            let root = sealed::is_runner_service(&label);
             if root
                 || label.name() == Some(scope())
                 || matches!(label, Elem::Provided(_))
@@ -390,7 +389,7 @@ impl Checker<'_> {
 
     /// Obligations the stage cannot settle go to its row.
     fn pass_on(&mut self, entries: Vec<(Elem, Type)>, at: &Lexical, span: Span) {
-        if entries.is_empty() || at.pure {
+        if entries.is_empty() {
             return;
         }
         self.cx.regions.passed_provided = true;
@@ -404,9 +403,6 @@ impl Checker<'_> {
 
     /// Once rows are solved, an obligation not settled must be in its row.
     fn check_passed(&mut self, entries: Vec<(Elem, Type)>, at: &Lexical, span: Span) {
-        if at.pure {
-            return;
-        }
         let row = self.store.normalize(&at.services);
         for (label, ty) in entries {
             if row.get(&label).is_none() {

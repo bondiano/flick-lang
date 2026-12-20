@@ -276,6 +276,7 @@ define_opcode_table! {
     CompareOrdBranch => ("cmp_ord_branch", Some("compareOrdBranch"), Pure, Local, Always, Dynamic, Branch),
     SeqNextBranch => ("seq_next_branch", Some("seqNextBranch"), Pure, Local, Always, Fixed(1), Branch),
     HamtGetBranch => ("hamt_get_branch", Some("hamtGetBranch"), Impure, Local, Always, Dynamic, Branch),
+    SwitchTag => ("switch_tag", Some("switchTag"), Pure, Local, Always, Fixed(1), Branch),
 }
 
 const _: () = assert!(

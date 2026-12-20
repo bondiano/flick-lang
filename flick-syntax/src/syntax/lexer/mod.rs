@@ -3,6 +3,7 @@
 //! become one token plus a diagnostic, so the parser sees no cascade.
 
 use fln_literals::{CommentKind, scan_block_comment_recover, scan_line_comment};
+pub use fln_literals::{MAX_PLACEHOLDER_INDEX, placeholder_digits, placeholder_index};
 
 use super::kind::{SyntaxKind, keyword};
 use crate::diagnostics::{Code, Diagnostic, codes};
@@ -75,26 +76,6 @@ struct Lexer<'a> {
 
 fn offset(n: usize) -> u32 {
     u32::try_from(n).expect("source offsets fit in u32")
-}
-
-/// The largest index a numbered placeholder may have: `_255`.
-pub const MAX_PLACEHOLDER_INDEX: u32 = 255;
-
-/// The digits of a numbered placeholder `_1`, `_02`, …: exact `_` plus ASCII
-/// digits. `_1_value` and `value_1` stay names.
-pub fn placeholder_digits(text: &str) -> Option<&str> {
-    let digits = text.strip_prefix('_')?;
-    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(digits)
-}
-
-/// The index of a well-formed placeholder: no leading zero, at most
-/// [`MAX_PLACEHOLDER_INDEX`].
-pub fn placeholder_index(text: &str) -> Option<u32> {
-    let digits = placeholder_digits(text)?;
-    if digits.starts_with('0') || digits.len() > 3 {
-        return None;
-    }
-    digits.parse().ok().filter(|&n| n <= MAX_PLACEHOLDER_INDEX)
 }
 
 #[inline]
@@ -180,12 +161,15 @@ impl Lexer<'_> {
                 }
             }
             b'/' if bytes.get(start + 1) == Some(&b'*') => self.block_comment(),
-            b'\'' if let Some(end) = char_literal_end(self.text, start) => {
-                self.pos = end;
-                self.check_char_escape(start, end);
-                K::Char
+            b'\'' => {
+                if let Some(kind) = self.char_literal(start) {
+                    kind
+                } else if matches!(bytes.get(start + 1), Some(b'a'..=b'z' | b'_')) {
+                    self.label(start)
+                } else {
+                    self.symbol(start)
+                }
             }
-            b'\'' if matches!(bytes.get(start + 1), Some(b'a'..=b'z' | b'_')) => self.label(start),
             b'"' => self.string(),
             b'r' if self.raw_string_start().is_some() => self.raw_string(),
             b'0'..=b'9' => self.number(),
@@ -447,8 +431,14 @@ impl Lexer<'_> {
             b',' => (1, K::Comma),
             b';' => (1, K::Semi),
             b':' => (1, K::Colon),
-            b'/' => (1, K::Slash),
-            b'%' => (1, K::Percent),
+            b'/' => match self.peek(1) {
+                b'=' => (2, K::SlashEq),
+                _ => (1, K::Slash),
+            },
+            b'%' => match self.peek(1) {
+                b'=' => (2, K::PercentEq),
+                _ => (1, K::Percent),
+            },
             b'^' => (1, K::Caret),
             b'$' => (1, K::Dollar),
             b'?' => (1, K::Question),
@@ -467,6 +457,7 @@ impl Lexer<'_> {
             },
             b'-' => match self.peek(1) {
                 b'>' => (2, K::Arrow),
+                b'=' => (2, K::MinusEq),
                 _ => (1, K::Minus),
             },
             b'|' => match self.peek(1) {
@@ -491,12 +482,15 @@ impl Lexer<'_> {
                 b'=' => (2, K::NotEq),
                 _ => (1, K::Bang),
             },
-            b'+' => match self.peek(1) {
-                b'+' => (2, K::PlusPlus),
+            b'+' => match (self.peek(1), self.peek(2)) {
+                (b'+', b'=') => (3, K::PlusPlusEq),
+                (b'+', _) => (2, K::PlusPlus),
+                (b'=', _) => (2, K::PlusEq),
                 _ => (1, K::Plus),
             },
             b'*' => match self.peek(1) {
                 b'*' => (2, K::StarStar),
+                b'=' => (2, K::StarEq),
                 _ => (1, K::Star),
             },
             _ => return None,
@@ -523,32 +517,6 @@ impl Lexer<'_> {
 
 fn plural(s: &str) -> &'static str {
     if s.chars().count() > 1 { "s" } else { "" }
-}
-
-/// The end of a char literal `'x'` or `'\n'` opening at `start`: one
-/// scalar, or one escape, then `'`. A label `'outer` never closes with `'`.
-fn char_literal_end(text: &str, start: usize) -> Option<usize> {
-    let rest = &text[start + 1..];
-    let mut chars = rest.char_indices();
-    let (_, first) = chars.next()?;
-    let body_end = match first {
-        '\'' | '\n' | '\r' => return None,
-        '\\' => match chars.next()? {
-            (i, 'u') if rest[i + 1..].starts_with('{') => {
-                let close = rest[i + 1..].find('}')?;
-                if rest[i + 1..i + 1 + close].contains(['\n', '\r']) {
-                    return None;
-                }
-                i + 1 + close + 1
-            }
-            (i, c) if c != '\n' => i + c.len_utf8(),
-            _ => return None,
-        },
-        c => c.len_utf8(),
-    };
-    rest[body_end..]
-        .starts_with('\'')
-        .then_some(start + 1 + body_end + 1)
 }
 
 #[cfg(test)]

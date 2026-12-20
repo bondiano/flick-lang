@@ -10,10 +10,10 @@ import Platform
 import Ref
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type error Missing = Missing String
 
@@ -61,13 +61,13 @@ audited : (Unit ->{NeedsAudit {; Missing, Timeout}} Unit) -> Unit ->{Log} Unit
 let audited action = action
 
 /// `NeedsAudit {; Missing}` is `none`: one that may not, nothing.
-quiet : (Unit ->{NeedsAudit {; Missing}} Unit) -> Unit ->{} Unit
+quiet : (Unit ->{NeedsAudit {; Missing}} Unit) -> Unit -> Unit
 let quiet action = action
 
 /// Lines in the order they were noted.
 type alias Notes = Ref (List String)
 
-note : Notes -> String ->{} Unit
+note : Notes -> String ->{State} Unit
 let note notes text = Ref.set notes (Ref.get notes ++ [text])
 
 /// The fetch of public jobs, a timeout as `-1`.
@@ -77,7 +77,7 @@ let fetched jobs =
   try await public.fetch with
   | Timeout -> -1
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let clock = Layer.succeed Clock { now = fun () -> 42 }
   let present : Jobs = { fetch = task { Clock.now () }; version = 1 }

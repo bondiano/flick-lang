@@ -2,7 +2,7 @@
 // does not see it.
 module App.Main exposing (main)
 
-main : Unit ->{} Unit
+main : Unit -> Unit
 let main () =
   let _ = echo (Duration.seconds 1.5)
   ()

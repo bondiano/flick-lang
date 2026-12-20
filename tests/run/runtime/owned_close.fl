@@ -14,7 +14,7 @@ import Deferred
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter, which a close may use.
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 nap : Float ->{Async} Unit
@@ -63,12 +63,12 @@ instance Close Slow =
     nap 20
     say "close slow ends"
 
-open : String ->{Async, Scope s} Conn^{s}
+open : String ->{IO, Async, Scope s} Conn^{s}
 let open name =
   say ("open " ++ name)
   own (Conn name)
 
-nested : Unit ->{Async} Unit
+nested : Unit ->{IO, Async} Unit
 let nested () = scope {
   let _a = open "a"
   let _b = open "b"
@@ -80,7 +80,7 @@ let nested () = scope {
   say "outer body"
 }
 
-children : Unit ->{Async} Unit
+children : Unit ->{IO, Async} Unit
 let children () = scope owner {
   let _parent = open "parent"
   let started : Deferred.Deferred none Unit = Deferred.make ()
@@ -98,19 +98,19 @@ let children () = scope owner {
   say "body ends"
 }
 
-failing : Unit ->{Async; Oops} Unit
+failing : Unit ->{IO, Async; Oops} Unit
 let failing () = scope {
   let _f = open "f"
   Fail.fail (Oops "body failed")
 }
 
-slow : Unit ->{Async} Unit
+slow : Unit ->{IO, Async} Unit
 let slow () = scope {
   let _t = open "t"
   nap 10000
 }
 
-broken : Unit ->{Async} Float
+broken : Unit ->{IO, Async} Float
 let broken () = scope {
   let _first = open "first"
   ignore (own Broken)
@@ -118,13 +118,13 @@ let broken () = scope {
   1
 }
 
-slow_close : Unit ->{Async} Unit
+slow_close : Unit ->{IO, Async} Unit
 let slow_close () = scope {
   ignore (own Slow)
   nap 10000
 }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   nested ()
   children ()

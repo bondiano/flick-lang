@@ -4,12 +4,18 @@ import { Effect } from "effect";
 import { HttpServerRequest } from "effect/http/HttpServerRequest";
 import type { HttpServerResponse } from "effect/http/HttpServerResponse";
 
-/** A Flick handler as JS gets it. */
-export type Handler<E = unknown, R = unknown> = (request: HttpServerRequest) => Effect.Effect<HttpServerResponse, E, R>;
+/** A Flick handler as JS gets it (pure or effectful under unified effects). */
+export type Handler<E = unknown, R = unknown> = (
+  request: HttpServerRequest,
+) => HttpServerResponse | Effect.Effect<HttpServerResponse, E, R>;
+
+/** Lift a pure or effectful Flick return value to an Effect. */
+export const asEffect = <A, E, R>(result: A | Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
+  Effect.isEffect(result) ? result : Effect.succeed(result);
 
 /** Effect's app of a Flick handler. */
 export const toApp = <E, R>(handler: Handler<E, R>): Effect.Effect<HttpServerResponse, E, R | HttpServerRequest> =>
-  Effect.flatMap(Effect.service(HttpServerRequest), (request) => Effect.interruptible(handler(request)));
+  Effect.flatMap(Effect.service(HttpServerRequest), (request) => Effect.interruptible(asEffect(handler(request))));
 
 /** The Flick handler of Effect's app. */
 export const toHandler =

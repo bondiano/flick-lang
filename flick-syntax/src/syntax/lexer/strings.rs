@@ -3,7 +3,8 @@
 
 use fln_literals::{
     InterpolationMode, StringError, StringErrorKind, StringScanOutcome, raw_string_hashes,
-    scan_raw_string_recover, scan_string_continuation_recover, scan_string_recover,
+    scan_char_recover, scan_raw_string_recover, scan_string_continuation_recover,
+    scan_string_recover,
 };
 
 use super::{Lexer, push_error};
@@ -49,24 +50,16 @@ impl Lexer<'_> {
         }
     }
 
-    /// Reports an escape of the char literal at `start..end` that is not
-    /// one Unicode scalar, as a string reports it; `\'` is a char's own.
-    pub(super) fn check_char_escape(&mut self, start: usize, end: usize) {
-        let body = &self.text[start + 1..end - 1];
-        if !body.starts_with('\\') || body == "\\'" {
-            return;
-        }
-        // as the body of a string, whose `"` stands where the `'` does
-        let string = format!("\"{body}\"");
-        let (file, errors) = (self.file, &mut self.errors);
-        scan_string_recover(&string, 0, InterpolationMode::Reject, |err| {
-            let at = StringError {
-                start: err.start + start,
-                end: err.end + start,
-                kind: err.kind,
-            };
-            report_string_error(errors, file, at);
-        });
+    /// Scans a character literal opening at `start` (`'x'`, `'\n'`, `'\u{…}'`),
+    /// validating any escape sequence; returns `None` for labels like `'outer`.
+    pub(super) fn char_literal(&mut self, start: usize) -> Option<SyntaxKind> {
+        let file = self.file;
+        let errors = &mut self.errors;
+        let end = scan_char_recover(self.text, start, |err| {
+            report_string_error(errors, file, err);
+        })?;
+        self.pos = end;
+        Some(SyntaxKind::Char)
     }
 
     /// The part of a string after the `}` of a hole: up to the next hole,

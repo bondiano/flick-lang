@@ -8,7 +8,7 @@ import Tx
 type TxDeferred a (e : ErrorRow)
 
 /// A new deferred, not completed.
-make : Unit ->{} TxDeferred a e
+make : Unit ->{Alloc} TxDeferred a e
 foreign effect make from "flick:TxDeferred" "make"
   arity 0
 

@@ -149,7 +149,8 @@ pub const fn is_straight_line_batchable(instr: &Instr) -> bool {
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
-        | Instr::HamtGetBranch { .. } => false,
+        | Instr::HamtGetBranch { .. }
+        | Instr::SwitchTag(_) => false,
 
         #[cfg(not(target_arch = "wasm32"))]
         Instr::NativeFfi { .. } => false,

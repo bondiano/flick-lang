@@ -264,28 +264,29 @@ let main () =
 const SHARED_LIST_PIPELINE_SOURCE: &str = r#"
 module App.Main exposing (main)
 
+import Ref
 import Host
 import Platform
 
 type IntList = Nil | Cons Int IntList
 
-build : Int -> IntList ->{} IntList
+build : Int -> IntList -> IntList
 let rec build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
-map_inc : IntList ->{} IntList
+map_inc : IntList -> IntList
 let rec map_inc xs =
   match xs with
   | Nil -> Nil
   | Cons h t -> Cons (h + 1) (map_inc t)
 
-rev_into : IntList -> IntList ->{} IntList
+rev_into : IntList -> IntList -> IntList
 let rec rev_into xs acc =
   match xs with
   | Nil -> acc
   | Cons h t -> rev_into t (Cons h acc)
 
-filter_even : IntList ->{} IntList
+filter_even : IntList -> IntList
 let rec filter_even xs =
   match xs with
   | Nil -> Nil
@@ -293,16 +294,17 @@ let rec filter_even xs =
       if h % 2 == 0 then Cons h (filter_even t)
       else filter_even t
 
-to_csv : IntList ->{} String
+to_csv : IntList -> String
 let rec to_csv xs =
   match xs with
   | Nil -> ""
   | Cons h Nil -> show h
   | Cons h t -> show h ++ "," ++ to_csv t
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
-  let orig = build 5 Nil
+  let n = Ref.get (Ref.make 5)
+  let orig = build n Nil
   let mapped = map_inc orig
   let reversed = rev_into orig Nil
   let evens = filter_even orig
@@ -454,57 +456,69 @@ type Shape = Single Int | Pair Int Int
 type ShowBox =
   | Show a => ShowBox a : ShowBox
 
-flip : Color ->{} Color
+flip : Color -> Color
 let flip c =
   match c with
   | Red a b -> Black (a + 1) (b + 1)
   | Black a b -> Red (a + 1) (b + 1)
 
-collapse : Shape ->{} Shape
+collapse : Shape -> Shape
 let collapse s =
   match s with
   | Single x | Pair x _ -> Single (x + 10)
 
-rebox : ShowBox ->{} ShowBox
+rebox : ShowBox -> ShowBox
 let rebox b =
   match b with
   | ShowBox x -> ShowBox (show x ++ "!")
 
-show_box : ShowBox ->{} String
+show_box : ShowBox -> String
 let show_box b =
   match b with
   | ShowBox x -> show x
 
-show_color : Color ->{} String
+show_color : Color -> String
 let show_color c =
   match c with
   | Red a b -> "Red(" ++ show a ++ "," ++ show b ++ ")"
   | Black a b -> "Black(" ++ show a ++ "," ++ show b ++ ")"
 
-show_shape : Shape ->{} String
+show_shape : Shape -> String
 let show_shape s =
   match s with
   | Single x -> "Single(" ++ show x ++ ")"
   | Pair a b -> "Pair(" ++ show a ++ "," ++ show b ++ ")"
 
-main : Unit ->{Host.Console} Unit
+flip_n : Int -> Color -> Color
+let rec flip_n n c =
+  if n <= 0 then c else flip_n (n - 1) (flip c)
+
+collapse_n : Int -> Shape -> Shape
+let rec collapse_n n s =
+  if n <= 0 then s else collapse_n (n - 1) (collapse s)
+
+rebox_n : Int -> ShowBox -> ShowBox
+let rec rebox_n n b =
+  if n <= 0 then b else rebox_n (n - 1) (rebox b)
+
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let z = Ref.get (Ref.make 0)
   let c0 = if z == 0 then Red (1 + z) 2 else Black 0 0
-  let c1 = flip (flip c0)
+  let c1 = flip_n (2 + z) c0
   let shared_c = if z == 0 then Red (10 + z) 20 else Black 0 0
-  let flipped_c = flip shared_c
+  let flipped_c = flip_n (1 + z) shared_c
   Platform.stdout_line (show_color c1 ++ ";" ++ show_color shared_c ++ ";" ++ show_color flipped_c)
 
-  let s1 = collapse (if z == 0 then Single (5 + z) else Pair 0 0)
-  let s2 = collapse (if z == 0 then Pair (7 + z) 99 else Single 0)
+  let s1 = collapse_n (1 + z) (if z == 0 then Single (5 + z) else Pair 0 0)
+  let s2 = collapse_n (1 + z) (if z == 0 then Pair (7 + z) 99 else Single 0)
   let shared_s = if z == 0 then Pair (3 + z) 4 else Single 0
-  let s3 = collapse shared_s
+  let s3 = collapse_n (1 + z) shared_s
   Platform.stdout_line (show_shape s1 ++ ";" ++ show_shape s2 ++ ";" ++ show_shape shared_s ++ ";" ++ show_shape s3)
 
-  let b1 = rebox (ShowBox (42 + z : Int))
+  let b1 = rebox_n (1 + z) (ShowBox (42 + z : Int))
   let shared_b = ShowBox (7 + z : Int)
-  let b2 = rebox shared_b
+  let b2 = rebox_n (1 + z) shared_b
   Platform.stdout_line (show_box b1 ++ ";" ++ show_box shared_b ++ ";" ++ show_box b2)
 "#;
     let expected = "\

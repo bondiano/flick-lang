@@ -3,7 +3,7 @@
 //! explicit: a function that uses itself is `let rec`, functions that
 //! use each other share a `rec { … }` group, and values never recurse.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::mem;
 
 use super::Checker;
@@ -19,12 +19,15 @@ use crate::syntax::kind::SyntaxKind as K;
 mod current;
 mod cycles;
 mod lookup;
+mod rec_trial;
+mod unsigned_rec;
 use current::prev_non_attr;
 pub(in crate::types) use current::{foreign_name, next_non_attr};
 
 #[derive(Default)]
 pub struct TopLevel<'a> {
     pub(super) max_params_by_function: &'a [(String, u32)],
+    exported_values: HashSet<String>,
     by_name: HashMap<String, usize>,
     items: Vec<Item<'a>>,
     /// The item being checked, whose uses of other items are recorded.
@@ -48,6 +51,15 @@ struct Item<'a> {
 }
 
 impl TopLevel<'_> {
+    pub(super) fn set_exported(&mut self, names: impl IntoIterator<Item = String>) {
+        self.exported_values.clear();
+        self.exported_values.extend(names);
+    }
+
+    pub(super) fn is_exported(&self, name: &str) -> bool {
+        self.exported_values.contains(name)
+    }
+
     pub(super) fn has_signature(&self, name: &str) -> bool {
         self.by_name
             .get(name)
@@ -74,7 +86,7 @@ impl TopLevel<'_> {
 
 /// Whether a node of the user's code under `node`, before `generated`,
 /// holds `offset`; a generated node may range from the user's code to its own.
-fn covers(node: &Node, offset: u32, generated: u32) -> bool {
+pub(super) fn covers(node: &Node, offset: u32, generated: u32) -> bool {
     node.nodes().any(|n| {
         let (start, end) = n.range();
         (start <= offset && offset < end && end <= generated) || covers(n, offset, generated)
@@ -283,39 +295,6 @@ impl<'a> Checker<'a> {
         })
     }
 
-    /// The signature of the top-level declaration around `span`.
-    pub(super) fn signature_around(&self, span: Span) -> Option<&'a Node> {
-        self.top.items.iter().find_map(|item| {
-            let (start, end) = item.decl.range();
-            (start <= span.start && span.end <= end)
-                .then_some(item.sig)
-                .flatten()
-        })
-    }
-
-    /// The top-level declaration containing `span`: a paired signature and
-    /// definition share one owner, and any other top-level declaration (such
-    /// as a `class`, `instance`, or `type` declaration) owns only itself.
-    pub(super) fn owner_of(&self, span: Span) -> Option<(u32, u32)> {
-        let within = |node: &Node| {
-            let (start, end) = node.range();
-            (start <= span.start && span.end <= end)
-                || (span.start < self.generated && covers(node, span.start, self.generated))
-        };
-        if let Some(item) = self
-            .top
-            .items
-            .iter()
-            .find(|item| item.sig.is_some_and(within) || within(item.decl))
-        {
-            return Some(item.decl.range());
-        }
-        self.root?
-            .nodes()
-            .find(|node| within(node))
-            .map(Node::range)
-    }
-
     pub(super) fn pairs(&self, sig: &Node, decl: &Node) -> bool {
         let name = signature_name(sig, self.text);
         name.is_some()
@@ -396,12 +375,6 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// The top-level declaration whose text holds `span`, if any.
-    pub(super) fn decl_at(&self, span: Span) -> Option<&'a Node> {
-        let inside = |d: &Node| d.range().0 <= span.start && span.end <= d.range().1;
-        (self.top.items.iter()).map(|i| i.decl).find(|d| inside(d))
-    }
-
     /// Checks an item, with its whole `rec` group, in a fresh context.
     pub(super) fn check_item(&mut self, i: usize) {
         if self.top.items[i].state != State::Waiting {
@@ -427,19 +400,32 @@ impl<'a> Checker<'a> {
             mem::take(&mut self.classes.givens),
             mem::take(&mut self.classes.steps),
         );
-        for &j in &members {
-            self.top.items[j].state = State::Checking;
-            let monomorphic = matches!(self.top.items[j].scheme, Some((_, false)));
-            if self.top.items[j].group.is_some() && monomorphic {
-                let name = self.top.items[j].names.first().cloned().unwrap_or_default();
-                self.top.items[j].rec = Some(self.new_rec(&name));
+        let unsigned_rec = self.top.items[members[0]].group.is_some()
+            && members.iter().any(|&j| {
+                self.top.items[j].decl.kind == K::LetDecl && self.top.items[j].scheme.is_none()
+            });
+        if unsigned_rec {
+            for &j in &members {
+                self.top.items[j].state = State::Checking;
+            }
+            self.check_unsigned_rec_group(&members);
+        } else {
+            for &j in &members {
+                self.top.items[j].state = State::Checking;
+                let monomorphic = matches!(self.top.items[j].scheme, Some((_, false)));
+                if self.top.items[j].group.is_some() && monomorphic {
+                    let name = self.top.items[j].names.first().cloned().unwrap_or_default();
+                    self.top.items[j].rec = Some(self.new_rec(&name));
+                }
+            }
+            for &j in &members {
+                self.top.current = Some(j);
+                self.check_definition(j);
+                self.settle_operators();
             }
         }
-        for &j in &members {
-            self.top.current = Some(j);
-            self.check_definition(j);
-            self.settle_operators();
-        }
+        self.settle_rows();
+        self.solve_classes(false);
         self.solve_rows();
         self.settle_row_steps();
         self.solve_classes(true);

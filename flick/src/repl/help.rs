@@ -69,6 +69,8 @@ Running and measuring
 
 Files and session settings
   :save <file.fl> [Mod]  Save the latest declarations as a checked module
+  :promote <name> <Mod>  Preview moving a definition, with the session ones
+                         it uses, into a project module; :promote apply writes it
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload

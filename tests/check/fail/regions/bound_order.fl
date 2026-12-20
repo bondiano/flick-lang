@@ -11,7 +11,7 @@ type Handle (s : Region) = Handle
 open_handle : Fiber.Owner s -> String ->{Scope s} Handle s
 let open_handle _ _ = Handle
 
-read_handle : Handle s ->{} String
+read_handle : Handle s ->{IO} String
 let read_handle _ = ""
 
 keep2 : List (a^c) -> a^c ->{} List (a^c)
@@ -20,16 +20,16 @@ let keep2 xs x =
   | [y, ..._] -> [x, y]
   | [] -> [x]
 
-fresh : Unit ->{} String
+fresh : Unit ->{IO} String
 let fresh () = ""
 
-stored : Handle s -> Ref (List (Unit ->{} String)) ->{} Unit
+stored : Handle s -> Ref (List (Unit ->{IO} String)) ->{State} Unit
 let stored h cell = Ref.set cell (keep2 [fresh] (fun () -> read_handle h))
 
-stored_last : Handle s -> Ref (List (Unit ->{} String)) ->{} Unit
+stored_last : Handle s -> Ref (List (Unit ->{IO} String)) ->{State} Unit
 let stored_last h cell = Ref.set cell (keep2 [fun () -> read_handle h] fresh)
 
-escapes : Unit ->{} String
+escapes : Unit ->{IO} String
 let escapes () =
   let kept = scope s {
     let h = open_handle s "x"
@@ -38,7 +38,7 @@ let escapes () =
   match kept with
   | [k, ..._] -> k ()
   | [] -> ""
-//~ FLICK-G002 @27:60-27:73 this uses `s`, which the expected type `Unit ->{} String` does not keep live
-//~ FLICK-G002 @30:57-30:70 this uses `s`, which the type of this function does not keep live
+//~ FLICK-G002 @27:35-27:74 this uses `s`, which the expected type `Unit ->{IO} String` does not keep live
+//~ FLICK-G002 @30:40-30:77 this uses `s`, which the expected type `Unit ->{IO} String` does not keep live
 //~ FLICK-G002 @35:5-36:44 region `s` ends with its `scope`, so the value cannot leave it
 //~ FLICK-G002 @39:18-39:22 this uses region `s`, which the signature of `escapes` does not keep live

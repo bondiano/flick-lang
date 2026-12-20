@@ -177,6 +177,7 @@ fn is_ground_inner(ty: &Type, budget: &mut usize) -> bool {
             param,
             effects,
             result,
+            ..
         } => {
             is_ground_inner(param, budget)
                 && effects.as_ref().is_none_or(|e| {
@@ -288,6 +289,7 @@ fn check_cacheable_inner(
             param,
             effects,
             result,
+            ..
         } => {
             check_cacheable_inner(param, skolems.as_deref_mut(), budget)
                 && effects.as_ref().is_none_or(|e| {

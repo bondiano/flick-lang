@@ -36,7 +36,7 @@ let guarded n = do {
   Ok n
 }
 
-//~ FLICK-E001 @10:3-10:28 this is a runtime call, but the rest of a `do` block is the pure funct
+//~ FLICK-E001 @10:3-10:28 this expression requires service `Console`, but the rest of a `do` block is the pure funct
 //~ FLICK-T003 @10:3-10:28 expected `Option _`, found `Unit`
 //~ FLICK-T009 @17:3-17:9 this pattern does not match `None`; use `match` to handle every case
 //~ FLICK-T019 @23:23-23:30 a `do` block must end with an expression, not a binding: add `pure x`

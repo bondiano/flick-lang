@@ -36,6 +36,10 @@ mod pretty;
 mod project_attach;
 mod project_load;
 mod project_scope;
+#[cfg(not(target_arch = "wasm32"))]
+mod promote;
+#[cfg(not(target_arch = "wasm32"))]
+mod promote_edit;
 mod redef;
 mod redef_migrate;
 #[cfg(test)]
@@ -88,6 +92,8 @@ pub use pretty::{escape_flick_string, format_printable, format_value, format_val
 pub use project_attach::AttachedModuleSpec;
 use project_load::LoadedModuleState;
 pub use project_load::{LoadedFile, LoadedProject, PreparedFile, PreparedProject};
+#[cfg(not(target_arch = "wasm32"))]
+pub use promote::{PromoteCommand, Promoted};
 pub use redef::{
     MigrateCellPlan, MigratedCellTarget, RedefPlan, ValueRedefTarget,
     format_redef_incompatible_report,
@@ -223,6 +229,9 @@ pub struct Session {
     /// What the accepted revision changed from the one before it.
     #[cfg(not(target_arch = "wasm32"))]
     last_change: Option<affected_tests::RevisionChange>,
+    /// The preview `:promote apply` writes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pending_promotion: Option<promote::Pending>,
     /// Active focused module set by `:module <M>` (exposes its privates read-only).
     active_module: Option<String>,
     /// Per-committed-phrase private-view grants (`Repl.P<n> -> focused_module`)
@@ -289,6 +298,8 @@ impl Session {
             accepted_tests: Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             last_change: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            pending_promotion: None,
             active_module: None,
             focused_phrases: BTreeMap::new(),
             last_failed_reload_fingerprint: None,

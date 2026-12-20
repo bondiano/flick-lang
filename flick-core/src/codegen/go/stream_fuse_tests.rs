@@ -159,8 +159,8 @@ fn streams_bench_fuses_all_pipelines_with_zero_value_buffers_and_box_list_int() 
         "pure_part was not fully fused and unboxed:\n{pure_fn}"
     );
     assert!(
-        pure_fn.contains("flickrt.Check(fb)"),
-        "pure_part missing cooperative flickrt.Check(fb):\n{pure_fn}"
+        pure_fn.contains("flickrt.Check(fb)") || pure_fn.contains("flickrt.Check(localFb)"),
+        "pure_part missing cooperative flickrt.Check:\n{pure_fn}"
     );
 
     let eff_fn = fn_block(main_go, "func F_App_Main__effect_part(");
@@ -233,12 +233,12 @@ let test_unwrap_fallback () =
   )
   |> Stream.run_collect
 
-mark : Ref String -> String -> a ->{} a
+mark : Ref String -> String -> a ->{State} a
 let mark order s v =
   Ref.set order (Ref.get order ++ s)
   v
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   // Shadowed param names across map, filter, map_effect, run_fold + drop + take
   let calls = Ref.make 0

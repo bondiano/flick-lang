@@ -139,7 +139,7 @@ impl Operation {
             Self::ConstructWithDicts { fields, dicts, .. } => {
                 fields.iter().chain(dicts).copied().collect()
             }
-            Self::Record { fields } => fields.iter().map(|(_, local)| *local).collect(),
+            Self::Record { fields, .. } => fields.iter().map(|(_, local)| *local).collect(),
             Self::Dictionary { entries } => {
                 entries.iter().map(|(_, entry)| entry.local()).collect()
             }
@@ -206,10 +206,11 @@ impl Operation {
     /// operation, when determined solely by the operation itself.
     pub fn result_rep(&self) -> Option<ValueRep> {
         match self {
-            Self::Construct { rep, .. } | Self::ConstructWithDicts { rep, .. } => Some(*rep),
+            Self::Construct { rep, .. }
+            | Self::ConstructWithDicts { rep, .. }
+            | Self::Record { rep, .. } => Some(*rep),
             Self::UnboxBorrow { .. } | Self::UnboxConsume { .. } => Some(ValueRep::Aggregate),
             Self::Literal(_)
-            | Self::Record { .. }
             | Self::Match { .. }
             | Self::Update { .. }
             | Self::Closure { .. }

@@ -59,13 +59,13 @@ let json_not_found () =
 render_stats : State -> String
 let render_stats s = "{\"visits\":" ++ show s.visits ++ ",\"version\":\"v1\"}"
 
-handle : ServerRequest ->{} ServerResponse
+handle : ServerRequest ->{Prelude.State} ServerResponse
 let handle request =
   match (Http.ServerRequest.method request, Http.ServerRequest.url request) with
   | (Http.Method.GET, "/stats") -> json_ok (render_stats initial_state)
   | _ -> json_not_found ()
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{Prelude.State, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   let port = Option.with_default 3000 (Option.bind String.to_number (Platform.env "PORT"))
   provide Http.Server.layer_services {
@@ -139,13 +139,13 @@ HTTP listener:
 flick> :t initial_state
 { visits : Int }
 flick> :t handle
-ServerRequest ->{} ServerResponse
+ServerRequest ->{State} ServerResponse
 flick> initial_state
 { visits = 0 } : { visits : Int }
 flick> :browse
 Modules (17): App, App.Main, Effect.Core, Exit, Failure, Host, Http.Etag, Http.Platform, Http.Server, Http.ServerRequest, Http.ServerResponse, Instances, Layer, Option, Platform, Scope, String
 Globals in App.Main:
-  handle : ServerRequest ->{} ServerResponse
+  handle : ServerRequest ->{State} ServerResponse
   initial_state : { visits : Int }
   json_not_found : Unit -> ServerResponse
   json_ok : String -> ServerResponse
@@ -175,13 +175,13 @@ flick> Ref.get state
 flick> format_v2 : State -> String
 .. let format_v2 s = "{\"visits\":" ++ show s.visits ++ ",\"version\":\"v2\"}"
 flick> import Http.Method
-flick> :redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse
+flick> :redef handle : Http.ServerRequest.ServerRequest ->{Prelude.State} Http.ServerResponse.ServerResponse
 .. let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, "/health") -> json_ok "{\"status\":\"ok\"}" | (Http.Method.POST, "/visit") -> json_ok (format_v2 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, "/stats") -> json_ok (format_v2 (Ref.get state)) | _ -> json_not_found ()
-redefined handle : ServerRequest ->{} ServerResponse (0 cells migrated; 0 dependents re-linked)
+redefined handle : ServerRequest ->{State} ServerResponse (0 cells migrated; 0 dependents re-linked)
 ```
 
 Notice that `App.Main.handle` keeps its exact type signature
-`ServerRequest ->{} ServerResponse`, and the update closure uses record spread
+`ServerRequest ->{State} ServerResponse`, and the update closure uses record spread
 `({ ..._1; visits = _1.visits + 1 })` so extra fields added during a later
 migration stay intact.
 
@@ -216,9 +216,9 @@ updates:
 flick> :redef handle : Int -> Int
 .. let handle n = n + 1
 refused `:redef` for `handle` (defined in `App.Main`):
-  old type: ServerRequest ->{} ServerResponse
+  old type: ServerRequest ->{State} ServerResponse
   new type: Int -> Int
-  reason: type mismatch between `Int -> Int` and `ServerRequest ->{} ServerResponse` (Types(Con { module: "Http.ServerRequest", name: "ServerRequest" }, Con { module: "Prelude", name: "Int" }))
+  reason: type mismatch between `Int -> Int` and `ServerRequest ->{State} ServerResponse` (Types(Con { module: "Http.ServerRequest", name: "ServerRequest" }, Con { module: "Prelude", name: "Int" }))
 hint: enter a plain declaration without `:redef` to shadow `handle`, or supply a migration (`:redef ... with <Old -> New>` / `:migrate <cell> <fn>`).
 ```
 
@@ -241,9 +241,9 @@ flick> Ref.get state
 { label = "warm", visits = 2 } : { label : String; visits : Int }
 flick> format_v3 : State -> String
 .. let format_v3 s = "{\"visits\":" ++ show s.visits ++ ",\"label\":\"" ++ s.label ++ "\",\"version\":\"v3\"}"
-flick> :redef handle : Http.ServerRequest.ServerRequest ->{} Http.ServerResponse.ServerResponse
+flick> :redef handle : Http.ServerRequest.ServerRequest ->{Prelude.State} Http.ServerResponse.ServerResponse
 .. let handle request = match (Http.ServerRequest.method request, Http.ServerRequest.url request) with | (Http.Method.GET, "/health") -> json_ok "{\"status\":\"ok\"}" | (Http.Method.POST, "/visit") -> json_ok (format_v3 (Ref.update_and_get state ({ ..._1; visits = _1.visits + 1 }))) | (Http.Method.GET, "/stats") -> json_ok (format_v3 (Ref.get state)) | _ -> json_not_found ()
-redefined handle : ServerRequest ->{} ServerResponse (0 cells migrated; 0 dependents re-linked)
+redefined handle : ServerRequest ->{State} ServerResponse (0 cells migrated; 0 dependents re-linked)
 ```
 
 For individual cells, `:migrate <cell> <fn>` runs the same pure atomic

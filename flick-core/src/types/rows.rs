@@ -21,6 +21,7 @@ impl Checker<'_> {
     #[allow(clippy::too_many_lines)]
     pub fn unify_row_types(&mut self, left: &Type, right: &Type) -> Unified {
         use super::gadt::row_facts::RowKind;
+        let (left_ty, right_ty) = (left, right);
         if !self.store.row_equalities.is_empty() {
             let kinds = self
                 .inferred_row_kind(left)
@@ -58,6 +59,7 @@ impl Checker<'_> {
         self.unify_live(&mut left_norm, &mut right_norm)?;
         let (left, right) = (left_norm, right_norm);
         let (mut only_left, mut only_right) = (Vec::new(), Vec::new());
+        let mut shared_entries = false;
         let (mut i, mut j) = (0, 0);
         while i < left.entries.len() || j < right.entries.len() {
             let order = match (left.entries.get(i), right.entries.get(j)) {
@@ -67,6 +69,7 @@ impl Checker<'_> {
             };
             match order {
                 Ordering::Equal => {
+                    shared_entries = true;
                     let (left_mode, _) = super::local_storage::slot_parts(&left.entries[i].1);
                     let (right_mode, _) = super::local_storage::slot_parts(&right.entries[j].1);
                     if left_mode != right_mode {
@@ -180,6 +183,9 @@ impl Checker<'_> {
             }
             ([tail], _) if tail.inference_meta_root().is_some() => {
                 missing(&only_left, true)?;
+                if shared_entries && self.grow_row_meta(tail) {
+                    return self.unify_row_types(left_ty, right_ty);
+                }
                 self.bind_inference(
                     tail,
                     &written(extended(only_right, tails_right), right_written),
@@ -187,6 +193,9 @@ impl Checker<'_> {
             }
             (_, [tail]) if tail.inference_meta_root().is_some() => {
                 missing(&only_right, false)?;
+                if shared_entries && self.grow_row_meta(tail) {
+                    return self.unify_row_types(left_ty, right_ty);
+                }
                 self.bind_inference(
                     tail,
                     &written(extended(only_left, tails_left), left_written),

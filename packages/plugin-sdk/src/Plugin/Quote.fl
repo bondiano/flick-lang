@@ -28,7 +28,7 @@ let empty = Builder 0 []
 
 node : B.Span -> B.Kind -> Builder -> (B.NodeId, Builder)
 let node at kind_ (Builder next nodes) =
-  let made = { kind_ = kind_; origin = at }
+  let made = { kind_; origin = at }
   (UInt32.wrapping_from_int next, Builder (next + 1) ([made] ++ nodes))
 
 expr : B.Span -> B.Expr -> Builder -> (B.NodeId, Builder)
@@ -54,7 +54,7 @@ let name at value = expr at (B.ExprName value)
 
 apply : B.Span -> B.NodeId -> List B.NodeId -> Builder -> (B.NodeId, Builder)
 let apply at callee arguments =
-  let call = { function = callee; arguments = arguments }
+  let call = { function = callee; arguments }
   expr at (B.ExprApply call)
 
 group : B.Span -> List B.NodeId -> Builder -> (B.NodeId, Builder)
@@ -72,11 +72,9 @@ type alias BindingSpec = {
 
 binding : B.Span -> BindingSpec -> Builder -> (B.NodeId, Builder)
 let binding at { name; params; annotation; value } =
-  decl at (B.DeclLet { name = name; params = params; ty = annotation; body = value; rec_ = false })
+  decl at (B.DeclLet { name; params; ty = annotation; body = value; rec_ = false })
 
 constructor : B.Span -> String -> List B.NodeId -> List String -> Builder -> (B.NodeId, Builder)
 let constructor at name fields classes =
-  let case_ = { name = name ++ "$Make"; fields = fields }
-  decl
-    at
-    (B.DeclAdt { name = name; params = []; cases = [case_]; deriving_ = classes; unboxed = true })
+  let case_ = { name = name ++ "$Make"; fields }
+  decl at (B.DeclAdt { name; params = []; cases = [case_]; deriving_ = classes; unboxed = true })

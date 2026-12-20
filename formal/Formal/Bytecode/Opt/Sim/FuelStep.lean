@@ -225,6 +225,11 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases takeLocals fr [key, map] with
       | none => cases s; rfl
       | some p => cases dst <;> cases s <;> rfl
+  | switchTag obj arms defaultPc =>
+      dsimp only [stepFused, stepOpt]
+      cases fr.getLocal obj with
+      | none => cases s; rfl
+      | some _ => cases arms <;> cases s <;> rfl
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

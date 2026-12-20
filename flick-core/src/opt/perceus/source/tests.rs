@@ -124,7 +124,7 @@ fn sequential_ifs_share_their_continuation_in_linear_code_size() {
 fn known_foreign_unit_adapter_is_supported_but_nullable_is_not_silently_ignored() {
     use super::LowerError;
     use crate::ir::ItemKind;
-    let mut module = lower_text("App", "module App exposing (print)\n\nprint : String ->{} Unit\nforeign print from \"flick:rt\" \"stdoutLine\"\n").expect("foreign source");
+    let mut module = lower_text("App", "module App exposing (print)\n\nprint : String ->{IO} Unit\nforeign print from \"flick:rt\" \"stdoutLine\"\n").expect("foreign source");
     let entry = memory::Name::new("App", "print");
     let program = lower([&module], &entry).expect("ordinary Unit result adapter");
     assert_eq!(memory::validate_program(&program), Ok(()));
@@ -222,7 +222,7 @@ fn control_handler_lowers_with_control_operation_class() {
 
 type error Denied = Denied String
 
-answer : String ->{} String
+answer : String ->{IO} String
 let answer captured =
   try from_result (Err (Denied captured)) with
   | Denied reason when reason == captured -> reason

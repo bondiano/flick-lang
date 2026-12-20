@@ -1,18 +1,48 @@
 use std::collections::HashSet;
 
-use flick_ir::{Adapter, ForeignMode};
+use flick_ir::{Adapter, Constructor, ForeignMode, StorageOwner};
 use serde::{Deserialize, Serialize};
 
-use super::{ForeignOwnerPolicy, Range, Typing};
+use super::{ForeignOwnerPolicy, Owner, Typing};
 use crate::diagnostics::Diagnostic;
-#[cfg(feature = "ide")]
+#[cfg(not(target_arch = "wasm32"))]
+use crate::iface::Entity;
 use crate::source::Span;
+use crate::syntax::fields::FieldMode;
+#[cfg(feature = "ide")]
+use crate::types::Elem;
 use crate::types::classes::{self, Dict};
 use crate::types::ffi::PendingForeign;
 use crate::types::gadt::branch::as_field_given;
 use crate::types::gadt::row_facts::Equation;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
-use crate::types::ty::Type;
+use crate::types::ty::{Stage, Type};
+
+/// A source range of the module being checked.
+pub type Range = (u32, u32);
+
+/// A pending constructor use before the module is solved: `(range, ctor_entity, kinded_type_args)`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(in crate::types) type PendingConUse = (Range, Entity, Vec<(Kind, Type)>);
+
+#[cfg(feature = "ide")]
+/// One service obligation escaping a `result { … }` block before rows settle:
+/// `(actual_row, excluded_labels, scope_region)`.
+pub(crate) type PendingResultService = (Type, Vec<Elem>, Option<Type>);
+
+pub fn range(span: Span) -> Range {
+    (span.start, span.end)
+}
+
+/// Checked layout of a fresh shallow update (`{ ...r; f = v }`) on a mutable
+/// or atomic storage record.
+#[derive(Debug, Clone)]
+pub struct StorageSpreadInfo {
+    pub owner: StorageOwner,
+    pub slots: Vec<(String, FieldMode)>,
+}
 
 #[cfg(feature = "ide")]
 /// Lexical owner metadata for hover and refactoring on `defer` / `errdefer`.
@@ -40,6 +70,14 @@ pub struct Coercion {
 pub enum Identity {
     Value,
     Tag,
+}
+
+/// Shape of a compiler-generated structural `Default` instance for tuples or
+/// closed records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefaultShape {
+    Tuple(usize),
+    Record(Vec<String>),
 }
 
 /// How a `foreign` is called: its arrows, the dictionaries it takes and
@@ -119,4 +157,42 @@ impl Typing {
             .map(PendingForeign::diagnostic)
             .collect()
     }
+
+    pub fn uses_owner(&self, owner: Owner) -> bool {
+        self.owners.values().any(|o| *o == owner)
+    }
 }
+
+/// What a name refers to. Locals are known to the lowering by scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ref {
+    Local,
+    /// A public value field of the lexically opened `Module Sig` local.
+    PackedField {
+        binder: String,
+        field: String,
+    },
+    /// A top-level `let` or `foreign` of `module`.
+    Value {
+        module: String,
+        name: String,
+    },
+    /// A class method: a field of the dictionary of the first constraint.
+    Method {
+        module: String,
+        name: String,
+    },
+    Constructor(Constructor),
+    /// `S.op`: the service is looked up at the first runtime stage.
+    Operation {
+        service: String,
+        name: String,
+        stages: Vec<Stage>,
+    },
+    /// A service named as a value: `Layer.succeed Clock …`.
+    ServiceTag(String),
+}
+
+/// The scopes around a call, as their regions and `scope` expressions,
+/// innermost last.
+pub(in crate::types) type OpenScopes = Vec<(u32, Range)>;

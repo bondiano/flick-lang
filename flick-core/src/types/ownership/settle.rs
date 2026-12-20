@@ -82,9 +82,9 @@ impl Checker<'_> {
                             ),
                             MoveErrorReason::Borrowed => (
                                 format!(
-                                    "cannot use or transfer `{name}` of type `{shown}` while it is borrowed{suffix}"
+                                    "`{name}` is lent to a callback: it cannot be used, moved or lent again until the callback returns"
                                 ),
-                                Some((first_move, "borrowed here")),
+                                Some((first_move, "the loan starts here")),
                             ),
                             MoveErrorReason::ErrdeferRace => (
                                 format!(
@@ -98,8 +98,18 @@ impl Checker<'_> {
                                 ),
                                 Some((first_move, "cleanup registered here")),
                             ),
+                            MoveErrorReason::AsPatternAlias => (
+                                format!(
+                                    "cannot bind `{name}` of type `{shown}` inside an `as` pattern without `Dup`: the `as` alias also owns the whole value{suffix}"
+                                ),
+                                Some((first_move, "inner binder extracted here")),
+                            ),
                         };
-                        let mut diag = Diagnostic::error(codes::T106, message, second_use);
+                        let code = match reason {
+                            MoveErrorReason::Borrowed => codes::T119,
+                            _ => codes::T106,
+                        };
+                        let mut diag = Diagnostic::error(code, message, second_use);
                         if let Some((span, label)) = related {
                             diag = diag.with_related(span, label);
                         }

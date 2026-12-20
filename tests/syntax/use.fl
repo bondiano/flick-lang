@@ -1,6 +1,6 @@
 module Syntax.Use exposing (..)
 
-leased : ScopedRef.ScopedRef s Conn ->{} String
+leased : ScopedRef.ScopedRef s Conn -> String
 let leased r =
   use c <- ScopedRef.use r
   ping c

@@ -112,7 +112,7 @@ def optimizeDirectCallFn (bp : BProgram) (bf : BFunction) : BFunction :=
 def isPreDirectCall : BInstr → Bool
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
   | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. | .hamtGetBranch .. => false
+  | .seqNextBranch .. | .hamtGetBranch .. | .switchTag .. => false
   | _ => true
 
 def canOptimizeDirectCalls (bp : BProgram) : Bool :=
@@ -464,6 +464,7 @@ theorem stepInstr_preDirectCall_eq {bp : BProgram} (hcan : canOptimizeDirectCall
   | stringCharCodeAtBranch _ _ _ _ _ => nomatch hpre
   | seqNextBranch _ _ _ _ _ => nomatch hpre
   | hamtGetBranch _ _ _ _ _ _ => nomatch hpre
+  | switchTag _ _ _ => nomatch hpre
   | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first

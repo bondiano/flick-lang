@@ -117,7 +117,10 @@ impl Checker<'_> {
             let (head, _) = operand.spine();
             let kept = match head {
                 Type::Meta(_) => head.clone(),
-                _ if head.is_lang(Lang::Errors) || head.is_lang(Lang::ServiceImpl) => {
+                _ if head.is_lang(Lang::Errors)
+                    || head.is_lang(Lang::ServiceImpl)
+                    || head.is_lang(Lang::ServiceImplIn) =>
+                {
                     operand.into_owned()
                 }
                 _ => continue,

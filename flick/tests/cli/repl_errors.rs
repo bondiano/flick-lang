@@ -148,29 +148,21 @@ fun (local_inc : Int -> Int) -> List.map _ [1, 2]
 /// listed clearly without ever being auto-applied.
 #[test]
 fn repl_fix_and_fix_bang_apply_safe_fixes_and_refuse_unsafe() {
-    let script = "\
-if true then { a = 1 } else ({ a = 2 })
-:fix
-n
-:fix
-y
-if false then { a = 1 } else ({ a = 2 })
-:fix!
-let total = 10
-totl + 1
-:fix
-:fix!
-:quit
-";
-    let out = run_repl_with(&["repl", "--keep-going"], &[("NO_COLOR", "1")], script);
+    // The braces are ambiguous only with a `let mut a` in scope.
+    let bad = "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })";
+    let fixed = "if true then { let mut a = 0; ignore a; if true then ({ a = 1 }) else ({ a = 2 }) } else ({ a = 3 })";
+    let other = bad.replacen("if true then { a", "if false then { a", 1);
+    let script = format!(
+        "{bad}\n:fix\nn\n:fix\ny\n{other}\n:fix!\nlet total = 10\ntotl + 1\n:fix\n:fix!\n:quit\n"
+    );
+    let out = run_repl_with(&["repl", "--keep-going"], &[("NO_COLOR", "1")], &script);
     assert_eq!(out.status.code(), Some(1), "stderr={}", stderr(&out));
     let out_text = stdout(&out);
     let err_text = stderr(&out);
 
     // Diff shown for `:fix` and `:fix!`.
     assert!(
-        out_text.contains("- if true then { a = 1 } else ({ a = 2 })")
-            && out_text.contains("+ if true then ({ a = 1 }) else ({ a = 2 })"),
+        out_text.contains(&format!("- {bad}")) && out_text.contains(&format!("+ {fixed}")),
         "expected readable diff for `:fix`:\n{out_text}"
     );
     // Cancelling `:fix` with `n` prints cancellation notice.

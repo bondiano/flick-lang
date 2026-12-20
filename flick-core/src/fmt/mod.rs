@@ -297,9 +297,15 @@ fn verbatim(declaration: &Node, text: &str) -> String {
 }
 
 /// Drops empty rows of an arrow: `->{none; E}` becomes `->{; E}`,
-/// `->{none; none}` becomes `->{}`, and `->{S; none}` or `->{S;}` becomes
-/// `->{S}`; a row holding a comment is kept.
+/// `->{S; none}` or `->{S;}` becomes `->{S}`, and `->{}` or `->{none; none}`
+/// becomes pure `->`; a row holding a comment is kept.
 fn drop_empty_rows(node: &mut Node) {
+    if matches!(node.kind, K::ArrowType | K::FunType) {
+        node.children.retain(|c| match c {
+            Element::Node(n) if n.kind == K::EffectAnnot => !is_empty_effect_annot(n),
+            _ => true,
+        });
+    }
     if node.kind == K::EffectAnnot {
         let blank = |n: &Node| n.children.iter().all(is_whitespace);
         let empty = |n: &Node| is_bare_none(n) || blank(n);
@@ -332,6 +338,22 @@ fn drop_empty_rows(node: &mut Node) {
             drop_empty_rows(n);
         }
     }
+}
+
+fn is_empty_effect_annot(annot: &Node) -> bool {
+    let no_comments = annot.children.iter().all(|c| match c {
+        Element::Token(t) => matches!(
+            t.kind,
+            K::LBrace | K::RBrace | K::Semi | K::Whitespace | K::Newline
+        ),
+        Element::Node(n) => n.kind == K::Row,
+    });
+    if !no_comments {
+        return false;
+    }
+    let blank = |n: &Node| n.children.iter().all(is_whitespace);
+    let empty = |n: &Node| is_bare_none(n) || blank(n);
+    annot.nodes().filter(|n| n.kind == K::Row).all(empty)
 }
 
 fn is_whitespace(element: &Element) -> bool {

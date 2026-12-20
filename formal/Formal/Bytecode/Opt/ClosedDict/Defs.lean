@@ -15,7 +15,7 @@ def isBaseOrFusedNonPool : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
   | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. | .hamtGetBranch .. => false
+  | .seqNextBranch .. | .hamtGetBranch .. | .switchTag .. => false
   | _ => true
 
 /-- True when `instr` never jumps to target `badPc`. -/
@@ -26,6 +26,8 @@ def instrAvoidsPc (badPc : Nat) : BInstr → Bool
   | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g
   | .hamtGetBranch _ _ _ l e g =>
       l != badPc && e != badPc && g != badPc
+  | .switchTag _ arms defPc =>
+      defPc != badPc && arms.all (fun a => a.2.2.2 != badPc)
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => h != badPc
   | .closureSpec _ _ _ _ _ _ _ h => h == 0 || h != badPc
@@ -195,7 +197,16 @@ theorem not_pooledMid_zero (bp : BProgram) (c : CodeId) : ¬ IsPooledMidPc bp c 
 theorem instrAvoidsPc_jumpTargets {badPc : Nat} {i : BInstr}
     (h : instrAvoidsPc badPc i = true) :
     ∀ t ∈ i.jumpTargets, t ≠ badPc := by
-  cases i <;> simp [instrAvoidsPc, BInstr.jumpTargets] at h ⊢ <;> omega
+  cases i with
+  | switchTag _ arms defPc =>
+      intro t ht
+      simp only [instrAvoidsPc, Bool.and_eq_true, bne_iff_ne, List.all_eq_true] at h
+      simp only [BInstr.jumpTargets, List.mem_cons, List.mem_map] at ht
+      rcases ht with rfl | ⟨a, ha, rfl⟩
+      · exact h.1
+      · exact h.2 a ha
+  | _ =>
+      simp [instrAvoidsPc, BInstr.jumpTargets] at h ⊢ <;> omega
 
 theorem codeAvoidsPc_getElem {code : List BInstr} {badPc pc : Nat} {i : BInstr}
     (havoid : codeAvoidsPc code badPc = true) (hget : code[pc]? = some i) :

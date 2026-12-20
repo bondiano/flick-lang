@@ -42,42 +42,44 @@ foreign effect make_with from "flick:ScopedCache" "flickMakeWith"
 /// Runs `f` with the value of `key`, looking it up once if it is missing or
 /// expired; a failed lookup is cached too. The value stays acquired until
 /// `f` ends, and what `f` gives cannot hold it.
-use : k -> ScopedCache s k e a -> (forall t. a^{t} ->{r; e2} b)^c ->{r; e + e2} b
+use : k -> ScopedCache s k e a -> (forall t. a^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use from "flick:ScopedCache" "flickUse"
   retention call
 
 /// `use` of the value of `key` if it is cached, waiting for a lookup under
 /// way, without a new one; fails as the cached lookup did.
-use_option : k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{r; e + e2} b
+use_option :
+  k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e + e2} b
 foreign effect use_option from "flick:ScopedCache" "flickUseOption"
   retention call
 
 /// `use` of the value of `key` if a lookup of it has succeeded and not
 /// expired.
-use_success : k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{r; e2} b
+use_success :
+  k -> ScopedCache s k e a -> (forall t. (Option a)^{t} ->{r; e2} b)^c ->{State | r; e2} b
 foreign effect use_success from "flick:ScopedCache" "flickUseSuccess"
   retention call
 
 /// Caches `value` for `key`.
-set : k -> a -> ScopedCache s k e a ->{} Unit
+set : k -> a -> ScopedCache s k e a ->{State} Unit
 foreign effect set from "flick:ScopedCache" "flickSet"
   arity 2
   retention call
 
 /// Whether `key` is cached.
-has : k -> ScopedCache s k e a ->{} Bool
+has : k -> ScopedCache s k e a ->{State} Bool
 foreign effect has from "flick:ScopedCache" "has"
   arity 1
   retention call
 
 /// Drops `key`.
-invalidate : k -> ScopedCache s k e a ->{} Unit
+invalidate : k -> ScopedCache s k e a ->{State} Unit
 foreign effect invalidate from "flick:ScopedCache" "invalidate"
   arity 1
   retention call
 
 /// Drops `key` if its value satisfies `f`; whether it did.
-invalidate_when : k -> (a -> Bool)^c -> (ScopedCache s k e a ->{} Bool)^c
+invalidate_when : k -> (a -> Bool)^c -> (ScopedCache s k e a ->{State} Bool)^c
 foreign effect invalidate_when from "flick:ScopedCache" "flickInvalidateWhen"
   arity 2
   retention call
@@ -90,16 +92,16 @@ foreign effect refresh from "flick:ScopedCache" "flickRefresh"
   retention call
 
 /// Drops every key.
-invalidate_all : ScopedCache s k e a ->{} Unit
+invalidate_all : ScopedCache s k e a ->{State} Unit
 foreign effect invalidate_all from "flick:ScopedCache" "invalidateAll"
   retention call
 
 /// The number of cached keys.
-size : ScopedCache s k e a ->{} Int
+size : ScopedCache s k e a ->{State} Int
 foreign effect size from "flick:ScopedCache" "size"
   retention call
 
 /// The cached keys.
-keys : ScopedCache s k e a ->{} List k
+keys : ScopedCache s k e a ->{State} List k
 foreign effect keys from "flick:ScopedCache" "keys"
   retention call

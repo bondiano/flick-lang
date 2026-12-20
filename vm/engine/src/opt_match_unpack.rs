@@ -33,6 +33,7 @@ struct UnpackPlan {
     else_pc: usize,
     obj_drop_pc: Option<usize>,
     m_drop_pc: Option<usize>,
+    unpack_span: Option<(usize, usize)>,
     projs: Vec<(usize, usize, usize)>,
     else_drop_m_pc: usize,
 }
@@ -139,8 +140,9 @@ fn try_plan_unpack(
     let mut cur = then_pc;
     let mut obj_drop_pc = None;
     let mut m_drop_pc = None;
+    let mut unpack_span = None;
     let mut projs: Vec<(usize, usize, usize)> = Vec::new();
-    let m_end_pc = loop {
+    let m_resume_pc = loop {
         if cur >= len
             || claimed[cur]
             || (cur >= pc && cur <= pc + 2)
@@ -148,40 +150,76 @@ fn try_plan_unpack(
         {
             return None;
         }
-        match instrs[cur] {
-            Instr::Drop { src } if src == m => {
+        match &instrs[cur] {
+            Instr::Drop { src } if *src == m => {
                 m_drop_pc = Some(cur);
-                break cur;
+                break cur + 1;
             }
-            Instr::Drop { src } if src == obj => {
+            Instr::Drop { src } if *src == obj => {
                 if obj_drop_pc.is_some() {
                     return None;
                 }
                 obj_drop_pc = Some(cur);
             }
             Instr::Drop { .. } => {}
-            Instr::Project { dst, object, field } if object == m => {
-                if dst == m || field == 0 || field > field_map.len() {
+            Instr::Project { dst, object, field } if *object == m => {
+                if *dst == m || *field == 0 || *field > field_map.len() {
                     return None;
                 }
-                projs.push((cur, dst, field_map[field - 1]));
+                projs.push((cur, *dst, field_map[*field - 1]));
             }
-            Instr::ProjectOwned { dst, object, field } if object == m => {
-                if dst == m || field == 0 || field > field_map.len() {
+            Instr::ProjectOwned { dst, object, field } if *object == m => {
+                if *dst == m || *field == 0 || *field > field_map.len() {
                     return None;
                 }
-                projs.push((cur, dst, field_map[field - 1]));
-                break cur;
+                projs.push((cur, *dst, field_map[*field - 1]));
+                break cur + 1;
+            }
+            Instr::UnpackOwned {
+                object,
+                reuse_dst: None,
+                dsts,
+                hit_pc,
+            } if *object == m
+                && projs.is_empty()
+                && !dsts.is_empty()
+                && *hit_pc > cur
+                && *hit_pc <= len =>
+            {
+                for p in cur..*hit_pc {
+                    if claimed[p] || (p >= pc && p <= pc + 2) || (p > cur && target_counts[p] != 0)
+                    {
+                        return None;
+                    }
+                }
+                for &(field, dst) in dsts {
+                    if dst == m || field == 0 || field > field_map.len() {
+                        return None;
+                    }
+                    projs.push((cur, dst, field_map[field - 1]));
+                }
+                unpack_span = Some((cur, *hit_pc));
+                if obj_drop_pc.is_none()
+                    && *hit_pc < len
+                    && !claimed[*hit_pc]
+                    && !(*hit_pc >= pc && *hit_pc <= pc + 2)
+                    && target_counts[*hit_pc] == 0
+                    && matches!(instrs[*hit_pc], Instr::Drop { src } if src == obj)
+                    && !projs.iter().any(|&(_, d, _)| d == obj)
+                {
+                    obj_drop_pc = Some(*hit_pc);
+                }
+                break *hit_pc;
             }
             _ => return None,
         }
         cur += 1;
     };
 
-    if obj_drop_pc.is_some()
-        && projs.len() > 1
-        && projs[..projs.len() - 1].iter().any(|&(_, d, _)| d == obj)
-    {
+    if projs.len() > 1 && projs[..projs.len() - 1].iter().any(|&(_, d, _)| d == obj) {
+        return None;
+    }
+    if obj_drop_pc.is_none() && projs.iter().any(|&(_, d, _)| d == obj) {
         return None;
     }
 
@@ -190,7 +228,7 @@ fn try_plan_unpack(
         if cur_e >= len
             || claimed[cur_e]
             || (cur_e >= pc && cur_e <= pc + 2)
-            || (cur_e >= then_pc && cur_e <= m_end_pc)
+            || (cur_e >= then_pc && cur_e < m_resume_pc)
             || (cur_e > else_pc && target_counts[cur_e] != 0)
         {
             return None;
@@ -203,7 +241,7 @@ fn try_plan_unpack(
     };
 
     if !slot_dead_from_pcs(instrs, pc, &[then_pc, else_pc], flag)
-        || !slot_dead_from_pcs(instrs, pc, &[m_end_pc + 1, else_drop_m_pc + 1], m)
+        || !slot_dead_from_pcs(instrs, pc, &[m_resume_pc, else_drop_m_pc + 1], m)
     {
         return None;
     }
@@ -216,9 +254,69 @@ fn try_plan_unpack(
         else_pc,
         obj_drop_pc,
         m_drop_pc,
+        unpack_span,
         projs,
         else_drop_m_pc,
     })
+}
+
+fn apply_unpack_plan(
+    plan: UnpackPlan,
+    func: &CompiledFunction,
+    repls: &mut [Vec<(Instr, Option<MemorySpan>)>],
+) {
+    repls[plan.match_pc] = vec![(
+        Instr::MatchBranch {
+            object: plan.obj,
+            pattern: plan.wild_pat,
+            then_pc: plan.then_pc,
+            else_pc: plan.else_pc,
+        },
+        func.spans[plan.match_pc],
+    )];
+    repls[plan.match_pc + 1].clear();
+    repls[plan.match_pc + 2].clear();
+    if let Some(p) = plan.m_drop_pc {
+        repls[p].clear();
+    }
+    repls[plan.else_drop_m_pc].clear();
+
+    let consume_obj = plan.obj_drop_pc.is_some() && !plan.projs.is_empty();
+    if consume_obj && let Some(drop_pc) = plan.obj_drop_pc {
+        repls[drop_pc].clear();
+    }
+    let last_idx = plan.projs.len().saturating_sub(1);
+    let make_proj = |i: usize, dst: usize, field: usize| {
+        if consume_obj && i == last_idx {
+            Instr::ProjectOwned {
+                dst,
+                object: plan.obj,
+                field,
+            }
+        } else {
+            Instr::Project {
+                dst,
+                object: plan.obj,
+                field,
+            }
+        }
+    };
+    if let Some((u_pc, hit_pc)) = plan.unpack_span {
+        let sp = func.spans[u_pc];
+        repls[u_pc] = plan
+            .projs
+            .iter()
+            .enumerate()
+            .map(|(i, &(_, dst, field))| (make_proj(i, dst, field), sp))
+            .collect();
+        for item in repls.iter_mut().take(hit_pc).skip(u_pc + 1) {
+            item.clear();
+        }
+    } else {
+        for (i, &(proj_pc, dst, field)) in plan.projs.iter().enumerate() {
+            repls[proj_pc] = vec![(make_proj(i, dst, field), func.spans[proj_pc])];
+        }
+    }
 }
 
 fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
@@ -248,8 +346,14 @@ fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
             if let Some(p) = plan.m_drop_pc {
                 claimed[p] = true;
             }
-            for &(p, _, _) in &plan.projs {
-                claimed[p] = true;
+            if let Some((u_pc, hit_pc)) = plan.unpack_span {
+                for item in claimed.iter_mut().take(hit_pc).skip(u_pc) {
+                    *item = true;
+                }
+            } else {
+                for &(p, _, _) in &plan.projs {
+                    claimed[p] = true;
+                }
             }
             claimed[plan.else_drop_m_pc] = true;
             plans.push(plan);
@@ -268,43 +372,7 @@ fn unpack_con_matches_in_fn(func: &mut CompiledFunction) {
         .collect();
 
     for plan in plans {
-        repls[plan.match_pc] = vec![(
-            Instr::MatchBranch {
-                object: plan.obj,
-                pattern: plan.wild_pat,
-                then_pc: plan.then_pc,
-                else_pc: plan.else_pc,
-            },
-            func.spans[plan.match_pc],
-        )];
-        repls[plan.match_pc + 1].clear();
-        repls[plan.match_pc + 2].clear();
-        if let Some(p) = plan.m_drop_pc {
-            repls[p].clear();
-        }
-        repls[plan.else_drop_m_pc].clear();
-
-        let consume_obj = plan.obj_drop_pc.is_some() && !plan.projs.is_empty();
-        if consume_obj && let Some(drop_pc) = plan.obj_drop_pc {
-            repls[drop_pc].clear();
-        }
-        let last_idx = plan.projs.len().saturating_sub(1);
-        for (i, &(proj_pc, dst, field)) in plan.projs.iter().enumerate() {
-            let ins = if consume_obj && i == last_idx {
-                Instr::ProjectOwned {
-                    dst,
-                    object: plan.obj,
-                    field,
-                }
-            } else {
-                Instr::Project {
-                    dst,
-                    object: plan.obj,
-                    field,
-                }
-            };
-            repls[proj_pc] = vec![(ins, func.spans[proj_pc])];
-        }
+        apply_unpack_plan(plan, func, &mut repls);
     }
 
     let (mut new_instrs, new_spans) = rewrite_with_pc_map(repls, &[]);

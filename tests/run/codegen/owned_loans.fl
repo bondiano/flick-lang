@@ -1,0 +1,68 @@
+// Callback loans of an `Owned` record at run time: each callback runs once,
+// the owner sees its writes afterwards, loans in a row and a nested shared
+// loan reach the same storage, a failure handled inside a callback leaves the
+// loan as it was written, and the owner can be handed off once its last loan
+// has closed.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Counter = { id : Int; mut count : Int }
+
+type error Stop = Stop Int
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
+let read_count_local loc = loc.count
+
+hand_off : Owned Counter ->{State} Int
+let hand_off c =
+  let n = borrow_owned c read_count_local
+  ignore c
+  n
+
+main : Unit ->{State, Host.Console} Unit
+let main () =
+  let c = make_counter 7
+  let d = make_counter 30
+  let first =
+    borrow_owned c (fun loc ->
+      loc.count = loc.count + 10
+      loc.count
+    )
+  let second = borrow_owned c bump_local
+  Platform.stdout_line (show first ++ " " ++ show second)
+  let nested =
+    borrow_owned c (fun loc ->
+      loc.count = loc.count + borrow_read d .id
+      loc.count
+    )
+  Platform.stdout_line (show nested)
+  let handled =
+    borrow_owned c (fun loc ->
+      try
+        loc.count = loc.count + 1
+        if loc.count > 40 then Fail.fail (Stop loc.count) else 0
+      with
+      | Stop k -> k * 2
+    )
+  Platform.stdout_line (show handled ++ " " ++ show (borrow_owned c read_count_local))
+  let looped =
+    borrow_owned c (fun loc ->
+      loop {
+        loc.count = loc.count + 1
+        if loc.count % 5 == 0 then break loc.count
+      }
+    )
+  Platform.stdout_line (show looped)
+  let id = borrow_read c .id
+  ignore d
+  Platform.stdout_line (show id ++ " " ++ show (hand_off c))

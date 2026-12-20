@@ -151,7 +151,8 @@ impl<'a> Gen<'a> {
         if let ExprKind::List(items) = &rhs.kind
             && items.len() == 1
         {
-            let go = self.ordered_into(&[lhs, &items[0]], &[Some(list_gt.clone()), Some(elem)]);
+            let go =
+                self.ordered_into_spilled(&[lhs, &items[0]], &[Some(list_gt.clone()), Some(elem)]);
             return Some(Typed {
                 code: Code::call(call(a, "flickrt.ListAppendSlice", [go[1].doc, go[0].doc])),
                 ty: Some(list_gt),

@@ -13,9 +13,13 @@ pub mod contracts;
 #[path = "contracts_absent.rs"]
 pub mod contracts;
 mod conversions;
+mod data_lift;
+mod data_lift_types;
 mod debug;
+mod default_shape;
 mod defer;
 mod derived;
+mod dict_coercions;
 mod do_notation;
 mod enums;
 mod expr;
@@ -52,7 +56,7 @@ use std::mem;
 #[cfg(not(target_arch = "wasm32"))]
 use super::TypeRef;
 use super::{Expr, ExprKind, Item, ItemKind, Lit, Module};
-use crate::diagnostics::{Diagnostic, codes};
+use crate::diagnostics::Diagnostic;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::iface::LocalScheme;
 use crate::iface::Namespace;
@@ -77,6 +81,7 @@ pub fn lower_with_local_schemes(
     lower_inner(module, typing).map(|(ir, lower)| (ir, lower.local_schemes))
 }
 
+#[allow(clippy::too_many_lines)]
 fn lower_inner<'a>(
     module: &'a resolve::Module,
     typing: &'a Typing,
@@ -90,14 +95,11 @@ fn lower_inner<'a>(
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
     }
+    let root = all_fields::root_span(module);
     for (name, labels) in &typing.all_fields_instances {
-        items.push(all_fields::instance(
-            module.name,
-            name,
-            labels,
-            lower.span(module.tree),
-        ));
+        items.push(all_fields::instance(module.name, name, labels, root));
     }
+    default_shape::extend_items(module.name, &typing.default_instances, root, &mut items);
     for info in &typing.instances {
         let span = Span::new(module.file, info.span.0, info.span.1);
         let methods = match (&info.derived, &info.generic, &info.enumerates) {
@@ -129,6 +131,7 @@ fn lower_inner<'a>(
             items.push(conversions::into_companion(info, name, span));
         }
     }
+    lower.extend_dict_coercions(&typing.dict_coercions, root, &mut items);
     if lower.diagnostics.is_empty() {
         let records = mem::take(&mut lower.records);
         let preambles = mem::take(&mut lower.preambles);
@@ -502,48 +505,14 @@ impl Lower<'_> {
             return Expr::new(ExprKind::Lit(Lit::Unit), span);
         };
         if parts.params.is_empty() {
-            return self.expr(body);
+            let expr = self.expr(body);
+            return if self.typing.storage_at_once.contains(&decl.range()) {
+                expr::at_once(expr)
+            } else {
+                expr
+            };
         }
         let stages = self.typing.stages.get(&decl.range()).cloned();
         self.function(&parts.params, body, stages, span)
-    }
-
-    /// The methods an instance defines.
-    fn methods(&mut self, decl: &Node, instance: &str) -> Vec<(String, Expr)> {
-        #[cfg(target_arch = "wasm32")]
-        let _ = instance;
-        decl.nodes()
-            .filter(|n| n.kind == K::Members)
-            .flat_map(Node::nodes)
-            .filter(|n| n.kind == K::LetDecl)
-            .filter_map(|member| {
-                self.fresh_definition();
-                let name = let_parts(member, self.text).name?;
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.current_item = format!("instance {instance}::{name}");
-                }
-                let dicts = self.givens(member);
-                let value = self.definition(member);
-                let value = if dicts.is_empty() {
-                    value
-                } else {
-                    abstraction::abstract_value(dicts, value)
-                };
-                Some((name, value))
-            })
-            .collect()
-    }
-
-    fn unsupported(&mut self, node: &Node) {
-        let what = match node.kind {
-            K::TryExpr | K::CatchExpr | K::ProvideExpr => "handlers of effects",
-            _ => "`schema` expressions",
-        };
-        self.diagnostics.push(Diagnostic::error(
-            codes::P012,
-            format!("{what} are checked, but not compiled yet"),
-            self.span(node),
-        ));
     }
 }

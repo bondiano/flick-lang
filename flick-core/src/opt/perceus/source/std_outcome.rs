@@ -23,7 +23,7 @@ impl Lower<'_> {
         if value.mode == ForeignMode::Effect {
             return self.effect_outcome_foreign(from, bind, stages, span, block);
         }
-        if value.mode == ForeignMode::Sync {
+        if matches!(value.mode, ForeignMode::Sync | ForeignMode::Pure) {
             if from == "flick:Cause" && bind == "flickFrameStack" && stages == 1 {
                 let b = ExprBuilder::new(span, "$fs");
                 let expr = b.lam(
@@ -42,14 +42,15 @@ impl Lower<'_> {
                 );
                 return Some(self.expr(&expr, &Env::new(), block));
             }
-            let kind = match (from, bind, stages) {
+            if let Some(kind) = match (from, bind, stages) {
                 ("flick:Cause", "flickPretty", 1) => Some(OutcomeIntrinsic::CausePretty),
                 ("flick:Cause", "flickPrettyErrors", 1) => {
                     Some(OutcomeIntrinsic::CausePrettyErrors)
                 }
                 _ => None,
-            }?;
-            return Some(self.intrinsic(Intrinsic::Outcome(kind), false, vec![], block, span));
+            } {
+                return Some(self.intrinsic(Intrinsic::Outcome(kind), false, vec![], block, span));
+            }
         }
         if value.mode != ForeignMode::Pure {
             return None;
@@ -159,6 +160,7 @@ fn zero_arg_intrinsic(from: &str, bind: &str) -> Option<Intrinsic> {
 
 fn direct_pure_intrinsic(from: &str, bind: &str, stages: usize) -> Option<Intrinsic> {
     let kind = match (from, bind) {
+        ("flick:Effect", "die") => Intrinsic::EffectDie,
         ("flick:rt", "exitValue") => Intrinsic::Outcome(OutcomeIntrinsic::ExitValue),
         ("flick:rt", "exitFailure") => Intrinsic::Outcome(OutcomeIntrinsic::ExitFailure),
         ("flick:Exit", "flickSucceed") => Intrinsic::Outcome(OutcomeIntrinsic::ExitSucceed),

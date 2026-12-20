@@ -607,6 +607,8 @@ mod listen_check;
 mod listen_connect;
 mod listen_deps;
 mod listen_test;
+#[cfg(unix)]
+mod listen_watch;
 mod measure;
 mod printing;
 mod replay;

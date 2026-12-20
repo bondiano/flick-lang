@@ -226,7 +226,7 @@ impl Checker<'_> {
             Type::Con(_)
             | Type::EffOf(..)
             | Type::Layer(..)
-            | Type::Impl(_)
+            | Type::Impl(..)
             | Type::Tag(_)
             | Type::Dict(..)
             | Type::Module(_)

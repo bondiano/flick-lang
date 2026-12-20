@@ -203,10 +203,14 @@ func Check(fb *Fiber) {
 	}
 }
 
-// Run runs a task in a fiber, after a checkpoint.
+// Run runs a task in a fiber, after a checkpoint; under unified effects a
+// pure callback may return its value directly instead of an Eff thunk.
 func Run(fb *Fiber, task Value) Value {
 	Check(fb)
-	return task.(Eff)(fb)
+	if eff, ok := task.(Eff); ok {
+		return eff(fb)
+	}
+	return task
 }
 
 // wait blocks until `ch` is closed, or fails with the fiber's interruption
@@ -299,6 +303,17 @@ func LocalStateContext(fb *Fiber) *Fiber {
 // expected: effectful stages (Sync and Runtime) give a task, pure ones a
 // value; `result`, when given, adapts what the function returns.
 func LiftStage(fromEff, toEff bool, result func(Value) Value) func(Value) Value {
+	return LiftStageParam(nil, fromEff, toEff, result)
+}
+
+// LiftStageParam adapts a function whose parameter also lifts contravariantly.
+func LiftStageParam(param func(Value) Value, fromEff, toEff bool, result func(Value) Value) func(Value) Value {
+	adaptArg := func(x Value) Value {
+		if param != nil {
+			return param(x)
+		}
+		return x
+	}
 	lifted := func(v Value) Value {
 		if result != nil {
 			return result(v)
@@ -307,12 +322,13 @@ func LiftStage(fromEff, toEff bool, result func(Value) Value) func(Value) Value 
 	}
 	return func(f Value) Value {
 		switch {
-		case fromEff && toEff && result != nil:
+		case fromEff && toEff && (result != nil || param != nil):
 			return DirectOp1(func(fb *Fiber, x Value) Value {
+				x = adaptArg(x)
 				if g, ok := f.(DirectOp1); ok {
-					return result(g(fb, x))
+					return lifted(g(fb, x))
 				}
-				return result(Run(fb, Apply(fb, f, x)))
+				return lifted(Run(fb, Apply(fb, f, x)))
 			})
 		case fromEff && toEff:
 			if _, ok := f.(DirectOp1); ok {
@@ -320,12 +336,13 @@ func LiftStage(fromEff, toEff bool, result func(Value) Value) func(Value) Value 
 			}
 			return Fn(func(fb *Fiber, x Value) Value { return Apply(fb, f, x) })
 		case toEff:
-			return DirectOp1(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, x)) })
+			return DirectOp1(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, adaptArg(x))) })
 		case fromEff:
 			return Fn(func(fb *Fiber, x Value) Value {
 				if fb == nil {
 					fb = rootFiber()
 				}
+				x = adaptArg(x)
 				if g, ok := f.(DirectOp1); ok {
 					Check(fb)
 					return lifted(g(fb, x))
@@ -333,7 +350,7 @@ func LiftStage(fromEff, toEff bool, result func(Value) Value) func(Value) Value 
 				return lifted(Run(fb, Apply(fb, f, x)))
 			})
 		}
-		return Fn(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, x)) })
+		return Fn(func(fb *Fiber, x Value) Value { return lifted(Apply(fb, f, adaptArg(x))) })
 	}
 }
 

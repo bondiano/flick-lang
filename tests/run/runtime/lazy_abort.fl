@@ -9,19 +9,19 @@ import Platform
 import Ref
 
 effect Stop =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
-attempt : Ref Int -> Int ->{Stop} Int
+attempt : Ref Int -> Int ->{State, Stop} Int
 let attempt runs n =
   Ref.set runs (Ref.get runs + 1)
   if Ref.get runs < 2 then Stop.stop "attempt \{Ref.get runs} stopped" else n * 2
 
-forced : Lazy {Stop} {} Int ->{Async} String
+forced : Lazy {State, Stop} {} Int ->{State, Async} String
 let forced l =
   try show (await l) with
   | Stop.stop why -> why
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   let runs = Ref.make 0
   let doubled = lazy { attempt runs 21 }

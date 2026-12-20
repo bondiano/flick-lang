@@ -77,7 +77,7 @@ instance WireCodec OmitMissing =
     match wire with
     | WireObj entries ->
       match lookup "name" entries with
-      | Some name -> Ok (OmitMissing { name = name; note = lookup "note" entries })
+      | Some name -> Ok (OmitMissing { name; note = lookup "note" entries })
       | None -> Err "missing name"
 
 unboxed type ServiceMeta = ServiceMeta { name : String; note : Option String }

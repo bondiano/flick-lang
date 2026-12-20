@@ -74,6 +74,46 @@ pub fn main_go<'a>(
     ])
 }
 
+/// `init.go` for source-only builds without a `main` entry: registers any
+/// reached optional runtime packages and Go's zone database, and exposes
+/// `flickInit()` to initialize every emitted module in dependency order.
+pub fn init_go<'a>(
+    a: &'a DocumentArena<'a>,
+    inits: Vec<Document<'a>>,
+    packages: &[&'a str],
+    zones: bool,
+) -> String {
+    let import_runtime = if zones {
+        docvec![a, "import \"", RUNTIME_PACKAGE, "\"", a.lines(2)]
+    } else {
+        a.empty()
+    };
+    let import_packages = a.concat(
+        packages
+            .iter()
+            .map(|package| docvec![a, "import _ \"flick.app/", *package, "\"", a.lines(2)]),
+    );
+    let (import_zones, use_zones) = if zones {
+        (
+            docvec![a, "import _ \"time/tzdata\"", a.lines(2)],
+            Some(statement(a, "flickrt.UseZones()")),
+        )
+    } else {
+        (a.empty(), None)
+    };
+    layout::print(docvec![
+        a,
+        "package main",
+        a.lines(2),
+        import_runtime,
+        import_packages,
+        import_zones,
+        "func flickInit() ",
+        block(a, use_zones.into_iter().chain(inits)),
+        a.line()
+    ])
+}
+
 /// Whether the program reaches a binding of `exports` of the foreign module
 /// `module`.
 fn reaches(

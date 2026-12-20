@@ -123,10 +123,12 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
         let mapped: Result<Type, Incomplete> = match ty {
             Type::App { head, arg } => self.application(head, arg),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => Ok(Type::Fun {
+                param_name: param_name.clone(),
                 param: Box::new(self.ty(param, &Kind::Type)?),
                 effects: effects
                     .as_ref()
@@ -263,7 +265,8 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                         .map(Box::new)
                 })
                 .transpose()?,
-            written: row.written,
+            optional: row.optional.clone(),
+            written: row.written.clone(),
         })
     }
 
@@ -297,7 +300,8 @@ impl<K: Kinding, I: Identities> Walk<'_, '_, K, I> {
                 .as_ref()
                 .map(|tail| self.ty(tail, &expected).map(Box::new))
                 .transpose()?,
-            written: row.written,
+            optional: None,
+            written: row.written.clone(),
         })
     }
 

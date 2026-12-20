@@ -46,6 +46,7 @@ theorem stepInstr_optimizeScalar_same {bp : BProgram}
   | stringCharCodeAtBranch _ _ _ _ _ => nomatch hpre
   | seqNextBranch _ _ _ _ _ => nomatch hpre
   | hamtGetBranch _ _ _ _ _ _ => nomatch hpre
+  | switchTag _ _ _ => nomatch hpre
   | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first

@@ -14,7 +14,7 @@ import Http.Server
 import Platform
 import Http.ServerError
 
-start : String ->{} JsValue
+start : String ->{IO} JsValue
 foreign start from "./raw.mjs" "start"
 
 wait : JsValue ->{Async} String
@@ -25,7 +25,7 @@ let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 /// The response body: a stream's row is closed, so it prints through the
 /// trusted host adapter.
-body : Deferred.Deferred {} Unit ->{Async} String
+body : Deferred.Deferred {} Unit ->{IO, Async} String
 let body started = scope {
   Resource.acquire_release (task { () }) (fun _ ->
     Host.raw_stdout_line "request cleanup started"
@@ -44,11 +44,11 @@ handle :
   Http.ServerRequest.ServerRequest ->
   Http.ServerResponse.ServerResponse
 let handle started _ =
-  Http.ServerResponse.stream_text_async
+  Http.ServerResponse.stream_text_io
     (Stream.from_effect (task { body started }))
     Http.ServerResponse.defaults
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let started : Deferred.Deferred {} Unit = Deferred.make ()
   let pending =

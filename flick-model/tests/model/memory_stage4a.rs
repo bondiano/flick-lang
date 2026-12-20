@@ -152,9 +152,9 @@ import FiberSet
 import Effect
 
 service Tag =
-  get : Unit ->{} String
+  get : Unit -> String
 
-main : Unit ->{Async} Unit
+main : Unit ->{State, Async} Unit
 let main () =
   let layer =
     Layer.from_build_memo (fun memo ->

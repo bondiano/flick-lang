@@ -32,3 +32,5 @@ export const failureRethrow = (failure: Failure): never => raise(failure.cause);
 /** `Failure.inspect`: an inert report; building it runs no code of a payload. */
 export const failureInspect = (failure: Failure): CauseReport => report(failure.cause);
 export const rawCauseInspect = (raw: RawCause): CauseReport => report(raw.cause);
+export const failureInspectPure = failureInspect;
+export const rawCauseInspectPure = rawCauseInspect;

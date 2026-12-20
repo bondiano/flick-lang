@@ -49,4 +49,4 @@ type alias Parser a = {
 }
 
 make_parser : Bool -> Limits -> Fln.Number.Builders a -> Parser a
-let make_parser keep_spans lim b = { keep_spans = keep_spans; limits = lim; builders = b }
+let make_parser keep_spans lim b = { keep_spans; limits = lim; builders = b }

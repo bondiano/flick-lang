@@ -394,6 +394,12 @@ impl Gen<'_> {
                 }
                 out.extend(common);
             }
+            Pat::As(inner, name) => {
+                self.collect_pat_go_types(inner, subj, out);
+                if let Some(gt) = subj {
+                    out.push((name.as_str(), gt.clone()));
+                }
+            }
         }
     }
 

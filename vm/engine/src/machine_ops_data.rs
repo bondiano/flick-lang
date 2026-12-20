@@ -2,12 +2,14 @@
 
 use std::cmp::Ordering;
 use std::mem;
+use std::sync::Arc;
 
 use flick_core::ir::BinOp;
 use flick_core::ir::memory::{CellLayout, Intrinsic, ValueRep};
 use flick_core::numeric::{Num, int_arith};
 
 use flick_vm_core::Error;
+use flick_vm_core::flat::c_struct::CLayout;
 use flick_vm_core::flat::{
     FlatVal, OBJ_VAR_CELL, TAG_ORDERING_EQ, TAG_ORDERING_GT, TAG_ORDERING_LT, intern_tag,
     word0_kind, word1_aux_id,
@@ -32,6 +34,10 @@ impl Machine<'_, '_> {
         self.stage_slots(fields)?;
         self.stage_slots(dicts)?;
         let mut fields_owned = mem::take(&mut self.scratch);
+        if let Some(layout) = self.c_layout(rep) {
+            let val = self.heap.construct_c_struct(&layout, fields_owned)?;
+            return self.store_value(dst, val);
+        }
         let dicts_owned = fields_owned.split_off(fields.len());
         let tag_id = self
             .flat_tables()
@@ -80,13 +86,30 @@ impl Machine<'_, '_> {
         self.store_value(dst, val)
     }
 
+    /// The layout of a C struct rep.
+    pub(super) fn c_layout(&self, rep: ValueRep) -> Option<Arc<CLayout>> {
+        self.flat_tables()
+            .c_layouts
+            .get(rep.c_struct()? as usize)
+            .cloned()
+    }
+
     pub(super) fn exec_record(
         &mut self,
         dst: usize,
         fields: &[(String, usize)],
+        rep: ValueRep,
         code: usize,
         pc: usize,
     ) -> Result<(), Error> {
+        if let Some(layout) = self.c_layout(rep) {
+            // validation keeps the fields in the layout's canonical order
+            let slots: Vec<usize> = fields.iter().map(|&(_, slot)| slot).collect();
+            self.stage_slots(&slots)?;
+            let values = mem::take(&mut self.scratch);
+            let val = self.heap.construct_c_struct(&layout, values)?;
+            return self.store_value(dst, val);
+        }
         let aux = self.flat_tables().fn_aux[code][pc] as usize;
         if let Some(dup_name) = &self.flat_tables().records[aux].duplicate {
             return Err(Error::DuplicateField(dup_name.clone()));
@@ -365,9 +388,14 @@ impl Machine<'_, '_> {
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "hot fused string-read branch takes decoded opcode fields directly"
+    )]
     pub(super) fn exec_string_char_code_at_branch(
         &mut self,
         base: usize,
+        kind: super::opcode::StringReadKind,
         dst: Option<usize>,
         index: usize,
         string: usize,
@@ -382,8 +410,13 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        let found = match super::flat_string::string_char_code_at_unit(self.heap, idx_val, str_val)
-        {
+        let found = match super::flat_string::string_read_raw(
+            self.heap,
+            kind,
+            dst.is_some(),
+            idx_val,
+            str_val,
+        ) {
             Ok(found) => found,
             Err(err) => {
                 self.scratch.push(idx_val);
@@ -393,8 +426,16 @@ impl Machine<'_, '_> {
         };
         self.heap.drop_val(str_val)?;
         match (found, dst) {
-            (Some(code), Some(d)) => {
-                self.store_reg_at(base, d, FlatVal::from_int(code))?;
+            (Some(raw), Some(d)) => {
+                let val = match kind {
+                    super::opcode::StringReadKind::CharCodeAt
+                    | super::opcode::StringReadKind::CodePointAt => FlatVal::from_int(raw),
+                    super::opcode::StringReadKind::CharAt | super::opcode::StringReadKind::At => {
+                        let unit = u16::try_from(raw).expect("UTF-16 code unit fits u16");
+                        self.heap.alloc_utf16_unit(unit)?
+                    }
+                };
+                self.store_reg_at(base, d, val)?;
                 Ok(some_pc)
             }
             (Some(_), None) => Ok(some_pc),
@@ -412,13 +453,15 @@ impl Machine<'_, '_> {
                 none_pc,
             } => self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc),
             Instr::StringCharCodeAtBranch {
+                kind,
                 dst,
                 index,
                 string,
                 some_pc,
                 none_pc,
-            } => self
-                .exec_string_char_code_at_branch(base, *dst, *index, *string, *some_pc, *none_pc),
+            } => self.exec_string_char_code_at_branch(
+                base, *kind, *dst, *index, *string, *some_pc, *none_pc,
+            ),
             Instr::SeqNextBranch {
                 dst,
                 iterator,
@@ -516,3 +559,7 @@ impl Machine<'_, '_> {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "machine_c_struct_tests.rs"]
+mod c_struct_tests;

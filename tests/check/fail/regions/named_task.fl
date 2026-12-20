@@ -11,7 +11,7 @@ service Files =
   open_scoped : forall s. String ->{Scope s} Handle s
   use : forall s. Handle s ->{} Unit
 
-named : Unit ->{Files} Unit
+named : Unit ->{Files, State} Unit
 let named () =
   let cell = Ref.make (task { () })
   let _ = scope s {
@@ -21,7 +21,7 @@ let named () =
   }
   await (Ref.get cell)
 
-direct : Unit ->{Files} Unit
+direct : Unit ->{Files, State} Unit
 let direct () =
   let cell = Ref.make (task { () })
   let _ = scope s {
@@ -30,7 +30,7 @@ let direct () =
   }
   await (Ref.get cell)
 
-named_some : Unit ->{Files} Unit
+named_some : Unit ->{Files, State} Unit
 let named_some () =
   let cell = Ref.make (Some (task { () }))
   let _ = scope s {

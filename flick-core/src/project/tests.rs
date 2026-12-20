@@ -184,7 +184,7 @@ fn an_invalid_import_does_not_export_its_open_type_variables() {
     let host = memory(&[
         (
             "src/A/Bad.fl",
-            "module A.Bad exposing (x)\nf : forall a. Unit ->{;} Option a\nlet f () = None\nlet x = f ()\n",
+            "module A.Bad exposing (x)\nf : forall a. Unit ->{Alloc} Option a\nforeign f from \"./f.js\" \"f\"\nlet x = f ()\n",
         ),
         (
             "src/A/Use.fl",

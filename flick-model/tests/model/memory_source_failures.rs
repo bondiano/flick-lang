@@ -83,7 +83,7 @@ type error Gone = Gone String
 raise_gone : String ->{; Gone} Unit
 let raise_gone text = from_result (Err (Gone text))
 
-main : Unit ->{; Gone} Unit
+main : Unit ->{IO; Gone} Unit
 let main () =
   Host.raw_stdout_line "before"
   raise_gone "payload"
@@ -128,12 +128,12 @@ fn source_outcome_fault_preserves_stdout_without_collecting_external_objects() {
 
 import Host
 
-burn : Int ->{} Unit
+burn : Int -> Unit
 let rec burn value =
   let next = value + 1
   burn next
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   Host.raw_stdout_line "before"
   burn 0
@@ -181,7 +181,7 @@ start : Int ->{; First, Again} String
 let start value =
   if value == 0 then from_result (Err (First 1)) else from_result (Err (Again "body"))
 
-gate : Int ->{; Again} Bool
+gate : Int ->{IO; Again} Bool
 let gate value =
   Host.raw_stdout_line ("guard " ++ show value)
   from_result (Err (Again "guard"))
@@ -192,7 +192,7 @@ let handler_fails () =
   | First value -> from_result (Err (Again ("handler " ++ show value)))
   | Again text -> "wrong inner " ++ text
 
-guard_fails : Unit ->{; Again} String
+guard_fails : Unit ->{IO; Again} String
 let guard_fails () =
   try start 0 with
   | First value when gate value -> "wrong guard"
@@ -204,7 +204,7 @@ let unmatched () =
   try start 1 with
   | First _ -> "wrong match"
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () =
   let handled =
     try handler_fails () with
@@ -244,7 +244,7 @@ import Host
 
 type error Gone = Gone String
 
-make : Unit ->{; Gone} Eff {} {Gone} Unit
+make : Unit ->{IO; Gone} Eff {IO} {Gone} Unit
 let make () =
   Host.raw_stdout_line "make"
   task {
@@ -252,7 +252,7 @@ let make () =
     from_result (Err (Gone "later"))
   }
 
-main : Unit ->{; Gone} Unit
+main : Unit ->{IO; Gone} Unit
 let main () =
   let delayed =
     try make () with
@@ -290,10 +290,10 @@ fn source_lowering_failure_does_not_start_execution_or_touch_external_roots() {
 
 import Host
 
-external_call : Unit ->{} Unit
+external_call : Unit ->{IO} Unit
 foreign external_call from global "unmodeledHostOperation"
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   Host.raw_stdout_line "must not execute"
   external_call ()

@@ -1,6 +1,7 @@
 //! Deferred (`task`/`lazy`) capture checks, `defer`/`errdefer` cleanup handoff,
 //! and bounded synchronous callback borrows (`borrow_owned` / `borrow_read`).
 
+use super::loans::callback_lambda;
 use super::{DiscardReason, MoveErrorReason, MoveState, OwnershipCheck};
 use crate::source::Span;
 use crate::syntax::cst::Node;
@@ -17,6 +18,13 @@ pub(in crate::types) struct ActiveBorrow {
     pub local: Option<usize>,
     pub prev_state: Option<MoveState>,
     pub call_range: (u32, u32),
+    /// Where the loan starts: the call up to its receiver.
+    pub origin: Span,
+    /// The lambda or section written as the callback, if it is one.
+    pub lambda: Option<(u32, u32)>,
+    /// The local view and the range of a receiver written as a field path
+    /// of it.
+    pub path: Option<(usize, (u32, u32))>,
 }
 
 impl Checker<'_> {
@@ -235,13 +243,19 @@ impl Checker<'_> {
 
     /// Effective move state of local `index`, consulting enclosing closure
     /// snapshots when `index` is an outer local read inside a nested closure.
+    /// A closure starts its outer locals `Live`, so a `Live` snapshot defers
+    /// to the closures around it: an owner lent two callbacks out is lent.
     pub(in crate::types) fn effective_move_state(&self, index: usize) -> Option<MoveState> {
+        let mut live = None;
         for frame in self.cx.ownership.closures.iter().rev() {
             if index < frame.outer_mark {
-                return frame.saved_outer.get(index).copied();
+                match frame.saved_outer.get(index).copied() {
+                    Some(MoveState::Live) => live = Some(MoveState::Live),
+                    state => return state,
+                }
             }
         }
-        self.cx.ownership.states.get(index).copied()
+        live.or_else(|| self.cx.ownership.states.get(index).copied())
     }
 
     /// Detects a direct 2+-arg call to `Prelude.borrow_owned` (`Some(true)`) or
@@ -276,11 +290,15 @@ impl Checker<'_> {
             local,
             prev_state,
             call_range: (head.range().0, args[1].range().1),
+            origin: Span::new(self.file, head.range().0, args[0].range().1),
+            lambda: callback_lambda(args[1]).map(Node::range),
+            path: self.lent_path(args[0]),
         })
     }
 
     /// Prepares receiver argument 0 of a borrow call (allowing nested shared borrows).
     pub(in crate::types) fn before_borrow_receiver(&mut self, borrow: &ActiveBorrow) {
+        self.cx.ownership.lending_path = borrow.path.map(|(_, path)| path);
         if !borrow.exclusive
             && let (
                 Some(idx),
@@ -295,8 +313,9 @@ impl Checker<'_> {
 
     /// Freezes the borrowed local receiver after arg 0 and arms pending borrow region
     /// tracking for callback argument 1.
-    pub(in crate::types) fn after_borrow_receiver(&mut self, borrow: &ActiveBorrow, arg0: &Node) {
+    pub(in crate::types) fn after_borrow_receiver(&mut self, borrow: &ActiveBorrow) {
         self.cx.ownership.allowing_shared_borrow = None;
+        self.cx.ownership.lending_path = None;
         if let Some(idx) = borrow.local {
             let can_borrow = match borrow.prev_state {
                 Some(MoveState::Live) => true,
@@ -306,7 +325,7 @@ impl Checker<'_> {
                 _ => false,
             };
             if can_borrow {
-                let span = self.span(arg0);
+                let span = borrow.origin;
                 self.ownership_sync();
                 if let Some(slot) = self.cx.ownership.states.get_mut(idx) {
                     *slot = MoveState::Borrowed {
@@ -330,12 +349,22 @@ impl Checker<'_> {
     /// Arms fresh borrow region tracking right before checking callback argument 1.
     pub(in crate::types) fn before_borrow_callback(&mut self, borrow: &ActiveBorrow) {
         let region_name = format!("borrow@{}", borrow.call_range.0);
+        self.cx
+            .ownership
+            .loans
+            .push((region_name.clone(), borrow.origin));
         self.cx.regions.pending_borrow = Some((borrow.call_range, region_name, borrow.exclusive));
+        self.cx.regions.pending_loan = borrow
+            .lambda
+            .map(|range| (range, borrow.exclusive, borrow.origin));
         self.cx.ownership.in_borrow_callback = true;
+        self.freeze_path(borrow);
     }
 
     /// Restores the borrowed receiver's state after callback argument 1 finishes.
     pub(in crate::types) fn after_borrow_callback(&mut self, borrow: &ActiveBorrow) {
+        self.thaw_path(borrow);
+        self.cx.regions.pending_loan = None;
         self.cx.regions.pending_borrow = None;
         self.cx.ownership.in_borrow_callback = false;
         if let (Some(idx), Some(prev)) = (borrow.local, borrow.prev_state) {

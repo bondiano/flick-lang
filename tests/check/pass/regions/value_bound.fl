@@ -4,7 +4,7 @@ module App.ValueBound exposing (..)
 
 type Raw
 
-make_raw : String ->{} Raw
+make_raw : String ->{IO} Raw
 foreign effect make_raw from "./conn.js" "make"
 
 type Holder = Holder Raw
@@ -15,7 +15,7 @@ let free _ = ()
 forward : a^{} -> Unit
 let forward x = free x
 
-values : Unit ->{} Unit
+values : Unit ->{IO} Unit
 let values () =
   free 1
   free (Some "text")

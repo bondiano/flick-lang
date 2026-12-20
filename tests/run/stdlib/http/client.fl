@@ -293,7 +293,7 @@ let body_of (client, url) =
 refuse : ClientResponse -> Errors {Refused}
 let refuse response = Refused (Http.ClientResponse.status response)
 
-combinators : Unit ->{Host.Console, Async; HttpClientError, Refused} Unit
+combinators : Unit ->{State, Host.Console, Async; HttpClientError, Refused} Unit
 let combinators () =
   let tagged = fake |> Http.Client.map_request (Http.ClientRequest.set_header "x-tag" "1")
   Platform.stdout_line ("map_request: " ++ (body_of (tagged, "http://fake/a")))
@@ -435,7 +435,7 @@ type alias Whole = { status : Float; body : Item }
 type alias Pairs = { a : List String }
   deriving Schema
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   requests ()
   try

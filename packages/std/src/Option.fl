@@ -40,8 +40,8 @@ import NonEmpty
 
 /// `Some (f x)` for `Some x`.
 map :
-  forall (v : CaptureRow) (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
-  (a^v -> b)^c -> (Option a)^d -> (Option b)^c
+  forall (c : CaptureRow) (d : CaptureRow) (linear a) (linear b).
+  (forall (v : CaptureRow). a^v -> b)^c -> (Option a)^d -> (Option b)^c
 let map f value =
   match value with
   | None -> None

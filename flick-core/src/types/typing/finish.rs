@@ -28,6 +28,7 @@ impl Checker<'_> {
     pub(crate) fn finish_typing_with(&mut self, context: StaticContext<'_>) -> Typing {
         #[cfg(target_arch = "wasm32")]
         let _ = context;
+        self.settle_widened();
         self.finish_foreigns();
         // what was checked outside a declaration's own context
         self.settle_region_names();

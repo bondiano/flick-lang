@@ -335,9 +335,9 @@ let export_of c exported =
       let fingerprinted =
         JsonText.render (unaliased (JObject (List.concat [[("name", JString name)], body])))
       {
-        name = name
+        name
         local = local_name exported symbol
-        body = body
+        body
         fingerprint = "sha256:" ++ Ts.sha256 fingerprinted
         named = sites (JObject sited)
         globals = globals (JObject sited)

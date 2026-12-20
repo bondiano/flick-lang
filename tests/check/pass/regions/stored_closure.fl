@@ -8,18 +8,18 @@ import Ref
 
 type Handle (s : Region) = Handle
 
-read_handle : Handle s ->{} String
+read_handle : Handle s -> String
 let read_handle _ = ""
 
-fresh : Unit ->{} String
+fresh : Unit -> String
 let fresh () = ""
 
-unused : Handle s -> Ref (Option (Unit ->{} String)) ->{} Unit
+unused : Handle s -> Ref (Option (Unit -> String)) ->{State} Unit
 let unused h cell =
   let name = read_handle h
   Ref.set cell (Some (fun () -> fresh () ++ name))
 
-local_cell : Handle s ->{} String
+local_cell : Handle s ->{State} String
 let local_cell h =
   let cell = Ref.make None
   Ref.set cell (Some (fun () -> read_handle h))
@@ -28,14 +28,14 @@ let local_cell h =
   | Some k -> k ()
   | None -> ""
 
-local_task : Handle s ->{} String
+local_task : Handle s ->{State} String
 let local_task h =
   let cell = Ref.make (task { read_handle h })
   Ref.set cell (task { read_handle h })
   await (Ref.get cell)
 
-keeps_region : Handle s -> Ref ((Unit ->{} String)^{s}) ->{} Unit
+keeps_region : Handle s -> Ref ((Unit -> String)^{s}) ->{State} Unit
 let keeps_region h cell = Ref.set cell (fun () -> read_handle h)
 
-keeps_region_task : Handle s -> Ref ((Eff none none String)^{s}) ->{} Unit
+keeps_region_task : Handle s -> Ref ((Eff none none String)^{s}) ->{State} Unit
 let keeps_region_task h cell = Ref.set cell (task { read_handle h })

@@ -24,6 +24,19 @@ struct FunArgStep {
 }
 
 impl Checker<'_> {
+    #[inline(never)]
+    fn constrain_layer_succeed_inputs(&mut self, head: &Node, next: &Type, span: Span) {
+        if matches!(
+            self.typing.names.get(&head.range()),
+            Some(Ref::Value { module, name }) if lang::is(Lang::LayerSucceed, module, name)
+        ) && let Some((inputs, _, _)) = self.layer_parts(next)
+        {
+            let io_bound = super::effects::sealed::SealedEffect::Io.row();
+            let site = self.expected_site(&io_bound, super::ty::Written::default());
+            self.sub_row(&inputs, &io_bound, site, span, false);
+        }
+    }
+
     #[cfg_attr(target_arch = "wasm32", inline)]
     #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
     fn open_apply(&mut self, head: &Node, args: &[&Node]) -> (Box<ApplyState>, Type) {
@@ -94,6 +107,7 @@ impl Checker<'_> {
                     param,
                     effects,
                     result,
+                    ..
                 } => (param, effects, result),
                 other => return Err(other),
             };
@@ -154,7 +168,7 @@ impl Checker<'_> {
         } = *step;
         if let Some(ref b) = state.borrow {
             if i == 0 {
-                self.after_borrow_receiver(b, arg);
+                self.after_borrow_receiver(b);
             } else if i == 1 {
                 self.after_borrow_callback(b);
             }
@@ -177,7 +191,9 @@ impl Checker<'_> {
         } else if let Some(e) = effects {
             let e = self.live_call(ty, &e);
             let local = self.in_local_stage();
-            if local && self.raises(head) {
+            let loan = state.borrow.as_ref().filter(|_| i == 1);
+            if loan.is_some_and(|b| self.nested_loan(b)) {
+            } else if local && self.raises(head) {
                 self.raise_locally(&e, span);
             } else if local && self.local_pass(head, &e, span) {
             } else {
@@ -191,6 +207,12 @@ impl Checker<'_> {
         let result = self.instantiate(&result, span);
         let mut next =
             self.application_result(result, ty, argument, state.parametric && i == 0, span);
+        if let (Some(borrow), 1) = (&state.borrow, i) {
+            next = self.loan_result(borrow, arg, next);
+        }
+        if i == 1 {
+            self.constrain_layer_succeed_inputs(head, &next, span);
+        }
         self.refine_after_arg(i == 0, is_layer_arg, state.layer_run_ro.as_ref(), &mut next);
         self.ownership_partial_apply(next, argument)
     }

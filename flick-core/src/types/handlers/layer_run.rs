@@ -67,6 +67,7 @@ impl Checker<'_> {
                 param,
                 effects,
                 result,
+                ..
             } = cur
             else {
                 break;
@@ -132,14 +133,13 @@ impl Checker<'_> {
             return None;
         }
         let scope_label = super::regions::scope();
-        let async_label = super::lang::label(Lang::Async);
         let entries: Vec<(Elem, Type)> = cb
             .entries
             .into_iter()
             .filter(|(l, _)| {
                 !matches!(l, Elem::Live | Elem::Provided(_) | Elem::ProvidedAny)
                     && l.name() != Some(scope_label)
-                    && l.name() != async_label
+                    && !super::effects::sealed::is_runner_service(l)
                     && outer.get(l).is_none()
                     && (shared_tail || !self.result_carries_service(result, l))
             })
@@ -388,10 +388,8 @@ impl Checker<'_> {
             settled.services = self.settle_performed(&settled.services, span);
         }
         self.leave_provide();
-        if self.cx.stage.pure.is_none() {
-            let outputs = self.store.normalize(ro);
-            self.live_install(outputs.entries.iter().map(|(_, t)| t), span);
-        }
+        let outputs = self.store.normalize(ro);
+        self.live_install(outputs.entries.iter().map(|(_, t)| t), span);
         self.call_effects(&settled, span);
     }
 
@@ -428,11 +426,10 @@ pub(super) fn is_immediate_thunk(arg: &Node) -> bool {
 fn provided_exclusions(outputs: &Norm) -> Vec<Elem> {
     let mut excluded = Vec::new();
     let scope_label = super::regions::scope();
-    let async_label = super::lang::label(Lang::Async);
     for (l, _) in &outputs.entries {
         if matches!(l, Elem::Live | Elem::Provided(_) | Elem::ProvidedAny)
             || l.name() == Some(scope_label)
-            || l.name() == async_label
+            || super::effects::sealed::is_runner_service(l)
         {
             continue;
         }

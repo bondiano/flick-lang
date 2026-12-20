@@ -64,6 +64,12 @@ impl Instr {
                 f(*eq_pc);
                 f(*gt_pc);
             }
+            Self::SwitchTag(op) => {
+                for arm in &op.arms {
+                    f(arm.target_pc);
+                }
+                f(op.default_pc);
+            }
             Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => f(*hit_pc),
             Self::TryCall(op) => f(op.hit_pc),
             Self::CallDirect(op) | Self::TailCallDirect(op) => f(op.hit_pc),
@@ -244,6 +250,12 @@ impl Instr {
                 *lt_pc = map_pc(*lt_pc);
                 *eq_pc = map_pc(*eq_pc);
                 *gt_pc = map_pc(*gt_pc);
+            }
+            Self::SwitchTag(op) => {
+                for arm in &mut op.arms {
+                    arm.target_pc = map_pc(arm.target_pc);
+                }
+                op.default_pc = map_pc(op.default_pc);
             }
             Self::LoadPool { hit_pc, .. } | Self::UnpackOwned { hit_pc, .. } => {
                 *hit_pc = map_pc(*hit_pc);

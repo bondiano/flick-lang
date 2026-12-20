@@ -10,7 +10,7 @@ import Http.ServerError
 import App
 import Effect
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try provide Http.Server.layer_services { App.Routes.fail_after_serving () } with
   | App.Routes.Boom -> Platform.stdout_line "caught scope failure"

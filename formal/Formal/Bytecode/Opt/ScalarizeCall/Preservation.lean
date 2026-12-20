@@ -291,6 +291,7 @@ theorem stepInstr_preScalarize_eq {bp : BProgram} (hcan : canScalarizeCalls bp =
   | stringCharCodeAtBranch _ _ _ _ _ => nomatch hpre
   | seqNextBranch _ _ _ _ _ => nomatch hpre
   | hamtGetBranch _ _ _ _ _ _ => nomatch hpre
+  | switchTag _ _ _ => nomatch hpre
   | compareOrdBranch _ _ _ _ _ => nomatch hpre
   | _ =>
       first

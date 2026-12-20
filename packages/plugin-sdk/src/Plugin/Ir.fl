@@ -68,7 +68,7 @@ let decode bytes =
         else if modules.major != 4 then
           Err "invalid IR module table"
         else
-          Ok { bytes = bytes; modules = modules; types = C.field "types" bytes root }
+          Ok { bytes; modules; types = C.field "types" bytes root }
       | _ -> Err "IR snapshot is missing its version or modules"
   | None -> Err "malformed IR snapshot"
 
@@ -156,7 +156,7 @@ let literal_string snapshot expr =
   Option.bind (C.text bytes) (Option.bind (C.field "String" bytes) (C.field "Lit" bytes expr.kind_))
 
 replace : C.Node -> List Int -> Patch
-let replace n bytes = { first = n.start; last = n.end_; bytes = bytes }
+let replace n bytes = { first = n.start; last = n.end_; bytes }
 
 /// Edits use original offsets and may insert bytes at a zero-width range.
 /// Preserve all untouched data, including unknown fields and layout tables.

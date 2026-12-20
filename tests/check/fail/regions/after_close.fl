@@ -51,7 +51,7 @@ let local_signature path =
   ()
 
 // a task stored in a cell made outside the `scope`
-outer_cell : Path ->{FileSystem; OpenError} Unit
+outer_cell : Path ->{FileSystem, State; OpenError} Unit
 let outer_cell path =
   let cell = Ref.make (task { "" })
   scope {

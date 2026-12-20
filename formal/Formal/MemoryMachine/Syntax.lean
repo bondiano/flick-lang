@@ -29,10 +29,42 @@ inductive OpClass where
   | control
   deriving DecidableEq, Repr, BEq, Inhabited
 
-/-- Value representation, matching `flick_ir::memory::ValueRep`. -/
+/-- Value representation, matching `flick_ir::memory::ValueRep`. A
+`cStruct` value is a plain-data `@c "struct"` whose fields a target may store
+as the C bytes of layout `layout` of `Program.cStructs`. It has cell
+semantics: it is the same heap object as a `cell` (the memory IR has no
+by-value record, so the record forms could not be aggregates), and it is
+never a reuse candidate. -/
 inductive ValueRep where
   | cell
   | aggregate
+  | cStruct (layout : Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- A plain-data C field, matching `flick_ir::memory::CField`; `struct i` is
+layout `i`, stored inline. -/
+inductive CField where
+  | bool | int8 | int16 | int32 | int64 | uint8 | uint16 | uint32 | uint64
+  | float32 | float64
+  | struct (layout : Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- How a C struct appears as a Flick value, matching
+`flick_ir::memory::CStructForm`; tags, labels and type names are ids. -/
+inductive CStructForm where
+  | tagged (tag : Nat)
+  | taggedRecord (tag : Nat) (labels : List Nat)
+  | record (name : Nat) (labels : List Nat)
+  deriving DecidableEq, Repr, BEq, Inhabited
+
+/-- The C layout of one plain-data struct, matching
+`flick_ir::memory::CStructLayout`: fields in value order, each at its byte
+offset. -/
+structure CStructLayout where
+  form : CStructForm
+  size : Nat
+  align : Nat
+  fields : List (Nat × CField)
   deriving DecidableEq, Repr, BEq, Inhabited
 
 /-- Target-independent cell layout descriptor, matching `flick_ir::memory::CellLayout`. -/
@@ -139,7 +171,7 @@ inductive MemOp where
   | constructWithDicts (tag : Nat) (fields dicts : List Local)
       (rep : ValueRep) (layout : Option CellLayout)
   | project (obj : Local) (field : Nat) (rep : ValueRep)
-  | record (fields : List (Nat × Local))
+  | record (fields : List (Nat × Local)) (rep : ValueRep)
   | field (obj : Local) (label : Nat)
   | match_ (obj : Local) (patId : Nat) (rep : ValueRep)
   | update (obj : Local) (fields : List (Nat × Local))
@@ -227,6 +259,9 @@ structure Program where
   start at program counter `0` of the called function instead of in its body
   block, and its parameter keys are the slots `0 … n-1`. -/
   bytecode : Bool := false
+  /-- C layouts of the plain-data `@c "struct"` values, indexed by
+  `ValueRep.cStruct`. -/
+  cStructs : List CStructLayout := []
   deriving Repr, BEq, Inhabited
 
 def Program.getFunction (prog : Program) (code : CodeId) : Option Function :=

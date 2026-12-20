@@ -1,7 +1,7 @@
 use super::*;
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::SourceMap;
-use crate::types::{ProviderLists, ShortFunctions, Thresholds};
+use crate::types::{ProviderLists, RequireSignatures, ShortFunctions, Thresholds};
 
 #[path = "config_backend_tests.rs"]
 mod backend;
@@ -267,6 +267,7 @@ fn lint_thresholds_default_and_override() {
             params: 6,
             short_functions: ShortFunctions::Require,
             provider_lists: ProviderLists::Require,
+            require_signatures: RequireSignatures::Exported,
         }
     );
     assert_eq!(lib("max-params = 2").expect("valid").thresholds.params, 2);

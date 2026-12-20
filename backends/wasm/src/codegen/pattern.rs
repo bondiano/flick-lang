@@ -66,6 +66,25 @@ impl Body {
         }
     }
 
+    fn bind_pat_local(
+        &mut self,
+        genr: &mut Generator<'_>,
+        name: &str,
+        value: u32,
+        ty: Option<&TypeRef>,
+    ) -> Result<()> {
+        let kind = match ty {
+            Some(ty) => genr.kind(ty)?,
+            None => self.local_kind(value),
+        };
+        let local = *self.names.entry(name.to_owned()).or_insert_with(|| value);
+        self.ownership.kinds.insert(local, kind);
+        if local != value {
+            self.ops([I::LocalGet(value), I::LocalSet(local)]);
+        }
+        Ok(())
+    }
+
     pub(super) fn pattern(
         &mut self,
         genr: &mut Generator<'_>,
@@ -79,15 +98,7 @@ impl Body {
         match pat {
             SpecPat::Wild => self.op(I::I32Const(1)),
             SpecPat::Bind(name) => {
-                let kind = match ty {
-                    Some(ty) => genr.kind(ty)?,
-                    None => self.local_kind(value),
-                };
-                let local = *self.names.entry(name.clone()).or_insert_with(|| value);
-                self.ownership.kinds.insert(local, kind);
-                if local != value {
-                    self.ops([I::LocalGet(value), I::LocalSet(local)]);
-                }
+                self.bind_pat_local(genr, name, value, ty)?;
                 self.op(I::I32Const(1));
             }
             SpecPat::Lit(literal) => self.literal_pattern(genr, literal, value, span)?,
@@ -109,6 +120,10 @@ impl Body {
                     self.ops([I::BrIf(0), I::Drop]);
                 }
                 self.ops([I::I32Const(0), I::End]);
+            }
+            SpecPat::As(inner, name) => {
+                self.pattern(genr, inner, value, ty, span)?;
+                self.bind_pat_local(genr, name, value, ty)?;
             }
             SpecPat::Tuple(items) => {
                 let TypeRepr::Tuple(layout) = genr.layout(required()?)?.repr else {
@@ -320,7 +335,7 @@ impl Body {
     }
 }
 
-fn binders<'a>(pat: &'a SpecPat, names: &mut Vec<&'a str>) {
+pub(super) fn binders<'a>(pat: &'a SpecPat, names: &mut Vec<&'a str>) {
     match pat {
         SpecPat::Bind(name) => names.push(name),
         SpecPat::Tuple(items) | SpecPat::Con { args: items, .. } => {
@@ -342,6 +357,10 @@ fn binders<'a>(pat: &'a SpecPat, names: &mut Vec<&'a str>) {
             if let Some(p) = items.first() {
                 binders(p, names);
             }
+        }
+        SpecPat::As(inner, name) => {
+            binders(inner, names);
+            names.push(name);
         }
         SpecPat::Wild | SpecPat::Lit(_) => {}
     }

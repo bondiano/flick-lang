@@ -25,13 +25,15 @@ let replayed n =
 /// A session of `n` commands from `traders`, as the tally and both sides
 /// of the book it ends with.
 session :
-  Int -> Int ->{Async, Host.Console; AppError} (Tally, List (Int, Int, Int), List (Int, Int, Int))
+  Int ->
+  Int ->{State, Async, Host.Console; AppError}
+  (Tally, List (Int, Int, Int), List (Int, Int, Int))
 let session n traders =
-  let (tally, book) = Session.run { orders = n; traders = traders } (fun _ _ -> ())
+  let (tally, book) = Session.run { orders = n; traders } (fun _ _ -> ())
   (tally, Book.resting Buy book, Book.resting Sell book)
 
 limit : Int -> Side -> Int -> Int -> Command
-let limit id side price qty = Place { id = id; side = side; price = Limit price; qty = qty }
+let limit id side price qty = Place { id; side; price = Limit price; qty }
 
 suite "a session" {
   test.each [1, 3, 7] "with {0} traders ends as the commands in order" (traders) {

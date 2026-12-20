@@ -1,5 +1,6 @@
-//! Engine-specific aggregate/tagged construction, typed reuse, `UnpackOwned`,
-//! and rooted `Local.Array` operations on [`super::FlatHeap`].
+//! Engine-specific aggregate/tagged construction, typed reuse, and rooted
+//! `Local.Array` operations on [`super::FlatHeap`]; `UnpackOwned` is in
+//! [`super::ops_unpack`].
 
 use std::mem;
 
@@ -13,8 +14,9 @@ use super::layout::{
     OBJ_LOCAL_ARRAY, OBJ_REUSE_TOKEN, OBJ_TAGGED, pack_word0, pack_word1, word0_flags, word0_kind,
     word0_refcount, word0_slot_count, word0_with_flags, word1_aux_id, word1_cap_words, word1_meta,
 };
+use super::patterns::tagged_boundary_id;
 use super::val::FlatVal;
-use crate::heap::{Error, charge_fuel_u64 as charge, tagged_boundary};
+use crate::heap::{Error, charge_fuel_u64 as charge};
 use crate::sandbox::LimitKind;
 
 impl FlatHeap {
@@ -59,14 +61,15 @@ impl FlatHeap {
             self.drop_values(fields)?;
             return Err(Error::ConstructorFieldOverflow);
         };
-        if let Err(err) = tagged_boundary(tag.as_str(), ordinary_fields, total) {
+        if let Err(err) = tagged_boundary_id(tag, ordinary_fields, total) {
             fields.extend(dicts);
             self.drop_values(fields)?;
             return Err(err);
         }
         fields.extend(dicts);
         match rep {
-            ValueRep::Cell => {
+            // a C struct is a tagged object on this heap
+            ValueRep::Cell | ValueRep::CStruct(_) => {
                 if layout.is_some() {
                     let val = self.construct_tagged_boxed(tag, ordinary_fields, &fields);
                     self.set_layout(val, layout);
@@ -116,7 +119,7 @@ impl FlatHeap {
             self.drop_values(fields)?;
             return Err(Error::ConstructorFieldOverflow);
         };
-        if let Err(err) = tagged_boundary(tag.as_str(), ordinary_fields, total) {
+        if let Err(err) = tagged_boundary_id(tag, ordinary_fields, total) {
             fields.extend(dicts);
             fields.push(candidate);
             self.drop_values(fields)?;
@@ -143,7 +146,7 @@ impl FlatHeap {
                         let old_tag = TagId::from_raw(word1_aux_id(w1));
                         let old_ord = word1_meta(w1) as usize;
                         let old_len = word0_slot_count(w0) as usize;
-                        if let Err(err) = tagged_boundary(old_tag.as_str(), old_ord, old_len) {
+                        if let Err(err) = tagged_boundary_id(old_tag, old_ord, old_len) {
                             fields.push(candidate);
                             self.drop_values(fields)?;
                             return Err(err);
@@ -204,123 +207,6 @@ impl FlatHeap {
             } else {
                 Ok(self.construct_tagged(tag, ordinary_fields, &fields))
             }
-        }
-    }
-
-    pub fn can_unpack_owned(
-        &self,
-        candidate: FlatVal,
-        detach_reuse: bool,
-        dsts: &[(usize, usize)],
-    ) -> bool {
-        if detach_reuse && !self.reuse_enabled {
-            return false;
-        }
-        let Ok(ptr) = self.check_ptr(candidate) else {
-            return false;
-        };
-        let w0 = self.word0(ptr);
-        let kind = word0_kind(w0);
-        if (kind == OBJ_AGGREGATE && detach_reuse)
-            || (kind != OBJ_AGGREGATE && kind != OBJ_TAGGED)
-            || (kind == OBJ_TAGGED && word0_refcount(w0) != 1)
-        {
-            return false;
-        }
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
-            let tag = TagId::from_raw(word1_aux_id(self.word1(ptr)));
-            let ord = word1_meta(self.word1(ptr)) as usize;
-            let len = word0_slot_count(w0) as usize;
-            tagged_boundary(tag.as_str(), ord, len).is_ok()
-                && dsts.iter().all(|&(f, _)| {
-                    f < ord
-                        && f < len
-                        && self
-                            .admit_ordinary(FlatVal::from_raw(
-                                self.words[ptr as usize + HEADER_WORDS + f],
-                            ))
-                            .is_ok()
-                })
-        } else {
-            match self.cold_get(word1_aux_id(self.word1(ptr))) {
-                Some(
-                    ColdObject::LargeTagged {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    }
-                    | ColdObject::LargeAggregate {
-                        tag,
-                        ordinary_fields,
-                        fields,
-                    },
-                ) => {
-                    tagged_boundary(tag.as_str(), *ordinary_fields, fields.len()).is_ok()
-                        && dsts.iter().all(|&(f, _)| {
-                            f < *ordinary_fields
-                                && fields
-                                    .get(f)
-                                    .is_some_and(|&v| self.admit_ordinary(v).is_ok())
-                        })
-                }
-                _ => false,
-            }
-        }
-    }
-
-    pub fn unpack_owned_tagged(
-        &mut self,
-        candidate: FlatVal,
-        detach_reuse: bool,
-        dsts: &[(usize, usize)],
-    ) -> Result<(Vec<FlatVal>, Option<FlatVal>), Error> {
-        let ptr = self.check_ptr(candidate)?;
-        let w0 = self.word0(ptr);
-        let w1 = self.word1(ptr);
-        let kind = word0_kind(w0);
-        if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-            let cold_idx = word1_aux_id(w1);
-            let extracted = match self.cold_get_mut(cold_idx) {
-                Some(
-                    ColdObject::LargeTagged { fields, .. }
-                    | ColdObject::LargeAggregate { fields, .. },
-                ) => dsts
-                    .iter()
-                    .map(|&(f, _)| mem::replace(&mut fields[f], FlatVal::UNIT))
-                    .collect(),
-                _ => return Err(Error::ExpectedObject),
-            };
-            self.drop_val(candidate)?;
-            return Ok((extracted, None));
-        }
-        let sc = word0_slot_count(w0) as usize;
-        let extracted: Vec<FlatVal> = dsts
-            .iter()
-            .map(|&(f, _)| {
-                let v = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS + f]);
-                self.words[ptr as usize + HEADER_WORDS + f] = FlatVal::UNIT.raw();
-                v
-            })
-            .collect();
-        if kind == OBJ_TAGGED && detach_reuse {
-            let mut rest = Vec::new();
-            for i in 0..sc {
-                let v = FlatVal::from_raw(self.words[ptr as usize + HEADER_WORDS + i]);
-                if v.is_ptr() {
-                    rest.push(v);
-                }
-                self.words[ptr as usize + HEADER_WORDS + i] = FlatVal::UNIT.raw();
-            }
-            let cap = word1_cap_words(w1);
-            let layout_flag = word0_flags(w0) & OBJ_FLAG_HAS_LAYOUT;
-            let gen14 = self.stamp_gen(ptr);
-            self.words[ptr as usize] = pack_word0(OBJ_REUSE_TOKEN, layout_flag, 0, 1);
-            self.words[ptr as usize + 1] = pack_word1(0, cap, 0);
-            self.drop_values(rest)?;
-            Ok((extracted, Some(FlatVal::ptr(ptr, gen14))))
-        } else {
-            self.drop_val(candidate)?;
-            Ok((extracted, None))
         }
     }
 

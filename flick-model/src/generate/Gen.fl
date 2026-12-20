@@ -24,7 +24,7 @@ type Handle (s : Region)
 open_scoped : String ->{Scope s} Handle s
 foreign effect open_scoped from "./res.mjs" "open"
 
-use : Handle s ->{} Unit
+use : Handle s ->{IO} Unit
 foreign effect use from "./res.mjs" "use"
   retention call
 
@@ -33,7 +33,7 @@ foreign effect use from "./res.mjs" "use"
 service Within (s : Region) =
   get : Unit ->{} Handle s
 
-touch : Unit ->{Within s} Unit
+touch : Unit ->{IO, Within s} Unit
 let touch _ = use (Within.get ())
 
 // A service with a type parameter, provided and asked at one instance.
@@ -43,21 +43,21 @@ service Box a =
 // Data that stores only its parameter, and data that hides what it holds.
 type Wrapper s = Wrapper (Handle s)
 
-opaque type Sealed = Sealed (Unit ->{} Unit)
+opaque type Sealed = Sealed (Unit ->{IO} Unit)
 
 type error Leaked a = Leaked a
 
 // An object without a region, which `Resource.acquire_release` gives one.
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./res.mjs" "raw"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./res.mjs" "close"
   retention call
 
-use_conn : Raw^c ->{} Unit
+use_conn : Raw^c ->{IO} Unit
 foreign effect use_conn from "./res.mjs" "use"
   retention call
 
@@ -78,7 +78,7 @@ foreign pure is_point from "./shapes.mjs" "isPoint"
 shape_of : JsValue -> Shape
 foreign pure shape_of from "./shapes.mjs" "shape"
 
-shape_name : Shape ->{} String
+shape_name : Shape ->{IO} String
 foreign effect shape_name from "./shapes.mjs" "name"
 
 // Classes the programs call methods of: a superclass, an instance on an

@@ -246,10 +246,10 @@ fn a_task_argument_is_checked_at_its_rank_two_owner_before_lexical_defaulting() 
 acquire : Unit ->{Scope s} Unit
 foreign effect acquire from "./unknown.mjs" "acquire"
   retention owner
-consume : (forall t. Eff {Scope t} none Unit)^c ->{} Unit
+consume : (forall t. Eff {Scope t} none Unit)^c ->{IO} Unit
 foreign consume from "./unknown.mjs" "consume"
   retention call
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () = scope s {
   consume (task { acquire () })
 }

@@ -1,0 +1,12 @@
+module App.Main exposing (summary)
+
+import App.Domain.{
+  Accounts,
+  Articles as Art exposing (Article(..), title),
+  Sub.Comments,
+}
+
+summary : String
+let summary =
+  let a = Art.Article "ok"
+  title a ++ show (Accounts.id + Comments.count)

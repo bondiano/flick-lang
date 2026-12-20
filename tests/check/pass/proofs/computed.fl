@@ -33,10 +33,10 @@ proof scalars where same_type (Spelled (SymbolChars "🙂ё")) (Spelled ['🙂',
 // rows and records: the kernel's own operations, and one form for two rows
 // with the same elements
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type error Timeout = Timeout
 

@@ -128,8 +128,8 @@ impl Checker<'_> {
             let row = match take_fails(self.ty(item, kind, free), &mut fails) {
                 // `none` in braces: what a fix adds replaces it there
                 Type::Row(mut r) => {
-                    if let Some((span, Shape::None)) = r.written.0 {
-                        r.written = Written(Some((span, Shape::NoneInBraces)));
+                    if let Some((span, Shape::None)) = r.written.get() {
+                        r.written = Written::some(span, Shape::NoneInBraces);
                     }
                     Type::Row(r)
                 }
@@ -149,6 +149,7 @@ impl Checker<'_> {
         };
         let mut entries: Vec<(Elem, Type)> = Vec::new();
         let mut named = Vec::new();
+        let mut had_error = false;
         // with a set the row needs no `;`: the first fix that adds `...` takes it away
         let mut needless_semi = self.needless_semi(node);
         for item in items {
@@ -184,6 +185,10 @@ impl Checker<'_> {
                 fails.push(failed);
                 continue;
             }
+            if ty == Type::Error {
+                had_error = true;
+                continue;
+            }
             let Some(label) = self.element_label(&ty, kind, item) else {
                 continue;
             };
@@ -214,7 +219,8 @@ impl Checker<'_> {
         let tail = tail
             .and_then(|t| t.nodes().next())
             .and_then(|t| self.row_tail(t))
-            .map(|t| Box::new(self.ty(t, kind, free)));
+            .map(|t| Box::new(self.ty(t, kind, free)))
+            .or_else(|| had_error.then(|| Box::new(Type::Error)));
         Row::sort_entries(&mut entries);
         let row = Type::Row(Row {
             entries,

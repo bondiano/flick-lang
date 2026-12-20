@@ -7,7 +7,7 @@ module Jobs.Jobs exposing (..)
 import Row exposing (None)
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 type error Missing = Missing String
   deriving Eq, Show

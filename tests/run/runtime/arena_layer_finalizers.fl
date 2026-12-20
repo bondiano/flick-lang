@@ -6,9 +6,9 @@ import Host
 import Platform
 
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 
-acquire : Unit ->{Scope s} Arena.Value s String
+acquire : Unit ->{IO, Scope s} Arena.Value s String
 let acquire () =
   let arena = Arena.make ()
   let value = Arena.alloc arena "kept"
@@ -17,7 +17,7 @@ let acquire () =
   Scope.add_finalizer (task { Host.raw_stdout_line ("final " ++ Arena.get value) })
   value
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () = scope {
   let layer = Layer.succeed Read { read = fun () -> "unused" }
   let value = Layer.run layer acquire

@@ -44,7 +44,7 @@ let rewrite_artifact artifact =
     | Some "js" -> "// pairs\n" ++ artifact.contents
     | Some "map" -> shift_map artifact.contents
     | _ -> artifact.contents
-  { path = artifact.path; contents = contents }
+  { path = artifact.path; contents }
 
 emit : List B.Artifact -> Result (List B.Diagnostic) (List B.Artifact)
 let emit artifacts = Ok (List.map rewrite_artifact artifacts)

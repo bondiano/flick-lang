@@ -7,7 +7,7 @@ import Host
 import Platform
 import Ref
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () = scope {
   let read = Ref.make (fun () -> Platform.stdout_line "unset")
   Scope.add_finalizer (task { (Ref.get read) () })

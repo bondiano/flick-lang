@@ -9,7 +9,7 @@ open_rows : a ->{Users, Log | r; NotFound | e} b
 
 unions : Eff (r1 + r2) (e1 + e2) a -> Layer none none {Clock}
 
-pure_runtime : Unit ->{} Unit
+pure_runtime : Unit -> Unit
 
 services_only : Unit ->{Async, Log} Unit
 

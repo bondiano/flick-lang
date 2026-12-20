@@ -546,7 +546,7 @@ instance Monad (Eff r e) =
 instance Awaitable (Eff r e a) r e a =
   let await = await_eff
 
-instance Awaitable (Lazy r e a) r e a =
+instance Awaitable (Lazy r e a) {State | r} e a =
   let await = lazy_force
 
 instance Alternative Option =
@@ -589,3 +589,51 @@ instance Show SchemaError =
   let show x =
     match x with
     | SchemaError issues -> "SchemaError " ++ show issues
+
+instance Default Unit =
+  let default = ()
+
+instance Default Bool =
+  let default = false
+
+instance Default Int =
+  let default = 0
+
+instance Default Float =
+  let default = 0.0
+
+instance Default BigInt =
+  let default = 0n
+
+instance Default Int8 =
+  let default = 0
+
+instance Default Int16 =
+  let default = 0
+
+instance Default Int64 =
+  let default = 0
+
+instance Default UInt8 =
+  let default = 0
+
+instance Default UInt16 =
+  let default = 0
+
+instance Default UInt32 =
+  let default = 0
+
+instance Default UInt64 =
+  let default = 0
+
+instance Default Float32 =
+  let default = 0.0
+
+instance Default String =
+  let default = ""
+
+instance Default (List a) =
+  let default = []
+
+instance Default (Option a) =
+  let default = None

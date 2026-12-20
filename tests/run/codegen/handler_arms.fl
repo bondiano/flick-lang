@@ -9,20 +9,20 @@ import Host
 import Platform
 
 effect Ask =
-  ask : Int ->{} Int
+  ask : Int -> Int
 
 effect Throw =
-  abort throw : forall b. String ->{} b
+  abort throw : forall b. String -> b
 
 effect Log =
-  log : forall a. Show a => a ->{} Unit
+  log : forall a. Show a => a -> Unit
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Render =
-  render : Show a => a ->{} String
-  pair : (Show a, Show b) => a -> b ->{} String
+  render : Show a => a -> String
+  pair : (Show a, Show b) => a -> b -> String
 
 type error Oops = Oops String
 
@@ -31,7 +31,7 @@ let say = Platform.stdout_line
 
 /// An error arm and an operation arm in one handler; `return` doubles the
 /// body's value, not the error arm's.
-both : (Unit ->{Ask; Oops} Int) ->{} Int
+both : (Unit ->{Ask; Oops} Int) -> Int
 let both body =
   try body () with
   | Ask.ask n -> n + 1

@@ -196,6 +196,7 @@ pub(super) fn dispatch_guarded<E: ReplEngine>(engine: &mut E, request: WorkerReq
         | WorkerRequest::RestoreLostLetBang { .. }
         | WorkerRequest::LostBindingNames { .. }
         | WorkerRequest::RenderSavedModule { .. }
+        | WorkerRequest::Promote { .. }
         | WorkerRequest::PhraseSource { .. }
         | WorkerRequest::LastDiagnostics { .. }
         | WorkerRequest::CompletePending { .. }

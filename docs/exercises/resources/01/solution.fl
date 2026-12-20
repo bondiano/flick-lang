@@ -8,7 +8,7 @@ import Ref
 label : String -> String
 let label name = "[\{name}]"
 
-note : Ref (List String) -> String ->{} Unit
+note : Ref (List String) -> String -> Unit
 let note log line = Ref.update log (++ [line])
 
 open_res : Ref (List String) -> String ->{Scope s} String

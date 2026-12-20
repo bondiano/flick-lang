@@ -2,11 +2,17 @@
 title: "FLICK-T004"
 ---
 
-Every top-level function has its full signature right above its `let`, also a
-function obtained by partial application; a recursive local function has one
-too. Another local function may omit it, and an instance method takes the one of
-its class. The signature states every argument type, the result and the effect
-of each arrow; the body is checked against it.
+Exported functions, entry points (`main`, `tests`), `foreign` declarations, and
+functions with `@native` overrides must carry a full signature right above
+their `let`, including functions obtained by partial application. Under the
+default `[lint] require-signatures = "exported"`, private top-level functions
+and local `let rec` bindings may omit their signature and have their type
+inferred (except when GADT refinement requires `FLICK-T057` or polymorphic
+recursion requires an explicit `forall` under `FLICK-T015`). Setting
+`[lint] require-signatures = "all"` in `flick.toml` requires signatures on
+every top-level function and local `let rec` as well. Instance methods take
+their signature from the class. The signature states every argument type, the
+result and the effect of each arrow; the body is checked against it.
 
 ```flick
 greet : String -> String -> String

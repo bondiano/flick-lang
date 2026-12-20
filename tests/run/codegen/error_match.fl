@@ -36,13 +36,13 @@ let fetch n =
   else
     "found"
 
-described : Int ->{} String
+described : Int -> String
 let described n =
   try fetch n with
   | e -> describe e ++ ", " ++ brief e
 
 // the arms tell the errors of `e`
-origin : Int ->{} String
+origin : Int -> String
 let origin n =
   try fetch n with
   | e ->
@@ -52,7 +52,7 @@ let origin n =
     | Conflict _ -> "conflict"
 
 // the arms of a `try` test errors of every type as well
-caught : Int ->{} String
+caught : Int -> String
 let caught n =
   try fetch n with
   | Rpc.ServeError why -> "caught rpc: " ++ why

@@ -29,10 +29,10 @@ let defect_tag ex =
     )
     ex
 
-check_self_force : Unit ->{Host.Console, Async} Unit
+check_self_force : Unit ->{State, Host.Console, Async} Unit
 let check_self_force () =
   let self_runs = Ref.make 0
-  let self_ref : Ref (Option (Lazy {Async} none Int)) = Ref.make None
+  let self_ref : Ref (Option (Lazy {State, Async} none Int)) = Ref.make None
   let self_task = task {
     Ref.set self_runs (Ref.get self_runs + 1)
     match Ref.get self_ref with
@@ -45,7 +45,7 @@ let check_self_force () =
   let s2 = Effect.exit (task { await self_cell })
   Platform.stdout_line "self: \{defect_tag s1} / \{defect_tag s2}, runs: \{Ref.get self_runs}"
 
-check_die : Unit ->{Host.Console, Async} Unit
+check_die : Unit ->{State, Host.Console, Async} Unit
 let check_die () =
   let die_runs = Ref.make 0
   let die_task = task {
@@ -57,7 +57,7 @@ let check_die () =
   let d2 = Effect.exit (task { await die_cell })
   Platform.stdout_line "die: \{defect_tag d1} / \{defect_tag d2}, runs: \{Ref.get die_runs}"
 
-check_interrupt : Unit ->{Host.Console, Async} Unit
+check_interrupt : Unit ->{State, Host.Console, Async} Unit
 let check_interrupt () =
   let started : Deferred.Deferred none Unit = Deferred.make ()
   let gate : Deferred.Deferred none Unit = Deferred.make ()
@@ -82,7 +82,7 @@ let check_interrupt () =
   let after2 = await int_cell
   Platform.stdout_line "interrupt: \{show cut} / \{after1} / \{after2}, runs: \{Ref.get int_runs}"
 
-check_escaping : Unit ->{Host.Console, Async} Unit
+check_escaping : Unit ->{State, Host.Console, Async} Unit
 let check_escaping () =
   let shared_runs = Ref.make 0
   let shared = lazy {
@@ -112,7 +112,7 @@ let check_escaping () =
   let r_part = "record: \{r1} \{r2} (\{Ref.get record_runs})"
   Platform.stdout_line "\{s_part}, \{c_part}, \{r_part}"
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   check_self_force ()
   check_die ()

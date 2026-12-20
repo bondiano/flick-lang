@@ -103,7 +103,7 @@ type alias Changes = { edits : List Ir.Patch; new_type : Bool }
 
 visit_module : Ir.Snapshot -> Changes -> Ir.ModuleId -> C.Node -> Changes
 let visit_module snapshot acc _ module_ =
-  let values = { instances = false; snapshot = snapshot; module_ = module_ }
+  let values = { instances = false; snapshot; module_ }
   let s = Ir.fold_bodies { ...values; instances = true } (shout snapshot) zero
   let moved = if s.moved then change_field snapshot module_ "package" (C.string "elsewhere") else []
   let empty_exports = [162] ++ C.string "values" ++ [128] ++ C.string "reexports" ++ [128]
@@ -114,14 +114,14 @@ let visit_module snapshot acc _ module_ =
       []
   let edits = s.edits ++ moved ++ hidden ++ acc.edits
   match s.corrupt with
-  | Clean -> { ...acc; edits = edits }
+  | Clean -> { ...acc; edits }
   | Operand -> {
     ...acc
     edits = Ir.fold_bodies values (corrupt_operands snapshot) edits
   }
   | Arguments ->
     match snapshot.types with
-    | None -> { ...acc; edits = edits }
+    | None -> { ...acc; edits }
     | Some types ->
       let known = string_type snapshot
       let id = Option.with_default types.count known

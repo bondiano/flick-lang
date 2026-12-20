@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T109"
-source_hash: "194475d8ddf9f765"
+source_hash: "b104bfa3aed44bff"
 ---
 
 Чтение поля из изменяемого или разделяемого хранилища оставляет значение внутри
@@ -12,7 +12,7 @@ module App.StorageRead exposing (..)
 
 affine type Lease = Lease Int
 
-bad : Unit ->{} Lease
+bad : Unit ->{State} Lease
 let bad () =
   let box : Owned { mut lease : Lease } = { lease = Lease 1 }
   box.lease
@@ -24,7 +24,7 @@ let bad () =
 ```flick
 module App.StorageRead exposing (..)
 
-good : Unit ->{} Int
+good : Unit ->{State} Int
 let good () =
   let box : Owned { mut count : Int } = { count = 1 }
   box.count

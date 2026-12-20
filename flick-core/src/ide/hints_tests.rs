@@ -288,3 +288,71 @@ fn signature_help_reads_a_left_pipe_as_the_call() {
     let help = (ide.signature_help(file, f.at("App.Main", "1\n", 0))).expect("help");
     assert_eq!(help.active, 0);
 }
+
+#[test]
+fn signature_help_hover_and_tokens_preserve_named_parameters() {
+    let text = "module App.Main exposing (..)\n\
+                contains : (needle : String) -> (haystack : String) -> Bool\n\
+                let contains needle haystack = needle == haystack\n\
+                render : Show a => (value : a) -> String\n\
+                let render x = show x\n\
+                check_it : Bool\n\
+                let check_it = contains \"a\" \"b\"\n\
+                shown : String\n\
+                let shown = render 42\n";
+    let f = fixture_of(&[("src/App/Main.fl", text)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+
+    let help = ide
+        .signature_help(file, f.at("App.Main", "\"b\"", 0))
+        .expect("named signature help");
+    assert_eq!(
+        help.label,
+        "contains : (needle : String) -> (haystack : String) -> Bool"
+    );
+    assert_eq!(help.active, 1);
+    assert_eq!(help.params.len(), 2);
+    let (s0, e0) = help.params[0];
+    let (s1, e1) = help.params[1];
+    assert_eq!(&help.label[s0 as usize..e0 as usize], "(needle : String)");
+    assert_eq!(&help.label[s1 as usize..e1 as usize], "(haystack : String)");
+
+    let constrained = ide
+        .signature_help(file, f.at("App.Main", "42", 0))
+        .expect("constrained named signature help");
+    assert_eq!(constrained.params.len(), 1);
+    let (sc, ec) = constrained.params[0];
+    assert_eq!(
+        &constrained.label[sc as usize..ec as usize],
+        "(value : Int)"
+    );
+
+    let call = f.at("App.Main", "contains \"a\"", 0);
+    let hover = ide.hover(file, call).expect("hover on named-param call");
+    assert!(
+        hover
+            .0
+            .contains("(needle : String) -> (haystack : String) -> Bool"),
+        "unexpected hover: {}",
+        hover.0
+    );
+
+    let needle_at = f.at("App.Main", "needle :", 0);
+    let haystack_at = f.at("App.Main", "haystack :", 0);
+    let tokens = ide.semantic_tokens(file);
+    assert_eq!(
+        tokens
+            .iter()
+            .find(|t| t.0 == needle_at)
+            .map(|t| TOKEN_TYPES[t.2 as usize]),
+        Some("parameter")
+    );
+    assert_eq!(
+        tokens
+            .iter()
+            .find(|t| t.0 == haystack_at)
+            .map(|t| TOKEN_TYPES[t.2 as usize]),
+        Some("parameter")
+    );
+}

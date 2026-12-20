@@ -71,7 +71,7 @@ let serve_socket _ =
   let id = Option.with_default "?" (Http.Router.param "id")
   Http.ServerResponse.websocket (socket id)
 
-plain : ServerRequest ->{} ServerResponse
+plain : ServerRequest -> ServerResponse
 let plain _ = Http.ServerResponse.text "plain" Http.ServerResponse.defaults
 
 /// The token the middleware asks for, and 401 for anything else: a refused
@@ -88,7 +88,7 @@ let with_token next request =
 
 /// The handler of the server's routes.
 app :
-  Unit ->{}
+  Unit ->{Alloc}
   (ServerRequest ->{Async; Http.WebSocket.WebSocketError, Http.ServerError.HttpServerError}
     ServerResponse)
 let app () =
@@ -106,7 +106,7 @@ let base scheme server =
 
 /// The server's answers, printed as the client sees them.
 exchange :
-  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Http.ServerError.HttpServerError}
+  Unit ->{Alloc, Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Http.ServerError.HttpServerError}
   Unit
 let exchange () = scope s {
   let server = Http.Server.serve options (app ())
@@ -130,7 +130,7 @@ let exchange () = scope s {
   say ("client closes " ++ receive other)
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () = provide Http.Server.layer_services {
   try exchange () with
   | Http.ServerError.ServeError message -> say ("serve failed " ++ message)

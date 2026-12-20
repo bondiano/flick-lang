@@ -6,12 +6,12 @@ import Host
 import Platform
 
 effect PairOps =
-  left : Unit ->{} Int
-  right : Unit ->{} Int
+  left : Unit -> Int
+  right : Unit -> Int
 
 effect Curried =
-  add : Int -> Int ->{} Int
-  other : Unit ->{} Int
+  add : Int -> Int -> Int
+  other : Unit -> Int
 
 main : Unit ->{Host.Console} Unit
 let main () =

@@ -265,6 +265,7 @@ impl Checker<'_> {
             param,
             effects,
             result,
+            ..
         } = self.whnf(function)
         else {
             return None;

@@ -344,7 +344,7 @@ let within n xs =
 
 /// `[xs[at 0], …, xs[at (n - 1)]]`, each index one of `xs`: the Flick body
 /// of the functions that copy elements by their position.
-picked : Int -> (Int -> Int) -> List a -> List a
+picked : Int -> (Int -> Int)^c -> List a -> List a
 let picked n at xs =
   match xs with
   | [] -> []

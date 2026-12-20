@@ -3,21 +3,21 @@ module App.ArenaHolding exposing (..)
 
 import Arena
 
-held_closure : Unit ->{} (Unit ->{} Unit)
+held_closure : Unit ->{Alloc} (Unit -> Unit)
 let held_closure () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "kept"
   fun () -> ignore view
 }
 
-held_task : Unit ->{} Eff {} none Unit
+held_task : Unit ->{Alloc} Eff {} none Unit
 let held_task () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "kept"
   task { ignore view }
 }
 
-used_inside : Unit ->{} String
+used_inside : Unit ->{State} String
 let used_inside () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena "copied out"

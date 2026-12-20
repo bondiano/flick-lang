@@ -250,10 +250,10 @@ fn can_defer_borrow(
         && !matches!(
             value,
             Operation::Project {
-                rep: ValueRep::Aggregate,
+                rep: ValueRep::Aggregate | ValueRep::CStruct(_),
                 ..
             } | Operation::Match {
-                rep: ValueRep::Aggregate,
+                rep: ValueRep::Aggregate | ValueRep::CStruct(_),
                 ..
             } | Operation::UnboxBorrow { .. }
         )
@@ -275,12 +275,12 @@ fn can_defer_borrow(
 fn record_aggregate_borrow(value: &Operation, aggregates: &mut BTreeSet<Local>) {
     if let Operation::Project {
         object,
-        rep: ValueRep::Aggregate,
+        rep: ValueRep::Aggregate | ValueRep::CStruct(_),
         ..
     }
     | Operation::Match {
         object,
-        rep: ValueRep::Aggregate,
+        rep: ValueRep::Aggregate | ValueRep::CStruct(_),
         ..
     } = value
     {
@@ -330,7 +330,7 @@ fn annotate(
                     block.instructions.get(index + 1),
                 )
         });
-        let result_is_aggregate = value.result_rep() == Some(ValueRep::Aggregate);
+        let result_is_aggregate = value.result_rep().is_some_and(|rep| !rep.is_cell());
         instructions.push(Instruction::Let {
             binding: *binding,
             value,

@@ -29,12 +29,12 @@ suite "quantified MonadTrans superclass" {
 
   test "add_shipping preserves capture qualifiers through stacked transformers" {
     let seen = Ref.make 0
-    base : Eff none none Int
+    base : Eff {State} none Int
     let base = task {
       Ref.set seen 2500
       Ref.get seen
     }
-    action : ReaderT String (ExceptT String (Eff none none)) Int
+    action : ReaderT String (ExceptT String (Eff {State} none)) Int
     let action = add_shipping 200 base
     let result = await (ExceptT.run (ReaderT.run action "us"))
     expect result |> to.equal (Ok 2700)

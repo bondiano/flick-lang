@@ -13,7 +13,7 @@ import Ref
 
 type error Oops = Oops
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 nap : Float ->{Async} Unit
@@ -23,14 +23,14 @@ let nap ms =
   | Err _ -> ()
 
 /// A lease of the pool's one item, in a scope that ends as `ending` does.
-lease : Pool.Pool s none Int -> String -> Eff {Async} e Unit ->{Async; e} Unit
+lease : Pool.Pool s none Int -> String -> Eff {Async} e Unit ->{IO, Async; e} Unit
 let lease pool name ending = scope {
   let item = Pool.get pool
   say (name ++ ": item " ++ show item)
   await ending
 }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () = scope owner {
   let count = Ref.make 0
   let pool =

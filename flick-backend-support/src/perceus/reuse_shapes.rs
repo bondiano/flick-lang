@@ -121,6 +121,7 @@ pub(crate) fn pattern_shape(pat: &Pat) -> CandidateShape {
             };
             iter.fold(first, CandidateShape::join)
         }
+        Pat::As(inner, _) => pattern_shape(inner),
     }
 }
 

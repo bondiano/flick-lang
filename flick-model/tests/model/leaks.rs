@@ -135,7 +135,7 @@ yes : Verdict Yes
 let yes = Verdict
 id_choose : Verdict b -> (Choose b a)^c -> (Choose b a)^c
 let id_choose _ x = x
-drop_cap : Verdict b -> (Choose b a)^c ->{} (Choose b a)^{}
+drop_cap : Verdict b -> (Choose b a)^c ->{IO} (Choose b a)^{}
 foreign effect drop_cap from "./stub.js" "dropCap"
   retention call
 leaked_choose : Path ->{Async, FileSystem; OpenError, ReadError} Choose Yes String

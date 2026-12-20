@@ -238,29 +238,6 @@ impl Machine<'_, '_> {
                     }
                     Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                 },
-                Instr::HamtGetBranch {
-                    dst,
-                    key,
-                    map,
-                    some_pc,
-                    none_pc,
-                    fallback_pc,
-                } => match self.exec_hamt_get_branch(
-                    base,
-                    *dst,
-                    *key,
-                    *map,
-                    *some_pc,
-                    *none_pc,
-                    *fallback_pc,
-                    Some(&mut sync),
-                ) {
-                    Ok(next_pc) => {
-                        pc = next_pc;
-                        continue;
-                    }
-                    Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
-                },
                 Instr::CompareOrdBranch {
                     left,
                     right,
@@ -282,6 +259,19 @@ impl Machine<'_, '_> {
                             }
                             Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                         }
+                    }
+                }
+                Instr::MatchBranch { .. }
+                | Instr::MatchFlag { .. }
+                | Instr::SwitchTag(_)
+                | Instr::UnpackOwned { .. }
+                | Instr::HamtGetBranch { .. } => {
+                    match self.exec_fast_match_op(base, code, pc, instr, &mut sync) {
+                        Ok(next_pc) => {
+                            pc = next_pc;
+                            continue;
+                        }
+                        Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
                     }
                 }
                 Instr::GuardInlined { callee, miss_pc } => {

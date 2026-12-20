@@ -420,8 +420,7 @@ fn globals_are_initialized_once_and_their_cache_is_explicitly_released() {
                 bind(
                     4,
                     Operation::Record {
-                        fields: vec![("left".into(), 2), ("right".into(), 3)],
-                    },
+                        fields: vec![("left".into(), 2), ("right".into(), 3)], rep: ValueRep::Cell },
                 ),
             ],
             4,

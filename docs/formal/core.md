@@ -1192,3 +1192,77 @@ Audit scope (issue #740): `flick-model` substitution evaluator and certificate e
   - `native/mod.rs` (`fields`) uses UTF-16 order to match `Record.labels`.
   - `cert/term.rs` & `cert/field.rs` (`needs_source_lets`, `record_let`) preserve source evaluation order via nested `.let_` bindings when elaborating out-of-order record literals containing non-value expressions into canonical `.rcons` spines.
 - **Scope boundary**: this audit establishes the property for the core calculus, Lean proofs, and `flick-model`; it is not a machine-checked proof of the Rust compiler or JS/Go runtimes, which are pinned separately by unit tests and e2e fixtures (`tests/run/codegen/record_{order,order_std,ffi}.fl`).
+
+## 6. Unified pure and empty-row stages (#2275 / ERGO-05)
+
+> **Contract change (superseding the separated `P` vs `R⟨none; none⟩` stages of §1–§4).**
+> This section fixes the unified-effect contract formalized in
+> `formal/Formal/UnifiedEffects/` and mirrored in `flick-model/src/types/unified.rs`.
+> Legacy `Formal/Rows.lean` and the existing compiler/model default stay in sync
+> until `#2279` (`ERGO-06`) transitions the checker, IR, backends, and standard
+> library together.
+
+### 6.1 Unified stage and sealed impurity hierarchy
+
+`Stage` collapses from a two-constructor sum (`P | R⟨ρ; ε⟩`) to a single record
+of service and error rows:
+
+```text
+φ ::= ⟨ρ; ε⟩
+P  ≜ ⟨none; none⟩             -- definitional identity: a ->{} b ≡ a -> b
+```
+
+The surface arrows `a -> b`, `a ->{} b`, and `a ->{none; none} b` denote the
+same type (`a -> b` is the canonical spelling). Higher-order functions
+polymorphic in `{r; e}` — such as `(a ->{r; e} b)^c -> List a ->{r; e} List b`
+— instantiate cleanly to pure `->` when `r = none, e = none`, without
+duplicating `foo` / `foo_effect` pairs.
+
+Ambient side effects that previously hid behind `R⟨none; none⟩` are tracked
+explicitly in `ServiceRow` by three sealed built-in services forming a linear
+sub-effect chain:
+
+```text
+Alloc ⊆ State ⊆ IO
+```
+
+- **Properties**: `Alloc`, `State`, and `IO` are sealed (`Detached`,
+  `NoControl`, cannot be user-`provide`d or masked away by `{-Alloc | r}` /
+  `{-State | r}` / `{-IO | r}`). Row normalization simplifies
+  `{Alloc, State} ≡ {State}`, `{State, IO} ≡ {IO}`, and `{Alloc, IO} ≡ {IO}`.
+  Root runners (`Main`) provide `IO` (hence also `State` and `Alloc`).
+- **Primitive assignments**:
+  - `Ref.make`, `lazy e`: require `{Alloc}`.
+  - `Ref.get`, `Ref.set`, `Ref.modify`, `await l` (`l : Lazy ρ ε a`): require
+    `{State}` (`await l` runs at `⟨{State} + ρ; ε⟩`).
+  - Unannotated `foreign` bindings: require `{IO}`; `foreign pure` uses `->`.
+  - `await t` (`t : Eff ρ ε a`): runs at `⟨ρ; ε⟩` (pure when `ρ = none, ε = none`).
+  - `try e with …`, `provide S impl body`, `scope s { … }`: pure when all
+    residual rows are `none`.
+  - `Layer.succeed`: accepts `ServiceImplIn ri r` for `ri ⊆ {IO}` and returns
+    `Layer ri none r`. Pure mock layers (`ri = none`) provide services in pure
+    code; `State`/`IO` layers require `{State}`/`{IO}` at the `provide` site,
+    preserving T2a.
+- **Region use-stage**: `Stage.use ⟨ρ; ε⟩ C = ⟨ρ + C; ε⟩` is uniform across all
+  stages and commutes unconditionally with row substitution (`Stage.use_subst`).
+
+### 6.2 Mechanized theorems (`formal/Formal/UnifiedEffects/`)
+
+Pinned in `formal/Formal/Axioms/UnifiedEffects.lean` (zero `sorry`, standard
+Lean axioms only):
+
+| Theorem | Module | Guarantee |
+| - | - | - |
+| `Stage.rt_empty_eq_pure`, `arrow_empty_eq_pure` | `Rows`, `Calculus` | `Stage.rt none none = Stage.pure` and `a ->{none; none} b = a -> b` by `rfl` |
+| `alloc_sub_state`, `state_sub_io`, `alloc_sub_io`, `norm_*` | `Rows` | `Alloc ⊆ State ⊆ IO` inclusion and row-union normalization |
+| `T1_progress`, `T1_preservation`, `T1_soundness` | `Progress`, `Preservation`, `Soundness` | Multi-step type and store safety under `RootsOk` and `RootsCovered` |
+| `T2a_purity` | `Soundness` | Closed `Stage.pure` terms take only `.pure` steps, leave `μ = []`, and never raise or hit lazy cycles |
+| `T2b_rows`, `no_state_in_alloc`, `no_io_in_state` | `Soundness` | Every `.alloc`/`.state`/`.io`/`.root S` step and terminal `.raise E` is declared in `φ` |
+| `T3_value_restriction`, `T3_store_safety` | `Soundness` | `Ref.make` and `lazy` require `Alloc` and cannot generalize in `letGen`; stores remain well-typed |
+| `poly_apply_pure_and_effectful` | `Witnesses` | Polymorphic `apply : ∀ a b r e. (a ->{r; e} b) -> a ->{r; e} b` works at both `Stage.pure` and `{State; E}` |
+| `pure_provide_and_try` | `Witnesses` | Discharged `provide`, `try`, and `await (task v)` type at `Stage.pure` and evaluate purely |
+| `layer_succeed_no_io_leak` | `Witnesses` | Pure mock layers provide at `Stage.pure`; `IO` layers are rejected at `Stage.pure` and `{State}` |
+| `local_state_passes_unified` | `Witnesses` | Unified `mut s` + `passes r` algebra: pure callback yields `[]`, local callback discharges to `[]`, `Alloc`/`State`/`IO` survive discharge |
+
+As throughout `formal/`, these theorems cover the core calculus, not the Rust
+compiler or JS/Go/VM runtimes.

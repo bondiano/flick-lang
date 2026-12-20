@@ -9,7 +9,7 @@ older : Person -> Person
 let older person = { ...person; age = person.age + 2 }
 
 birthday : Int -> Int
-let birthday age = (older { name = "Ada"; age = age }).age
+let birthday age = (older { name = "Ada"; age }).age
 
 main : Unit ->{Host.Console} Unit
 let main () = Platform.stdout_line (show (birthday 41))

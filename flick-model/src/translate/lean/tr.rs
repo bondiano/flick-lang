@@ -116,6 +116,7 @@ impl Tr {
                 param,
                 effects,
                 result,
+                ..
             } => self.arrow(param, effects.as_deref(), result, None, neg, held)?,
             // `(a, b, c)` is `tup (tup a b) c`, as `nest` of `Sugar`
             fc::Type::Tuple(ts) if ts.len() > 1 => {
@@ -158,6 +159,7 @@ impl Tr {
                         param,
                         effects,
                         result,
+                        ..
                     } => {
                         self.arrow(param, effects.as_deref(), result, Some(captures), neg, held)?
                     }

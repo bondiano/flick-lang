@@ -9,7 +9,7 @@ contract: `retention call` when the JS code keeps nothing past the call, or
 Without one, the compiler cannot tell how long the JS code holds the value.
 
 ```flick
-each : forall c a. (a ->{} Unit)^c -> (List a ->{} Unit)^c
+each : forall c a r. (a ->{r} Unit)^c -> (List a ->{IO | r} Unit)^c
 foreign each from "./each.js" "each"
   retention call
 ```

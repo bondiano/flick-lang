@@ -39,7 +39,7 @@ let odd = sql {
   select r.width
 }
 
-send : String -> String ->{} Unit
+send : String -> String ->{IO} Unit
 foreign effect send from "./send.js" "send"
 //~ FLICK-T039 @43:16-43:20 `send` takes 2 parameters, more than 1
 
@@ -60,4 +60,3 @@ let outer n =
 
 wrapped : Int -> Int -> Int
 let wrapped = (fun a b -> if a > b then a else b)
-//~ FLICK-T097 @62:15-62:50 is shorter with `(if _1 > _2 then _1 else _2)`

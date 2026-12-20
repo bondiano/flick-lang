@@ -189,7 +189,7 @@ impl Body {
                 }
             }
             E::Loop { condition, body } => self.emit_loop(genr, condition, body)?,
-            E::Box { expr, .. } | E::Unbox { expr, .. } => {
+            E::Box { expr, .. } | E::Unbox { expr, .. } | E::Lift(expr, _) => {
                 self.expr(genr, expr, tail)?;
                 return Ok(true);
             }

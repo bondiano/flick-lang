@@ -20,31 +20,31 @@ import Host
 
 /// All six live host services (`Console`, `Clock`, `Random`, `Environment`,
 /// `Arguments`, `Process`) backed by the VM's Rust host implementation.
-live : Layer none none Host.Live
+live : Layer {IO} none Host.Live
 let live = Host.live
 
 /// Live stdout/stderr console layer on `vm/native`.
-console : Layer none none {Host.Console}
+console : Layer {IO} none {Host.Console}
 let console = Host.console
 
 /// Live OS wall/monotonic clock layer on `vm/native`.
-clock : Layer none none {Host.Clock}
+clock : Layer {IO} none {Host.Clock}
 let clock = Host.clock
 
 /// Live OS randomness layer on `vm/native`.
-random : Layer none none {Host.Random}
+random : Layer {IO} none {Host.Random}
 let random = Host.random
 
 /// Live OS environment variables layer on `vm/native`.
-environment : Layer none none {Host.Environment}
+environment : Layer {IO} none {Host.Environment}
 let environment = Host.environment
 
 /// Live CLI arguments layer on `vm/native`.
-arguments : Layer none none {Host.Arguments}
+arguments : Layer {IO} none {Host.Arguments}
 let arguments = Host.arguments
 
 /// Live child-process spawning layer on `vm/native`.
-process : Layer none none {Host.Process}
+process : Layer {IO} none {Host.Process}
 let process = Host.process
 
 /// Live `File.FileSystem` layer backed by Rust `std::fs` with scoped handle cleanup.

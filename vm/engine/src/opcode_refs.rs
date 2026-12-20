@@ -140,6 +140,7 @@ impl Instr {
             Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
             Self::SeqNextBranch { .. } => InstrKind::SeqNextBranch,
             Self::HamtGetBranch { .. } => InstrKind::HamtGetBranch,
+            Self::SwitchTag(_) => InstrKind::SwitchTag,
         }
     }
 
@@ -285,6 +286,7 @@ impl Instr {
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
             | Self::HamtGetBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::UnpackOwned { .. }
@@ -437,6 +439,7 @@ impl Instr {
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
             | Self::HamtGetBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }
             | Self::GuardInlined { .. }

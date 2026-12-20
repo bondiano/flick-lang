@@ -10,7 +10,7 @@ import List
 import Ref
 
 /// Pure pipeline: range, map, filter, run_fold over 1 000 000 Ints.
-pure_part : Unit ->{} Int
+pure_part : Unit -> Int
 let pure_part () =
   Stream.range 1 1000000
   |> Stream.map (_ * 3 + 1)
@@ -18,7 +18,7 @@ let pure_part () =
   |> Stream.run_fold 0 (+)
 
 /// Effectful pipeline: map_effect touching a Ref over 200 000 Ints.
-effect_part : Unit ->{} Int
+effect_part : Unit ->{State} Int
 let effect_part () =
   let state : Ref Int = Ref.make 0
   Stream.range 1 200000
@@ -29,7 +29,7 @@ let effect_part () =
   |> Stream.run_fold 0 (+)
 
 /// Queue-backed stream: feed 100 000 Ints in batches of 256 through a Queue.
-queue_part : Unit ->{Async} Int
+queue_part : Unit ->{Async, State} Int
 let queue_part () =
   let q : Queue.Queue none Int = Queue.bounded 4096
   scope s {
@@ -40,7 +40,7 @@ let queue_part () =
         (task {
           let batch_size = 256
           let total = 100000
-          feed : Int ->{Async} Unit
+          feed : Int ->{Async, State} Unit
           let rec feed i =
             if i > total then
               ignore (Queue.end q)
@@ -53,7 +53,7 @@ let queue_part () =
     Stream.from_queue q |> Stream.run_fold 0 (+)
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let a = pure_part ()
   let b = effect_part ()

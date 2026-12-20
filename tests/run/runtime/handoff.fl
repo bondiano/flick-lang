@@ -22,10 +22,10 @@ let nap millis =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let answer : Deferred.Deferred none Float = Deferred.make ()
   let waiters = scope owner {

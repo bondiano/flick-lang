@@ -102,9 +102,16 @@ impl Checker<'_> {
                     .filter(|(l, _)| *l != label.as_str())
                     .cloned()
                     .collect();
+                let optional: Vec<Elem> = row
+                    .optional_slice()
+                    .iter()
+                    .filter(|l| *l != label.as_str())
+                    .cloned()
+                    .collect();
                 let removed = Type::Record(Row {
                     entries,
                     tail: row.tail.clone(),
+                    optional: Row::box_optional(optional),
                     ..Row::default()
                 });
                 self.result(c, out, &removed)
@@ -380,9 +387,12 @@ impl Checker<'_> {
             }
         }
         Row::sort_entries(&mut entries);
+        let mut optional = closed.optional_slice().to_vec();
+        optional.extend(open.optional_slice().iter().cloned());
         let union = Type::Record(Row {
             entries,
             tail: open.tail.clone(),
+            optional: Row::box_optional(optional),
             ..Row::default()
         });
         self.result(c, out, &union)

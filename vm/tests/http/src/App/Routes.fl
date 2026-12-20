@@ -72,14 +72,14 @@ let form request =
 boom : ServerRequest ->{; Boom} ServerResponse
 let boom _ = Fail.fail Boom
 
-done : Deferred.Deferred none Unit -> ServerRequest ->{Async} ServerResponse
+done : Deferred.Deferred none Unit -> ServerRequest ->{State, Async} ServerResponse
 let done gate _ =
   let _ = Deferred.succeed () gate
   Http.ServerResponse.text "scope released" ok
 
 app :
-  Deferred.Deferred none Unit ->{}
-  (ServerRequest ->{Async; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError, Boom}
+  Deferred.Deferred none Unit ->{Alloc}
+  (ServerRequest ->{State, Async; Http.ServerError.HttpServerError, SchemaError, Http.Body.HttpBodyError, Boom}
     ServerResponse)
 let app gate =
   Http.Router.router Http.Router.config [
@@ -96,7 +96,7 @@ let announce server =
 
 /// Serves until a request to `/close`, then closes the scope of the server.
 serve_until_closed :
-  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError}
+  Unit ->{IO, Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError}
   Unit
 let serve_until_closed () = scope s {
   let gate : Deferred.Deferred none Unit = Deferred.make ()
@@ -106,7 +106,7 @@ let serve_until_closed () = scope s {
 
 /// Fails its scope once a request to `/close` arrives.
 fail_after_serving :
-  Unit ->{Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Boom}
+  Unit ->{IO, Host.Console, Async, Http.Platform.HttpPlatform, Http.Etag.Generator; Http.ServerError.ServeError, Boom}
   Unit
 let fail_after_serving () = scope s {
   let gate : Deferred.Deferred none Unit = Deferred.make ()

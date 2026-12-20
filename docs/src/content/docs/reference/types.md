@@ -69,15 +69,21 @@ used without its argument and `Float String` are `FLICK-T002`.
 
 ## Signatures
 
-Every named function has its full signature right above its `let` (see [Direct effectful calls](../../spec/01-direct-calls/)): at
-the top level, and for a function made by partial application. A local function
-may omit it: its type is inferred and generalized as a lambda's is, so each use
-may give it other types. A recursive local function needs one.
-An instance method takes its signature from the class; repeating it is `FLICK-T059`.
-A top-level function without one is `FLICK-T004`, with the inferred type
-as a suggestion; types written in the `let` header are `FLICK-T005`; a
-signature without the definition right below it is `FLICK-T006`. Values that
-are not functions need no signature, and a local `let x : T = …` is a hint.
+By default (`[lint] require-signatures = "exported"`), exported functions,
+entry points (`main`, `tests`), `foreign` declarations, and functions with
+`@native` overrides must carry a full signature right above their `let` (see
+[Direct effectful calls](../../spec/01-direct-calls/)), including functions
+made by partial application. Private top-level functions and local functions
+(including local `let rec`) may omit it: their types and stages are inferred
+and generalized, while GADT refinement (`FLICK-T057`) and polymorphic
+recursion (`FLICK-T015`) still require an explicit signature. Setting
+`[lint] require-signatures = "all"` in `flick.toml` requires signatures on
+every top-level function and local `let rec`. An instance method takes its
+signature from the class; repeating it is `FLICK-T059`. A function missing a
+required signature is `FLICK-T004`, with the inferred type as a suggestion;
+types written in the `let` header are `FLICK-T005`; a signature without the
+definition right below it is `FLICK-T006`. Values that are not functions need
+no signature, and a local `let x : T = …` is a hint.
 
 `todo` can stand for a whole signature or part of one while editing. It is an
 error until replaced, so checking and building cannot succeed with it. The
@@ -110,10 +116,14 @@ let swap (a, b) = (b, a)
 
 ## Functions and higher rank
 
-`a -> b`, `a ->{r; e} b` and `a ->{} b` are three different types; an empty
-row never makes a runtime arrow pure (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
-type it is checked against. Which rows a body's calls need, and where a
-runtime call may run at all, is the subject of [effects.md](../effects/).
+`a -> b` and `a ->{} b` (`a ->{none; none} b`) are the same pure function type
+(`flick fmt` canonicalizes empty rows to `a -> b`), while `a ->{r; e} b` with
+any non-empty service or error row (including the sealed built-in hierarchy
+`Alloc ⊆ State ⊆ IO`) is an effectful arrow (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
+type it is checked against. Which rows a body's calls need, and where an
+effectful call may run at all, is the subject of [effects.md](../effects/).
+
+Any arrow parameter may carry an optional documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff r e a) -> R`, or `erased (proof : Eq a b) -> a -> b`. Parameter names are purely documentary — `(needle : String) -> Bool` and `String -> Bool` are identical types for type checking, unification, canonical identity, and `.iface` fingerprints — and are surfaced in editor hover, signature help, and generated TypeScript `.d.ts` declarations. A named parameter `(name : T)` outside the left-hand side of a function arrow is `FLICK-T002`.
 
 A `forall` may appear inside a signature's type. Checking then flows from the
 signature into the argument, so one callback can be used at several types:
@@ -151,8 +161,53 @@ the field declaration.
 type alias Counters = { title : String; mut count : Int; atomic requests : Int }
 ```
 
+An immutable field declaration may mark the field optional with `field? : T`:
+
+```flick
+type alias Filter = {
+  slug? : String
+  tag? : String
+  limit : Int
+}
+
+by_slug : Filter
+let by_slug = { slug = Some "hello"; limit = 20 }
+```
+
+The underlying type and runtime representation of `field? : T` is `Option T`,
+so reading `r.field` or `.field` produces `Option T` and explicit values in
+literals or updates remain `Option T` (`Some v` or `None`, never auto-boxed).
+When a record literal or closed record spread is checked against an expected
+record type with optional fields, any omitted optional field synthesizes
+`None` while present fields evaluate in source order; omitting a required field
+is still a type error. In unification and value passing, `{ a : Int; b? : String }`
+and `{ a : Int; b : Option String }` are mutually compatible, while optionality
+governs omitted-field synthesis, `.iface` round-trips, and canonical type
+identity (`flick:type:v1`). Optionality cannot be combined with `mut` or
+`atomic` (`FLICK-S007`); `{ atomic? : Bool }` declares an ordinary optional
+field named `atomic`. In open rows (`{ a : Int; b? : String | r }`) and row
+operations, `Record.HasField` sees `Option T`; `Record.Overlay`, `Record.Remove`,
+`Record.UnionDisjoint`, `Row.FilterKeys`, and `Row.RenameKeys` preserve
+optionality on kept or renamed fields (the rightmost entry decides in
+`Overlay`), `Row.Labels` includes optional labels, and `Row.MapTypes` maps the
+`Option T` field type to required mapped fields. TypeScript `.d.ts` files
+project `field? : T` as `readonly field: $Option.Option<T>` because the runtime
+value is always an `Option`, never `undefined`.
+
 `{ ...r; f = v }` copies the fields of `r` and then adds or replaces `f`,
-including its type. Multiple spreads may appear anywhere; the rightmost entry
+including its type. Dotted paths such as `{ ...state; user.address.city = "London" }`
+update nested immutable records directly, evaluating `state` once, evaluating
+right-hand values once in source order, and merging sibling paths that share a
+prefix (`{ ...state; user.name = "Ada"; user.age = 30 }`) into a single rebuild
+of `state.user`. A dotted path requires a preceding `...base` spread and
+non-storage structural record intermediate fields (`FLICK-T003`); duplicate
+paths and overlapping parent/child paths are rejected (`FLICK-T014`). A plain
+identifier without `= value` puns the field with
+the binding of the same name: `{ name; email }` means `{ name = name; email = email }`,
+and `{ ...r; name; tab = 1 }` mixes punned and explicit fields (`flick fmt`
+canonicalizes bare `{ x = x }` to `{ x }`). Reserved record-label keywords
+such as `catch` and `orelse` cannot be punned (`FLICK-S007`) and require
+`label = value`. Multiple spreads may appear anywhere; the rightmost entry
 for a label wins. A label explicitly written twice in a literal, or repeated
 in a record type or pattern, is `FLICK-T014`. Entries evaluate once in source
 order, including values that a later entry overwrites. Generic spread uses

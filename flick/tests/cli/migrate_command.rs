@@ -1,7 +1,8 @@
-//! `flick migrate numbered-placeholders` and `flick migrate explicit-std`.
+//! `flick migrate numbered-placeholders`, `explicit-std`, and `unified-effects`.
 
 mod explicit_std;
 mod explicit_std_errors;
+mod unified_effects;
 
 use std::path::{Path, PathBuf};
 use std::{fs, path};

@@ -25,6 +25,7 @@ fn contract_substitution_relabels_service_error_and_capture_rows_canonically() {
         Type::Var("Cap".into()),
     )]));
     let fn_ty = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(Type::con("Prelude", "Unit")),
         effects: Some(Box::new(Effects::new(row_before, err_row))),
         result: Box::new(Type::Captured {

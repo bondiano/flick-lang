@@ -128,8 +128,9 @@ theorem op_project (_htr : translate p = .ok bp)
 
 theorem op_record (_htr : translate p = .ok bp)
     (hc : OpCtx p bp s b f g rest grest T T1 x y) {fields : List (Nat × Local)}
-    (htrans : transOp p (.record fields) y T site = .ok (bi, T1, site')) :
-    ActRel p bp (stepOp p s f rest x (.record fields)) (stepInstr bp b g grest bi) := by
+    {rep : ValueRep}
+    (htrans : transOp p (.record fields rep) y T site = .ok (bi, T1, site')) :
+    ActRel p bp (stepOp p s f rest x (.record fields rep)) (stepInstr bp b g grest bi) := by
   simp only [transOp, bind_eq_ok, pure, Except.pure, Except.ok.injEq] at htrans
   obtain ⟨⟨fs, T2⟩, h1, h⟩ := htrans
   simp only [Prod.mk.injEq] at h

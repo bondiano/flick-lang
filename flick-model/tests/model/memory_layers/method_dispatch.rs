@@ -10,8 +10,7 @@ fn provider_method_keeps_intervening_caller_handler_active() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("get".into(), 1)],
-                    },
+                        fields: vec![("get".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 2),
@@ -46,8 +45,7 @@ fn provider_remains_active_for_same_service_calls_and_actual_proto_fields() {
                 bind(
                     3,
                     Operation::Record {
-                        fields: vec![("get".into(), 1), ("__proto__".into(), 2)],
-                    },
+                        fields: vec![("get".into(), 1), ("__proto__".into(), 2)], rep: ValueRep::Cell },
                 ),
                 intrinsic(4, Intrinsic::LayerSucceed, &[0, 3]),
                 closure(5, 2),
@@ -75,8 +73,7 @@ fn provider_invocation_stages_dictionaries_before_arguments() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("pair".into(), 1)],
-                    },
+                        fields: vec![("pair".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 3),
@@ -171,7 +168,7 @@ fn nearer_provider_blocks_outer_handler_when_its_field_is_missing() {
             &[0, 1],
             vec![
                 bind(2, Operation::ServiceTag("Service".into())),
-                bind(3, Operation::Record { fields: vec![] }),
+                bind(3, Operation::Record { fields: vec![], rep: ValueRep::Cell }),
                 intrinsic(4, Intrinsic::LayerSucceed, &[2, 3]),
                 closure(5, 2),
                 intrinsic(6, Intrinsic::LayerRun, &[4, 5]),
@@ -211,8 +208,7 @@ fn nearer_partial_handler_skips_missing_operation_but_overrides_matching_one() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("get".into(), 1)],
-                    },
+                        fields: vec![("get".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 1),

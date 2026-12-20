@@ -11,36 +11,36 @@ import Resource
 type File (s : Region) = File String
 
 service Files =
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say line = Host.raw_stdout_line line
 
-open : String ->{Async, Scope s} File s
+open : String ->{IO, Async, Scope s} File s
 let open name =
   Resource.make (task { File name }) (fun _ exit ->
     say (if Exit.is_success exit then "closed" else "closed early")
   )
 
-held : Unit ->{Async} (Unit ->{} Unit)
+held : Unit ->{IO, Async} (Unit -> Unit)
 let held () = scope {
   let file = open "f"
   fun () -> ignore file
 }
 
-held_task : Unit ->{Async} Eff {} none Unit
+held_task : Unit ->{IO, Async} Eff {} none Unit
 let held_task () = scope {
   let file = open "f"
   task { ignore file }
 }
 
-inside : Unit ->{Async, Files} String
+inside : Unit ->{IO, Async, Files} String
 let inside () = scope {
   let file = open "f"
   Files.read file
 }
 
-deferred : Unit ->{Async, Files} Unit
+deferred : Unit ->{IO, Async, Files} Unit
 let deferred () = scope {
   let file = open "f"
   Scope.defer (fun _ -> say (Files.read file))

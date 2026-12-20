@@ -26,13 +26,13 @@ module App.TypeRowDomains exposing (
 import Row exposing (Truth(..))
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 service Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 type error Missing = Missing String
 

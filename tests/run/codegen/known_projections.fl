@@ -49,7 +49,7 @@ let chosen () = { a = note "d" 4; b = note "e" 5; c = note "f" 6 }.b
 deep : Int ->{Host.Console} Int
 let deep x = { a = { b = note "g" 7; c = x }; d = note "h" 8 }.a.c
 
-thrown : Int ->{} String
+thrown : Int -> String
 let thrown x =
   try show ({ a = x; b = boom "late" }.a) with
   | Boom label -> "boom " ++ label

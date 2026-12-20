@@ -148,8 +148,10 @@ fn decls() -> Decls {
         d.errors.insert(p);
     }
     let unit_to = |s: Stage| Type::fun(ty("Unit"), s, ty("String"));
-    d.constructors
-        .insert(Path::new(T, "Loud"), ctor(unit_to(rt()), "Job"));
+    d.constructors.insert(
+        Path::new(T, "Loud"),
+        ctor(unit_to(Stage::Runtime(Row::io(), Row::none())), "Job"),
+    );
     d.constructors
         .insert(Path::new(T, "Quiet"), ctor(unit_to(Stage::Pure), "Job"));
     d.variants.insert(
@@ -191,4 +193,5 @@ include!("tests/effects_patterns.rs");
 include!("tests/bounds_provenance.rs");
 include!("tests/func_ref.rs");
 
+mod field_loans;
 mod storage;

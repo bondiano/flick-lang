@@ -72,7 +72,7 @@ reference : String -> (Unit -> a) -> Reference a
 foreign pure reference from "flick:Context" "flickReference"
 
 /// The current value of `ref`.
-read : Reference a ->{} a
+read : Reference a ->{IO} a
 foreign effect read from "flick:Context" "flickRead"
 
 /// Runs `task` with `value` as the value of `ref`.

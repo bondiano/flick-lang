@@ -88,17 +88,17 @@ let cold captured =
   render (map2 wrong_first None (Some "right"))
     ++ "|" ++ render (map2 wrong_first (Some "left") None)
     ++ "|" ++ render (map2 wrong_second None None) ++ "|" ++ captured
-argument : String -> Option String ->{} Option String
+argument : String -> Option String ->{IO} Option String
 let argument label value =
   Host.raw_stdout_line label
   value
-eager : Unit ->{} String
+eager : Unit ->{IO} String
 let eager () =
   let result = map2 wrong_first (argument "left" None) (argument "right" (Some "right"))
   render result
 combine : String -> Option String -> Option String -> Option String
 let combine captured left right = map2 (fun a b -> captured ++ ":" ++ a ++ "/" ++ b) left right
-identity : Unit ->{} Bool
+identity : Unit ->{State} Bool
 let identity () =
   let left = Ref.make "left"
   let right = Ref.make "right"

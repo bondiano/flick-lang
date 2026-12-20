@@ -102,11 +102,11 @@ let result =
 fn a_spread_releases_an_overwritten_scoped_field_but_keeps_retained_captures() {
     let definitions = r"module Probe exposing (result)
 type Handle (s : Region) = Handle
-read_handle : Handle s ->{} Int
+read_handle : Handle s ->{IO} Int
 let read_handle _ = 1
 ";
     let replaced = format!(
-        "{definitions}\nresult : Handle s -> {{ run : Unit ->{{}} Int }}\nlet result handle =\n  let base = {{ run = fun () -> read_handle handle }}\n  let cleaned = {{ ...base; run = fun () -> 0 }}\n  cleaned\n"
+        "{definitions}\nresult : Handle s -> {{ run : Unit ->{{IO}} Int }}\nlet result handle =\n  let base = {{ run = fun () -> read_handle handle }}\n  let cleaned = {{ ...base; run = fun () -> 0 }}\n  cleaned\n"
     );
     let diagnostics = check(&replaced);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -343,4 +343,174 @@ fn field_mode_diagnostics_report_label_required_and_actual_modes() {
             "expected label={label}, required={required}, actual={actual} in {diags:?}"
         );
     }
+}
+
+#[test]
+fn record_field_punning_checks_literals_spreads_ownership_and_storage() {
+    let ok = r#"module Probe exposing (make, bump, shallow)
+
+type alias User = { name : String; age : Int }
+type alias Counter = { mut count : Int; label : String }
+
+make : String -> Int -> User
+let make name age = { name; age }
+
+bump : User -> Int -> User
+let bump user age = { ...user; age }
+
+shallow : Int -> Int
+let shallow count = mut s {
+  let c : Local s Counter = { count; label = "a" }
+  let next = { ...c; count }
+  next.count
+}
+"#;
+    let diags = check(ok);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    // Duplicate punned field triggers FLICK-T014.
+    let dup = r"module Probe exposing (f)
+f : Int -> { a : Int }
+let f a = { a; a }
+";
+    let dup_diags = check(dup);
+    assert!(
+        dup_diags.iter().any(|d| d.code == codes::T014),
+        "{dup_diags:?}"
+    );
+
+    // Unknown punned variable triggers FLICK-T001.
+    let missing = r"module Probe exposing (f)
+f : Unit -> { nope : Int }
+let f () = { nope }
+";
+    let missing_diags = check(missing);
+    assert!(
+        missing_diags.iter().any(|d| d.code == codes::T001),
+        "{missing_diags:?}"
+    );
+
+    // Ownership move: punning a linear (`!Dup`) value moves it, reporting FLICK-T106 on reuse.
+    let linear_move = r"module Probe exposing (bad)
+linear type Ticket = Ticket Int
+bad : Ticket -> ({ ticket : Ticket }, Ticket)
+let bad ticket =
+  let wrapped = { ticket }
+  (wrapped, ticket)
+";
+    let move_diags = check(linear_move);
+    assert!(
+        move_diags.iter().any(|d| d.code == codes::T106),
+        "expected FLICK-T106 on use after punned move, got {move_diags:?}"
+    );
+}
+
+#[test]
+fn nested_record_update_paths_typecheck_and_diagnose_invalid_forms() {
+    let ok = r#"module Probe exposing (update_city, update_siblings, poly_update)
+
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; age : Int; address : Address }
+type alias State = { user : User; active : Bool }
+
+update_city : State -> State
+let update_city state = { ...state; user.address.city = "London" }
+
+update_siblings : State -> State
+let update_siblings state =
+  { ...state; user.name = "Ada"; active = true; user.age = 30; user.address.city = "Paris" }
+
+poly_update : Record.Overlay a { name : String } c => { user : a | b } -> { user : c | b }
+let poly_update s = { ...s; user.name = "Ada" }
+"#;
+    let diags = check(ok);
+    assert!(diags.is_empty(), "{diags:?}");
+
+    // Dotted path without a base spread is rejected with FLICK-T003 at the path.
+    let no_spread = r"module Probe exposing (bad)
+let bad = { user.name = 1 }
+";
+    let no_spread_diags = check(no_spread);
+    assert!(
+        no_spread_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("requires a preceding")),
+        "{no_spread_diags:?}"
+    );
+
+    // Dotted path before any spread is also rejected with FLICK-T003.
+    let before_spread = r#"module Probe exposing (bad)
+type alias S = { user : { name : String } }
+bad : S -> S
+let bad s = { user.name = "A"; ...s }
+"#;
+    let before_diags = check(before_spread);
+    assert!(
+        before_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("requires a preceding")),
+        "{before_diags:?}"
+    );
+
+    // Non-record intermediate field reports FLICK-T003 at the offending segment.
+    let non_rec = r"module Probe exposing (bad)
+type alias S = { count : Int }
+bad : S -> S
+let bad s = { ...s; count.sub = 1 }
+";
+    let non_rec_diags = check(non_rec);
+    assert!(
+        non_rec_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("non-record")),
+        "{non_rec_diags:?}"
+    );
+
+    // Duplicate exact path reports FLICK-T014.
+    let dup = r#"module Probe exposing (bad)
+type alias S = { user : { name : String } }
+bad : S -> S
+let bad s = { ...s; user.name = "A"; user.name = "B" }
+"#;
+    let dup_diags = check(dup);
+    assert!(
+        dup_diags.iter().any(|d| d.code == codes::T014),
+        "{dup_diags:?}"
+    );
+
+    // Conflicting parent-and-child writes report FLICK-T014 in both orders.
+    for order in [
+        r#"let bad s = { ...s; user = { name = "A" }; user.name = "B" }"#,
+        r#"let bad s = { ...s; user.name = "A"; user = { name = "B" } }"#,
+    ] {
+        let src = format!(
+            "module Probe exposing (bad)\ntype alias S = {{ user : {{ name : String }} }}\nbad : S -> S\n{order}\n"
+        );
+        let conflict_diags = check(&src);
+        assert!(
+            conflict_diags
+                .iter()
+                .any(|d| d.code == codes::T014 && d.message.contains("overlaps")),
+            "{order}: {conflict_diags:?}"
+        );
+    }
+
+    // Mutable storage handles reject dotted update paths clearly in v1.
+    let storage = r"module Probe exposing (bad)
+type alias Inner = { count : Int }
+type alias Box = { mut inner : Inner }
+bad : Unit -> Int
+let bad () = mut s {
+  let b : Local s Box = { inner = { count = 0 } }
+  let next = { ...b; inner.count = 1 }
+  next.inner.count
+}
+";
+    let storage_diags = check(storage);
+    assert!(
+        storage_diags
+            .iter()
+            .any(|d| d.code == codes::T003 && d.message.contains("mutable storage")),
+        "{storage_diags:?}"
+    );
 }

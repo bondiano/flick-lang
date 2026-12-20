@@ -33,7 +33,7 @@ rec {
   let pang acc n = if n == 0 then acc else ping (acc + 2) (n - 1)
 }
 
-count_down : Ref Int -> Int ->{} Unit
+count_down : Ref Int -> Int ->{State} Unit
 let rec count_down cell n =
   if n == 0 then
     ()
@@ -42,7 +42,7 @@ let rec count_down cell n =
     count_down cell (n - 1)
 
 rec {
-  tick : Ref Int -> Int ->{} Int
+  tick : Ref Int -> Int ->{State} Int
   let tick cell n =
     if n == 0 then
       Ref.get cell
@@ -50,10 +50,10 @@ rec {
       Ref.set cell (Ref.get cell + 1)
       tock cell (n - 1)
 
-  tock : Ref Int -> Int ->{} Int
+  tock : Ref Int -> Int ->{State} Int
   let tock cell n = if n == 0 then Ref.get cell else tack cell (n - 1)
 
-  tack : Ref Int -> Int ->{} Int
+  tack : Ref Int -> Int ->{State} Int
   let tack cell n =
     if n == 0 then
       Ref.get cell
@@ -68,7 +68,7 @@ let rec sum_list acc xs =
   | [] -> acc
   | [x, ...rest] -> sum_list (acc + x) rest
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   Platform.stdout_line (show (sum_to 0 depth))
   Platform.stdout_line (show (steps depth "a") ++ " " ++ show (steps depth 1.5))

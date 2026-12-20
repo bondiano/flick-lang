@@ -44,6 +44,34 @@ signature and golden certificates.
 
 ## What is proved
 
+- **Unified pure/empty-row effects and `Alloc ⊆ State ⊆ IO`**
+  (`Formal/UnifiedEffects.lean`,
+  `Formal/UnifiedEffects/{Rows,Calculus,Lemmas,Inversions,Context,Preservation,Progress,Soundness,Witnesses}.lean`,
+  [`core.md`](../docs/formal/core.md#6-unified-pure-and-empty-row-stages-2275--ergo-05)).
+  Mechanizes the `#2275` (`ERGO-05`) contract where pure and empty-row arrows
+  are definitionally identical (`Stage.rt_empty_eq_pure`,
+  `arrow_empty_eq_pure`), `Stage.use` commutes unconditionally with row
+  substitution (`Stage.use_subst`), and ambient impurity is tracked explicitly
+  in `ServiceRow` via the sealed hierarchy `Alloc ⊆ State ⊆ IO`
+  (`alloc_sub_state`, `state_sub_io`, `alloc_sub_io`, `norm_alloc_state`,
+  `norm_state_io`, `norm_alloc_io`). Proves `T1_progress`, `T1_preservation`,
+  and `T1_soundness` (multi-step type and store safety under `RootsOk` and
+  `RootsCovered`); `T2a_purity` (every term at `Stage.pure = Stage.rt none none`
+  takes only `.pure` steps, never mutates the store, and never raises or hits
+  lazy cycles, even with pure `await`/`try`/`provide`); `T2b_rows`,
+  `no_state_in_alloc`, and `no_io_in_state` (row and hierarchy isolation);
+  `T3_value_restriction` and `T3_store_safety` (`Ref.make`/`lazy` require
+  `Alloc` and cannot generalize in `letGen`); and the contract witnesses
+  `poly_apply_pure_and_effectful` (polymorphic `apply` instantiated at both
+  `Stage.pure` and `{State; E}`), `pure_provide_and_try`,
+  `layer_succeed_no_io_leak` (`Layer.succeed` with `ri ⊆ IO` cannot leak `IO`
+  into pure or `{State}` stages), and `local_state_passes_unified` (unified
+  `mut s` and `passes r` algebra without an opaque `runtime` atom). Pinned in
+  `Formal/Axioms/UnifiedEffects.lean` (imported from `Formal/Axioms.lean`)
+  under standard Lean axioms only (zero `sorry`). Legacy `Formal/Rows.lean`
+  remains intact until `#2279` (`ERGO-06`) switches the compiler and stdlib;
+  these proofs cover the calculus, not the Rust compiler or runtimes.
+
 - **Local state** (`Formal/LocalState.lean`). `mem_discharge` characterizes
   exactly which effects survive a block. `export_safe` characterizes a
   footprint check for handles inside aggregates, closure environments and
@@ -57,6 +85,13 @@ signature and golden certificates.
   `passes_local` shows that a function passing its row through, instantiated
   with local state alone, runs only local steps and raises, and
   `own_step_survives` that a step of its own stays whatever the row becomes.
+  For callback loans, `nested_loan_local` and `nested_loans_close` show that
+  an exclusive loan nested in another's callback is a local step there and
+  that a closed nest leaves nothing; `shared_loan_local`,
+  `shared_loan_reads_only` and `shared_loan_alone_pure` that a shared loan's
+  callback only reads the views around it; and `field_loan_freezes_view` and
+  `field_loan_local` that a loan of a view's field never steps the view's
+  region and is a local step of the enclosing callback.
   Local arrays (`Formal/LocalArray.lean`): `set_outside` and `first_invalid`
   show that an index outside the array fails and leaves it as it was,
   `get_set_same` and `get_set_other` that a write changes its own slot alone,
@@ -74,7 +109,9 @@ signature and golden certificates.
   `unconsumed_linear_fails_exit` enforce scope-exit obligation discharge for
   linear values; `loan_blocks_move_and_discharge`,
   `exclusive_loan_blocks_nested_borrow`,
-  `shared_loan_allows_nested_shared_blocks_exclusive`, and
+  `shared_loan_allows_nested_shared_blocks_exclusive`,
+  `field_loan_freezes_binding`,
+  `shared_field_loan_keeps_binding_readable`, and
   `loan_confined_excludes_handle` enforce bounded loan confinement;
   `channel_handoff_atomic_no_competing_cleanup` and
   `errdefer_blocks_competing_defer` establish atomic transfer and absence of
@@ -293,18 +330,18 @@ signature and golden certificates.
   operations, and `run_forward`/`run_backward` carry the simulation over runs
   in both directions. Fused instructions are modelled but not covered by the
   theorem; the theorem is about the model of `prepare` that the certificates
-  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849`)
-  models the thirteen bytecode preparation optimization passes (`poolClosedDicts`,
+  check, not about `prepare` itself. `Bytecode/Opt/*.lean` (`#981` + `#1819` + `#1855` + `#1858` + `#1849` + `#2111` + `#2112` + `#2250`)
+  models the fourteen bytecode preparation optimization passes (`poolClosedDicts`,
   `specializeClosures`, `inlineShortApplies`, `optimizeOwnedProj`,
   `optimizeScalarHandlers`, `optimizeTryUnitArm`, `optimizeDirectCalls`,
-  `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, `optimizeCompareOrd`, `optimizeCharCodeAt`, and `optimizeSeqNext`, chained in `optimizeAll`) over fuel-erased
+  `optimizeScalarizeCalls`, `optimizeJoinCalls`, `optimizeListGet`, `optimizeCompareOrd`, `optimizeCharCodeAt`, `optimizeSeqNext`, and `optimizeSwitchTag`, chained in `optimizeAll`) over fuel-erased
   bidirectional trace-and-outcome simulation (`PassSim`), proving each pass
   sound (`poolClosedDicts_sim`, `specializeClosures_sim`, `shortApply_sim`,
   `ownedProjection_sim`, `scalarHandlers_sim`, `tryUnitArm_sim`,
-  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, `compareOrd_sim`, `charCodeAt_sim`, `seqNext_sim`, and `optimizeAll_sim`) and composing
+  `directCall_sim`, `scalarizeCall_sim`, `joinCalls_sim`, `listGet_sim`, `compareOrd_sim`, `charCodeAt_sim`, `seqNext_sim`, `switchTag_sim`, and `optimizeAll_sim`) and composing
   end to end with `translate_correct` (`PassSim.compose_translate`,
   `directCall_translate_correct`, `scalarizeCall_translate_correct`,
-  `joinCalls_translate_correct`, `listGet_translate_correct`, `compareOrd_translate_correct`, `charCodeAt_translate_correct`, `seqNext_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
+  `joinCalls_translate_correct`, `listGet_translate_correct`, `compareOrd_translate_correct`, `charCodeAt_translate_correct`, `seqNext_translate_correct`, `switchTag_translate_correct`, and `optimizeAll_translate_correct`). `Formal/FlatHeap.lean`
   (`FlatHeap/{Layout,Sim}.lean`, `#1820`) models the Engine's 8-byte NaN-boxed
   `FlatVal` representation and `FlatHeap` compact inline headers/slots with
   interned `TagId`/`FieldId`/`ShapeId` tables, proving encoding tag injectivity

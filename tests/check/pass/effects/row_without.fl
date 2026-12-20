@@ -6,10 +6,10 @@ module App.RowWithout exposing (..)
 import Ref
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Clock =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
 type error Missing = Missing String
 
@@ -54,11 +54,11 @@ let later layer t () = provide layer { await t }
 /// Two references to one type of function: the row of the first, less
 /// `Log` and not inferred yet, is exactly `{Clock}`, so it is the least
 /// such row, `{Clock}` itself.
-aligned : Layer none none {Log} -> (Unit ->{Clock} Unit) ->{} Bool
+aligned : Layer none none {Log} -> (Unit ->{Clock} Unit) ->{Alloc} Bool
 let aligned layer clocked = Ref.same (Ref.make (later layer (idle ()))) (Ref.make clocked)
 
 /// What is asked of an unknown row less `Log` goes into that row.
-grown : Layer none none {Log} -> (Unit ->{Clock} Unit) ->{} Unit
+grown : Layer none none {Log} -> (Unit ->{Clock} Unit) ->{State} Unit
 let grown layer clocked =
   let cell = Ref.make (later layer (idle ()))
   Ref.set cell clocked

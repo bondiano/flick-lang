@@ -240,7 +240,7 @@ let escaping_shadowed_and_arms () =
   let e = Option.with_default 0 (get 1 m)
   show a ++ "|" ++ show b ++ "|" ++ show c ++ "|" ++ show d ++ "|" ++ show e
 
-eval_order_and_pipe : Unit ->{} String
+eval_order_and_pipe : Unit ->{State} String
 let eval_order_and_pipe () =
   let log = Ref.make ""
   let rec_step tag v =

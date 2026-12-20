@@ -24,7 +24,7 @@ type alias Prefix = { mut used : Int }
 opaque type Mutable (s : Region) m (n : Nat) a = Mutable (Local.Array.Array s a) (Local s Prefix)
 
 prefix : Int ->{mut s} Local s Prefix
-let prefix used = { used = used }
+let prefix used = { used }
 
 /// Reserve the chosen capacity with the first `used` elements equal to `x`.
 /// The remaining slots are inaccessible until explicitly written.

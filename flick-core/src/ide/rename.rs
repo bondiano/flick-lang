@@ -223,6 +223,12 @@ impl Ide<'_> {
             if text.get(*s as usize..*e as usize) != Some(old) {
                 return Err("an occurrence has no exact mapping to the name".into());
             }
+            if let Some(fields::PunKind::Literal) = fields::pun(self.module(*f), *s) {
+                return Err(format!(
+                    "cannot rename `{old}`: `{{ {old} }}` at {} also names the record field `{old}`: write `{{ {old} = {old} }}` first",
+                    self.place(*f, *s)
+                ));
+            }
         }
         Ok(edits)
     }
@@ -230,11 +236,8 @@ impl Ide<'_> {
 
 /// The ranges of names in `exposing` lists of the header and the imports.
 fn exposed(root: &Node, f: &mut dyn FnMut((u32, u32))) {
-    for decl in root
-        .nodes()
-        .filter(|n| matches!(n.kind, K::ModuleHeader | K::ImportDecl))
-    {
-        for exposing in decl.nodes().filter(|n| n.kind == K::Exposing) {
+    let mut visit_exposing = |owner: &Node| {
+        for exposing in owner.nodes().filter(|n| n.kind == K::Exposing) {
             for item in exposing.nodes() {
                 if let Some(t) = item
                     .child_tokens()
@@ -242,6 +245,17 @@ fn exposed(root: &Node, f: &mut dyn FnMut((u32, u32))) {
                 {
                     f((t.start, t.end));
                 }
+            }
+        }
+    };
+    for decl in root
+        .nodes()
+        .filter(|n| matches!(n.kind, K::ModuleHeader | K::ImportDecl))
+    {
+        visit_exposing(decl);
+        for group in decl.nodes().filter(|n| n.kind == K::ImportGroup) {
+            for item in group.nodes().filter(|n| n.kind == K::ImportItem) {
+                visit_exposing(item);
             }
         }
     }

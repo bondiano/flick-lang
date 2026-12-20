@@ -62,7 +62,7 @@ export {
   recordLabel, recordGet, recordExtend, recordRemove, recordProject, recordMergeDisjoint, recordOverlay, recordLabels,
   borrowOwned, borrowRead,
 } from "./builtins.ts";
-export { exitFailure, exitValue, failureInspect, failurePrimary, failureRawCause, failureRethrow, rawCauseInspect } from "./outcome.ts";
+export { exitFailure, exitValue, failureInspect, failureInspectPure, failurePrimary, failureRawCause, failureRethrow, rawCauseInspect, rawCauseInspectPure } from "./outcome.ts";
 export { describeReport, jsErrorMessage } from "./describe.ts";
 export { redactedMake, redactedReveal } from "./redacted.ts";
 export { loop, trampolineDone, trampolineRun, trampolineSuspend } from "./loop.ts";
@@ -145,6 +145,7 @@ export {
   atomMutation,
   atomOnServer,
   atomPending,
+  atomPendingPure,
   atomQuery,
   atomQueryStream,
   atomRoute,

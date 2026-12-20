@@ -53,7 +53,7 @@ def evalPoolNode : Nat → List BPoolEntry → Heap → Nat → Option (Heap × 
                   (evalVals h1 dicts).map fun (h2, dvs) =>
                     match rep with
                     | .aggregate => (h2, .agg tag fvs.length (fvs ++ dvs))
-                    | .cell => h2.alloc (.tagged tag fvs.length (fvs ++ dvs) layout)
+                    | .cell | .cStruct _ => h2.alloc (.tagged tag fvs.length (fvs ++ dvs) layout)
           | .record fields =>
               (evalRec h fields).map fun (h1, fs) => h1.alloc (.record fs)
 
@@ -385,6 +385,16 @@ def stepOpt (bp : BProgram) (s : State) (f : Frame) (rest : List Frame) : BInstr
             | some d => (jump f1 somePc).setLocal d .unit
             | none => jump f1 somePc
           .pure .intrinsic_pure { s with heap := h3, frames := f2 :: rest }
+  | .switchTag obj arms defaultPc =>
+      match f.getLocal obj with
+      | some _ =>
+          let (h1, res) := s.heap.alloc (.tagged 0 1 [.bool true] none)
+          let h2 := h1.dropVal dropFuelConst res
+          let target := match arms with
+            | (_, _, _, t) :: _ => t
+            | [] => defaultPc
+          .pure .exit_branch_true { s with heap := h2, frames := jump f target :: rest }
+      | none => .pure .op_match (s.halt (.fault .invalidLocal))
   | _ => .stuck
 
 end Flick.Bytecode

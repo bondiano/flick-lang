@@ -185,7 +185,7 @@ fn fmt_handles_fln_files_stdin_comments_and_errors() {
     assert_eq!(fs::read_to_string(&file).expect("read"), expected);
     assert_eq!(flick(&["fmt", "--check", arg]).status.code(), Some(0));
 
-    // Leading comments are preserved; interior comments are left intact without deletion.
+    // Leading and interior comments are preserved while formatting layout.
     let with_header = "// header comment\nApp.Config {   host = \"https://example.com\" }\n";
     let header_out = flick_stdin(
         &["fmt", "--stdin", "--stdin-filepath", "header.fln"],
@@ -197,13 +197,28 @@ fn fmt_handles_fln_files_stdin_comments_and_errors() {
         "// header comment\nApp.Config { host = \"https://example.com\" }\n"
     );
 
-    let with_interior = "{\n  // keep me\n  a   =   1\n}\n";
+    let with_interior = "{\n  // keep me\n  a   =   1 // trailing\n}\n";
+    let expected_interior = "{\n  // keep me\n  a = 1 // trailing\n}\n";
     let interior_out = flick_stdin(
         &["fmt", "--stdin", "--stdin-filepath", "interior.fln"],
         with_interior,
     );
     assert_eq!(interior_out.status.code(), Some(0));
-    assert_eq!(String::from_utf8_lossy(&interior_out.stdout), with_interior);
+    assert_eq!(
+        String::from_utf8_lossy(&interior_out.stdout),
+        expected_interior
+    );
+    let interior_again = flick_stdin(
+        &[
+            "fmt",
+            "--check",
+            "--stdin",
+            "--stdin-filepath",
+            "interior.fln",
+        ],
+        expected_interior,
+    );
+    assert_eq!(interior_again.status.code(), Some(0));
 
     // Malformed .fln reports FLICK-S007 with file:line:col
     let broken = flick_stdin(
@@ -315,6 +330,59 @@ fn fmt_writes_the_canonical_functions_of_a_project() {
     );
 }
 
+#[test]
+fn fmt_only_rewrites_narrowed_short_functions() {
+    let source = "\
+module App.Main exposing (main)
+
+import Host
+import List
+
+type alias Model = { a : Int; label : String }
+
+swap_sub : Int -> Int -> Int
+let swap_sub = fun a b -> b - a
+
+bump_a : Model -> Model
+let bump_a = fun m -> { ...m; a = m.a + 1 }
+
+clamp : Int -> Int
+let clamp = fun x -> if x > 0 then x else 0
+
+inc_all : List Int -> List Int
+let inc_all xs = List.map (fun x -> x + 1) xs
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  let m = bump_a { a = clamp (swap_sub 1 3); label = \"ok\" }
+  Host.Console.print_line (show (inc_all [m.a]))
+";
+    let dir = common::project(
+        "fmt_narrowed_t097",
+        &[("flick.toml", &manifest("")), ("src/App/Main.fl", source)],
+    );
+    let main = dir.join("src/App/Main.fl");
+    assert!(common::flick_in(&dir, &["fmt"]).status.success());
+    let formatted = fs::read_to_string(&main).expect("read");
+    assert!(
+        formatted.contains("let swap_sub = fun a b -> b - a"),
+        "numbered placeholder rewrite must stay opt-in:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let bump_a = fun m -> { ...m; a = m.a + 1 }"),
+        "record spread lambda must stay named:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let clamp = fun x -> if x > 0 then x else 0"),
+        "conditional lambda must stay named:\n{formatted}"
+    );
+    assert!(
+        formatted.contains("let inc_all = List.map (+ 1) _"),
+        "simple canonical forms are still shortened:\n{formatted}"
+    );
+    assert!(common::flick_in(&dir, &["fmt", "--check"]).status.success());
+}
+
 /// `--stdin --stdin-filepath` formats the editor's text in its project,
 /// in place of the file on disk.
 #[test]
@@ -377,10 +445,10 @@ const NESTED: &str = "module App.Main exposing (main)
 import Host
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Punctuation =
-  mark : Unit ->{} String
+  mark : Unit -> String
 
 hello : Greeter.Impl
 let hello = { greet = (\"hello \" ++) }

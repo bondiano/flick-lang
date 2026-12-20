@@ -27,6 +27,10 @@ export const REQUIRED = [
   "extension/syntaxes/flick.tmLanguage.json",
   "extension/syntaxes/fln.tmLanguage.json",
   "extension/language-configuration.json",
+  "extension/icons/flick-dark.svg",
+  "extension/icons/flick-light.svg",
+  "extension/icons/fln-dark.svg",
+  "extension/icons/fln-light.svg",
 ];
 
 /** The `--out` argument, or the ignored build directory of the checkout. */

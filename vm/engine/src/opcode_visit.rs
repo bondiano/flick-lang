@@ -58,8 +58,13 @@ impl Instr {
             | Self::FieldSlot { object: src, .. }
             | Self::Match { object: src, .. }
             | Self::MatchFlag { object: src, .. }
-            | Self::MatchBranch { object: src, .. }
-            | Self::Method {
+            | Self::MatchBranch { object: src, .. } => {
+                f(*src);
+            }
+            Self::SwitchTag(op) => {
+                f(op.object);
+            }
+            Self::Method {
                 dictionary: src, ..
             }
             | Self::Structure { object: src, .. }
@@ -511,6 +516,7 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::CompareOrdBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Jump { .. }
             | Self::GuardInlined { .. }
             | Self::UnpackOwned { .. } => None,
