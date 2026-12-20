@@ -4,6 +4,7 @@ use super::{Ide, tree};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use crate::types::{Dict, IndexWorker};
 
 impl Ide<'_> {
     /// `|>`, `<|`, `orelse`, `>>` or `<<` at `offset`: the type the checker
@@ -12,6 +13,57 @@ impl Ide<'_> {
     pub(super) fn operator_hover(&self, file: FileId, offset: u32) -> Option<(String, (u32, u32))> {
         let m = self.module(file)?;
         let path = tree::path_to(&m.tree, offset);
+        if let Some((idx, &index_node)) = path
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, n)| n.kind == K::IndexExpr)
+            && let Some(bracket) = index_node.child_tokens().find(|t| {
+                matches!(t.kind, K::LBracket | K::RBracket)
+                    && t.start <= offset
+                    && (offset < t.end || (t.kind == K::RBracket && offset == t.end))
+            })
+        {
+            let at = index_node.range();
+            let is_write = idx > 0
+                && path[idx - 1].kind == K::AssignStmt
+                && path[idx - 1]
+                    .nodes()
+                    .next()
+                    .is_some_and(|n| n.range() == at);
+            let instance_note = match m.typing.builtin_index.get(&at) {
+                Some(IndexWorker::ListGet) => Some("Index (List a)".to_owned()),
+                Some(IndexWorker::LocalArrayGet) => {
+                    Some("Index (Local.Array.Array s a)".to_owned())
+                }
+                Some(IndexWorker::LocalArrayMut) => {
+                    Some("IndexMut (Local.Array.Array s a)".to_owned())
+                }
+                None => m
+                    .typing
+                    .dicts
+                    .get(&at)
+                    .and_then(|ds| ds.first())
+                    .and_then(|d| match d {
+                        Dict::Instance { name, .. } => Some(name.clone()),
+                        Dict::Given(name) => Some(format!("given `{name}`")),
+                        _ => None,
+                    }),
+            };
+            let header = if is_write {
+                "arr[i] = v : Unit".to_owned()
+            } else {
+                let ty = m.typing.types.get(&at)?;
+                format!("x[i] : {}", m.typing.shown(at, ty))
+            };
+            let mut markdown = format!("```flick\n{header}\n```");
+            if let Some(inst) = instance_note {
+                markdown.push_str("\n\nResolved via `");
+                markdown.push_str(&inst);
+                markdown.push_str("`.");
+            }
+            return Some((markdown, (bracket.start, bracket.end)));
+        }
         let parent = *path.last()?;
         let op = parent.child_tokens().find(|t| {
             t.start <= offset

@@ -1,0 +1,210 @@
+// Tight indexing (`xs[i]`, `map[k]`) returning `Option v` via `Index`, and
+// checked mutable index assignment (`arr[i] = v`, `arr[i] op= v`) via
+// `IndexMut` (#2282).
+module Language.Indexing exposing (tests)
+
+import Bytes
+import Chunk
+import EqHash
+import HashMap
+import Local.Array as Array
+import NonEmpty
+import OrderedMap
+import Result
+import Test
+import Trie
+
+type alias User = { name : String }
+
+type alias State = { items : List Int }
+
+type alias Counter = { mut count : Int }
+
+type alias Holder s = { arr : Array.Array s Int }
+
+type Pair a = Pair (a, a)
+
+type error Boom = Boom String
+
+instance Index (Pair a) Int none a =
+  let index_get (Pair (first, second)) i =
+    match i with
+    | 0 -> Some first
+    | 1 -> Some second
+    | _ -> None
+
+apply_list : List Int -> Int
+let apply_list = List.length
+
+first_user_name : List User -> Option String
+let first_user_name users = Some (users[0]?.name)
+
+first_user_name_opt : List User -> Option String
+let first_user_name_opt users = users[0].?name
+
+matrix_cell : List (List Int) -> Int -> Int -> Option Int
+let matrix_cell grid i j = grid[i]?[j]
+
+swap : IndexMut c k r e v => c -> k -> k ->{r; e} Unit
+let swap a i j =
+  let Some x = a[i] else ()
+  let Some y = a[j] else ()
+  a[i] = y
+  a[j] = x
+
+bump_counter_at : Array.Array s (Local s Counter) -> Int ->{mut s} Option Int
+let bump_counter_at counters i =
+  counters[i]?.count += 1
+  Some (counters[i]?.count)
+
+tests : List Test.Test
+let tests = [
+  Test.group "tight indexing and mutable index writes" [
+    Test.test "tight indexing reads Option across all standard collections" (fun () ->
+      let xs = [10, 20, 30]
+      let ne = NonEmpty.cons 10 [20, 30]
+      let ch = Chunk.from_list [10, 20, 30]
+      let nech = Chunk.make 10 [20, 30]
+      let bs = Bytes.from_list [65, 66, 67] |> Result.with_default Bytes.empty
+      let hm = HashMap.from_list EqHash.canonical [("port", 8080), ("workers", 4)]
+      let om = OrderedMap.insert "b" 2 (OrderedMap.insert "a" 1 OrderedMap.empty)
+      let tr = Trie.from_list [("alpha", 7), ("beta", 9)]
+      let pair = Pair ("left", "right")
+      let local_read = mut {
+        let arr = Array.from_list [100, 200]
+        (arr[0], arr[1], arr[-1], arr[2])
+      }
+      Test.equal
+        (
+          (Some 10, Some 30, None, None),
+          (Some 10, None),
+          (Some 20, None),
+          (Some 30, None),
+          (Some 66, None),
+          (Some 8080, None),
+          (Some 2, None),
+          (Some 7, None),
+          (Some "left", Some "right", None),
+          (Some 100, Some 200, None, None),
+        )
+        (
+          (xs[0], xs[2], xs[-1], xs[3]),
+          (ne[0], ne[5]),
+          (ch[1], ch[-1]),
+          (nech[2], nech[3]),
+          (bs[1], bs[4]),
+          (hm["port"], hm["missing"]),
+          (om["b"], om["z"]),
+          (tr["alpha"], tr["gamma"]),
+          (pair[0], pair[1], pair[2]),
+          local_read,
+        )
+    ),
+    Test.test "whitespace keeps list application separate and tight indexing chains" (fun () ->
+      let users = [{ name = "Ada" }, { name = "Grace" }]
+      let guest = { name = "Guest" }
+      let state : State = { items = [4, 5, 6] }
+      let grid = [[1, 2], [3, 4]]
+      let from_app = apply_list [1, 2, 3]
+      let picked = (users[0] orelse guest).name
+      let fallback = (users[9] orelse guest).name
+      let firsts = List.map (_[0]) [[10, 11], [], [20]]
+      Test.equal
+        (
+          3,
+          Some "Ada",
+          None,
+          Some "Ada",
+          Some 4,
+          None,
+          "Ada",
+          "Guest",
+          Some 5,
+          [Some 10, None, Some 20],
+        )
+        (
+          from_app,
+          first_user_name users,
+          first_user_name [],
+          first_user_name_opt users,
+          matrix_cell grid 1 1,
+          matrix_cell grid 1 9,
+          picked,
+          fallback,
+          state.items[1],
+          firsts,
+        )
+    ),
+    Test.test
+      "mutable index writes, compound updates, polymorphic swap, and nested targets"
+      (fun () ->
+        let updated = mut s {
+          let arr = Array.from_list [10, 20, 30]
+          let holder : Holder s = { arr }
+          let words = Array.from_list ["hi", "there"]
+          let c0 : Local s Counter = { count = 1 }
+          let c1 : Local s Counter = { count = 5 }
+          let counters = Array.from_list [c0, c1]
+          ignore (result {
+            swap arr 0 2
+            arr[1] = 25
+            arr[0] += 5
+            arr[1] -= 5
+            arr[2] *= 2
+            holder.arr[2] += 1
+            words[0] ++= "!"
+          })
+          let bumped = bump_counter_at counters 1
+          let missing = bump_counter_at counters 9
+          (Array.to_list arr, Array.to_list words, bumped, missing, c0.count, c1.count)
+        }
+        Test.equal ([35, 20, 21], ["hi!", "there"], Some 6, None, 1, 6) updated
+      ),
+    Test.test
+      "index compound assignment evaluates receiver, index, and rhs once left to right"
+      (fun () ->
+        let out = mut s {
+          let trace : Local s Counter = { count = 0 }
+          let arr = Array.from_list [10, 20]
+          let pick_arr () =
+            trace.count = trace.count * 10 + 1
+            arr
+          let pick_idx () =
+            trace.count = trace.count * 10 + 2
+            1
+          let pick_rhs () =
+            trace.count = trace.count * 10 + 3
+            7
+          ignore (result { (pick_arr ())[pick_idx ()] += pick_rhs () })
+          (trace.count, Array.to_list arr)
+        }
+        Test.equal (123, [10, 27]) out
+      ),
+    Test.test "out-of-bounds writes and failing rhs leave Local.Array unchanged" (fun () ->
+      let out = mut {
+        let arr = Array.from_list [1, 2, 3]
+        let oob_write =
+          try
+            arr[5] = 99
+            -1
+          with
+          | Array.IndexError e -> e.index
+        let oob_compound =
+          try
+            arr[-1] += 10
+            -1
+          with
+          | Array.IndexError e -> e.length
+        let rhs_failed =
+          try
+            arr[0] += Fail.fail (Boom "stop")
+            "ok"
+          with
+          | Boom msg -> msg
+          | Array.IndexError _ -> "oob"
+        (oob_write, oob_compound, rhs_failed, Array.to_list arr)
+      }
+      Test.equal (5, 3, "stop", [1, 2, 3]) out
+    ),
+  ],
+]

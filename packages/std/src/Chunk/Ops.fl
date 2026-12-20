@@ -421,6 +421,9 @@ instance Collections.Indexed (Chunk a) a =
   let at index chunk = get index chunk
   let last chunk = last chunk
 
+instance Index (Chunk a) Int none a =
+  let index_get chunk index = get index chunk
+
 instance Eq a => Collections.Member (Chunk a) a =
   let member value chunk = contains value chunk
 
@@ -465,6 +468,9 @@ instance Collections.Sized (NonEmptyChunk a) =
 instance Collections.Indexed (NonEmptyChunk a) a =
   let at index chunk = get index (to_chunk chunk)
   let last chunk = Some (last_non_empty chunk)
+
+instance Index (NonEmptyChunk a) Int none a =
+  let index_get chunk index = get index (to_chunk chunk)
 
 instance Eq a => Collections.Member (NonEmptyChunk a) a =
   let member value chunk = contains value (to_chunk chunk)

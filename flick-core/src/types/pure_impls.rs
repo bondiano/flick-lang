@@ -301,6 +301,8 @@ impl<'a> Checker<'a> {
                 .any(|r| !self.typing.pure_dispatched_apps.contains(r))
             {
                 self.typing.forced_runtime.insert(id);
+            } else if !calls.is_empty() && !self.is_forced_runtime(id) {
+                self.typing.pure_dispatched_tags.insert(id);
             }
         }
     }

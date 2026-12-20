@@ -150,6 +150,9 @@ instance Collections.Sized Bytes =
 instance Collections.Indexed Bytes Int =
   let at index bs = get index bs
 
+instance Index Bytes Int none Int =
+  let index_get bs index = get index bs
+
 instance Collections.Member Bytes Int =
   let member byte bs =
     if byte < 0 || byte > 255 then false else Seq.any (fun b -> b == byte) (bytes_to_seq bs)

@@ -510,3 +510,6 @@ instance Collections.Sized (HashMap w k v) =
 instance Collections.Keyed (HashMap w k v) k v =
   let lookup key m = get key m
   let has_key key m = has key m
+
+instance Index (HashMap w k v) k none v =
+  let index_get m key = get key m

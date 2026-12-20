@@ -23,7 +23,7 @@ pub(super) fn stmt(p: &mut Parser) {
         _ => {
             if let Some(target) = expr(p)
                 && p.current().is_assign_op()
-                && p.kind_of(target) == Some(K::FieldExpr)
+                && matches!(p.kind_of(target), Some(K::FieldExpr | K::IndexExpr))
             {
                 let assignment = p.precede(target);
                 p.bump();

@@ -368,3 +368,6 @@ instance Collections.Sized (Trie v) =
 
 instance Collections.Keyed (Trie v) String v =
   let lookup key trie = get key trie
+
+instance Index (Trie v) String none v =
+  let index_get trie key = get key trie

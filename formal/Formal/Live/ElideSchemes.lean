@@ -204,6 +204,24 @@ theorem lazy_done :
       (.arrow (.tvar 2) (.rt .cnil .cnil) (.tapp (.tapp (.tapp (.tapp (.adt "Prelude.Lazy") (.caps Caps.none)) (.tvar 0)) (.tvar 1)) (.tvar 2)) Caps.none) := by
   elide_eq
 
+/-- `Prelude.index_get : forall c k r v. Index c k r v => c -> k ->{r} Option v` -/
+theorem index_get :
+    Ty.Reads (Ty.elide Caps.none (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) (.rt (.tvar 2) .cnil) (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) (.rt (.tvar 2) .cnil) (.tapp (.adt "Prelude.Option") (.tvar 3)) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `Prelude.index_set : forall c k r e v. IndexMut c k r e v => c -> k -> v ->{r; e} Unit` -/
+theorem index_set :
+    Ty.Reads (Ty.elide Caps.none (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3), (.tvar 4)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.arrow (.tvar 4) (.rt (.tvar 2) (.tvar 3)) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3), (.tvar 4)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) .pure (.arrow (.tvar 4) (.rt (.tvar 2) (.tvar 3)) (.base .unit) Caps.none) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
+/-- `Prelude.index_read_slot : forall c k r e v. IndexMut c k r e v => c -> k ->{r; e} v` -/
+theorem index_read_slot :
+    Ty.Reads (Ty.elide Caps.none (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3), (.tvar 4)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) (.rt (.tvar 2) (.tvar 3)) (.tvar 4) Caps.none) Caps.none) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0), (.tvar 1), (.tvar 2), (.tvar 3), (.tvar 4)])) .pure (.arrow (.tvar 0) .pure (.arrow (.tvar 1) (.rt (.tvar 2) (.tvar 3)) (.tvar 4) Caps.none) Caps.none) Caps.none) := by
+  elide_eq
+
 /-- `Flick.Seq.from : Int -> Seq Int` -/
 theorem Flick.Seq.«from» :
     Ty.Reads (Ty.elide Caps.none (.arrow (.base .int) .pure (.tapp (.adt "Prelude.Seq") (.base .int)) Caps.none) Caps.none)

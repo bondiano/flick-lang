@@ -436,3 +436,22 @@ class Share (linear a)
 @lang deep_immutable
 /// No value of `a` reaches mutable storage; compiler-derived and sealed.
 class DeepImmutable (linear a)
+
+@lang index
+/// Total, bounds-checked lookup via tight indexing (`xs[i]`, `map[k]`).
+/// Immutable collections use `r = none`; mutable local arrays use `r = {mut s}`.
+class Index c k (r : ServiceRow) v | c -> k r v =
+  @lang index_get
+  /// Look up `key` in `container`, returning `None` when absent or out of bounds.
+  index_get : c -> k ->{r} Option v
+
+@lang index_mut
+/// Checked mutable indexed writes (`arr[i] = v`, `arr[i] op= v`).
+class Index c k r v => IndexMut c k (r : ServiceRow) (e : ErrorRow) v | c -> k r e v =
+  @lang index_set
+  /// Replace the element at `key`, failing in `e` if out of bounds.
+  index_set : c -> k -> v ->{r; e} Unit
+  @lang index_read_slot
+  /// Read the element at `key` for compound assignment (`arr[i] op= v`),
+  /// failing in `e` if out of bounds.
+  index_read_slot : c -> k ->{r; e} v

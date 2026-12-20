@@ -72,6 +72,17 @@ pub enum Identity {
     Tag,
 }
 
+/// Direct built-in lowering for `xs[i]` / `arr[i]` / `arr[i] = v` (`#2282`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexWorker {
+    /// Pure `Instances.item_at index list` (`Stage::Pure`).
+    ListGet,
+    /// Local `Local.Array.get_option arr index` (`Stage::Sync`).
+    LocalArrayGet,
+    /// Checked `Local.Array.set` / `Local.Array.get` (`{mut s; IndexError}`).
+    LocalArrayMut,
+}
+
 /// Shape of a compiler-generated structural `Default` instance for tuples or
 /// closed records.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -348,10 +348,10 @@ impl Checker<'_> {
             None => Stage::Pure,
             Some(e)
                 if e.widened_from_pure.is_some_and(|id| {
-                    self.typing.pure_dispatched_tags.contains(&id)
-                        || (!self.is_forced_runtime(id)
-                            && self.is_closed_empty_effect_row(&e.services)
-                            && self.is_closed_empty_effect_row(&e.errors))
+                    !self.is_forced_runtime(id)
+                        && (self.typing.pure_dispatched_tags.contains(&id)
+                            || (self.is_closed_empty_effect_row(&e.services)
+                                && self.is_closed_empty_effect_row(&e.errors)))
                 }) =>
             {
                 Stage::Pure

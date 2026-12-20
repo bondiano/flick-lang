@@ -1,6 +1,6 @@
 ---
 title: "Синтаксис"
-source_hash: "b9aca796963761da"
+source_hash: "cf40e011de3de911"
 ---
 
 Здесь описан синтаксис исходного кода, который принимают `flick check`
@@ -343,6 +343,7 @@ false in when for yield do break continue
 | `await` | `await … : Float` — результат и тип операнда |
 | `ignore` | `ignore : Eff {Store} {StoreError} Float -> Unit` — тип отбрасываемого значения и предупреждение, если это `Eff`, который не будет выполнен |
 | `orelse` | `option orelse fallback : String` — тип развёрнутого результата, пояснение ленивого вычисления и явная группировка при цепочках или сочетании с `\|>` и `<\|` |
+| `[` / `]` (в `xs[i]`, `arr[i] = v`) | `xs[i] : Option v` (или тип ячейки при записи) и выбранный экземпляр `Index` / `IndexMut` |
 
 Для остальных ключевых слов подсказок нет. Типы связанных с ними имён
 можно посмотреть, наведя указатель на сами имена.
@@ -368,7 +369,7 @@ false in when for yield do break continue
 | 9 | префиксные `-`, `not`, `await`, `ignore`, `echo` | — |
 | 9½ | `>>`, `<<` | `>>` левая, `<<` правая; не смешиваются: `f >> g << h` — ошибка |
 | 10 | применение функции `f x y` | левая |
-| 11 | `.field`, `.?field`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
+| 11 | `.field`, `.?field`, плотная индексация `[index]`, `Module.name`, постфиксный `?`; функция-поле `.a.b` или `.a.?b` — один атом | левая |
 
 `-x ** 2` означает `-(x ** 2)`; `-a * b` означает `(-a) * b`; `await f x`
 означает `await (f x)`; `0..n - 1` — это `0..(n - 1)`, а `i < 0..n` сравнивает с диапазоном.
@@ -943,7 +944,7 @@ save_with :
 ```text
 block       = statement { line break statement }
 statement   = "let" pattern "=" block "else" block
-            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name) assign_op block
+            | "let" ["lazy"] ["mut"] … | signature | (name | expr "." name | expr "[" expr "]") assign_op block
             | "defer" "{" block "}" | "errdefer" "{" block "}" | expr
             | "use" { atom_pattern } "<-" expr      // the statements after it are its body
 assign_op   = "=" | "+=" | "-=" | "*=" | "/=" | "%=" | "++="
@@ -964,7 +965,7 @@ handler_arm = arm | "|" "return" or_pattern "->" block
             // ветка операции — `| E.op p… -> …`, образец, чей путь кончается именем
 application = postfix { argument }
 argument    = "_" | postfix                     // не больше одной `_` на вызов
-postfix     = atom { step | "?" }               // без пробела перед ними
+postfix     = atom { step | "[" expr "]" | "?" } // без пробела перед ними
 step        = "." name | ".?" name              // без пробелов внутри
 atom        = name | Con { "." Con } ["." name] | Float | BigInt | String
             | accessor
@@ -1180,6 +1181,42 @@ let name_of user = user |> .name
 постфиксный `?` и затем обычное поле, поэтому `None` возвращается из функции;
 `value.?field` ниоткуда не возвращается и даёт `Option`. `?` после пути
 применяется к его результату: `value.?field?` — это `(value.?field)?`.
+
+Примыкающее `[expr]` без пробела индексирует коллекцию через класс `Index c k r v`
+из `Prelude` и всегда возвращает `Option v` без скрытых дефектов выхода за
+границы: `xs[0]`, `config["port"] orelse 8080`, `users[0]?.name`,
+`users[0].?name`, `matrix[i]?[j]`, `state.items[k]`, `List.map (_[0]) rows`.
+Пробел перед `[` сохраняет применение функции к литералу списка: `f [1, 2]`
+вызывает `f` со списком `[1, 2]`, а `flick fmt` сохраняет `xs[i]` слитным и
+пробел в `f [1, 2]`.
+
+Для изменяемых индексируемых контейнеров с экземпляром `IndexMut c k r e v`
+(например `Local.Array.Array s a` внутри `mut s { … }`) запись `arr[i] = v` и
+составное присваивание `arr[i] op= v` выполняют проверяемое обновление на месте
+в `{r; e}` (при выходе `i` за границы возникает ошибка `Local.Array.IndexError`,
+а массив остаётся без изменений). Составное присваивание вычисляет контейнер,
+индекс и правую часть по одному разу слева направо. Запись в неизменяемый
+контейнер вроде `List` или `HashMap` даёт `FLICK-T069`; запись вне нужной
+области `{mut s}` даёт `FLICK-E001`.
+
+```flick
+import HashMap
+import Local.Array as Array
+
+first_item : List Int -> Option Int
+let first_item xs = xs[0]
+
+port_or_default : HashMap.HashMap w String Int -> Int
+let port_or_default cfg = cfg["port"] orelse 8080
+
+bump_first : List Int -> List Int
+let bump_first xs =
+  mut {
+    let arr = Array.from_list xs
+    ignore (result { arr[0] += 1 })
+    Array.to_list arr
+  }
+```
 
 ```flick
 type alias Address = { city : Option String }

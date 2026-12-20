@@ -27,6 +27,12 @@ pub(super) struct RowSteps {
     uses: Vec<LocalPass>,
 }
 
+impl RowSteps {
+    pub(in crate::types) fn open_services(&self) -> impl Iterator<Item = &Type> {
+        self.uses.iter().map(|call| &call.services)
+    }
+}
+
 /// A call in a local stage of `callee`, needing `services`, where `bound`
 /// are the regions the stage owns.
 struct LocalPass {
@@ -150,8 +156,24 @@ impl Checker<'_> {
         self.cx
             .performed
             .push((effects.services.clone(), effects.errors.clone()));
-        self.local_errors(&effects.errors, span);
-        self.cx.stage.storage.at_once = true;
+        if effects.widened_from_pure.is_some() {
+            let err_norm = self.store.normalize(&effects.errors);
+            if !err_norm.entries.is_empty() {
+                self.local_errors(&effects.errors, span);
+            } else if !err_norm.tails.is_empty() {
+                let site = self.cx.stage.error_site.unwrap_or(self.cx.stage.site);
+                let bound = self.cx.stage.errors.clone();
+                self.sub_row(&effects.errors, &bound, site, span, true);
+            }
+            self.cx
+                .stage
+                .storage
+                .pending_at_once
+                .push((Some(super::typing::range(span)), Some(effects.clone())));
+        } else {
+            self.local_errors(&effects.errors, span);
+            self.cx.stage.storage.at_once = true;
+        }
         self.record_local_call(effects, span);
         let bound = self.cx.stage.storage.bound.clone();
         let services = effects.services.clone();

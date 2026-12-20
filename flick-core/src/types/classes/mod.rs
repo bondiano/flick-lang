@@ -131,6 +131,8 @@ fn assumes_bound(d: &Dict, bound: &[&str]) -> bool {
 pub(in crate::types) enum WantedSite {
     Plain,
     Await(Span),
+    Index(Span, Option<u32>),
+    IndexMut(Span),
     ReturnResult(Range),
 }
 
@@ -405,6 +407,35 @@ impl Checker<'_> {
             span,
             self.classes.givens.clone(),
             WantedSite::Await(operand),
+        );
+    }
+
+    pub(in crate::types) fn want_index(
+        &mut self,
+        constraint: Type,
+        span: Span,
+        container: Span,
+        tag_id: Option<u32>,
+    ) {
+        self.enqueue_wanted(
+            constraint,
+            span,
+            self.classes.givens.clone(),
+            WantedSite::Index(container, tag_id),
+        );
+    }
+
+    pub(in crate::types) fn want_index_mut(
+        &mut self,
+        constraint: Type,
+        span: Span,
+        container: Span,
+    ) {
+        self.enqueue_wanted(
+            constraint,
+            span,
+            self.classes.givens.clone(),
+            WantedSite::IndexMut(container),
         );
     }
 

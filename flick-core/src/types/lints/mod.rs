@@ -294,7 +294,7 @@ fn atomic(node: &Node) -> bool {
         | K::SectionExpr
         | K::OperatorSection
         | K::AccessorExpr => true,
-        K::FieldExpr => node.nodes().next().is_some_and(atomic),
+        K::FieldExpr | K::IndexExpr => node.nodes().next().is_some_and(atomic),
         _ => false,
     }
 }

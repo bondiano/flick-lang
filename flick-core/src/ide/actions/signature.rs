@@ -154,6 +154,7 @@ impl Ide<'_> {
         let (decl_start, decl_end) = decl.range();
         let has_body_error = self.analysis.diagnostics.iter().any(|d| {
             d.severity == Severity::Error
+                && d.code != codes::T004
                 && d.span
                     .is_some_and(|s| s.file == file && s.start < decl_end && s.end > decl_start)
         });
