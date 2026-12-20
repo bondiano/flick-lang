@@ -10,9 +10,9 @@ use flick_core::ir::{BinOp, Lit, Pat};
 use flick_core::types::OpClass;
 
 use flick_core::ir::memory::{
-    self, Block, CellLayout, CliIntrinsic, CodeId, DebugIntrinsic, DebugSite, Exit, HostPrimitive,
-    HostServiceIntrinsic, Instruction, Intrinsic, LayerIntrinsic, ListCallbackIntrinsic, Local,
-    Name, Operation, Program, ValueRep,
+    self, ArenaIntrinsic, Block, CellLayout, CliIntrinsic, CodeId, DebugIntrinsic, DebugSite, Exit,
+    HostPrimitive, HostServiceIntrinsic, Instruction, Intrinsic, LayerIntrinsic,
+    ListCallbackIntrinsic, Local, Name, Operation, Program, ValueRep,
 };
 #[cfg(all(feature = "native-host", not(target_arch = "wasm32")))]
 use flick_vm_core::ClosureParts;
@@ -101,8 +101,8 @@ use flick_vm_kernel::{
     TimerAction as KTimerAction, TimerEntry as KTimerEntry,
 };
 use flick_vm_kernel::{
-    arenas, coords_done, evidence as kernel_evidence, fiber_groups_stop, manual_scope, race,
-    recovery as kernel_recovery, scheduler_fibers, scope_finalizers, scopes,
+    arena_blocks, arenas, coords_done, evidence as kernel_evidence, fiber_groups_stop,
+    manual_scope, race, recovery as kernel_recovery, scheduler_fibers, scope_finalizers, scopes,
 };
 
 #[cfg(test)]

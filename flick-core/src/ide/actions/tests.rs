@@ -45,8 +45,9 @@ fn add_signature_writes_the_inferred_type_of_a_value() {
 
 #[test]
 fn add_signature_omits_empty_error_rows() {
+    // a private value: an exported one gets FLICK-T004 and its fix instead
     let (f, text) = main(
-        "module App.Main exposing (run)\n\nservice Log =\n  write : String ->{} Unit\n\nlet run = Log.write\n",
+        "module App.Main exposing (main)\n\nservice Log =\n  write : String ->{} Unit\n\nlet run = Log.write\n\nmain : String ->{Log} Unit\nlet main s = run s\n",
     );
     let at = f.at("App.Main", "run =", 0);
     let a = action(&f, at, at, "add the signature").expect("action");

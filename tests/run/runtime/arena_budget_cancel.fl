@@ -1,0 +1,60 @@
+// A budgeted arena's buffer stays readable in its owner's finalizers when
+// its fiber is interrupted; its block is released only after them.
+module App.Main exposing (main)
+
+import Arena
+import Buffer
+import Deferred
+import Effect
+import Host
+import Platform
+
+type alias Pair s = Arena.Buffer s Buffer.Managed 2 UInt8
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+pair : Unit ->{State, Scope s} Option (Pair s)
+let pair () =
+  match (Arena.allocator Arena.managed_memory, Arena.budget 32) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      let layout = { element = Arena.u8; align = 1; capacity = Buffer.next Buffer.one }
+      Result.to_option (Arena.buffer_in arena layout 1)
+    | Err _ -> None
+  | _ -> None
+
+// sets the second element and reads both in a finalizer
+watch : Fiber.Provided {Host.Console} s => String -> Pair s ->{State, Scope s, Host.Console} Unit
+let watch label b =
+  match Buffer.fin (Buffer.next Buffer.one) 1 with
+  | Some i -> Arena.write i 2 b
+  | None -> ()
+  Scope.add_finalizer (task { say (label ++ " finalizer reads " ++ show (Arena.copy_out b)) })
+
+quiet : Failure e ->{} Unit
+let quiet _ = ()
+
+cancellation : Unit ->{State, Host.Console, Async} Unit
+let cancellation () = scope owner {
+  let started : Deferred.Deferred none Unit = Deferred.make ()
+  let _child =
+    Fiber.spawn
+      owner
+      quiet
+      (task {
+        scope {
+          match pair () with
+          | Some b -> watch "cancelled" b
+          | None -> say "no pair"
+          ignore (Deferred.succeed () started)
+          Effect.never ()
+        }
+      })
+  Deferred.await_ started
+  say "cancelling"
+}
+
+main : Unit ->{State, Host.Console, Async; AppError} Unit
+let main () = cancellation ()

@@ -305,7 +305,7 @@ Outside its module, `opaque` hides the representation. `Handle` declares a type 
 
 ## 9. Polymorphism and record rows
 
-A top-level function needs a signature. Only pure bindings can be generalized. The result of an effectful call and the contents of a single cell each keep one type. Try one function at two types in the same expression.
+An exported function needs a signature (private top-level helpers infer their types unless `[lint] require-signatures = "all"` is set). Only pure bindings can be generalized. The result of an effectful call and the contents of a single cell each keep one type. Try one function at two types in the same expression.
 
 ```flick
 pair : (forall a. a -> a) -> (Int, Bool)

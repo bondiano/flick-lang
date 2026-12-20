@@ -74,9 +74,10 @@ In the `NatLit` branch `a` is `Int`, so `n` is a result of type `a`. In the
 
 ## Where a signature is needed
 
-A branch learns only under a complete signature. A top-level function always
-has one, and without it `eval` is `FLICK-T004`. That also holds when no branch
-relies on what it could learn:
+A branch learns only under a complete signature. An exported function always
+needs one (`FLICK-T004`), and even a private top-level or local function that
+matches a GADT needs a complete signature (`FLICK-T057`). That also holds when
+no branch relies on what it could learn:
 
 ```flick
 # type Expr a =
@@ -92,9 +93,9 @@ let is_literal = fun
   | If _ _ _ -> false
 ```
 
-Other local functions need no signature, but one that matches a value of a GADT
-does: without it the checker cannot determine the argument type and reports
-`FLICK-T057`.
+Other private top-level and local functions need no signature, but one that
+matches a value of a GADT does: without it the checker cannot determine the
+argument type and reports `FLICK-T057`.
 
 ## A type with structure
 

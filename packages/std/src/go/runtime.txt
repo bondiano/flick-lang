@@ -60,6 +60,17 @@ eventsListen *EventsListen
 arenaMake *ArenaMake
 arenaAlloc ArenaAlloc
 arenaGet ArenaGet
+arenaSupport ArenaSupport(int32) string
+arenaMakeIn *ArenaMakeIn
+arenaRemaining ArenaRemaining
+arenaOffset ArenaOffset
+arenaPlace ArenaPlace
+arenaBufferIn ArenaBufferIn
+arenaCapacity ArenaCapacity
+arenaRead ArenaRead
+arenaWrite ArenaWrite
+arenaElements ArenaElements
+arenaAlignment ArenaAlignment
 appFail AppFail
 durationNanos DurationNanos
 durationAdd DurationAdd

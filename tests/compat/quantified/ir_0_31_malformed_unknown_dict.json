@@ -1,5 +1,5 @@
 {
-  "ir_version": "0.30.0",
+  "ir_version": "0.31.0",
   "compiler": "flick 0.3.0",
   "files": [
     "Compat/Malformed.fl"

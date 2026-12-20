@@ -110,7 +110,8 @@ private theorem pushCallFrame_some {prog : Program} {s : State} {code : CodeId}
 private theorem stepIntrinsic_not_stuck (prog : Program) (s : State) (f : Frame)
     (rest : List Frame) (binding : Local) (kind : IntrinsicKind) (vals : List Val) :
     stepIntrinsic prog s f rest binding kind vals ≠ .stuck := by
-  cases kind <;> unfold stepIntrinsic <;> solve_ne_stuck
+  cases kind <;> unfold stepIntrinsic <;>
+    first | exact stepArena_not_stuck _ _ _ _ _ _ | solve_ne_stuck
 
 private theorem stepConstruct_not_stuck (sBase : State) (f : Frame) (rest : List Frame)
     (binding : Local) (rule : RuleName) (tag : Nat) (fields dicts : List Local)

@@ -1,4 +1,4 @@
-import { closeArenas, ownedArena } from "@flick-lang/runtime/rt/arena-owner";
+import { closeArenas, ownedArena, ownedPlacedArena } from "@flick-lang/runtime/rt/arena-owner";
 // Lexical owners. Each `scope` has one: a child group of the fibers spawned
 // into it, the foreign work it waits for, and a native scope of resource
 // finalizers. Closing it is two-phase: admission ends, children are
@@ -7,6 +7,7 @@ import { closeArenas, ownedArena } from "@flick-lang/runtime/rt/arena-owner";
 // Arena storage remains available through all of them and is retired last.
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
 import type { Arena } from "@flick-lang/runtime/core/Arena";
+import type { Option } from "@flick-lang/runtime/core/data";
 
 import { type OwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
 export { readOwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
@@ -224,6 +225,13 @@ export const arenaMake = (): Effect.Effect<Arena> => Effect.map(Effect.service(C
   if (owner === undefined) throw new Error("arena requires a scope owner");
   return ownedArena(owner);
 });
+
+/** `Arena.make_in`: a budgeted arena in the same owner, or none. */
+export const arenaMakeIn = (code: number, bytes: number): Effect.Effect<Option<Arena>> =>
+  Effect.map(Effect.service(CurrentOwner), (owner) => {
+    if (owner === undefined) throw new Error("arena requires a scope owner");
+    return ownedPlacedArena(owner, code, bytes);
+  });
 
 /** Resolve foreign identity only when a raw scoped operation activates it. */
 export const ownerHooks: { activate?: (owner: object) => Owner } = {};

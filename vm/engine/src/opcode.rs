@@ -3,8 +3,8 @@
 use std::mem;
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
-    ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
+    ArenaIntrinsic, AsyncIntrinsic, CellLayout, CliIntrinsic, HostServiceIntrinsic, Intrinsic,
+    LayerIntrinsic, ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
 use flick_core::numeric::Num;
@@ -506,6 +506,12 @@ pub enum Instr {
     LocalArray {
         dst: usize,
         op: LocalArrayIntrinsic,
+        args: Vec<usize>,
+    },
+    /// A budgeted arena operation, which needs the current owner.
+    Arena {
+        dst: usize,
+        op: ArenaIntrinsic,
         args: Vec<usize>,
     },
     LayerOp {
