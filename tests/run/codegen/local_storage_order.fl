@@ -9,28 +9,28 @@ type alias Cell = { mut value : Int }
 
 type error Stopped = Stopped
 
-make : Int ->{} Cell
+make : Int ->{Alloc} Cell
 let make value = { value }
 
-mark : Ref Int -> Int ->{} Unit
+mark : Ref Int -> Int ->{State} Unit
 let mark log digit = Ref.set log (Ref.get log * 10 + digit)
 
-receiver : Ref Int -> Cell ->{} Cell
+receiver : Ref Int -> Cell ->{State} Cell
 let receiver log cell =
   mark log 1
   cell
 
-next_value : Ref Int ->{} Int
+next_value : Ref Int ->{State} Int
 let next_value log =
   mark log 2
   42
 
-interrupted_value : Ref Int ->{; Stopped} Int
+interrupted_value : Ref Int ->{State; Stopped} Int
 let interrupted_value log =
   mark log 3
   Fail.fail Stopped
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let log = Ref.make 0
   let cell = make 7

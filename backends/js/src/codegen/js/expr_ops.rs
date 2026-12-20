@@ -36,7 +36,7 @@ impl<'d> Gen<'_, 'd> {
             DirectGet::StringCode { idx, src, piped } => (idx, src, piped, true),
         };
         let (idx_js, src_js) = if piped {
-            let v = self.ordered(&[src_e, idx_e]);
+            let v = self.ordered_spilled(&[src_e, idx_e]);
             (v[1], v[0])
         } else {
             let v = self.ordered(&[idx_e, src_e]);

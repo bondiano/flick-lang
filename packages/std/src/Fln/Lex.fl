@@ -123,11 +123,11 @@ any_list : (a -> Bool) -> List a -> Bool
 let any_list p xs = List.any p xs
 
 /// Returns the first element in list order that satisfies the predicate, or `None`.
-find_list : (a -> Bool) -> List a -> Option a
+find_list : (a -> Bool)^c -> List a -> Option a
 let find_list p xs = List.find p xs
 
 /// Maps a fallible function over the list in order. Stops at the first error.
-map_result : (a -> Result e b) -> List a -> Result e (List b)
+map_result : (a -> Result e b)^c -> List a -> Result e (List b)
 let map_result f xs =
   let n = List.length xs
   go : Int -> RevList b -> Result e (List b)

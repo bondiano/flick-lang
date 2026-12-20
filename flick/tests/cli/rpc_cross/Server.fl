@@ -37,7 +37,7 @@ let handlers =
 serving : Rpc.Serialization -> Rpc.ServeOptions
 let serving serialization = { ...Rpc.defaults; serialization = serialization }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   provide (Layer.merge Server.node Http.Server.layer_services) {
     try

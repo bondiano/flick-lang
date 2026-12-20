@@ -3,6 +3,8 @@
 
 use std::mem;
 
+use flick_core::ir::memory::{CellLayout, ValueRep};
+
 use flick_vm_core::Error;
 use flick_vm_core::flat::cold::{ColdObject, FlatDictVal};
 use flick_vm_core::flat::{
@@ -305,14 +307,7 @@ impl Machine<'_, '_> {
                 for val in &dicts {
                     d_vals.push(self.eval_pool_val(val)?);
                 }
-                let tag_id = self
-                    .flat_tables()
-                    .tag_ids
-                    .get(tag)
-                    .copied()
-                    .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
-                self.heap
-                    .construct_with_rep_and_layout(tag_id, f_vals, d_vals, rep, layout)
+                self.construct_pooled(tag, f_vals, d_vals, rep, layout)
             }
             PoolNodeKind::Record { fields } => {
                 let mut vals = Vec::with_capacity(fields.len());
@@ -344,6 +339,28 @@ impl Machine<'_, '_> {
         }
     }
 
+    /// A pooled constant tagged value, in C layout for a C struct rep.
+    fn construct_pooled(
+        &mut self,
+        tag: usize,
+        fields: Vec<FlatVal>,
+        dicts: Vec<FlatVal>,
+        rep: ValueRep,
+        layout: Option<CellLayout>,
+    ) -> Result<FlatVal, Error> {
+        if let Some(c_layout) = self.c_layout(rep) {
+            return self.heap.construct_c_struct(&c_layout, fields);
+        }
+        let tag_id = self
+            .flat_tables()
+            .tag_ids
+            .get(tag)
+            .copied()
+            .unwrap_or_else(|| intern_tag(&self.image.tags[tag]));
+        self.heap
+            .construct_with_rep_and_layout(tag_id, fields, dicts, rep, layout)
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "structural view construction over tagged/record/scalar values"
@@ -364,14 +381,16 @@ impl Machine<'_, '_> {
             let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
             match word0_kind(w0) {
                 OBJ_RECORD => {
-                    let shape = if !cold_payload {
-                        ShapeId::from_raw(word1_aux_id(w1))
-                    } else if let Some(ColdObject::LargeRecord { shape, .. }) =
-                        self.heap.cold_get(word1_aux_id(w1))
-                    {
-                        *shape
+                    let shape = if cold_payload {
+                        match self.heap.cold_get(word1_aux_id(w1)) {
+                            Some(ColdObject::LargeRecord { shape, .. }) => *shape,
+                            Some(ColdObject::CStruct(data)) => {
+                                data.shape().ok_or(Error::ExpectedStructure)?
+                            }
+                            _ => return Err(Error::ExpectedStructure),
+                        }
                     } else {
-                        return Err(Error::ExpectedStructure);
+                        ShapeId::from_raw(word1_aux_id(w1))
                     };
                     (Some(ptr), Some(shape), shape.fields().len())
                 }
@@ -410,12 +429,13 @@ impl Machine<'_, '_> {
             let child = if record_shape.is_some() {
                 let w0 = self.heap.word0(ptr);
                 if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0 {
-                    let Some(ColdObject::LargeRecord { fields, .. }) =
-                        self.heap.cold_get(word1_aux_id(self.heap.word1(ptr)))
-                    else {
-                        unreachable!("validated record");
-                    };
-                    fields[index]
+                    match self.heap.cold_get(word1_aux_id(self.heap.word1(ptr))) {
+                        Some(ColdObject::LargeRecord { fields, .. }) => fields[index],
+                        Some(ColdObject::CStruct(data)) => {
+                            data.field(index).ok_or(Error::ExpectedStructure)?
+                        }
+                        _ => unreachable!("validated record"),
+                    }
                 } else {
                     self.heap.slot(ptr, index)
                 }

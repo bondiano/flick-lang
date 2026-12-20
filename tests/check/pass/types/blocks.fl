@@ -3,10 +3,10 @@
 module App.Blocks exposing (run)
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 service Users =
-  get : Float ->{} String
+  get : Float -> String
 
 run : Float ->{Users, Log} String
 let run id =

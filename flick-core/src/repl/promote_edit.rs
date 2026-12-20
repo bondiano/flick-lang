@@ -4,6 +4,7 @@
 
 use std::fmt::Write as _;
 
+use crate::resolve::import_entries;
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -22,13 +23,10 @@ struct Edit {
 /// The modules the file `text` imports.
 pub(super) fn imported_modules(text: &str) -> Vec<String> {
     let parsed = parse(text, FileId::default());
-    let path = |node: &Node| {
-        let path = node.nodes().find(|n| n.kind == K::ModulePath)?;
-        Some(path.text(text).trim().to_owned())
-    };
     (parsed.tree.nodes())
         .filter(|n| n.kind == K::ImportDecl)
-        .filter_map(path)
+        .flat_map(|n| import_entries(n, text))
+        .map(|e| e.module)
         .collect()
 }
 

@@ -425,8 +425,11 @@ impl<'a> OverlapSolver<'a> {
                     .push_back((OverlapMode::Equal, (**x).clone(), (**y).clone()));
                 true
             }
+            (Type::Impl(ri1, r1), Type::Impl(ri2, r2)) => {
+                self.rows_compatible(OverlapMode::Equal, ri1, ri2)
+                    && self.rows_compatible(OverlapMode::Equal, r1, r2)
+            }
             (Type::Errors(r1), Type::Errors(r2))
-            | (Type::Impl(r1), Type::Impl(r2))
             | (Type::Tag(r1), Type::Tag(r2))
             | (Type::Env(r1), Type::Env(r2)) => self.rows_compatible(OverlapMode::Equal, r1, r2),
             _ => a == b,

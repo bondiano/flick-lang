@@ -191,22 +191,9 @@ impl Scope<'_> {
         let qualifiers = used_qualifiers(references, &packed);
         // `T.member`, a companion, uses the type `T`
         names.extend(qualifiers.iter().filter(|q| !q.contains('.')));
+        let mut whole_unused: Vec<&Import> = Vec::new();
         for (import, interface) in self.imports() {
-            if import.module.starts_with("$scope:") || import.module.starts_with("$lexical:") {
-                continue;
-            }
-            // a test companion's import of its module has no source to remove
-            if companion_of(module.name) == Some(import.module.as_str()) {
-                continue;
-            }
-            // A module expression's synthetic binding import has no source
-            // import to remove; its public view may come from a result signature.
-            if module
-                .syntax
-                .applications
-                .iter()
-                .any(|application| import.module == format!("{}.{}", module.name, application.name))
-            {
+            if synthetic_import(module, import) {
                 continue;
             }
             let Some(interface) = interface else {
@@ -243,7 +230,7 @@ impl Scope<'_> {
                         diagnostics.push(needless_head(module.text, import, item));
                     }
                 } else {
-                    diagnostics.push(unused_import(module, import));
+                    whole_unused.push(import);
                 }
                 continue;
             }
@@ -259,7 +246,27 @@ impl Scope<'_> {
                 diagnostics.push(needless_head(module.text, import, item));
             }
         }
+        let unused_spans: HashSet<(u32, u32)> = whole_unused
+            .iter()
+            .map(|i| (i.span.start, i.span.end))
+            .collect();
+        diagnostics.extend(
+            whole_unused
+                .into_iter()
+                .map(|i| unused_import(module, i, &unused_spans)),
+        );
     }
+}
+
+fn synthetic_import(module: &Module, import: &Import) -> bool {
+    import.module.starts_with("$scope:")
+        || import.module.starts_with("$lexical:")
+        || companion_of(module.name) == Some(import.module.as_str())
+        || module
+            .syntax
+            .applications
+            .iter()
+            .any(|application| import.module == format!("{}.{}", module.name, application.name))
 }
 
 fn used(item: &Item, interface: &Interface, names: &HashSet<&str>) -> bool {
@@ -284,7 +291,11 @@ fn warning(code: Code, message: String, span: Span) -> Diagnostic {
     Diagnostic::new(code, Severity::Warning, message).with_span(span)
 }
 
-fn unused_import(module: &Module, import: &Import) -> Diagnostic {
+fn unused_import(
+    module: &Module,
+    import: &Import,
+    unused_spans: &HashSet<(u32, u32)>,
+) -> Diagnostic {
     let d = warning(
         codes::R012,
         format!("`{}` is imported but never used", import.module),
@@ -297,6 +308,33 @@ fn unused_import(module: &Module, import: &Import) -> Diagnostic {
     });
     match decl {
         Some(decl) => {
+            if let Some(group) = decl.nodes().find(|n| n.kind == K::ImportGroup) {
+                let items: Vec<&Node> = group.nodes().filter(|n| n.kind == K::ImportItem).collect();
+                let all_unused = items.iter().all(|item| {
+                    item.nodes()
+                        .find(|n| n.kind == K::ModulePath)
+                        .is_some_and(|p| unused_spans.contains(&p.range()))
+                });
+                if !all_unused
+                    && let Some(item) = items.iter().copied().find(|i| {
+                        i.range().0 <= import.span.start && import.span.end <= i.range().1
+                    })
+                {
+                    let (start, end) = group_item_removal(module.text, item.range());
+                    let label = module.text[import.span.start as usize..import.span.end as usize]
+                        .trim()
+                        .to_owned();
+                    return d.with_fix(|| {
+                        (
+                            format!("remove `{label}` from the import"),
+                            vec![Edit {
+                                span: Span::new(import.span.file, start, end),
+                                replacement: String::new(),
+                            }],
+                        )
+                    });
+                }
+            }
             let (start, end) = decl.range();
             let end = end + u32::from(module.text[end as usize..].starts_with('\n'));
             d.with_fix(|| {
@@ -311,6 +349,39 @@ fn unused_import(module: &Module, import: &Import) -> Diagnostic {
         }
         None => d,
     }
+}
+
+/// The byte range to delete for one `ImportItem` inside a grouped import
+/// when at least one sibling item stays.
+fn group_item_removal(text: &str, (item_start, item_end): (u32, u32)) -> (u32, u32) {
+    let before = &text[..item_start as usize];
+    let after = &text[item_end as usize..];
+    // Multiline item on its own indented line with trailing comma: drop the whole line.
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    let own_line = before[line_start..].bytes().all(|b| b == b' ');
+    let gap = after.len() - after.trim_start_matches(' ').len();
+    if own_line && after[gap..].starts_with(',') {
+        let rest = &after[gap + 1..];
+        let trail_spaces = rest.len() - rest.trim_start_matches(' ').len();
+        if rest[trail_spaces..].starts_with('\n') {
+            return (
+                to_u32(line_start),
+                item_end + to_u32(gap + 1 + trail_spaces + 1),
+            );
+        }
+    }
+    let trimmed_after = after.trim_start();
+    if trimmed_after.starts_with(',') {
+        let comma_offset = after.len() - trimmed_after.len();
+        let rest = &after[comma_offset + 1..];
+        let space = rest.len() - rest.trim_start().len();
+        return (item_start, item_end + to_u32(comma_offset + 1 + space));
+    }
+    let trimmed_before = before.trim_end();
+    if trimmed_before.ends_with(',') {
+        return (to_u32(trimmed_before.len() - 1), item_end);
+    }
+    (item_start, item_end)
 }
 
 /// `R012` on `plugin head` for a head of std's plugin, which every module

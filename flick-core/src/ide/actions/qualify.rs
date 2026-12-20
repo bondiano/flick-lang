@@ -5,7 +5,9 @@ use super::super::{Ide, Symbol, tree};
 use super::{Action, edit, lexical, to_u32};
 use crate::iface::{Entity, Interface, Namespace};
 use crate::project::Analyzed;
-use crate::resolve::{Import, Item, ItemKind, declarations, item_removal, module_syntax};
+use crate::resolve::{
+    Import, Item, ItemKind, declarations, import_entries, item_removal, module_syntax,
+};
 use crate::source::FileId;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -97,23 +99,22 @@ impl Ide<'_> {
         let title = if already_exposed {
             format!("drop the `{q}` qualifier")
         } else {
-            let decl = m.tree.nodes().find(|n| {
-                n.kind == K::ImportDecl
-                    && n.range().0 <= import.span.start
-                    && import.span.end <= n.range().1
-            })?;
+            let owner_end = m
+                .tree
+                .nodes()
+                .filter(|n| n.kind == K::ImportDecl)
+                .flat_map(|n| import_entries(n, text))
+                .find(|e| e.path.range() == (import.span.start, import.span.end))?
+                .owner()
+                .range()
+                .1;
             edits.push(match import.exposing.last() {
                 Some(last) => {
                     let close = text[last.span.end as usize..].find(')')?;
                     let at = last.span.end + to_u32(close);
                     edit(file, at, at, format!(", {name}"))
                 }
-                None => edit(
-                    file,
-                    decl.range().1,
-                    decl.range().1,
-                    format!(" exposing ({name})"),
-                ),
+                None => edit(file, owner_end, owner_end, format!(" exposing ({name})")),
             });
             format!("import `{name}` and drop the `{q}` qualifier")
         };

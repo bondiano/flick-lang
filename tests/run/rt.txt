@@ -37,6 +37,8 @@ codegen/accessor_projections
 codegen/accessor_shapes
 codegen/optional_paths
 codegen/apply_order
+codegen/as_patterns
+codegen/compound_assign
 codegen/applicative_do
 codegen/bare_not
 codegen/call_site
@@ -121,9 +123,12 @@ codegen/local_storage_order
 codegen/memory_layout
 codegen/storage_modes_and_writes
 codegen/owned_loans
+codegen/owned_field_loans
+codegen/owned_nested_loans
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
+codegen/operand_order
 codegen/orelse
 codegen/patterns
 codegen/pure_main
@@ -142,6 +147,7 @@ codegen/service_child
 codegen/service_dictionary
 codegen/service_place
 codegen/provider_lists
+codegen/private_recursion
 codegen/service_reprovide
 codegen/services
 codegen/shadowed_globals
@@ -151,6 +157,7 @@ effect/effect_params
 effect/effect_instances
 effect/host_root
 codegen/stage_order
+codegen/string_operand_order
 codegen/strings_utf16
 codegen/tags
 codegen/task_twice
@@ -459,6 +466,7 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
+codegen/multi_error_or
 codegen/nested_record_update
 codegen/optional_fields_default
 codegen/record_punning

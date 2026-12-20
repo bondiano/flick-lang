@@ -42,7 +42,7 @@ let late_b s millis =
 
 /// Fails with `A n` as its mask ends, telling `entered` once masked: the
 /// sibling that waits for it fails first and stops it while masked.
-stopped_a : Float -> Deferred.Deferred none Unit ->{Async; A} Float
+stopped_a : Float -> Deferred.Deferred none Unit ->{State, Async; A} Float
 let stopped_a n entered =
   Effect.uninterruptible
     (task {
@@ -54,7 +54,7 @@ let stopped_a n entered =
 
 /// `parallel` of a branch failing with `A first` that stops, once masked,
 /// a branch failing with `A second`.
-both : Float -> Float ->{Async; A} (Float, Float)
+both : Float -> Float ->{State, Async; A} (Float, Float)
 let both first second =
   let entered : Deferred.Deferred none Unit = Deferred.make ()
   parallel
@@ -70,7 +70,7 @@ let count ex =
   | Some f -> show (List.length (Cause.reasons f))
   | None -> "ok"
 
-handled : Unit ->{Async; B} (Float, Float)
+handled : Unit ->{State, Async; B} (Float, Float)
 let handled () =
   let entered : Deferred.Deferred none Unit = Deferred.make ()
   try
@@ -94,7 +94,7 @@ let name o =
   | Some (B s) -> "B " ++ s
   | None -> "none"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let same : Failure {A} = Cause.combine (Cause.fail (A 1)) (Cause.fail (A 1))
   let other : Failure {A} = Cause.combine (Cause.fail (A 2)) (Cause.fail (A 1))

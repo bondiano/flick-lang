@@ -89,6 +89,7 @@ impl Checker<'_> {
         });
 
         let saved_runtime = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let uses = self.uses_mark();
         let locals = self.cx.locals.len();
 
@@ -116,6 +117,7 @@ impl Checker<'_> {
         self.leave_apart();
         let _inner_stage = mem::replace(&mut self.cx.stage, outer_stage);
         self.cx.runtime = saved_runtime;
+        self.cx.performed.truncate(perf_mark);
         if is_errdefer {
             self.ownership_leave_errdefer(owner_idx, stmt_span);
         } else {

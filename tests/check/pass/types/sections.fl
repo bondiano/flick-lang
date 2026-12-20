@@ -43,7 +43,7 @@ both : Bool
 let both = same 1 1 && same "a" "a"
 
 service Speech =
-  say : String ->{} Unit
+  say : String -> Unit
 
 say_hi : Unit ->{Speech} Unit
 let say_hi () = Speech.say "hi"

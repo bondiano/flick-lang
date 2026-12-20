@@ -85,7 +85,10 @@ fn direct_async_intrinsic(
     mode: ForeignMode,
     stages: usize,
 ) -> Option<AsyncIntrinsic> {
-    if mode != ForeignMode::Effect {
+    let pure_inspect = mode == ForeignMode::Pure
+        && from == "flick:rt"
+        && matches!(bind, "failureInspectPure" | "rawCauseInspectPure");
+    if mode != ForeignMode::Effect && !pure_inspect {
         return None;
     }
     let op = match (from, bind) {
@@ -106,7 +109,10 @@ fn direct_async_intrinsic(
         ("flick:rt", "raceFirst") => AsyncIntrinsic::RaceFirst,
         ("flick:rt", "timeout") => AsyncIntrinsic::Timeout,
         ("flick:rt", "timeoutOption") => AsyncIntrinsic::TimeoutOption,
-        ("flick:rt", "failureInspect" | "rawCauseInspect") => AsyncIntrinsic::FailureInspect,
+        (
+            "flick:rt",
+            "failureInspect" | "rawCauseInspect" | "failureInspectPure" | "rawCauseInspectPure",
+        ) => AsyncIntrinsic::FailureInspect,
         ("flick:rt", "testAdjust") => AsyncIntrinsic::TestClockAdjust,
         ("flick:rt", "testSetTime") => AsyncIntrinsic::TestClockSetTime,
         ("flick:Random", "withSeed") => AsyncIntrinsic::RandomWithSeed,

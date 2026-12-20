@@ -45,6 +45,6 @@ let counted path = scope {
 looped : List Float -> Unit
 let looped xs = for x <- xs do x + 1
 
-//~ FLICK-E001 @22:11-22:36 this is a runtime call, but the clauses of `for` run when the sequence
+//~ FLICK-E001 @22:11-22:36 this expression requires service `Console`, but the clauses of `for` run when the sequence
 //~ FLICK-C001 @27:28-27:30 no instance for `Iterable Option`; instances of `Iterable`: `Iterable
 //~ FLICK-T003 @46:32-46:37 expected `Unit`, found `Float`

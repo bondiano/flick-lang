@@ -111,11 +111,22 @@ fn signature_type(sig: &Node) -> Option<&Node> {
 }
 
 pub(crate) fn type_names(node: &Node, text: &str) -> HashSet<String> {
-    node.tokens()
-        .into_iter()
-        .filter(|t| t.kind == K::Ident)
-        .map(|t| t.text(text).to_owned())
-        .collect()
+    let mut out = HashSet::new();
+    collect_type_names(node, text, &mut out);
+    out
+}
+
+fn collect_type_names(node: &Node, text: &str, out: &mut HashSet<String>) {
+    if node.kind != K::NamedParamType && node.kind != K::RecordTypeField {
+        for token in node.child_tokens() {
+            if token.kind == K::Ident {
+                out.insert(token.text(text).to_owned());
+            }
+        }
+    }
+    for child in node.nodes() {
+        collect_type_names(child, text, out);
+    }
 }
 
 fn shorten(sig: &mut Node, text: &str, outer: &HashSet<String>) {

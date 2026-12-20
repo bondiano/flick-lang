@@ -62,22 +62,22 @@ let has_pair key expected m =
 // classes without losing region tracking.
 type Handle (s : Region) = Handle
 
-read_handle : Handle s ->{} String
+read_handle : Handle s ->{State} String
 let read_handle _ = "ok"
 
-keep2 : List (a^c) -> a^c ->{} List (a^c)
+keep2 : List (a^c) -> a^c -> List (a^c)
 let keep2 xs x =
   match xs with
   | [y, ..._] -> [x, y]
   | [] -> [x]
 
-fresh : Unit ->{} String
+fresh : Unit -> String
 let fresh () = "fresh"
 
-call_in : Handle s -> (Unit ->{; e} String)^{s} ->{; e} String
+call_in : Handle s -> (Unit ->{State; e} String)^{s} ->{State; e} String
 let call_in _ f = f ()
 
-capture_value_first : Handle s ->{} (Int, String, String)
+capture_value_first : Handle s ->{State} (Int, String, String)
 let capture_value_first h =
   let xs = keep2 [fresh] (fun () -> read_handle h)
   let count = size xs
@@ -91,7 +91,7 @@ let capture_value_first h =
     | None -> ""
   (count, from_at, from_seq)
 
-capture_closure_first : Handle s ->{} (Int, String, String)
+capture_closure_first : Handle s ->{State} (Int, String, String)
 let capture_closure_first h =
   let xs = keep2 [fun () -> read_handle h] fresh
   let from_first =
@@ -105,7 +105,7 @@ let capture_closure_first h =
   (size xs, from_first, from_last)
 
 // A region-capturing `Seq` stays usable inside its scope through `ToSeq`.
-scoped_seq_consumer : Unit ->{} List String
+scoped_seq_consumer : Unit ->{State} List String
 let scoped_seq_consumer () = scope {
   let arena = Arena.make ()
   let slot = Arena.alloc arena "item"
@@ -118,7 +118,7 @@ let scoped_seq_consumer () = scope {
 
 // Scoped callbacks work with `Collections.each_effect`, `Collections.fold_effect`,
 // `Functor`, `Foldable`, and `Traversable`.
-scoped_callbacks : Unit ->{} (Int, List String)
+scoped_callbacks : Unit ->{State} (Int, List String)
 let scoped_callbacks () = scope {
   let arena = Arena.make ()
   let prefix = Arena.alloc arena "p-"

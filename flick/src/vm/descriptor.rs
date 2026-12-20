@@ -126,7 +126,7 @@ fn vm_options() -> Vec<OptionDescriptor> {
             None,
             &[],
             &[Verb::Build, Verb::Run],
-            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it.",
+            "Content store directory: `build` pins each entry's program and image there; `run --program` restores one from it and `run --code` loads code from it.",
         ),
         opt(
             "program",
@@ -136,6 +136,15 @@ fn vm_options() -> Vec<OptionDescriptor> {
             &[],
             &[Verb::Run],
             "Run the program pinned under this root in `--store`, without the sources.",
+        ),
+        opt(
+            "code",
+            ValueKind::Text,
+            false,
+            None,
+            &[],
+            &[Verb::Run],
+            "Call the code pinned as `<group>:<member>` in `--store` with the arguments, each a Flick literal, and print its result.",
         ),
     ];
     opts.extend(vm_limit_options());
@@ -219,7 +228,7 @@ pub(crate) fn descriptor() -> Descriptor {
             version: env!("CARGO_PKG_VERSION").into(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.28.0", "0.29.0"),
+        ir: range("0.30.0", "0.31.0"),
         language: range("0.4.0", "0.5.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

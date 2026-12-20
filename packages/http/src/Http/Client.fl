@@ -24,7 +24,7 @@ type RetryOn = ErrorsOnly | ResponseOnly | ErrorsAndResponses
 /// The program's client.
 service HttpClient =
   /// Reads the client provided by the active HTTP service.
-  client : Unit ->{} Client none {HttpClientError}
+  client : Unit -> Client none {HttpClientError}
 
 /// The client the service holds.
 current : Unit ->{HttpClient} Client none {HttpClientError}
@@ -74,8 +74,8 @@ let options url = execute (Http.ClientRequest.options url)
 /// A client of a function from the request and its URL to the response:
 /// a test double, or a transport of its own.
 make :
-  (ClientRequest -> Http.Url.Url ->{; HttpClientError} ClientResponse) ->
-  Client none {HttpClientError}
+  (ClientRequest -> Http.Url.Url ->{r; HttpClientError} ClientResponse) ->
+  Client r {HttpClientError}
 foreign pure make from "flick:http/HttpClient" "make"
   arity 1
 

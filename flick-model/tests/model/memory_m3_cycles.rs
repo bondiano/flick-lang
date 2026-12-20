@@ -143,7 +143,7 @@ import Platform
 
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let slot : Ref (Option SelfNode) = Ref.make None
   let node = SelfNode "self-node" slot
@@ -182,7 +182,7 @@ import Platform
 
 type Peer = Peer String (Ref (Option Peer))
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let ra : Ref (Option Peer) = Ref.make None
   let rb : Ref (Option Peer) = Ref.make None
@@ -224,18 +224,18 @@ import Ref
 import Host
 import Platform
 
-type Env = Env { tag : String; step : Ref (Int ->{} Int) }
+type Env = Env { tag : String; step : Ref (Int ->{State} Int) }
 
-init_fn : Int ->{} Int
+init_fn : Int ->{State} Int
 let init_fn = identity
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
-  let fref : Ref (Int ->{} Int) = Ref.make init_fn
+  let fref : Ref (Int ->{State} Int) = Ref.make init_fn
   Ref.set fref (fun n -> if n <= 0 then 0 else n + (Ref.get fref) (n - 1))
   Platform.stdout_line ("closure-sum=" ++ show ((Ref.get fref) 5))
 
-  let step : Ref (Int ->{} Int) = Ref.make init_fn
+  let step : Ref (Int ->{State} Int) = Ref.make init_fn
   let env = Env { tag = "rec"; step = step }
   Ref.set step (fun n ->
     match env with
@@ -270,7 +270,7 @@ import Platform
 
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let slot : Ref (Option SelfNode) = Ref.make None
   let node = SelfNode "ephemeral" slot

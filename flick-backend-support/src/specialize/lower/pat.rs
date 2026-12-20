@@ -160,6 +160,10 @@ impl LowerCtx<'_, '_> {
                 }
                 Ok(SpecPat::Or(out))
             }
+            Pat::As(inner, name) => {
+                let inner = self.lower_pat(inner, scrut_ty, boxed_binders)?;
+                Ok(SpecPat::As(Box::new(inner), name.clone()))
+            }
         }
     }
 }

@@ -128,10 +128,12 @@ impl Checker<'_> {
                 body: Box::new(self.place_qualifiers(body)),
             },
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => Type::Fun {
+                param_name: param_name.clone(),
                 param: Box::new(self.place_qualifiers(param)),
                 effects: effects.clone(),
                 result: Box::new(self.place_qualifiers(result)),
@@ -188,6 +190,7 @@ impl Checker<'_> {
         }
         let pushed = match self.qualified_head(t) {
             Type::Fun {
+                param_name,
                 param,
                 effects: None,
                 result,
@@ -198,6 +201,7 @@ impl Checker<'_> {
                     Self::qualify_hidden(*result, captures.clone())
                 };
                 Type::Fun {
+                    param_name,
                     param,
                     effects: None,
                     result: Box::new(result),
@@ -330,10 +334,12 @@ impl Checker<'_> {
     fn with_live_atoms(&self, t: &Type, atoms: &Norm, through_pure: bool) -> Type {
         match self.store.resolve(t) {
             Type::Fun {
+                param_name,
                 param,
                 effects: Some(effects),
                 result,
             } => Type::Fun {
+                param_name,
                 param,
                 effects: Some(Box::new(Effects {
                     services: add_live(&effects.services, atoms.clone()),
@@ -342,10 +348,12 @@ impl Checker<'_> {
                 result,
             },
             Type::Fun {
+                param_name,
                 param,
                 effects: None,
                 result,
             } if through_pure => Type::Fun {
+                param_name,
                 param,
                 effects: None,
                 result: Box::new(self.with_live_atoms(&result, atoms, true)),

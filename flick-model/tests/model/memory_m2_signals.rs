@@ -14,17 +14,17 @@ import Deferred
 import Context
 
 effect Halt =
-  abort halt : forall a. String ->{} a
+  abort halt : forall a. String -> a
 
 service Box =
-  label : Unit ->{} String
+  label : Unit -> String
 
 build_exited :
-  Fiber.Provided {Host.Console, Async, Halt} s =>
-  Layer.MemoMap -> Layer {Host.Console, Async, Halt} none {Box} ->{Scope s, Host.Console, Async, Halt} Exit none (Layer.Context {Box})
+  Fiber.Provided {IO, Host.Console, Async, Halt} s =>
+  Layer.MemoMap -> Layer {IO, Host.Console, Async, Halt} none {Box} ->{Scope s, IO, Host.Console, Async, Halt} Exit none (Layer.Context {Box})
 let build_exited m l = Effect.exit (task { Layer.build_with_memo_map m l })
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   let memo = Layer.make_memo_map ()
   let attempts = Ref.make 0
@@ -146,15 +146,15 @@ import Effect
 type error SigErr = SigErr String
 
 effect Ask =
-  tail ask : Unit ->{} String
+  tail ask : Unit -> String
 
 effect Ctrl =
-  control step : Unit ->{} String
+  control step : Unit -> String
 
 service LayerSvc =
-  tag : Unit ->{} String
+  tag : Unit -> String
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   // 1. Failing `tail` arm across Scope.add_finalizer_exit, Scope.defer,
   //    Resource.make, Effect.on_exit, and a provided Layer.from_build scope.

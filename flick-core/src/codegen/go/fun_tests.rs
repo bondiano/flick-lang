@@ -67,16 +67,16 @@ let map_with_typed_cb cb xs = List.map cb xs
 fold_with_typed_cb : (Int -> Int -> Int) -> Int -> List Int -> Int
 let fold_with_typed_cb cb init xs = List.fold_left cb init xs
 
-eff_step : Ref Int -> Int ->{Host.Console; AppError} Int
+eff_step : Ref Int -> Int ->{State, Host.Console; AppError} Int
 let eff_step counter x =
   let cur = Ref.get counter
   let _ = Ref.set counter (cur + 1)
   x + cur
 
-run_eff_fn : (Int ->{Host.Console; AppError} Int) -> Int ->{Host.Console; AppError} Int
+run_eff_fn : (Int ->{State, Host.Console; AppError} Int) -> Int ->{State, Host.Console; AppError} Int
 let run_eff_fn f x = f x
 
-main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+main : Unit ->{State, Host.Arguments, Host.Console; AppError} Unit
 let main () =
   let n = List.length (Platform.args ())
   let mut k = 10 + n
@@ -170,7 +170,7 @@ let wrap_erased fs g =
 apply_fn : (Int -> Int) -> (Int -> Int)
 let apply_fn f = fun x -> f (x + 2)
 
-main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+main : Unit ->{State, Host.Arguments, Host.Console; AppError} Unit
 let main () =
   let n = List.length (Platform.args ())
   let g0 = id f1
@@ -309,7 +309,7 @@ let mk2_erased_fn () =
         fun _ -> 0
       else (a + b +)
 
-main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+main : Unit ->{State, Host.Arguments, Host.Console; AppError} Unit
 let main () =
   let n = List.length (Platform.args ())
   let f_ref = Ref.make [mk2_erased_fn ()]
@@ -370,7 +370,7 @@ let mk_step bias = fun
   | 0 -> bias
   | x -> bias + x
 
-log_slot : Ref Int -> Int -> EnvRef ->{Host.Console} Int
+log_slot : Ref Int -> Int -> EnvRef ->{State, Host.Console} Int
 let log_slot counter idx = fun
   | E0 _ ->
       let cur = Ref.get counter
@@ -407,7 +407,7 @@ let rec sum_saturated n env acc =
   if n <= 0 then acc
   else sum_saturated (n - 1) env (acc + local_slot (n % 5) env)
 
-main : Unit ->{Host.Arguments, Host.Console; AppError} Unit
+main : Unit ->{State, Host.Arguments, Host.Console; AppError} Unit
 let main () =
   let n = List.length (Platform.args ())
   let env = E3 (E2 (E0 HashMap.empty) 10 20) 1 2 3

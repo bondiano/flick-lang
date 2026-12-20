@@ -12,7 +12,7 @@ let from_js value = FsError "failed"
 to_other : JsValue -> Other
 let to_other value = Other "failed"
 
-now : Float ->{} Float
+now : Float ->{IO} Float
 foreign now from global "Date.now"
   arity 0
 //~ FLICK-F001 @16:1-17:10 `arity 0` drops the first argument, which must be `()`
@@ -27,7 +27,7 @@ foreign read from "./fs.js" "read"
   catch to_other
 //      ^^^^^^^^ FLICK-F003 `catch` makes `Other`
 
-tick : String ->{} Unit
+tick : String ->{IO} Unit
 foreign tick from "./tick.js" "tick"
   cancel signal
 //^^^^^^^^^^^^^ FLICK-F001 `cancel signal` is for a call whose row has `Async`
@@ -38,27 +38,27 @@ foreign pure first from "./first.js" "first"
 //~ FLICK-F001 @36:1-37:11 `nullable` makes the result an `Option a`
 
 /// A callback that may hold a scope, kept for who knows how long.
-every : Float -> (Unit ->{} Unit)^c ->{} Unit
+every : Float -> (Unit ->{IO} Unit)^c ->{IO} Unit
 foreign every from global "setInterval"
 //~ FLICK-F002 @42:1-42:40 may hold the capabilities of a scope
 
-keep : File s ->{} Unit
+keep : File s ->{IO} Unit
 foreign keep from "./keep.js" "keep"
 //~ FLICK-F002 @46:1-46:37 `File s` may hold the capabilities of a scope
 
 /// A bare callback parameter takes no closure over a scoped value.
-later : (Unit ->{} String) ->{} Unit
+later : (Unit ->{IO} String) ->{IO} Unit
 foreign later from "./later.js" "later"
 
 open_file : String ->{Scope s} File s
 foreign effect open_file from "./files.js" "open"
   retention call
 
-read_file : File s ->{} String
+read_file : File s ->{IO} String
 foreign read_file from "./files.js" "read"
   retention call
 
-leak : Unit ->{} Unit
+leak : Unit ->{IO} Unit
 let leak () = scope {
   let file = open_file "a"
   later (fun () -> read_file file)

@@ -1,6 +1,6 @@
 ---
 title: "TypeScript generation and the FFI boundary"
-source_hash: 89c49b27e029b480
+source_hash: "ecab2ed140c3d4ed"
 ---
 
 The examples of generated code below are the output of the debug profile, the reference lowering; [Code generation](../../reference/codegen/) describes it in full.
@@ -181,7 +181,7 @@ Another export:
 export declare function nextId(): number;
 ```
 
-conservatively gets `Unit ->{} Float`. The function may read the clock or change a counter. A pure arrow requires a reviewed contract; it cannot be inferred from the return type alone.
+conservatively gets `Unit ->{IO} Float`. The function may read the clock or change a counter. A pure arrow requires a reviewed contract; it cannot be inferred from the return type alone.
 
 ### Reviewed bindings and package updates
 
@@ -206,7 +206,7 @@ hypot : Float -> Float -> Float
 foreign pure hypot from global "Math.hypot"
   arity 2
 
-now_millis : Unit ->{} Float
+now_millis : Unit ->{IO} Float
 foreign now_millis from global "Date.now"
   arity 0
 
@@ -323,11 +323,11 @@ import Failure
 
 type Emitter
 
-on : forall s. Emitter -> Events.Listener s Float ->{} Unit
+on : forall s. Emitter -> Events.Listener s Float ->{IO} Unit
 foreign on from "./bindings.mjs" "on"
   retention owner
 
-off : forall s. Emitter -> Events.Listener s Float ->{} Unit
+off : forall s. Emitter -> Events.Listener s Float ->{IO} Unit
 foreign off from "./bindings.mjs" "off"
   retention call
 
@@ -338,7 +338,7 @@ let report failure =
 handle : Float -> Eff {Host.Console} none Unit
 let handle n = task { Platform.stdout_line "handled \{n}" }
 
-listen_while : Emitter -> (Unit ->{} Unit) ->{Host.Console} Unit
+listen_while : Emitter -> (Unit ->{r} Unit) ->{IO, Host.Console | r} Unit
 let listen_while source work = scope s {
   let listener = Events.listen s (Events.queue 64) report handle
   Events.attach listener (on source) (off source)

@@ -16,7 +16,7 @@ type File (s : Region)
 
 service Files =
   open : forall s. String ->{Scope s} File s
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
 /// Pure chained validation with statements before remaining outside.
 build_user : Option String -> Option Int -> Result String { name : String; age : Int }

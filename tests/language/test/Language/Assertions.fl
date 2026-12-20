@@ -12,7 +12,7 @@ find : String ->{; NotFound} Int
 let find name = if name == "ada" then 1 else Fail.fail (NotFound name)
 
 /// The message `check` fails with, or `passed`.
-message_of : Eff none {Test.AssertionFailed} Unit ->{} String
+message_of : Eff none {Test.AssertionFailed} Unit -> String
 let message_of check =
   match Exit.find_error_option (Effect.exit check) with
   | Some failed ->

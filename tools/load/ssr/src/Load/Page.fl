@@ -12,7 +12,7 @@ import Effect
 import Action
 
 /// Counts on the client how often the item's task ran: a hydrated page runs it 0 times.
-mark : Unit ->{} Unit
+mark : Unit ->{IO} Unit
 foreign mark from "./marks.mjs" "mark"
   arity 0
 

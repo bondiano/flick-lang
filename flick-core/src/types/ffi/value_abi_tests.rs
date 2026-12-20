@@ -172,7 +172,7 @@ foreign pure ok_optional_nullable from "./lib.c" "ok_opt"
   optional 0
   nullable
 
-ok_zero_arity : Unit ->{} Int
+ok_zero_arity : Unit ->{IO} Int
 foreign ok_zero_arity from "./lib.c" "ok_zero"
   arity 0
 
@@ -228,12 +228,12 @@ fn strict_value_abi_refuses_disallowed_types_and_direction_mismatches() {
         ),
         (
             "callback_flipped_polarity_rejects_in_only_string_param",
-            "module Probe exposing (f)\nf : (String -> Unit) ->{} Unit\nforeign f from \"./lib.c\" \"f\"\n",
+            "module Probe exposing (f)\nf : (String -> Unit) ->{IO} Unit\nforeign f from \"./lib.c\" \"f\"\n",
             "allowed only in `in` direction, not `out`",
         ),
         (
             "callback_result_checks_in_direction",
-            "module Probe exposing (f)\nf : (Int -> BigInt) ->{} Unit\nforeign f from \"./lib.c\" \"f\"\n",
+            "module Probe exposing (f)\nf : (Int -> BigInt) ->{IO} Unit\nforeign f from \"./lib.c\" \"f\"\n",
             "strict backend has no BigInt ABI",
         ),
     ];
@@ -265,7 +265,7 @@ fn js_value_abi_admits_copied_records_and_adts() {
 type alias User = { name : String; tags : List String }
 type Deep = Leaf | Branch (List Deep)
 
-rename : User ->{} Unit
+rename : User ->{IO} Unit
 foreign rename from "./bindings.mjs" "rename"
 
 deep : Deep -> Deep

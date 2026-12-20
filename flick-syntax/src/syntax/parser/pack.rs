@@ -63,9 +63,10 @@ pub(super) fn unpack_ahead(p: &Parser) -> bool {
         if depth == 0 {
             if p.sep_at(i).is_some()
                 || (kind == K::Comma && !in_pattern)
+                || kind.is_assign_op()
                 || matches!(
                     kind,
-                    K::Semi | K::RParen | K::RBracket | K::RBrace | K::Eq | K::WhereKw
+                    K::Semi | K::RParen | K::RBracket | K::RBrace | K::WhereKw
                 )
             {
                 return false;

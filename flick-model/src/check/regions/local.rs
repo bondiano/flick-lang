@@ -5,7 +5,7 @@
 use super::super::expr::mono;
 use super::super::generalize::Inst;
 use super::super::{Check, Checker, error};
-use crate::syntax::{Name, Term};
+use crate::syntax::{Const, Head, Name, Storage, StorageOwner, Term};
 use crate::types::{Row, Stage, Type, Var};
 
 impl Checker<'_> {
@@ -56,16 +56,68 @@ impl Checker<'_> {
         Ok(t)
     }
 
-    pub(in crate::check) fn borrow_block(
+    /// A callback loan of `cell` in the region named `name`.
+    pub(in crate::check) fn loan(
         &mut self,
         name: &Name,
+        exclusive: bool,
         cell: &Term,
         callback: &Term,
     ) -> Check<Type> {
+        let (receiver, frozen) = self.lent_receiver(cell, exclusive)?;
+        if let Some(index) = frozen {
+            self.frozen_blocks.push(index);
+        }
+        let result = self.borrow_block(name, exclusive, &receiver, callback);
+        if frozen.is_some() {
+            self.frozen_blocks.pop();
+        }
+        result
+    }
+
+    /// The receiver of a loan, and the block it freezes. A field of a view,
+    /// `lo.inner`, is lent in place: its value goes into the loan alone, and
+    /// an exclusive loan of it steps the view's region, whose block stays
+    /// frozen until the callback returns.
+    fn lent_receiver(&mut self, cell: &Term, exclusive: bool) -> Check<(Type, Option<usize>)> {
         let receiver = self.infer(cell)?;
+        let Term::App(load, _) = cell else {
+            return Ok((receiver, None));
+        };
+        let Term::Apply(
+            Head::Const(Const::Storage(Storage::Load(StorageOwner::Local(s), _))),
+            given,
+        ) = &**load
+        else {
+            return Ok((receiver, None));
+        };
+        if !given.is_empty() {
+            return Ok((receiver, None));
+        }
+        let receiver = match receiver {
+            Type::Captured(inner, _) => (*inner).clone(),
+            other => other,
+        };
+        if !exclusive {
+            return Ok((receiver, None));
+        }
+        let region = self.storage_region(s)?;
+        self.local_step(region.clone())?;
+        let region = self.resolve(&region);
+        let frozen = (self.local_blocks.iter()).rposition(|(t, _, _)| self.resolve(t) == region);
+        Ok((receiver, frozen))
+    }
+
+    fn borrow_block(
+        &mut self,
+        name: &Name,
+        exclusive: bool,
+        receiver: &Type,
+        callback: &Term,
+    ) -> Check<Type> {
         let row = self.fresh();
         self.unify(
-            &receiver,
+            receiver,
             &Type::app(Type::con("Prelude", "Owned"), row.clone()),
         )?;
         self.level += 1;
@@ -76,6 +128,9 @@ impl Checker<'_> {
         self.regions
             .scopes
             .insert(s.clone(), (self.level, self.regions.nest.last().cloned()));
+        if !exclusive {
+            self.shared_loans.push(self.local_blocks.len());
+        }
         self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region.clone())));
         let loan = Type::app(Type::app(Type::con("Prelude", "Local"), region), row);
@@ -92,6 +147,9 @@ impl Checker<'_> {
             res
         };
         self.tyvars.pop();
+        if !exclusive {
+            self.shared_loans.pop();
+        }
         let raw = self.local_blocks.pop().is_some_and(|(_, _, raw)| raw);
         self.level -= 1;
         let (t, stage) = checked?;
@@ -112,5 +170,27 @@ impl Checker<'_> {
         self.lower(&result, self.level);
         self.perform(&stage)?;
         Ok(t)
+    }
+
+    /// A step on the region of the local block at `index`. A shared loan's
+    /// callback reads the mutable fields of the views around it and changes
+    /// nothing older than its loan; its own view gives plain fields alone.
+    pub(in crate::check) fn shared_access(&self, index: usize, load: bool) -> Check<()> {
+        let Some(&innermost) = self.shared_loans.last() else {
+            return Ok(());
+        };
+        if self.shared_loans.contains(&index) {
+            error(
+                "Storage",
+                "a shared loan's view gives its plain fields alone",
+            )
+        } else if !load && index < innermost {
+            error(
+                "Storage",
+                "a shared loan's callback changes nothing around it",
+            )
+        } else {
+            Ok(())
+        }
     }
 }

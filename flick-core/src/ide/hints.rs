@@ -45,8 +45,23 @@ impl Ide<'_> {
         let ty = m.typing.types.get(&head.range())?;
         let mut params = Vec::new();
         let mut stage = strip(ty);
-        while let Type::Fun { param, result, .. } = stage {
-            params.push(show_type(param));
+        while let Type::Fun {
+            param_name,
+            param,
+            result,
+            ..
+        } = stage
+        {
+            let piece = if let Some(name) = param_name.as_deref() {
+                if let Type::Erased(inner) = param.as_ref() {
+                    format!("erased ({name} : {})", show_type(inner))
+                } else {
+                    format!("({name} : {})", show_type(param))
+                }
+            } else {
+                show_type(param)
+            };
+            params.push(piece);
             stage = strip(result);
         }
         if params.is_empty() {
@@ -54,6 +69,9 @@ impl Ide<'_> {
         }
         let label = format!("{} : {}", head.text(text), show_signature(ty));
         let mut from = head.text(text).len() + 3;
+        if let Some(arrow) = top_level_fat_arrow(&label[from..]) {
+            from += arrow + 3;
+        }
         let mut ranges = Vec::new();
         for p in &params {
             let at = from + label[from..].find(p.as_str())?;
@@ -184,6 +202,22 @@ pub(super) fn strip(t: &Type) -> &Type {
         | Type::Bounded { ty: body, .. } => strip(body),
         _ => t,
     }
+}
+
+fn top_level_fat_arrow(s: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let mut depth = 0u32;
+    let mut i = 0;
+    while i + 2 < bytes.len() {
+        match bytes[i] {
+            b'(' | b'{' | b'[' => depth += 1,
+            b')' | b'}' | b']' => depth = depth.saturating_sub(1),
+            b'=' if depth == 0 && bytes[i + 1] == b'>' && bytes[i + 2] == b' ' => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 fn to_u32(n: usize) -> u32 {

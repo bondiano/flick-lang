@@ -24,7 +24,7 @@ type alias Handler =
     ServerResponse
 
 /// The router of the API and, given a directory, of the client's files.
-router : Option String ->{...Signing; PlatformError.PlatformError} Handler
+router : Option String ->{Alloc, ...Signing; PlatformError.PlatformError} Handler
 let router files =
   let api = HttpApi.route "/api/*" Routes.api Routes.handlers
   let client =

@@ -17,7 +17,7 @@ const DYING: &str = "module App.Main exposing (main)
 import Effect
 import Host
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () = scope {
   Scope.add_finalizer (task { Host.raw_stdout_line \"released\" })
   Effect.die \"stopped\"

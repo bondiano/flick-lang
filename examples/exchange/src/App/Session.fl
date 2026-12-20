@@ -60,7 +60,7 @@ let sequence settings queue progress =
   tally
 
 /// Runs a session from an empty book: the tally and the book it ends with.
-run : Settings -> Progress ->{Async, Host.Console; AppError} (Tally, Book)
+run : Settings -> Progress ->{State, Async, Host.Console; AppError} (Tally, Book)
 let run settings progress =
   let book = Ref.make Book.empty
   let queue = Queue.bounded 1024

@@ -6,6 +6,7 @@ use super::{Ide, tree};
 use crate::iface::{Entity, Interface, Namespace};
 use crate::project::Analyzed;
 use crate::resolve::declarations;
+use crate::resolve::import_entries;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::{SyntaxKind as K, keyword};
 use crate::types::{OpClass, Ref};
@@ -84,20 +85,16 @@ impl Ide<'_> {
     }
 
     fn imports_value(&self, m: &Analyzed, matches: &dyn Fn(&Entity) -> bool) -> bool {
+        let text = self.text(m.file);
         m.tree
             .nodes()
             .filter(|n| n.kind == K::ImportDecl)
-            .any(|import| {
-                let Some(path) = import.nodes().find(|n| n.kind == K::ModulePath) else {
-                    return false;
-                };
-                let module: String = path.text(self.text(m.file)).split_whitespace().collect();
-                self.interface(&module).is_some_and(|interface| {
-                    super::super::complete::exposed(import, interface, self.text(m.file)).any(
-                        |export| {
-                            export.entity.namespace == Namespace::Value && matches(&export.entity)
-                        },
-                    )
+            .flat_map(|import| import_entries(import, text))
+            .any(|entry| {
+                self.interface(&entry.module).is_some_and(|interface| {
+                    super::super::complete::exposed(entry.owner(), interface, text).any(|export| {
+                        export.entity.namespace == Namespace::Value && matches(&export.entity)
+                    })
                 })
             })
     }

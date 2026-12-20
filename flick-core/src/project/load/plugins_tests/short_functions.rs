@@ -329,8 +329,8 @@ fn a_forwarding_function_is_the_call_it_makes() {
         ),
         // lifted to the runtime arrow the `fun` has, the call is no reference
         (
-            "f : Int -> Int ->{} Int\nlet f = fun x -> add x\n",
-            "f : Int -> Int ->{} Int\nlet f = add _\n",
+            "f : Int -> Int ->{IO} Int\nlet f = fun x -> add x\n",
+            "f : Int -> Int ->{IO} Int\nlet f = add _\n",
         ),
         // a composition of an accessor and a section of a value
         (
@@ -364,7 +364,7 @@ fn what_would_run_at_another_time_keeps_its_form() {
         "f : Float -> Float\nlet f = (10.0 /)\n",
         "f : Float -> Float\nlet f = fun x -> (/) (rate ()) x\n",
         // the call is lifted to the runtime arrow its hole has
-        "f : Int -> Int ->{} Int\nlet f = add _\n",
+        "f : Int -> Int ->{IO} Int\nlet f = add _\n",
         // `Email.prove` is only applied: no reference, and a hole is the `fun`
         "f : String -> Option Email\nlet f = fun s -> if Email.check s then Some (Email.prove s) else None\n",
         // the parameter used inside an argument

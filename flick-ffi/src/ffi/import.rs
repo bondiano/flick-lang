@@ -394,8 +394,8 @@ fn signature(
         ("pure", _) => " -> ".to_owned(),
         ("async", "") => " ->{Async} ".to_owned(),
         ("async", e) => format!(" ->{{Async; {e}}} "),
-        (_, "") => " ->{} ".to_owned(),
-        (_, e) => format!(" ->{{; {e}}} "),
+        (_, "") => " ->{IO} ".to_owned(),
+        (_, e) => format!(" ->{{IO; {e}}} "),
     };
     let _ = write!(out, "{}{arrow}{result}", arrow_operand(&last));
     if vars.is_empty() {

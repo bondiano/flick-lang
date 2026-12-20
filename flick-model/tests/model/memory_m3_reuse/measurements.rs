@@ -276,7 +276,7 @@ module App.Main exposing (main)
 import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
-build : Int -> IntList ->{} IntList
+build : Int -> IntList -> IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 map_fallible : IntList ->{; BadItem} IntList
 let rec map_fallible xs =
@@ -285,7 +285,7 @@ let rec map_fallible xs =
   | Cons h t ->
       if h == 10 then Fail.fail (BadItem h)
       else Cons (h * 10) (map_fallible t)
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let res =
     try
@@ -315,7 +315,7 @@ module App.Main exposing (main)
 import Host
 type IntList = Nil | Cons Int IntList
 type error BadItem = BadItem Int
-build : Int -> IntList ->{} IntList
+build : Int -> IntList -> IntList
 let rec build n acc = if n <= 0 then acc else build (n - 1) (Cons n acc)
 rev_fallible : IntList -> IntList ->{; BadItem} IntList
 let rec rev_fallible xs acc =
@@ -324,7 +324,7 @@ let rec rev_fallible xs acc =
   | Cons h t ->
       if h == 10 then Fail.fail (BadItem h)
       else rev_fallible t (Cons (h * 10) acc)
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let res =
     try
@@ -356,7 +356,7 @@ import Host
 import Platform
 type SelfNode = SelfNode String (Ref (Option SelfNode))
 type Peer = Peer String (Ref (Option Peer))
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let s : Ref (Option SelfNode) = Ref.make None
   Ref.set s (Some (SelfNode "self" s))

@@ -38,6 +38,7 @@ pub(super) fn occurs_free(a: &str, ty: &Type) -> bool {
             param,
             effects,
             result,
+            ..
         } => {
             occurs_free(a, param)
                 || effects.as_ref().is_some_and(|e| effects_occur_free(a, e))
@@ -139,6 +140,7 @@ impl Checker<'_> {
                 param: arg,
                 effects,
                 result,
+                ..
             } => {
                 if let Some(effects) = effects {
                     out.fixed(effects_occur_free(param, effects));

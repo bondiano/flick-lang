@@ -183,7 +183,13 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
             object,
             expected: field,
         } => format!(".{ctor} {dst} {object} {field}"),
-        Instr::Record { dst, fields } => format!(".{ctor} {dst} {}", labelled(ids, fields)),
+        Instr::Record { dst, fields, rep } => {
+            format!(
+                ".{ctor} {dst} {} {}",
+                labelled(ids, fields),
+                value_rep(*rep)
+            )
+        }
         Instr::Field {
             site,
             dst,
@@ -507,6 +513,7 @@ pub(super) fn instr(ids: &mut LeanIds, image: &Prepared, instr: &Instr) -> Strin
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
+        | Instr::HamtGetBranch { .. }
         | Instr::SwitchTag(_) => {
             unreachable!("handled by lean_cert_instr_opt")
         }

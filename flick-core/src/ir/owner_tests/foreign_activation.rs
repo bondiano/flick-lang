@@ -56,7 +56,7 @@ fn outer_abstract_row_uses_saved_entry_inside_fresh_scope_callback() {
 
 #[test]
 fn original_foreign_returned_task_is_wrapped_cold_not_run_at_factory_entry() {
-    let text = "module Test exposing (make)\n\nimport Arena\nmake : Unit ->{} Eff {Scope s} none (Arena.Arena s)\nforeign effect make from \"flick:rt\" \"foreignAcquireTask\"\n";
+    let text = "module Test exposing (make)\n\nimport Arena\nmake : Unit ->{IO} Eff {Scope s} none (Arena.Arena s)\nforeign effect make from \"flick:rt\" \"foreignAcquireTask\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     let ir = print(&module);
     let wrapper = ir
@@ -124,7 +124,7 @@ fn original_foreign_returned_executable_aliases_keep_future_scope_policy() {
         ),
         (
             "type alias Scoped s = Eff {Scope s} none (Arena.Arena s)",
-            "Unit ->{} Scoped s",
+            "Unit ->{IO} Scoped s",
             "effect",
             "",
             "(task ",
@@ -155,7 +155,7 @@ fn original_foreign_returned_executable_aliases_keep_future_scope_policy() {
 
 #[test]
 fn scope_free_foreign_alias_does_not_activate_a_widened_expected_scope() {
-    let text = "module Test exposing (widened)\ntype alias Idle = Unit ->{} Unit\nidle : (Idle)^{}\nforeign effect idle from \"flick:rt\" \"idle\"\nwidened : Unit ->{Scope s} Unit\nlet widened = idle\n";
+    let text = "module Test exposing (widened)\ntype alias Idle = Unit ->{IO} Unit\nidle : (Idle)^{}\nforeign effect idle from \"flick:rt\" \"idle\"\nwidened : Unit ->{IO, Scope s} Unit\nlet widened = idle\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     let ir = print(&module);
     assert!(
@@ -209,7 +209,7 @@ fn qualified_original_scoped_foreign_keeps_dictionary_arguments() {
 
 #[test]
 fn original_foreign_returned_forall_preserves_dictionary_stage_before_scoped_arrow() {
-    let text = "module Test exposing (make)\nclass Gate a =\n  gate : a -> Bool\nmake : Unit ->{} (forall a. Gate a => Unit ->{Scope s} a)\nforeign effect make from \"flick:rt\" \"returnedQualified\"\n";
+    let text = "module Test exposing (make)\nclass Gate a =\n  gate : a -> Bool\nmake : Unit ->{IO} (forall a. Gate a => Unit ->{Scope s} a)\nforeign effect make from \"flick:rt\" \"returnedQualified\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     let ir = print(&module);
     let wrapper = ir
@@ -273,7 +273,7 @@ fn original_foreign_returned_unconstrained_forall_never_calls_empty_dictionary_s
         }
         expr.each_child(&mut no_empty_dict_call);
     }
-    let text = "module Test exposing (make)\nmake : Unit ->{} (forall a. Unit ->{Scope s} a)\nforeign effect make from \"flick:rt\" \"returnedUnconstrained\"\n";
+    let text = "module Test exposing (make)\nmake : Unit ->{IO} (forall a. Unit ->{Scope s} a)\nforeign effect make from \"flick:rt\" \"returnedUnconstrained\"\n";
     let module = lower_text("Test", text).unwrap_or_else(|d| panic!("{d:?}"));
     for item in &module.items {
         if let ItemKind::Value { body, .. } = &item.kind {

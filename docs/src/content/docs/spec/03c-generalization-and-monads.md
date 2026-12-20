@@ -1,6 +1,6 @@
 ---
 title: "Generalization and monads"
-source_hash: 451dade3e313bc10
+source_hash: "055a45fc090b63fb"
 ---
 
 ## Generalization in the presence of Ref
@@ -10,7 +10,7 @@ Generalization means that the type of a binding can be instantiated anew at each
 ```flick fail T003
 import Ref
 
-invalid : Unit ->{} String
+invalid : Unit ->{State} String
 let invalid () =
   let cell = Ref.make None
   Ref.set cell (Some 42)
@@ -21,16 +21,16 @@ let invalid () =
 
 The program is rejected: the write `Some 42` fixes the cell's content as `Option Int`, while `String.trim` requires `String`. If `cell` were given `forall a. Ref (Option a)`, the write and the read could choose different types for one object.
 
-**Provably pure constructions of values** are generalized, only over variables that are not free in the environment and not tied to local skolems, region/capture obligations or ambiguous constraints. A binding without a signature gets no user-class constraints. The compiler-owned `Record.Overlay` relation is inferred and generalized for eligible local record-spread helpers, including intermediate merge results. Variables of other unsolved constraints, of number literals and those needed to resolve an operator stay monomorphic. For example, once the operands of `++` or `==` are known to be lists, their element type can still be generalized. Other constrained polymorphism needs a signature; top-level functions still require one. The result of a runtime binding is not generalized even with `->{}` (`FLICK-T013`), including in a covariant immutable type such as `Option a`. A full signature does not cancel these checks. Mutable containers are invariant. A trusted pure FFI must observe the same purity contract.
+**Provably pure constructions of values** are generalized, only over variables that are not free in the environment and not tied to local skolems, region/capture obligations or ambiguous constraints. A binding without a signature gets no user-class constraints. The compiler-owned `Record.Overlay` relation is inferred and generalized for eligible local record-spread helpers, including intermediate merge results. Variables of other unsolved constraints, of number literals and those needed to resolve an operator stay monomorphic. For example, once the operands of `++` or `==` are known to be lists, their element type can still be generalized. Other constrained polymorphism needs a signature; top-level functions still require one. The result of an effectful binding (including `{Alloc}`, `{State}`, `{IO}`) is not generalized (`FLICK-T013`), including in a covariant immutable type such as `Option a`. A full signature does not cancel these checks. Mutable containers are invariant. A trusted pure FFI must observe the same purity contract.
 
 ```flick
 import Ref
 
-make_empty : forall a. Unit ->{} Ref (Option a)
+make_empty : forall a. Unit ->{Alloc} Ref (Option a)
 let make_empty () =
   Ref.make None
 
-use_separate_cells : Unit ->{} Unit
+use_separate_cells : Unit ->{State} Unit
 let use_separate_cells () =
   let numbers = make_empty ()
   let names = make_empty ()
@@ -58,11 +58,11 @@ The right-hand side `make_identity ()` is a call, not a syntactic value, but it 
 ```flick
 import Ref
 
-fresh_cell : forall a. Eff none none (Ref (Option a))
+fresh_cell : forall a. Eff {Alloc} none (Ref (Option a))
 let fresh_cell =
   task { Ref.make None }
 
-use_tasks : Unit ->{} Unit
+use_tasks : Unit ->{State} Unit
 let use_tasks () =
   let numbers = await fresh_cell
   let names = await fresh_cell

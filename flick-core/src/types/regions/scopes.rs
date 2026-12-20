@@ -88,10 +88,8 @@ impl Checker<'_> {
         };
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.calls = inner.calls;
-        if self.cx.stage.pure.is_none() {
-            let outer = self.cx.stage.services.clone();
-            self.scope_row(&needed, &outer, &region, span);
-        }
+        let outer = self.cx.stage.services.clone();
+        self.scope_row(&needed, &outer, &region, span);
         self.settle_needs(index);
         self.ownership_leave_scope(index);
         self.cx.locals.truncate(locals);

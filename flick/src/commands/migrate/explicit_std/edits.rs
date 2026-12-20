@@ -179,13 +179,12 @@ fn merge_base_import(
         return None;
     }
 
-    let decl = tree.nodes().find(|n| {
-        n.kind == K::ImportDecl
-            && n.nodes()
-                .find(|c| c.kind == K::ModulePath)
-                .is_some_and(|p| p.range() == (existing.span.start, existing.span.end))
-    })?;
-    let (decl_start, decl_end) = decl.range();
+    let entry = tree
+        .nodes()
+        .filter(|n| n.kind == K::ImportDecl)
+        .flat_map(|n| resolve::import_entries(n, text))
+        .find(|e| e.path.range() == (existing.span.start, existing.span.end))?;
+    let (target_start, target_end) = entry.owner().range();
     let mut merged: BTreeSet<String> = existing
         .exposing
         .iter()
@@ -202,13 +201,25 @@ fn merge_base_import(
         merged.insert(item.clone());
     }
     let items: Vec<String> = merged.into_iter().collect();
-    let replaced = format!("import Std.Base exposing ({})", items.join(", "));
-    let current = &text[decl_start as usize..decl_end as usize];
+    let replaced = if entry.item.is_some() {
+        let sub_text = entry.path.text(text);
+        let sub = sub_text.trim();
+        let alias = entry
+            .explicit_alias
+            .map_or(String::new(), |a| format!(" as {a}"));
+        format!("{sub}{alias} exposing ({})", items.join(", "))
+    } else {
+        let alias = entry
+            .explicit_alias
+            .map_or(String::new(), |a| format!(" as {a}"));
+        format!("import Std.Base{alias} exposing ({})", items.join(", "))
+    };
+    let current = &text[target_start as usize..target_end as usize];
     if current == replaced {
         return None;
     }
     Some((
-        (decl_start as usize, decl_end as usize),
+        (target_start as usize, target_end as usize),
         replaced.clone(),
         replaced,
     ))

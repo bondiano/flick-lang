@@ -11,6 +11,7 @@ pub mod kernel;
 mod lang;
 pub mod loops;
 pub mod names;
+pub mod operands;
 pub mod order;
 pub mod ownership;
 pub mod reach;

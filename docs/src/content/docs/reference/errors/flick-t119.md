@@ -6,10 +6,17 @@ While an `Owned` record is lent to a callback, the callback's view is the only
 path to the record. The owner binding is frozen until the callback returns.
 Using it, moving it or starting another loan of it inside the callback is
 rejected, because each would give a second path to storage the view may be
-changing. Shared loans (`borrow_read`) of the same owner may nest; an
+changing. This holds at any depth, inside the callbacks of loans of other
+owners too. Shared loans (`borrow_read`) of the same owner may nest; an
 exclusive loan (`borrow_owned`) conflicts with any other loan of that owner.
-The diagnostic points at the conflicting use and at the call where the loan
-starts.
+A shared loan's callback is pure, so no exclusive loan may start inside it,
+whatever owner it lends. Inside exclusive loans it may read the mutable fields
+of their views, but an assignment to one of them, or a call of a `->{mut s}`
+helper on it, is rejected too. An exclusive loan of a view's field,
+`borrow_owned lo.inner (...)`, freezes the view `lo` in the same way: naming
+it, or stepping its region through a closure, is rejected until the field's
+callback returns. The diagnostic points at the conflicting use, loan or write
+and at the call where the enclosing loan starts.
 
 ```flick fail T119
 module App.Frozen exposing (..)
@@ -21,7 +28,7 @@ let take c =
   ignore c
   0
 
-bump_and_take : Owned Counter ->{} Int
+bump_and_take : Owned Counter ->{State} Int
 let bump_and_take c =
   borrow_owned c (fun loc ->
     loc.count = loc.count + 1
@@ -41,7 +48,7 @@ let take c =
   ignore c
   0
 
-bump_then_take : Owned Counter ->{} Int
+bump_then_take : Owned Counter ->{State} Int
 let bump_then_take c =
   let n =
     borrow_owned c (fun loc ->

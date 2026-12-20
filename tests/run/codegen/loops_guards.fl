@@ -7,15 +7,15 @@ type error Missing = Missing
 type error Other = Other
 
 service Counter =
-  value : Unit ->{} Int
+  value : Unit -> Int
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
 effect Stop =
-  abort stop : forall a. Unit ->{} a
+  abort stop : forall a. Unit -> a
 
-error_guard : Int ->{} (Int, Int)
+error_guard : Int -> (Int, Int)
 let error_guard n =
   let mut seen = 0
   let chosen =
@@ -47,7 +47,7 @@ let match_guard n =
     | _ -> seen
   (seen, chosen)
 
-mixed_errors : Int ->{} (Int, Int)
+mixed_errors : Int -> (Int, Int)
 let mixed_errors n =
   let mut seen = 0
   let chosen =
@@ -59,7 +59,7 @@ let mixed_errors n =
     | Other -> seen + 20
   (seen, chosen)
 
-nested_guard : Int ->{} (Int, Int)
+nested_guard : Int -> (Int, Int)
 let nested_guard n =
   let mut seen = 0
   let chosen =
@@ -80,7 +80,7 @@ let nested_guard n =
     | Missing -> seen
   (seen, chosen)
 
-handler_failure : Unit ->{} (Int, Int)
+handler_failure : Unit -> (Int, Int)
 let handler_failure () =
   let mut seen = 0
   let chosen =
@@ -97,7 +97,7 @@ let handler_failure () =
     | Other -> seen
   (seen, chosen)
 
-delayed_loop : Unit ->{} Int
+delayed_loop : Unit -> Int
 let delayed_loop () =
   let mut count = 0
   try
@@ -116,7 +116,7 @@ let delayed_loop () =
   with
   | Missing -> count
 
-provider_failure : Int ->{} (Int, Int)
+provider_failure : Int -> (Int, Int)
 let provider_failure n =
   let mut seen = 0
   let failed = Layer.effect Counter (task { Fail.fail Missing })
@@ -137,7 +137,7 @@ let provider_failure n =
     | Missing -> seen
   (seen, chosen)
 
-handler_error_state : Unit ->{} (Int, Int)
+handler_error_state : Unit -> (Int, Int)
 let handler_error_state () =
   let mut value = 0
   let recovered =
@@ -149,7 +149,7 @@ let handler_error_state () =
     | Missing -> value
   (value, recovered)
 
-handler_abort_state : Unit ->{} (Int, Int)
+handler_abort_state : Unit -> (Int, Int)
 let handler_abort_state () =
   let mut value = 0
   let result =
@@ -162,7 +162,7 @@ let handler_abort_state () =
     | Stop.stop () -> 7
   (value, result)
 
-return_state : Unit ->{} (Int, Int)
+return_state : Unit -> (Int, Int)
 let return_state () =
   let mut value = 0
   let result =
@@ -175,7 +175,7 @@ let return_state () =
       value
   (value, result)
 
-nested_handler_state : Unit ->{} (Int, Int)
+nested_handler_state : Unit -> (Int, Int)
 let nested_handler_state () =
   let mut value = 0
   let result =
@@ -195,7 +195,7 @@ let nested_handler_state () =
     | Other -> value
   (value, result)
 
-protected_operation : Unit ->{} Int
+protected_operation : Unit -> Int
 let protected_operation () =
   let mut value = 0
   try
@@ -252,7 +252,7 @@ let long_loop_match n =
     | _ -> break n
   }
 
-long_protected_match : Int ->{} (Int, Int)
+long_protected_match : Int -> (Int, Int)
 let long_protected_match n =
   let mut seen = 0
   let value =
@@ -285,7 +285,7 @@ let long_protected_match n =
     | Missing -> 0
   (seen, value)
 
-abort_loop : Unit ->{} Int
+abort_loop : Unit -> Int
 let abort_loop () =
   loop {
     let n =
@@ -311,12 +311,12 @@ let scrutinee_once () =
   | _ -> value = 30
   value
 
-callback_exit : Unit ->{} Int
+callback_exit : Unit -> Int
 let callback_exit () =
   let layer = Layer.succeed Ask { ask = fun () -> 5 }
   loop { ignore (Layer.run layer (if true then break 7 else fun () -> Ask.ask ())) }
 
-scope_callback_exit : Unit ->{} Int
+scope_callback_exit : Unit -> Int
 let scope_callback_exit () =
   loop { ignore (Scope.run (if true then break 8 else fun _ -> "scope")) }
 

@@ -11,7 +11,7 @@ import NonEmpty
 
 type error StreamBoom = StreamBoom Int
 
-record : Ref (List String) -> String ->{} Unit
+record : Ref (List String) -> String ->{State} Unit
 let record log entry = Ref.set log (Ref.get log ++ [entry])
 
 /// Deterministic 32-bit LCG step for identical random trials across js, go, and rt.
@@ -98,7 +98,7 @@ let tests = [
       "failure and finalizers run in exact LIFO order"
       (task {
         let log : Ref (List String) = Ref.make []
-        let inner : Stream.Stream none {StreamBoom} Int =
+        let inner : Stream.Stream {State} {StreamBoom} Int =
           Stream.concat (Stream.fail (StreamBoom 7)) (Stream.make [1, 2])
           |> Stream.on_start (task { record log "start" })
           |> Stream.on_first (fun n -> record log ("first:" ++ show n))
@@ -126,7 +126,7 @@ let tests = [
               NonEmpty.singleton 10
             })
           |> Stream.from_channel
-        let failing : Stream.Stream {Async} {StreamBoom} Int =
+        let failing : Stream.Stream {Async, State} {StreamBoom} Int =
           Stream.concat (Stream.fail (StreamBoom 2)) acquired
         let recovered =
           Stream.catch

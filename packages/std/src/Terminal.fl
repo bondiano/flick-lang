@@ -18,9 +18,9 @@ type error QuitError
 /// The operations of `Terminal`; the functions below call them.
 service Terminal =
   /// Terminal width in characters, or zero when stdout is not a terminal.
-  columns : Unit ->{} Int
+  columns : Unit -> Int
   /// Terminal height in lines, or zero when stdout is not a terminal.
-  rows : Unit ->{} Int
+  rows : Unit -> Int
   /// Reads the next input line. EOF or the quit key raises `QuitError`.
   read_line : Unit ->{Async; QuitError} String
   /// Writes the supplied text without adding a newline.

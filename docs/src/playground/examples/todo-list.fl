@@ -98,7 +98,7 @@ component todo_app () = ui {
     paragraph (text "\{show remaining} left of \{show (List.length all)}")
 }
 
-main : Unit ->{Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Console, Host.Random, Async; AppError} Unit
 let main () =
   match Ui.Dom.container "app" with
   | None -> App.fail "the page has no #app"

@@ -59,16 +59,16 @@ let nested = apply_twice (add 1 _) _
 composed : String -> String
 let composed = label "[" _ "]" >> label "(" _ ")"
 
-apply_runtime : (String ->{} String) -> String ->{} String
+apply_runtime : (String ->{IO} String) -> String ->{IO} String
 let apply_runtime f s = f s
 
-lifted_outer : String ->{} String
+lifted_outer : String ->{IO} String
 let lifted_outer s = apply_runtime (label "[" _ "]") s
 
 make_adder : Int -> Int -> Int
 let make_adder = (+)
 
-lifted_inner : Int -> Int ->{} Int
+lifted_inner : Int -> Int ->{IO} Int
 let lifted_inner = make_adder _
 
 scoped_pipe : Path ->{FileSystem; OpenError, ReadError} String
@@ -97,12 +97,12 @@ let fail_read tag path =
   let _ = tag
   Fail.fail (ReadError path)
 
-with_catch : Path ->{} String
+with_catch : Path -> String
 let with_catch path =
   (path |> fail_read "hdr" _) catch
   | ReadError p -> p
 
-with_result : Path ->{} Result ReadError String
+with_result : Path -> Result ReadError String
 let with_result path = result { path |> fail_read "hdr" _ }
 
 with_let_else : Option String -> String

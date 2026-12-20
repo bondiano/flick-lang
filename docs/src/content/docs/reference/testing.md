@@ -295,7 +295,7 @@ module App.AccountsTest
 import Resource exposing (Close(..), own)
 import Host
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// A transaction: it commits when its case passes and rolls back otherwise.

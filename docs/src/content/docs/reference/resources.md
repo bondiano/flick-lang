@@ -20,15 +20,15 @@ The tour introduces [scoped cleanup](../../tour/scope/),
 # import Resource exposing (Closing)
 #
 class Close a =
-  close : forall t. Closing t -> a ->{Async} Unit
-  close_exit : forall t e b. Closing t -> Exit e b -> a ->{Async} Unit
+  close : forall t. Closing t -> a ->{IO, Async} Unit
+  close_exit : forall t e b. Closing t -> Exit e b -> a ->{IO, Async} Unit
   let close_exit token _ value = close token value
 ```
 
 ```flick
 # import Resource exposing (Close)
 #
-own : forall s a. Close a => a^{} ->{Async, Scope s} a^{s}
+own : forall s a. Close a => a^{} ->{IO, Async, Scope s} a^{s}
 # let own = Resource.own
 ```
 
@@ -44,7 +44,7 @@ default `close_exit`, which ignores the outcome.
 import Resource exposing (Close(..), own)
 import Host
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 type Conn = Conn String
@@ -54,7 +54,7 @@ instance Close Conn =
   let close_exit _ exit (Conn name) =
     say ("close " ++ name ++ (if Exit.is_success exit then ": succeeded" else ": failed"))
 
-main : Unit ->{Async} Unit
+main : Unit ->{IO, Async} Unit
 let main () = scope {
   let _a = own (Conn "a")
   let _b = own (Conn "b")
@@ -176,7 +176,7 @@ import Resource
 
 type error Refused = Refused String
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 ended : Exit e b -> String
@@ -184,10 +184,10 @@ let ended exit = if Exit.is_success exit then "succeeded" else "failed"
 
 type Conn = Conn String
 
-disconnect : Conn -> Exit e b ->{} Unit
+disconnect : Conn -> Exit e b ->{IO} Unit
 let disconnect (Conn name) exit = say ("disconnect " ++ name ++ ": " ++ ended exit)
 
-connect : String ->{Async, Scope s} Conn^{s}
+connect : String ->{IO, Async, Scope s} Conn^{s}
 let connect name =
   Resource.make
     (task {
@@ -196,10 +196,10 @@ let connect name =
     })
     disconnect
 
-refuse : String ->{Async, Scope s; Refused} Conn^{s}
+refuse : String ->{IO, Async, Scope s; Refused} Conn^{s}
 let refuse name = Resource.make (task { Fail.fail (Refused name) }) disconnect
 
-session : Unit ->{Async; Refused} Unit
+session : Unit ->{IO, Async; Refused} Unit
 let session () = scope {
   let _a = connect "a"
   Scope.defer (fun exit -> say ("log flushed: " ++ ended exit))
@@ -208,7 +208,7 @@ let session () = scope {
   say "not reached"
 }
 
-main : Unit ->{Async} Unit
+main : Unit ->{IO, Async} Unit
 let main () =
   scope {
     let _a = connect "a"
@@ -281,17 +281,17 @@ import Host
 
 type error Failed = Failed String
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-step : Bool ->{; Failed} String
+step : Bool ->{IO; Failed} String
 let step should_fail = scope {
   defer { say "close" }
   errdefer { say "rollback" }
   if should_fail then Fail.fail (Failed "boom") else "ok"
 }
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   say (try step false with | Failed msg -> msg)
   say (try step true with | Failed msg -> msg)
@@ -308,10 +308,10 @@ boom
 ```flick fail G004
 import Host
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-outside : Unit ->{} Unit
+outside : Unit ->{IO} Unit
 let outside () =
   defer { say "no explicit scope" }
 ```
@@ -336,7 +336,7 @@ type Conn = Conn (Unit ->{} Unit)
 instance Close Conn =
   let close _ _ = ()
 
-twice : Unit ->{Async} Unit
+twice : Unit ->{IO, Async} Unit
 let twice () = scope {
   let conn = own (Conn (fun () -> ()))
   ignore (own conn)
@@ -405,7 +405,7 @@ effect Emit =
 effect Stop =
   abort stop : forall b. String ->{} b
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 collect : forall r e. (Unit ->{Emit | r; e} Unit) ->{r; e} List String
@@ -422,14 +422,14 @@ let stopping body =
   with
   | Stop.stop why -> "stopped: " ++ why
 
-cleanup : Eff {Emit} none Unit
+cleanup : Eff {IO, Emit} none Unit
 let cleanup = task {
   say "cleanup begins"
   Emit.emit "cleanup"
   say "cleanup ends"
 }
 
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () =
   say (show (collect (fun () -> Effect.ensuring cleanup (task { say "body" }))))
   say (show (collect (fun () -> say (stopping (fun () -> Effect.ensuring cleanup (task { Stop.stop "why" }))))))

@@ -13,7 +13,7 @@ let close_ticket t =
   match t with
   | Ticket n -> n
 
-noop_effect : Unit ->{} Unit
+noop_effect : Unit ->{Alloc} Unit
 let noop_effect () =
   let _ = Ref.make 0
   ()
@@ -33,17 +33,17 @@ let oneshot_task_dropped t =
   let _job = task { close_ticket t }
   0
 
-lazy_linear_await_twice : Unit ->{} Int
+lazy_linear_await_twice : Unit ->{State} Int
 let lazy_linear_await_twice () =
   let cell = lazy { Ticket 1 }
   close_ticket (await cell) + close_ticket (await cell)
 
-lazy_linear_dropped : Unit ->{} Int
+lazy_linear_dropped : Unit ->{Alloc} Int
 let lazy_linear_dropped () =
   let cell = lazy { Ticket 1 }
   0
 
-lazy_linear_capture_plain : Ticket ->{} Lazy {} {} Int
+lazy_linear_capture_plain : Ticket ->{Alloc} Lazy {} {} Int
 let lazy_linear_capture_plain t = lazy { close_ticket t }
 
 let_lazy_mut_overwrite_unforced : Unit ->{} Int
@@ -108,7 +108,7 @@ let errdefer_then_defer t =
     ()
   }
 
-errdefer_move_before_effect : Ticket ->{} Int
+errdefer_move_before_effect : Ticket ->{Alloc} Int
 let errdefer_move_before_effect t =
   scope {
     errdefer {
@@ -132,7 +132,7 @@ let errdefer_drop_normal_path t =
 
 // --- OWN-10: Borrowing exclusions & violations ---
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = n }
 
 take_owned : Owned Counter -> Int
@@ -140,7 +140,7 @@ let take_owned c =
   ignore c
   0
 
-borrow_escape_rejected : Unit ->{} Int
+borrow_escape_rejected : Unit ->{State} Int
 let borrow_escape_rejected () =
   let c = make_counter 1
   let _escaped =
@@ -151,7 +151,7 @@ let borrow_escape_rejected () =
   ignore c
   0
 
-borrow_suspend_rejected : Unit ->{Async} Int
+borrow_suspend_rejected : Unit ->{Async, State} Int
 let borrow_suspend_rejected () =
   let c = make_counter 1
   let n =
@@ -162,7 +162,7 @@ let borrow_suspend_rejected () =
   ignore c
   n
 
-borrow_read_mut_rejected : Unit ->{} Int
+borrow_read_mut_rejected : Unit ->{State} Int
 let borrow_read_mut_rejected () =
   let c = make_counter 1
   let n =
@@ -173,14 +173,14 @@ let borrow_read_mut_rejected () =
   ignore c
   n
 
-borrow_move_owner_inside_exclusive : Unit ->{} Int
+borrow_move_owner_inside_exclusive : Unit ->{State} Int
 let borrow_move_owner_inside_exclusive () =
   let c = make_counter 1
   let n = borrow_owned c (fun _loc -> take_owned c)
   ignore c
   n
 
-borrow_exclusive_inside_read : Unit ->{} Int
+borrow_exclusive_inside_read : Unit ->{State} Int
 let borrow_exclusive_inside_read () =
   let c = make_counter 1
   let n =
@@ -198,7 +198,7 @@ let borrow_exclusive_inside_read () =
 queue_peek_linear_rejected : Queue.Queue {} Ticket ->{Async} Option Ticket
 let queue_peek_linear_rejected q = Queue.peek q
 
-queue_shutdown_linear_rejected : Queue.Queue {} Ticket ->{} Bool
+queue_shutdown_linear_rejected : Queue.Queue {} Ticket ->{State} Bool
 let queue_shutdown_linear_rejected q = Queue.shutdown q
 
 queue_offer_owned_resurrect_rejected : Ticket -> Queue.Queue {} Ticket ->{Async} Int
@@ -215,15 +215,15 @@ let fiber_drop_linear f = 0
 
 // --- OWN-12: FFI ownership contract violations ---
 
-ffi_missing_owned : Ticket ->{} Int
+ffi_missing_owned : Ticket ->{IO} Int
 foreign effect ffi_missing_owned from "host-native" "consumeTicket"
   reviewed "host-native@1.0.0"
 
-ffi_missing_reviewed : Ticket ->{} Int
+ffi_missing_reviewed : Ticket ->{IO} Int
 foreign effect ffi_missing_reviewed from "host-native" "consumeTicket"
   owned 0
 
-ffi_owner_retention_non_dup : Ticket ->{} Int
+ffi_owner_retention_non_dup : Ticket ->{IO} Int
 foreign effect ffi_owner_retention_non_dup from "host-native" "keepTicket"
   retention owner
   reviewed "host-native@1.0.0"
@@ -250,10 +250,9 @@ foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
 //~ FLICK-T106 @119:5-119:19 cannot run a fallible or runtime effect after moving `t` of type `Ticket` while `errdefer` holds abnormal cleanup
 //~ FLICK-T107 @124:1-131:4 linear value `t` of type `Ticket` is not consumed
 //~ FLICK-T118 @149:7-149:8 cannot outlive the callback it is lent to
-//~ FLICK-E001 @159:7-159:21 permits only mutation in its declared region
+//~ FLICK-E002 @159:7-159:21 does not allow service `Alloc`
 //~ FLICK-E001 @170:7-170:20 requires local state in region `s`
 //~ FLICK-T119 @179:50-179:51 `c` is lent to a callback
-//~ FLICK-E001 @188:7-191:8 must be pure
 //~ FLICK-T119 @188:20-188:21 `c` is lent to a callback
 //~ FLICK-C001 @199:36-199:46 `Dup Ticket` does not hold
 //~ FLICK-C001 @202:40-202:54 `Discard Ticket` does not hold

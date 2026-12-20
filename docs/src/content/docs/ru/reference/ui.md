@@ -1,6 +1,6 @@
 ---
 title: "Пользовательские интерфейсы"
-source_hash: "1ea71bd7ebf59cf9"
+source_hash: "ca060ffd71ed9f98"
 ---
 
 `Ui` описывает пользовательский интерфейс и обработчики его событий
@@ -594,7 +594,7 @@ mount :
   forall c r.
   Ui.Dom.Container ->
   (Failure none ->{r; none} Unit)^c ->
-  Ui^c ->{Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
+  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
 # let mount = Ui.Dom.mount
 ```
 
@@ -620,7 +620,7 @@ mount :
 # report : Failure none ->{} Unit
 # let report _ = ()
 #
-main : Unit ->{Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 let main () =
   match Ui.Dom.container "app" with
   | None -> App.fail "missing root"

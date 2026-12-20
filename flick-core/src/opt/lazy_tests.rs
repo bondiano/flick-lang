@@ -15,13 +15,14 @@ pub(super) fn optimized(text: &str) -> String {
     print(&ir)
 }
 
-pub(super) const MARK: &str = "module App exposing (..)\nmark : Int ->{} Int\nlet mark n = n\n";
+pub(super) const MARK: &str =
+    "module App exposing (..)\nmark : Int ->{State} Int\nlet mark n = n\n";
 
 /// O1a: a cell nothing reads is not made, nor its task.
 #[test]
 fn a_lazy_nothing_reads_is_not_made() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{}} Int\nlet run () =\n  ignore (lazy {{ mark 1 }})\n  mark 2\n"
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  ignore (lazy {{ mark 1 }})\n  mark 2\n"
     ));
     assert!(!ir.contains("lazy_make") && !ir.contains("(task "), "{ir}");
 }
@@ -31,7 +32,7 @@ fn a_lazy_nothing_reads_is_not_made() {
 fn a_lazy_a_function_drops_is_not_made() {
     let ir = optimized(&format!(
         "{MARK}dropped : Lazy r e Int -> Int -> Int\nlet dropped _ n = n\n\
-         run : Unit ->{{}} Int\nlet run () = dropped (lazy {{ mark 1 }}) 2\n"
+         run : Unit ->{{Alloc}} Int\nlet run () = dropped (lazy {{ mark 1 }}) 2\n"
     ));
     assert!(!ir.contains("lazy_make") && !ir.contains("(task "), "{ir}");
 }
@@ -40,7 +41,7 @@ fn a_lazy_a_function_drops_is_not_made() {
 #[test]
 fn a_lazy_of_a_value_is_made_done() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () =\n  let l = lazy {{ 5 }}\n  await l + await l\n"
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let l = lazy {{ 5 }}\n  await l + await l\n"
     ));
     assert!(
         ir.contains("lazy_done 5") && !ir.contains("lazy_make"),
@@ -52,7 +53,7 @@ fn a_lazy_of_a_value_is_made_done() {
 #[test]
 fn a_lazy_forced_where_it_is_made_is_not_made() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () = await (lazy {{ mark 7 }})\n"
+        "{MARK}run : Unit ->{{State}} Int\nlet run () = await (lazy {{ mark 7 }})\n"
     ));
     assert!(
         !ir.contains("lazy_make") && !ir.contains("lazy_force"),
@@ -64,7 +65,7 @@ fn a_lazy_forced_where_it_is_made_is_not_made() {
 #[test]
 fn a_lazy_of_a_value_forced_where_it_is_made_is_the_value() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () = await (lazy {{ 5 }}) + 1\n"
+        "{MARK}run : Unit ->{{State}} Int\nlet run () = await (lazy {{ 5 }}) + 1\n"
     ));
     assert!(!ir.contains("lazy_") && ir.contains("-> 6)"), "{ir}");
 }
@@ -73,7 +74,7 @@ fn a_lazy_of_a_value_forced_where_it_is_made_is_the_value() {
 #[test]
 fn a_shared_lazy_stays() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  await l + await l\n"
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  await l + await l\n"
     ));
     assert_eq!(ir.matches("lazy_make").count(), 1, "{ir}");
     assert_eq!(ir.matches("lazy_force").count(), 2, "{ir}");
@@ -83,7 +84,7 @@ fn a_shared_lazy_stays() {
 #[test]
 fn a_lazy_forced_again_reuses_the_first_force() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  let a = await l\n  \
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  let a = await l\n  \
          let f = fun () -> await l\n  a + await l + f ()\n"
     ));
     assert_eq!(ir.matches("lazy_force").count(), 1, "{ir}");
@@ -93,7 +94,7 @@ fn a_lazy_forced_again_reuses_the_first_force() {
 #[test]
 fn a_force_of_another_lazy_stays() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  \
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let l = lazy {{ mark 7 }}\n  \
          let m = lazy {{ mark 8 }}\n  let a = await l\n  a + await m + await l\n"
     ));
     assert_eq!(ir.matches("lazy_force").count(), 2, "{ir}");
@@ -109,7 +110,7 @@ pub(super) const PURE_WORK: &str = "module App exposing (..)\n\
 #[test]
 fn a_pure_loop_invariant_lazy_in_a_while_loop_is_hoisted() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int ->{{Async}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Int ->{{State}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {{\n    let l = lazy {{ work x }}\n    acc = acc + await l\n    i = i + 1\n  }}\n  acc\n"
     ));
     let make = ir.find("lazy_make").expect(&ir);
@@ -123,7 +124,7 @@ fn a_pure_loop_invariant_lazy_in_a_while_loop_is_hoisted() {
 #[test]
 fn a_pure_loop_invariant_lazy_in_a_for_loop_is_hoisted() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int -> List Int ->{{Async}} Int\nlet run x xs =\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Int -> List Int ->{{State}} Int\nlet run x xs =\n  let mut acc = 0\n  \
          for item <- xs do {{\n    let l = lazy {{ work x }}\n    acc = acc + item + await l\n  }}\n  acc\n"
     ));
     let make = ir.find("lazy_make").expect(&ir);
@@ -137,8 +138,8 @@ fn a_pure_loop_invariant_lazy_in_a_for_loop_is_hoisted() {
 #[test]
 fn a_pure_loop_invariant_lazy_in_a_recursive_loop_is_hoisted() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int ->{{Async}} Int\nlet run x =\n  \
-         go : Int -> Int ->{{Async}} Int\n  let rec go n acc =\n    \
+        "{PURE_WORK}run : Int ->{{State}} Int\nlet run x =\n  \
+         go : Int -> Int ->{{State}} Int\n  let rec go n acc =\n    \
          if n <= 0 then acc\n    else\n      let l = lazy {{ work x }}\n      go (n - 1) (acc + await l)\n  \
          go 3 0\n"
     ));
@@ -152,7 +153,7 @@ fn a_pure_loop_invariant_lazy_in_a_recursive_loop_is_hoisted() {
 #[test]
 fn a_pure_lazy_hoists_through_nested_loops_to_its_outermost_invariant_scope() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int -> List Int ->{{Async}} Int\nlet run k xs =\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Int -> List Int ->{{State}} Int\nlet run k xs =\n  let mut acc = 0\n  \
          for x <- xs do {{\n    let mut i = 0\n    while i < 2 do {{\n      \
          let outer = lazy {{ work k }}\n      let mid = lazy {{ work x }}\n      \
          acc = acc + await outer + await mid\n      i = i + 1\n    }}\n  }}\n  acc\n"
@@ -171,7 +172,7 @@ fn a_pure_lazy_hoists_through_nested_loops_to_its_outermost_invariant_scope() {
 #[test]
 fn a_pure_lazy_forced_directly_in_a_loop_is_hoisted_and_a_value_still_folds() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int ->{{Async}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Int ->{{State}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {{\n    acc = acc + await (lazy {{ work x }}) + await (lazy {{ 5 }})\n    i = i + 1\n  }}\n  acc\n"
     ));
     let make = ir.find("lazy_make").expect(&ir);
@@ -187,7 +188,7 @@ fn a_pure_lazy_forced_directly_in_a_loop_is_hoisted_and_a_value_still_folds() {
 #[test]
 fn a_pure_lazy_in_a_branch_inside_a_loop_is_hoisted() {
     let ir = optimized(&format!(
-        "{PURE_WORK}run : Int -> Bool ->{{Async}} Int\nlet run x flag =\n  let mut i = 0\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Int -> Bool ->{{State}} Int\nlet run x flag =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {{\n    if flag then {{\n      let l = lazy {{ work x }}\n      acc = acc + await l\n    }} else ()\n    \
          i = i + 1\n  }}\n  acc\n"
     ));
@@ -200,7 +201,7 @@ fn a_pure_lazy_in_a_branch_inside_a_loop_is_hoisted() {
 #[test]
 fn a_lazy_reading_a_loop_variant_local_stays_in_the_loop() {
     let ir_for = optimized(&format!(
-        "{PURE_WORK}run : List Int ->{{Async}} Int\nlet run xs =\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : List Int ->{{State}} Int\nlet run xs =\n  let mut acc = 0\n  \
          for item <- xs do {{\n    let l = lazy {{ work item }}\n    acc = acc + await l\n  }}\n  acc\n"
     ));
     let make = ir_for.find("lazy_make").expect(&ir_for);
@@ -208,7 +209,7 @@ fn a_lazy_reading_a_loop_variant_local_stays_in_the_loop() {
     assert!(loop_at < make, "{ir_for}");
 
     let ir_while = optimized(&format!(
-        "{PURE_WORK}run : Unit ->{{Async}} Int\nlet run () =\n  let mut i = 0\n  let mut acc = 0\n  \
+        "{PURE_WORK}run : Unit ->{{State}} Int\nlet run () =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {{\n    let cur = i\n    let l = lazy {{ work cur }}\n    acc = acc + await l\n    i = i + 1\n  }}\n  acc\n"
     ));
     let make = ir_while.find("lazy_make").expect(&ir_while);
@@ -216,8 +217,8 @@ fn a_lazy_reading_a_loop_variant_local_stays_in_the_loop() {
     assert!(loop_at < make, "{ir_while}");
 
     let ir_rec = optimized(&format!(
-        "{PURE_WORK}run : Unit ->{{Async}} Int\nlet run () =\n  \
-         go : Int -> Int ->{{Async}} Int\n  let rec go n acc =\n    \
+        "{PURE_WORK}run : Unit ->{{State}} Int\nlet run () =\n  \
+         go : Int -> Int ->{{State}} Int\n  let rec go n acc =\n    \
          if n <= 0 then acc\n    else\n      let l = lazy {{ work n }}\n      go (n - 1) (acc + await l)\n  \
          go 3 0\n"
     ));
@@ -226,12 +227,12 @@ fn a_lazy_reading_a_loop_variant_local_stays_in_the_loop() {
     assert!(rec_at < make, "{ir_rec}");
 }
 
-/// Negative O4: a runtime initializer (even with empty service & error rows,
-/// e.g. touching a `Ref`) stays inside the loop.
+/// Negative O4: a runtime initializer (e.g. calling `{State}` or touching a `Ref`)
+/// stays inside the loop.
 #[test]
 fn a_runtime_lazy_with_empty_rows_stays_in_the_loop() {
     let ir = optimized(&format!(
-        "{MARK}run : Int ->{{Async}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
+        "{MARK}run : Int ->{{State}} Int\nlet run x =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {{\n    let l = lazy {{ mark x }}\n    acc = acc + await l\n    i = i + 1\n  }}\n  acc\n"
     ));
     let make = ir.find("lazy_make").expect(&ir);
@@ -240,7 +241,7 @@ fn a_runtime_lazy_with_empty_rows_stays_in_the_loop() {
 
     let ir_ref = optimized(
         "module App exposing (..)\n\
-         import Ref\nrun : Unit ->{Async} Int\n\
+         import Ref\nrun : Unit ->{State} Int\n\
          let run () =\n  let r = Ref.make 0\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {\n    let l = lazy { Ref.set r (Ref.get r + 1); Ref.get r }\n    \
          acc = acc + await l\n    i = i + 1\n  }\n  acc\n",
@@ -256,7 +257,7 @@ fn a_lazy_with_a_service_or_error_stays_in_the_loop() {
     let ir_svc = optimized(
         "module App exposing (..)\n\
          service Counter =\n  next : Unit ->{} Int\n\
-         run : Unit ->{Counter, Async} Int\n\
+         run : Unit ->{Counter, State} Int\n\
          let run () =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {\n    let l = lazy { Counter.next () }\n    acc = acc + await l\n    i = i + 1\n  }\n  acc\n",
     );
@@ -269,7 +270,7 @@ fn a_lazy_with_a_service_or_error_stays_in_the_loop() {
          type error Boom = Boom String\n\
          fail_now : Int ->{; Boom} Int\n\
          let fail_now _ = Fail.fail (Boom \"boom\")\n\
-         run : Int ->{Async; Boom} Int\n\
+         run : Int ->{State; Boom} Int\n\
          let run x =\n  let mut i = 0\n  let mut acc = 0\n  \
          while i < 3 do {\n    let l = lazy { fail_now x }\n    acc = acc + await l\n    i = i + 1\n  }\n  acc\n",
     );
@@ -283,7 +284,7 @@ fn a_lazy_with_a_service_or_error_stays_in_the_loop() {
 #[test]
 fn a_lazy_inside_a_lambda_in_a_pure_loop_is_not_hoisted() {
     let ir = optimized(&format!(
-        "{PURE_WORK}make_thunk : Int -> Option (Unit ->{{Async}} Int)\n\
+        "{PURE_WORK}make_thunk : Int -> Option (Unit ->{{State}} Int)\n\
          let make_thunk x =\n  let mut i = 0\n  let mut out = None\n  \
          while i < 3 do {{\n    let f = fun () ->\n      let l = lazy {{ work x }}\n      await l\n    \
          out = Some f\n    i = i + 1\n  }}\n  out\n"
@@ -310,7 +311,7 @@ fn a_loop_without_lazy_is_unchanged() {
 #[test]
 fn a_let_lazy_read_once_keeps_no_state() {
     let ir = optimized(&format!(
-        "{MARK}run : Bool -> Unit ->{{Async}} Int\nlet run b () =\n  let lazy x = mark 7\n  \
+        "{MARK}run : Bool -> Unit ->{{State}} Int\nlet run b () =\n  let lazy x = mark 7\n  \
          let k = 1\n  if b then await x + k else k\n"
     ));
     assert!(!ir.contains("let mut"), "{ir}");
@@ -321,7 +322,7 @@ fn a_let_lazy_read_once_keeps_no_state() {
 #[test]
 fn a_let_lazy_read_twice_keeps_its_state() {
     let ir = optimized(&format!(
-        "{MARK}run : Bool -> Unit ->{{Async}} Int\nlet run b () =\n  let lazy x = mark 7\n  \
+        "{MARK}run : Bool -> Unit ->{{State}} Int\nlet run b () =\n  let lazy x = mark 7\n  \
          if b then await x else 0 - await x\n"
     ));
     assert!(ir.contains("let mut x"), "{ir}");
@@ -331,7 +332,7 @@ fn a_let_lazy_read_twice_keeps_its_state() {
 #[test]
 fn a_let_lazy_read_in_a_loop_keeps_its_state() {
     let ir = optimized(&format!(
-        "{MARK}run : Unit ->{{Async}} Int\nlet run () =\n  let lazy x = mark 7\n  let mut sum = 0\n  \
+        "{MARK}run : Unit ->{{State}} Int\nlet run () =\n  let lazy x = mark 7\n  let mut sum = 0\n  \
          for i <- [1, 2, 3] do sum = sum + i * await x\n  sum\n"
     ));
     assert!(ir.contains("let mut x"), "{ir}");
@@ -342,7 +343,7 @@ fn a_let_lazy_read_in_a_loop_keeps_its_state() {
 #[test]
 fn a_let_lazy_read_after_an_assigning_branch_keeps_its_state() {
     let ir = optimized(&format!(
-        "{MARK}run : Bool -> Unit ->{{Async}} Int\nlet run b () =\n  let lazy x = mark 7\n  let mut n = 0\n  \
+        "{MARK}run : Bool -> Unit ->{{State}} Int\nlet run b () =\n  let lazy x = mark 7\n  let mut n = 0\n  \
          if b then n = 1 else ()\n  n + await x\n"
     ));
     assert!(ir.contains("let mut x"), "{ir}");

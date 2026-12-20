@@ -30,10 +30,10 @@ import State exposing (
 )
 import Ui.Event
 
-choice : String -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+choice : String -> Bool -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
 let choice label = choice_button [Ui.text label]
 
-choice_button : List Ui -> Bool -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+choice_button : List Ui -> Bool -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
 let choice_button content active disabled act =
   Ui.with_host
     {
@@ -43,7 +43,7 @@ let choice_button content active disabled act =
     }
     (Ui.button { disabled; on_click = Ui.Event.latest (fun _ -> task { act () }) } content)
 
-choice_async : String -> Bool -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+choice_async : String -> Bool -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let choice_async label active disabled act =
   Ui.with_host
     {
@@ -55,7 +55,7 @@ let choice_async label active disabled act =
       Ui.text label,
     ])
 
-icon_button : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+icon_button : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let icon_button label glyph disabled act =
   attributes
     [("title", label)]
@@ -65,7 +65,7 @@ let icon_button label glyph disabled act =
         glyph,
       ]))
 
-labeled_button : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+labeled_button : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let labeled_button label glyph disabled act =
   Ui.with_host
     { ...Ui.host; class_name = Some "fp-tool-btn" }
@@ -82,7 +82,7 @@ let gallery = "fp-gallery"
 more_menu_id : String
 let more_menu_id = "fp-more-menu"
 
-menu_item : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+menu_item : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let menu_item label glyph disabled act =
   attributes
     [("popoverTarget", more_menu_id), ("popoverTargetAction", "hide")]

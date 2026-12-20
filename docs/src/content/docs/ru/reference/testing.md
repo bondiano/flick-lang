@@ -1,6 +1,6 @@
 ---
 title: "Тестирование"
-source_hash: "01b66abd491862f6"
+source_hash: "ef62abf168a33072"
 ---
 
 Модуль тестового корня записывает свои тесты блоками: `suite "name" { … }`
@@ -303,7 +303,7 @@ module App.AccountsTest
 import Resource exposing (Close(..), own)
 import Host
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 /// A transaction: it commits when its case passes and rolls back otherwise.

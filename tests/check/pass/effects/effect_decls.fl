@@ -1,18 +1,18 @@
 module App.EffectDecls exposing (..)
 
 effect Ask a =
-  ask : Unit ->{} a
+  ask : Unit -> a
 
 effect Emit a =
-  control emit : a ->{} Unit
+  control emit : a -> Unit
 
 effect Throw =
-  abort throw : forall b. String ->{} b
+  abort throw : forall b. String -> b
 
 // a class word is a name of an operation, and `effect` of a value
 effect Stack =
-  tail : Unit ->{} Int
-  tail push : Int ->{} Unit
+  tail : Unit -> Int
+  tail push : Int -> Unit
 
 greet : String ->{Ask String} String
 let greet name = Ask.ask () ++ ", " ++ name

@@ -8,6 +8,7 @@ use crate::numeric::Num;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::syntax::literal;
+use crate::types::handle::failed_pattern;
 use crate::types::{Ref, dict_local};
 
 impl Lower<'_> {
@@ -74,21 +75,12 @@ impl Lower<'_> {
                     })
                     .collect(),
             ),
-            K::OrPat => {
-                let mark = self.scope.len();
-                let mut alternatives = Vec::new();
-                let mut iter = children.iter();
-                if let Some(first) = iter.next() {
-                    alternatives.push(self.pattern(first));
-                }
-                let mut bound = self.reuse.clone().unwrap_or_default();
-                bound.extend_from_slice(&self.scope[mark..]);
-                let saved = self.reuse.replace(bound);
-                alternatives.extend(iter.map(|alt| self.pattern(alt)));
-                self.reuse = saved;
-                Pat::Or(alternatives)
-            }
+            K::AsPat => self.as_pattern(&children),
+            K::OrPat => self.or_pattern(&children),
             K::ConPat => {
+                if let Some(inner) = failed_pattern(node, self.text) {
+                    return self.pattern(inner);
+                }
                 let Some(Ref::Constructor(c)) = self.typing.names.get(&node.range()) else {
                     panic!("the checker resolved the constructor pattern");
                 };
@@ -108,6 +100,33 @@ impl Lower<'_> {
             }
             _ => Pat::Wild,
         }
+    }
+
+    fn as_pattern(&mut self, children: &[&Node]) -> Pat {
+        let inner = self.pattern(children[0]);
+        let alias = children[1];
+        let name = self.token_text(alias, K::Ident).unwrap_or_default();
+        let fresh = self.reuse.is_none();
+        let unique = self.binder(&name, alias.range().0);
+        if fresh {
+            self.record_pat_binder_type(&unique, alias.range());
+        }
+        Pat::As(Box::new(inner), unique)
+    }
+
+    fn or_pattern(&mut self, children: &[&Node]) -> Pat {
+        let mark = self.scope.len();
+        let mut alternatives = Vec::new();
+        let mut iter = children.iter();
+        if let Some(first) = iter.next() {
+            alternatives.push(self.pattern(first));
+        }
+        let mut bound = self.reuse.clone().unwrap_or_default();
+        bound.extend_from_slice(&self.scope[mark..]);
+        let saved = self.reuse.replace(bound);
+        alternatives.extend(iter.map(|alt| self.pattern(alt)));
+        self.reuse = saved;
+        Pat::Or(alternatives)
     }
 
     /// A name a pattern binds: fresh, or the first alternative's.

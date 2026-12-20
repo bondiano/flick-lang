@@ -13,7 +13,7 @@ import Effect
 import Http.Server
 import Http.ServerError
 
-start : String ->{} JsValue
+start : String ->{IO} JsValue
 foreign start from "./raw.mjs" "start"
 
 wait : JsValue ->{Async} String
@@ -24,7 +24,7 @@ let ms n = Result.with_default Duration.zero (Duration.millis n)
 
 handle :
   Deferred.Deferred {} Unit ->
-  Http.ServerRequest.ServerRequest ->{Host.Console, Async}
+  Http.ServerRequest.ServerRequest ->{State, Host.Console, Async}
   Http.ServerResponse.ServerResponse
 let handle started _ = scope {
   Resource.acquire_release (task { () }) (fun _ ->
@@ -39,7 +39,7 @@ let handle started _ = scope {
   Http.ServerResponse.text "done" Http.ServerResponse.defaults
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let started : Deferred.Deferred {} Unit = Deferred.make ()
   let pending =

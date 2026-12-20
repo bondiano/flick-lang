@@ -17,7 +17,7 @@ foreign under_way from "./calls.mjs" "underWay"
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// A child in a call, the owner closing around it.

@@ -62,7 +62,7 @@ let dictionary_copy n = mut {
   Eq.dictionary { eq = fun x y -> (x == snapshot) == (y == snapshot) }
 }
 
-held_scoped_view : Unit ->{} (Unit ->{} Unit)
+held_scoped_view : Unit ->{Alloc} (Unit -> Unit)
 let held_scoped_view () = scope {
   let arena = Arena.make ()
   let view = Arena.alloc arena 1

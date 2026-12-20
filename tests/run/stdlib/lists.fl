@@ -10,13 +10,13 @@ import Ref
 sleep : Float ->{Async} Unit
 foreign sleep from "../runtime/timers.mjs" "sleep"
 
-logged : Ref (List Float) -> Float ->{} Float
+logged : Ref (List Float) -> Float ->{State} Float
 let logged log n =
   Ref.modify log ((), _ ++ [n])
   n * 10
 
 /// Tracks how many tasks run at once, and the most at any time.
-track : Ref Float -> Ref Float -> Float -> Eff {Async} none Float
+track : Ref Float -> Ref Float -> Float -> Eff {State, Async} none Float
 let track active peak n = task {
   let now = Ref.modify active (_1 + 1, _1 + 1)
   Ref.modify peak ((), if now > _1 then now else _1)
@@ -25,7 +25,7 @@ let track active peak n = task {
   n
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line (show (List.map (+ 1) [1, 2, 3]))
   let log = Ref.make []

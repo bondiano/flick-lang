@@ -2,7 +2,7 @@
 // `flick.toml` the project cannot name it.
 module App.Main exposing (main)
 
-main : Unit ->{} Unit
+main : Unit -> Unit
 let main () =
   let _ = echo (identity 7)
   ()

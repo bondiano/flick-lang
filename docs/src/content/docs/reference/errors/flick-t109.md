@@ -11,7 +11,7 @@ module App.StorageRead exposing (..)
 
 affine type Lease = Lease Int
 
-bad : Unit ->{} Lease
+bad : Unit ->{State} Lease
 let bad () =
   let box : Owned { mut lease : Lease } = { lease = Lease 1 }
   box.lease
@@ -23,7 +23,7 @@ projection instead:
 ```flick
 module App.StorageRead exposing (..)
 
-good : Unit ->{} Int
+good : Unit ->{State} Int
 let good () =
   let box : Owned { mut count : Int } = { count = 1 }
   box.count

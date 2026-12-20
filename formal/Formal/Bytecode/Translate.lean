@@ -119,9 +119,9 @@ def transOp (p : Program) (op : MemOp) (dst : Nat) (T : Tokens) (site : Nat) :
   | .project obj field _ => do
       let s ← peekTok T obj
       pure (.project dst s field, T, site)
-  | .record fields _ => do
+  | .record fields rep => do
       let (fs, T) ← takeFields T fields
-      pure (.record dst fs, T, site)
+      pure (.record dst fs rep, T, site)
   | .field obj label => do
       let s ← peekTok T obj
       pure (.field site dst s label, T, site + 1)

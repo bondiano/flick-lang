@@ -144,6 +144,7 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
             )
         }
         Instr::StringCharCodeAtBranch {
+            kind,
             dst,
             index,
             string,
@@ -151,8 +152,9 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
             none_pc,
         } => {
             let d = dst.map_or_else(|| "_".to_owned(), |r| format!("r{r}"));
+            let tag = kind.fusion_tag();
             format!(
-                "{mn} {d}, r{string}[r{index}], -> {some_pc:04}, else {none_pc:04} ; [fused: str-char-code-at]"
+                "{mn} {d}, r{string}[r{index}], -> {some_pc:04}, else {none_pc:04} ; [fused: {tag}]"
             )
         }
         Instr::CompareOrdBranch {
@@ -176,6 +178,19 @@ pub(super) fn format_opt_instr(prepared: &Prepared, instr: &Instr) -> Option<Str
             let d = dst.map_or_else(|| "_".to_owned(), |r| format!("r{r}"));
             format!(
                 "{mn} {d}, r{iterator}, -> {some_pc:04}, else {none_pc:04}, fb {fallback_pc:04} ; [fused: seq-next]"
+            )
+        }
+        Instr::HamtGetBranch {
+            dst,
+            key,
+            map,
+            some_pc,
+            none_pc,
+            fallback_pc,
+        } => {
+            let d = dst.map_or_else(|| "_".to_owned(), |r| format!("r{r}"));
+            format!(
+                "{mn} {d}, r{map}[r{key}], -> {some_pc:04}, else {none_pc:04}, fb {fallback_pc:04} ; [fused: hamt-get]"
             )
         }
         Instr::SwitchTag(op) => {

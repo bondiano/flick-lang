@@ -75,6 +75,9 @@ inductive MoveState where
   | live
   | moved
   | borrowed (exclusive : Bool) (region : Nat)
+  /-- An exclusive loan of a field of the binding is live: the binding is
+  frozen, whatever its permission, until the loan ends. -/
+  | lending (region : Nat)
   deriving DecidableEq, Repr
 
 structure Binding where
@@ -95,15 +98,28 @@ def useBinding (b : Binding) : Option Binding :=
   | .borrowed _ _ =>
     if b.ty.perm.allowsDup then some b
     else none
+  | .lending _ => none
 
-/-- Entering a bounded synchronous borrow on a binding. -/
-def borrowBinding (exclusive : Bool) (region : Nat) (b : Binding) : Option Binding :=
+/-- What a loan lends of a binding: the binding itself (`[]`), or the field
+its path of field indices reaches. -/
+abbrev Place := List Nat
+
+/-- The state a loan of `place` leaves its binding in. A loan of a field
+lends it in place, so an exclusive one freezes the whole binding; a shared
+one leaves it readable. -/
+def loanState (exclusive : Bool) (region : Nat) : Place → MoveState
+  | [] => .borrowed exclusive region
+  | _ :: _ => if exclusive then .lending region else .borrowed false region
+
+/-- Entering a bounded synchronous borrow of `place` in a binding. -/
+def borrowBinding (exclusive : Bool) (region : Nat) (place : Place) (b : Binding) :
+    Option Binding :=
   match b.state with
-  | .live => some { b with state := .borrowed exclusive region }
+  | .live => some { b with state := loanState exclusive region place }
   | .borrowed false _ =>
     if exclusive then none
     else some { b with state := .borrowed false region }
-  | .borrowed true _ | .moved => none
+  | .borrowed true _ | .lending _ | .moved => none
 
 /-- Scope exit requires every `!Discard` binding to have been moved/consumed. -/
 def Binding.exitOk (b : Binding) : Bool :=
@@ -329,15 +345,37 @@ theorem loan_blocks_move_and_discharge {a b : Resource}
     exact False.elim (hloaned hempty)
 
 theorem exclusive_loan_blocks_nested_borrow (b : Binding) (r1 r2 : Nat) (excl : Bool)
-    (hbor : b.state = .borrowed true r1) :
-    borrowBinding excl r2 b = none := by
+    (place : Place) (hbor : b.state = .borrowed true r1) :
+    borrowBinding excl r2 place b = none := by
   simp [borrowBinding, hbor]
 
 theorem shared_loan_allows_nested_shared_blocks_exclusive (b : Binding) (r1 r2 : Nat)
-    (hbor : b.state = .borrowed false r1) :
-    borrowBinding true r2 b = none ∧
-    borrowBinding false r2 b = some { b with state := .borrowed false r2 } := by
+    (place : Place) (hbor : b.state = .borrowed false r1) :
+    borrowBinding true r2 place b = none ∧
+    borrowBinding false r2 place b = some { b with state := .borrowed false r2 } := by
   simp [borrowBinding, hbor]
+
+/-- An exclusive loan of a field freezes its binding, a duplicable view
+included: the binding is neither used nor lent again until the loan ends. -/
+theorem field_loan_freezes_binding (b b' : Binding) (r f : Nat) (path : Place)
+    (hloan : borrowBinding true r (f :: path) b = some b') :
+    useBinding b' = none ∧ ∀ excl r' place, borrowBinding excl r' place b' = none := by
+  unfold borrowBinding at hloan
+  split at hloan <;> first | simp at hloan | skip
+  cases hloan
+  exact ⟨by simp [useBinding, loanState], fun _ _ _ => by simp [borrowBinding, loanState]⟩
+
+/-- A shared loan of a field leaves a duplicable binding readable and lends
+it again only shared. -/
+theorem shared_field_loan_keeps_binding_readable (b b' : Binding) (r f : Nat) (path : Place)
+    (hdup : b.ty.perm.allowsDup = true)
+    (hloan : borrowBinding false r (f :: path) b = some b') :
+    useBinding b' = some b' ∧ ∀ r' place, borrowBinding true r' place b' = none := by
+  unfold borrowBinding at hloan
+  split at hloan <;> first | simp at hloan | skip
+  all_goals
+    cases hloan
+    exact ⟨by simp [useBinding, loanState, hdup], fun _ _ => by simp [borrowBinding, loanState]⟩
 
 theorem loan_confined_excludes_handle (r : Nat) (inner : Ty) :
     ¬ LoanConfined r (.loan r inner) := by

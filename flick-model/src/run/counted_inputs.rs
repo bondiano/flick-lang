@@ -1,6 +1,7 @@
 //! Resolve checked builtin fallbacks at the caller, not in the generic lowerer.
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::mem;
 
 use flick_core::build;
 use flick_core::iface::Interface;
@@ -149,6 +150,12 @@ fn omit_shadowed(pattern: &mut Pat, module: &str, shadowed: &BTreeSet<Name>) {
         Pat::Record(fields) => {
             for (_, item) in fields {
                 omit_shadowed(item, module, shadowed);
+            }
+        }
+        Pat::As(inner, name) => {
+            omit_shadowed(inner, module, shadowed);
+            if shadowed.contains(&Name::new(module, name)) {
+                *pattern = mem::replace(inner.as_mut(), Pat::Wild);
             }
         }
     }

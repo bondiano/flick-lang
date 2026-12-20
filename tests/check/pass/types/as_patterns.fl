@@ -1,0 +1,154 @@
+// As-patterns (`p as x`) across matching, bindings, handlers, GADTs, and ownership (#2280).
+module App.AsPatterns exposing (..)
+
+type Eq a b =
+  | Refl : Eq a a
+
+type Pair = Both Int Int | One Int
+
+type error NotFound = NotFound String
+
+type error Timeout = Timeout Int
+
+linear type Ticket = Ticket Int
+
+type alias User = { id : Int; name : String }
+
+type alias LinearBox = { id : Int; ticket : Ticket }
+
+consume_ticket : Ticket -> Int
+let consume_ticket t =
+  match t with
+  | Ticket n -> n
+
+consume_opt_ticket : Option Ticket -> Int
+let consume_opt_ticket opt =
+  match opt with
+  | Some (Ticket n) -> n
+  | None -> 0
+
+consume_box : LinearBox -> Int
+let consume_box { id; ticket } = id + consume_ticket ticket
+
+match_constructor : Option Int -> (Int, Option Int)
+let match_constructor opt =
+  match opt with
+  | Some x as whole -> (x, whole)
+  | None as whole -> (0, whole)
+
+match_nested : Option (Int, String) -> (Int, String, (Int, String), Option (Int, String))
+let match_nested opt =
+  match opt with
+  | Some ((a, b) as pair) as whole -> (a, b, pair, whole)
+  | None as whole -> (0, "", (0, ""), whole)
+
+match_record : User -> (Int, User)
+let match_record u =
+  match u with
+  | { id } as whole -> (id, whole)
+
+match_list : List Int -> (Int, List Int)
+let match_list xs =
+  match xs with
+  | [head, ..._] as whole -> (head, whole)
+  | [] as whole -> (0, whole)
+
+match_or_outer : Pair -> Pair
+let match_or_outer p =
+  match p with
+  | (Both _ _ | One _) as whole -> whole
+
+match_or_per_branch : Pair -> (Int, Pair)
+let match_or_per_branch p =
+  match p with
+  | Both x _ as whole | One x as whole -> (x, whole)
+
+match_gadt : Eq a b -> a -> (b, Eq a b)
+let match_gadt proof value =
+  match proof with
+  | Refl as eq -> (value, eq)
+
+// Linear values: alias owns the whole value, so `_` and omitted fields do not discard it.
+linear_wildcard_as : Ticket -> Int
+let linear_wildcard_as t =
+  match t with
+  | _ as whole -> consume_ticket whole
+
+linear_some_wildcard_as : Option Ticket -> Int
+let linear_some_wildcard_as opt =
+  match opt with
+  | Some _ as whole -> consume_opt_ticket whole
+  | None -> 0
+
+linear_record_dup_field_as : LinearBox -> (Int, Int)
+let linear_record_dup_field_as b =
+  match b with
+  | { id } as whole -> (id, consume_box whole)
+
+let_bindings : Option Int -> (Int, Int, Int, Option Int)
+let let_bindings opt =
+  let x as y = 10
+  let (a, b) as pair = (1, 2)
+  let (p0, _) = pair
+  let Some v as whole = opt else (x + y + a + b + p0, 0, 0, None)
+  (x + y, a + b, v, whole)
+
+fun_param : (Int, String) -> (Int, (Int, String))
+let fun_param = fun ((a, _) as pair) -> (a, pair)
+
+do_binding : Option (Int, Int) -> Option (Int, (Int, Int))
+let do_binding opt = do {
+  (x, _) as whole <- opt
+  Some (x, whole)
+}
+
+for_binding : List User -> Seq (Int, User)
+let for_binding users = for { { id } as whole <- users } yield (id, whole)
+
+for_inline_binding : List (Int, Int) -> Seq (Int, (Int, Int))
+let for_inline_binding pairs = for (a, _) as pair <- pairs yield (a, pair)
+
+fail_both : Bool ->{; NotFound, Timeout} Int
+let fail_both flag = if flag then Fail.fail (NotFound "missing") else Fail.fail (Timeout 500)
+
+handle_single_as : Unit -> String
+let handle_single_as () =
+  try
+    let _ = Fail.fail (NotFound "x")
+    "ok"
+  with
+  | NotFound msg as err ->
+    let _ : NotFound = err
+    msg
+
+handle_catch_all_as : Bool -> String
+let handle_catch_all_as flag =
+  try
+    let _ = fail_both flag
+    "ok"
+  with
+  | _ as err ->
+    let _ : Errors {NotFound, Timeout} = err
+    "caught"
+
+handle_multi_or_as : Bool -> String
+let handle_multi_or_as flag =
+  try
+    let _ = fail_both flag
+    "ok"
+  with
+  | (NotFound _ | Timeout _) as err ->
+    let _ : Errors {NotFound, Timeout} = err
+    "both"
+
+fail_not_found : Unit ->{; NotFound} String
+let fail_not_found () =
+  let _ = Fail.fail (NotFound "gone")
+  "ok"
+
+catch_as : Unit -> String
+let catch_as () =
+  fail_not_found () catch
+  | NotFound msg as err ->
+    let _ : NotFound = err
+    msg

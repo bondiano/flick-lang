@@ -8,7 +8,7 @@ use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt as _;
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -34,11 +34,11 @@ static TOKEN_SEQ: AtomicU64 = AtomicU64::new(1);
 static CONN_THREAD_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Serves Content-Length JSON-RPC directly over stdin/stdout.
-pub fn serve_stdio<E>(engine: E) -> io::Result<()>
+pub fn serve_stdio<E>(engine: E, watch_roots: Option<Vec<PathBuf>>) -> io::Result<()>
 where
     E: ReplEngine + Send + 'static,
 {
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, watch_roots);
     let (client_tx, client_rx) = mpsc::channel::<Value>();
     let client_id = hub.register_client(client_tx.clone());
 
@@ -57,7 +57,7 @@ where
     loop {
         match protocol::read(&mut stdin) {
             Ok(Some(msg)) => {
-                if hub.handle_message(&msg, &client_tx) {
+                if hub.handle_message(Some(client_id), &msg, &client_tx) {
                     break;
                 }
             }
@@ -85,7 +85,11 @@ where
 /// If a live server is already listening on `sock_path`, attaches by bridging
 /// stdin/stdout JSON-RPC to the running server instead of starting a second one.
 #[cfg(unix)]
-pub fn serve_unix<E>(engine: E, sock_path: &Path) -> io::Result<()>
+pub fn serve_unix<E>(
+    engine: E,
+    sock_path: &Path,
+    watch_roots: Option<Vec<PathBuf>>,
+) -> io::Result<()>
 where
     E: ReplEngine + Send + 'static,
 {
@@ -111,7 +115,7 @@ where
     stdout.flush()?;
     drop(stdout);
 
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, watch_roots);
     let stop = Arc::new(AtomicBool::new(false));
     let _ = flag::register(SIGINT, Arc::clone(&stop));
     let _ = flag::register(SIGTERM, Arc::clone(&stop));
@@ -140,7 +144,12 @@ where
 
 /// Serves one shared project session over localhost TCP authenticated by a random
 /// bearer token stored in `discovery_path` with `0600` permissions.
-pub fn serve_tcp<E>(engine: E, bind_addr: &str, discovery_path: &Path) -> io::Result<()>
+pub fn serve_tcp<E>(
+    engine: E,
+    bind_addr: &str,
+    discovery_path: &Path,
+    watch_roots: Option<Vec<PathBuf>>,
+) -> io::Result<()>
 where
     E: ReplEngine + Send + 'static,
 {
@@ -177,7 +186,7 @@ where
     stdout.flush()?;
     drop(stdout);
 
-    let hub = SessionHub::start(engine);
+    let hub = SessionHub::start(engine, watch_roots);
     let stop = Arc::new(AtomicBool::new(false));
     #[cfg(unix)]
     {
@@ -309,7 +318,7 @@ fn spawn_stream_client<S: BidirStream>(
                         continue;
                     }
                 }
-                if reader_hub.handle_message(&msg, &client_tx) {
+                if reader_hub.handle_message(client_id, &msg, &client_tx) {
                     break;
                 }
             }

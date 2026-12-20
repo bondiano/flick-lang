@@ -11,13 +11,13 @@ type alias PlainPoint = { x : Int; y : Int }
 make_local : Int ->{mut s} Local s Counter
 let make_local n = { value = n }
 
-make_confined : Int ->{} Counter
+make_confined : Int ->{Alloc} Counter
 let make_confined n = { value = n }
 
-make_owned : Int ->{} Owned Counter
+make_owned : Int ->{Alloc} Owned Counter
 let make_owned n = { value = n }
 
-make_named : String -> Int ->{} NamedCounter
+make_named : String -> Int ->{Alloc} NamedCounter
 let make_named name n = { name; value = n }
 
 // Explicit and inferred allocation qualifiers agree.
@@ -28,17 +28,17 @@ let inferred_local () = mut {
   c.value
 }
 
-explicit_owned : Unit ->{} Int
+explicit_owned : Unit ->{State} Int
 let explicit_owned () =
   let c : Owned Counter = { value = 20 }
   c.value = c.value + 1
   c.value
 
-set_val : CounterAlias -> Int ->{} Unit
+set_val : CounterAlias -> Int ->{State} Unit
 let set_val c n = c.value = n
 
 // Aliasing an ordinary confined mutable record observes writes on one owner.
-aliased_confined : Unit ->{} Int
+aliased_confined : Unit ->{State} Int
 let aliased_confined () =
   let c = make_confined 1
   let alias : CounterAlias = c
@@ -46,12 +46,12 @@ let aliased_confined () =
   c.value
 
 // Open-row wrapper preserves the mutable mode across normalization & ascription.
-bump_open : OpenCounter r ->{} Int
+bump_open : OpenCounter r ->{State} Int
 let bump_open box =
   box.value = box.value + 1
   box.value
 
-use_open : Unit ->{} Int
+use_open : Unit ->{State} Int
 let use_open () =
   let c = make_named "hits" 4
   bump_open c

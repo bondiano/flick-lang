@@ -7,15 +7,15 @@ import Platform
 import Ref
 
 effect Probe =
-  tail ping : Unit ->{} Unit
+  tail ping : Unit -> Unit
 
-empty_loop : Int ->{} Int
+empty_loop : Int ->{State} Int
 let rec empty_loop n = empty_loop (n + 1)
 
 tail_loop : Int ->{Probe} Int
 let rec tail_loop n = tail_loop (n + 1)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let finalizers = Ref.make 0
   let done = task { Ref.update finalizers (+ 1) }

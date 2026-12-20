@@ -92,6 +92,7 @@ fn type_is_closed(ty: &Type) -> bool {
             param,
             effects,
             result,
+            ..
         } => {
             type_is_closed(param)
                 && effects.as_deref().is_none_or(|e| {
@@ -231,7 +232,7 @@ mod tests {
     use crate::iface::LocalScheme;
     use crate::iface::{self, Decl, Entity, Namespace, SupportType};
     use crate::types::Ownership;
-    use crate::types::{Atom, Binder, Effects, Elem, Operation, Scope};
+    use crate::types::{Atom, Binder, Effects, Elem, Operation, ParamName, Scope};
 
     fn base_export() -> Export {
         Export {
@@ -365,23 +366,26 @@ mod tests {
 
     #[test]
     fn export_closedness_matches_serde_json_on_closed_and_open_variants() {
+        let with_provides = |provides: Option<Type>| {
+            Some(Box::new(Effects {
+                provides,
+                ..Effects::new(Type::empty_row(), Type::empty_row())
+            }))
+        };
         let closed_types = [
             Type::con("Core", "Int"),
             Type::Var("a".into()),
             Type::Symbol("tag".into()),
-            Type::Fun {
-                param: Box::new(Type::con("Core", "Int")),
-                effects: Some(Box::new(Effects::new(Type::empty_row(), Type::empty_row()))),
-                result: Box::new(Type::con("Core", "Bool")),
-            },
-            Type::Fun {
-                param: Box::new(Type::con("Core", "Int")),
-                effects: Some(Box::new(Effects {
-                    provides: Some(Type::con("App", "Greeter")),
-                    ..Effects::new(Type::empty_row(), Type::empty_row())
-                })),
-                result: Box::new(Type::con("Core", "Bool")),
-            },
+            Type::fun(
+                Type::con("Core", "Int"),
+                with_provides(None),
+                Type::con("Core", "Bool"),
+            ),
+            Type::fun(
+                Type::con("Core", "Int"),
+                with_provides(Some(Type::con("App", "Greeter"))),
+                Type::con("Core", "Bool"),
+            ),
             Type::Exists {
                 scope: Scope::default(),
                 binder: "K".into(),
@@ -404,30 +408,21 @@ mod tests {
             Type::meta(1),
             Type::Skolem(2),
             Type::Error,
-            Type::Fun {
-                param: Box::new(Type::con("Core", "Unit")),
-                effects: Some(Box::new(Effects {
-                    provides: Some(Type::meta(4)),
-                    ..Effects::new(Type::empty_row(), Type::empty_row())
-                })),
-                result: Box::new(Type::con("Core", "Unit")),
-            },
-            Type::Fun {
-                param: Box::new(Type::con("Core", "Unit")),
-                effects: Some(Box::new(Effects {
-                    provides: Some(Type::Skolem(5)),
-                    ..Effects::new(Type::empty_row(), Type::empty_row())
-                })),
-                result: Box::new(Type::con("Core", "Unit")),
-            },
-            Type::Fun {
-                param: Box::new(Type::con("Core", "Unit")),
-                effects: Some(Box::new(Effects {
-                    provides: Some(Type::Error),
-                    ..Effects::new(Type::empty_row(), Type::empty_row())
-                })),
-                result: Box::new(Type::con("Core", "Unit")),
-            },
+            Type::fun(
+                Type::con("Core", "Unit"),
+                with_provides(Some(Type::meta(4))),
+                Type::con("Core", "Unit"),
+            ),
+            Type::fun(
+                Type::con("Core", "Unit"),
+                with_provides(Some(Type::Skolem(5))),
+                Type::con("Core", "Unit"),
+            ),
+            Type::fun(
+                Type::con("Core", "Unit"),
+                with_provides(Some(Type::Error)),
+                Type::con("Core", "Unit"),
+            ),
             Type::Forall {
                 vars: vec![Binder {
                     name: "a".into(),
@@ -508,6 +503,7 @@ mod tests {
     fn support_dependencies_include_effects_provides_constructors() {
         let mut export = base_export();
         export.scheme = Some(Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(Type::con("Core", "Unit")),
             effects: Some(Box::new(Effects {
                 provides: Some(Type::con("App", "Greeter")),

@@ -2,6 +2,7 @@ use super::*;
 use crate::diagnostics::Severity;
 use crate::types::Elem;
 use crate::types::Ownership;
+use crate::types::ParamName;
 use crate::types::ty::{Binder, Effects};
 use crate::types::unify::test_checker::with_source;
 use crate::{ir, resolve};
@@ -43,6 +44,7 @@ fn late_function_data_and_scope_solutions_reextract_every_foreign_field() {
         Type::lang(Lang::Int),
     );
     let scope = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(Type::lang(Lang::Unit)),
         effects: Some(Box::new(Effects::new(
             Type::Row(super::super::ty::Row::closed(vec![(

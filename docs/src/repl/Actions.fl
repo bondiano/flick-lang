@@ -190,7 +190,7 @@ let restore_status_note locale res =
   | "restored_fallback" -> fallback_status_note locale res
   | _ -> ""
 
-save_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+save_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let save_session model =
   let cur = Atom.current model
   if cur.peer.role == "local" && (PeerIO.peer_status ()).role == "local" then
@@ -199,12 +199,12 @@ let save_session model =
       | JsError _ -> false
     update model ({ ..._; storage_available = ok })
 
-boot : Atom.Writable Model ->{Atom.Write, Async} Unit
+boot : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let boot model =
   let m = Atom.current model
   let peer = PeerIO.peer_status ()
   let invited = room_invitation peer
-  update model ({ ..._1; peer = peer; peer_open = _1.peer_open || invited })
+  update model ({ ..._1; peer; peer_open = _1.peer_open || invited })
   let label = tr m.locale "Flick REPL phrase" "Фраза Flick REPL"
   let editor_ok =
     try
@@ -245,17 +245,17 @@ let boot model =
   with
   | JsError err -> update model ({ ..._; loading = false; load_error = err.message })
 
-sync_from_editor : Atom.Writable Model ->{Atom.Write} Unit
+sync_from_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
 let sync_from_editor model =
   let text = editor_text ()
   update model ({ ..._; pending = text; history_index = -1 })
 
-set_pending : Atom.Writable Model -> String ->{Atom.Write} Unit
+set_pending : Atom.Writable Model -> String ->{IO, Atom.Write} Unit
 let set_pending model text =
   set_editor_text text
   update model ({ ..._; pending = text; history_index = -1 })
 
-drain_streams : Atom.Writable Model ->{Atom.Write} Unit
+drain_streams : Atom.Writable Model ->{IO, Atom.Write} Unit
 let drain_streams model =
   let chunk = take_live_streams ()
   if chunk.stdout != "" || chunk.stderr != "" then
@@ -265,10 +265,10 @@ let drain_streams model =
       live_stderr = m.live_stderr ++ chunk.stderr
     })
 
-append_cell : Atom.Writable Model -> String -> CellOutput ->{Atom.Write} Unit
+append_cell : Atom.Writable Model -> String -> CellOutput ->{IO, Atom.Write} Unit
 let append_cell model input output =
   let m = Atom.current model
-  let cell = { id = m.next_id; input = input; backend = backend_name m.backend; output = output }
+  let cell = { id = m.next_id; input; backend = backend_name m.backend; output }
   let paused_at = debug_location ()
   update model (fun cur -> {
     ...cur
@@ -277,7 +277,7 @@ let append_cell model input output =
     in_flight = ""
     live_stdout = ""
     live_stderr = ""
-    paused_at = paused_at
+    paused_at
   })
   if (PeerIO.peer_status ()).role == "host" then PeerIO.publish cell
   scroll_transcript ()
@@ -296,7 +296,7 @@ enter_editor : Model -> String -> List String -> Model
 let enter_editor m draft history = {
   ...m
   pending = draft
-  history = history
+  history
   history_index = -1
   history_draft = ""
   editing_cell = -1
@@ -310,7 +310,7 @@ let enter_editor m draft history = {
   peer_cells = []
 }
 
-switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{Atom.Write} Unit
+switch_peer_editor : Atom.Writable Model -> Model -> PeerStatus ->{IO, Atom.Write} Unit
 let switch_peer_editor model old peer =
   if peer.role == "guest" && old.peer.role != "guest" then
     let draft = if old.editor_open then editor_text () else old.pending
@@ -330,7 +330,7 @@ let switch_peer_editor model old peer =
       peer_local_history = []
     })
 
-sync_peer : Atom.Writable Model ->{Atom.Write} Unit
+sync_peer : Atom.Writable Model ->{IO, Atom.Write} Unit
 let sync_peer model =
   let old = Atom.current model
   let peer = PeerIO.peer_status ()
@@ -340,7 +340,7 @@ let sync_peer model =
   let clear_codes = old.peer.role != peer.role || peer.peers > old.peer.peers || new_code
   update model (fun m -> {
     ...m
-    peer = peer
+    peer
     peer_open = open_invitation old.peer peer m.peer_open
     peer_input = if clear_codes then "" else m.peer_input
     peer_copy_note = if clear_codes then "" else m.peer_copy_note
@@ -368,7 +368,7 @@ let update_cell_bc model cell_id fn =
             let next_bc = fn cell.output.bytecode
             let formatted =
               if next_bc.bc_scope == "all" then next_bc.text_all else next_bc.text_phrase
-            { ...cell; output = { ...cell.output; bytecode = next_bc; formatted = formatted } }
+            { ...cell; output = { ...cell.output; bytecode = next_bc; formatted } }
           else
             cell
         )
@@ -385,7 +385,7 @@ let push_history model trimmed =
     { ...m; history = next_hist; history_index = -1; history_draft = "" }
   )
 
-clear_pending : Atom.Writable Model ->{Atom.Write} Unit
+clear_pending : Atom.Writable Model ->{IO, Atom.Write} Unit
 let clear_pending model =
   set_editor_text ""
   update model ({ ..._1; pending = ""; revision = _1.revision + 1 })
@@ -480,12 +480,12 @@ let parse_alloc_args locale rest =
     if trimmed == "" then
       Err usage
     else if not (String.starts_with "--" trimmed) then
-      Ok { expr = String.trim trimmed; check_leaks = check_leaks }
+      Ok { expr = String.trim trimmed; check_leaks }
     else
       let (flag, after) = split_first_word trimmed
       if flag == "--" then
         let expr = String.trim after
-        if expr == "" then Err usage else Ok { expr = expr; check_leaks = check_leaks }
+        if expr == "" then Err usage else Ok { expr; check_leaks }
       else if flag == "--check-leaks" then
         step after true
       else
@@ -517,12 +517,12 @@ let parse_time_args locale rest =
     if trimmed == "" then
       Err usage
     else if not (String.starts_with "--" trimmed) then
-      Ok { expr = String.trim trimmed; runs = runs }
+      Ok { expr = String.trim trimmed; runs }
     else
       let (flag, after) = split_first_word trimmed
       if flag == "--" then
         let expr = String.trim after
-        if expr == "" then Err usage else Ok { expr = expr; runs = runs }
+        if expr == "" then Err usage else Ok { expr; runs }
       else if flag == "--runs" then
         let (val_tok, tail) = split_first_word after
         if val_tok == "" then
@@ -561,12 +561,12 @@ let parse_search_args locale rest =
     if trimmed == "" then
       Err usage
     else if not (String.starts_with "--" trimmed) then
-      Ok { query = String.trim trimmed; all = all }
+      Ok { query = String.trim trimmed; all }
     else
       let (flag, after) = split_first_word trimmed
       if flag == "--" then
         let query = String.trim after
-        if query == "" then Err usage else Ok { query = query; all = all }
+        if query == "" then Err usage else Ok { query; all }
       else if flag == "--all" then
         step after true
       else
@@ -587,12 +587,12 @@ let parse_ir_args locale rest =
     if trimmed == "" then
       Err usage
     else if not (String.starts_with "--" trimmed) then
-      Ok { phrase = String.trim trimmed; opt = opt; all = all }
+      Ok { phrase = String.trim trimmed; opt; all }
     else
       let (flag, after) = split_first_word trimmed
       if flag == "--" then
         let phrase = String.trim after
-        if phrase == "" then Err usage else Ok { phrase = phrase; opt = opt; all = all }
+        if phrase == "" then Err usage else Ok { phrase; opt; all }
       else if flag == "--opt" then
         step after true all
       else if flag == "--all" then
@@ -605,7 +605,7 @@ let parse_ir_args locale rest =
             ("неизвестная опция `" ++ flag ++ "` для `:ir` (ожидалось `--opt`, `--all`)"))
   step rest false false
 
-run_bytecode : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_bytecode : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_bytecode model locale raw rest =
   match parse_bc_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -618,7 +618,7 @@ let run_bytecode model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_ir : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_ir : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_ir model locale raw rest =
   match parse_ir_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -631,7 +631,7 @@ let run_ir model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_search : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_search : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_search model locale raw rest =
   match parse_search_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -639,7 +639,7 @@ let run_search model locale raw rest =
     let cmd = if parsed.all then "search_all" else "search"
     run_inspect model raw cmd parsed.query
 
-run_alloc : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_alloc : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_alloc model locale raw rest =
   match parse_alloc_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -659,7 +659,7 @@ let run_alloc model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_time : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_time : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_time model locale raw rest =
   match parse_time_args locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -679,7 +679,7 @@ let run_time model locale raw rest =
     append_cell model raw output
     update model ({ ..._; running = false })
 
-run_inspect : Atom.Writable Model -> String -> String -> String ->{Atom.Write, Async} Unit
+run_inspect : Atom.Writable Model -> String -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_inspect model raw command arg =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -689,7 +689,7 @@ let run_inspect model raw command arg =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_debug : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+run_debug : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let run_debug model raw =
   update model (fun cur -> {
     ...cur
@@ -706,7 +706,7 @@ let run_debug model raw =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_fix_preview : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+run_fix_preview : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let run_fix_preview model raw =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -716,7 +716,7 @@ let run_fix_preview model raw =
   append_cell model raw output
   update model ({ ..._; running = false })
 
-run_fix_apply : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+run_fix_apply : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let run_fix_apply model raw =
   update model ({ ..._; running = true; in_flight = raw; status_note = "" })
   scroll_transcript ()
@@ -755,7 +755,7 @@ let parse_image_cmd locale rest =
   else
     Err usage
 
-run_image : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_image : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_image model locale raw rest =
   match parse_image_cmd locale rest with
   | Err msg -> append_cell model raw (info_output "fault" msg)
@@ -820,7 +820,7 @@ let parse_pos_int raw =
       | None -> None
   if len == 0 then None else step 0 0
 
-run_eval : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+run_eval : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let run_eval model raw =
   update model (fun cur -> {
     ...cur
@@ -838,7 +838,7 @@ let run_eval model raw =
   update model ({ ..._; running = false })
   save_session model
 
-run_rerun : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write, Async} Unit
+run_rerun : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_rerun model locale raw rest =
   let usage = tr locale "usage: `:rerun <phrase-number>`" "использование: `:rerun <номер-фразы>`"
   match parse_pos_int rest with
@@ -865,10 +865,9 @@ let run_rerun model locale raw rest =
       run_eval model src
 
 replace_cell_output : Int -> CellOutput -> Cell -> Cell
-let replace_cell_output cell_id output c =
-  if c.id == cell_id then ({ ...c; output = output }) else c
+let replace_cell_output cell_id output c = if c.id == cell_id then ({ ...c; output }) else c
 
-run_pending_cell : Atom.Writable Model -> Int ->{Atom.Write, Async} Unit
+run_pending_cell : Atom.Writable Model -> Int ->{IO, Atom.Write, Async} Unit
 let run_pending_cell model cell_id =
   let m = Atom.current model
   if not m.running && not m.loading then
@@ -928,7 +927,32 @@ let share_session model =
 is_cli_only_command : String -> Bool
 let is_cli_only_command cmd =
   match cmd with
-  | ":load" | ":save" | ":stash" | ":promote" | ":edit" | ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" | ":js" | ":go" | ":tui" | ":debug" | ":bg" | ":jobs" | ":kill" | ":restart" | ":profile" | ":compare" | ":output" | ":paste" | ":set" | ":drop" | ":quit" | ":q" ->
+  | ":load"
+    | ":save"
+    | ":stash"
+    | ":promote"
+    | ":edit"
+    | ":reload"
+    | ":reload!"
+    | ":module"
+    | ":redef"
+    | ":migrate"
+    | ":js"
+    | ":go"
+    | ":tui"
+    | ":debug"
+    | ":bg"
+    | ":jobs"
+    | ":kill"
+    | ":restart"
+    | ":profile"
+    | ":compare"
+    | ":output"
+    | ":paste"
+    | ":set"
+    | ":drop"
+    | ":quit"
+    | ":q" ->
     true
   | _ -> false
 
@@ -1029,7 +1053,8 @@ let format_code_list locale items =
   | [a, b] -> a ++ tr locale " or " " или " ++ b
   | _ -> String.join ", " wrapped
 
-run_backend_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+run_backend_command :
+  Atom.Writable Model -> Model -> String -> String ->{IO, Atom.Write, Async} Unit
 let run_backend_command model m raw rest =
   let target = String.trim rest
   if target == "" then
@@ -1078,7 +1103,7 @@ let session_effect_usage locale cmd =
     Some (":provide ", tr locale "usage: `:provide <expr>`" "использование: `:provide <выражение>`")
   | _ -> None
 
-report_unknown_command : Atom.Writable Model -> Locale -> String -> String ->{Atom.Write} Unit
+report_unknown_command : Atom.Writable Model -> Locale -> String -> String ->{IO, Atom.Write} Unit
 let report_unknown_command model locale raw cmd =
   let msg =
     if is_cli_only_command cmd then
@@ -1108,7 +1133,7 @@ let report_unknown_command model locale raw cmd =
   append_cell model raw (info_output "fault" msg)
 
 dispatch_query_or_tool :
-  Atom.Writable Model -> Locale -> String -> (String, String) ->{Atom.Write, Async} Unit
+  Atom.Writable Model -> Locale -> String -> (String, String) ->{IO, Atom.Write, Async} Unit
 let dispatch_query_or_tool model locale trimmed (cmd, rest) =
   match required_inspect_spec locale cmd with
   | Some (query_cmd, usage) ->
@@ -1136,11 +1161,21 @@ let dispatch_query_or_tool model locale trimmed (cmd, rest) =
       | ":time" -> run_time model locale trimmed rest
       | ":image" -> run_image model locale trimmed rest
       | ":rerun" -> run_rerun model locale trimmed rest
-      | ":break" | ":breaks" | ":delete" | ":continue" | ":step" | ":next" | ":finish" | ":stack" | ":frame" | ":locals" | ":abort" ->
+      | ":break"
+        | ":breaks"
+        | ":delete"
+        | ":continue"
+        | ":step"
+        | ":next"
+        | ":finish"
+        | ":stack"
+        | ":frame"
+        | ":locals"
+        | ":abort" ->
         run_debug model trimmed
       | _ -> report_unknown_command model locale trimmed cmd
 
-dispatch_colon_command : Atom.Writable Model -> Model -> String ->{Atom.Write, Async} Unit
+dispatch_colon_command : Atom.Writable Model -> Model -> String ->{IO, Atom.Write, Async} Unit
 let dispatch_colon_command model m trimmed =
   let command = split_first_word trimmed
   let (cmd, rest) = command
@@ -1152,14 +1187,14 @@ let dispatch_colon_command model m trimmed =
   | ":fix!" -> run_fix_apply model trimmed
   | _ -> dispatch_query_or_tool model m.locale trimmed command
 
-dispatch_command : Atom.Writable Model -> Model -> String -> String ->{Atom.Write, Async} Unit
+dispatch_command : Atom.Writable Model -> Model -> String -> String ->{IO, Atom.Write, Async} Unit
 let dispatch_command model m raw trimmed =
   if String.starts_with ":" trimmed then
     dispatch_colon_command model m trimmed
   else
     run_eval model raw
 
-run_peer : Atom.Writable Model ->{Atom.Write, Async} Unit
+run_peer : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let run_peer model =
   let m = Atom.current model
   if m.running || m.loading then
@@ -1190,7 +1225,7 @@ let run_peer model =
         dispatch_command model m item.source trimmed
       PeerIO.finish_input ()
 
-send_shared : Model -> PeerStatus -> String ->{} String
+send_shared : Model -> PeerStatus -> String ->{IO} String
 let send_shared m peer raw =
   if m.peer.role != peer.role || (peer.role == "local" && peer.phase != "idle") then
     tr
@@ -1202,7 +1237,7 @@ let send_shared m peer raw =
   else
     ""
 
-submit : Atom.Writable Model -> String -> Bool ->{Atom.Write, Async} Unit
+submit : Atom.Writable Model -> String -> Bool ->{IO, Atom.Write, Async} Unit
 let submit model raw from_prompt =
   let trimmed = String.trim raw
   let m = Atom.current model
@@ -1217,15 +1252,15 @@ let submit model raw from_prompt =
       if peer.role == "local" then dispatch_command model m raw trimmed
       if (Atom.current model).editing_cell == -1 then ignore (focus_editor ())
 
-submit_pending : Atom.Writable Model ->{Atom.Write, Async} Unit
+submit_pending : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let submit_pending model =
   let m = Atom.current model
   submit model (if m.editor_open then editor_text () else m.pending) true
 
-submit_input : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+submit_input : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let submit_input model raw = submit model raw false
 
-start_edit_cell : Atom.Writable Model -> Cell ->{Atom.Write, Async} Unit
+start_edit_cell : Atom.Writable Model -> Cell ->{IO, Atom.Write, Async} Unit
 let start_edit_cell model cell =
   let m = Atom.current model
   if not m.running then
@@ -1245,7 +1280,7 @@ let start_edit_cell model cell =
     if mounted && (Atom.current model).editing_cell == cell.id then
       update model ({ ..._; cell_editor_open = true })
 
-cancel_edit_cell : Atom.Writable Model ->{Atom.Write} Unit
+cancel_edit_cell : Atom.Writable Model ->{IO, Atom.Write} Unit
 let cancel_edit_cell model =
   unmount_cell_editor ()
   update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
@@ -1254,12 +1289,12 @@ let cancel_edit_cell model =
 update_edit_text : Atom.Writable Model -> String ->{Atom.Write} Unit
 let update_edit_text model text = update model ({ ..._; editing_text = text })
 
-sync_from_cell_editor : Atom.Writable Model ->{Atom.Write} Unit
+sync_from_cell_editor : Atom.Writable Model ->{IO, Atom.Write} Unit
 let sync_from_cell_editor model =
   let text = cell_editor_text ()
   update model ({ ..._; editing_text = text })
 
-resubmit_edited_cell : Atom.Writable Model ->{Atom.Write, Async} Unit
+resubmit_edited_cell : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let resubmit_edited_cell model =
   let raw = cell_editor_text ()
   let text = String.trim raw
@@ -1267,11 +1302,11 @@ let resubmit_edited_cell model =
   update model ({ ..._; editing_cell = -1; editing_text = ""; cell_editor_open = false })
   if text != "" then submit_input model text else ignore (focus_editor ())
 
-apply_safe_fix : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+apply_safe_fix : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let apply_safe_fix model rewritten =
   if String.trim rewritten != "" then submit_input model rewritten
 
-run_doc_target : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+run_doc_target : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let run_doc_target model target =
   if String.trim target != "" then submit_input model (":doc " ++ target)
 
@@ -1281,7 +1316,7 @@ let toggle_fold model cell_id =
 
 set_bc_scope : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
 let set_bc_scope model cell_id bc_scope =
-  update_cell_bc model cell_id ({ ..._; bc_scope = bc_scope; focused_fn = -1 })
+  update_cell_bc model cell_id ({ ..._; bc_scope; focused_fn = -1 })
 
 set_bc_view_mode : Atom.Writable Model -> Int -> String ->{Atom.Write} Unit
 let set_bc_view_mode model cell_id mode = update_cell_bc model cell_id ({ ..._; view_mode = mode })
@@ -1290,7 +1325,7 @@ toggle_bc_pools : Atom.Writable Model -> Int ->{Atom.Write} Unit
 let toggle_bc_pools model cell_id =
   update_cell_bc model cell_id ({ ..._1; pools_open = not _1.pools_open })
 
-focus_bc_function : Atom.Writable Model -> Int -> Int ->{Atom.Write} Unit
+focus_bc_function : Atom.Writable Model -> Int -> Int ->{IO, Atom.Write} Unit
 let focus_bc_function model cell_id fn_index =
   update_cell_bc model cell_id (fun bc ->
     let needs_all =
@@ -1323,10 +1358,10 @@ let replace_bc_cell cell_id prev out cur =
       pools_open = prev.pools_open
     }
     let formatted = if merged.bc_scope == "all" then merged.text_all else merged.text_phrase
-    let next_out = { ...out; bytecode = merged; formatted = formatted }
+    let next_out = { ...out; bytecode = merged; formatted }
     let cells =
       List.map (fun c -> if c.id == cell_id then ({ ...c; output = next_out }) else c) cur.cells
-    ({ ...cur; running = false; cells = cells })
+    ({ ...cur; running = false; cells })
 
 switch_bc_profile : Atom.Writable Model -> Int -> Bool ->{Atom.Write, Async} Unit
 let switch_bc_profile model cell_id target_release =
@@ -1344,17 +1379,17 @@ let switch_bc_profile model cell_id target_release =
       | Err msg -> update model ({ ..._; running = false; status_note = msg })
       | Ok out -> update model (replace_bc_cell cell_id prev out)
 
-history_up : Atom.Writable Model ->{Atom.Write} Unit
+history_up : Atom.Writable Model ->{IO, Atom.Write} Unit
 let history_up model =
   update model history_prev
   set_editor_text (Atom.current model).pending
 
-history_down : Atom.Writable Model ->{Atom.Write} Unit
+history_down : Atom.Writable Model ->{IO, Atom.Write} Unit
 let history_down model =
   update model history_next
   set_editor_text (Atom.current model).pending
 
-stop_running : Atom.Writable Model ->{Atom.Write, Async} Unit
+stop_running : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let stop_running model =
   let m = Atom.current model
   if m.running && m.peer.role != "guest" && (PeerIO.peer_status ()).role != "guest" then
@@ -1375,7 +1410,7 @@ let stop_running model =
     update model ({ ..._; running = false; status_note = note })
     ignore (focus_editor ())
 
-reset_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+reset_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let reset_session model =
   let m = Atom.current model
   unmount_cell_editor ()
@@ -1415,7 +1450,7 @@ let reset_session model =
 
 /// Adds the official package `name` to the selection, or takes it out; the
 /// session starts again, since its phrases saw the packages they had.
-toggle_package : Atom.Writable Model -> String ->{Atom.Write, Async} Unit
+toggle_package : Atom.Writable Model -> String ->{IO, Atom.Write, Async} Unit
 let toggle_package model name =
   let m = Atom.current model
   let wanted =
@@ -1430,7 +1465,7 @@ let toggle_package model name =
   with
   | JsError e -> update model ({ ..._; status_note = e.message })
 
-switch_backend : Atom.Writable Model -> Backend ->{Atom.Write, Async} Unit
+switch_backend : Atom.Writable Model -> Backend ->{IO, Atom.Write, Async} Unit
 let switch_backend model target =
   let m = Atom.current model
   let name = backend_name target

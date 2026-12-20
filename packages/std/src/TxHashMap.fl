@@ -11,15 +11,15 @@ import Tx
 type TxHashMap w k v
 
 /// A new empty map under the witness.
-empty : EqHash.EqHash w k ->{} TxHashMap w k v
+empty : EqHash.EqHash w k ->{Alloc} TxHashMap w k v
 foreign effect empty from "flick:TxHashMap" "flickEmpty"
 
 /// A new map of the entries under the witness; a later entry wins.
-make : EqHash.EqHash w k -> List (k, v) ->{} TxHashMap w k v
+make : EqHash.EqHash w k -> List (k, v) ->{Alloc} TxHashMap w k v
 foreign effect make from "flick:TxHashMap" "flickMake"
 
 /// A new map of the entries under the witness, as `make`.
-from_iterable : EqHash.EqHash w k -> List (k, v) ->{} TxHashMap w k v
+from_iterable : EqHash.EqHash w k -> List (k, v) ->{Alloc} TxHashMap w k v
 foreign effect from_iterable from "flick:TxHashMap" "flickFromIterable"
 
 /// The value of the key, if any.
@@ -130,8 +130,8 @@ foreign effect compact from "flick:TxHashMap" "flickCompact"
 
 /// A new map of the entries of the maps `f value key` makes.
 flat_map :
-  (v -> k ->{Tx.Transaction} TxHashMap w k b)^c ->
-  TxHashMap w k v ->{Tx.Transaction}
+  (v -> k ->{Tx.Transaction | r; e} TxHashMap w k b)^c ->
+  TxHashMap w k v ->{Tx.Transaction | r; e}
   TxHashMap w k b
 foreign effect flat_map from "flick:TxHashMap" "flickFlatMap"
   retention call

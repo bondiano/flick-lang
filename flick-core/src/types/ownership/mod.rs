@@ -4,11 +4,14 @@
 mod borrow;
 mod control_flow;
 mod generalize;
+mod loans;
+mod paths;
 mod settle;
 #[cfg(test)]
 mod tests;
 mod usage;
 
+use self::paths::FrozenView;
 use crate::source::Span;
 use crate::types::ty::Type;
 
@@ -33,6 +36,7 @@ pub(in crate::types) enum MoveErrorReason {
     Borrowed,
     ErrdeferRace,
     CompetingCleanup,
+    AsPatternAlias,
 }
 
 /// Saved ownership state across a control-flow split or join.
@@ -152,7 +156,7 @@ pub(in crate::types) struct ResumeFrame {
 }
 
 /// Per-item ownership checking state stored inside [`super::ItemCx`].
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 #[allow(clippy::struct_excessive_bools)]
 pub(in crate::types) struct State {
     pub states: Vec<MoveState>,
@@ -171,6 +175,11 @@ pub(in crate::types) struct State {
     /// Each callback loan's region name and where the loan starts: the call
     /// up to its receiver.
     pub loans: Vec<(String, Span)>,
+    /// The range of a field path lent by the loan whose receiver is being
+    /// checked.
+    pub lending_path: Option<(u32, u32)>,
+    /// The views frozen by the exclusive loans of their fields, innermost last.
+    pub frozen: Vec<FrozenView>,
     /// Set by `check_value` when unwrapping `Once` for an immediate lambda, `task`, or `lazy`.
     pub expecting_once: bool,
     /// `Owned` payloads instantiated from schemes, checked at settlement.

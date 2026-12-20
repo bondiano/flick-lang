@@ -178,6 +178,7 @@ impl Checker<'_> {
                 mut param,
                 mut effects,
                 result,
+                ..
             } => {
                 self.attach_discharged_arrow(&mut param, &mut effects, &result);
                 let subrow_mark = self.cx.subrows.len();
@@ -338,6 +339,7 @@ impl Checker<'_> {
                 mut param,
                 mut effects,
                 result,
+                ..
             } => {
                 self.attach_discharged_arrow(&mut param, &mut effects, &result);
                 let since = self.diagnostics.len();

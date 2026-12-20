@@ -47,7 +47,7 @@ let dup_lease l = (use_lease l, use_lease l)
 dup_owned : Owned Counter -> (Int, Int)
 let dup_owned o = (take_owned o, take_owned o)
 
-mutate_moved_owned : Owned Counter ->{} Int
+mutate_moved_owned : Owned Counter ->{State} Int
 let mutate_moved_owned o =
   let moved = o
   o.count = 1
@@ -157,7 +157,7 @@ let overwrite_live_mut start =
   cur = Ticket 2
   use_ticket cur
 
-overwrite_linear_field : Owned { mut ticket : Ticket } ->{} Owned { mut ticket : Ticket }
+overwrite_linear_field : Owned { mut ticket : Ticket } ->{State} Owned { mut ticket : Ticket }
 let overwrite_linear_field box =
   box.ticket = Ticket 2
   box
@@ -185,7 +185,7 @@ partial_once_as_reusable : Ticket -> Int
 let partial_once_as_reusable t = run_reusable_int (ticket_then_int t)
 
 // T109: Reading `!Dup` field through mutable or shared storage.
-read_linear_from_owned : Owned { mut item : Ticket } ->{} (Ticket, Owned { mut item : Ticket })
+read_linear_from_owned : Owned { mut item : Ticket } ->{State} (Ticket, Owned { mut item : Ticket })
 let read_linear_from_owned box = (box.item, box)
 
 read_affine_from_local : Local s { mut lease : Lease } ->{mut s} Lease
@@ -278,6 +278,6 @@ let unsigned_drop_rejects_linear t =
 //~ FLICK-T110 @209:32-209:38 calling `resume` more than once duplicates live `l` of type `Lease`: `Lease` is declared `affine` and cannot be duplicated
 //~ FLICK-T110 @217:3-217:22 handler arm drops `resume` while linear `t` of type `Ticket` is live: `Ticket` is declared `linear` and cannot be implicitly discarded
 //~ FLICK-T110 @225:3-225:22 `abort` handler skips live linear `t` of type `Ticket`: `Ticket` is declared `linear` and cannot be implicitly discarded
-//~ FLICK-E001 @233:3-233:14 this is a runtime call, but `pure_mut_owned_rejected` is pure: its signature has `->`, not `->{…}`
+//~ FLICK-E001 @233:3-233:14 this expression requires service `State`, but `pure_mut_owned_rejected` is pure: its signature has `->`, not `->{…}`
 //~ FLICK-T003 @237:34-237:35 expected `Owned Counter`, found `Local s Counter`
 //~ FLICK-C001 @242:3-242:10 `Discard Ticket` does not hold: `Ticket` is declared `linear` and cannot be implicitly discarded

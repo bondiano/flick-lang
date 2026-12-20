@@ -29,7 +29,7 @@ type Pick : Truth -> (Truth -> Type) -> Type
 type let Pick b f = if b then f b else Unit
 
 service Leaks =
-  hold : forall s b. File s -> Verdict b ->{} Pick b (fun _ -> File s)
+  hold : forall s b. File s -> Verdict b -> Pick b (fun _ -> File s)
 
 // a closure that keeps a region is used inside its scope
 used_inside : Verdict b -> String ->{FileSystem, Leaks; OpenError} Unit

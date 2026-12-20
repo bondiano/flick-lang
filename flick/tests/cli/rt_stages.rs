@@ -276,9 +276,9 @@ fn optional_effect_arguments_cross_the_bridge_only_when_present() {
             (
                 "src/App/Main.fl",
                 "module App.Main exposing (main)\n\nimport Host\nimport Platform\n\n\
-             pick : Option (Eff none none Float) ->{} Float\n\
+             pick : Option (Eff none none Float) ->{IO} Float\n\
              foreign effect pick from \"./bindings.mjs\" \"pick\"\n  optional 0\n\n\
-             main : Unit ->{Host.Console, Async; AppError} Unit\n\
+             main : Unit ->{IO, Host.Console, Async; AppError} Unit\n\
              let main () =\n  Platform.stdout_line (show (pick (Some (task { 42 }))))\n  Platform.stdout_line (show (pick None))\n",
             ),
             (

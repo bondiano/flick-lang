@@ -12,19 +12,19 @@ import Effect
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 report : Failure e ->{Host.Console} Unit
 let report f =
   say ("supervised " ++ show (Cause.has_fails f, Cause.has_dies f, Cause.has_interrupts f))
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 /// Waits to be stopped, and opens `stopped` when it is.
 signal_when_stopped :
-  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {Async} none Unit
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {State, Async} none Unit
 let signal_when_stopped started stopped = task {
   Effect.ensuring
     (task { ping stopped })
@@ -36,7 +36,9 @@ let signal_when_stopped started stopped = task {
 
 /// Runs `body` with a finalizer that holds until the fiber was asked to stop.
 closes_under_request :
-  (Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {Host.Console, Async} none Unit) ->{Host.Console, Async}
+  (Deferred.Deferred none Unit ->
+    Deferred.Deferred none Unit ->
+    Eff {State, Host.Console, Async} none Unit) ->{State, Host.Console, Async}
   Unit
 let closes_under_request body = scope owner {
   let in_finalizer : Deferred.Deferred none Unit = Deferred.make ()
@@ -50,7 +52,7 @@ let closes_under_request body = scope owner {
   Fiber.interrupt_all [target, stopper]
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   closes_under_request (fun in_finalizer go -> task {
     scope {

@@ -15,7 +15,7 @@ namespace Flick.Cert.Golden
 
 open Flick Flick.Cert
 
--- program : Eff {Counter, Log} {Bad, Oops} ((Option String) ->{} Bool)
+-- program : Eff {Counter, Log, IO} {Bad, Oops} ((Option String) ->{IO; } Bool)
 -- let program =
 --   (task {
 --     (fun x1 ->
@@ -23,22 +23,22 @@ open Flick Flick.Cert
 --           (scope s2 {
 --             let h3 =
 --               (open_scoped "x")
---             v4 : ((Unit ->{} Unit)^{s2}) ->{} Unit
+--             v4 : ((Unit ->{IO; } Unit)^{s2}) ->{IO; } Unit
 --             let v4 f =
 --               (f ())
 --             (v4 (fun x8 ->
---               let v5 : Eff {Log} {Bad} (Option Shape) =
---                 let as6 : Eff {Log} {Bad} (Option Shape) =
+--               let v5 : Eff {Log, IO} {Bad} (Option Shape) =
+--                 let as6 : Eff {Log, IO} {Bad} (Option Shape) =
 --                   (task {
 --                     None })
 --                 as6
---               let v7 : Eff {Counter, Log} none { a : Int; b : Bool } =
+--               let v7 : Eff {Counter, Log, IO} none { a : Int; b : Bool } =
 --                 (task {
 --                   { a = 2; b = false } })
 --               ()))
 --             let v9 =
 --               (Sealed (fun x11 ->
---                 v10 : forall t c. Fiber.Outlives c t => (Fiber.Owner t) -> ((Eff {Scope t} none Unit)^c) ->{} Unit
+--                 v10 : forall t c. Fiber.Outlives c t => (Fiber.Owner t) -> ((Eff {IO, Scope t} none Unit)^c) ->{IO; } Unit
 --                 let v10 o w =
 --                   let _ =
 --                     (Fiber.spawn o report w)
@@ -49,7 +49,7 @@ open Flick Flick.Cert
 --             (match v9 with
 --               | Sealed y ->
 --                 (y ()))
---             open13 : Sealed ->{} Unit
+--             open13 : Sealed ->{IO; } Unit
 --             let open13 k14 =
 --               let Sealed y =
 --                 k14
@@ -116,7 +116,7 @@ theorem program435 (S : Sig) (hS : GenSig S) :
                                 (Cert.typ_glob (ts := [(.tvar 0), .cnil, .cnil, (.caps (fun x => x = .v 1)), (.base .unit)]) (T' := (.arrow (.owner (.tvar 0)) .pure (.arrow (.arrow (.tapp (.adt "Prelude.Failure") .cnil) (.rt (.caps (fun x => x = .v 0)) .cnil) (.base .unit) (fun x => x = .v 1)) .pure (.arrow (.eff (.caps (fun x => x = .v 0)) .cnil (.base .unit) (fun x => x = .v 1)) (.rt (.caps (fun x => x = .v 0 ∨ x = .v 1)) .cnil) (.tapp (.tapp (.adt "Fiber.Fiber") .cnil) (.base .unit)) Caps.none) Caps.none) Caps.none)) ((hS.glob 21 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                                 (Cert.typ_var (ts := []) (T' := (.owner (.tvar 0))) rfl rfl (by holds) (by inst_le) (by le_live))
                                 (by stage_le) (by le_live))
-                                (Cert.typ_glob (ts := [.cnil]) (T' := (.arrow (.tapp (.adt "Prelude.Failure") .cnil) (.rt .cnil .cnil) (.base .unit) Caps.none)) ((hS.glob 14 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
+                                (Cert.typ_glob (ts := [.cnil]) (T' := (.arrow (.tapp (.adt "Prelude.Failure") .cnil) .pure (.base .unit) Caps.none)) ((hS.glob 14 rfl).trans rfl) rfl (by holds) (by inst_le) (by le_live))
                                 (by stage_le) (by le_live))
                                 (Cert.typ_var (ts := []) (T' := (.eff (.caps (fun x => x = .v 0)) .cnil (.base .unit) (fun x => x = .v 1))) rfl rfl (by holds) (by inst_le) (by le_live))
                                 (by stage_le) (by le_live))
@@ -181,7 +181,7 @@ theorem program435 (S : Sig) (hS : GenSig S) :
       (by simp [Tm.NoIns, Tm.Has]) (by le_live))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Unit ->{Counter, Log; Oops} { a : Bool; b : Option Unit }
+-- program : Unit ->{Counter, Log, IO; Oops} { a : Bool; b : Option Unit }
 -- let program u =
 --   (try
 --       (match (scope s9 {
@@ -192,7 +192,7 @@ theorem program435 (S : Sig) (hS : GenSig S) :
 --             let h14 =
 --               (open_scoped "x")
 --             (task {
---               true }) }) : Eff none none Bool))
+--               true }) }) : Eff {IO} none Bool))
 --         as11 }) with
 --         | true ->
 --           (from_result (Err (Oops (rank (((scope s15 {
@@ -371,7 +371,7 @@ theorem program570 (S : Sig) (hS : GenSig S) :
       (by stage_le) (by row_set))
     (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad, Oops} (Eff {Counter} {Bad, Oops} (Int -> Bool))
+-- program : Eff {Counter, IO} {Bad, Oops} (Eff {Counter, IO} {Bad, Oops} (Int -> Bool))
 -- let program =
 --   (task {
 --     (try
@@ -384,7 +384,7 @@ theorem program570 (S : Sig) (hS : GenSig S) :
 --           (Ref.make ((scope s4 {
 --             let h5 =
 --               (open_scoped "x")
---             v6 : ((Unit ->{} Unit)^{s4}) ->{} Unit
+--             v6 : ((Unit ->{IO; } Unit)^{s4}) ->{IO; } Unit
 --             let v6 f =
 --               (f ())
 --             (v6 (fun x7 ->
@@ -399,7 +399,7 @@ theorem program570 (S : Sig) (hS : GenSig S) :
 --             (match v8 with
 --               | Sealed y ->
 --                 (y ()))
---             open11 : Sealed ->{} Unit
+--             open11 : Sealed ->{IO; } Unit
 --             let open11 k12 =
 --               let Sealed y =
 --                 k12
@@ -512,7 +512,7 @@ theorem program1090 (S : Sig) (hS : GenSig S) :
       (catches_ctor (exh_gen hS (T := "Fixture.Oops") (us := []) (by decide) (by decide)))))
     (Stage.le_refl _) (by simp [Tm.NoIns, Tm.Has]) (by le_live))
 
--- program : Eff {Counter} {Bad, Oops} (Bool, Option String)
+-- program : Eff {Counter, IO} {Bad, Oops} (Bool, Option String)
 -- let program =
 --   (task {
 --     (scope s1 {
@@ -553,7 +553,7 @@ theorem program1090 (S : Sig) (hS : GenSig S) :
 --           (match v13 with
 --             | Sealed y ->
 --               (y ()))
---           open17 : Sealed ->{} Unit
+--           open17 : Sealed ->{IO; } Unit
 --           let open17 k18 =
 --             let Sealed y =
 --               k18

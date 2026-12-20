@@ -193,7 +193,7 @@ fn widen_type(t: &Type, under: bool) -> Option<Type> {
     match t {
         Type::Fun(p, Stage::Pure, r) if under => Some(Type::Fun(
             p.clone(),
-            Stage::Runtime(Row::none(), Row::none()),
+            Stage::Runtime(Row::io(), Row::none()),
             r.clone(),
         )),
         Type::Fun(p, s, r) => match widen_type(p, true) {

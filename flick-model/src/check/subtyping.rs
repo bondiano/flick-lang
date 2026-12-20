@@ -83,6 +83,7 @@ impl Checker<'_> {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn subsume_bare(&mut self, actual: &Type, expected: &Type) -> Check<()> {
         // under `regions/live.rs` a qualifier on a function or a task is
         // the `Live` its use needs
@@ -164,6 +165,14 @@ impl Checker<'_> {
             }
             (Type::Record(f), Type::Exists(k, sig, body)) if f.tail.is_none() => {
                 self.subsume_record_to_exists(&f, &k, &sig, &body)
+            }
+            (Type::Impl(ri1, r1), Type::Impl(ri2, r2)) => {
+                self.within(&ri1, &ri2)?;
+                self.unify_rows(&r1, &r2)
+            }
+            (a @ Type::Record(_), Type::Impl(ri, r)) => {
+                let ops = Type::Record(self.implementation_in(&ri, &r)?);
+                self.subsume(&a, &ops)
             }
             // a function or a task that a bounded variable takes may need the
             // innermost bound, the capacity of a cell `Ref.make` makes: its

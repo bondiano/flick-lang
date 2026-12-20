@@ -31,6 +31,7 @@ mod scopes;
 mod solve;
 mod unfold;
 
+pub(in crate::types) use live::{add_live, merge as merge_live};
 pub use live::{has_live, strip_live};
 pub use outlives::Outlives;
 pub use provided::Provide;
@@ -39,7 +40,7 @@ pub(in crate::types) use unfold::{AliasKey, Unfold, leave_alias};
 
 use super::Checker;
 use super::kinds::Kind;
-use super::ty::{Norm, Type, capture_label};
+use super::ty::{Norm, ParamName, Type, capture_label};
 use super::typing::Range;
 use super::unify::Mismatch;
 use crate::diagnostics;
@@ -109,6 +110,9 @@ pub struct State {
     pub storage_blocks: Vec<(u32, Span)>,
     /// Pending rank-2 callback borrow `(call_range, region_name)` awaiting skolemization.
     pub pending_borrow: Option<(Range, String, bool)>,
+    /// The lambda written as a loan's callback, whether the loan is
+    /// exclusive and where it starts: its body stage is the loan's.
+    pub pending_loan: Option<(Range, bool, Span)>,
     /// Open storage regions and the first local binding declared inside each.
     pub open_storage: Vec<(u32, usize)>,
     pub storage_origins: Vec<(Type, Span)>,
@@ -214,10 +218,11 @@ impl DerefMut for DeferredHold {
 
 /// The types whose values hold nothing of their arguments: a witness
 /// describes values of its type, holding none of them.
-pub(super) const HOLD_NOTHING: [Lang; 6] = [
+pub(super) const HOLD_NOTHING: [Lang; 7] = [
     Lang::Layer,
     Lang::ServiceTag,
     Lang::ServiceImpl,
+    Lang::ServiceImplIn,
     Lang::Schema,
     Lang::Url,
     Lang::Form,
@@ -503,6 +508,7 @@ fn push_atom(out: &mut Norm, t: &Type) {
 fn without_rows(t: &Type) -> Type {
     match t {
         Type::Fun { param, result, .. } => Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(without_rows(param)),
             effects: None,
             result: Box::new(without_rows(result)),

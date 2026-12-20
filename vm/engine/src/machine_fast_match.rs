@@ -50,6 +50,23 @@ impl Machine<'_, '_> {
                 dsts,
                 hit_pc,
             } => self.exec_unpack_owned_at(base, pc, *object, *reuse_dst, dsts, *hit_pc),
+            Instr::HamtGetBranch {
+                dst,
+                key,
+                map,
+                some_pc,
+                none_pc,
+                fallback_pc,
+            } => self.exec_hamt_get_branch(
+                base,
+                *dst,
+                *key,
+                *map,
+                *some_pc,
+                *none_pc,
+                *fallback_pc,
+                Some(sync),
+            ),
             _ => unreachable!("non-match instruction routed to exec_fast_match_op"),
         }
     }

@@ -16,7 +16,7 @@ type error Refused = Refused Float
 less : Float -> Float -> Option Float
 let less k n = if n > k then Some (n - k) else None
 
-cells : Unit ->{} List String
+cells : Unit ->{State} List String
 let cells () =
   let cell = Ref.make 1
   let a = Ref.get_and_set cell 2
@@ -30,7 +30,7 @@ let cells () =
   let g = Ref.update_some_and_get cell (less 2)
   [show (a, b, c, d), e, show (f, Ref.get cell, g)]
 
-synchronized : Unit ->{Async; Refused} List String
+synchronized : Unit ->{State, Async; Refused} List String
 let synchronized () =
   let ref = SynchronizedRef.make 1
   let a = SynchronizedRef.get_and_set 2 ref
@@ -60,7 +60,7 @@ let synchronized () =
     | Refused n -> "refused at " ++ show n
   // updates that sleep run one after another: neither loses the other's
   let slow = SynchronizedRef.make []
-  add : Float -> Eff {Async} none Unit
+  add : Float -> Eff {State, Async} none Unit
   let add x = task {
     SynchronizedRef.update_effect
       (fun xs ->
@@ -78,7 +78,7 @@ let synchronized () =
     "serialized: " ++ show (List.length (SynchronizedRef.get slow)),
   ]
 
-subscription : Unit ->{Async} List String
+subscription : Unit ->{State, Async} List String
 let subscription () =
   let ref = SubscriptionRef.make "a"
   let a = SubscriptionRef.get_and_set "b" ref
@@ -102,7 +102,7 @@ let subscription () =
   let n = SubscriptionRef.update_some_and_get_effect (fun _ -> None) ref
   [show (a, b, c, d, e), show (f, g, h, i, j), show (k, l, m, n), SubscriptionRef.get ref]
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   List.each_effect Platform.stdout_line (cells ())
   let lines =

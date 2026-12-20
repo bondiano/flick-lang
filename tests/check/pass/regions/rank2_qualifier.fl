@@ -11,10 +11,10 @@ type Handle (s : Region) = Handle
 open_handle : Unit ->{Scope s} Handle s
 let open_handle () = Handle
 
-use_handle : Handle s ->{} Unit
+use_handle : Handle s -> Unit
 let use_handle _ = ()
 
-make_release : Handle s -> (forall e b. Unit -> Exit e b ->{} Unit)^{s}
+make_release : Handle s -> (forall e b. Unit -> Exit e b -> Unit)^{s}
 let make_release h = fun _ _ -> use_handle h
 
 // With Fiber.Outlives c s: direct call, partial application, inner forall, Eff, Lazy
@@ -56,7 +56,7 @@ let rank2_eff_outlives v f =
 
 rank2_lazy_outlives :
   (Detached r, Fiber.Provided r s, Fiber.Outlives c s) =>
-  a -> (forall x. a -> x -> Lazy {Async | r} none Unit)^c ->{Scope s, Async | r} Unit
+  a -> (forall x. a -> x -> Lazy {Async | r} none Unit)^c ->{State, Scope s, Async | r} Unit
 let rank2_lazy_outlives v f = Scope.defer (fun _ -> await (f v 1))
 
 // Pure rank-2 without any region capture
@@ -70,7 +70,7 @@ let rank2_no_capture v f =
   )
 
 // Used inside its own live scope (same owner)
-defer_same_scope : Unit ->{} Unit
+defer_same_scope : Unit -> Unit
 let defer_same_scope () = scope {
   let h = open_handle ()
   let f = make_release h
@@ -82,7 +82,7 @@ let defer_same_scope () = scope {
 }
 
 // Passing a captured rank-2 value to rank2_outlives inside its own scope
-subsumed_rank2 : Unit ->{} Unit
+subsumed_rank2 : Unit -> Unit
 let subsumed_rank2 () = scope {
   let h = open_handle ()
   let f = make_release h
@@ -90,16 +90,16 @@ let subsumed_rank2 () = scope {
 }
 
 // Closed-row curried / rank-2 / Eff-returning lambdas against qualified types
-take_curried : (Int -> Unit ->{} Unit)^c ->{} Unit
+take_curried : (Int -> Unit -> Unit)^c -> Unit
 let take_curried f = f 1 ()
 
-take_curried_eff : (Int -> Eff none none Unit)^c ->{} Unit
+take_curried_eff : (Int -> Eff none none Unit)^c -> Unit
 let take_curried_eff f = await (f 1)
 
-take_rank2_closed : (forall e b. Int -> Exit e b ->{} Unit)^c ->{} Unit
+take_rank2_closed : (forall e b. Int -> Exit e b -> Unit)^c -> Unit
 let take_rank2_closed f = f 1 (Exit.succeed ())
 
-closed_row_callbacks : Handle s ->{} Unit
+closed_row_callbacks : Handle s -> Unit
 let closed_row_callbacks h =
   take_curried (fun _ () -> use_handle h)
   take_curried (fun _ -> fun () -> use_handle h)
@@ -107,11 +107,11 @@ let closed_row_callbacks h =
   take_rank2_closed (fun _ _ -> use_handle h)
 
 // Ref storing curried closures whose type explicitly keeps the region live
-keeps_curried : Handle s -> Ref ((Int -> Unit ->{} Unit)^{s}) ->{} Unit
+keeps_curried : Handle s -> Ref ((Int -> Unit -> Unit)^{s}) ->{State} Unit
 let keeps_curried h cell = Ref.set cell (fun _ () -> use_handle h)
 
 // Resource.make with a closed-row release callback using an outer handle
-resource_make_outer_handle : Unit ->{} Unit
+resource_make_outer_handle : Unit -> Unit
 let resource_make_outer_handle () = scope {
   let h = open_handle ()
   scope {
@@ -130,57 +130,60 @@ let record_rank2_outlives v box =
     ()
   )
 
-acquired_curried_in_scope : Unit ->{} Unit
+acquired_curried_in_scope : Unit -> Unit
 let acquired_curried_in_scope () = scope {
   let f = Resource.acquire_release (task { fun (_ : Int) () -> () }) (fun _ -> ())
   f 1 ()
 }
 
 // Checked `lazy` against qualified `Lazy`, Ref storage, and `Lazy` qualifier widening
-keeps_lazy : Handle s -> Ref ((Lazy none none Unit)^{s}) ->{} Unit
+keeps_lazy : Handle s -> Ref ((Lazy none none Unit)^{s}) ->{State} Unit
 let keeps_lazy h cell = Ref.set cell (lazy { use_handle h })
 
-checked_lazy_qualified : Handle s ->{} (Lazy none none Unit)^{s}
+checked_lazy_qualified : Handle s ->{Alloc} (Lazy none none Unit)^{s}
 let checked_lazy_qualified h = lazy { use_handle h }
 
 widen_lazy_qualifier : (Lazy {Async} none Unit)^{s} -> (Lazy {Async} none Unit)^{s, t}
 let widen_lazy_qualifier l = l
 
 // Curried / rank-2 qualifier subsumption in both directions without eta-expansion
-adapt_inner_to_outer : (Int -> (Unit ->{} Unit)^c) -> (Int -> Unit ->{} Unit)^c
+adapt_inner_to_outer : (Int -> (Unit ->{IO} Unit)^c) -> (Int -> Unit ->{IO} Unit)^c
 let adapt_inner_to_outer f = f
 
-adapt_outer_to_inner : (Int -> Unit ->{} Unit)^c -> (Int -> (Unit ->{} Unit)^c)
+adapt_outer_to_inner : (Int -> Unit ->{IO} Unit)^c -> (Int -> (Unit ->{IO} Unit)^c)
 let adapt_outer_to_inner f = f
 
 adapt_rank2_inner_to_outer :
-  (forall e b. Int -> (Exit e b ->{} Unit)^c) -> (forall e b. Int -> Exit e b ->{} Unit)^c
+  (forall e b. Int -> (Exit e b ->{IO} Unit)^c) -> (forall e b. Int -> Exit e b ->{IO} Unit)^c
 let adapt_rank2_inner_to_outer f = f
 
 adapt_rank2_outer_to_inner :
-  (forall e b. Int -> Exit e b ->{} Unit)^c -> (forall e b. Int -> (Exit e b ->{} Unit)^c)
+  (forall e b. Int -> Exit e b ->{IO} Unit)^c -> (forall e b. Int -> (Exit e b ->{IO} Unit)^c)
 let adapt_rank2_outer_to_inner f = f
 
-make_curried : Handle s -> Int -> (Unit ->{} Unit)^{s}
+take_curried_io : (Int -> Unit ->{IO} Unit)^c ->{IO} Unit
+let take_curried_io f = f 1 ()
+
+make_curried : Handle s -> Int -> (Unit ->{IO} Unit)^{s}
 let make_curried h _ = fun () -> use_handle h
 
-call_make_curried : Handle s ->{} Unit
-let call_make_curried h = take_curried (make_curried h)
+call_make_curried : Handle s ->{IO} Unit
+let call_make_curried h = take_curried_io (make_curried h)
 
 // Dual outer + inner qualifiers on curried and rank-2 callables are reflexive
 // and allow using both regions
-id_dual_curried : (Int -> (Unit ->{} Unit)^{t})^{s} -> (Int -> (Unit ->{} Unit)^{t})^{s}
+id_dual_curried : (Int -> (Unit -> Unit)^{t})^{s} -> (Int -> (Unit -> Unit)^{t})^{s}
 let id_dual_curried f = f
 
-make_dual_curried : Handle s -> Handle t -> (Int -> (Unit ->{} Unit)^{t})^{s}
+make_dual_curried : Handle s -> Handle t -> (Int -> (Unit -> Unit)^{t})^{s}
 let make_dual_curried hs ht = fun _ () ->
   use_handle hs
   use_handle ht
 
-id_dual_rank2 : (forall a. (a ->{} Unit)^{t})^{s} -> (forall a. (a ->{} Unit)^{t})^{s}
+id_dual_rank2 : (forall a. (a -> Unit)^{t})^{s} -> (forall a. (a -> Unit)^{t})^{s}
 let id_dual_rank2 f = f
 
-make_dual_rank2 : Handle s -> Handle t -> (forall a. (a ->{} Unit)^{t})^{s}
+make_dual_rank2 : Handle s -> Handle t -> (forall a. (a -> Unit)^{t})^{s}
 let make_dual_rank2 hs ht = fun _ ->
   use_handle hs
   use_handle ht
@@ -197,5 +200,5 @@ let pure_record_rank2 box = box.f
 
 // Storing a value-bounded curried callable into a cell whose type keeps the region live
 stash_record_curried_qualified :
-  Ref ((Int -> Unit ->{} Unit)^{s}) -> ({ f : Int -> Unit ->{} Unit })^{s} ->{} Unit
+  Ref ((Int -> Unit -> Unit)^{s}) -> ({ f : Int -> Unit -> Unit })^{s} ->{State} Unit
 let stash_record_curried_qualified cell box = Ref.set cell box.f

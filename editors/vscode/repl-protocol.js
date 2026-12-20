@@ -155,6 +155,13 @@ function tryConnectStream(connectOptions) {
   });
 }
 
+// A `watch/changed` notification or a `watch/*` reply replaces the watches a
+// client shows only when its `seq` is newer than the snapshot already applied.
+function newerWatchSnapshot(current, incoming) {
+  if (!incoming || typeof incoming.seq !== "number") return current;
+  return current && current.seq >= incoming.seq ? current : incoming;
+}
+
 class ReplConnection {
   constructor(options = {}) {
     this.projectRoot = options.projectRoot ? canonicalizeDir(options.projectRoot) : canonicalizeDir(process.cwd());
@@ -415,5 +422,6 @@ module.exports = {
   defaultSocketPath,
   defaultDiscoveryPath,
   parseTcpAddr,
+  newerWatchSnapshot,
   ReplConnection,
 };

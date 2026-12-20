@@ -342,7 +342,7 @@ mark_provider : String -> Eff {} none Unit
 foreign pure mark_provider from "./owner_foreign_policy.mjs" "markProvider"
 
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 
 main : Unit ->{Host.Console} Unit
 let main () = scope outer {

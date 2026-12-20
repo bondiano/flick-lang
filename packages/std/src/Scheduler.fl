@@ -8,12 +8,12 @@ type Scheduler
 
 /// A fresh scheduler of the default kind: microtasks, then `setImmediate`,
 /// yielding by priority.
-make_mixed : Unit ->{} Scheduler
+make_mixed : Unit ->{Alloc} Scheduler
 foreign make_mixed from "flick:Scheduler" "flickMakeMixed"
   arity 0
 
 /// The scheduler of the current fiber.
-current : Unit ->{} Scheduler
+current : Unit ->{IO} Scheduler
 foreign effect current from "flick:Scheduler" "flickCurrent"
   arity 0
 
@@ -24,7 +24,7 @@ foreign effect with_scheduler from "flick:Scheduler" "flickWithScheduler"
   retention call
 
 /// The number of steps a fiber of the current task runs before it yields.
-max_ops_before_yield : Unit ->{} Int
+max_ops_before_yield : Unit ->{IO} Int
 foreign effect max_ops_before_yield from "flick:Scheduler" "flickMaxOpsBeforeYield"
   arity 0
 

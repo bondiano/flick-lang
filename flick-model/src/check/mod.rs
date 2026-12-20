@@ -23,6 +23,7 @@ mod expr;
 mod generalize;
 mod handle;
 mod handlers;
+mod handlers_errors;
 mod match_errors;
 mod modules;
 mod overlay;
@@ -138,6 +139,7 @@ pub struct Checker<'d> {
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
+    widened_pure_stages: BTreeSet<(u32, u32)>,
     /// Rows before normalization merges overlapping named instances.
     row_instances: Vec<(Row, row_facts::Givens)>,
     solving_row_upper: bool,
@@ -197,6 +199,12 @@ pub struct Checker<'d> {
     // Each lexical state region, its eager uses for the value restriction,
     // and whether a runtime step of its own, not local code, ran in it.
     local_blocks: Vec<(Type, u64, bool)>,
+    /// The index in `local_blocks` of each open shared loan's region,
+    /// innermost last.
+    shared_loans: Vec<usize>,
+    /// The index in `local_blocks` of each view frozen by an exclusive loan
+    /// of one of its fields, innermost last.
+    frozen_blocks: Vec<usize>,
 }
 
 /// `σ` as the model reads a signature: with the `Live` elision adds
@@ -218,6 +226,7 @@ impl<'d> Checker<'d> {
             pending: Vec::new(),
             calls: Vec::new(),
             widened_rows: Vec::new(),
+            widened_pure_stages: BTreeSet::new(),
             row_instances: Vec::new(),
             solving_row_upper: false,
             structural: Vec::new(),
@@ -245,6 +254,8 @@ impl<'d> Checker<'d> {
             own: None,
             tyvars: Vec::new(),
             local_blocks: Vec::new(),
+            shared_loans: Vec::new(),
+            frozen_blocks: Vec::new(),
         }
     }
 
@@ -263,7 +274,7 @@ impl<'d> Checker<'d> {
         self.tyvars.truncate(tyvars);
         checked?;
         self.finish()?;
-        if self.stage != Stage::Pure {
+        if self.zonk_stage_collapsed(&self.stage.clone()) != Stage::Pure {
             return error(
                 "Module",
                 format!("the initialization is not pure: {}", self.stage),
@@ -285,7 +296,7 @@ impl<'d> Checker<'d> {
         self.stage = Stage::Pure;
         let t = self.infer(e)?;
         self.finish()?;
-        let stage = self.zonk_stage(&self.stage.clone());
+        let stage = self.zonk_stage_collapsed(&self.stage.clone());
         Ok((self.zonk(&t), stage))
     }
 

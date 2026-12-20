@@ -17,7 +17,7 @@ module Dom exposing (
 import JsError exposing (JsError(..))
 import State exposing (Configuration, RenderInput, RenderOutput)
 
-configuration : Unit ->{} Configuration
+configuration : Unit ->{IO} Configuration
 foreign configuration from "./dom.ts" "configuration"
   arity 0
 
@@ -34,7 +34,7 @@ canvas_node : String -> String -> Ui
 foreign pure canvas_node from "./dom.ts" "canvasNode"
   arity 2
 
-notify : String ->{} Unit
+notify : String ->{IO} Unit
 foreign notify from "./dom.ts" "notify"
   arity 1
 

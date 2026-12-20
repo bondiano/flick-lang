@@ -72,7 +72,7 @@ def genGlob : Nat → Option Scheme
   -- Value(Path { module: "Fixture", name: "rank" })
   | 13 => some ⟨1, Facts.none, (.arrow (.dict 1 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .int) Caps.none) Caps.none)⟩
   -- Value(Path { module: "Fixture", name: "report" })
-  | 14 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 0)) (.rt .cnil .cnil) (.base .unit) Caps.none)⟩
+  | 14 => some ⟨1, Facts.none, (.arrow (.tapp (.adt "Prelude.Failure") (.tvar 0)) .pure (.base .unit) Caps.none)⟩
   -- Value(Path { module: "Fixture", name: "shape_name" })
   | 15 => some ⟨0, Facts.none, (.arrow (.adt "Fixture.Shape") (.rt .cnil .cnil) (.base .string) Caps.none)⟩
   -- Value(Path { module: "Fixture", name: "shape_of" })
@@ -90,7 +90,7 @@ def genGlob : Nat → Option Scheme
   -- Value(Path { module: "Resource", name: "acquire_release" })
   | 22 => some ⟨5, Facts.union (Facts.single (fun x => x = .v 3) (.tvar 4)) (Facts.bnd 2 (fun x => x = .v 4)), (.arrow (.eff (.tvar 0) (.tvar 1) (.tvar 2) (fun x => x = .v 3)) .pure (.arrow (.arrow (.tvar 2) (.rt (.tvar 0) .cnil) (.base .unit) (fun x => x = .v 3)) (.rtob (.run (.tvar 0) (.caps (fun x => x = .v 3 ∨ x = .v 4))) (.tvar 4) (.tvar 1)) (.tvar 2) Caps.none) Caps.none)⟩
   -- Value(Path { module: "Scope", name: "add_finalizer" })
-  | 23 => some ⟨3, Facts.single (fun x => x = .v 1) (.tvar 2), (.arrow (.eff (.tvar 0) .cnil (.base .unit) (fun x => x = .v 1)) (.rtob (.run (.tvar 0) (.caps (fun x => x = .v 1 ∨ x = .v 2))) (.tvar 2) .cnil) (.base .unit) Caps.none)⟩
+  | 23 => some ⟨3, Facts.single (fun x => x = .v 2) (.tvar 0), (.arrow (.eff (.tvar 1) .cnil (.base .unit) (fun x => x = .v 2)) (.rtob (.run (.tvar 1) (.caps (fun x => x = .v 2 ∨ x = .v 0))) (.tvar 0) .cnil) (.base .unit) Caps.none)⟩
   -- Value(Path { module: "Fixture", name: "instance Describe (Option a)" })
   | 24 => some ⟨1, Facts.none, (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.dict 0 (Ty.spine [(.tapp (.adt "Prelude.Option") (.tvar 0))])) Caps.none)⟩
   -- Value(Path { module: "Fixture", name: "instance Describe Bool" })

@@ -285,6 +285,11 @@ lang_items! {
     EchoAt = "echo_at",
     AssertAt = "assert_at",
     ;
+    AllocEffect = "alloc_effect",
+    StateEffect = "state_effect",
+    IoEffect = "io_effect",
+    ServiceImplIn = "service_impl_in",
+    LayerSucceed = "layer_succeed",
     OwnedStorage = "owned_storage",
     BorrowOwned = "borrow_owned",
     BorrowRead = "borrow_read",

@@ -225,7 +225,8 @@ code --install-extension flick-<version>.vsix
 
 It starts `flick lsp --stdio`, taking `flick` from `PATH`; the `flick.path`
 setting names another binary. The extension carries the language client it
-needs, so nothing is installed beside it.
+needs, so nothing is installed beside it. It also registers light and dark
+file icons for `.fl` and `.fln` files with VS Code's active file icon theme.
 
 ### Proof goals
 
@@ -290,6 +291,21 @@ repository is private or no matching release exists. An invalid explicit
 path fails to start rather than silently falling back to another binary.
 `binary.arguments` replaces the default `["lsp", "--stdio"]`;
 `binary.env` overrides variables from the worktree's shell environment.
+
+The extension also provides the `Flick (Dark)` and `Flick (Light)` icon themes
+for `.fl`, `.fln`, `flick.toml`, `flick.lock`, and `.fvm` files while keeping
+`Zed (Default)` icons for every other file and folder. Choose them with
+`icon theme selector: toggle` or in `settings.json`:
+
+```json
+{
+  "icon_theme": {
+    "mode": "system",
+    "light": "Flick (Light)",
+    "dark": "Flick (Dark)"
+  }
+}
+```
 
 ## TypeScript projection
 
@@ -369,6 +385,38 @@ VM. The reply holds `ok`, the same `file` and `version`, the accepted project
 its `file`. Replies come in request order, so a client drops one whose
 `version` is older than the newest it sent. The `file` path is resolved
 against the REPL's working directory, as `--project` is.
+
+`describe` sets `capabilities.watch` when the REPL serves project watches, and
+`capabilities.watchFiles` when it was started as `flick repl --listen --watch`,
+so that saved project files reload the session. The watches belong to the
+session, not to a connection: every client sees and can remove all of them,
+they stay when a client disconnects, and `restart` clears them. These are the
+only methods spelled with a slash:
+
+| Method | Params | Result |
+| - | - | - |
+| `watch/add` | `{ "expr": <expression> }` | `{ "ok": true, "seq", "watch" }`, or `{ "ok": false, "message", "diagnostics" }` when the expression does not check |
+| `watch/list` | `{}` | the current snapshot |
+| `watch/remove` | `{ "id": <integer> }` | `{ "ok": true, "seq", "removed": <id> }`, or `{ "ok": false, "message" }` |
+
+A snapshot is `{ "seq", "revision", "watches", "rejected" }`, where
+`rejected` appears only after a save `--watch` did not accept and holds its
+`message` and the `code`, `severity` and `message` of each diagnostic, until
+a later revision is accepted. Each watch has `id`, `expr`, `status`
+(`current`, `carried`, `failed`, `interrupted` or `kept`), `attempted`, the
+newest revision a result was recorded for, and, once it has a value, `value`,
+`type` and `valueRevision`, the revision that value came from. A `failed` or
+`kept` watch keeps its last value and says why in `message`; a `failed` one
+whose expression no longer checks also has `diagnostics`, with 0-based lines
+and UTF-16 columns inside `expr`.
+
+A connection that has called `watch/add` or `watch/list` receives a
+`watch/changed` notification with the whole snapshot each time the watches,
+the revision or `rejected` change; a client that never calls them receives
+none. All clients get the same snapshot from one calculation. `seq` grows
+with every snapshot of the session, so a client applies a snapshot or a reply
+only when its `seq` is greater than the last one it applied, and a client
+that reconnects calls `watch/list` to catch up.
 
 ### VS Code REPL
 

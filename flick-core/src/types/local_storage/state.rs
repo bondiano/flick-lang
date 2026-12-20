@@ -6,6 +6,7 @@ use crate::diagnostics::codes;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::ty::{Effects, Row, Type};
+use crate::types::unify::Store;
 use crate::types::{Checker, Elem};
 
 /// The label of `mut s` in a row of services.
@@ -69,6 +70,21 @@ pub(in crate::types) fn without_state(services: &Type) -> Type {
         }
         other => other.clone(),
     }
+}
+
+/// `services` with `mut region` removed, keeping any other services or tails.
+pub(in crate::types) fn without_region_state(
+    store: &Store,
+    services: &Type,
+    region: &Type,
+) -> Type {
+    let region = store.resolve(region);
+    let mut norm = store.normalize(services);
+    norm.entries.retain(|(label, ty)| {
+        !(label.name() == Some(STATE)
+            && state_region(ty).is_some_and(|r| store.resolve(r) == region))
+    });
+    norm.into_type()
 }
 
 impl Checker<'_> {

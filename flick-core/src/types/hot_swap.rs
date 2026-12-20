@@ -23,7 +23,7 @@ use crate::types::env::{Builtins, Env};
 use crate::types::kinds::KindStore;
 use crate::types::unify::Store;
 use crate::types::{
-    Checker, ForeignBackendSpec, ItemCx, Limits, Options, Type, Watched, classes, gadt,
+    Checker, ForeignBackendSpec, ItemCx, Limits, Options, ParamName, Type, Watched, classes, gadt,
     module_contract, proofs, show_type, toplevel, typing::Typing,
 };
 
@@ -130,6 +130,7 @@ pub fn check_migration_scheme(
     builtins: &[Interface],
 ) -> Result<(), SchemeCompatibilityError> {
     let expected = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(old_ty.clone()),
         effects: None,
         result: Box::new(new_ty.clone()),
@@ -181,7 +182,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         indices: super::type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
-        sites: Vec::new(),
+        sites: vec![super::effects::Site::ModuleInit],
         literals: Vec::new(),
         signatures: Vec::new(),
         equalities: Vec::new(),
@@ -247,6 +248,7 @@ mod tests {
 
     fn pure_fun(param: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: None,
             result: Box::new(result),
@@ -255,6 +257,7 @@ mod tests {
 
     fn rt_fun(param: Type, services: Type, errors: Type, result: Type) -> Type {
         Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(param),
             effects: Some(Box::new(Effects::new(services, errors))),
             result: Box::new(result),
@@ -369,15 +372,22 @@ mod tests {
             )),
         };
 
-        // Narrowing and generalization accepted:
+        let rt_alloc = rt_fun(
+            int_ty(),
+            super::super::effects::sealed::SealedEffect::Alloc.row(),
+            Type::empty_row(),
+            int_ty(),
+        );
+        // Narrowing, empty-row equivalence (`->{} == ->`), and generalization accepted:
         assert!(check_scheme_subsumes(&pure_fn, &rt_empty, &[], built).is_ok());
+        assert!(check_scheme_subsumes(&rt_empty, &pure_fn, &[], built).is_ok());
         assert!(check_scheme_subsumes(&pure_fn, &rt_log, &[], built).is_ok());
         assert!(check_scheme_subsumes(&rt_log, &rt_log_counter, &[], built).is_ok());
         assert!(check_scheme_subsumes(&rt_oops, &rt_oops_bad, &[], built).is_ok());
         assert!(check_scheme_subsumes(&poly_row, &rt_log, &[], built).is_ok());
 
         // Widening rejected:
-        assert!(check_scheme_subsumes(&rt_empty, &pure_fn, &[], built).is_err());
+        assert!(check_scheme_subsumes(&rt_alloc, &pure_fn, &[], built).is_err());
         assert!(check_scheme_subsumes(&rt_log, &pure_fn, &[], built).is_err());
         assert!(check_scheme_subsumes(&rt_log_counter, &rt_log, &[], built).is_err());
         assert!(check_scheme_subsumes(&rt_oops_bad, &rt_oops, &[], built).is_err());
@@ -473,9 +483,17 @@ mod tests {
         };
         assert!(check_migration_scheme(&poly_id, &int_ty(), &int_ty(), &[], built).is_ok());
 
-        // Even an empty runtime effect row `Int ->{} Int` is rejected for pure migrations.
+        // Under unified effects, `Int ->{} Int` is equivalent to pure `Int -> Int`,
+        // whereas `Int ->{Alloc} Int` is rejected for pure migrations.
         let rt_empty = rt_fun(int_ty(), Type::empty_row(), Type::empty_row(), int_ty());
-        assert!(check_migration_scheme(&rt_empty, &int_ty(), &int_ty(), &[], built).is_err());
+        assert!(check_migration_scheme(&rt_empty, &int_ty(), &int_ty(), &[], built).is_ok());
+        let rt_alloc = rt_fun(
+            int_ty(),
+            super::super::effects::sealed::SealedEffect::Alloc.row(),
+            Type::empty_row(),
+            int_ty(),
+        );
+        assert!(check_migration_scheme(&rt_alloc, &int_ty(), &int_ty(), &[], built).is_err());
     }
 
     #[test]

@@ -64,7 +64,7 @@ fn foreign_metadata_variadic_lowering() {
 
 #[test]
 fn foreign_metadata_receiver_lowering() {
-    let code = "module App exposing (main)\ntype alias Counter = String\ninc : Counter -> Int ->{} Counter\nforeign inc from \"./counter.mjs\" \"Inc\"\n  this\nmain : Unit ->{} Counter\nlet main () = inc \"c1\" 1\n";
+    let code = "module App exposing (main)\ntype alias Counter = String\ninc : Counter -> Int ->{IO} Counter\nforeign inc from \"./counter.mjs\" \"Inc\"\n  this\nmain : Unit ->{IO} Counter\nlet main () = inc \"c1\" 1\n";
     let go = app_with_foreign(code, &[("App", "./counter.mjs", "package main\n")]);
     assert!(
         go.contains("flickrt.CallMethod(fb, a0, \"Inc\", []flickrt.Value{a1})"),

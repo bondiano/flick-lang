@@ -5,7 +5,7 @@ import Scope
 import Host
 
 service Db =
-  get : Int ->{} Int
+  get : Int -> Int
 
 type error Missing = Missing Int
 
@@ -24,7 +24,7 @@ let execute command =
 type Packed (r : ServiceRow) =
   | Packed (Eff s none Int) : Packed {Db | s}
 
-provided : Packed {Db} ->{} Int
+provided : Packed {Db} -> Int
 let provided packed = provide (Layer.succeed Db { get = (+ 5) }) {
   match packed with
   | Packed work -> await work
@@ -33,16 +33,16 @@ let provided packed = provide (Layer.succeed Db { get = (+ 5) }) {
 type Scoped (r : ServiceRow) =
   | Scoped (Eff q none Unit) : Scoped {Scope s | q}
 
-closed : Unit ->{} Unit
+closed : Unit ->{IO} Unit
 let closed () = scope s {
   // the finalizer prints through the trusted host adapter, as the row is exact
-  let packed : Scoped {Scope s} =
+  let packed : Scoped {IO, Scope s} =
     Scoped (task { Scope.add_finalizer (task { Host.raw_stdout_line "closed" }) })
   match packed with
   | Scoped work -> await work
 }
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   Platform.stdout_line (show (execute (Value 42)))
   let read = provide (Layer.succeed Db { get = (+ 100) }) { execute (Read 7) }

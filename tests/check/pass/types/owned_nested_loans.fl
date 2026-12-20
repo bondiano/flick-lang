@@ -1,0 +1,121 @@
+// Loans of different owners nested inside each other: each inner exclusive
+// callback writes its own view and every enclosing one, three levels deep,
+// and a shared callback reads them.
+module OwnedNestedLoans exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+type error Stop = Stop Int
+
+make_counter : Int ->{Alloc} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+// The inner callback writes only its own view.
+inner_only : Unit ->{State} Int
+let inner_only () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      outer.count = 1
+      let m =
+        borrow_owned d (fun inner ->
+          inner.count = 5
+          inner.count
+        )
+      outer.count + m
+    )
+  ignore c
+  ignore d
+  n
+
+// The inner callback writes the outer view, directly and through a helper,
+// and a closure over the outer view runs inside it.
+inner_writes_outer : Unit ->{State} Int
+let inner_writes_outer () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      let read = fun () -> outer.count
+      borrow_owned d (fun inner ->
+        inner.count = 5
+        outer.count = outer.count + inner.count
+        let bumped = bump_local outer
+        bumped + read ()
+      )
+    )
+  ignore c
+  ignore d
+  n
+
+// Three levels, each writing the views around it.
+three_levels : Unit ->{State} Int
+let three_levels () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let e = make_counter 3
+  let n =
+    borrow_owned c (fun a ->
+      borrow_owned d (fun b ->
+        borrow_owned e (fun x ->
+          x.count = a.count + b.count + 1
+          a.count = x.count
+          b.count = a.count + 1
+          a.count + b.count + x.count
+        )
+      )
+    )
+  ignore c
+  ignore d
+  ignore e
+  n
+
+// A shared loan inside an exclusive one, and a failure handled inside the
+// inner callback.
+shared_and_handled : Unit ->{State} Int
+let shared_and_handled () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      let id = borrow_read d .id
+      borrow_owned d (fun inner ->
+        try
+          inner.count = id
+          outer.count = inner.count
+          if outer.count > 1 then Fail.fail (Stop outer.count) else 0
+        with
+        | Stop k -> k + inner.count
+      )
+    )
+  ignore c
+  ignore d
+  n
+
+// A shared loan inside exclusive ones reads the mutable fields of every view
+// around it, and so does a shared loan inside it.
+shared_reads_around : Unit ->{State} Int
+let shared_reads_around () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let e = make_counter 3
+  let n =
+    borrow_owned c (fun a ->
+      a.count = 7
+      borrow_owned d (fun b ->
+        b.count = 4
+        let seen = borrow_read e (fun x -> borrow_read e (a.count + b.count + x.id + _.id))
+        a.count = 8
+        seen + a.count
+      )
+    )
+  ignore c
+  ignore d
+  ignore e
+  n

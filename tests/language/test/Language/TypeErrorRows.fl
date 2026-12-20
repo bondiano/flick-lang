@@ -35,14 +35,14 @@ let recover_with fallback work = task {
 }
 
 /// A fallback that counts its calls and gives the length of the path.
-counted : Ref Int -> String -> Eff none none Int
+counted : Ref Int -> String -> Eff {State} none Int
 let counted calls path = task {
   Ref.set calls (Ref.get calls + 1)
   String.length path
 }
 
 /// A fallback that counts its calls and fails with its own error.
-failing : Ref Int -> String -> Eff none {BadBackup} Int
+failing : Ref Int -> String -> Eff {State} {BadBackup} Int
 let failing calls path = task {
   Ref.set calls (Ref.get calls + 1)
   Fail.fail (BadBackup path)
@@ -55,7 +55,7 @@ let tests = [
     (task {
       let calls = Ref.make 0
       let work : Eff none {Missing, Offline} Int = task { 7 }
-      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let client : Eff {State} {Offline} Int = recover_with (counted calls) work
       let result =
         try await client with
         | Offline -> -1
@@ -66,7 +66,7 @@ let tests = [
     (task {
       let calls = Ref.make 0
       let work : Eff none {Missing, Offline} Int = task { Fail.fail (Missing "cache") }
-      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let client : Eff {State} {Offline} Int = recover_with (counted calls) work
       let result =
         try await client with
         | Offline -> -1
@@ -77,7 +77,7 @@ let tests = [
     (task {
       let calls = Ref.make 0
       let work : Eff none {Missing, Offline} Int = task { Fail.fail Offline }
-      let client : Eff none {Offline} Int = recover_with (counted calls) work
+      let client : Eff {State} {Offline} Int = recover_with (counted calls) work
       let result =
         try await client with
         | Offline -> -1
@@ -88,7 +88,7 @@ let tests = [
     (task {
       let calls = Ref.make 0
       let work : Eff none {Missing} Int = task { Fail.fail (Missing "disk") }
-      let client : Eff none {BadBackup} Int = recover_with (failing calls) work
+      let client : Eff {State} {BadBackup} Int = recover_with (failing calls) work
       let result =
         try await client with
         | BadBackup path -> String.length path * 10

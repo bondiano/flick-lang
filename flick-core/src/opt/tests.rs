@@ -147,10 +147,10 @@ fn forbidden_transformations_stay_out() {
          service Clock =\n  now : Unit ->{} Float\n\n\
          sum : Float -> Float -> Float -> Float\nlet sum a b c = (a + b) + c\n\n\
          zero : Float -> Float\nlet zero x = x * 0\n\n\
-         twice : Eff none none Float -> Unit ->{} Float\nlet twice t () =\n  let a = await t\n  let b = await t\n  a + b\n\n\
+         twice : Eff none none Float -> Unit ->{IO} Float\nlet twice t () =\n  let a = await t\n  let b = await t\n  a + b\n\n\
          layers : Unit -> (Layer none none {Clock}, Layer none none {Clock})\n\
          let layers () =\n  (Layer.succeed Clock { now = fun () -> 1 }, Layer.succeed Clock { now = fun () -> 1 })\n\n\
-         read : Layer none none {Clock} -> Unit ->{} Float\n\
+         read : Layer none none {Clock} -> Unit ->{IO} Float\n\
          let read layer () =\n  provide layer {\n    Clock.now ()\n  }\n\n\
          checked : Unknown -> Unit\nlet checked input =\n  let decoded = Codec.decode_result (Codec.json Schema.number) input\n  ()\n",
     );
@@ -333,6 +333,7 @@ let pick = keep\n",
     assert!(js.contains("export const keep = $f_keep;"), "{js}");
 }
 
+mod eval_order;
 mod folding;
 mod runtime_and_direct;
 

@@ -12,7 +12,7 @@ type alias Counter = { id : Int; mut count : Int }
 
 type error Stop = Stop Int
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -23,13 +23,13 @@ let bump_local loc =
 read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
 let read_count_local loc = loc.count
 
-hand_off : Owned Counter ->{} Int
+hand_off : Owned Counter ->{State} Int
 let hand_off c =
   let n = borrow_owned c read_count_local
   ignore c
   n
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let c = make_counter 7
   let d = make_counter 30

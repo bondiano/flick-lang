@@ -8,6 +8,6 @@ definition, or with the definition elsewhere, is an error; services, classes and
 `foreign`.
 
 ```flick
-now : Unit ->{} Float
+now : Unit ->{IO} Float
 foreign now from global "Date.now"
 ```

@@ -44,10 +44,12 @@ fn strip_captures(ty: &Type) -> Type {
             arg: Box::new(strip_captures(arg)),
         },
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(strip_captures(param)),
             effects: effects.clone(),
             result: Box::new(strip_captures(result)),
@@ -95,6 +97,7 @@ pub(super) fn collect_type_vars(ty: &Type, out: &mut BTreeSet<String>) {
             param,
             effects,
             result,
+            ..
         } => {
             collect_type_vars(param, out);
             if let Some(eff) = effects {
@@ -288,6 +291,7 @@ impl Unifier {
                 param,
                 effects,
                 result,
+                ..
             } => UType::Fun {
                 param: Box::new(self.instantiate(param, vars)),
                 effectful: effects.is_some(),

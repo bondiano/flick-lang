@@ -14,13 +14,13 @@ import Effect
 
 type error Boom = Boom String
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 type Owned = Owned String
@@ -32,7 +32,7 @@ instance Close Owned =
 
 type Made = Made String
 
-make_res : String ->{Async, Scope s} Made^{s}
+make_res : String ->{IO, Async, Scope s} Made^{s}
 let make_res name =
   Resource.make
     (task {
@@ -44,7 +44,7 @@ let make_res name =
 /// Waits to be interrupted, then completes `stopped` so the target's finalizer
 /// continues only after the interrupt request has reached the target.
 signal_when_stopped :
-  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {Async} none Unit
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {State, Async} none Unit
 let signal_when_stopped started stopped = task {
   Effect.ensuring
     (task { ping stopped })
@@ -54,7 +54,7 @@ let signal_when_stopped started stopped = task {
     })
 }
 
-test_d05_d18 : Unit ->{Async} Unit
+test_d05_d18 : Unit ->{IO, Async} Unit
 let test_d05_d18 () =
   say "-- D05/D18 --"
   scope {
@@ -67,7 +67,7 @@ let test_d05_d18 () =
     say "d05:body"
   }
 
-test_d03 : Unit ->{Async} Unit
+test_d03 : Unit ->{IO, Async} Unit
 let test_d03 () =
   // D03 (defect): body dies -> errdefer and defer both run, outcome stays defect
   say "-- D03-defect --"
@@ -104,7 +104,7 @@ let test_d03 () =
     say ("d03-cancel:interrupted=" ++ show (Exit.has_interrupts exit))
   }
 
-test_d06_d07 : Unit ->{Async} Unit
+test_d06_d07 : Unit ->{IO, Async} Unit
 let test_d06_d07 () =
   // D06: finalizer defect when body succeeded -> remaining defer runs, errdefer stays skipped
   say "-- D06 --"
@@ -148,7 +148,7 @@ let test_d06_d07 () =
       ++ ",has_dies="
       ++ show (Exit.has_dies d07_exit))
 
-test_d08_d09 : Unit ->{Async} Unit
+test_d08_d09 : Unit ->{IO, Async} Unit
 let test_d08_d09 () =
   // D08 + D09: cancel arrives during closing of a successful body (masked await
   // in `defer`): cleanup finishes, remaining `defer` runs, earlier `errdefer`
@@ -184,7 +184,7 @@ let test_d08_d09 () =
   }
   say "d08/d09:done"
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   test_d05_d18 ()
   test_d03 ()

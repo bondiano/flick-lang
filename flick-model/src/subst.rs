@@ -173,6 +173,10 @@ pub fn binders(p: &Pat, out: &mut Vec<Name>) {
                 binders(p, out);
             }
         }
+        Pat::As(inner, x) => {
+            binders(inner, out);
+            out.push(x.clone());
+        }
     }
 }
 
@@ -216,6 +220,16 @@ pub fn matches(p: &Pat, v: &Term, out: &mut Vec<(Name, Term)>) -> bool {
             }
             ok
         }),
+        (Pat::As(inner, x), _) => {
+            let mark = out.len();
+            if matches(inner, v, out) {
+                out.push((x.clone(), v.clone()));
+                true
+            } else {
+                out.truncate(mark);
+                false
+            }
+        }
         _ => false,
     }
 }

@@ -334,9 +334,10 @@ const fn fused_kind(instr: &Instr) -> Option<&'static str> {
         }
         Instr::ReturnMulti { .. } => Some("scalar-return"),
         Instr::ListGetBranch { .. } => Some("list-get"),
-        Instr::StringCharCodeAtBranch { .. } => Some("str-char-code-at"),
+        Instr::StringCharCodeAtBranch { kind, .. } => Some(kind.fusion_tag()),
         Instr::CompareOrdBranch { .. } => Some("compare-ord"),
         Instr::SeqNextBranch { .. } => Some("seq-next"),
+        Instr::HamtGetBranch { .. } => Some("hamt-get"),
         Instr::SwitchTag(_) => Some("switch-tag"),
         _ => None,
     }
@@ -392,6 +393,7 @@ const fn instr_family(instr: &Instr) -> &'static str {
         | Instr::StringCharCodeAtBranch { .. }
         | Instr::CompareOrdBranch { .. }
         | Instr::SeqNextBranch { .. }
+        | Instr::HamtGetBranch { .. }
         | Instr::SwitchTag(_)
         | Instr::Match { .. }
         | Instr::MatchFlag { .. }

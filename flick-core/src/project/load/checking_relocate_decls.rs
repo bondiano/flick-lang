@@ -162,6 +162,7 @@ impl Relocation<'_> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 self.ty(param);
                 if let Some(effects) = effects {
@@ -195,8 +196,8 @@ impl Relocation<'_> {
                 index.rename(&mut types::Rename {
                     ty: &mut |t| self.ty(t),
                     name: &mut |module, name| {
-                    self.name(module, name);
-                },
+                        self.name(module, name);
+                    },
                 });
                 **index = index.map_types(&mut |t| {
                     let mut t = t.clone();
@@ -366,7 +367,9 @@ impl Relocation<'_> {
                         self.ty(manifest);
                     }
                 }
-                R::Value { ty, .. } | R::Dictionary { head: ty, .. } | R::Proof { head: ty, .. } => {
+                R::Value { ty, .. }
+                | R::Dictionary { head: ty, .. }
+                | R::Proof { head: ty, .. } => {
                     self.ty(ty);
                 }
                 R::Nominal {
@@ -447,4 +450,3 @@ fn relocate_decl_value(value: &mut serde_json::Value, child: &str, parent: &str,
         _ => {}
     }
 }
-

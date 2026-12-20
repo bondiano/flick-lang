@@ -473,11 +473,7 @@ pub(super) fn convert_migration_batch(batch: &MigrationBatch) -> MigrationBatchR
             let migrate_program = compile_single_global(entry.clone(), &m.migrate_fn);
             let old_ty = convert_type(&m.old_ty);
             let new_ty = convert_type(&m.new_ty);
-            let migrate_scheme = CoreType::Fun {
-                param: Box::new(old_ty.clone()),
-                effects: None,
-                result: Box::new(new_ty.clone()),
-            };
+            let migrate_scheme = CoreType::pure_fun(old_ty.clone(), new_ty.clone());
             StateMigration {
                 cell: path_to_name(&m.cell),
                 old_ty,

@@ -67,7 +67,7 @@ let address_formatted_with f server = f (format_address (address server))
 
 /// Logs `Listening on <url>` at the info level, through the current
 /// loggers.
-log_address : Server s ->{} Unit
+log_address : Server s ->{IO} Unit
 foreign effect log_address from "flick:http/HttpServer" "flickLogAddress"
   retention call
 

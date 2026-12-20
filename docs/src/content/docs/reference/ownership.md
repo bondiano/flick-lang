@@ -65,6 +65,10 @@ let drop_affine x = ignore x
 Using a `!Dup` local after moving it fails with `FLICK-T106`. Leaving a
 `!Discard` (`linear`) value unconsumed on scope exit, wildcard `_`, branch
 mismatch, early return (`?`), or mutable overwrite fails with `FLICK-T107`.
+In an as-pattern `p as whole`, `whole` retains ownership of the matched value:
+wildcards `_` and omitted record fields inside `p` do not discard linear parts
+because `whole` still owns them (so `whole` itself must be consumed), while any
+inner binder extracted alongside `whole` requires `Dup` (`FLICK-T106`).
 
 ## Typestate protocols with `Uncertain` recovery
 
@@ -221,18 +225,18 @@ original binding stays moved on both paths; the owner continues only through
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
-bump : Owned Counter ->{} Owned Counter
+bump : Owned Counter ->{State} Owned Counter
 let bump c =
   c.count = c.count + 1
   c
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok c = if ok then Ok (bump c) else Err c
 
-handoff : Bool ->{} Int
+handoff : Bool ->{State} Int
 let handoff ok =
   let first = make_counter 1
   let moved = first
@@ -248,11 +252,11 @@ it, is rejected:
 
 ```flick fail T106
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-# take : Owned Counter ->{} Int
+# take : Owned Counter ->{State} Int
 # let take c = c.count
-consumed_on_a_branch : Bool ->{} Int
+consumed_on_a_branch : Bool ->{State} Int
 let consumed_on_a_branch flag =
   let first = make_counter 1
   let n = if flag then take first else 0
@@ -263,7 +267,7 @@ Packing an existing mutable record into an owner is rejected:
 
 ```flick fail T117
 # type alias Cell = { mut x : Int }
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -298,16 +302,13 @@ The checker keeps the owner and the view apart:
   `try`, a loop or a `mut` block inside the callback is fine.
 
 Inside a callback the view may be aliased and passed to `->{mut s}` helpers;
-every alias ends with the loan. Shared loans of another owner may nest in any
-callback, and shared loans of one owner may nest inside each other. An
-exclusive loan inside another loan's callback is not supported yet
-(`FLICK-E001`). General non-lexical borrows and borrowing across suspension
-are out of scope.
+every alias ends with the loan. Loans nest as [described below](#nested-loans).
+General non-lexical borrows and borrowing across suspension are out of scope.
 
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -315,7 +316,7 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-borrow_example : Unit ->{} Int
+borrow_example : Unit ->{State} Int
 let borrow_example () =
   let c = make_counter 10
   let n = borrow_owned c bump_local
@@ -328,11 +329,129 @@ A closure that would read the view after the loan has closed is rejected:
 
 ```flick fail T118
 # type alias Counter = { id : Int; mut count : Int }
-peek_later : Owned Counter ->{} Int
+peek_later : Owned Counter ->{State} Int
 let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
   read ()
+```
+
+### Nested loans
+
+Loans of different owners nest inside each other's callbacks:
+
+- An exclusive loan may start right inside an exclusive loan's callback. Its
+  callback writes its own view and every view around it, at any depth. Each
+  view still stays inside its own loan (`FLICK-T118`).
+- A shared loan may start in any callback. Inside exclusive loans, its
+  callback reads the mutable fields of their views but changes nothing: an
+  assignment to such a view, or a call of a `->{mut s}` helper on it, is
+  rejected (`FLICK-T119`). Its own view still gives plain fields only.
+- Shared loans of one owner nest inside each other.
+- Lending an owner that is already lent is rejected at any depth
+  (`FLICK-T119`), and so is an exclusive loan inside a shared loan's
+  callback, which is pure.
+- These rules hold right inside a callback. A loan inside a `mut` block or a
+  `->{mut s}` function is an ordinary runtime call (`FLICK-E001`), even when
+  that block sits inside a callback.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# make_counter : Int ->{Alloc} Owned Counter
+# let make_counter id = { id = id; count = 0 }
+nested_example : Unit ->{State} Int
+let nested_example () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun outer ->
+      let written =
+        borrow_owned d (fun inner ->
+          inner.count = outer.count + 1
+          outer.count = inner.count
+          inner.count
+        )
+      written + borrow_read d (outer.count + _.id)
+    )
+  ignore c
+  ignore d
+  n
+```
+
+A shared loan's callback that writes a view around it is rejected:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+copy_id : Owned Counter -> Owned Counter ->{State} Int
+let copy_id c d =
+  let n =
+    borrow_owned c (fun outer ->
+      borrow_read d (fun view ->
+        outer.count = view.id
+        view.id
+      )
+    )
+  ignore c
+  ignore d
+  n
+```
+
+### Lending a field
+
+A view's plain field that holds an `Owned` record can be lent in place:
+`borrow_owned lo.inner (fun li -> ...)` lends the record `lo.inner` owns, and
+takes nothing out of `lo`. The field's loan gets a fresh region, so `li`
+stays inside its own callback (`FLICK-T118`), like any view.
+
+- An exclusive loan of a field freezes its view until the callback returns.
+  Naming `lo` there, through a helper call or another loan of its fields
+  included, is rejected (`FLICK-T119`), and so is any step on the region of
+  `lo`, such as a call of a closure that writes it. The views of other
+  owners around the loan stay writable, as in nested loans.
+- A shared loan of a field leaves its view readable: its callback reads the
+  mutable fields of the exclusive views around it, `lo` included, and
+  changes nothing.
+- Fields nest: `borrow_owned li.deeper (...)` inside the field's callback
+  lends the next one, and freezes `li` in turn.
+- Inside a shared loan's callback a field is lent only shared; an exclusive
+  loan there is rejected (`FLICK-T119`). Inside a `mut` block a loan of a
+  field is a runtime call (`FLICK-E001`), as other loans are.
+
+```flick
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+field_example : Owned Holder ->{State} Int
+let field_example h =
+  let n =
+    borrow_owned h (fun lo ->
+      let counted =
+        borrow_owned lo.inner (fun li ->
+          li.count = li.count + 1
+          li.count
+        )
+      lo.seen = counted
+      lo.seen + borrow_read lo.inner .id
+    )
+  ignore h
+  n
+```
+
+Using the view while its field is lent is rejected:
+
+```flick fail T119
+# type alias Counter = { id : Int; mut count : Int }
+# type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
+peek : Owned Holder ->{State} Int
+let peek h =
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
+  n
 ```
 
 ## Channels, fibers, and standard library support

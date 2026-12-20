@@ -116,7 +116,7 @@ fn a_saved_module_serves_only_the_configuration_it_was_checked_under() {
 fn changing_the_parameter_limit_rechecks_cached_bindings() {
     let host = Memory(BTreeMap::from([(
         PathBuf::from("/p/src/A/Use.fl"),
-        "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int ->{} Unit\nforeign effect post from \"./post.js\" \"post\"\n".to_owned(),
+        "module A.Use exposing (..)\npost : Int -> Int -> Int -> Int -> Int ->{IO} Unit\nforeign effect post from \"./post.js\" \"post\"\n".to_owned(),
     )]));
     let (saved, taken) = (Saved::default(), Arc::default());
     for limit in [5, 4, 3, 6] {

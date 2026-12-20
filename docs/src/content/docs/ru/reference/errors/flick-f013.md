@@ -1,6 +1,6 @@
 ---
 title: "FLICK-F013"
-source_hash: "d2d7dcb5ed06f876"
+source_hash: "a2a376b923fb68ac"
 ---
 
 Прямое объявление `foreign` или переопределение `@native` использует тип
@@ -22,7 +22,7 @@ lang items и структурные конструкторы типов (`tuple
 ```flick
 type Handle
 
-use_handle : Handle -> Int ->{} Unit
+use_handle : Handle -> Int ->{IO} Unit
 foreign use_handle from "./native.js" "useHandle"
   arity 2
 ```

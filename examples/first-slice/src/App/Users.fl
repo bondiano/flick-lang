@@ -33,7 +33,7 @@ service Users =
   get : UserId ->{Async; NotFound} User
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 /// The only way to make a `UserId` outside this module.
 user_id : String -> UserId

@@ -8,7 +8,7 @@ import Tracer
 /// with how the body ended (`None`: it succeeded).
 type alias SpanOptions = {
   span : Tracer.SpanOptions
-  onEnd : Option (Tracer.Span -> Option RawCause ->{} Unit)
+  onEnd : Option (Tracer.Span -> Option RawCause ->{IO} Unit)
 }
 
 /// A span of the name around the body of a `provide`, which ends when the

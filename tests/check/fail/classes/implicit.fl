@@ -56,7 +56,7 @@ instance Single D =
   let single x = x
 
 class Runtime a b =
-  runtime : a ->{} b
+  runtime : a ->{IO} b
 
 @implicit
 instance Runtime D C =

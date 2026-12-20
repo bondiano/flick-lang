@@ -3,10 +3,10 @@
 module App.Ticks exposing (..)
 
 service Log =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
-js_now : Unit ->{} Float
-foreign js_now from global "Date.now"
+js_now : Unit -> Float
+foreign pure js_now from global "Date.now"
   arity 0
 
 impl : Log.Impl

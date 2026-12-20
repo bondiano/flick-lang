@@ -3,7 +3,7 @@ module App.OrElsePass exposing (..)
 type error Missing = Missing String
 
 service Log =
-  write : String ->{} Unit
+  write : String -> Unit
 
 unwrap_or : Option a -> a -> a
 let unwrap_or opt fallback = opt orelse fallback
@@ -43,7 +43,7 @@ let cold_eff opt =
       0
     }
 
-cold_lazy : Option (Lazy {Log} {} Int) ->{} Lazy {Log} {} Int
+cold_lazy : Option (Lazy {Log} {} Int) ->{Alloc} Lazy {Log} {} Int
 let cold_lazy opt =
   opt
     orelse lazy {

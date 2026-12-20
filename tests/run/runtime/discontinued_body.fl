@@ -8,7 +8,7 @@ import Host
 import Platform
 
 effect Emit =
-  control emit : Int ->{} Unit
+  control emit : Int -> Unit
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
