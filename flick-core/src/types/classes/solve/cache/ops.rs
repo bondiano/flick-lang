@@ -12,6 +12,7 @@ use super::walk::{
 };
 use super::{GroundEntry, MAX_GOAL_NODES, ScopedEntry};
 use crate::types::Checker;
+use crate::types::classes::capability::capability_class;
 use crate::types::classes::{Dict, RECORD_CLASSES, assumes, which};
 use crate::types::lang::{self, Lang};
 use crate::types::ty::Type;
@@ -65,7 +66,8 @@ impl Checker<'_> {
         let is_default_class = lang::is(Lang::DefaultClass, module, name);
         let start_env_gen = self.env.generation;
         self.classes.cache.sync_entail_generation(start_env_gen);
-        let is_ownership = Self::is_ownership_class(module, name).is_some();
+        let is_ownership = Self::is_ownership_class(module, name).is_some()
+            || capability_class(module, name).is_some();
         let is_detached =
             lang::is(Lang::Detached, module, name) || lang::is(Lang::NoControl, module, name);
         let is_record_prim = which(&RECORD_CLASSES, module, name).is_some();

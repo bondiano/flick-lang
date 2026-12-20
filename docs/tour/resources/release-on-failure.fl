@@ -16,7 +16,7 @@ instance Close Tx =
 check : Int ->{; Invalid} Int
 let check n = if n < 0 then Fail.fail (Invalid n) else n
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{Host.Console, Async, IO} Unit
 let main () =
   let result =
     try

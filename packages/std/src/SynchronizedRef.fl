@@ -3,6 +3,9 @@
 /// wait.
 module SynchronizedRef exposing (..)
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread, so what tasks share is the payload.
+@capability Share when Share a
 /// A reference to a value of `a` with serialized updates.
 type SynchronizedRef a
 

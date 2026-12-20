@@ -165,6 +165,11 @@ pub enum Const {
     RefMake,
     RefGet,
     RefSet,
+    /// The cells of a `let mut` that a handler can abandon or resume:
+    /// a lexical binding, so unlike `Ref` they take no `Alloc` or `State`.
+    CellMake,
+    CellGet,
+    CellSet,
     Raise,
     Ask(Path),
     LayerSucceed(Path),
@@ -293,11 +298,14 @@ impl Const {
             Const::Label(_) | Const::RowField(_) | Const::RowPrimitive(_) => 0,
             Const::Storage(Storage::Store(..) | Storage::Borrow(..))
             | Const::RefSet
+            | Const::CellSet
             | Const::LayerMerge
             | Const::SeqFlatMapSync => 2,
             Const::Storage(_)
             | Const::RefMake
             | Const::RefGet
+            | Const::CellMake
+            | Const::CellGet
             | Const::Raise
             | Const::Ask(_)
             | Const::LayerSucceed(_)

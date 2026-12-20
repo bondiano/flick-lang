@@ -30,6 +30,7 @@ fn define(checker: &mut Checker<'_>, requirements: Vec<R>) {
             stores: false,
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
+            capabilities: Vec::new(),
         },
     );
 }
@@ -51,6 +52,7 @@ fn service(operations: Vec<Operation>) -> R {
             stores: false,
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
+            capabilities: Vec::new(),
         })),
         methods: Vec::new(),
     }

@@ -122,7 +122,7 @@ impl Checker<'_> {
         out
     }
 
-    pub(super) fn givens_imply_ownership(
+    pub(in crate::types::classes) fn givens_imply_ownership(
         &self,
         givens: &Givens,
         class: Lang,

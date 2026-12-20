@@ -2,13 +2,15 @@
 
 use std::env;
 use std::io::{self, IsTerminal as _};
-use std::path::{Path, PathBuf};
+use std::path::{self, Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use flick_core::diagnostics::{Code, Diagnostic, Severity, codes};
+#[cfg(feature = "vm")]
+use flick_core::ir::identity::parse_code;
 use flick_core::project;
 use flick_core::repl::PrintOptions;
 use flick_core::source::SourceMap;
@@ -20,8 +22,11 @@ use crate::repl::LoopOptions;
 use crate::repl::backend_switch::{
     BackendResolver, SwitchingReplEngine, resolve_cli_backend_with_project,
 };
+#[cfg(feature = "vm")]
+use crate::repl::config::Pinning;
 use crate::repl::config::ProjectContext;
 use crate::repl::output::current_terminal_width;
+use crate::repl::transcript::Pins;
 use crate::repl::{self};
 use crate::report;
 use crate::sources::FsHost;
@@ -46,12 +51,16 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     let target = options.target.as_deref().unwrap_or("vm");
-    if options.runtime.is_some() && target != "vm" {
-        return usage_error(
-            global,
-            codes::P012,
-            "`flick repl --runtime` requires `--target vm`",
-        );
+    let vm_flag = [
+        ("--runtime", options.runtime.is_some()),
+        ("--store", options.store.is_some()),
+        ("--capabilities", options.capabilities.is_some()),
+    ]
+    .into_iter()
+    .find_map(|(flag, set)| set.then_some(flag));
+    if let Some(flag) = vm_flag.filter(|_| target != "vm") {
+        let message = format!("`flick repl {flag}` requires `--target vm`");
+        return usage_error(global, codes::P012, &message);
     }
     let stdin = io::stdin();
     let eval_mode = !options.eval.is_empty();
@@ -81,11 +90,17 @@ pub fn repl(options: &ReplArguments, global: &GlobalArguments) -> ExitCode {
     }
 
     let explicit_project = global.project.as_deref().map(PathBuf::from);
-    let mut engine =
-        match open_repl_engine(target, explicit_project, options, global, print_options) {
-            Ok(engine) => engine,
-            Err(code) => return code,
-        };
+    let mut engine = match open_repl_engine(
+        target,
+        explicit_project,
+        options,
+        global,
+        print_options,
+        None,
+    ) {
+        Ok(engine) => engine,
+        Err(code) => return code,
+    };
 
     if let Some(listen_raw) = options.listen.as_deref() {
         return run_listen_mode(engine, listen_raw, &project_root, options.watch);
@@ -149,6 +164,10 @@ fn batch_loop_options(
 }
 
 /// Reports a flag combination `flick repl` cannot run and exits with 2.
+fn absolute(path: &Path) -> PathBuf {
+    path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
 fn usage_error(global: &GlobalArguments, code: Code, message: &str) -> ExitCode {
     let diag = Diagnostic::new(code, Severity::Error, message);
     report::render(global, &SourceMap::default(), &[diag]);
@@ -236,9 +255,31 @@ fn run_replay_mode(
     let interrupt = Arc::new(AtomicBool::new(false));
     let _ = flag::register(SIGINT, Arc::clone(&interrupt));
     // The transcript's own files make the project, so `--project` does not apply.
+    // A relative `--store` names a directory of the working directory, which
+    // the replay leaves for its temporary project.
+    let store = options.store.as_deref().map(absolute);
     repl::replay::run_replay(
         path,
-        || open_repl_engine(target, None, options, global, print_options),
+        |pins| {
+            // the flags override the transcript's directives
+            let pins = &Pins {
+                store: store.or_else(|| pins.store.clone()),
+                capabilities: options
+                    .capabilities
+                    .clone()
+                    .or_else(|| pins.capabilities.clone()),
+                ..pins.clone()
+            };
+            if !pins.codes.is_empty() && target != "vm" {
+                let message = "a transcript with `-- code:` lines runs on `--target vm`";
+                return Err(usage_error(global, codes::P012, message));
+            }
+            if !pins.codes.is_empty() && pins.store.is_none() {
+                let message = "`-- code:` needs a `-- store:` line or `--store`";
+                return Err(usage_error(global, codes::P071, message));
+            }
+            open_repl_engine(target, None, options, global, print_options, Some(pins))
+        },
         &mut io::stdout(),
         &mut io::stderr(),
         &interrupt,
@@ -306,6 +347,7 @@ fn open_repl_engine(
     options: &ReplArguments,
     global: &GlobalArguments,
     print_options: PrintOptions,
+    pins: Option<&Pins>,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     let start_dir = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let project_context = ProjectContext::new(start_dir, explicit_project);
@@ -329,7 +371,14 @@ fn open_repl_engine(
     });
 
     if target == "vm" {
-        start_vm_engine(options, global, print_options, project_context, resolver)
+        start_vm_engine(
+            options,
+            global,
+            print_options,
+            project_context,
+            resolver,
+            pins,
+        )
     } else {
         match resolve_cli_backend_with_project(target, print_options, Some(&project_context)) {
             Ok(backend_engine) => {
@@ -339,6 +388,7 @@ fn open_repl_engine(
                     project_context.explicit_project.clone(),
                     options,
                     &mut SourceMap::default(),
+                    None,
                 )
                 .map_err(|diag| diag.message);
                 let engine = SwitchingReplEngine::new_backend_with_project(
@@ -368,10 +418,11 @@ fn start_vm_engine(
     print_options: PrintOptions,
     project_context: ProjectContext,
     resolver: BackendResolver,
+    pins: Option<&Pins>,
 ) -> Result<SwitchingReplEngine, ExitCode> {
     #[cfg(not(feature = "vm"))]
     {
-        let _ = (options, print_options, project_context, resolver);
+        let _ = (options, print_options, project_context, resolver, pins);
         let diag = vm::disabled_diagnostic();
         report::render(global, &SourceMap::default(), &[diag]);
         Err(ExitCode::from(2))
@@ -401,6 +452,7 @@ fn start_vm_engine(
             project_context.explicit_project,
             options,
             &mut sources,
+            pins,
         )
         .map_err(|diag| {
             report::render(global, &sources, &[diag]);
@@ -420,6 +472,7 @@ fn vm_project_context(
     explicit_project: Option<PathBuf>,
     options: &ReplArguments,
     sources: &mut SourceMap,
+    pins: Option<&Pins>,
 ) -> Result<ProjectContext, Diagnostic> {
     let host = FsHost::without_backends_in(start_dir.clone());
     let project = project::discover(&host, sources, &start_dir, explicit_project.as_deref());
@@ -429,10 +482,26 @@ fn vm_project_context(
         options.runtime.as_deref(),
         project.as_ref().ok().and_then(Option::as_ref),
     )?;
+    // a replay has merged the flags into its transcript's pins
+    let pinning = match pins {
+        Some(pins) => Pinning {
+            store: pins.store.clone(),
+            codes: (pins.codes.iter())
+                .filter_map(|(_, code)| parse_code(code))
+                .collect(),
+            capabilities: pins.capabilities.clone(),
+        },
+        None => Pinning {
+            store: options.store.as_deref().map(absolute),
+            codes: Vec::new(),
+            capabilities: options.capabilities.clone(),
+        },
+    };
     Ok(ProjectContext {
         start_dir,
         explicit_project,
         runtime,
+        pinning,
     })
 }
 

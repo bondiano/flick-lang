@@ -41,10 +41,10 @@ for (const [locale, words] of [
   });
 }
 
-test("a running export's goal is an Effect, and a page without an exercise has no goal", async ({ page }) => {
+test("a pure export's goal is its plain type, and a page without an exercise has no goal", async ({ page }) => {
   await page.goto("/tour/failures/");
   await ready(page);
-  await expect(page.locator(".fp-goal .fp-goal-row").nth(0)).toHaveText("Export (.d.ts)total_age: (string) => Effect<number, never, never>");
+  await expect(page.locator(".fp-goal .fp-goal-row").nth(0)).toHaveText("Export (.d.ts)total_age: (string) => number");
   await page.goto("/tour/program/");
   await ready(page);
   await expect(page.locator(".fp-goal")).toHaveCount(0);

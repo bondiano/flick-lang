@@ -22,7 +22,7 @@ use super::measure::{
 use super::output::{format_repl_value, map_vm_outcome};
 use super::vm_engine::VmReplEngine;
 use super::vm_engine_compare::VmPhrasePlan;
-use crate::vm::lower::{self, LoweredProgram};
+use crate::vm::lower::LoweredProgram;
 
 struct PreparedVmMeasure {
     plan: VmPhrasePlan,
@@ -48,7 +48,7 @@ impl VmReplEngine {
             });
         }
         let entry = MemoryName::new(&plan.module, "it");
-        let lowered = match lower::lower(&plan.compilation, slice::from_ref(&entry), false) {
+        let lowered = match self.lower_phrase(&plan.compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();

@@ -4,19 +4,13 @@ expression: handler
 ---
 … 18 lines of session code
 
-fn f0 <Repl.View.it>() [slots=1] ; [native-region: vm-only (async)]
-  0000: task r0, f1 []
-  0001: return r0
+fn f0 <Repl.View.it>() [slots=3] ; [native-region: vm-only (effects)]
+  0000: closure r0, f1 []
+  0001: closure r1, f2 []
+  0002: handle r2, body=r1, [Repl.P1.Ask.ask=>r0]
+  0003: return r2
 
-fn f1(r0, r1) [slots=5] ; [native-region: vm-only (effects)]
-  0000: drop r0
-  0001: drop r1
-  0002: closure r2, f2 []
-  0003: closure r3, f3 []
-  0004: handle r4, body=r3, [Repl.P1.Ask.ask=>r2]
-  0005: return r4
-
-fn f2(r0, r1) [slots=10] ; [native-region: candidate]
+fn f1(r0, r1) [slots=10] ; [native-region: candidate]
   0000: drop r0
   0001: match_branch r1, (), -> 0002, else 0005 ; [fused: match-branch]
   0002: drop r1
@@ -26,7 +20,7 @@ fn f2(r0, r1) [slots=10] ; [native-region: candidate]
   0006: match_fail
   0007: return r9
 
-fn f3(r0, r1) [slots=7] ; [native-region: vm-only (effects)]
+fn f2(r0, r1) [slots=7] ; [native-region: vm-only (effects)]
   0000: drop r0
   0001: drop r1
   0002: lit r3, ()

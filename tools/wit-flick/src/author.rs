@@ -115,7 +115,11 @@ pub fn class_entry(
     ensure_plugin_world(resolve, world)?;
     valid_module(module)?;
     valid_module(implementation)?;
-    let row = format!("{{{}}}", plugin_services(services)?);
+    // an export that uses no capability is pure
+    let row = match plugin_services(services)? {
+        row if row.is_empty() => row,
+        row => format!("{{{row}}}"),
+    };
     let names = Names::for_world(resolve, world);
     let types = Types {
         resolve,

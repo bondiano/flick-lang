@@ -141,7 +141,7 @@ its exports carry no types, and importers accept any use of them.
 | Field | On | Contents |
 | - | - | - |
 | `type` | values, constructors | the full type: `forall` with the kinds of its variables, constraints, effect arrows and rows |
-| `definition` | types, errors, services, classes, kinds | `kind`, `form` and optional `variance`, `native`, `stores`, `waits` and `ownership`, see below |
+| `definition` | types, errors, services, classes, kinds | `kind`, `form` and optional `variance`, `native`, `stores`, `waits`, `ownership` and `capabilities`, see below |
 
 ```json
 { "module": "App.Shapes", "namespace": "value", "name": "wrap", "decl": "let",
@@ -239,6 +239,14 @@ Parameter names are stripped before computing `.iface` fingerprints, so adding
 or renaming a parameter name preserves downstream compilation caches. Rebuild
 packages that supply version 53 or earlier interfaces.
 
+Schema 56 adds the optional `capabilities` list on the `definition` of an
+opaque type: the [storage capabilities](../ownership/#storage-capabilities-send-share-deepimmutable)
+its representation has. Each entry names the class (`send`, `share` or
+`deep_immutable`) and, in `when`, what each type parameter must have,
+by position. The list is omitted when empty; an importer gives an opaque type
+only the capabilities it lists. Rebuild packages that supply version 55 or
+earlier interfaces.
+
 A reader trusts the bodies of type-level functions only once they could
 have come from the checker. Every binder a body names is in scope, and every
 constructor pattern has as many fields as its constructor. A parameter's
@@ -323,7 +331,7 @@ class contracts match quantified superclasses up to class-parameter and binder
 alpha-renaming while checking exact class-parameter ownership.
 
 Persistent `.iface` files, `ModuleCache`/`ModuleStore`, and `PackageCache` are
-keyed by compiler and schema versions (`IFACE_VERSION = 55`, IR `0.32.0`) and
+keyed by compiler and schema versions (`IFACE_VERSION = 56`, IR `0.32.0`) and
 are independent of per-run local solver memoization:
 
 - Comment or documentation edits preserve `iface::fingerprint` and reuse
@@ -342,19 +350,20 @@ are independent of per-run local solver memoization:
 The verified cross-version compatibility matrix (pinned under
 `tests/compat/quantified/`) is:
 
-| Artifact | Producer revision / version | Current reader (`v55` / IR `0.32.0`) |
+| Artifact | Producer revision / version | Current reader (`v56` / IR `0.32.0`) |
 | - | - | - |
 | `.iface` v51 (plain pre-quantified or initial quantified) | Pre-v52 compilers (`iface-version: 51`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v52 (value summaries without inline hints) | Pre-v53 compilers (`iface-version: 52`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v53 (before optional `param_name` on `fun`) | Pre-v54 compilers (`iface-version: 53`) | Rejected by version (`FLICK-P010`); rebuild package |
 | `.iface` v54 (before unified pure/empty-row arrows and sealed `Alloc`/`State`/`IO`) | Pre-v55 compilers (`iface-version: 54`) | Rejected by version (`FLICK-P010`); rebuild package |
-| `.iface` v55 (unified arrows + sealed `Alloc`/`State`/`IO` + quantified superclasses + ABI with inline hints + `type module` + optional `param_name`) | Current compiler (`iface-version: 55`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
-| `.iface` v56+ (future unknown `form`) | Future compilers (`iface-version > 55`) | Rejected by `iface-version` before full payload decode |
+| `.iface` v55 (before storage capability contracts) | Pre-v56 compilers (`iface-version: 55`) | Rejected by version (`FLICK-P010`); rebuild package |
+| `.iface` v56 (storage capability contracts + unified arrows + sealed `Alloc`/`State`/`IO` + quantified superclasses + ABI with inline hints + `type module` + optional `param_name`) | Current compiler (`iface-version: 56`) | Accepted; round-trips losslessly and checks importers from `.iface` alone |
+| `.iface` v57+ (future unknown `form`) | Future compilers (`iface-version > 56`) | Rejected by `iface-version` before full payload decode |
 | Portable IR `0.24.0` to `0.31.0` / `0.33.0+` | Older or future IR minor versions | Rejected with `Error::Version` in JSON and CBOR, and rejected by backend handshake (`Descriptor.ir`) before code generation |
-| Portable IR `0.32.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints, `Pat::As`, contravariant `Lift::Stage.param`, budgeted arena intrinsics, buffer pool intrinsics) | Current compiler (`0.32.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.31.0` fail with `Error::Format` |
+| Portable IR `0.32.0` (`Dict::Lambda`, `Dict::Apply`, quantified `Constraint`, inline hints, `Pat::As`, contravariant `Lift::Stage.param`, budgeted arena intrinsics, buffer pool intrinsics) | Current compiler (`0.32.0`) | Accepted in JSON and CBOR and validated; unknown `Dict` variants under `0.32.0` fail with `Error::Format` |
 | Corrupt or unreadable module store entry | Interrupted or damaged cache file | Ignored safely and rebuilt cleanly from source |
 
-Compatibility outside this matrix (for example mixing pre-v55 `.iface` files or
+Compatibility outside this matrix (for example mixing pre-v56 `.iface` files or
 pre-`0.32.0` backend components without rebuilding) is unsupported and fails
 closed at version gates rather than silently reusing stale evidence.
 

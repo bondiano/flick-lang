@@ -81,3 +81,10 @@ let spread_after_move orig =
   consume_owned orig
   { ...orig; count = 2 }
 //     ^^^^ FLICK-T106
+
+// 5. Copying a mutable slot of a non-`Local` record reads it, which needs `State`.
+copy_mutable_slot_with_alloc : Owned Counter ->{Alloc} (Owned Counter, Owned Counter)
+let copy_mutable_slot_with_alloc orig =
+  let copy = { ...orig; name = "copy" }
+//           ^^^^^^^^^^^^^^^^^^^^^^^^^^ FLICK-E002
+  (orig, copy)

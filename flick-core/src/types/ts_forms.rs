@@ -19,7 +19,15 @@ use crate::syntax::ts_mark::{self, Mark};
 
 const CORE_ATTRS_BEFORE_BACKEND: &[&str] =
     &["lang", "derive", "maker", "cell", "label", "owner", "sync"];
-const CORE_ATTRS_AFTER_BACKEND: &[&str] = &["stores", "implicit", "when", "export", "inline"];
+const CORE_ATTRS_AFTER_BACKEND: &[&str] = &[
+    "stores",
+    "capability",
+    "reviewed",
+    "implicit",
+    "when",
+    "export",
+    "inline",
+];
 
 pub(crate) fn is_reserved_core_attribute(name: &str) -> bool {
     CORE_ATTRS_BEFORE_BACKEND.contains(&name)

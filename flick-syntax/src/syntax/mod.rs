@@ -3,6 +3,7 @@
 
 pub mod ast;
 pub mod attr;
+pub mod capability_attr;
 pub mod cst;
 pub mod export_attr;
 pub mod fields;

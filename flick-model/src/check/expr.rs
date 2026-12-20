@@ -9,7 +9,6 @@ use std::rc::Rc;
 
 use super::dicts::at_args;
 use super::generalize::own_regions;
-use super::regions::live_stage;
 use super::{Check, Checker, error};
 use crate::subst::free_vars;
 use crate::syntax::{Const, Head, Lit, Name, Path, Storage, Term};

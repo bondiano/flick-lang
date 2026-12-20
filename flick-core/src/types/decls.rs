@@ -60,6 +60,7 @@ impl Checker<'_> {
         for (p, body) in pending.iter().zip(bodies) {
             self.finish(p, body);
         }
+        self.declare_capabilities(decls);
         self.finish_module_contracts(&pending);
         // Aliases are converted before contract bodies so a contract may use
         // an alias declared later. Validate `Module Sig` again once the local
@@ -256,6 +257,7 @@ impl Checker<'_> {
                 stores: false,
                 waits: Vec::new(),
                 ownership: super::ty::Ownership::Unrestricted,
+                capabilities: Vec::new(),
             },
         );
     }
