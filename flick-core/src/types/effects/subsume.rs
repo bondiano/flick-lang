@@ -3,6 +3,7 @@
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::lang::Lang;
+use crate::types::regions::strip_live;
 use crate::types::ty::{Binder, Type, Written};
 use crate::types::unify::{Mismatch, Unified};
 
@@ -89,10 +90,10 @@ impl Checker<'_> {
                             return Err(Mismatch::Types(a.clone(), e.clone()));
                         }
                         let empty = Type::empty_row();
-                        let (services, waits) = self.widened_use(x, &x.services);
-                        self.tighten_closed_subsumed(&x.services, &empty);
+                        let services = strip_live(&x.services);
+                        self.tighten_closed_subsumed(&services, &empty);
                         let site = self.expected_site(&e, Written::default());
-                        self.sub_row_waiting(&services, &empty, site, span, waits);
+                        self.sub_row(&services, &empty, site, span, false);
                         self.sub_row(&x.errors, &empty, site, span, true);
                     }
                     (Some(_), None) => {
@@ -123,7 +124,7 @@ impl Checker<'_> {
                             _ => {}
                         }
                         let (services, waits) = self.widened_use(x, &x.services);
-                        self.tighten_closed_subsumed(&x.services, &y.services);
+                        self.tighten_closed_subsumed(&services, &y.services);
                         let site = self.expected_site(&e, self.row_place_at(y, span));
                         self.sub_row_waiting(&services, &y.services, site, span, waits);
                         self.sub_row(&x.errors, &y.errors, site, span, true);
