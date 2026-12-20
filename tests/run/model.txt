@@ -172,3 +172,6 @@ codegen/operation_hoist_providers
 codegen/fusion
 codegen/transient_sessions
 stdlib/effect/trie
+codegen/as_patterns
+codegen/compound_assign
+codegen/private_recursion
