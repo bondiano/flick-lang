@@ -33,7 +33,7 @@ pub use flick_ir::Dict;
 pub use matching::{Match, match_type};
 use std::borrow::Cow;
 #[cfg(not(target_arch = "wasm32"))]
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 pub use via::{ViaDirection, ViaInstance, ViaMethod, ViaTransport};
 
@@ -252,6 +252,10 @@ pub struct State {
     pub steps: u32,
     /// Bounded closure, ground, and canonical-context entailment caches.
     pub(in crate::types::classes) cache: solve::SolverCache,
+    /// What each named type asks of its arguments to reach no storage only
+    /// its owner may use, inside a qualifier or not (`capability/reach.rs`).
+    pub(in crate::types::classes) owner_heads:
+        RefCell<HashMap<(String, String, bool), Option<Lang>>>,
     /// Maximum derivation depth reached inside the active `entail` call
     /// (preserves `Limits::depth` across cache hits).
     pub(super) derivation_max_depth: u32,
@@ -477,7 +481,13 @@ impl Checker<'_> {
     /// `t` with what is known filled in, aliases expanded and fixed
     /// projections reduced at every level: the form instances match against.
     pub fn canon(&self, t: &Type) -> Type {
-        self.expand(&self.zonk(t))
+        let t = self.zonk(t);
+        // a storage capability reads the qualifiers that say what functions
+        // capture, which head reduction drops when they are empty
+        if capability::is_capability_constraint(&t) {
+            return t;
+        }
+        self.expand(&t)
     }
 
     fn expand(&self, t: &Type) -> Type {

@@ -150,7 +150,7 @@ type Case
 
 /// The constructor `c`, a value, and its fields: `Schema.case Circle
 /// [Schema.item Schema.number]`. Nothing checks that they are its fields.
-unsafe_case : c -> List Item -> Case
+unsafe_case : c^{} -> List Item -> Case
 foreign pure unsafe_case from "flick:rt" "schemaCase"
 
 /// The schema of the variant type `name` of these constructors, unchecked
@@ -160,12 +160,12 @@ foreign pure unsafe_adt from "flick:rt" "schemaAdtOf"
 
 /// The schema of `name`, made on first use: a reference to a type whose
 /// schema is defined elsewhere in the module, named in JSON Schema.
-suspend : String -> (Unit -> Schema a) -> Schema a
+suspend : String -> (Unit -> Schema a)^{} -> Schema a
 foreign pure suspend from "flick:rt" "schemaLazyOf"
 
 /// The schema of a recursive type `name`: `of` gets the schema itself, a
 /// reference named in JSON Schema.
-recursive : String -> (Schema a -> Schema a) -> Schema a
+recursive : String -> (Schema a -> Schema a)^{} -> Schema a
 foreign pure recursive from "flick:rt" "schemaRecursive"
 
 /// The schema of an `unboxed type`, whose values are those of its field,
@@ -180,7 +180,7 @@ let enum base = unsafe_literals base Enum.value Enum.all
 
 /// The schema of `values`, each its literal of `base` at run time, as
 /// `value` gives it; unchecked as `unsafe_record` is.
-unsafe_literals : Schema b -> (a -> b) -> List a -> Schema a
+unsafe_literals : Schema b -> (a -> b)^{} -> List a -> Schema a
 foreign pure unsafe_literals from "flick:rt" "schemaLiterals"
 
 /// The schema of an enum on the wire as a variant type, `{"_tag": "Get"}`:
@@ -192,7 +192,7 @@ foreign pure unsafe_enum_tags from "flick:rt" "schemaEnumTags"
 /// The schema of the refined type `name` over `base`, which `parse` checks;
 /// `known` names a check exporters know, `"email"`. Unchecked as
 /// `unsafe_record` is: `parse` must be the type's own.
-unsafe_refined : String -> Option String -> Schema b -> (b -> Result SchemaError a) -> Schema a
+unsafe_refined : String -> Option String -> Schema b -> (b -> Result SchemaError a)^{} -> Schema a
 foreign pure unsafe_refined from "flick:rt" "schemaRefinedOf"
 
 /// Types with a canonical runtime [`Schema`] witness for serialization via

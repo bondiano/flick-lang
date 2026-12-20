@@ -13,6 +13,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Checker;
 use crate::types::convert::{Free, TyVar, is_type, node_ownership};
+use crate::types::elem::Elem;
 use crate::types::kinds::Kind;
 use crate::types::ty::{Binder, Norm, Ownership, Type};
 
@@ -367,7 +368,11 @@ impl Checker<'_> {
         let mut held = Norm::default();
         for field in &payload {
             let captures = self.captures_of(field);
-            held.entries.extend(captures.entries);
+            // storage only an owner may use is read from the type the
+            // constructor builds, which its own fields may still be entering
+            let owned = |(label, _): &(Elem, Type)| *label != Elem::Owner;
+            held.entries
+                .extend(captures.entries.into_iter().filter(owned));
             held.tails.extend(captures.tails);
         }
         let captured = Type::Captured {

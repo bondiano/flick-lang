@@ -1,0 +1,43 @@
+// Storage that only its owner may use: a bare function type or a written
+// qualifier other than `^{}` admits it, and only `^{}` makes code `Send`.
+module App.OwnerElement exposing (..)
+
+import Ref
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+// `^{}` rules that storage out, so the function may be sent and shared
+add_to : Int -> (Int -> Int)^{}
+let add_to n = fun x -> x * 2 + n
+
+sent_step : Unit -> Unit
+let sent_step () = need_send (add_to 1)
+
+shared_step : Unit -> Unit
+let shared_step () = need_share (add_to 1)
+
+// a closure that captures only values that may be sent may be sent itself
+sent_literal : Int -> Unit
+let sent_literal n = need_send (fun x -> x * 2 + n)
+
+// a bare function type admits a cell: the closure keeps it with its owner
+counter : Unit ->{Alloc} (Unit ->{State} Int)
+let counter () =
+  let cell = Ref.make 0
+  fun () ->
+    Ref.set cell (Ref.get cell + 1)
+    Ref.get cell
+
+// a written qualifier that names a region admits it too
+scoped_counter : Unit ->{Alloc, Scope s} (Unit ->{State} Int)^{s}
+let scoped_counter () =
+  let cell = Ref.make 0
+  fun () -> Ref.get cell
+
+// a task that captures a cell, under a bare type
+read_later : Ref Int -> Eff {State} none Int
+let read_later cell = task { Ref.get cell }

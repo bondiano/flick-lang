@@ -7,6 +7,10 @@ import EqHash
 import HashSet
 import Tx
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+// Its witness keeps functions that capture nothing (`EqHash.with`).
+@capability Share when Share a
 /// A transactional hash set of `a` under the witness `w`.
 type TxHashSet w a
 

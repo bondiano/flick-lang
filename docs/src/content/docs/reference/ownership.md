@@ -483,16 +483,20 @@ for one is rejected (`FLICK-C012`).
 
 | Class | Holds when | Never for |
 | - | - | - |
-| `DeepImmutable a` | nothing reachable is mutable | a `mut` or `atomic` field, `Ref`, `Local`, `Owned` |
-| `Share a` | the value is `Dup` and its only mutable state is `atomic` fields whose payload is `Share` | a `mut` field, `Ref`, `Local`, `Owned`, an `affine` or `linear` value |
-| `Send a` | the value is `Share`, or an exclusive owner whose contents are `Send` | a `mut` field outside an `Owned` record, `Ref`, `Local` |
+| `DeepImmutable a` | nothing reachable is mutable | a `mut` or `atomic` field, `Ref`, `Local`, `Owned`, a function or computation |
+| `Share a` | the value is `Dup` and its only mutable state is `atomic` fields whose payload is `Share` | a `mut` field, `Ref`, `Local`, `Owned`, an `affine` or `linear` value, code without `^{}` |
+| `Send a` | the value is `Share`, or an exclusive owner whose contents are `Send` | a `mut` field outside an `Owned` record, `Ref`, `Local`, code without `^{}` |
 
 A `DeepImmutable` value is also `Send`, and it is `Share` when it is `Dup`;
 a `Share` value is `Send`. The fields of an `Owned` record move with their
 owner, so a mutable field there does not stop `Send`. An atomic field does
-not make an ordinary mutable field next to it shareable. A function or a
-computation (`Eff`, `Lazy`, `Seq`) has none of the three yet, because its
-type does not show what it captures. A recursive type holds a class when
+not make an ordinary mutable field next to it shareable. A function, a
+computation (`Eff`, `Lazy`, `Seq`) or a packed module is never
+`DeepImmutable`. It is `Send` and `Share` when its qualifier rules out
+[storage only its owner may use](../regions/#storage-only-its-owner-may-use),
+which only `^{}` does, and every value it captures has the class. A function
+typed `^{s}` or `^c` is never `Send`. Data that keeps functions (`@stores`)
+follows the same rule. A recursive type holds a class when
 every constructor's fields do, assuming the class for the same type while it
 is unfolded. A type whose argument grows on each level, as in
 `Nest (List a)`, unfolds into ever larger types, and the check gives up on
@@ -596,8 +600,18 @@ and `TxPriorityQueue` are `Share` when their parameters are, and
 guards their storage with a lock or a transaction, and JS and the VM run
 fibers on one thread. They are never `DeepImmutable`. `Queue`, `Deferred`,
 `TxQueue` and `TxDeferred` claim nothing yet, since the failures they hand
-out can carry any error and a contract cannot constrain an error row; types
-that keep functions, such as `HashMap` or `Cache`, claim nothing either.
+out can carry any error and a contract cannot constrain an error row; nor
+does `Cache`, which keeps failed lookups too.
+
+Types that keep functions claim what the functions they take allow.
+`EqHash` is `Share`, because `EqHash.with` takes its equality and hash
+under `^{}`. `HashMap` has `Send` and `Share` when its keys and values have
+them, and `HashSet` when its elements do. `TxHashMap` and `TxHashSet` are `Share` when their
+parameters are. `Schema`, `Url` and `Form` are `Share` whatever their
+parameter is: their builders take functions under `^{}`. `PureCodec`, `Codec`
+and `FieldCodec` are `Share` when their parameters are, but only under
+`^{}`, as other `@stores` data is. The tags `EqHash.Canonical`, `Sql.Pg`
+and `Sql.Sqlite` have no values and claim `DeepImmutable`.
 
 ## Foreign ownership contracts (FFI)
 

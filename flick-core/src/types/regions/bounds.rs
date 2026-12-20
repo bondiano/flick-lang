@@ -3,6 +3,7 @@
 use super::{Hold, Visible};
 use crate::source::Span;
 use crate::types::Checker;
+use crate::types::elem::Elem;
 use crate::types::gadt::row_facts::RowKind;
 use crate::types::kinds::Kind;
 use crate::types::ty::{Norm, Type};
@@ -65,7 +66,7 @@ impl Checker<'_> {
                 self.hold(Hold {
                     held: vec![(None, actual.clone())],
                     visible,
-                    bound: Type::empty_row(),
+                    bound: self.bare_bound(expected, actual),
                     expected: Some(expected.clone()),
                     written: true,
                     what: "value",
@@ -96,12 +97,13 @@ impl Checker<'_> {
         while let Type::Bounded { ty, captures } = base {
             bound_depth += 1;
             self.capture_row(&captures, &mut allowed);
+            let held = self.without_bare_function_rows(&ty, &self.zonk(actual));
             self.hold(Hold {
-                held: vec![(None, actual.clone())],
+                held: vec![(None, held)],
                 visible: self.bounded_visible(&ty),
                 bound: *captures.clone(),
                 expected: Some(expected.clone()),
-                written: !matches!(self.store.resolve(&captures), Type::Meta(_)),
+                written: !self.is_open_bound(&captures),
                 what: "value",
                 span,
             });
@@ -185,8 +187,13 @@ impl Checker<'_> {
         {
             return false;
         }
+        // storage only an owner may use is the type's own, whatever bounds
+        // it: the type says it, so a qualifier around it has nothing to hold
         let captures = self.captures_of(t);
-        captures.entries.is_empty()
+        captures
+            .entries
+            .iter()
+            .all(|(label, _)| *label == Elem::Owner)
             && captures.tails.is_empty()
             && !self.hidden_fields(t, &mut Vec::new())
     }

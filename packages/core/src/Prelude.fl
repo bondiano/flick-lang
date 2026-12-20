@@ -66,17 +66,36 @@ affine type Owned a
 linear type Once f
 @lang redacted
 type Redacted a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang schema
 @derive std
 type Schema a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang url
 @derive std
 /// The URLs of a type that derives `Url`: see the module `Route`.
 type Url a
+// A description of a type, built once and never updated: it keeps its
+// constructors, constants of it and functions that capture nothing
+// (`Schema.suspend` takes `^{}`), never other values of the type, so every
+// target may read it from any fiber whatever the type is.
+@capability Share
 @lang form
 @derive std
 /// The form of a record type that derives `Form`: see the module `Form`.
 type Form a
+// A codec is built once and never updated. Its functions are those of
+// `@stores` data, so a value has the contract only under a qualifier that
+// rules out storage only its owner may use, such as `^{}`.
+@capability Share when Share i, Share a
 @lang pure_codec
 @stores
 type PureCodec i a
@@ -96,6 +115,10 @@ type Lazy (r : ServiceRow) (e : ErrorRow) a
 type FuncRef f
 @lang layer
 type Layer (ri : ServiceRow) (e : ErrorRow) (ro : ServiceRow)
+// A codec is built once and never updated. Its functions are those of
+// `@stores` data, so a value has the contract only under a qualifier that
+// rules out storage only its owner may use, such as `^{}`.
+@capability Share when Share i, Share a
 @lang codec
 @stores
 type Codec (rd : ServiceRow) (re : ServiceRow) i a

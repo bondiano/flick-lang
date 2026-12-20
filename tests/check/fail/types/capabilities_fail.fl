@@ -57,7 +57,7 @@ let shared_owner counter = need_share counter
 frozen_owner : Owned Counter -> Unit
 let frozen_owner counter = need_frozen counter
 
-// A function's type does not show what it captures.
+// A function type without `^{}` may capture storage only its owner may use.
 shared_task : Task -> Unit
 let shared_task t = need_share t
 
@@ -103,15 +103,15 @@ type BadDeriveShare = BadDeriveShare Int
 //~ FLICK-T122 @34:24-34:35 `Tree (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through constructor `Node` field 2
 //~ FLICK-T120 @37:21-37:30 `{ cell : Ref Int; id : Int }` is not `Send`: `Ref Int` is a cell that other bindings can alias, reached through field `cell`
 //~ FLICK-T121 @40:24-40:34 `Ref Int` is not `Share`: it is a cell that other bindings can alias
-//~ FLICK-T122 @44:22-44:33 `Box { mut count : Int; id : Int }` is not `DeepImmutable`: field `count` is mutable, reached through constructor `Box` field 1
+//~ FLICK-T122 @44:22-44:33 `Box Counter` is not `DeepImmutable`: field `count` is mutable, reached through constructor `Box` field 1
 //~ FLICK-T121 @48:26-48:36 `{ atomic hits : Int; mut last : String }` is not `Share`: field `last` is mutable
 //~ FLICK-T122 @51:24-51:35 `{ atomic hits : Int; name : String }` is not `DeepImmutable`: field `hits` is atomic
-//~ FLICK-T121 @55:28-55:38 `Owned { mut count : Int; id : Int }` is not `Share`: it is an exclusive owner, which moves but is never shared
-//~ FLICK-T122 @58:28-58:39 `Owned { mut count : Int; id : Int }` is not `DeepImmutable`: it is mutable storage
-//~ FLICK-T121 @62:21-62:31 `{ name : String; run : Int -> Int }` is not `Share`: `Int -> Int` is a function, whose captures are not known, reached through field `run`
+//~ FLICK-T121 @55:28-55:38 `Owned Counter` is not `Share`: it is an exclusive owner, which moves but is never shared
+//~ FLICK-T122 @58:28-58:39 `Owned Counter` is not `DeepImmutable`: it is mutable storage
+//~ FLICK-T121 @62:21-62:31 `{ name : String; run : Int -> Int }` is not `Share`: `Int -> Int` is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out, reached through field `run`
 //~ FLICK-T121 @66:26-66:36 `Token` is not `Share`: it is declared `linear` and cannot be duplicated
 //~ FLICK-T122 @71:21-71:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
-//~ FLICK-T120 @75:23-75:32 `Local s { mut count : Int; id : Int }` is not `Send`: it is storage of a `mut` block
+//~ FLICK-T120 @75:23-75:32 `Local s Counter` is not `Send`: it is storage of a `mut` block
 //~ FLICK-T121 @79:20-79:30 cannot deduce `Share a` from the constraints in scope
 //~ FLICK-T120 @87:21-87:30 `Switch Int` is not `Send`: `Owned Counter` is an exclusive owner, which moves but is never shared, reached through constructor `Nested` field 1, constructor `Flip` field 1, field `at`
 //~ FLICK-T122 @94:24-94:35 `Nest String` is not `DeepImmutable`: its parts unfold into ever larger types, as when an argument grows on each level, and the check gives up

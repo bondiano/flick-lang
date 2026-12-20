@@ -8,9 +8,13 @@ module Sql exposing (..)
 import BigDecimal exposing (BigDecimal)
 import Bytes exposing (Bytes)
 
+// A tag that only types name: it has no values.
+@capability DeepImmutable
 /// The PostgreSQL dialect.
 type Pg
 
+// A tag that only types name: it has no values.
+@capability DeepImmutable
 /// The SQLite dialect.
 type Sqlite
 

@@ -1,5 +1,6 @@
 //! Types as diagnostics show them, in source syntax.
 
+mod captured;
 mod checker;
 mod index;
 
@@ -380,32 +381,6 @@ impl Printer<'_, '_> {
                 out.push_str("^{}");
             }
             _ => self.print(result, Prec::Top, out),
-        }
-    }
-
-    /// `T^{s}`, `T^c`, `T^(c + d)`; a qualifier still being inferred tells
-    /// nothing yet and is left out.
-    fn print_captured(&self, ty: &Type, captures: &Type, prec: Prec, out: &mut String) {
-        let norm = self.store.normalize(captures);
-        if norm.entries.is_empty() && norm.tails.iter().all(|t| matches!(t, Type::Meta(_))) {
-            self.print(ty, prec, out);
-            return;
-        }
-        self.print(ty, Prec::Arg, out);
-        out.push('^');
-        match captures {
-            Type::Row(row)
-                if row.entries.is_empty()
-                    && let Some(tail) = &row.tail =>
-            {
-                self.print(tail, Prec::Arg, out);
-            }
-            Type::Row(_) => {
-                out.push('{');
-                self.print_row_items(captures, out);
-                out.push('}');
-            }
-            other => self.print(other, Prec::Arg, out),
         }
     }
 

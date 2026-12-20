@@ -400,6 +400,16 @@ impl Checker<'_> {
                     }
                 }
                 let target = pattern.substitute(&candidate);
+                // an improvement fixes the shape of a function type: what its
+                // qualifier allows is the holds' to check on the value
+                let target = match (self.zonk(arg), self.zonk(&target)) {
+                    (Type::Fun { .. }, Type::Captured { ty, .. })
+                        if matches!(*ty, Type::Fun { .. }) =>
+                    {
+                        *ty
+                    }
+                    _ => target,
+                };
                 self.unify(arg, &target)
                     .map_err(|_| ImproveTrial::NoChange)?;
             }

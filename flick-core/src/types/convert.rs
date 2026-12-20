@@ -8,6 +8,7 @@ use std::mem;
 use super::Checker;
 use super::env::{Form, Found};
 use super::kinds::Kind;
+use super::regions::admit_owner;
 use super::ty::{Binder, Builtin, Fun, Index, Ownership, Row, Scope, Type};
 use crate::diagnostics::codes;
 use crate::diagnostics::suggest::closest;
@@ -264,7 +265,7 @@ impl Checker<'_> {
                 let Some(capture) = children.get(1) else {
                     return base;
                 };
-                let captures = self.capture(capture, free);
+                let captures = admit_owner(self.capture(capture, free));
                 return if matches!(&base, Type::Var(_) | Type::Meta(_) | Type::Skolem(_)) {
                     Type::Bounded {
                         ty: Box::new(base),

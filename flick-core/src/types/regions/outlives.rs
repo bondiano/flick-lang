@@ -4,6 +4,7 @@
 use crate::diagnostics::{Diagnostic, codes};
 use crate::source::Span;
 use crate::types::Checker;
+use crate::types::elem::Elem;
 use crate::types::ty::{Norm, Type};
 
 /// `Outlives c s`: the captures `c` live at least as long as the region `s`.
@@ -45,7 +46,9 @@ impl Checker<'_> {
         let mut held = Norm::default();
         self.capture_row(&o.captures, &mut held);
         for (label, atom) in held.entries {
-            if atom == owner {
+            // storage only its owner may use is no lifetime: `Send` keeps it
+            // on its fiber, not a scope
+            if atom == owner || label == Elem::Owner {
                 continue;
             }
             let fits = match self.scope_index(&atom) {

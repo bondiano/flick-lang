@@ -3,7 +3,7 @@
 
 use std::slice::from_ref;
 
-use super::{CLASSES, Verdict, Walk, class_name};
+use super::{CLASSES, Runs, Verdict, Walk, class_name};
 
 /// How many named types one derivation may unfold. An argument that grows
 /// on every level, as in `Nest (List a)`, makes a new type to unfold each
@@ -22,10 +22,11 @@ use crate::types::env::{CapabilityContract, Form, TypeDef};
 use crate::types::gadt::scheme::built;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
-use crate::types::ty::Type;
+use crate::types::regions::owner_entry;
+use crate::types::ty::{Row, Type};
 
 /// The language's types whose values hold no storage at all.
-const PLAIN: [Lang; 17] = [
+pub(super) const PLAIN: [Lang; 17] = [
     Lang::Unit,
     Lang::Never,
     Lang::Bool,
@@ -84,7 +85,8 @@ impl Checker<'_> {
             return self.owned_capability(&shown, &args, givens, walk, depth);
         }
         if item(&COMPUTATIONS) {
-            return walk.part(&shown, "is a computation, whose captures are not known");
+            let lazy = lang::is(Lang::Lazy, module, name);
+            return self.computation_capability((name, &shown, lazy), &args, givens, walk, depth);
         }
         if lang::is(Lang::Once, module, name) {
             if class == Lang::Share {
@@ -95,7 +97,7 @@ impl Checker<'_> {
             });
         }
         if module == lang::prelude() && name == "Module" {
-            return walk.part(&shown, "is a packed module, whose values are not known");
+            return self.captured_code(&shown, Runs::Module, walk);
         }
         let Some(def) = self.env.type_def(module, name) else {
             return no_contract(&shown, walk);
@@ -136,6 +138,10 @@ impl Checker<'_> {
                     self.capability(&reduced, givens, walk, depth + 1)
                 }
             }
+            // its values keep functions, which a qualifier around it bounds
+            Form::Nominal { hidden: true, .. } if class == Lang::DeepImmutable || !walk.bounded => {
+                self.captured_code(&shown, Runs::Keeps, walk)
+            }
             Form::Nominal { .. } => {
                 self.contract_capability(def, (name, &shown), &args, givens, walk, depth)
             }
@@ -168,6 +174,63 @@ impl Checker<'_> {
             }
         }
         Verdict::settled(stuck)
+    }
+
+    /// A computation: what it captures is its qualifier, checked around it,
+    /// and what it gives is its result and its errors. A lazy keeps one
+    /// outcome for everyone who awaits it, so that outcome must be `Share`.
+    fn computation_capability(
+        &self,
+        (name, shown, lazy): (&str, &str, bool),
+        args: &[&Type],
+        givens: &Givens,
+        walk: &mut Walk,
+        depth: usize,
+    ) -> Verdict {
+        let class = walk.class;
+        if class == Lang::DeepImmutable || !walk.bounded {
+            return self.captured_code(shown, Runs::Computation, walk);
+        }
+        if walk.reach.is_some() && !lazy {
+            return Verdict::Holds;
+        }
+        let Some((result, rows)) = args.split_last() else {
+            return Verdict::Holds;
+        };
+        walk.class = if lazy { Lang::Share } else { class };
+        let mut stuck = false;
+        let mut parts: Vec<(String, Type)> =
+            vec![(format!("the result of `{name}`"), (*result).clone())];
+        // the last row before the result is the error row; a service row is
+        // needed again wherever the computation runs
+        if let Some(errors) = rows.last().filter(|_| rows.len() == 2) {
+            let row = self.store.normalize(errors);
+            parts.extend(
+                row.entries
+                    .into_iter()
+                    .map(|(elem, error)| (format!("error `{elem}` of `{name}`"), error)),
+            );
+            parts.extend(
+                row.tails
+                    .into_iter()
+                    .map(|tail| (format!("the errors of `{name}`"), tail)),
+            );
+        }
+        let mut verdict = Verdict::Holds;
+        for (part, ty) in parts {
+            walk.path.push(part);
+            let v = self.capability(&ty, givens, walk, depth + 1);
+            walk.path.pop();
+            if let Some(fails) = v.failed(&mut stuck) {
+                verdict = fails;
+                break;
+            }
+        }
+        walk.class = class;
+        match verdict {
+            Verdict::Holds => Verdict::settled(stuck),
+            other => other,
+        }
     }
 
     /// An exclusive owner moves with its contents and is never shared.
@@ -209,7 +272,7 @@ impl Checker<'_> {
         walk: &mut Walk,
         depth: usize,
     ) -> Verdict {
-        if matches!(head, Type::Error) {
+        if matches!(head, Type::Error) || walk.counted(head) {
             return Verdict::Holds;
         }
         if matches!(head, Type::Meta(_)) {
@@ -267,6 +330,29 @@ impl Checker<'_> {
                     continue;
                 }
                 Match::Yes => {}
+            }
+            // what the fields capture is the row of the value, and a qualifier
+            // around it was walked before its type: data with one holds none
+            // beyond it, data without one may capture storage only its owner
+            // may use (E1)
+            let row = if walk.bounded {
+                Type::empty_row()
+            } else {
+                Type::Row(Row::closed(vec![owner_entry()]))
+            };
+            for v in vars {
+                if v.kind == Kind::CaptureRow && !subst.iter().any(|(n, _)| n == &v.name) {
+                    subst.push((v.name.clone(), row.clone()));
+                }
+            }
+            // a reach walk counts the variables of the walked type, never the
+            // ones a constructor hides in its value
+            if walk.reach.is_some() {
+                for v in vars {
+                    if !subst.iter().any(|(n, _)| n == &v.name) {
+                        subst.push((v.name.clone(), Type::Var(format!("{}'hidden", v.name))));
+                    }
+                }
             }
             // a constructor's own variables have only the permissions their
             // binders give and the capabilities its constraints name

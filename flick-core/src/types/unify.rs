@@ -480,7 +480,7 @@ fn relabel(label: &Elem, t: &Type) -> Elem {
         Elem::Error(_) => super::ty::error_label(t),
         Elem::Service(_) => super::ty::service_label(t),
         Elem::Provided(inner) => Some(Elem::Provided(Box::new(relabel(inner, t)))),
-        Elem::Named(_) | Elem::Live | Elem::ProvidedAny => None,
+        Elem::Named(_) | Elem::Live | Elem::Owner | Elem::ProvidedAny => None,
     };
     current.unwrap_or_else(|| label.clone())
 }

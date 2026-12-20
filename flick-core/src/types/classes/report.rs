@@ -128,7 +128,7 @@ impl Checker<'_> {
             let message = match reason {
                 Some(reason) => format!(
                     "`{}` is not `{}`: {reason}",
-                    self.show(arg),
+                    self.show(&self.unhide_rows(arg)),
                     class_name(class)
                 ),
                 None => message,
@@ -227,5 +227,20 @@ impl Checker<'_> {
                 span,
             ).with_fix(|| ("simplify the types involved, or raise `solver-steps` or `solver-depth` in `[build]` of `flick.toml`", Vec::new())),
         );
+    }
+}
+
+impl Checker<'_> {
+    /// `t` as its signature writes it: a bare type's hidden capture row has
+    /// no spelling.
+    fn unhide_rows(&self, t: &Type) -> Type {
+        match t {
+            Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures }
+                if self.is_hidden_row(captures) =>
+            {
+                self.unhide_rows(ty)
+            }
+            _ => t.map_children(&mut |c| self.unhide_rows(c)),
+        }
     }
 }

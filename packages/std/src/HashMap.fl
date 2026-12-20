@@ -8,6 +8,13 @@ import Collections
 import List
 import Seq
 
+// It holds what its keys and values hold: Go keeps a persistent trie whose
+// transient edits work on a copy that the compiler opens and closes, so a
+// built collection never changes, and JS and the VM run fibers on one
+// thread. The covering body, which the other targets run, derives the same.
+// Its witness holds functions, so it is never `DeepImmutable`.
+@capability Send when Send k, Send v
+@capability Share when Share k, Share v
 /// A map from keys `k` to values `v` under the witness `w` of its keys.
 type HashMap w k v = MapTrie (EqHash.EqHash w k) (Trie.Node k v) Int
   @native when js || go || vm

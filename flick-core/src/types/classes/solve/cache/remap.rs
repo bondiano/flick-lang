@@ -26,6 +26,7 @@ fn remap_elem(elem: &Elem, skolems: &mut Vec<u32>) -> Option<Elem> {
     match elem {
         Elem::Named(name) => Some(Elem::Named(name.clone())),
         Elem::Live => Some(Elem::Live),
+        Elem::Owner => Some(Elem::Owner),
         Elem::ProvidedAny => Some(Elem::ProvidedAny),
         Elem::Provided(inner) => Some(Elem::Provided(Box::new(remap_elem(inner, skolems)?))),
         Elem::Capture(atom) => Some(Elem::Capture(remap_atom(atom, skolems)?)),

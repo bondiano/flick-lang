@@ -91,6 +91,9 @@ class Semigroup a => Monoid a =
 /// The error of a computation that ran out of time.
 type error TimeoutError
 
+// Built once by a `codec` block, as a codec is: shared under a qualifier
+// that rules out storage only its owner may use, such as `^{}`.
+@capability Share when Share a
 @stores
 /// One field of a `codec` block: its wire name, its codec and its policy for
 /// a missing key; decoding it may need the services `rd`.

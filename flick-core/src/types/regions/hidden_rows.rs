@@ -3,9 +3,11 @@
 //! variable the scheme quantifies, in the result what the parameters before
 //! it reach, and a parameter that is a function is read the same way, as
 //! `Ty.fresh` and `Ty.elide` read it. A written qualifier, a constant and
-//! data inside a type argument keep the row empty.
+//! data inside a type argument keep the row empty of regions and capture
+//! rows; a bare result or constant admits storage only its owner may use.
 
 use super::live::merge;
+use super::owner_entry;
 use super::unfold::{Unfold, leave_alias};
 use crate::iface::{Entity, Namespace};
 use crate::types::Checker;
@@ -299,7 +301,13 @@ impl Checker<'_> {
                 out
             }
             result if depth > 0 && self.bare_hidden(result) => {
-                elided(result.clone(), held.clone().into_type())
+                // a bare result says nothing of storage only its owner may
+                // use, so it admits that storage wherever its type can hold it
+                let mut row = held.clone();
+                if !self.reach_holds(result, false) {
+                    row.entries.push(owner_entry());
+                }
+                elided(result.clone(), row.into_type())
             }
             other => other.clone(),
         }
