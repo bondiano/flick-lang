@@ -150,6 +150,16 @@ fn entry_override_and_partial_link_cannot_bypass_client_admission() {
         .load_image_for_entry(&server, &Name::new("App", "tag"))
         .expect("pure override");
     attached.shutdown().expect("shutdown attached session");
+    // Several entries admit the closure of each, not only the first one's.
+    let mut several = VmSession::new();
+    several.set_runtime(client);
+    let both = [Name::new("App", "tag"), Name::new("App", "make_adder")];
+    let err = (several.load_image_for_entries(&server, &both)).expect_err("listener");
+    assert!(err.to_string().contains("http-listener"), "{err}");
+    let unknown = [Name::new("App", "tag"), Name::new("App", "nope")];
+    let err = (several.load_image_for_entries(&server, &unknown)).expect_err("unknown");
+    assert!(err.to_string().contains("unknown image entry"), "{err}");
+    several.shutdown().expect("shutdown several");
 
     // The consumer slice is pure in isolation. Its external dependency resolves
     // to the library's listener only when linked against the live session.

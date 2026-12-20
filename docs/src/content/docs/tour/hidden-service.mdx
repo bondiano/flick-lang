@@ -9,7 +9,7 @@ import TourLesson from "../../../components/TourLesson.astro";
 <TourLesson locale="en" id="hidden-service">
 
 This program does not compile, on purpose. `report` calls `Log.info`, but
-its signature, `->{}`, needs nothing. The compiler reports `FLICK-E002` and
+its signature, the pure `->`, needs nothing. The compiler reports `FLICK-E001` and
 offers a fix that adds `Log` to the signature.
 
 This is the promise from the start of the tour: a signature says what its

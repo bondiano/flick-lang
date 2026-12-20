@@ -89,9 +89,10 @@ impl Checker<'_> {
                             return Err(Mismatch::Types(a.clone(), e.clone()));
                         }
                         let empty = Type::empty_row();
+                        let (services, waits) = self.widened_use(x, &x.services);
                         self.tighten_closed_subsumed(&x.services, &empty);
                         let site = self.expected_site(&e, Written::default());
-                        self.sub_row(&x.services, &empty, site, span, false);
+                        self.sub_row_waiting(&services, &empty, site, span, waits);
                         self.sub_row(&x.errors, &empty, site, span, true);
                     }
                     (Some(_), None) => {
@@ -112,9 +113,10 @@ impl Checker<'_> {
                         self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (Some(x), Some(y)) => {
+                        let (services, waits) = self.widened_use(x, &x.services);
                         self.tighten_closed_subsumed(&x.services, &y.services);
                         let site = self.expected_site(&e, self.row_place_at(y, span));
-                        self.sub_row(&x.services, &y.services, site, span, false);
+                        self.sub_row_waiting(&services, &y.services, site, span, waits);
                         self.sub_row(&x.errors, &y.errors, site, span, true);
                     }
                     (None, _) => {}

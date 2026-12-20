@@ -26,6 +26,7 @@ pub(super) use canon::is_held;
 pub use canon::{EvidenceTrust, QuantObligation};
 use prelude::Prepared;
 
+use super::capability::capability_class;
 use super::matching::{Match, Subst};
 use super::solve_support::AtomicFdResult;
 use super::{Dict, RECORD_CLASSES, Wanted, WantedSite, has_metas, split, which};
@@ -444,6 +445,8 @@ impl Checker<'_> {
                     self.detached(c, args, &givens.atomic, Lang::NoControl)
                 } else if let Some(own) = Self::is_ownership_class(module, name) {
                     self.solve_ownership(c, args, &givens.atomic, own)
+                } else if let Some(class) = capability_class(module, name) {
+                    self.solve_capability(c, args, &givens.atomic, class)
                 } else if (Self::structural(module, name) || goal.is_default_structural)
                     && matches!(args.first(), Some(Type::Record(_) | Type::Tuple(_)))
                 {

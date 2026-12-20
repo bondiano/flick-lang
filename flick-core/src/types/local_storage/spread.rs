@@ -7,6 +7,7 @@
 //! per-slot `SeqCst` atomic loads rather than claiming a multi-slot snapshot.
 
 use super::{Checker, K, Node, ShapeOwner, Span, StorageShape, Type, codes, slot_parts};
+use crate::syntax::fields::FieldMode;
 use crate::types::effects::sealed::SealedEffect;
 use crate::types::typing::{StorageSpreadInfo, range};
 
@@ -147,13 +148,20 @@ impl Checker<'_> {
 
         let operand_span: Span = self.span(operand);
         let mut slots = Vec::with_capacity(row.entries.len());
+        let mut reads_cell = false;
         for (elem, slot_ty) in &row.entries {
             let name = elem.to_string();
             let (mode, field_ty) = slot_parts(slot_ty);
             if !overridden.contains(&name) {
                 self.ownership_read_storage_field(&name, field_ty, operand_span);
+                reads_cell |= mode != FieldMode::Plain;
             }
             slots.push((name, mode));
+        }
+        // copying a mutable or atomic slot reads it, which takes `State` as a
+        // field load does; a `Local` owner's read is a local step instead
+        if reads_cell && !matches!(shape.owner, ShapeOwner::Local(_)) {
+            self.perform(&SealedEffect::State.row(), &Type::empty_row(), at);
         }
 
         self.typing

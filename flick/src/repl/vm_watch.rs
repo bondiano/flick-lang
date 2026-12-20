@@ -29,7 +29,6 @@ use super::vm_errors;
 use super::vm_project::register_compiled_module_types;
 use super::watch_trace;
 use super::watches::{Attempt, WatchFailure, WatchOp, WatchReply, WatchSet, WatchStatus};
-use crate::vm::lower;
 
 /// Default wall-clock budget of one watch calculation. A refresh after a
 /// `--watch` save runs while the prompt waits for input, where Ctrl-C edits
@@ -248,7 +247,7 @@ impl VmReplEngine {
             .filter(|(_, refusal)| refusal.is_none())
             .map(|(watch, _)| MemoryName::new(VIEW_MODULE, &watch.name))
             .collect();
-        let lowered = lower::lower(&views.compilation, &entries, false);
+        let lowered = self.lower_phrase(&views.compilation, &entries);
         watch_trace::phase("watch-lower", started, || Value::Null);
         let mut program = lowered.ok()?.program;
         accelerate_list_range(&mut program);
@@ -309,7 +308,8 @@ impl VmReplEngine {
         watch_trace::phase("watch-check", started, || Value::Null);
         let started = Instant::now();
         let entry = MemoryName::new(VIEW_MODULE, "it");
-        let mut lowered = lower::lower(&view.compilation, slice::from_ref(&entry), false)
+        let mut lowered = self
+            .lower_phrase(&view.compilation, slice::from_ref(&entry))
             .map_err(|err| format!("VM lowering failed: {err}"))?;
         accelerate_list_range(&mut lowered.program);
         watch_trace::phase("watch-lower", started, || Value::Null);

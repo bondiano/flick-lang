@@ -11,7 +11,6 @@ use flick_vm::session::{EvalOutcome, HandlerKind};
 use super::engine::{EngineResponse, notify_execution_start};
 use super::output::map_vm_outcome;
 use super::vm_engine::VmReplEngine;
-use crate::vm::lower;
 
 impl VmReplEngine {
     pub(super) fn install_handle(
@@ -36,7 +35,7 @@ impl VmReplEngine {
         if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
             return err_resp;
         }
-        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
+        let lowered = match self.lower_phrase(&compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -99,7 +98,7 @@ impl VmReplEngine {
         if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
             return err_resp;
         }
-        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
+        let lowered = match self.lower_phrase(&compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();

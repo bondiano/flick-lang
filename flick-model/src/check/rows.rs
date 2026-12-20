@@ -181,6 +181,9 @@ impl Checker<'_> {
             if self.pending.is_empty() {
                 break;
             }
+            // a deferred `Live` of a stage already runtime goes in first
+            self.settle_deferred_live()?;
+            self.grow_pending()?;
             for (a, _, _) in self.pending.clone() {
                 for v in &self.zonk_row(&a).vars {
                     if let Var::Meta(m) = v {

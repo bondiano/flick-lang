@@ -7,12 +7,12 @@ import Ref
 label : String -> String
 let label name = "[\{name}]"
 
-load : Ref Int -> String
+load : Ref Int ->{State} String
 let load loads =
   Ref.update loads (+ 1)
   "dev"
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{Host.Console, Async, State} Unit
 let main () =
   let loads = Ref.make 0
   let config = lazy { load loads }

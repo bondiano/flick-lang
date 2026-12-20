@@ -93,7 +93,7 @@ fn stash_round_trip_preserves_failed_phrases_and_skips_them_on_load() {
             is_command: false,
         },
     ];
-    let stashed = format_stash(&entries);
+    let stashed = format_stash(&[], &entries);
     assert!(stashed.contains("-- flick-repl-stash v2"));
     assert!(stashed.contains("-- failed:\n-- 1 + \"bad\""));
     assert!(stashed.contains("-- failed:\n-- :bogus"));
@@ -566,7 +566,7 @@ fn stash_round_trip_resists_delimiter_injection_in_multiline_strings() {
         succeeded: true,
         is_command: false,
     }];
-    let stashed = format_stash(&entries);
+    let stashed = format_stash(&[], &entries);
     let parsed = parse_stash(&stashed).expect("recognized stash header");
     assert_eq!(parsed, vec![tricky]);
 
@@ -968,7 +968,7 @@ fn stash_parse_skips_non_state_commands_and_keeps_state_commands() {
     })
     .collect();
 
-    let stashed = format_stash(&entries);
+    let stashed = format_stash(&[], &entries);
     let replayed = parse_stash(&stashed).expect("recognized stash header");
     assert_eq!(
         replayed,

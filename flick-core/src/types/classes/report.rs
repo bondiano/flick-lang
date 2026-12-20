@@ -2,6 +2,7 @@
 
 use std::mem;
 
+use super::capability::{capability_code, capability_of, class_name, is_capability_constraint};
 use super::solve::Outcome;
 use super::{Wanted, WantedSite, args_of, split};
 use crate::diagnostics::{Diagnostic, Severity, codes};
@@ -42,7 +43,8 @@ impl Checker<'_> {
                         || args_of(&constraint, Lang::Detached).is_some()
                         || args_of(&constraint, Lang::NoControl).is_some()
                         || args_of(&constraint, Lang::Dup).is_some()
-                        || args_of(&constraint, Lang::Discard).is_some() => {}
+                        || args_of(&constraint, Lang::Discard).is_some()
+                        || is_capability_constraint(&constraint) => {}
                 Outcome::Stuck => {
                     let shown = if matches!(constraint, Type::Forall { .. }) {
                         self.show_exact(&constraint)
@@ -121,7 +123,18 @@ impl Checker<'_> {
         if whole != shown {
             message = format!("{message}, needed for `{whole}`");
         }
-        let mut diagnostic = if reason.is_none() && !rigid {
+        let capability = capability_of(part);
+        let mut diagnostic = if let Some((class, arg)) = capability {
+            let message = match reason {
+                Some(reason) => format!(
+                    "`{}` is not `{}`: {reason}",
+                    self.show(arg),
+                    class_name(class)
+                ),
+                None => message,
+            };
+            Diagnostic::error(capability_code(class), message, span)
+        } else if reason.is_none() && !rigid {
             let candidates = self.candidates(part);
             Diagnostic::error(codes::C001, format!("{message}; {candidates}"), span)
         } else if args_of(constraint, Lang::Detached).is_some()

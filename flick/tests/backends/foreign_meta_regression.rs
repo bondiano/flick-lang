@@ -47,7 +47,7 @@ fn go_pack_and_doc_validate_foreign_adapter_words() {
     );
     let bad_source = concat!(
         "module Demo exposing (ping)\n",
-        "ping : Unit ->{} Unit\n",
+        "ping : Unit ->{IO} Unit\n",
         "foreign ping from \"./demo.mjs\" \"ping\"\n",
         "  arity 0\n",
         "  this\n",
@@ -111,7 +111,7 @@ fn go_pack_and_doc_validate_foreign_adapter_words() {
     // Fixing the binding lets both `flick pack` and `flick doc` succeed.
     let good_source = concat!(
         "module Demo exposing (ping)\n",
-        "ping : String ->{} Unit\n",
+        "ping : String ->{IO} Unit\n",
         "foreign ping from \"./demo.mjs\" \"ping\"\n",
         "  arity 1\n",
         "  this\n",
@@ -240,7 +240,7 @@ fn js_effect_prunes_inactive_go_control_handler_module() {
     );
     let active_js = concat!(
         "module ActiveJs exposing (call_it)\n",
-        "call_it : String ->{} Unit\n",
+        "call_it : String ->{IO} Unit\n",
         "foreign call_it from \"./m.mjs\" \"callIt\"\n",
         "  arity 1\n",
         "  this\n",
