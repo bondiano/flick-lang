@@ -114,8 +114,8 @@ pub use package::{
 #[cfg(feature = "native-project")]
 pub use program::{
     Entrypoint, PROGRAM_MANIFEST_DOMAIN, PROGRAM_MANIFEST_SCHEMA, ProgramBuild, ProgramClosure,
-    ProgramError, ProgramManifest, ProgramPlace, parse_root, publish_program, resolve_program,
-    root_text,
+    ProgramError, ProgramManifest, ProgramPlace, code_text, parse_code, parse_root,
+    publish_program, resolve_program, root_text,
 };
 #[cfg(feature = "native-project")]
 pub use provenance::{
