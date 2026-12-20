@@ -49,11 +49,24 @@ let opt_nested_step tag n =
   | Some None -> -1
   | None -> -2
 
+opt_fn_step : Bool -> (Int -> Int) -> Int
+let opt_fn_step ok f =
+  let o : Option (Int -> Int) = if ok then Some f else None
+  match o with
+  | Some g -> g 41
+  | None -> 0
+
 make_opt_int : Int -> Option Int
 let make_opt_int n = Some n
 
 make_opt_ref : Mark -> Option Mark
 let make_opt_ref m = Some m
+
+make_opt_fn : (Int -> Int) -> Option (Int -> Int)
+let make_opt_fn f = Some f
+
+make_inc : Unit -> (Int -> Int)
+let make_inc () = fun n -> n + 1
 
 make_mark : Int -> Mark
 let make_mark n = Mark n None
@@ -61,8 +74,9 @@ let make_mark n = Mark n None
 main : Unit ->{Host.Console} Unit
 let main () =
   let m = make_mark 7
-  let _ = (opt_int_step true 1, opt_bool_step true false, opt_ref_step true m, opt_nested_step 2 5)
-  let _ = (make_opt_int 3, make_opt_ref m)
+  let inc = make_inc ()
+  let _ = (opt_int_step true 1, opt_bool_step true false, opt_ref_step true m, opt_fn_step true inc, opt_nested_step 2 5)
+  let _ = (make_opt_int 3, make_opt_ref m, make_opt_fn inc)
   Platform.stdout_line "ok"
 "#;
 
@@ -80,6 +94,7 @@ var (
 	benchInt   = int32(41)
 	benchTag   = int32(2)
 	benchMark  = F_App__make_mark(nil, 41)
+	benchFn    = F_App__make_inc(nil)
 	benchSink  int32
 	benchValue flickrt.Value
 )
@@ -98,7 +113,12 @@ func TestCompiledTypedOptionZeroAllocs(t *testing.T) {
 	if allocs := testing.AllocsPerRun(1000, func() {
 		benchSink = F_App__opt_ref_step(nil, benchBool, benchMark)
 	}); allocs != 0 || benchSink != 42 {
-		t.Fatalf("compiled Option Mark (ref sentinel): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
+		t.Fatalf("compiled Option Mark (typed ADT pointer): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
+	}
+	if allocs := testing.AllocsPerRun(1000, func() {
+		benchSink = F_App__opt_fn_step(nil, benchBool, benchFn)
+	}); allocs != 0 || benchSink != 42 {
+		t.Fatalf("compiled Option (Int -> Int) (ref sentinel): got allocs=%v sink=%v, want 0 and 42", allocs, benchSink)
 	}
 	if allocs := testing.AllocsPerRun(1000, func() {
 		benchSink = F_App__opt_nested_step(nil, benchTag, benchInt)
@@ -112,13 +132,19 @@ func TestCompiledTypedOptionZeroAllocs(t *testing.T) {
 	if !flickrt.IsSome(benchValue) || flickrt.AsInt(flickrt.UnwrapSome(benchValue)) != 41 {
 		t.Fatalf("BoxOptInt round-trip mismatch: %#v", benchValue)
 	}
-	boxRefAllocs := testing.AllocsPerRun(1000, func() {
-		benchValue = flickrt.BoxOptRef(F_App__make_opt_ref(nil, benchMark))
+	boxAdtAllocs := testing.AllocsPerRun(1000, func() {
+		benchValue = flickrt.BoxOpt(F_App__make_opt_ref(nil, benchMark), Box_AR_App__Mark)
 	})
-	if !flickrt.IsSome(benchValue) || !flickrt.Same(flickrt.UnwrapSome(benchValue), benchMark) {
+	if !flickrt.IsSome(benchValue) || F_App__opt_ref_step(nil, true, As_AR_App__Mark(flickrt.UnwrapSome(benchValue))) != 42 {
+		t.Fatalf("BoxOpt Mark round-trip mismatch: %#v", benchValue)
+	}
+	boxRefAllocs := testing.AllocsPerRun(1000, func() {
+		benchValue = flickrt.BoxOptRef(F_App__make_opt_fn(nil, benchFn))
+	})
+	if !flickrt.IsSome(benchValue) || F_App__opt_fn_step(nil, true, flickrt.UnwrapSome(benchValue)) != 42 {
 		t.Fatalf("BoxOptRef round-trip mismatch: %#v", benchValue)
 	}
-	t.Logf("erased conversion allocs/op: BoxOptInt=%v BoxOptRef=%v", boxIntAllocs, boxRefAllocs)
+	t.Logf("erased conversion allocs/op: BoxOptInt=%v BoxOpt(Mark)=%v BoxOptRef=%v", boxIntAllocs, boxAdtAllocs, boxRefAllocs)
 }
 "#;
 

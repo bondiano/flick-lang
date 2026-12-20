@@ -18,7 +18,7 @@ use crate::types::classes::ownership::{
     binder_implicit_constraints, kind_supports_ownership, ownership_label,
 };
 use crate::types::classes::solve::Givens;
-use crate::types::env::{Form, TypeDef};
+use crate::types::env::{CapabilityContract, Form, TypeDef};
 use crate::types::gadt::scheme::built;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
@@ -116,7 +116,9 @@ impl Checker<'_> {
             return Verdict::too_large();
         }
         walk.seen.push((ty.clone(), class));
-        let verdict = match def.typing() {
+        let covered = (walk.covering.as_ref()).is_some_and(|(m, n)| m == module && n == name);
+        let form = if covered { &def.form } else { def.typing() };
+        let verdict = match form {
             Form::Adt { constructors, .. } => {
                 self.constructors_capability((module, constructors), ty, givens, walk, depth)
             }
@@ -339,7 +341,7 @@ impl Checker<'_> {
         depth: usize,
     ) -> Verdict {
         let class = walk.class;
-        let Some(contract) = (def.capabilities.iter()).find(|c| c.class == class.name()) else {
+        let Some(contract) = stronger_contract(def, class) else {
             return no_contract(shown, walk);
         };
         let mut stuck = false;
@@ -379,6 +381,20 @@ pub(super) fn kinded(kind: &Kind, count: usize) -> Vec<usize> {
         cur = rest;
     }
     out
+}
+
+/// The contract for `class`, or one for a class that implies it: a
+/// `DeepImmutable` or `Share` value is `Send`, and a `DeepImmutable` value
+/// that can be duplicated is `Share`.
+fn stronger_contract(def: &TypeDef, class: Lang) -> Option<&CapabilityContract> {
+    let implying: &[Lang] = match class {
+        Lang::Send => &[Lang::Send, Lang::Share, Lang::DeepImmutable],
+        Lang::Share => &[Lang::Share, Lang::DeepImmutable],
+        _ => &[Lang::DeepImmutable],
+    };
+    implying
+        .iter()
+        .find_map(|c| def.capabilities.iter().find(|k| k.class == c.name()))
 }
 
 /// A type whose module published no contract for the class of the walk.

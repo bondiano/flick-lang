@@ -4,6 +4,9 @@ module Cron exposing (..)
 
 import DateTime
 
+// Immutable on every target: Go keeps the sorted tables it builds while
+// parsing and never updates, JS Effect's cron, the VM a heap value.
+@capability DeepImmutable
 /// A parsed cron expression.
 type Cron
 

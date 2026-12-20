@@ -8,9 +8,16 @@ import Host
 import Layer
 import Result
 
+// Immutable on every target: Go keeps epoch milliseconds and its zone, JS
+// Effect's immutable date-times, the VM a heap value.
+@capability DeepImmutable
 /// An instant, in UTC or in a time zone.
 type DateTime
 
+// Immutable on every target: Go keeps a name or an offset with a
+// time.Location, which is safe for concurrent use; JS keeps Effect's zones,
+// the VM a heap value.
+@capability DeepImmutable
 /// A named zone (`Europe/Paris`) or a fixed offset from UTC.
 type TimeZone
 

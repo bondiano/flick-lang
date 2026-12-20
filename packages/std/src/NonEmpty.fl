@@ -31,6 +31,10 @@ module NonEmpty exposing (
 import NonEmpty.Support as Support
 import Std.Base exposing (Foldable, Semigroup, Traversable)
 
+// It is its list on every target, so it holds what a list of `a` holds.
+@capability Send when Send a
+@capability Share when Share a
+@capability DeepImmutable when DeepImmutable a
 /// A list with at least one element, represented as the list.
 type NonEmpty a
 
