@@ -68,6 +68,7 @@ pub struct PrepareOpts {
     pub dict_spec: bool,
     pub match_unpack: bool,
     pub switch_tag: bool,
+    pub tagged_sum_returns: bool,
 }
 
 impl Default for PrepareOpts {
@@ -96,6 +97,7 @@ impl PrepareOpts {
             dict_spec: true,
             match_unpack: true,
             switch_tag: true,
+            tagged_sum_returns: true,
         }
     }
 
@@ -118,6 +120,7 @@ impl PrepareOpts {
             dict_spec: false,
             match_unpack: false,
             switch_tag: false,
+            tagged_sum_returns: false,
         }
     }
 
