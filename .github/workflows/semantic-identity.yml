@@ -22,8 +22,11 @@ permissions:
   pull-requests: read
 
 # Replace superseded checks on main and PRs. Each release tag has its own ref.
+# A called workflow sees its caller's name and event, so the file prefix keeps
+# the workflows one caller runs apart, and the event keeps a nightly or a
+# dispatch from being replaced by a push to the same ref.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: semantic-identity-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
@@ -41,7 +44,6 @@ jobs:
       - name: Resolve semantic-identity scope
         id: scope
         env:
-          EVENT_NAME: ${{ github.event_name }}
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BEFORE_SHA: ${{ github.event.before }}
@@ -50,8 +52,10 @@ jobs:
           HAS_FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
         run: |
           mode="auto"
-          if [ "$EVENT_NAME" = "workflow_call" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            mode="${INPUT_MODE:-full}"
+          # inputs.mode is set only by workflow_dispatch and by a caller; in a
+          # called workflow github.event_name is the caller's event, never workflow_call
+          if [ -n "$INPUT_MODE" ]; then
+            mode="$INPUT_MODE"
           elif [ "$HAS_FULL_LABEL" = "true" ]; then
             mode="full"
           fi
