@@ -12,13 +12,13 @@ use crate::value::KernelValue;
 
 /// Reserves a pool of slots filled with one element, or `None` with nothing
 /// changed. `args` are the arena, alignment times eight plus element code,
-/// elements per slot, slots and the element.
+/// the pair of elements per slot and slots, and the element.
 pub fn make<H: ArenaBlockHeap>(heap: &mut H, execution: usize, args: &[H::Val]) -> Outcome<H::Val> {
     let spec = size(&args[1]).map_err(Err)?;
     let (align, code) = (spec / 8, u8::try_from(spec % 8).expect("below eight"));
-    let elements = size(&args[2]).map_err(Err)?;
-    let slots = size(&args[3]).map_err(Err)?;
-    let bits = heap.k_element_bits(code, &args[4]).map_err(Err)?;
+    let elements = size(&heap.k_project(&args[2], 0).map_err(Err)?).map_err(Err)?;
+    let slots = size(&heap.k_project(&args[2], 1).map_err(Err)?).map_err(Err)?;
+    let bits = heap.k_element_bits(code, &args[3]).map_err(Err)?;
     let block = heap.k_arena_block(execution, &args[0])?;
     let Some(first) = block.reserve_pool(align, code, elements, slots) else {
         return heap.k_construct_option(None).map_err(Err);

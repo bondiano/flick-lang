@@ -246,8 +246,7 @@ impl ArenaIntrinsic {
             | Self::PoolRelease => 1,
             Self::MakeIn | Self::Place | Self::Read => 2,
             Self::Write => 3,
-            Self::BufferIn => 4,
-            Self::PoolMake => 5,
+            Self::BufferIn | Self::PoolMake => 4,
         }
     }
 }

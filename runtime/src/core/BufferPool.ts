@@ -50,10 +50,12 @@ export class BufferPool {
 }
 
 /**
- * `count` slots of `elements` elements in `arena`, after a slot record for the
- * pool. Either every slot fits what remains of the budget or nothing changes.
+ * The slots `shape` names in `arena`, after a slot record for the pool: the
+ * pair of the elements of a slot and the number of slots. Either every slot
+ * fits what remains of the budget or nothing changes.
  */
-export const bufferPoolMake = (arena: PlacedArena, spec: number, elements: number, count: number, fill: unknown): Option<BufferPool> => {
+export const bufferPoolMake = (arena: PlacedArena, spec: number, shape: readonly [number, number], fill: unknown): Option<BufferPool> => {
+  const [elements, count] = shape;
   const align = Math.floor(spec / 8);
   const width = WIDTHS[spec % 8];
   if (width === undefined || align < width || (align & (align - 1)) !== 0) return none;

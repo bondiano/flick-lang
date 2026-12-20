@@ -17,12 +17,14 @@ type bufferPool struct {
 	owners []*Owner
 }
 
-// BufferPoolMake reserves a slot record for the pool and count slots of n
-// elements after it, filled with fill. Either every slot fits what remains
-// of the budget or nothing changes and it returns None.
-func BufferPoolMake(arena, spec, elements, count, fill Value) Value {
+// BufferPoolMake reserves a slot record for the pool and, after it, the
+// slots shape names: the pair of the elements of a slot and the number of
+// slots, filled with fill. Either every slot fits what remains of the budget
+// or nothing changes and it returns None.
+func BufferPoolMake(arena, spec, shape, fill Value) Value {
 	a := arena.(*placedArena)
-	s, n, k := int(spec.(int32)), int(elements.(int32)), int(count.(int32))
+	pair := shape.([]Value)
+	s, n, k := int(spec.(int32)), int(pair[0].(int32)), int(pair[1].(int32))
 	align, code := s/8, s%8
 	if code >= len(arenaWidths) || align < arenaWidths[code] || align&(align-1) != 0 || n < 0 || k < 1 {
 		return None

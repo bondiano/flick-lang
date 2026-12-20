@@ -57,6 +57,15 @@ def storeTagged (s : State) (f : Frame) (rest : List Frame) (binding : Local)
   let (h, v) := s.heap.alloc (.tagged tag fields.length fields none)
   storeTop { s with heap := h } f rest binding v
 
+/-- The two integers of a pair, held inline or on the heap. -/
+def pairInts (h : Heap) : Val → Option (Int × Int)
+  | .agg _ _ [.int a, .int b] => some (a, b)
+  | .obj id =>
+      match h.get id with
+      | some ⟨_, .tagged _ _ [.int a, .int b] _⟩ => some (a, b)
+      | _ => none
+  | _ => none
+
 /-- Continues with the block of live arena `aid`. -/
 def withBlock (s : State) (vals : List Val) (aid : ArenaId)
     (k : OwnerRecord → ArenaRecord → ArenaBlock Val → State) : State :=
@@ -141,19 +150,23 @@ def arenaNext (s : State) (f : Frame) (rest : List Frame) (binding : Local)
         let held := xs.foldl (fun h x => h.dupVal dropFuelConst x) s.heap
         let (h, v) := held.alloc (.tagged 0 xs.length xs none)
         ret { s with heap := h } v
-  | .poolMake, [.arena aid, .int spec, .int count, .int slots, fill] =>
+  | .poolMake, [.arena aid, .int spec, shape, fill] =>
+      match pairInts s.heap shape with
+      | none => arenaFault s vals
+      | some (count, slots) =>
       withBlock s vals aid fun o ar blk =>
         if spec < 0 ∨ count < 0 ∨ slots < 0 then arenaFault s vals
         else
+          let h0 := s.heap.dropVal dropFuelConst shape
           match blk.reservePool (spec.toNat / 8) (spec.toNat % 8) count.toNat slots.toNat fill with
           | some (blk', first) =>
               let held := (List.replicate (count.toNat * slots.toNat) fill).foldl
-                (fun h x => h.dupVal dropFuelConst x) s.heap
+                (fun h x => h.dupVal dropFuelConst x) h0
               let s1 := { s.setArena o { ar with block := some blk' } with
                 heap := held.dropVal dropFuelConst fill }
               storeTagged s1 f rest binding 1 [.arenaView aid first]
           | none =>
-              storeTagged { s with heap := s.heap.dropVal dropFuelConst fill } f rest binding 0 []
+              storeTagged { s with heap := h0.dropVal dropFuelConst fill } f rest binding 0 []
   | .poolFree, [.arenaView aid first] =>
       withBlock s vals aid fun _ _ blk =>
         match blk.poolFree first with

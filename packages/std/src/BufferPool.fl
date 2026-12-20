@@ -36,11 +36,13 @@ type Pool (s : Region) m (n : Nat) a
 /// location `m`.
 opaque type BufferPool (s : Region) m (n : Nat) a = BufferPool (Pool s m n a) Int
 
+@lang buffer_lease
 /// Exclusive use of one slot, held by the scope of region `t`. A lease must
 /// be released or handed on; the scope reclaims it when it closes without
 /// one, as when it is cancelled.
 linear type Lease (t : Region) m (n : Nat) a
 
+@lang buffer_slot
 /// The elements of a leased slot during a `borrow` of region `u`.
 type Slot (u : Region) (n : Nat) a
 
@@ -48,9 +50,11 @@ type Slot (u : Region) (n : Nat) a
 type Exhausted = Exhausted
   deriving Show
 
-reserve_pool : Placed s m -> Int -> Int -> Int -> a ->{State, Scope s} Option (Pool s m n a)
+// `spec` is the alignment times eight plus the element code, and `shape` is
+// the elements of a slot and the number of slots.
+reserve_pool : Placed s m -> Int -> (Int, Int) -> a ->{State, Scope s} Option (Pool s m n a)
 foreign reserve_pool from "flick:rt" "bufferPoolMake"
-  arity 5
+  arity 4
   retention call
 
 /// Reserves `count` slots of `layout` in the arena, all filled with `fill`.
@@ -75,25 +79,27 @@ let make_in arena layout count fill =
       || count > (Int.max_value - Arena.slot_bytes) / (align + n * w + Arena.slot_bytes) then
       Err Arena.Overflow
     else
-      match reserve_pool arena (align * 8 + Arena.code layout.element) n count fill with
+      match reserve_pool arena (align * 8 + Arena.code layout.element) (n, count) fill with
       | Some pool -> Ok (BufferPool pool count)
       | None ->
-        let requested = cost (Arena.offset arena) align (n * w) count Arena.slot_bytes
+        let requested = cost align (n * w) (Arena.offset arena) count
         Err (Arena.Exhausted { requested; remaining = Arena.remaining arena })
 
 // The bytes needed to move `at` up to a multiple of the power of two `align`.
 padding : Int -> Int -> Int
 let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align - 1)
 
-// The bytes `count` more slots of `payload` bytes cost from offset `at`,
-// added to `total`.
-cost : Int -> Int -> Int -> Int -> Int -> Int
-let rec cost at align payload count total =
-  if count == 0 then
-    total
-  else
-    let pad = padding at align
-    cost (at + pad + payload) align payload (count - 1) (total + pad + payload + Arena.slot_bytes)
+// The bytes a pool record and `count` slots of `payload` bytes cost from
+// offset `from_at`.
+cost : Int -> Int -> Int -> Int -> Int
+let cost align payload from_at count =
+  let rec go at left total =
+    if left == 0 then
+      total
+    else
+      let pad = padding at align
+      go (at + pad + payload) (left - 1) (total + pad + payload + Arena.slot_bytes)
+  go from_at count Arena.slot_bytes
 
 /// The number of slots.
 slots : BufferPool s m n a -> Int
