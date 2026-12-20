@@ -16,7 +16,7 @@ quantified constraints held by GADT constructors.
 | Named parameters & as-patterns | #2278 / #2280 | `54` | `0.29.0` | `[0.29.0, 0.30.0)` | `.iface` v54 adds optional `param_name` on `fun` arrows (excluded from fingerprints); IR `0.29.0` adds `Pat::As(Box<Pat>, String)` so older readers fail closed by version. |
 | Unified effects & contravariant stage lifts | #2279 | `55` | `0.30.0` | `[0.30.0, 0.31.0)` | `.iface` v55 adds sealed `Alloc`/`State`/`IO` impurity hierarchy and `ServiceImplIn` with unified pure/empty-row arrows; IR `0.30.0` adds contravariant `param: Option<Box<Lift>>` on `Lift::Stage`. |
 | Budgeted arenas | #2036 | `55` | `0.31.0` | `[0.31.0, 0.32.0)` | IR `0.31.0` adds `Intrinsic::Arena` (`ArenaIntrinsic`) for budgeted arenas and their buffers, so older readers are refused by version rather than misreading an unknown intrinsic; `.iface` is unchanged. |
-| Buffer pools | #2037 | `55` | `0.32.0` | `[0.32.0, 0.33.0)` | IR `0.32.0` adds the buffer pool arena intrinsics, the pool slot storage operations and the `buffer_lease`/`buffer_slot` lang items, so older readers are refused by version; `.iface` is unchanged. |
+| Buffer pools | #2037 | `55` | `0.32.0` | `[0.32.0, 0.33.0)` | IR `0.32.0` adds the buffer pool arena intrinsics and the pool slot storage operations, so older readers are refused by version; `.iface` is unchanged. |
 
 ## Fixture Matrix
 
