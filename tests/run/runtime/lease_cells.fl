@@ -1,0 +1,31 @@
+// `ScopedRef.use` lends a cell its release still writes: the callback reads
+// it, and what leaves the callback is a copy the release does not change.
+module App.Main exposing (main)
+
+import Host
+import Ref
+import Resource
+import ScopedRef
+
+say : String ->{IO} Unit
+let say = Host.raw_stdout_line
+
+/// A cell holding `n`, which its release sets to `-1`.
+cell : Int ->{IO, Scope s} (Ref Int)^{s}
+let cell n =
+  Resource.acquire_release
+    (task { Ref.make n })
+    (fun c ->
+      Ref.set c (-1)
+      say ("release " ++ show n))
+
+main : Unit ->{IO, Async} Unit
+let main () =
+  scope s {
+    let r = ScopedRef.from_acquire (task { cell 1 })
+    let first = ScopedRef.use r (Ref.get _)
+    let label = ScopedRef.use r (fun c -> "cell " ++ show (Ref.get c))
+    ScopedRef.set (task { cell 2 }) r
+    let second = ScopedRef.use r (Ref.get _)
+    say (show first ++ ", " ++ label ++ ", " ++ show second)
+  }

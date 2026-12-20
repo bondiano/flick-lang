@@ -203,7 +203,7 @@ impl Checker<'_> {
                 }
                 match self.resolve(t) {
                     Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => {
-                        bounded.push((v, c.clone()))
+                        bounded.push((v, c.clone()));
                     }
                     _ if self.holds_nothing(t) => {}
                     _ => {

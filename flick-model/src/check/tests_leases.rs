@@ -68,8 +68,8 @@ fn check(body: &Term, vars: &[&str], signature: Type) -> Result<(), TypeError> {
     Checker::new(&decls()).check_top(body, &Scheme::new(vars, signature))
 }
 
-fn leaked(body: Term, vars: &[&str], signature: Type) {
-    let error = check(&body, vars, signature).expect_err("the lease left its callback");
+fn leaked(body: &Term, vars: &[&str], signature: Type) {
+    let error = check(body, vars, signature).expect_err("the lease left its callback");
     assert_eq!(error.rule, "≤-Cap", "{error}");
 }
 
@@ -79,7 +79,7 @@ fn a_closure_cannot_keep_a_lease() {
     let callback = Term::lam("x", Term::lam("_", x()));
     let body = Term::lam("y", call("lease", vec![y(), callback]));
     leaked(
-        body,
+        &body,
         &["a"],
         Type::fun(var("a"), Stage::Pure, thunk(var("a"))),
     );
@@ -91,7 +91,7 @@ fn data_cannot_keep_a_lease() {
     let callback = Term::lam("x", Term::List(vec![x()].into()));
     let body = Term::lam("y", call("lease", vec![y(), callback]));
     let list = Type::app(Type::con("Prelude", "List"), var("a"));
-    leaked(body, &["a"], Type::fun(var("a"), Stage::Pure, list));
+    leaked(&body, &["a"], Type::fun(var("a"), Stage::Pure, list));
 }
 
 /// `lease 1 (fun x -> x)`: a scalar is a copy no release can change, which
@@ -109,7 +109,7 @@ fn a_lease_of_a_scalar_may_be_returned() {
 fn a_lease_of_a_cell_cannot_be_returned() {
     let body = Term::lam("y", call("lease", vec![y(), Term::lam("x", x())]));
     let cell = Type::Ref(Rc::new(int()));
-    leaked(body, &[], Type::fun(cell.clone(), Stage::Pure, cell));
+    leaked(&body, &[], Type::fun(cell.clone(), Stage::Pure, cell));
 }
 
 /// `fun y -> lease y (fun x -> observe x)` and `lease 1 (fun x -> 0)`: the

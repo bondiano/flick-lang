@@ -1,0 +1,50 @@
+// A callback's own region lends it a value: whatever it does with the
+// value, the value cannot leave the callback and outlive its release, and
+// a value a region bounds keeps its bound in generic code.
+module App.LeaseEscape exposing (..)
+
+import Ref
+import ScopedRef exposing (ScopedRef)
+
+keep : a -> a
+let keep x = x
+
+returned : ScopedRef s (Ref Int) ->{IO} Ref Int
+let returned r = ScopedRef.use r identity
+//                               ^^^^^^^^ FLICK-T007 found `Ref Int -> Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+wrapped : ScopedRef s (Ref Int) ->{IO} Option (Ref Int)
+let wrapped r = ScopedRef.use r Some
+//                              ^^^^ FLICK-T007 found `Ref Int -> Option (Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+named : ScopedRef s (Ref Int) ->{IO} Ref Int
+let named r = ScopedRef.use r keep
+//                            ^^^^ FLICK-T007 the type variable `t` would escape the scope of its `forall`
+
+generic : ScopedRef s a ->{IO} a
+let generic r = ScopedRef.use r identity
+//                              ^^^^^^^^ FLICK-T007 found `a -> a`: the type variable `t` would escape the scope of its `forall`
+
+thunk : ScopedRef s (Ref Int) ->{IO} (Unit -> Ref Int)
+let thunk r = ScopedRef.use r (fun x -> fun () -> x)
+//                                      ^^^^^^^^^^^ FLICK-T007 found `Unit -> Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+thunks : ScopedRef s (Ref Int) ->{IO} List (Unit -> Ref Int)
+let thunks r = ScopedRef.use r (fun x -> [fun () -> x])
+//                                       ^^^^^^^^^^^^^ FLICK-T007 found `List (Unit -> Ref Int)`: the type variable `t` would escape the scope of its `forall`
+
+reader : ScopedRef s (Ref Int) ->{IO} (Unit ->{IO} Int)
+let reader r = ScopedRef.use r (fun x -> fun () -> Ref.get x)
+//                                                 ^^^^^^^^^ FLICK-G002 this uses `t`, which the type of this function does not keep live
+
+bound : ScopedRef s (Ref Int) ->{IO} Ref Int
+let bound r =
+  use x <- ScopedRef.use r
+  x
+//^ FLICK-T007 found `Ref Int`: the type variable `t` would escape the scope of its `forall`
+
+type Handle (s : Region) = Handle Int
+
+unbounded : Handle s -> a^{s} -> a
+let unbounded _ x = x
+//                  ^ FLICK-G001 this value holds `s`, but the expected type `a` holds no captures

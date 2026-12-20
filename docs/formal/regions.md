@@ -169,6 +169,10 @@ bound on a variable:     ⌈α^{≤C}⌉ = {α^{≤C}}
 - in `X`, the atom `α^{≤C}` admits only `α`: `C` may be wider than `⌈υ⌉`;
 - in the other judgments (§2.4, §2.5) `α^{≤C}` reads as `C`; this is not weaker.
 
+**Region bounds.** `α ∈ X` discharges a bound of capture rows only. A bound whose `C` names a region, a variable or atom of kind Region, holds it: `K ⊆ X` with `α^{≤C}` in `K` needs `C ⊆ X`, and in `X` the atom admits `α` and `C`. Generic code may otherwise drop the bound from a value that uses the region's resource, and the variable may later stand for a type that shows no region, such as `Ref Int` ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)). This is about a bound on the variable itself. A bound on data or a function still bounds each variable inside it with `α ∈ X`. That covers a field projected from bounded data and the result of a bounded function, as their values were checked where they were made.
+
+**Leases.** The region `t` of the `∀` of a parameter, when it bounds that parameter (`(∀t. a^{t} → b)`, as `ScopedRef.use` lends its value), makes the value a lease. A lease holds `t` whatever its type, unless the type holds nothing: a scalar, or data of such types without hidden storage, is a copy no release changes.
+
 Lean: `α^{≤C}` is the variable `α` under the fact `Outlives α C` (`Facts.bnd`), and `Outl Θ K (.caps X)` is `K ⊆ X` up to the facts (`Outl.caps_iff`). Facts are not chained (`formal/README.md`), so the atom fits into `X` if `α ∈ X` or `X` is `C` itself; (Inst) asks no more, as it compares an instance with the instance of its bound.
 
 Why service rows are excluded from ⌈·⌉: a value of type `Eff r e τ`, `τ₁ →R⟨r;e⟩ τ₂` or `Layer ri e ro` is used only through `await`, application or `provide`, and these add `r` (`ri`) to the stage of the user. A region from the row, for example `Scope s`, appears in the type of every place where the value runs; an unused value reaches nothing.
@@ -204,7 +208,7 @@ and likewise for `Eff r ε τ`. A qualifier may move into the runtime row of a s
 - what a function position's type shows, and what a value bound's type shows (`a` of `List a`), counts as visible, not held;
 - inside `Ref` types are compared by `≡` together with their qualifiers, mutable storage is invariant (`FLICK-T003`); inside lists and other data they are compared by the variance of each parameter ([§2.2.1](#221-variance-of-data-arguments)); a record is immutable and compares field by field, covariantly, with the same labels: `{ℓ : τ, … | ρ} ≤ {ℓ : τ', … | ρ'}` when `τ ≤ τ'` for each field and the tails compare likewise, keeping what it reaches (Lean: `LeLive.rcons`, `Live/Mode.lean`);
 - the hidden row of data with hidden storage is one of its arguments, and subtyping may only widen it: `(T C ā) ≤ (T C' ā)` when `C ⊆ C'`, the other arguments by `≡` (Lean: `LeLive.hide`, its condition `Sig.hidden_ok`; `Formal/Widen.lean`). Data with a smaller row passes where a larger one is expected, never the reverse, as for the qualifier of a function. Only the row the reading of §1.4 adds widens, and only while it is covariant: a well-formed signature has it in the fields only as the qualifier of a stored function or computation, or as the hidden row of stored data, at the top of a field, never under `Ref`, inside an argument of another type, in a contravariant position, or fixed by the result of a GADT constructor. A capture row a declaration names (`type K (c : CaptureRow)`) is invariant ([a capture row a declaration names is invariant](#a-capture-row-a-declaration-names-is-invariant)). Data inside an argument of another type (`List (G s a)`) follows the variance of that parameter ([§2.2.1](#221-variance-of-data-arguments)); a region another argument shows does not stand in for it: `(G (File s) a)^{s}` is no `G (File s) a`, because code generic in that argument no longer sees the region, and the use the row records would be lost ([the hidden row of data is not what its arguments show](#the-hidden-row-of-data-is-not-what-its-arguments-show));
-- `α^{≤C} ≤ α` and `α ≤ α^{≤C}` by §2.1: both reach `⌈υ⌉`. Hence `Option (a^{≤v}, b^{≤w}) ≡ Option (a, b)` ([bounded variable atoms](#a-bounded-variable-reaches-what-the-variable-reaches)).
+- `α^{≤C} ≤ α` and `α ≤ α^{≤C}` by §2.1 when `C` names no region: both reach `⌈υ⌉`. Hence `Option (a^{≤v}, b^{≤w}) ≡ Option (a, b)` ([bounded variable atoms](#a-bounded-variable-reaches-what-the-variable-reaches)). A region bound holds its region, so `a^{≤s}` is no `a` ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)).
 
 Checker:
 
@@ -729,7 +733,7 @@ let early () =
   - runtime: `packages/effect-ts/src/effect/lease.ts` keeps a lease count, and replacement, refresh or eviction release the previous value after the last lease ends; `ScopedRef` and `Resource` are Flick's own, not Effect's;
   - the name of a top-level function passed at a higher-rank type holds nothing (`infer.rs` `names_top_level`): `Resource.use res ping` passes just like `fun c -> ping c`.
 
-  A value of a type that names its region (`File t`) cannot be stored this way: `t` would escape the `forall`. Fixtures: `tests/check/fail/regions/leases.fl`, `tests/check/pass/regions/leases.fl`, e2e `tests/run/runtime/leases.fl`.
+  A value of a type that names its region (`File t`) cannot be stored this way: `t` would escape the `forall`. Nor can a value whose type shows no region, unless it holds nothing ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)). Fixtures: `tests/check/fail/regions/leases.fl`, `tests/check/pass/regions/leases.fl`, e2e `tests/run/runtime/leases.fl`.
 
 ### Service implementations hold no captures
 
@@ -893,7 +897,25 @@ Divergence: the document did not say how the bound `α^{≤C}` relates to the at
 
 - Symptom: in `tests/run/codegen/do_notation.fl` `pair_optional`, the value `Option (a^{≤v₁}, b^{≤v₂})` is checked against `Option (a, b)`. By the earlier §2.1, `⌈a^{≤v}⌉ = {v}` while `⌈a⌉ = {a}`, so (≤-Cap) fails; the same for `carry` and `shadowed` in `applicative_do.fl`. The checker accepts them.
 - Incompleteness: the document did not connect variable atoms `α` (§1.2) with the value bounds that substitution (Inst) checks only at the call site. The model compared only regions in obligations and merely grew capture row variables for `Outlives`. This suffices for T4 as long as generic code does not hide a type variable.
-- Resolution, document and model. §2.1: `⌈α^{≤C}⌉ = {α^{≤C}}`, the atom `α` with the fact "no wider than `C`"; it fits into a set containing `α` or `C`, and in an admitting set it gives only `α`. Then `a^{≤v} ≡ a` (§2.2), and `pair_optional`, `carry`, `shadowed` derive. The model (`flick-model/src/check/regions/mod.rs` `reach_bounded`, `solve.rs` `excess`) keeps the atom together with its bound and also compares atoms `α` in obligations: a type variable that generic code hides behind a qualifier is `FLICK-G001`, like a region. The corpus `tests/run/model.txt` and the model properties (`just model`) show no divergence from the checker.
+- Resolution, document and model. §2.1: `⌈α^{≤C}⌉ = {α^{≤C}}`, the atom `α` with the fact "no wider than `C`"; it fits into a set containing `α` or `C`, and in an admitting set it gives only `α`. Then `a^{≤v} ≡ a` (§2.2), and `pair_optional`, `carry`, `shadowed` derive. A bound that names a region is the exception ([a region bound holds its region in generic code](#a-region-bound-holds-its-region-in-generic-code)). The model (`flick-model/src/check/regions/mod.rs` `reach_bounded`, `solve.rs` `excess`) keeps the atom together with its bound and also compares atoms `α` in obligations: a type variable that generic code hides behind a qualifier is `FLICK-G001`, like a region. The corpus `tests/run/model.txt` and the model properties (`just model`) show no divergence from the checker.
+
+### A region bound holds its region in generic code
+
+Divergence: `α ∈ X` discharged every bound `α^{≤C}` (§2.1), including one by a region.
+
+```flick
+leak : ScopedRef s (Ref Int) ->{IO} Option (Ref Int)
+let leak r = ScopedRef.use r Some
+```
+
+- Symptom: accepted (#2376), as were `ScopedRef.use r identity` and `ScopedRef.use r (fun x -> fun () -> x)`. On go, the VM and js the cell read `-1` after `ScopedRef.set` released it.
+- Cause: the callback's parameter is `a^{t}`, a value bounded by the callback's own region. `Some : a^c -> Option a` shows `a`, so `α ∈ X` took the value without its bound, and `t` never reached the result. Once `a` is known to be `Ref Int`, a bound on a type that is not a variable says nothing either (simplification 15 of `formal/README.md`).
+- Resolution, document, model and checker:
+  - §2.1: a bound that names a region holds it, and a lease holds its region whatever its type unless the type holds nothing. A bound of capture rows keeps `α ∈ X`, as does a variable inside bounded data or a bounded function.
+  - Model: `regions/mod.rs` `reach_into` holds a region bound on a variable and a lease (`names_region`, `names_lease`), and `note_leases`, called by `check_qualified_forall`, records the region of a parameter's `∀` that bounds its parameter.
+  - Checker: `regions/bounds.rs` `subsume_bound_at` holds a region bound on a variable and a lease, and a position not known yet takes a lease with its bound; `note_leases` (from `check_forall`) records the leases; `result_bound` keeps only leases on a bounded function's result of a rigid type variable, as the model bounds the variables inside a function; `regions/captures.rs` `collect_unfolded` keeps a lease on data that holds nothing else.
+  - Lean: the lease as a type of the core and its theorems are #2376's remaining part; until then the core reads a bound on a type that is not a variable as simplification 15 does.
+- Fixtures: `tests/check/fail/regions/lease_escape.fl`, `tests/check/pass/regions/lease_copies.fl`, e2e `tests/run/runtime/lease_cells.fl`, the model's `tests/model/lease_escape.rs` and `check/tests_leases.rs`.
 
 ### Value bounds in the core
 

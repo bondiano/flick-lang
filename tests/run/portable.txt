@@ -322,6 +322,7 @@ stdlib/effect/tracer
 stdlib/effect/observe
 stdlib/observability/prometheus
 runtime/lazy_abort_and_defect
+runtime/lease_cells
 runtime/leases
 stdlib/effect/cache
 stdlib/effect/request
