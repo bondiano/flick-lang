@@ -82,18 +82,18 @@ fn a_constructor_with_fields_of_the_program_has_a_go_type_of_its_own() {
         found.map(|(_, go)| go.as_str()).expect(name)
     };
     let (go, types) = (file("m_App.go"), file("own_types.go"));
-    // the type is the tag: Go tells the constructor, and scalar fields stay unboxed
-    assert!(go.contains("if Is_T_App__Rect(l_shape) {"), "{go}");
-    assert!(
-        go.contains("var l_h float64 = l_shape.(*T_App__Rect).f1"),
-        "{go}"
-    );
+    // the type is the tag: Go type-switch binds once, and scalar fields stay unboxed
+    assert!(go.contains("switch t1 := l_shape.(type) {"), "{go}");
+    assert!(go.contains("case *T_App__Rect:"), "{go}");
+    assert!(go.contains("var l_h float64 = t1.f1"), "{go}");
+    assert!(!go.contains("Is_T_App__Rect(l_shape)"), "{go}");
+    assert!(!go.contains("l_shape.(*T_App__Rect)"), "{go}");
     assert!(
         go.contains("New_T_App__Rect(float64(2e0), float64(3e0))"),
         "{go}"
     );
     // one without fields has a zero-size Go type of its own: no string comparison
-    assert!(go.contains("if Is_T_App__Dot(l_shape) {"), "{go}");
+    assert!(go.contains("case T_App__Dot:"), "{go}");
     assert!(!go.contains("flickrt.IsData("), "{go}");
     // a constructor of a built-in type is made by the runtime too: it stays as it was
     assert!(go.contains("flickrt.NewData(\"Some\", "), "{go}");
@@ -191,9 +191,11 @@ fn a_record_under_a_constructor_lies_in_its_value() {
     assert!(!go.contains("flickrt.With("), "{go}");
     assert!(!go.contains("flickrt.FieldAt("), "{go}");
     assert!(!go.contains("flickrt.Field("), "{go}");
-    // Pattern matching reads directly through `.rec.f0` and `.rec.f2` as `int32`.
-    assert!(go.contains("l_shape.(*T_App__Box).rec.f0"), "{go}");
-    assert!(go.contains("l_shape.(*T_App__Box).rec.f2"), "{go}");
+    // Pattern matching reads directly through the type-switch var's `.rec.f0` and `.rec.f2` as `int32`.
+    assert!(go.contains("switch t1 := l_shape.(type) {"), "{go}");
+    assert!(go.contains("t1.rec.f0"), "{go}");
+    assert!(go.contains("t1.rec.f2"), "{go}");
+    assert!(!go.contains("l_shape.(*T_App__Box)"), "{go}");
     assert!(go.contains("var l_box R_h_name_w_"), "{go}");
     // Passing an existing typed record calls `New_T_App__Box(l_r)` directly by value.
     assert!(go.contains("New_T_App__Box(l_r)"), "{go}");
@@ -280,9 +282,11 @@ fn a_payload_free_constructor_has_a_zero_size_go_type_and_no_string_comparison()
         adts.contains("return flickrt.Value(T_App__Leaf{})"),
         "{adts}"
     );
-    // Erased constructor uses T{} as flickrt.Value and Is_T_*, not flickrt.Nullary / IsData.
+    // Erased constructor uses T{} as flickrt.Value and type-switch (without an unused binding),
+    // not flickrt.Nullary / IsData.
     assert!(go.contains("flickrt.Value(T_App__EEmpty{})"), "{go}");
-    assert!(go.contains("Is_T_App__EEmpty(l_e)"), "{go}");
+    assert!(go.contains("switch l_e.(type) {"), "{go}");
+    assert!(go.contains("case T_App__EEmpty:"), "{go}");
     assert!(!go.contains("flickrt.Nullary(\"Leaf#"), "{go}");
     assert!(!go.contains("flickrt.Nullary(\"EEmpty#"), "{go}");
     assert!(!go.contains("flickrt.IsData("), "{go}");

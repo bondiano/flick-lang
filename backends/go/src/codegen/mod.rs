@@ -30,6 +30,8 @@ mod const_inline;
 mod cost;
 mod decide;
 mod decide_place;
+mod decide_switch;
+mod decide_tree;
 mod derive_ops;
 mod direct;
 mod effects;
