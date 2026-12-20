@@ -72,10 +72,15 @@ pub(crate) fn artifacts(
         let mut built = Vec::with_capacity(output.entries.len());
         for (entry_name, entry_module) in &output.entries {
             let entry = MemoryName::new(entry_module, "main");
+            let mut roots = vec![entry.clone()];
+            // a pinned image also holds the values `run --code` may call
+            if output.options.get("store").is_some() {
+                roots.extend(exported_values(compilation, Some(entry_module)));
+            }
             match emit_one(
                 compilation,
                 &interfaces,
-                slice::from_ref(&entry),
+                &roots,
                 Some(entry.clone()),
                 output.release,
                 &format!("{entry_name}.fvm"),
@@ -270,8 +275,15 @@ fn library_image_stem(project: Option<&Project>, compilation: &Compilation) -> S
 }
 
 pub(super) fn library_roots(compilation: &Compilation) -> Vec<MemoryName> {
+    exported_values(compilation, None)
+}
+
+/// The values `module` defines and exports, or every compiled module when `None`.
+pub(super) fn exported_values(compilation: &Compilation, module: Option<&str>) -> Vec<MemoryName> {
     let mut roots = Vec::new();
-    for module in &compilation.modules {
+    let modules = (compilation.modules.iter())
+        .filter(|compiled| module.is_none_or(|name| compiled.name == name));
+    for module in modules {
         for export in &module.interface.exports {
             if export.entity.namespace == Namespace::Value
                 && export.entity.module == module.name

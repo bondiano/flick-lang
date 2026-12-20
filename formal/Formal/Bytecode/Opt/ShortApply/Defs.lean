@@ -68,7 +68,7 @@ def isPreShortApply : BInstr → Bool
   | .tryCall .. | .performUnitMemo ..
   | .callDirect .. | .tailCallDirect .. | .returnMulti ..
   | .listGetBranch .. | .stringCharCodeAtBranch .. | .compareOrdBranch ..
-  | .seqNextBranch .. | .switchTag .. => false
+  | .seqNextBranch .. | .hamtGetBranch .. | .switchTag .. => false
   | _ => true
 
 /-- Eligible image for `inlineShortApplies`: unique function IDs and no prior Commit-3 ops. -/

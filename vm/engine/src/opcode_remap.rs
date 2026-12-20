@@ -359,6 +359,21 @@ impl Instr {
                     none_pc: mp(*none_pc),
                     fallback_pc: mp(*fallback_pc),
                 },
+                Self::HamtGetBranch {
+                    dst,
+                    key,
+                    map,
+                    some_pc,
+                    none_pc,
+                    fallback_pc,
+                } => Self::HamtGetBranch {
+                    dst: dst.map(ms),
+                    key: ms(*key),
+                    map: ms(*map),
+                    some_pc: mp(*some_pc),
+                    none_pc: mp(*none_pc),
+                    fallback_pc: mp(*fallback_pc),
+                },
                 Self::SwitchTag(op) => Self::SwitchTag(Box::new(super::opcode::SwitchTagOp {
                     object: ms(op.object),
                     arms: op

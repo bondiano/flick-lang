@@ -377,6 +377,7 @@ impl Machine<'_, '_> {
             | Instr::StringCharCodeAtBranch { .. }
             | Instr::CompareOrdBranch { .. }
             | Instr::SeqNextBranch { .. }
+            | Instr::HamtGetBranch { .. }
             | Instr::SwitchTag(_) => {
                 unreachable!("hot instruction handled before step_cold")
             }

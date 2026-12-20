@@ -659,6 +659,21 @@ pub enum Instr {
         none_pc: usize,
         fallback_pc: usize,
     },
+    /// Fused canonical primitive-key `HashMap.get` + immediate `Option`
+    /// consumer branch (`#2116`): when `map` is a `$Map` carrying
+    /// `$PrimWitness`, looks up `key` directly in the HAMT, drops `key` and
+    /// `map`, optionally duplicates and stores the found value into `dst`
+    /// (skipping `dup` when `dst` is `None`), and jumps to `some_pc` or
+    /// `none_pc`. For custom witnesses or guard-fail, jumps untouched to
+    /// `fallback_pc`.
+    HamtGetBranch {
+        dst: Option<usize>,
+        key: usize,
+        map: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
+    },
     /// Indexed multi-way tagged constructor switch (`#2250`): validates that
     /// `object` is an ordinary constructor and dispatches in O(1) over interned
     /// tag IDs to the matching arm's `target_pc` (checking `arity`/`dicts`), or

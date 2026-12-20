@@ -1,17 +1,20 @@
 import Formal.Bytecode.Opt.SeqNext
 
 /-!
-# Fused `Option` Combinator Chain Definitions (`#2115`)
+# Fused `Option` / `Result` Combinator Chain Definitions (`#2115`, `#2119`)
 
-Models the three core local rewrites of `opt_adt_fuse` at `pc = 0..3` when
+Models the four core local rewrites of `opt_adt_fuse` at `pc = 0..3` when
 `rest` (`pc ≥ 4`) never jumps into `1..3`:
 
-1. `someFold`: constructing a 1-field tagged aggregate (`Some v0`) and
-   immediately unpacking it via `.projectOwned dst opt 0` rewrites to
+1. `someFold`: constructing a 1-field tagged aggregate (`Some`/`Ok`/`Err v0`)
+   and immediately unpacking it via `.projectOwned dst opt 0` rewrites to
    `.literal dst v0 :: .jump 4`.
-2. `noneFold`: constructing a 0-field tagged aggregate (`None`), dropping it,
+2. `projDropFold`: constructing a 1-field tagged aggregate (`Result.map` `Err`
+   or `Ok` arm), projecting field 0 (`dst ≠ opt`), and immediately dropping `opt`
+   rewrites to `.literal dst v0 :: .jump 4`.
+3. `noneFold`: constructing a 0-field tagged aggregate (`None`), dropping it,
    and loading a default `defVal` rewrites to `.literal dst defVal :: .jump 4`.
-3. `boolFold`: materializing a constant `Bool` (`Option.is_some` /
+4. `boolFold`: materializing a constant `Bool` (`Option.is_some` /
    `Option.is_none`) into `.branch b0 2 3` over `[.jump thenPc, .jump elsePc]`
    rewrites directly to `.jump (if flag then thenPc else elsePc)`.
 -/
@@ -20,14 +23,16 @@ namespace Flick.Bytecode
 
 open Flick.MemoryMachine
 
-/-- Recognized `Option` combinator chain fusion site at `pc = 0..3`. -/
+/-- Recognized `Option` / `Result` combinator chain fusion site at `pc = 0..3`. -/
 inductive AdtFuseCand where
   | someFold (a0 : Nat) (v0 : LitVal) (opt tag dst : Nat) (rest : List BInstr)
+  | projDropFold (a0 : Nat) (v0 : LitVal) (opt tag dst : Nat) (rest : List BInstr)
   | noneFold (opt tag dst : Nat) (defVal : LitVal) (rest : List BInstr)
   | boolFold (b0 : Nat) (flag : Bool) (thenPc elsePc : Nat) (rest : List BInstr)
 
 def AdtFuseCand.rest : AdtFuseCand → List BInstr
   | .someFold _ _ _ _ _ r => r
+  | .projDropFold _ _ _ _ _ r => r
   | .noneFold _ _ _ _ r => r
   | .boolFold _ _ _ _ r => r
 
@@ -47,6 +52,15 @@ def adtFuseCandidate (bf : BFunction) : Option AdtFuseCand :=
       if a0 == a0_u && opt == opt_u
           && codeAvoidsPc rest 1 && codeAvoidsPc rest 2 && codeAvoidsPc rest 3 then
         some (.someFold a0 v0 opt tag dst rest)
+      else none
+  | .literal a0 v0
+      :: .construct opt tag [a0_u] [] .aggregate none
+      :: .project dst opt_u 0
+      :: .drop opt_u2
+      :: rest =>
+      if a0 == a0_u && opt == opt_u && opt == opt_u2 && dst != opt
+          && codeAvoidsPc rest 1 && codeAvoidsPc rest 2 && codeAvoidsPc rest 3 then
+        some (.projDropFold a0 v0 opt tag dst rest)
       else none
   | .construct opt tag [] [] .aggregate none
       :: .drop opt_u
@@ -73,6 +87,8 @@ with the fused direct sequence while keeping every index at `pc ≥ 4` unchanged
 def optimizeAdtFuseFn (bf : BFunction) : BFunction :=
   match adtFuseCandidate bf with
   | some (.someFold _ v0 _ _ dst rest) =>
+      { bf with code := [.literal dst v0, .jump 4, .jump 4, .jump 4] ++ rest }
+  | some (.projDropFold _ v0 _ _ dst rest) =>
       { bf with code := [.literal dst v0, .jump 4, .jump 4, .jump 4] ++ rest }
   | some (.noneFold _ _ dst defVal rest) =>
       { bf with code := [.literal dst defVal, .jump 4, .jump 4, .jump 4] ++ rest }
@@ -162,6 +178,13 @@ def AdtFuseSpec (bf : BFunction) : AdtFuseCand → Prop
         :: .projectOwned dst opt 0
         :: .jump 4
         :: rest
+  | .projDropFold a0 v0 opt tag dst rest =>
+      bf.code = .literal a0 v0
+        :: .construct opt tag [a0] [] .aggregate none
+        :: .project dst opt 0
+        :: .drop opt
+        :: rest ∧
+      dst ≠ opt
   | .noneFold opt tag dst defVal rest =>
       bf.code = .construct opt tag [] [] .aggregate none
         :: .drop opt
@@ -190,6 +213,13 @@ theorem adtFuseCandidate_spec {bf : BFunction} {cand : AdtFuseCand}
       rcases hcond with ⟨⟨⟨⟨rfl, rfl⟩, ha1⟩, ha2⟩, ha3⟩
       simp only [Option.some.injEq] at hc; subst hc
       exact ⟨heq, ha1, ha2, ha3⟩
+    · nomatch hc
+  · split at hc
+    · rename_i a0 v0 opt tag a0u dst optu optu2 rest heq hcond
+      simp only [Bool.and_eq_true, beq_iff_eq, bne_iff_ne] at hcond
+      rcases hcond with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hne⟩, ha1⟩, ha2⟩, ha3⟩
+      simp only [Option.some.injEq] at hc; subst hc
+      exact ⟨⟨heq, hne⟩, ha1, ha2, ha3⟩
     · nomatch hc
   · split at hc
     · rename_i opt tag optu dst defVal rest heq hcond

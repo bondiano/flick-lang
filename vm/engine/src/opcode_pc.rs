@@ -53,6 +53,12 @@ impl Instr {
                 none_pc: eq_pc,
                 fallback_pc: gt_pc,
                 ..
+            }
+            | Self::HamtGetBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
+                ..
             } => {
                 f(*lt_pc);
                 f(*eq_pc);
@@ -231,6 +237,12 @@ impl Instr {
                 ..
             }
             | Self::SeqNextBranch {
+                some_pc: lt_pc,
+                none_pc: eq_pc,
+                fallback_pc: gt_pc,
+                ..
+            }
+            | Self::HamtGetBranch {
                 some_pc: lt_pc,
                 none_pc: eq_pc,
                 fallback_pc: gt_pc,
