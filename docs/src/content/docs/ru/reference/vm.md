@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "a8e93057b801c649"
+source_hash: "4ad316505f269aa7"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -489,7 +489,7 @@ use flick_vm::embed::{CallOutcome, EmbedStepOutcome, EmbedValue, EmbeddedVm, Hos
 use flick_vm::sandbox::SandboxConfig;
 
 let mut vm = EmbeddedVm::new(SandboxConfig::untrusted());
-vm.register_host_fn("host", "turn_bonus", "() -> Int", |_ctx, _args| {
+vm.register_host_fn("host", "turn_bonus", "() ->{IO} Int", |_ctx, _args| {
     Ok(HostCallOutcome::Ready(EmbedValue::Int(1)))
 })?;
 vm.load_image_file("dist/Game.Rules.fvm")?;

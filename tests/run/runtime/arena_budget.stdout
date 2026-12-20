@@ -1,0 +1,15 @@
+[1, 2, 4, 4, 8, 4, 8]
+budget 40: remaining 21
+word 70000
+contents [7, 9, 7], remaining 0
+exhausted: requested 16, remaining 0, kept slot
+budget 39: remaining 20
+exhausted: requested 21, remaining 20
+contents [7, 9, 7], remaining 20
+placed slot
+align 2: invalid layout
+align 3: invalid layout
+align 8: ok
+huge: overflow
+remaining 44
+true

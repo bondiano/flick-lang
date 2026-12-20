@@ -27,7 +27,7 @@ pub use foreign::{ForeignCallSpec, WireHint};
 mod handlers;
 pub use handlers::{HandlerEffect, HandlerOperation};
 mod intrinsics;
-pub use intrinsics::{CliIntrinsic, HostPrimitive, Intrinsic, LocalArrayIntrinsic};
+pub use intrinsics::{ArenaIntrinsic, CliIntrinsic, HostPrimitive, Intrinsic, LocalArrayIntrinsic};
 mod debug_info;
 mod value_rep;
 pub use value_rep::{CField, CStructField, CStructForm, CStructLayout, CellLayout, ValueRep};

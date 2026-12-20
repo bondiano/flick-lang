@@ -1619,6 +1619,7 @@ dependencies = [
  "flick-core",
  "flick-vm-core",
  "flick-vm-engine",
+ "flick-vm-kernel",
  "flick-vm-reference",
  "flick-vm-stdlib",
  "libffi",

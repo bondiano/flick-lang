@@ -278,6 +278,7 @@ const fn vm_only_reason(instr: &Instr) -> Option<&'static str> {
         }
         Instr::LazyMake { .. } | Instr::LazyForce { .. } => Some("lazy"),
         Instr::LocalArray { .. }
+        | Instr::Arena { .. }
         | Instr::ArenaMake { .. }
         | Instr::ArenaAlloc { .. }
         | Instr::ArenaGet { .. }

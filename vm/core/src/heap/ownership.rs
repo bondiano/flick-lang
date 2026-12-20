@@ -160,6 +160,7 @@ impl Heap {
         let Data::Arena {
             execution: owner,
             contents,
+            ..
         } = &object.data
         else {
             return Err(Error::ExpectedArena);
@@ -189,6 +190,7 @@ impl Heap {
         let Data::Arena {
             execution: owner,
             contents,
+            ..
         } = &mut object.data
         else {
             return Err(Error::ExpectedArena);

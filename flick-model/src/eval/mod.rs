@@ -5,6 +5,7 @@
 //! `Λ` and the steps of regions (`docs/formal/regions.md` §3) are in
 //! `regions.rs`.
 
+mod arena_blocks;
 mod frames;
 mod handler;
 mod local_array;

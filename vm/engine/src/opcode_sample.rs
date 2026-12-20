@@ -5,7 +5,7 @@
 //! [`InstrKind`] variant is matched explicitly with no wildcard arm.
 
 use flick_core::ir::memory::{
-    AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
+    ArenaIntrinsic, AsyncIntrinsic, CliIntrinsic, HostServiceIntrinsic, Intrinsic, LayerIntrinsic,
     ListCallbackIntrinsic, LocalArrayIntrinsic, ValueRep,
 };
 use flick_core::ir::{BinOp, Pat};
@@ -361,7 +361,7 @@ impl InstrKind {
                 dst,
                 code: i16,
                 captures: args_zero_or_fuzz(),
-                limit: if fuzz { Some(s1) } else { None },
+                limit: fuzz.then_some(s1),
             },
             Self::Yield => Instr::Yield { dst, value: s1 },
             Self::SeqOpen => Instr::SeqOpen { dst, source: s1 },
@@ -429,6 +429,11 @@ impl InstrKind {
                 op: LocalArrayIntrinsic::Store,
                 args: vec![s1, s2, s3],
             },
+            Self::Arena => Instr::Arena {
+                dst,
+                op: ArenaIntrinsic::Write,
+                args: vec![s1, s2, s3],
+            },
             Self::LayerOp => Instr::LayerOp {
                 dst,
                 op: LayerIntrinsic::ContextEmpty,
@@ -436,7 +441,7 @@ impl InstrKind {
             },
             Self::Recovery => Instr::Recovery {
                 dst,
-                selected: if fuzz { Some(s1) } else { None },
+                selected: fuzz.then_some(s1),
             },
             Self::FromResult => Instr::FromResult { dst, src: s1 },
             Self::Raise => Instr::Raise { src: s1 },
@@ -498,7 +503,7 @@ impl InstrKind {
                 } else {
                     StringReadKind::CharCodeAt
                 },
-                dst: if fuzz { Some(dst) } else { None },
+                dst: fuzz.then_some(dst),
                 index: s1,
                 string: s2,
                 some_pc: pc1,

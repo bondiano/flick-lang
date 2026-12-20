@@ -50,7 +50,7 @@ run_bench : Int ->{} Int
 let run_bench n =
   with_bounds 10 4000 3 (fun () -> validate_batch n)
 
-run_shadowed : Unit ->{} Int
+run_shadowed : Unit ->{State} Int
 let run_shadowed () =
   // Outer handler IS a folded scalar arm, while the inner handler shadows
   // `Policy.validate` with a stateful `Ref`-allocating arm (`scalar_arm: None`),

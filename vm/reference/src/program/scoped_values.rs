@@ -57,6 +57,22 @@ impl Machine<'_, '_> {
         Ok(())
     }
 
+    fn arena_block_intrinsic(&mut self, op: ArenaIntrinsic, binding: Local) -> Result<(), Error> {
+        let value = match arena_blocks::arena_op(
+            self.heap,
+            self.execution,
+            &mut self.owners,
+            self.current_owner,
+            op,
+            &mut self.scratch,
+        ) {
+            Ok(v) => v,
+            Err(Ok(defect)) => return self.raise_defect(defect),
+            Err(Err(error)) => return Err(error),
+        };
+        self.primitive_result(binding, value)
+    }
+
     fn modify(&mut self, binding: Local) -> Result<(), Error> {
         let Value::Cell(cell) = &self.scratch[0] else {
             return Err(Error::ExpectedCell);

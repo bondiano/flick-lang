@@ -1,3 +1,4 @@
+use flick_ir::memory::ArenaIntrinsic as Arena;
 use flick_ir::{Adapter, Dict, Foreign, ForeignMode, Retention};
 
 use super::{
@@ -39,8 +40,32 @@ pub(super) fn foreign_intrinsic(value: &Foreign) -> Option<Intrinsic> {
         ("flick:rt", "arenaMake", ForeignMode::Effect) => Some(Intrinsic::ArenaMake),
         ("flick:rt", "arenaAlloc", ForeignMode::Sync) => Some(Intrinsic::ArenaAlloc),
         ("flick:rt", "arenaGet", ForeignMode::Sync) => Some(Intrinsic::ArenaGet),
+        ("flick:rt", "arenaMakeIn", ForeignMode::Effect) => Some(Intrinsic::Arena(Arena::MakeIn)),
+        // the support answer, a capacity and an alignment are fixed, so pure
+        (
+            "flick:rt",
+            name @ ("arenaSupport" | "arenaCapacity" | "arenaAlignment"),
+            ForeignMode::Pure,
+        )
+        | ("flick:rt", name, ForeignMode::Sync) => arena_intrinsic(name).map(Intrinsic::Arena),
         _ => None,
     }
+}
+
+fn arena_intrinsic(name: &str) -> Option<Arena> {
+    Some(match name {
+        "arenaSupport" => Arena::Support,
+        "arenaRemaining" => Arena::Remaining,
+        "arenaOffset" => Arena::Offset,
+        "arenaPlace" => Arena::Place,
+        "arenaBufferIn" => Arena::BufferIn,
+        "arenaCapacity" => Arena::Capacity,
+        "arenaRead" => Arena::Read,
+        "arenaWrite" => Arena::Write,
+        "arenaElements" => Arena::Elements,
+        "arenaAlignment" => Arena::Alignment,
+        _ => return None,
+    })
 }
 
 pub(super) fn lookup(env: &Env, name: &str, span: Span) -> Result<Local, LowerError> {

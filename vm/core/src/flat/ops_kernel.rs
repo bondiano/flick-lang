@@ -190,6 +190,7 @@ impl FlatHeap {
         let ColdObject::Arena {
             execution: ex,
             contents,
+            ..
         } = self
             .cold_get_mut(cold_idx)
             .ok_or(Ok(DefectSpec::arena_closed()))?
@@ -228,6 +229,7 @@ impl FlatHeap {
             Some(ColdObject::Arena {
                 execution: ex,
                 contents,
+                ..
             }) => {
                 if *ex != execution {
                     return Err(Err(Error::ForeignArena));
@@ -256,7 +258,11 @@ impl FlatHeap {
                 av.closed = true;
             }
         }
-        if let Some(ColdObject::Arena { contents, .. }) = self.cold_get_mut(cold_idx) {
+        if let Some(ColdObject::Arena {
+            contents, block, ..
+        }) = self.cold_get_mut(cold_idx)
+        {
+            *block = None;
             detached.extend(mem::take(contents));
             Ok(())
         } else {

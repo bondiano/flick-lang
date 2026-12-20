@@ -12,6 +12,7 @@
 )]
 
 pub mod accounting;
+pub mod arena_block;
 pub mod bigint_norm;
 pub mod causes;
 pub mod cli_data;
@@ -32,6 +33,7 @@ pub mod sandbox;
 pub use accounting::{
     Accounting, CountingHooks, Fuel, FuelCounter, Unmetered, charge, with_alloc_accounting,
 };
+pub use arena_block::{ArenaBlock, BufferDesc};
 pub use causes::{
     CauseData, CauseToken, DefectClass, DefectCode, DefectSpec, LanguageExit, Reason, StepFailure,
     StoredReason,
