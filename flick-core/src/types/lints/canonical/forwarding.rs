@@ -23,7 +23,7 @@ use super::super::super::sugar_lints::unparen;
 use super::super::super::ty::Type;
 use super::super::super::typing::Ref;
 use super::super::single;
-use super::{Family, Function, walk};
+use super::{Family, Function, has_excluded_construct, walk};
 use crate::iface::{Entity, Namespace};
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
@@ -52,6 +52,7 @@ impl Checker<'_> {
             || has_hole(call) != hole
             || f.uses.iter().any(|u| u.len() != 1)
             || self.source_of(call).contains('\n')
+            || has_excluded_construct(call)
         {
             return out;
         }
@@ -80,8 +81,10 @@ impl Checker<'_> {
         // a call lifted or converted to the type its `fun` has is not that type
         let retyped = [f.body.range(), call.range()].iter().any(|at| {
             self.typing.lifts.contains_key(at)
+                || self.typing.data_lifts.contains_key(at)
                 || self.typing.coercions.contains_key(at)
                 || self.typing.hole_body_lifts.contains_key(at)
+                || self.typing.hole_body_data_lifts.contains_key(at)
                 || self.typing.hole_body_coercions.contains_key(at)
         });
         let owned = if f.declaration {
@@ -121,7 +124,9 @@ impl Checker<'_> {
     pub(super) fn identity_form(&self, f: &Function) -> Option<(String, Family)> {
         let body = unparen(f.body);
         let lifted = |at: &(u32, u32)| {
-            self.typing.lifts.contains_key(at) || self.typing.coercions.contains_key(at)
+            self.typing.lifts.contains_key(at)
+                || self.typing.data_lifts.contains_key(at)
+                || self.typing.coercions.contains_key(at)
         };
         let alone = f.uses == [vec![body.range()]];
         let typed = !f.declaration || self.signed_alike(body);
@@ -177,7 +182,7 @@ impl Checker<'_> {
         let parts: Vec<&Node> = ty.map_or_else(Vec::new, |a| {
             a.nodes().filter(|n| n.kind != K::EffectAnnot).collect()
         });
-        matches!(parts[..], [param, result] if text(param) == text(result))
+        matches!(parts[..], [param, result] if text(unwrap_named_param(param)) == text(result))
     }
 
     /// The top-level declaration around `at`.
@@ -410,6 +415,7 @@ pub(super) fn plain(t: &Type) -> bool {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 inner(param)
                     && inner(result)
@@ -431,5 +437,15 @@ pub(super) fn plain(t: &Type) -> bool {
             vars.iter().all(|v| v.kind != Kind::Region) && inner(body)
         }
         _ => inner(t),
+    }
+}
+
+fn unwrap_named_param(n: &Node) -> &Node {
+    if n.kind == K::NamedParamType {
+        n.nodes()
+            .find(|c| super::super::super::is_type(c.kind))
+            .unwrap_or(n)
+    } else {
+        n
     }
 }

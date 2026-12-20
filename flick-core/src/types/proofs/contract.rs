@@ -180,6 +180,7 @@ impl<'a> Checker<'a> {
                         param,
                         effects: None,
                         result,
+                        ..
                     }),
                 ) => self.zonk(&param) == base && self.whnf(&result).is_lang(Lang::Bool),
                 _ => false,

@@ -22,6 +22,8 @@ const PAIR: &str = "(App.Cart.total, App.Cart.quote 21)";
 
 #[path = "vm_watch_cover_tests.rs"]
 mod cover;
+#[path = "vm_watch_together_tests.rs"]
+mod together;
 
 fn open(proj: &TempProject) -> VmReplEngine {
     let ctx = ProjectContext {
@@ -133,7 +135,7 @@ fn two_watches_refresh_together_unwatch_drops_one_and_a_rejected_save_keeps_valu
     );
     assert_eq!(
         watch(&mut engine, WatchOp::Remove(1)),
-        WatchReply::Refused("no watch #1".to_owned())
+        WatchReply::Refused("no watch #1".to_owned().into())
     );
 
     proj.write(
@@ -214,7 +216,7 @@ fn std_project(tag: &str) -> TempProject {
 
 fn refusal(engine: &mut dyn ReplEngine, expr: &str) -> String {
     match watch(engine, WatchOp::Add(expr.to_owned())) {
-        WatchReply::Refused(message) => message,
+        WatchReply::Refused(failure) => failure.message,
         other => panic!("expected `{expr}` to be refused, got {other:?}"),
     }
 }

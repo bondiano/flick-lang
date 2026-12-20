@@ -37,6 +37,8 @@ fn collect<'a>(node: &Node, text: &'a str, names: &mut HashSet<&'a str>) -> bool
             | K::ExposeItem
             | K::ModulePath
             | K::ImportDecl
+            | K::ImportGroup
+            | K::ImportItem
             | K::Signature
             | K::LetDecl
             | K::Params

@@ -90,16 +90,16 @@ fn import_and_run_stdlib_strings() {
     let report = text(&qualified.stdout);
     // Independently expected supported statuses in `strings`.
     for expected in [
-        "supported    to_upper — String ->{} String",
-        "supported    cut_prefix — String -> String ->{} Option String",
-        "supported    split — String -> String ->{} List String",
-        "supported    join — List String -> String ->{} String",
-        "supported    new_replacer — List String ->{} Replacer",
-        "supported    replacer_replace — Replacer -> String ->{} String",
-        "supported    new_reader — String ->{} Reader",
-        "supported    reader_reset — Reader -> String ->{} Unit",
-        "supported    builder_string — Builder ->{} String",
-        "supported    builder_reset — Builder ->{} Unit",
+        "supported    to_upper — String ->{IO} String",
+        "supported    cut_prefix — String -> String ->{IO} Option String",
+        "supported    split — String -> String ->{IO} List String",
+        "supported    join — List String -> String ->{IO} String",
+        "supported    new_replacer — List String ->{IO} Replacer",
+        "supported    replacer_replace — Replacer -> String ->{IO} String",
+        "supported    new_reader — String ->{IO} Reader",
+        "supported    reader_reset — Reader -> String ->{IO} Unit",
+        "supported    builder_string — Builder ->{IO} String",
+        "supported    builder_reset — Builder ->{IO} Unit",
     ] {
         assert!(
             report.contains(expected),
@@ -159,11 +159,11 @@ fn import_and_run_stdlib_math() {
     let report = text(&out.stdout);
 
     for expected in [
-        "supported    hypot — Float -> Float ->{} Float",
-        "supported    abs — Float ->{} Float",
-        "supported    sqrt — Float ->{} Float",
-        "supported    is_na_n — Float ->{} Bool",
-        "supported    na_n — Unit ->{} Float",
+        "supported    hypot — Float -> Float ->{IO} Float",
+        "supported    abs — Float ->{IO} Float",
+        "supported    sqrt — Float ->{IO} Float",
+        "supported    is_na_n — Float ->{IO} Bool",
+        "supported    na_n — Unit ->{IO} Float",
         "supported    pi — Float",
     ] {
         assert!(
@@ -458,7 +458,7 @@ fn import_and_check_local_module_via_dir_flag() {
     let generated = fs::read_to_string(dir.join("src/Ffi/Localmod/Generated.fl")).expect("gen");
     assert!(
         generated.contains(
-            "triple : Int ->{} Int\nforeign triple from \"example.com/localmod\" \"Triple\""
+            "triple : Int ->{IO} Int\nforeign triple from \"example.com/localmod\" \"Triple\""
         ),
         "{generated}"
     );

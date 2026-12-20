@@ -7,7 +7,7 @@ import Platform
 empty : Eff none none Unit
 let empty = Effect.void
 
-twice : Eff none none Unit ->{} (Unit, Unit)
+twice : Eff none none Unit -> (Unit, Unit)
 let twice computation =
   let first : Unit = await computation
   let second : Unit = await computation

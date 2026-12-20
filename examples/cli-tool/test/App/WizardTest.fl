@@ -9,8 +9,8 @@ import Ref
 
 press : String -> Option String -> Terminal.UserInput
 let press name input = {
-  input = input
-  key = { name = name; ctrl = false; meta = false; shift = false }
+  input
+  key = { name; ctrl = false; meta = false; shift = false }
 }
 
 /// `text` typed, then return.
@@ -18,7 +18,7 @@ typing : String -> List Terminal.UserInput
 let typing text = List.map (fun c -> press c (Some c)) (String.chars text) ++ [press "return" None]
 
 /// A terminal that plays `keys`, then quits.
-terminal : Ref (List Terminal.UserInput) -> Layer none none {Tty}
+terminal : Ref (List Terminal.UserInput) -> Layer {State} none {Tty}
 let terminal keys =
   Layer.succeed Tty {
     read_key = fun () ->
@@ -33,7 +33,7 @@ let terminal keys =
   }
 
 /// The answer to `first_note` when the keys are `keys`.
-answer : List Terminal.UserInput ->{Async; Terminal.QuitError} String
+answer : List Terminal.UserInput ->{State, Async; Terminal.QuitError} String
 let answer keys =
   let script = Ref.make keys
   provide (terminal script) { Cli.Prompt.run first_note }

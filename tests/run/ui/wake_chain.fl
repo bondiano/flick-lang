@@ -13,11 +13,11 @@ import RawCause
 import Failure
 import Ui.Dom
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0
 
-click : String ->{} Unit
+click : String ->{IO} Unit
 foreign click from "./dom.mjs" "click"
   arity 1
 
@@ -25,7 +25,7 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./dom.mjs" "text"
   arity 0
 
@@ -50,14 +50,14 @@ shown : Int -> String
 let shown n = if n == 0 then "o" else "x"
 
 /// `said` when the page shows `page`, else what it shows.
-expect : String -> String ->{Host.Console} Unit
+expect : String -> String ->{IO, Host.Console} Unit
 let expect said page = Platform.stdout_line (if text () == page then said else text ())
 
 report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   setup ()
   match Ui.Dom.container "app" with

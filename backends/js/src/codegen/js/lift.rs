@@ -41,9 +41,16 @@ impl<'d> Gen<'_, 'd> {
         }
         let a = self.a;
         match lift {
-            Lift::Stage { from, to, result } => {
+            Lift::Stage {
+                param,
+                from,
+                to,
+                result,
+            } => {
+                let arg_lift = param.as_deref().map(|p| self.lift(p));
                 let inner = result.as_deref().map(|r| self.lift(r));
-                let applied = call(a, self.leaf("$f"), &[self.leaf("$x")]);
+                let arg = self.then(arg_lift, self.leaf("$x"));
+                let applied = call(a, self.leaf("$f"), &[arg]);
                 let body = match (from, to) {
                     (Stage::Runtime, Stage::Runtime) => match inner {
                         Some(r) => {

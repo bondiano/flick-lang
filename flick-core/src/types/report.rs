@@ -50,9 +50,12 @@ impl Checker<'_> {
         let marks = (self.cx.regions.holds.len(), self.cx.subrows.len());
         match self.subsume(actual, expected, diag) {
             Ok(()) => {
-                if let Some(lift) = self.lift(actual, expected) {
-                    self.typing.lifts.insert(super::typing::range(site), lift);
-                }
+                self.typing.pending_lifts.push((
+                    super::typing::range(site),
+                    actual.clone(),
+                    expected.clone(),
+                    false,
+                ));
                 true
             }
             Err(mismatch) => {

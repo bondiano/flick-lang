@@ -387,6 +387,97 @@ impl Machine<'_, '_> {
             }
         }
     }
+
+    #[cfg_attr(not(target_arch = "wasm32"), inline)]
+    #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "flat register branch execution for HamtGetBranch"
+    )]
+    pub(super) fn exec_hamt_get_branch(
+        &mut self,
+        base: usize,
+        dst: Option<usize>,
+        key: usize,
+        map: usize,
+        some_pc: usize,
+        none_pc: usize,
+        fallback_pc: usize,
+        sync: Option<&mut BudgetSync>,
+    ) -> Result<usize, Error> {
+        if self.guard_mode != super::machine::GuardMode::Normal {
+            self.record_guard_fallback();
+            return Ok(fallback_pc);
+        }
+        if key == map {
+            return Ok(fallback_pc);
+        }
+        let map_peek = self.peek_reg_at(base, map)?;
+        if !super::flat_hamt::is_prim_map(self.heap, map_peek) {
+            return Ok(fallback_pc);
+        }
+        let key_val = self.take_reg_at(base, key)?;
+        let map_val = match self.take_reg_at(base, map) {
+            Ok(val) => val,
+            Err(err) => {
+                self.scratch.push(key_val);
+                return Err(err);
+            }
+        };
+        let found_res = if let Some(sync) = sync {
+            let rem = self.fuel - (sync.synced - sync.budget);
+            let mut fuel_left = rem;
+            let res = super::flat_hamt::prim_get_branch(
+                self.heap,
+                map_val,
+                key_val,
+                dst.is_some(),
+                &mut fuel_left,
+            );
+            let spent = rem - fuel_left;
+            if spent > 0 {
+                let consumed = self.consume_fast_fuel(sync, spent);
+                debug_assert!(consumed);
+            }
+            res
+        } else {
+            let fuel = &mut self.fuel;
+            super::flat_hamt::prim_get_branch(self.heap, map_val, key_val, dst.is_some(), fuel)
+        };
+        let found = match found_res {
+            Ok(found) => found,
+            Err(err) => {
+                self.scratch.push(key_val);
+                self.scratch.push(map_val);
+                return Err(err);
+            }
+        };
+        if let Err(err) = self.heap.drop_val(key_val) {
+            self.scratch.push(map_val);
+            if let Some(val) = found
+                && dst.is_some()
+            {
+                self.scratch.push(val);
+            }
+            return Err(err);
+        }
+        if let Err(err) = self.heap.drop_val(map_val) {
+            if let Some(val) = found
+                && dst.is_some()
+            {
+                self.scratch.push(val);
+            }
+            return Err(err);
+        }
+        match (found, dst) {
+            (Some(val), Some(d)) => {
+                self.store_reg_at(base, d, val)?;
+                Ok(some_pc)
+            }
+            (Some(_), None) => Ok(some_pc),
+            (None, _) => Ok(none_pc),
+        }
+    }
 }
 
 const fn ordering_tag(ord: Ordering) -> TagId {

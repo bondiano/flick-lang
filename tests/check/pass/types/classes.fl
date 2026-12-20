@@ -35,7 +35,7 @@ render : Show a => a -> String
 let render value = show value
 
 service Repo a =
-  find : Float ->{} Option a
+  find : Float -> Option a
 
 lookup : Float ->{Repo String} Option String
 let lookup = Repo.find

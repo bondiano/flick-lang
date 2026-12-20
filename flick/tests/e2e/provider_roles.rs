@@ -83,7 +83,7 @@ import Platform
 import Ref
 import String
 
-fake_primary : Ref (List String) -> Layer none none {Primary.Store}
+fake_primary : Ref (List String) -> Layer {State} none {Primary.Store}
 let fake_primary trace =
   Layer.succeed Primary.Store {
     get = fun key ->
@@ -91,7 +91,7 @@ let fake_primary trace =
       Some (\"fake-primary:\" ++ key);
   }
 
-fake_replica : Ref (List String) -> Layer none none {Replica.Store}
+fake_replica : Ref (List String) -> Layer {State} none {Replica.Store}
 let fake_replica trace =
   Layer.succeed Replica.Store {
     get = fun key ->
@@ -99,7 +99,7 @@ let fake_replica trace =
       Some (\"fake-replica:\" ++ key);
   }
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let live = provide Layer.merge Primary.layer Replica.layer { Service.read_both \"k1\" }
   let trace = Ref.make []

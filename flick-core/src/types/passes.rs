@@ -147,6 +147,9 @@ impl Checker<'_> {
             return false;
         }
         self.cx.runtime = true;
+        self.cx
+            .performed
+            .push((effects.services.clone(), effects.errors.clone()));
         self.local_errors(&effects.errors, span);
         self.cx.stage.storage.at_once = true;
         self.record_local_call(effects, span);

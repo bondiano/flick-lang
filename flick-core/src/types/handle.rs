@@ -14,7 +14,7 @@ use super::lang::{self, Lang};
 use super::patterns::{Ctor, Pat, is_pattern};
 use super::regions::Scope;
 use super::services::{OpClass, Operation};
-use super::ty::{Effects, Row, Type, capture_label};
+use super::ty::{Effects, ParamName, Row, Type, capture_label};
 use super::typing::Ref;
 use crate::diagnostics::codes;
 use crate::source::Span;
@@ -56,10 +56,76 @@ pub fn arm_pattern(arm: &Node) -> Option<&Node> {
     arm.nodes().find(|n| is_pattern(n.kind))
 }
 
+/// Flattens top-level `OrPat` and `ParenPat` wrappers into individual
+/// alternatives.
+pub fn or_alternatives(pattern: &Node) -> Vec<&Node> {
+    fn collect<'n>(node: &'n Node, out: &mut Vec<&'n Node>) {
+        match node.kind {
+            K::OrPat => {
+                for child in node.nodes().filter(|n| is_pattern(n.kind)) {
+                    collect(child, out);
+                }
+            }
+            K::ParenPat => {
+                if let Some(inner) = node.nodes().find(|n| is_pattern(n.kind)) {
+                    collect(inner, out);
+                } else {
+                    out.push(node);
+                }
+            }
+            _ => out.push(node),
+        }
+    }
+    let mut out = Vec::new();
+    collect(pattern, &mut out);
+    out
+}
+
+/// Peels outer `ParenPat` and `AsPat` wrappers, returning `(inner, aliases)`
+/// with alias `VarPat` nodes ordered inner-to-outer.
+pub fn unwrap_as_outer(mut pattern: &Node) -> (&Node, Vec<&Node>) {
+    let mut aliases = Vec::new();
+    loop {
+        match pattern.kind {
+            K::ParenPat => {
+                let Some(inner) = pattern.nodes().find(|n| is_pattern(n.kind)) else {
+                    break;
+                };
+                pattern = inner;
+            }
+            K::AsPat => {
+                let mut kids = pattern.nodes().filter(|n| is_pattern(n.kind));
+                let Some(inner) = kids.next() else {
+                    break;
+                };
+                if let Some(alias) = kids.next() {
+                    aliases.push(alias);
+                }
+                pattern = inner;
+            }
+            _ => break,
+        }
+    }
+    aliases.reverse();
+    (pattern, aliases)
+}
+
+/// Unwraps surrounding `ParenPat` wrappers.
+pub fn unwrap_paren_pattern(mut pattern: &Node) -> &Node {
+    while pattern.kind == K::ParenPat {
+        let Some(inner) = pattern.nodes().find(|n| is_pattern(n.kind)) else {
+            break;
+        };
+        pattern = inner;
+    }
+    pattern
+}
+
 /// `p` of `Fail.fail p`, in an arm of a `try` the same as `p`: `Fail` has its
 /// own row and no handler of its own.
 // shortcut: an arm of a `match` takes this form too, where it can only fail to match its type; upgrade when an arm knows what it belongs to.
 pub fn failed_pattern<'n>(pattern: &'n Node, text: &str) -> Option<&'n Node> {
+    let pattern = unwrap_paren_pattern(pattern);
     if pattern.kind != K::ConPat {
         return None;
     }
@@ -78,6 +144,7 @@ pub fn failed_pattern<'n>(pattern: &'n Node, text: &str) -> Option<&'n Node> {
 /// `E.op` or `M.E.op` of a pattern naming an operation: a path whose last
 /// segment is a name, which no constructor has.
 pub fn operation_path(pattern: &Node, text: &str) -> Option<(String, String)> {
+    let pattern = unwrap_paren_pattern(pattern);
     if pattern.kind != K::ConPat || failed_pattern(pattern, text).is_some() {
         return None;
     }
@@ -235,6 +302,7 @@ impl Checker<'_> {
             param,
             effects,
             result,
+            ..
         } = value
         {
             params.push(*param);
@@ -365,6 +433,7 @@ impl Checker<'_> {
     /// this handler, needs what the handler needs, and holds its region.
     fn resume_type(&self, value: &Type, result: &Type, region: Option<&Type>) -> Type {
         let resume = Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(value.clone()),
             effects: Some(Box::new(Effects {
                 direct: self.direct_row(&self.cx.stage.services, &self.cx.stage.errors),

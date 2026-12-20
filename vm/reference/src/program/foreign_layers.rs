@@ -261,7 +261,9 @@ impl Machine<'_, '_> {
         op: &str,
     ) -> Result<(), Error> {
         if execution != self.execution {
-            return Err(Error::HostBridge("foreign service from another execution".into()));
+            return Err(Error::HostBridge(
+                "foreign service from another execution".into(),
+            ));
         }
         self.foreign_service_call(binding, Some(host_id), None, op)
     }
@@ -334,7 +336,12 @@ impl Machine<'_, '_> {
             .get("cell_id")
             .and_then(Json::as_u64)
             .ok_or_else(|| Error::HostBridge("cell_get missing cell_id".into()))?;
-        let Some(cell) = self.foreign.cells.get(&cell_id).map(|c| CellHandle::from_raw(c.id(), c.execution())) else {
+        let Some(cell) = self
+            .foreign
+            .cells
+            .get(&cell_id)
+            .map(|c| CellHandle::from_raw(c.id(), c.execution()))
+        else {
             self.send_sync_cb_err(req_id, "unknown cell id");
             return Ok(());
         };
@@ -353,13 +360,16 @@ impl Machine<'_, '_> {
             None,
             &mut self.foreign,
         )?;
-        self.bridge.as_deref_mut().expect("bridge opened").send(&json!({
-            "op": "cb_return",
-            "exec": self.execution,
-            "req_id": req_id,
-            "ok": true,
-            "value": wire,
-        }))
+        self.bridge
+            .as_deref_mut()
+            .expect("bridge opened")
+            .send(&json!({
+                "op": "cb_return",
+                "exec": self.execution,
+                "req_id": req_id,
+                "ok": true,
+                "value": wire,
+            }))
     }
 
     fn handle_cell_set(&mut self, msg: &Json) -> Result<(), Error> {
@@ -371,7 +381,12 @@ impl Machine<'_, '_> {
             .get("cell_id")
             .and_then(Json::as_u64)
             .ok_or_else(|| Error::HostBridge("cell_set missing cell_id".into()))?;
-        let Some(cell) = self.foreign.cells.get(&cell_id).map(|c| CellHandle::from_raw(c.id(), c.execution())) else {
+        let Some(cell) = self
+            .foreign
+            .cells
+            .get(&cell_id)
+            .map(|c| CellHandle::from_raw(c.id(), c.execution()))
+        else {
             self.send_sync_cb_err(req_id, "unknown cell id");
             return Ok(());
         };
@@ -389,13 +404,16 @@ impl Machine<'_, '_> {
         };
         self.heap.drop_value(old)?;
         self.flush_released_handles()?;
-        self.bridge.as_deref_mut().expect("bridge opened").send(&json!({
-            "op": "cb_return",
-            "exec": self.execution,
-            "req_id": req_id,
-            "ok": true,
-            "value": { "root": 0, "nodes": [["u"]] },
-        }))
+        self.bridge
+            .as_deref_mut()
+            .expect("bridge opened")
+            .send(&json!({
+                "op": "cb_return",
+                "exec": self.execution,
+                "req_id": req_id,
+                "ok": true,
+                "value": { "root": 0, "nodes": [["u"]] },
+            }))
     }
 
     /// Waits in real time for a bridge event up to the next Rust timer deadline so
@@ -424,9 +442,7 @@ impl Machine<'_, '_> {
             self.dispatch_bridge_event(&msg)?;
             return Ok(true);
         }
-        self.virtual_now_ns = self
-            .virtual_now_ns
-            .saturating_add(elapsed_ns.max(cap_ns));
+        self.virtual_now_ns = self.virtual_now_ns.saturating_add(elapsed_ns.max(cap_ns));
         self.fire_due_timers()?;
         Ok(true)
     }
@@ -462,6 +478,7 @@ fn collect_pat_tags(pat: &Pat, out: &mut BTreeSet<String>) {
                     stack.push(fp);
                 }
             }
+            Pat::As(inner, _) => stack.push(inner),
             _ => {}
         }
     }

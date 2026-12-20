@@ -5,7 +5,7 @@ use flick_backend_go::specialize::SpecializeConfig;
 
 use super::specialize_tests::{build_go_with, find_go_file, run_emitted_go};
 
-const DIRECT_LOOP_SRC: &str = r"module App.Main exposing (main, walk_hops, sum_skip, match_in_loop, nested_single, expr_fallback, multi_level)
+const DIRECT_LOOP_SRC: &str = r"module App.Main exposing (main, walk_hops, sum_skip, match_in_loop, switch_in_loop, nested_single, expr_fallback, multi_level)
 
 import Host
 import Platform
@@ -54,6 +54,28 @@ let match_in_loop n =
     | _ -> break (-1)
   }
 
+switch_in_loop : Int -> Int
+let switch_in_loop n =
+  let mut i = 1
+  let mut acc = 0
+  loop {
+    match i % 4 with
+    | 0 ->
+      if i >= n then break acc
+      i = i + 1
+      continue
+    | 1 ->
+      acc = acc + i
+      i = i + 1
+    | 2 ->
+      acc = acc + i * 2
+      i = i + 1
+    | _ ->
+      if i >= n then break acc
+      acc = acc + 1
+      i = i + 1
+  }
+
 nested_single : Int -> Int
 let nested_single n =
   let mut total = 0
@@ -98,10 +120,11 @@ let main () =
   let a = walk_hops 1 3
   let b = sum_skip 10
   let c = match_in_loop 7
+  let cs = switch_in_loop 7
   let d = nested_single 5
   let e = expr_fallback 4
   let f = multi_level 17
-  Platform.stdout_line (show (a, b, c, d, e, f))
+  Platform.stdout_line (show (a, b, c, cs, d, e, f))
 ";
 
 fn fn_body<'a>(go_src: &'a str, full_name: &str) -> &'a str {
@@ -125,6 +148,7 @@ fn direct_loops_omit_step_flags_and_label_match_barriers_in_go() {
             "F_App_Main__walk_hops",
             "F_App_Main__sum_skip",
             "F_App_Main__match_in_loop",
+            "F_App_Main__switch_in_loop",
             "F_App_Main__nested_single",
         ] {
             let body = fn_body(main_go, name);
@@ -152,6 +176,11 @@ fn direct_loops_omit_step_flags_and_label_match_barriers_in_go() {
                 "debug `match_in_loop` must emit labeled continue:\n{match_body}"
             );
         }
+        let switch_body = fn_body(main_go, "F_App_Main__switch_in_loop");
+        assert!(
+            switch_body.contains("switch ") && switch_body.contains("break loop_"),
+            "release={release} `switch_in_loop` must label break across Go switch:\n{switch_body}"
+        );
         // Fallback loops keep `$step`.
         for name in ["F_App_Main__expr_fallback", "F_App_Main__multi_level"] {
             let body = fn_body(main_go, name);
@@ -164,7 +193,7 @@ fn direct_loops_omit_step_flags_and_label_match_barriers_in_go() {
         let stdout = run_emitted_go(&art);
         assert_eq!(
             stdout.trim(),
-            "(40, 37, 12, 10, 40, 17)",
+            "(40, 37, 12, 23, 10, 40, 17)",
             "release={release}"
         );
     }

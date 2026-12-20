@@ -30,7 +30,7 @@ let in_task () = scope {
 }
 
 // D13: `lazy` inside a `scope`
-in_lazy : Unit ->{} Lazy {} none Unit
+in_lazy : Unit ->{Alloc} Lazy {} none Unit
 let in_lazy () = scope {
   lazy { errdefer { () } }
 }

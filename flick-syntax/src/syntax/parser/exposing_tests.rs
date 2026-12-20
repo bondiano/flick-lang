@@ -66,3 +66,36 @@ fn a_module_header_exposes_an_imported_module() {
     let found: Vec<_> = imported.diagnostics.iter().map(|d| d.code).collect();
     assert_eq!(found, [codes::S007]);
 }
+
+#[test]
+fn grouped_imports_parse_single_and_multiline_and_reject_invalid_forms() {
+    let ok = parse_str(
+        "module M exposing (x)\n\nimport Conduit.Server.{\n  Accounts,\n  Sub.Articles,\n  Session as Auth exposing (Session, InSession),\n}\n\nlet x = 1\n",
+    );
+    assert!(ok.diagnostics.is_empty(), "{:?}", ok.diagnostics);
+    let decl = ok
+        .tree
+        .nodes()
+        .find(|n| n.kind == K::ImportDecl)
+        .expect("import decl");
+    let group = decl
+        .nodes()
+        .find(|n| n.kind == K::ImportGroup)
+        .expect("import group");
+    let items: Vec<_> = group.nodes().filter(|n| n.kind == K::ImportItem).collect();
+    assert_eq!(items.len(), 3);
+
+    for bad in [
+        "import Prefix.{}",
+        "import Prefix.{A.{B, C}}",
+        "import Prefix.{A, B} as P",
+        "import Prefix.{A, B} exposing (x)",
+    ] {
+        let parsed = parse_str(bad);
+        assert!(
+            parsed.diagnostics.iter().any(|d| d.code == codes::S007),
+            "{bad}: {:?}",
+            parsed.diagnostics
+        );
+    }
+}

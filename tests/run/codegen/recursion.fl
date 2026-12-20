@@ -11,7 +11,7 @@ import Ref
 sum_to : Float -> Float -> Float
 let rec sum_to acc n = if n == 0 then acc else sum_to (acc + n) (n - 1)
 
-count_down : Ref Float -> Float ->{} Unit
+count_down : Ref Float -> Float ->{State} Unit
 let rec count_down cell n =
   if n == 0 then
     ()
@@ -71,7 +71,7 @@ rec {
     | [_, ...rest] -> even_len rest
 }
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (sum_to 0 1000000))
   let cell = Ref.make 0

@@ -293,11 +293,19 @@ its props do. A body that is that expression alone is
 `let name = Ui.view (fun (props : P) -> e)`:
 
 ```flick
-component badge (props : { label : String }) = ui { text props.label }
+component badge (props : { label : String; tone? : String }) =
+  ui {
+    span { class_name = Option.with_default "neutral" props.tone }
+      text props.label
+  }
 
 component card (person : { name : String; label : String }) =
   ui { div { class_name = "card" } (text person.name) (Ui.render badge { label = person.label }) }
 ```
+
+Optional record fields (`tone? : String`) work in component props just as in
+any record type: callers may omit them to pass `None` or supply an explicit
+`Option` value (`{ label = "new"; tone = Some "accent" }`).
 
 The statements before the last expression are the setup of each instance.
 It runs once, when the instance mounts, with the service `Setup s` of the
@@ -558,7 +566,7 @@ mount :
   forall c r.
   Ui.Dom.Container ->
   (Failure none ->{r; none} Unit)^c ->
-  Ui^c ->{Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
+  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
 # let mount = Ui.Dom.mount
 ```
 
@@ -583,7 +591,7 @@ runner, or the launcher of a `main` without one, provides them:
 # report : Failure none ->{} Unit
 # let report _ = ()
 #
-main : Unit ->{Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 let main () =
   match Ui.Dom.container "app" with
   | None -> App.fail "missing root"

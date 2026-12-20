@@ -77,29 +77,29 @@ type Point = Point Int64 Float
 add_i64 : Int64 -> UInt32 -> Int8 -> Float32 -> Bool -> Int64
 foreign pure add_i64 from \"./libtest.so\" \"add_i64\"
 
-copy_str : Option String ->{} Option String
+copy_str : Option String ->{IO} Option String
 foreign copy_str from \"./libtest.so\" \"copy_str\"
   optional 0
   nullable
 
-view_bytes : Bytes -> Int ->{} Int
+view_bytes : Bytes -> Int ->{IO} Int
 foreign view_bytes from \"./libtest.so\" \"view_bytes\"
 
-make_buf : Int ->{} Option Buf
+make_buf : Int ->{IO} Option Buf
 foreign make_buf from \"./libtest.so\" \"make_buf\"
   nullable
 
-free_buf : Buf ->{} Unit
+free_buf : Buf ->{IO} Unit
 foreign free_buf from \"./libtest.so\" \"free_buf\"
   owned 0
 
 step_pt : Point -> Point
 foreign pure step_pt from \"./libtest.so\" \"step_pt\"
 
-run_cb : FuncRef (Int -> Float -> Int) -> Int ->{} Int
+run_cb : FuncRef (Int -> Float -> Int) -> Int ->{IO} Int
 foreign run_cb from \"./libtest.so\" \"run_cb\"
 
-raw_op : RawPtr ->{} RawPtr
+raw_op : RawPtr ->{IO} RawPtr
 foreign raw_op from \"./libtest.so\" \"raw_op\"
 ";
     let diags = check_vm(src);
@@ -109,7 +109,7 @@ foreign raw_op from \"./libtest.so\" \"raw_op\"
 #[test]
 fn vm_value_abi_refuses_closures_unmarked_adts_lists_and_bytes_out() {
     let closure_diags = check_vm(
-        "module Probe exposing (f)\nf : (Int -> Int) ->{} Int\nforeign f from \"./libtest.so\" \"f\"\n",
+        "module Probe exposing (f)\nf : (Int -> Int) ->{IO} Int\nforeign f from \"./libtest.so\" \"f\"\n",
     );
     assert!(
         closure_diags
@@ -129,7 +129,7 @@ fn vm_value_abi_refuses_closures_unmarked_adts_lists_and_bytes_out() {
     );
 
     let bytes_out = check_vm(
-        "module Probe exposing (f)\nimport Bytes exposing (Bytes)\nf : Int ->{} Bytes\nforeign f from \"./libtest.so\" \"f\"\n",
+        "module Probe exposing (f)\nimport Bytes exposing (Bytes)\nf : Int ->{IO} Bytes\nforeign f from \"./libtest.so\" \"f\"\n",
     );
     assert!(
         bytes_out
@@ -139,7 +139,7 @@ fn vm_value_abi_refuses_closures_unmarked_adts_lists_and_bytes_out() {
     );
 
     let func_ref_bytes_param = check_vm(
-        "module Probe exposing (f)\nimport Bytes exposing (Bytes)\nf : FuncRef (Bytes -> Int) ->{} Int\nforeign f from \"./libtest.so\" \"f\"\n",
+        "module Probe exposing (f)\nimport Bytes exposing (Bytes)\nf : FuncRef (Bytes -> Int) ->{IO} Int\nforeign f from \"./libtest.so\" \"f\"\n",
     );
     assert!(
         func_ref_bytes_param
@@ -184,15 +184,15 @@ fn c_attribute_validates_target_forms() {
     let host_imports = check_vm(
         "module Probe exposing (bonus, async_bonus, eff_bonus, pure_bonus, apply_turn)\n\
          type Tag = Tag String Int\n\
-         bonus : { score : Int; points : Int } ->{} Int\n\
+         bonus : { score : Int; points : Int } ->{IO} Int\n\
          foreign bonus from \"host\" \"bonus\"\n\
          async_bonus : List Int ->{Async} Tag\n\
          foreign async_bonus from \"host:game\" \"async_bonus\"\n\
-         eff_bonus : (Int, String) ->{} Option Int\n\
+         eff_bonus : (Int, String) ->{IO} Option Int\n\
          foreign effect eff_bonus from \"host:rules\" \"eff_bonus\"\n\
          pure_bonus : Int -> Int -> Int\n\
          foreign pure pure_bonus from \"host\" \"pure_bonus\"\n\
-         apply_turn : { score : Int; points : Int } ->{} Int\n\
+         apply_turn : { score : Int; points : Int } ->{IO} Int\n\
          let apply_turn turn = turn.score + turn.points + bonus turn\n",
     );
     assert!(host_imports.is_empty(), "{host_imports:?}");

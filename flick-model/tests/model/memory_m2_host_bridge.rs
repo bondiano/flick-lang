@@ -75,7 +75,7 @@ import Duration
 import Effect
 import Host
 
-save_promise_cb : (Js.PromiseCallback String String)^c ->{} Unit
+save_promise_cb : (Js.PromiseCallback String String)^c ->{IO} Unit
 foreign effect save_promise_cb from "./late_cb.mjs" "savePromiseCb"
   retention call
 
@@ -95,7 +95,7 @@ let nap ms =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   // 1. In-flight tracked promise callback settling during C4 sees live arena AND registers a C5 finalizer
   let _ =

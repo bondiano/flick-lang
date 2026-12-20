@@ -14,13 +14,13 @@ fn formats_plain_mutable_and_atomic_record_slots_in_source_order() {
 fn formats_local_state_blocks_and_preserves_each_arrow() {
     let source = "increment:Local heap Counter->{mut   heap}Unit\n\
                   build:Unit->Int\n\
-                  run:Unit->{}Unit\n\
+                  run:Unit->{IO}Unit\n\
                   let build ()=mut outer {let n=1;mut inner {n}}\n";
     assert_eq!(
         fmt(source),
         "increment : Local heap Counter ->{mut heap} Unit\n\
          build : Unit -> Int\n\
-         run : Unit ->{} Unit\n\
+         run : Unit ->{IO} Unit\n\
          let build () = mut outer {\n  let n = 1\n  mut inner { n }\n}\n"
     );
 }

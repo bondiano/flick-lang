@@ -3,7 +3,7 @@ use std::ptr;
 
 use flick_backend_support::perceus::CandidateShape;
 use flick_backend_support::specialize::{SpecExpr, SpecExprKind as E};
-use flick_ir::memory::{Local, Operation};
+use flick_ir::memory::{Local, Operation, ValueRep};
 use flick_ir::{IrType, TypeRef};
 
 use super::super::aggregate::{typed, uncoerced};
@@ -34,7 +34,10 @@ impl Graph {
         object: Local,
         values: Vec<(String, Local)>,
     ) -> Result<Local> {
-        let record = self.emit(Operation::Record { fields: values })?;
+        let record = self.emit(Operation::Record {
+            fields: values,
+            rep: ValueRep::Cell,
+        })?;
         if fields(lhs) == fields(result) {
             self.rebuilds.insert(record, (object, ptr::from_ref(lhs)));
         }

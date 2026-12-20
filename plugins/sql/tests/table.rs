@@ -29,3 +29,14 @@ fn a_table_of_the_wrong_shape_is_refused() {
         ["Q010 on the block: a table is `sql table Name \"table\" { column : type as T }`"]
     );
 }
+
+#[test]
+fn postgres_integer_and_float_columns_use_distinct_wire_kinds() {
+    let code = one(
+        "sql table Counters \"counters\" {\n  id : integer primary key as Int\n  small : smallint not null as Int\n  ratio : double precision not null as Float\n}",
+    )
+    .unwrap_or_else(|errors| panic!("{errors:?}"));
+    assert!(code.contains("\"id\" \"int\" false"), "{code}");
+    assert!(code.contains("\"small\" \"int\" false"), "{code}");
+    assert!(code.contains("\"ratio\" \"number\" false"), "{code}");
+}

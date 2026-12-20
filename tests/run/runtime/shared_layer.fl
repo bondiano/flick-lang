@@ -12,17 +12,17 @@ type error Boot = Boot String
   deriving Show
 
 service Base =
-  base : Unit ->{} String
+  base : Unit -> String
 
 /// Prints through the trusted host adapter: a finalizer that prints may
 /// outlive the caller's provider of `Host.Console` (`FLICK-G003`).
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-base_layer : Unit -> Layer {Async, Scope s} none {Base}
+base_layer : Unit -> Layer {IO, Async, Scope s} none {Base}
 let base_layer () =
   Layer.effect
     Base
@@ -35,7 +35,7 @@ let base_layer () =
     })
 
 /// The inner `provide` reads the outer one's map; release waits for the outer.
-nested : Unit ->{Async} Unit
+nested : Unit ->{IO, Async} Unit
 let nested () = scope {
   let base = base_layer ()
   provide base {
@@ -46,7 +46,7 @@ let nested () = scope {
 }
 
 /// Consumers in fibers, each with a nested `provide`, share the outer build.
-in_fibers : Unit ->{Async} Unit
+in_fibers : Unit ->{IO, Async} Unit
 let in_fibers () = scope {
   let base = base_layer ()
   provide base {
@@ -58,7 +58,7 @@ let in_fibers () = scope {
 }
 
 /// The children of a consumer end before the layer is released.
-with_children : Unit ->{Async} Unit
+with_children : Unit ->{IO, Async} Unit
 let with_children () = scope {
   let base = base_layer ()
   provide base {
@@ -84,7 +84,7 @@ let with_children () = scope {
   say "with_children: closed"
 }
 
-siblings : Unit ->{Async} Unit
+siblings : Unit ->{IO, Async} Unit
 let siblings () = scope {
   let base = base_layer ()
   provide base { say ("first " ++ Base.base ()) }
@@ -92,13 +92,13 @@ let siblings () = scope {
   say "siblings: closed"
 }
 
-failed_build : Unit ->{} Unit
+failed_build : Unit ->{IO} Unit
 let failed_build () =
   let ex : Exit {Boot} Unit =
     Effect.exit
       (task {
         scope {
-          let failing : Layer {Scope s} {Boot} {Base} =
+          let failing : Layer {IO, Scope s} {Boot} {Base} =
             Layer.effect
               Base
               (task {
@@ -111,7 +111,7 @@ let failed_build () =
       })
   say (show (Exit.find_error_option ex))
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   nested ()
   say "--"

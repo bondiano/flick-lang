@@ -29,16 +29,16 @@ type error Stop = Stop Int
   deriving Eq, Show
 
 // #723 helper: mixed capture-free and region-capturing closures in both orders.
-keep2 : List (a^c) -> a^c ->{} List (a^c)
+keep2 : List (a^c) -> a^c -> List (a^c)
 let keep2 xs x =
   match xs with
   | [y, ..._] -> [x, y]
   | [] -> [x]
 
-fresh_label : Unit ->{} String
+fresh_label : Unit -> String
 let fresh_label () = "fresh"
 
-call_in_slot : Arena.Value s String -> (Unit ->{; e} String)^{s} ->{; e} String
+call_in_slot : Arena.Value s String -> (Unit ->{State; e} String)^{s} ->{State; e} String
 let call_in_slot _ f = f ()
 
 bytes_of : List Int -> Bytes.Bytes

@@ -1,0 +1,124 @@
+// Private top-level functions and local `let rec` bindings omit signatures
+// under the default `[lint] require-signatures = "exported"`.
+module App.PrivateSignatures exposing (run_all, even_pub)
+
+import Ref
+
+service Log =
+  write : String -> Unit
+
+type alias Counter = { mut value : Int }
+
+counter : Int ->{mut s} Local s Counter
+let counter value = { value }
+
+increment : Local s Counter ->{mut s} Unit
+let increment c = c.value = c.value + 1
+
+let dup x = (x, x)
+
+let add_triple a b c = a + b + c
+
+let inc = (+ 1)
+
+let log_twice msg =
+  Log.write msg
+  Log.write msg
+
+let bump_once n =
+  let c = counter n
+  increment c
+  c.value
+
+let rec list_len xs =
+  match xs with
+  | [] -> 0
+  | [_, ...rest] -> 1 + list_len rest
+
+let rec countdown n =
+  if n == 0 then
+    ()
+  else
+    Log.write (show n)
+    countdown (n - 1)
+
+let rec bump_sum n =
+  if n == 0 then
+    0
+  else
+    let c = counter n
+    increment c
+    c.value + bump_sum (n - 1)
+
+rec {
+  let even n = if n == 0 then true else odd (n - 1)
+
+  let odd n = if n == 0 then false else even (n - 1)
+}
+
+rec {
+  let ping xs =
+    match xs with
+    | [] -> 0
+    | [_, ...rest] -> pong rest
+
+  let pong xs =
+    match xs with
+    | [] -> 1
+    | [_, ...rest] -> ping rest
+}
+
+rec {
+  let log_even n =
+    if n == 0 then
+      ()
+    else
+      Log.write "e"
+      log_odd (n - 1)
+
+  let log_odd n =
+    if n == 0 then
+      ()
+    else
+      Log.write "o"
+      log_even (n - 1)
+}
+
+rec {
+  even_pub : Int -> Bool
+  let even_pub n = if n == 0 then true else odd_priv (n - 1)
+
+  let odd_priv n = if n == 0 then false else even_pub (n - 1)
+}
+
+run_all : Ref Int ->{State, Log} Int
+let run_all cell =
+  log_twice "start"
+  countdown 2
+  log_even 2
+  let local_sum = mut {
+    let a = bump_once 1
+    let b = bump_sum 3
+    let rec go k =
+      if k == 0 then
+        0
+      else
+        let tmp = counter k
+        tmp.value + go (k - 1)
+    a + b + go 3
+  }
+  let rec local_log k =
+    if k == 0 then
+      ()
+    else
+      Log.write (show k)
+      local_log (k - 1)
+  local_log 2
+  let n1 = list_len [1, 2, 3]
+  let n2 = list_len ["a", "b"]
+  let p1 = ping [1, 2]
+  let p2 = pong ["x"]
+  let (ok_a, ok_b) = dup true
+  let ok = even 4 && even_pub 2 && ok_a && ok_b
+  Ref.set cell (add_triple n1 n2 (inc local_sum) + p1 + p2)
+  if ok then Ref.get cell else 0

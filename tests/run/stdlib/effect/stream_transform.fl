@@ -37,7 +37,7 @@ let even n = n % 2 == 0
 
 type Event = Message { sid : String; text : String } | Closed
 
-for_sid : String -> List Event ->{} (List String, List String)
+for_sid : String -> List Event -> (List String, List String)
 let for_sid sid events =
   let stream =
     Stream.from_list events
@@ -60,10 +60,10 @@ let half n = if even n then Ok (n / 2) else Err n
 grow : NonEmpty.NonEmpty Float -> NonEmpty.NonEmpty Float
 let grow = NonEmpty.map (* 10) _
 
-collect : Stream.Stream none none (NonEmpty.NonEmpty Float) ->{} List (List Float)
+collect : Stream.Stream none none (NonEmpty.NonEmpty Float) -> List (List Float)
 let collect s = List.map NonEmpty.to_list (Stream.run_collect s)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   line ("map", (Stream.run_collect (Stream.map (_1 * _1) nums)))
   line ("as_", (Stream.run_collect (Stream.as_ 0 (Stream.take 2 nums))))

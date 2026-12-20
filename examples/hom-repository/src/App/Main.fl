@@ -22,11 +22,11 @@ let report name state =
   Platform.stdout_line
     "\{name} attempts=\{state.attempts} acquired=\{state.next} released=\{released} active=\{state.active} peak=\{state.peak} unique=\{unique}"
 
-logging : Ref (List String) -> Layer none none {Log.Log}
+logging : Ref (List String) -> Layer {State} none {Log.Log}
 let logging messages =
   Layer.succeed Log.Log { write = fun _ message -> Ref.update messages (++ [message]) }
 
-success : Unit ->{Host.Console} Unit
+success : Unit ->{State, Host.Console} Unit
 let success () =
   let state = Ref.make Driver.initial
   let messages = Ref.make []
@@ -41,7 +41,7 @@ let success () =
   Platform.stdout_line "logs=\{String.join "|" (Ref.get messages)}"
   report "success" (Ref.get state)
 
-failure : Int -> String ->{Host.Console} Unit
+failure : Int -> String ->{State, Host.Console} Unit
 let failure mode name =
   let state = Ref.make Driver.initial
   let outcome =
@@ -49,7 +49,7 @@ let failure mode name =
   Platform.stdout_line "\{name} failed=\{Exit.is_failure outcome}"
   report name (Ref.get state)
 
-interruption : Unit ->{Host.Console} Unit
+interruption : Unit ->{IO, Host.Console} Unit
 let interruption () =
   let state = Ref.make Driver.initial
   let outcome =
@@ -65,7 +65,7 @@ let interruption () =
   Platform.stdout_line "interrupted=\{interrupted}"
   report "interruption" (Ref.get state)
 
-overlap : Unit ->{Host.Console, Async} Unit
+overlap : Unit ->{State, Host.Console, Async} Unit
 let overlap () =
   let state = Ref.make Driver.initial
   let first = Deferred.make ()
@@ -94,7 +94,7 @@ let overlap () =
   Platform.stdout_line "overlap success=\{Exit.is_success outcome}"
   report "overlap" (Ref.get state)
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   success ()
   failure 0 "body failure"

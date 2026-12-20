@@ -8,6 +8,7 @@ use crate::syntax::cst::Node;
 use crate::syntax::fields;
 use crate::syntax::kind::SyntaxKind as K;
 use crate::types::Elem;
+use crate::types::effects::sealed;
 use crate::types::env::Form;
 use crate::types::kinds::Kind;
 use crate::types::lang::{self, Lang};
@@ -16,6 +17,21 @@ use crate::types::ty::{Effects, Row, Shape, Type, Written};
 use crate::types::{Checker, ty};
 
 impl Checker<'_> {
+    /// Converts an arrow's `EffectAnnot` and drops statically empty rows under
+    /// unified effects (`a ->{} b == a -> b`), keeping `Effects` off `arrow`'s
+    /// recursive stack frame.
+    #[inline(never)]
+    pub(super) fn arrow_effects(&mut self, node: &Node, free: Free) -> Option<Box<Effects>> {
+        let diags_before = self.diagnostics.len();
+        let effects = self.effects(node, free);
+        let keep = self.diagnostics.len() > diags_before
+            || effects.sync
+            || effects.provides.is_some()
+            || !sealed::is_empty_effect_row(&self.store, &effects.services)
+            || !sealed::is_empty_effect_row(&self.store, &effects.errors);
+        keep.then(|| Box::new(effects))
+    }
+
     /// The annotation of a runtime arrow, including a single named set.
     pub(super) fn effects(&mut self, node: &Node, free: Free) -> Effects {
         let mut rows = node.nodes().filter(|n| n.kind == K::Row);
@@ -50,12 +66,12 @@ impl Checker<'_> {
 
     /// Where `node`, an effect annotation, is written, for a fix that adds
     /// to its services; none for `none` and `r1 + r2`.
-    fn row_written(&self, node: &Node) -> Written {
+    pub(in crate::types) fn row_written(&self, node: &Node) -> Written {
         let Some(brace) = node.child_tokens().find(|t| t.kind == K::LBrace) else {
             // An invalid shorthand already has a diagnostic of its own.
             return Written(
                 self.sole_effect_set(node)
-                    .map(|name| (self.span(name), Shape::NamedSet)),
+                    .map(|name| Box::new((self.span(name), Shape::NamedSet))),
             );
         };
         let shape = match node.nodes().find(|n| n.kind == K::Row) {
@@ -87,7 +103,7 @@ impl Checker<'_> {
             }
         };
         let at = Span::new(self.span(node).file, brace.end, brace.end);
-        Written(Some((at, shape)))
+        Written::some(at, shape)
     }
 
     /// A row: `none`, `r`, `r1 + r2`, `A, B`, `A, B | r`, in braces or not; a
@@ -214,6 +230,7 @@ impl Checker<'_> {
 
     pub(super) fn record_type(&mut self, node: &Node, free: Free) -> Row {
         let mut entries: Vec<(Elem, Type)> = Vec::new();
+        let mut optional: Vec<Elem> = Vec::new();
         let mut tail = None;
         for child in node.nodes() {
             match child.kind {
@@ -230,10 +247,15 @@ impl Checker<'_> {
                         self.duplicate_label(&label_text, self.token_span(label));
                     } else {
                         let mode = fields::mode(child);
-                        entries.push((
-                            Elem::Named(label_text),
-                            super::super::local_storage::slot_type(mode, ty),
-                        ));
+                        let is_opt = child.has_token(K::Question);
+                        let elem = Elem::Named(label_text);
+                        let field_ty = if is_opt && mode == fields::FieldMode::Plain {
+                            optional.push(elem.clone());
+                            Type::app(Type::lang(Lang::Option), ty)
+                        } else {
+                            super::super::local_storage::slot_type(mode, ty)
+                        };
+                        entries.push((elem, field_ty));
                     }
                 }
                 K::RowTail => {
@@ -251,6 +273,7 @@ impl Checker<'_> {
         Row {
             entries,
             tail,
+            optional: Row::box_optional(optional),
             ..Row::default()
         }
     }
@@ -273,7 +296,7 @@ impl Checker<'_> {
 /// The empty row `none`, written at `span`: a fix that adds to it replaces it.
 pub(super) fn written_none(span: Span) -> Type {
     Type::Row(Row {
-        written: Written(Some((span, Shape::None))),
+        written: Written::some(span, Shape::None),
         ..Row::default()
     })
 }
@@ -294,6 +317,6 @@ pub(super) fn place_braces(ty: &mut Type, node: &Node, file: FileId) {
         } else {
             Shape::NoServices
         };
-        row.written = Written(Some((at, shape)));
+        row.written = Written::some(at, shape);
     }
 }

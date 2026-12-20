@@ -79,31 +79,7 @@ impl<'d> Gen<'_, 'd> {
                     self.test(item, &format!("{subject}[{i}]"), t);
                 }
             }
-            Pat::List(items, rest) => {
-                // a walked list starts at its offset (see `view`)
-                let view = self.views.get(subject).cloned();
-                let at = |n: usize| match &view {
-                    Some((offset, _)) if n == 0 => offset.clone(),
-                    Some((offset, _)) => format!("{offset} + {n}"),
-                    None => n.to_string(),
-                };
-                let op = if rest.is_some() { ">=" } else { "===" };
-                t.conds
-                    .push(self.cond(&format!("{subject}.length {op} {}", at(items.len()))));
-                for (i, item) in items.iter().enumerate() {
-                    self.test(item, &format!("{subject}[{}]", at(i)), t);
-                }
-                match (rest.as_deref(), &view) {
-                    // a jump moves the offset there instead
-                    (Some(Pat::Bind(r)), Some((_, pos))) => {
-                        self.rests.insert(r.clone(), (*pos, at(items.len())));
-                    }
-                    (Some(rest), _) => {
-                        self.test(rest, &format!("{subject}.slice({})", at(items.len())), t);
-                    }
-                    (None, _) => {}
-                }
-            }
+            Pat::List(items, rest) => self.test_list(items, rest.as_deref(), subject, t),
             Pat::Record(fields) => {
                 for (label, p) in fields {
                     let path = if names::is_property(label) {
@@ -160,6 +136,36 @@ impl<'d> Gen<'_, 'd> {
                 }
             }
             Pat::Or(alternatives) => self.alternatives(alternatives, subject, t),
+            Pat::As(inner, name) => {
+                self.test(inner, subject, t);
+                t.binds.push((names::ident(name), subject.to_owned()));
+            }
+        }
+    }
+
+    fn test_list(&mut self, items: &[Pat], rest: Option<&Pat>, subject: &str, t: &mut Test<'d>) {
+        // a walked list starts at its offset (see `view`)
+        let view = self.views.get(subject).cloned();
+        let at = |n: usize| match &view {
+            Some((offset, _)) if n == 0 => offset.clone(),
+            Some((offset, _)) => format!("{offset} + {n}"),
+            None => n.to_string(),
+        };
+        let op = if rest.is_some() { ">=" } else { "===" };
+        t.conds
+            .push(self.cond(&format!("{subject}.length {op} {}", at(items.len()))));
+        for (i, item) in items.iter().enumerate() {
+            self.test(item, &format!("{subject}[{}]", at(i)), t);
+        }
+        match (rest, &view) {
+            // a jump moves the offset there instead
+            (Some(Pat::Bind(r)), Some((_, pos))) => {
+                self.rests.insert(r.clone(), (*pos, at(items.len())));
+            }
+            (Some(rest), _) => {
+                self.test(rest, &format!("{subject}.slice({})", at(items.len())), t);
+            }
+            (None, _) => {}
         }
     }
 

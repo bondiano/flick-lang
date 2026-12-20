@@ -10,7 +10,7 @@ import Effect
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 broken : Failure e ->{Host.Console} Unit
@@ -18,7 +18,7 @@ let broken _ =
   say "supervisor dies"
   Effect.die "in the supervisor"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   scope owner {
     let started : Deferred.Deferred none Unit = Deferred.make ()

@@ -46,7 +46,7 @@ let hidden_button id handler =
     }
     (Ui.button { disabled = false; on_click = handler } [])
 
-hidden_trigger : String -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+hidden_trigger : String -> (Unit ->{IO, Atom.Write, Async} Unit) -> Ui
 let hidden_trigger id act = hidden_button id (Ui.Event.latest (fun _ -> task { act () }))
 
 backend_choice : Atom.Writable Model -> Model -> Backend -> String -> Ui
@@ -190,7 +190,12 @@ let toolbar model m = ui {
 cell_class : Cell -> String
 let cell_class cell =
   match cell.output.tag with
-  | "diagnostics" | "typed_error" | "unhandled_effect" | "capability_denied" | "limit_exceeded" | "fault" ->
+  | "diagnostics"
+    | "typed_error"
+    | "unhandled_effect"
+    | "capability_denied"
+    | "limit_exceeded"
+    | "fault" ->
     "fr-cell fr-cell-err"
   | "pending_let_bang" -> "fr-cell fr-cell-pending"
   | "declaration" -> "fr-cell fr-cell-decl"

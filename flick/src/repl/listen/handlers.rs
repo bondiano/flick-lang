@@ -23,7 +23,7 @@ use crate::repl::engine::{EngineResponse, ReplEngine, severity_name};
 pub(super) const ERR_INVALID_PARAMS: i64 = -32602;
 pub(super) const ERR_METHOD_NOT_FOUND: i64 = -32601;
 
-pub(super) fn handle_describe<E: ReplEngine>(engine: &E) -> Value {
+pub(super) fn handle_describe<E: ReplEngine>(engine: &E, watch_files: bool) -> Value {
     json!({
         "protocol": PROTOCOL_VERSION,
         "version": env!("CARGO_PKG_VERSION"),
@@ -43,6 +43,8 @@ pub(super) fn handle_describe<E: ReplEngine>(engine: &E) -> Value {
             "setBackend": true,
             "history": true,
             "shutdown": true,
+            "watch": true,
+            "watchFiles": watch_files,
         }
     })
 }

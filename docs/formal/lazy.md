@@ -45,6 +45,13 @@ type Lazy (r : ServiceRow) (e : ErrorRow) a
 | (T-Force) | `Γ ⊢ l : Lazy ρ ε a` ⟹ `Γ ⊢ await l : a` | `R⟨ρ; ε⟩`. The runtime coordinates waiting between fibers. |
 | (T-LetLazy) | `Γ ⊢ e : a ! ρ; ε`, `x` confined (§4) ⟹ `await x : a` | `R⟨ρ; ε⟩` |
 
+> **Unified-effect update (#2275 / ERGO-05):** Under the unified-effect
+> contract ([`core.md` §6](core.md#6-unified-pure-and-empty-row-stages-2275--ergo-05)),
+> `(T-Lazy)` requires `{Alloc}` (rejecting `letGen` generalization via `Alloc`,
+> not via a separate `R⟨none; none⟩` stage), and `(T-Force)` requires
+> `{State | ρ; ε}` because forcing observes and updates the memoized cell
+> (`Formal/UnifiedEffects/`). Compiler transition is tracked in `#2279`.
+
 - `NoControl ρ` (`classes/detached.rs`, superclass of `Detached ρ`): the initializer uses no `control` operation, which makes the reset after an owner's unwind (§5) well-defined. Unlike `Detached ρ` (which rejects both `control` and `abort` for detached child fibers and kept finalizers), `NoControl ρ` still allows `abort` because forcing runs the initializer synchronously in the forcing fiber, so an `abort` unwinds to a handler in that fiber and resets the cell. Forcing a `Lazy` with an `abort` effect inside a detached child still requires handling that effect inside the child (`Detached`, `FLICK-E017`).
 - **Reach** (`regions.md` §2.1): `⌈Lazy ρ ε a⌉ = ⌈a⌉ ∪ ⌈ε⌉ ∪ captures(e)`. Unlike `⌈Eff ρ ε a⌉`, the error row counts, because a `Lazy` *stores* a typed failure once it is forced. `@stores` gives the captures. As a result, a `Lazy` holding `File s` cannot leave `scope s` (`FLICK-G001`/`G002`), so no lazy is forced after its region closes (RFC question 5).
 - `await e` calls `Awaitable.await` with the instance selected for the type `t` of `e`. The functional dependency `t -> r e a` in `Awaitable t r e a` determines the service row `r`, error row `e` and result type `a`. The `Eff` instance uses (Await) and the `Lazy` instance uses (T-Force). The operand must have a type for which the solver can select an instance or use a dictionary supplied by the caller.

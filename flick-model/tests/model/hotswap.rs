@@ -104,6 +104,11 @@ fn compatibility_rejects_effect_widening_and_accepts_effect_narrowing() {
             Stage::Runtime(Row::none(), Row::none()),
             int_ty(),
         ));
+        let rt_alloc = mono(Type::fun(
+            int_ty(),
+            Stage::Runtime(Row::alloc(), Row::none()),
+            int_ty(),
+        ));
         let rt_log = mono(Type::fun(
             int_ty(),
             Stage::Runtime(log.clone(), Row::none()),
@@ -133,8 +138,10 @@ fn compatibility_rejects_effect_widening_and_accepts_effect_narrowing() {
             ),
         );
 
-        // Effect widening rejected:
-        assert!(check_scheme_compatibility(decls, &rt_empty, &pure_fn).is_err());
+        // Unified empty-row and pure arrows are mutually compatible; widening to
+        // a non-empty effect row (`Alloc`, `Log`, etc.) is rejected:
+        assert!(check_scheme_compatibility(decls, &rt_empty, &pure_fn).is_ok());
+        assert!(check_scheme_compatibility(decls, &rt_alloc, &pure_fn).is_err());
         assert!(check_scheme_compatibility(decls, &rt_log, &pure_fn).is_err());
         assert!(check_scheme_compatibility(decls, &rt_log_counter, &rt_log).is_err());
         assert!(check_scheme_compatibility(decls, &rt_oops_bad, &rt_oops).is_err());
@@ -142,6 +149,7 @@ fn compatibility_rejects_effect_widening_and_accepts_effect_narrowing() {
 
         // Effect narrowing & row generalization accepted:
         assert!(check_scheme_compatibility(decls, &pure_fn, &rt_empty).is_ok());
+        assert!(check_scheme_compatibility(decls, &pure_fn, &rt_alloc).is_ok());
         assert!(check_scheme_compatibility(decls, &pure_fn, &rt_log).is_ok());
         assert!(check_scheme_compatibility(decls, &rt_log, &rt_log_counter).is_ok());
         assert!(check_scheme_compatibility(decls, &rt_oops, &rt_oops_bad).is_ok());

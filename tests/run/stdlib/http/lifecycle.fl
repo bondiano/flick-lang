@@ -10,7 +10,7 @@ import Resource
 import Platform
 import Effect
 
-start : String ->{} JsValue
+start : String ->{IO} JsValue
 foreign start from "./raw.mjs" "start"
 
 wait : JsValue ->{Async} String
@@ -29,7 +29,9 @@ let api =
 
 /// The slow handler; `started` tells the client side it is running.
 handle :
-  Deferred.Deferred {} Unit -> HttpApi.Request Unit Unit Unit Unit ->{Host.Console, Async} Unit
+  Deferred.Deferred {} Unit ->
+  HttpApi.Request Unit Unit Unit Unit ->{State, Host.Console, Async}
+  Unit
 let handle started _ = scope {
   Resource.acquire_release
     (task {
@@ -41,7 +43,7 @@ let handle started _ = scope {
   Platform.stdout_line "handler finished"
 }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let options = { host = "127.0.0.1"; port = 0; openapi = None; swagger = None; scalar = None }
   let started : Deferred.Deferred {} Unit = Deferred.make ()

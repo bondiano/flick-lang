@@ -12,7 +12,7 @@ service Files =
 report : Failure e ->{} Unit
 let report _ = ()
 
-elsewhere : Unit ->{Files} Unit
+elsewhere : Unit ->{Files, State} Unit
 let elsewhere () = scope inner {
   let cell = Ref.make (Some (Files.open "first"))
   let t = task { Ref.set cell (Some (Files.open "child")) }

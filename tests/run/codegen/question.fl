@@ -29,7 +29,7 @@ let parse s =
 sum : String -> String ->{; Invalid} Float
 let sum a b = (parse a)? + (parse b)?
 
-summed : String -> String ->{} String
+summed : String -> String -> String
 let summed a b =
   try show (sum a b) with
   | Invalid s -> "invalid " ++ s

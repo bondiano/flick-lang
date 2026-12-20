@@ -29,7 +29,7 @@ import Test
 
 /// What the server runs with: the database of the suite, a key and the
 /// system's cryptography.
-services : Layer {Host.Process, Async} none {Database, Keys, Crypto.Crypto, Host.Clock}
+services : Layer {IO, Host.Process, Async} none {Database, Keys, Crypto.Crypto, Host.Clock}
 let services =
   Layer.merge
     Postgres.layer
@@ -38,7 +38,7 @@ let services =
 /// Sends `request` to `endpoint` of the server, as a client of `/api` would.
 send :
   HttpApi.Request p q h b ->
-  HttpApi.Endpoint l (HttpApi.Request p q h b ->{r; e} s) ->{Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError | e}
+  HttpApi.Endpoint l (HttpApi.Request p q h b ->{r; e} s) ->{Alloc, Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError | e}
   s
 let send = (HttpApi.Inject.call (Server.router None) "/api" _2 _1)
 
@@ -52,11 +52,11 @@ let asking user = { path = (); query = (); headers = as_user user; payload = () 
 
 /// A request of `user` with a path and a payload.
 at : Option User -> p -> b -> HttpApi.Request p Unit Credentials b
-let at user path payload = { path = path; query = (); headers = as_user user; payload = payload }
+let at user path payload = { path; query = (); headers = as_user user; payload }
 
 /// Signs `name` up, its password `<name>-password`.
 sign_up :
-  String ->{Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError, Conflict, Unprocessable}
+  String ->{Alloc, Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError, Conflict, Unprocessable}
   User
 let sign_up name =
   let user = {
@@ -64,7 +64,7 @@ let sign_up name =
     email = Some "\{name}@example.org"
     password = Some "\{name}-password"
   }
-  (send (at None () { user = user }) Api.Public.endpoints.register).user
+  (send (at None () { user }) Api.Public.endpoints.register).user
 
 /// A name of a path.
 username : String ->{; SchemaError} Username
@@ -89,7 +89,7 @@ let draft title tags = {
 publish :
   User ->
   String ->
-  List String ->{Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError, Unauthorized, Unprocessable}
+  List String ->{Alloc, Async, Database, Keys, Crypto.Crypto, Host.Clock; PlatformError.PlatformError, HttpApi.ClientError, Unauthorized, Unprocessable}
   Article
 let publish author title tags =
   (send (at (Some author) () (draft title tags)) Api.Articles.endpoints.create_article).article

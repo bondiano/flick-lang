@@ -8,7 +8,7 @@ import Server
 
 /// Who calls: what `Server.authenticated` makes of a call's cookie.
 service Session =
-  user : Unit ->{} String
+  user : Unit -> String
 
 /// Every todo: anyone may read them.
 list : Unit ->{Server.Server, Store} List Todo

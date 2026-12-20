@@ -355,3 +355,25 @@ let triple n = n * 3
     assert_eq!(eval_result(&mut engine, "Extra.triple 7"), "21 : Int");
     engine.shutdown().expect("clean shutdown");
 }
+
+#[test]
+fn a_rewrite_of_the_same_length_and_mtime_is_still_a_change() {
+    let dir = env::temp_dir().join(format!("flick-watch-same-len-{}", process::id()));
+    fs::create_dir_all(&dir).expect("temp dir");
+    let file = dir.join("Main.fl");
+    fs::write(&file, "let x = 1\n").expect("write");
+    let paths: super::WatchPathList = Arc::new(Mutex::new(vec![dir.clone()]));
+    let before = super::snapshot_paths(&paths);
+    let mtime = fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .expect("mtime");
+    fs::write(&file, "let x = 2\n").expect("rewrite");
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .and_then(|f| f.set_modified(mtime))
+        .expect("restore mtime");
+    let after = super::snapshot_paths(&paths);
+    let _ = fs::remove_dir_all(&dir);
+    assert_ne!(before, after, "only the content hash tells these apart");
+}

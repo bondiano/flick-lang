@@ -1,0 +1,10 @@
+schema-version = 1
+
+[project]
+kind = "lib"
+
+[lint]
+require-signatures = "all"
+
+[dependencies]
+std = "0.4.0"

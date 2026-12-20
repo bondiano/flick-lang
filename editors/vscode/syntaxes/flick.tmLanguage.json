@@ -372,9 +372,9 @@
             "2": { "name": "keyword.control.flick" }
           }
         },
-        { "name": "keyword.control.flick", "match": "(?<![.\\w])catch\\b(?![ \\t]*(?:=(?!=|>)|:(?!:)))" },
+        { "name": "keyword.control.flick", "match": "(?<![.\\w])catch\\b(?![ \\t]*(?:=(?!=|>)|\\??[ \\t]*:(?!:)))" },
         { "name": "keyword.control.flick", "match": "(?<![.\\w])(?:match|with|try|if|then|else|when|await|lazy|in|for|yield|do|break|continue)\\b" },
-        { "name": "keyword.operator.word.flick", "match": "(?<![.\\w])(?:not\\b|orelse\\b(?![ \\t]*(?:=(?!=|>)|:(?!:))))" },
+        { "name": "keyword.operator.word.flick", "match": "(?<![.\\w])(?:not\\b|orelse\\b(?![ \\t]*(?:=(?!=|>)|\\??[ \\t]*:(?!:))))" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])private\\b(?=[ \\t]+module\\b)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])and\\b(?=[ \\t]+type\\b|[^;\\r\\n]*<-)" },
         { "name": "keyword.other.flick", "match": "(?<![.\\w])use\\b(?=(?:[ \\t]+(?:[A-Za-z_][A-Za-z0-9_]*|\\([^()\\r\\n]*\\)|\\[[^\\[\\]\\r\\n]*\\]|\\{[^{}\\r\\n]*\\}|\"[^\"\\r\\n]*\"|-?[0-9][0-9A-Za-z_.]*))*[ \\t]*<-)" },
@@ -411,7 +411,7 @@
       "comment": "Ellipsis is shared by record spread, row spread, and list rest patterns.",
       "patterns": [
         { "name": "punctuation.separator.flick", "match": "[,;]" },
-        { "name": "keyword.operator.flick", "match": "\\.\\.\\.|\\.\\.<|\\.\\.|->|<-|=>|==|\\|>|<\\||>>|<<|\\|\\||&&|!=|!|<=|>=|\\+\\+|\\*\\*|[:.=|<>+\\-*/%^?]" }
+        { "name": "keyword.operator.flick", "match": "\\.\\.\\.|\\.\\.<|\\.\\.|->|<-|=>|==|\\|>|<\\||>>|<<|\\|\\||&&|!=|!|<=|>=|\\+\\+=|\\+=|-=|\\*=|/=|%=|\\+\\+|\\*\\*|[:.=|<>+\\-*/%^?]" }
       ]
     }
   }

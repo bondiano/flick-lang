@@ -11,11 +11,11 @@ import Failure
 import Ui.Server
 import Ui.Dom
 
-serve_at : String -> String -> String ->{} Unit
+serve_at : String -> String -> String ->{IO} Unit
 foreign serve_at from "./dom.mjs" "serveAt"
   arity 3
 
-complaints : Unit ->{} String
+complaints : Unit ->{IO} String
 foreign complaints from "./dom.mjs" "complaints"
   arity 0
 
@@ -23,7 +23,7 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-markup : Unit ->{} String
+markup : Unit ->{IO} String
 foreign markup from "./dom.mjs" "markup"
   arity 0
 
@@ -52,7 +52,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let server = provide Atom.layer { Ui.Server.render (Ui.render page ()) }
   Platform.stdout_line server

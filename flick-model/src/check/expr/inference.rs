@@ -137,6 +137,7 @@ impl Checker<'_> {
 
     /// `Γ ⊢ e : τ'` with `τ ≤ τ'` (Sub): the expected type is pushed into
     /// λs, `let` bodies and arms, where it fixes stages and parameters.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn check(&mut self, e: &Term, expected: &Type) -> Check<()> {
         if self.trace.is_some() {
             let expected = expected.clone();
@@ -156,15 +157,31 @@ impl Checker<'_> {
                     .fold(Caps::default(), |a, b| a.union(&b));
                 self.check_qualified_forall(e, s, qualifier, None, false)
             }
-            // (Lam) against `(τ₁ →φ τ₂)^C` takes `C`, against a bare arrow `∅`
+            // (Lam) against `(τ₁ →φ τ₂)^C` takes `C`, against a bare arrow `∅`.
+            // A pure arrow's body may still run local handlers over a parameter's
+            // own captured task (`Live` of the parameter's reach) without changing
+            // the arrow's external `Stage::Pure`.
             (Term::Lam(x, body), Type::Fun(p, s, r)) => {
+                let body_stage = if *s == Stage::Pure {
+                    let (mut caps, _) = self.reach_bounded(p);
+                    if let Type::Captured(_, c) | Type::Bounded(_, c) = &**p {
+                        caps = caps.union(c);
+                    }
+                    if caps.is_empty() {
+                        Stage::Pure
+                    } else {
+                        Stage::Runtime(super::regions::add_live(&Row::none(), &caps), Row::none())
+                    }
+                } else {
+                    s.clone()
+                };
                 let outer = mem::replace(&mut self.stage, Stage::Pure);
                 self.locals.push((x.clone(), mono((**p).clone())));
-                let checked = self.declaring(Some(s), |c| c.check(body, r));
+                let checked = self.declaring(Some(&body_stage), |c| c.check(body, r));
                 self.locals.pop();
                 let inner = mem::replace(&mut self.stage, outer);
                 checked?;
-                self.close_within(&expected, &inner, s, Some(&full))
+                self.close_within(&expected, &inner, &body_stage, Some(&full))
                     .map(drop)
             }
             (Term::App(f, arg), Type::Dict(..) | Type::Module(_) | Type::Exists(..))
@@ -200,8 +217,8 @@ impl Checker<'_> {
             (Term::Record(fields), Type::Record(f)) if f.tail.is_none() => {
                 self.record_against(fields, f)
             }
-            (Term::Record(fields), Type::Impl(r)) => {
-                let f = self.implementation(r)?;
+            (Term::Record(fields), Type::Impl(ri, r)) => {
+                let f = self.implementation_in(ri, r)?;
                 self.record_against(fields, &f)
             }
             (Term::Record(fields), Type::Dict(c, args)) => self.dictionary(fields, c, args),

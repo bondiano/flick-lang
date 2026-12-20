@@ -58,8 +58,13 @@ impl Instr {
             | Self::FieldSlot { object: src, .. }
             | Self::Match { object: src, .. }
             | Self::MatchFlag { object: src, .. }
-            | Self::MatchBranch { object: src, .. }
-            | Self::Method {
+            | Self::MatchBranch { object: src, .. } => {
+                f(*src);
+            }
+            Self::SwitchTag(op) => {
+                f(op.object);
+            }
+            Self::Method {
                 dictionary: src, ..
             }
             | Self::Structure { object: src, .. }
@@ -170,6 +175,11 @@ impl Instr {
             | Self::ListGetBranch {
                 index: left,
                 list: right,
+                ..
+            }
+            | Self::HamtGetBranch {
+                key: left,
+                map: right,
                 ..
             }
             | Self::StringCharCodeAtBranch {
@@ -485,7 +495,8 @@ impl Instr {
             }
             Self::ListGetBranch { dst, .. }
             | Self::StringCharCodeAtBranch { dst, .. }
-            | Self::SeqNextBranch { dst, .. } => *dst,
+            | Self::SeqNextBranch { dst, .. }
+            | Self::HamtGetBranch { dst, .. } => *dst,
             #[cfg(not(target_arch = "wasm32"))]
             Self::NativeFfi { dst, .. } => Some(*dst),
             #[cfg(feature = "vm-plugins")]
@@ -505,6 +516,7 @@ impl Instr {
             | Self::Branch { .. }
             | Self::CompareBranch { .. }
             | Self::CompareOrdBranch { .. }
+            | Self::SwitchTag(_)
             | Self::Jump { .. }
             | Self::GuardInlined { .. }
             | Self::UnpackOwned { .. } => None,

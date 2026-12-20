@@ -36,13 +36,13 @@ let greeting =
     Ui.text ("hello " ++ Atom.ready user)
   )
 
-page : ServerRequest ->{} ServerResponse
+page : ServerRequest -> ServerResponse
 let page _ =
   Http.ServerResponse.stream_text_async
     (Stream.provide_ Reactivity.Atom.layer (Ui.Server.stream "app" (Ui.render greeting ())))
     { ...Http.ServerResponse.defaults; contentType = Some "text/html" }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () = provide Http.Server.layer_services {
   try
     scope s {

@@ -320,6 +320,12 @@ fn rename_pat(pat: &Pat, tag: u32, env: &mut BTreeMap<String, String>) -> Pat {
             xs.iter().map(|p| rename_pat(p, tag, env)).collect(),
         ),
         Pat::Or(xs) => Pat::Or(xs.iter().map(|p| rename_pat(p, tag, env)).collect()),
+        Pat::As(inner, name) => {
+            let inner = rename_pat(inner, tag, env);
+            let fresh = format!("{name}$si{tag}");
+            env.insert(name.clone(), fresh.clone());
+            Pat::As(Box::new(inner), fresh)
+        }
     }
 }
 

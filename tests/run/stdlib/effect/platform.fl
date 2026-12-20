@@ -47,7 +47,7 @@ let paths () =
 
 /// The operations' rows are closed: `display` prints through the trusted
 /// host adapter.
-fake_terminal : Layer none none {Terminal.Terminal}
+fake_terminal : Layer {IO} none {Terminal.Terminal}
 let fake_terminal =
   Layer.succeed Terminal {
     columns = fun () -> 80
@@ -79,7 +79,7 @@ let stdio () =
   Stdio.write_stdout "written to stdout\n"
   Stdio.write_stderr "written to stderr\n"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let outcome =
     try

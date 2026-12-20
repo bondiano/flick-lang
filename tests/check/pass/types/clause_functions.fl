@@ -33,7 +33,7 @@ let apply_pair = fun
   | (x, y) -> x + y
 
 service Audit =
-  write : Int ->{} Unit
+  write : Int -> Unit
 
 record : Option Int -> Int ->{Audit} Unit
 let record = fun

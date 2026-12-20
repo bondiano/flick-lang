@@ -37,7 +37,7 @@ let decode int text =
     | Ok n -> "Ok " ++ show n
     | Err e -> "Err " ++ show e
 
-listening : Unit ->{Host.Console; AppError} Unit
+listening : Unit ->{IO, Host.Console; AppError} Unit
 let listening () =
   scope s {
     let listener : Events.Listener s Int =
@@ -52,7 +52,7 @@ let listening () =
   }
   Platform.stdout_line "closed"
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   line "trampoline" (show (Loop.run (is_even 100001), Loop.run (is_odd 10), Loop.run (Loop.done 3)))
   let total =

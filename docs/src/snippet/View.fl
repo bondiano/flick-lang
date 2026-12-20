@@ -49,7 +49,7 @@ let check_svg =
     (Ui.trusted_html
       "<svg class='sn-check-icon' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round' aria-hidden='true'><path d='M3.5 8.5 6.5 11.5 12.5 4.5'/></svg>")
 
-toggle_row : String -> Bool -> (Unit ->{Atom.Write} Unit) -> Ui
+toggle_row : String -> Bool -> (Unit ->{IO, Atom.Write} Unit) -> Ui
 let toggle_row label checked act =
   attributes
     [("role", "checkbox"), ("aria-checked", if checked then "true" else "false")]
@@ -169,24 +169,22 @@ code_section : Atom.Writable Model -> Model -> Ui
 let code_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "Code" "Код"))
-    (keyed
-      (show m.code_revision)
-      (attributes
-        [("rows", "14")]
-        (Ui.with_host
-          {
-            ...Ui.host
-            class_name = Some "sn-textarea"
-            aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
-            auto_capitalize = Some false
-            auto_correct = Some false
-            wrap = Some false
-          }
-          (textarea {
+    keyed
+      show m.code_revision
+      attributes [("rows", "14")]
+        Ui.with_host {
+          ...Ui.host
+          class_name = Some "sn-textarea"
+          aria_label = Some (tr m.locale "Flick source code" "Исходный код Flick")
+          auto_capitalize = Some false
+          auto_correct = Some false
+          wrap = Some false
+        }
+          textarea {
             value = m.code
             placeholder = "module Main exposing (main)"
             on_input = Ui.Event.latest (fun ev -> task { set_code model ev.value })
-          }))))
+          }
     div { class_name = "sn-code-actions" }
       Ui.with_host { ...Ui.host; class_name = Some "sn-btn" }
         button {
@@ -194,43 +192,46 @@ let code_section model m = ui {
           on_click = Ui.Event.exhaust (fun _ -> task { format_source model })
         }
           (text
-            (if m.formatting then
-              tr m.locale "Formatting…" "Форматирую…"
-            else
-              tr m.locale "Format" "Форматировать"))
+            (
+              if m.formatting then
+                tr m.locale "Formatting…" "Форматирую…"
+              else
+                tr m.locale "Format" "Форматировать"
+            ))
       span { class_name = "sn-hint-inline" }
         (text
-          (if m.compiler_ready then
-            tr m.locale "Compiler ready in browser." "Компилятор готов в браузере."
-          else
-            tr m.locale "Loading browser compiler…" "Загрузка компилятора в браузер…"))
+          (
+            if m.compiler_ready then
+              tr m.locale "Compiler ready in browser." "Компилятор готов в браузере."
+            else
+              tr m.locale "Loading browser compiler…" "Загрузка компилятора в браузер…"
+          ))
     paragraph
-      (text (tr m.locale "Put " "Напишите "))
-      (inline_code "sn-code-chip" "//  ^?")
-      (text (tr m.locale " under a name to pin its type, " " под именем, чтобы показать его тип, "))
-      (inline_code "sn-code-chip" "// ---cut---")
-      (text (tr m.locale " to hide setup lines above, and " " чтобы скрыть код выше, и "))
-      (inline_code "sn-code-chip" "// ---cut-after---")
-      (text (tr m.locale " to hide lines below." " чтобы скрыть код ниже."))
+      text (tr m.locale "Put " "Напишите ")
+      inline_code "sn-code-chip" "//  ^?"
+      text (tr m.locale " under a name to pin its type, " " под именем, чтобы показать его тип, ")
+      inline_code "sn-code-chip" "// ---cut---"
+      text (tr m.locale " to hide setup lines above, and " " чтобы скрыть код выше, и ")
+      inline_code "sn-code-chip" "// ---cut-after---"
+      text (tr m.locale " to hide lines below." " чтобы скрыть код ниже.")
 }
 
 appearance_section : Atom.Writable Model -> Model -> Ui
 let appearance_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "File name" "Имя файла"))
-    (keyed
-      (show m.filename_revision)
-      (Ui.with_host
-        {
-          ...Ui.host
-          class_name = Some "sn-input"
-          aria_label = Some (tr m.locale "File name" "Имя файла")
-        }
-        (input {
+    keyed
+      show m.filename_revision
+      Ui.with_host {
+        ...Ui.host
+        class_name = Some "sn-input"
+        aria_label = Some (tr m.locale "File name" "Имя файла")
+      }
+        input {
           value = m.filename
           placeholder = "Main.fl"
           on_input = Ui.Event.latest (fun ev -> task { set_filename model ev.value })
-        })))
+        }
 
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "Syntax theme" "Тема подсветки"))
@@ -250,22 +251,18 @@ let appearance_section model m = ui {
     div { class_name = "sn-font-meta" }
       div { class_name = "sn-inline-number" }
         span { class_name = "sn-sublabel" } (text (tr m.locale "Size" "Размер"))
-        (attributes
-          [("type", "number"), ("min", "11"), ("max", "24"), ("step", "1")]
-          (Ui.with_host
-            {
-              ...Ui.host
-              class_name = Some "sn-input sn-input-compact"
-              aria_label = Some (tr m.locale "Font size" "Размер шрифта")
-            }
-            (input {
+        attributes [("type", "number"), ("min", "11"), ("max", "24"), ("step", "1")]
+          Ui.with_host {
+            ...Ui.host
+            class_name = Some "sn-input sn-input-compact"
+            aria_label = Some (tr m.locale "Font size" "Размер шрифта")
+          }
+            input {
               value = show m.font_size
               placeholder = "15"
               on_input = Ui.Event.latest (fun ev -> task { set_font_size model ev.value })
-            })))
-      (toggle_row (tr m.locale "Ligatures" "Лигатуры") m.ligatures (fun () ->
-        toggle_ligatures model
-      ))
+            }
+      toggle_row (tr m.locale "Ligatures" "Лигатуры") m.ligatures (fun () -> toggle_ligatures model)
 }
 
 layout_section : Atom.Writable Model -> Model -> Ui
@@ -273,57 +270,49 @@ let layout_section model m = ui {
   div { class_name = "sn-grid-two" }
     div { class_name = "sn-field" }
       span { class_name = "sn-label" } (text (tr m.locale "Width" "Ширина"))
-      (keyed
-        (show m.width_revision)
-        (attributes
-          [("type", "number"), ("min", "360"), ("max", "2400"), ("step", "10")]
-          (Ui.with_host
-            {
-              ...Ui.host
-              class_name = Some "sn-input"
-              aria_label = Some (tr m.locale "Width" "Ширина")
-            }
-            (input {
+      keyed
+        show m.width_revision
+        attributes [("type", "number"), ("min", "360"), ("max", "2400"), ("step", "10")]
+          Ui.with_host {
+            ...Ui.host
+            class_name = Some "sn-input"
+            aria_label = Some (tr m.locale "Width" "Ширина")
+          }
+            input {
               value = show m.width
               placeholder = "880"
               on_input = Ui.Event.latest (fun ev -> task { set_width model ev.value })
-            }))))
+            }
       Ui.with_host { ...Ui.host; class_name = Some "sn-btn sn-btn-fit" }
         button { disabled = false; on_click = Ui.Event.latest (fun _ -> task { fit_width model }) }
-          (text (tr m.locale "Fit to code" "Подогнать под код"))
+          text (tr m.locale "Fit to code" "Подогнать под код")
 
     div { class_name = "sn-field" }
       span { class_name = "sn-label" } (text (tr m.locale "Padding" "Отступ"))
-      (keyed
-        ("n-" ++ show m.padding_revision)
-        (attributes
-          [("type", "number"), ("min", "0"), ("max", "180"), ("step", "4")]
-          (Ui.with_host
-            {
-              ...Ui.host
-              class_name = Some "sn-input"
-              aria_label = Some (tr m.locale "Padding" "Отступ")
-            }
-            (input {
+      keyed ("n-" ++ show m.padding_revision)
+        attributes [("type", "number"), ("min", "0"), ("max", "180"), ("step", "4")]
+          Ui.with_host {
+            ...Ui.host
+            class_name = Some "sn-input"
+            aria_label = Some (tr m.locale "Padding" "Отступ")
+          }
+            input {
               value = show m.padding
               placeholder = "56"
               on_input = Ui.Event.latest (fun ev -> task { set_padding model ev.value false })
-            }))))
-      (keyed
-        ("r-" ++ show m.padding_revision)
-        (attributes
-          [("type", "range"), ("min", "0"), ("max", "180"), ("step", "4")]
-          (Ui.with_host
-            {
-              ...Ui.host
-              class_name = Some "sn-range"
-              aria_label = Some (tr m.locale "Padding slider" "Ползунок отступа")
             }
-            (input {
+      keyed ("r-" ++ show m.padding_revision)
+        attributes [("type", "range"), ("min", "0"), ("max", "180"), ("step", "4")]
+          Ui.with_host {
+            ...Ui.host
+            class_name = Some "sn-range"
+            aria_label = Some (tr m.locale "Padding slider" "Ползунок отступа")
+          }
+            input {
               value = show m.padding
               placeholder = ""
               on_input = Ui.Event.latest (fun ev -> task { set_padding model ev.value true })
-            }))))
+            }
 }
 
 options_section : Atom.Writable Model -> Model -> Ui
@@ -331,33 +320,33 @@ let options_section model m = ui {
   div { class_name = "sn-field" }
     span { class_name = "sn-label" } (text (tr m.locale "Background" "Фон"))
     div { class_name = "sn-swatches" }
-      (Ui.each backgrounds (bg_swatch model m))
-      (attributes
-        [
-          ("type", "color"),
-          ("title", tr m.locale "Custom background color" "Свой цвет фона"),
-        ]
-        (Ui.with_host
-          {
-            ...Ui.host
-            class_name =
-              Some
-                (if m.background_id == "custom" then
+      Ui.each backgrounds (bg_swatch model m)
+      attributes [
+        ("type", "color"),
+        ("title", tr m.locale "Custom background color" "Свой цвет фона"),
+      ]
+        Ui.with_host {
+          ...Ui.host
+          class_name =
+            Some
+              (
+                if m.background_id == "custom" then
                   "sn-color-picker sn-swatch-on"
                 else
-                  "sn-color-picker")
-            aria_label = Some (tr m.locale "Custom background color" "Свой цвет фона")
-          }
-          (input {
+                  "sn-color-picker"
+              )
+          aria_label = Some (tr m.locale "Custom background color" "Свой цвет фона")
+        }
+          input {
             value = m.custom_bg
             placeholder = "#5b3fd6"
             on_input = Ui.Event.latest (fun ev -> task { set_custom_bg model ev.value })
-          })))
+          }
 
   div { class_name = "sn-toggles" }
-    (toggle_row (tr m.locale "Line numbers" "Номера строк") m.show_line_numbers (fun () ->
+    toggle_row (tr m.locale "Line numbers" "Номера строк") m.show_line_numbers (fun () ->
       toggle_line_numbers model
-    ))
+    )
     (toggle_row
       (tr m.locale "Window bar with file name" "Шапка окна с именем файла")
       m.show_window_bar
@@ -405,19 +394,19 @@ let preview_panel model m = ui {
             disabled = false
             on_click = Ui.Event.exhaust (fun _ -> task { open_playground model })
           }
-            (text (tr m.locale "Open in Playground" "Открыть в песочнице"))
+            text (tr m.locale "Open in Playground" "Открыть в песочнице")
         Ui.with_host { ...Ui.host; class_name = Some "sn-btn" }
           button {
             disabled = false
             on_click = Ui.Event.exhaust (fun _ -> task { copy_image model })
           }
-            (text (tr m.locale "Copy PNG" "Копировать PNG"))
+            text (tr m.locale "Copy PNG" "Копировать PNG")
         Ui.with_host { ...Ui.host; class_name = Some "sn-btn sn-btn-primary" }
           button {
             disabled = false
             on_click = Ui.Event.exhaust (fun _ -> task { download model })
           }
-            (text (tr m.locale "Download PNG" "Скачать PNG"))
+            text (tr m.locale "Download PNG" "Скачать PNG")
     (
       if m.notice != "" then
         Ui.with_host
@@ -474,14 +463,14 @@ let view model m = ui {
       span { class_name = "sn-eyebrow" } (text (tr m.locale "Snippet" "Сниппет"))
       heading (text (tr m.locale "Code image" "Картинка с кодом"))
       paragraph
-        (text
+        text
           (tr
             m.locale
             "Paste Flick, format it, choose a font and theme, pin types or compiler errors, and export a crisp PNG."
-            "Вставьте код на Flick, отформатируйте его, выберите шрифт и тему подсветки, закрепите типы или ошибки компилятора и скачайте PNG."))
+            "Вставьте код на Flick, отформатируйте его, выберите шрифт и тему подсветки, закрепите типы или ошибки компилятора и скачайте PNG.")
       div { class_name = "sn-presets" }
         span { class_name = "sn-presets-label" } (text (tr m.locale "Examples:" "Примеры:"))
-        (Ui.each presets (preset_button model m))
+        Ui.each presets (preset_button model m)
 
     div { class_name = "sn-layout" }
       controls_panel model m

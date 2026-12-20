@@ -6,10 +6,9 @@ use std::collections::HashMap;
 
 use flick_pretty::{Document, docvec};
 
-use super::go_type::{GoType, OptCon, Typed};
+use super::go_type::{GoType, Typed};
 use super::layout::{StmtItem, block, statement};
 use super::transient_emit::ActiveSession;
-use super::tuple::OrdCon;
 use super::{Gen, names};
 use flick_backend_support::decision::{self, Graph, Node, NodeId, Place, Test};
 use flick_ir::{Arm, Expr};
@@ -36,6 +35,16 @@ impl ArmOut<'_> {
     }
 }
 
+/// Active Go type-switch binding (`switch var := place.(type)`) for a single
+/// boxed owned constructor case, letting field reads access `var` directly
+/// without repeating `place.(*T_...)`.
+pub(super) struct TypeSwitchBind<'a> {
+    pub(super) place: Place,
+    pub(super) var: &'a str,
+    pub(super) ctor_ty: String,
+    pub(super) used: bool,
+}
+
 /// What the emitter knows of the graph it writes.
 pub(super) struct Walk<'g, 'a> {
     pub(super) graph: &'g Graph<'g>,
@@ -50,6 +59,15 @@ pub(super) struct Walk<'g, 'a> {
     pub(super) shared_types: HashMap<&'g str, Option<GoType>>,
     /// How arm bodies deliver their values.
     pub(super) out_mode: ArmOut<'a>,
+    /// Nesting depth inside emitted Go `switch` statements in `Gen::node`.
+    pub(super) switch_depth: usize,
+    /// Lazy label for the enclosing match `for` loop when an arm breaks from
+    /// inside a Go `switch`.
+    pub(super) loop_label: Option<&'a str>,
+    /// Whether `loop_label` was referenced by at least one `break <label>`.
+    pub(super) used_loop_label: bool,
+    /// Stack of active single-constructor Go type-switch bindings.
+    pub(super) type_switch_binds: Vec<TypeSwitchBind<'a>>,
 }
 
 impl<'a> Gen<'a> {
@@ -78,6 +96,10 @@ impl<'a> Gen<'a> {
             labels,
             shared_types: HashMap::new(),
             out_mode: out_mode.clone(),
+            switch_depth: 0,
+            loop_label: None,
+            used_loop_label: false,
+            type_switch_binds: Vec::new(),
         };
         w.places[0] = Some(subject);
         let shared = w.labels.iter().any(Option::is_some);
@@ -92,49 +114,7 @@ impl<'a> Gen<'a> {
             self.break_barrier_depth += 1;
         }
         if shared {
-            // the names of an arm gone to, assigned by each branch that goes there;
-            // keep a typed Go type when every branch reaching the arm agrees on it
-            let mut order: Vec<&str> = Vec::new();
-            for node in &graph.nodes {
-                if let Node::Guard { arm, binds, .. } | Node::Leaf { arm, binds } = node
-                    && w.labels[*arm].is_some()
-                {
-                    for &(name, place) in binds {
-                        let place_ty = self.place_type(&w, place);
-                        w.shared_types
-                            .entry(name)
-                            .and_modify(|slot| {
-                                if *slot != place_ty {
-                                    *slot = None;
-                                }
-                            })
-                            .or_insert_with(|| {
-                                order.push(name);
-                                place_ty
-                            });
-                    }
-                }
-            }
-            for name in order {
-                let local = a.alloc_str(&names::local(name));
-                let ty = w.shared_types[name].clone();
-                if let Some(gt) = &ty {
-                    self.register_go_type(gt);
-                }
-                let go_ty = self.go_type_name(ty.as_ref());
-                out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
-                out.push(StmtItem::Guard(local));
-                self.forget_schema_local(name);
-                self.local_funcs.remove(name);
-                match ty {
-                    Some(gt) => {
-                        self.go_types.insert(name.to_owned(), gt);
-                    }
-                    None => {
-                        self.go_types.remove(name);
-                    }
-                }
-            }
+            self.emit_shared_arm_locals(&mut w, &mut out);
             let (tests, ()) = self.block(|g| g.node(&mut w, graph.root, None));
             out.push(statement(a, block(a, tests)).into());
             for (arm, label) in arms.iter().zip(&w.labels) {
@@ -152,7 +132,11 @@ impl<'a> Gen<'a> {
         }
         self.restore_local_env(saved_env);
         if out_mode.uses_loop() {
-            self.emit(docvec![a, "for ", block(a, out)]);
+            if let Some(label) = w.loop_label.filter(|_| w.used_loop_label) {
+                self.emit(docvec![a, label, ": for ", block(a, out)]);
+            } else {
+                self.emit(docvec![a, "for ", block(a, out)]);
+            }
         } else {
             self.buf.extend(out);
             if shared || !ends_in_failure(&graph) {
@@ -162,21 +146,86 @@ impl<'a> Gen<'a> {
         true
     }
 
+    fn emit_shared_arm_locals(&mut self, w: &mut Walk<'_, 'a>, out: &mut Vec<StmtItem<'a>>) {
+        let a = self.a;
+        // the names of an arm gone to, assigned by each branch that goes there;
+        // keep a typed Go type when every branch reaching the arm agrees on it
+        let mut order: Vec<&str> = Vec::new();
+        for node in &w.graph.nodes {
+            if let Node::Guard { arm, binds, .. } | Node::Leaf { arm, binds } = node
+                && w.labels[*arm].is_some()
+            {
+                for &(name, place) in binds {
+                    let place_ty = self.place_type(w, place);
+                    w.shared_types
+                        .entry(name)
+                        .and_modify(|slot| {
+                            if *slot != place_ty {
+                                *slot = None;
+                            }
+                        })
+                        .or_insert_with(|| {
+                            order.push(name);
+                            place_ty
+                        });
+                }
+            }
+        }
+        for name in order {
+            let local = a.alloc_str(&names::local(name));
+            let ty = w.shared_types[name].clone();
+            if let Some(gt) = &ty {
+                self.register_go_type(gt);
+            }
+            let go_ty = self.go_type_name(ty.as_ref());
+            out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
+            out.push(StmtItem::Guard(local));
+            self.forget_schema_local(name);
+            self.local_funcs.remove(name);
+            match ty {
+                Some(gt) => {
+                    self.go_types.insert(name.to_owned(), gt);
+                }
+                None => {
+                    self.go_types.remove(name);
+                }
+            }
+        }
+    }
+
     /// The body of an arm: its value in `result`, discarded, or returned.
     pub(super) fn arm_body(&mut self, body: &Expr, out_mode: &ArmOut<'a>) {
+        self.arm_body_with_break(body, out_mode, self.a.text("break"));
+    }
+
+    fn arm_body_in(&mut self, w: &mut Walk<'_, 'a>, body: &Expr) {
+        let out_mode = w.out_mode.clone();
+        let brk = if out_mode.uses_loop() && w.switch_depth > 0 {
+            let label = *w
+                .loop_label
+                .get_or_insert_with(|| self.a.alloc_str(&format!("match_{}", self.temp())));
+            w.used_loop_label = true;
+            docvec![self.a, "break ", label]
+        } else {
+            self.a.text("break")
+        };
+        self.arm_body_with_break(body, &out_mode, brk);
+    }
+
+    fn arm_body_with_break(&mut self, body: &Expr, out_mode: &ArmOut<'a>, brk: Document<'a>) {
         match out_mode {
             ArmOut::Assign(r, want) => {
                 let v = self.expr_into(body, want.as_ref());
                 self.emit(docvec![self.a, *r, " = ", v]);
-                self.emit("break");
+                self.emit(brk);
             }
             ArmOut::Discard => {
                 self.discard(body);
-                self.emit("break");
+                self.emit(brk);
             }
             ArmOut::Linear(s, n, iv) => {
                 self.emit_linear_step(s, body, n, *iv);
-                self.emit("break");
+                self.emit(brk);
             }
             ArmOut::Return => self.tail_expr(body),
         }
@@ -193,7 +242,7 @@ impl<'a> Gen<'a> {
 
     /// The code of node `id`; nothing where it is the node `fall`, which
     /// the code reaches when it leaves the block (see [`Graph::elided`]).
-    fn node(&mut self, w: &mut Walk<'_, 'a>, id: NodeId, fall: Option<NodeId>) {
+    pub(super) fn node(&mut self, w: &mut Walk<'_, 'a>, id: NodeId, fall: Option<NodeId>) {
         if w.graph.elided(id, fall) {
             return;
         }
@@ -205,6 +254,9 @@ impl<'a> Gen<'a> {
                 cases,
                 default,
             } => {
+                if self.try_emit_node_switch(w, *place, cases, *default, fall) {
+                    return;
+                }
                 for (tests, next) in cases {
                     let (more, next) = graph.chain(*next, *default);
                     let mut conds = vec![self.any(w, *place, tests)];
@@ -239,7 +291,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn restore_go_types(
+    pub(super) fn restore_go_types(
         &mut self,
         saved: Vec<(
             String,
@@ -268,7 +320,12 @@ impl<'a> Gen<'a> {
     }
 
     /// The condition that one of `tests` holds of the value at `place`.
-    fn any(&mut self, w: &mut Walk<'_, 'a>, place: Place, tests: &[Test]) -> Document<'a> {
+    pub(super) fn any(
+        &mut self,
+        w: &mut Walk<'_, 'a>,
+        place: Place,
+        tests: &[Test],
+    ) -> Document<'a> {
         let a = self.a;
         let mut any = Vec::with_capacity(tests.len());
         for t in tests {
@@ -282,17 +339,17 @@ impl<'a> Gen<'a> {
     }
 
     /// The body of `arm`, or a jump to it.
-    fn enter(&mut self, w: &Walk<'_, 'a>, arm: usize) {
+    fn enter(&mut self, w: &mut Walk<'_, 'a>, arm: usize) {
         match w.labels[arm] {
             Some(label) => self.emit(docvec![self.a, "goto ", label]),
-            None => self.arm_body(&w.arms[arm].body, &w.out_mode),
+            None => self.arm_body_in(w, &w.arms[arm].body),
         }
     }
 
     /// Binds the names of `arm` to their places: declared where its body
     /// is, assigned when it is gone to. Returns previous `go_types` entries
     /// for non-shared bindings so the caller can restore them on exit.
-    fn bind_arm(
+    pub(super) fn bind_arm(
         &mut self,
         w: &mut Walk<'_, 'a>,
         arm: usize,
@@ -340,172 +397,6 @@ impl<'a> Gen<'a> {
             saved.push(((*name).to_owned(), prev, prev_fn));
         }
         saved
-    }
-
-    fn is_exhaustive_if_tree(&self, w: &Walk<'_, 'a>, id: NodeId) -> bool {
-        match &w.graph.nodes[id] {
-            Node::Leaf { .. } => true,
-            Node::Guard { .. } | Node::Fail => false,
-            Node::Switch {
-                place,
-                cases,
-                default,
-            } => {
-                if cases.is_empty() {
-                    return self.is_exhaustive_if_tree(w, *default);
-                }
-                let cases_ok = cases.iter().all(|(_, next)| {
-                    w.graph.chain(*next, *default).0.is_empty()
-                        && self.is_exhaustive_if_tree(w, *next)
-                });
-                if !cases_ok {
-                    return false;
-                }
-                if matches!(w.graph.nodes[*default], Node::Fail) {
-                    self.covers_all_variants(w, *place, cases)
-                } else {
-                    self.is_exhaustive_if_tree(w, *default)
-                }
-            }
-        }
-    }
-
-    fn covers_all_variants(
-        &self,
-        w: &Walk<'_, 'a>,
-        place: Place,
-        cases: &[(Vec<Test<'_>>, NodeId)],
-    ) -> bool {
-        match self.place_type(w, place) {
-            Some(GoType::Ordering) => {
-                let (mut lt, mut eq, mut gt) = (false, false, false);
-                for (tests, _) in cases {
-                    for t in tests {
-                        if let Test::Tag(c) = t {
-                            match self.ord_con(c) {
-                                Some(OrdCon::Lt) => lt = true,
-                                Some(OrdCon::Eq) => eq = true,
-                                Some(OrdCon::Gt) => gt = true,
-                                None => {}
-                            }
-                        }
-                    }
-                }
-                lt && eq && gt
-            }
-            Some(GoType::Opt(_)) => {
-                let mut saw_none = false;
-                let mut saw_some = false;
-                for (tests, _) in cases {
-                    for t in tests {
-                        if let Test::Tag(c) = t {
-                            match self.opt_con(c) {
-                                Some(OptCon::None) => saw_none = true,
-                                Some(OptCon::Some) => saw_some = true,
-                                None => {}
-                            }
-                        }
-                    }
-                }
-                saw_none && saw_some
-            }
-            Some(GoType::Adt(shape)) if !shape.variants.is_empty() => {
-                let mut covered = vec![false; shape.variants.len()];
-                for (tests, _) in cases {
-                    for t in tests {
-                        if let Test::Tag(c) = t
-                            && let Some(vi) = shape.variant_index(c)
-                        {
-                            covered[vi] = true;
-                        }
-                    }
-                }
-                covered.into_iter().all(|b| b)
-            }
-            Some(GoType::List(_)) => {
-                let (mut empty, mut non_empty) = (false, false);
-                for (tests, _) in cases {
-                    for t in tests {
-                        match t {
-                            Test::Len { n: 0, rest: false } => empty = true,
-                            Test::Len { n: 0, rest: true } => {
-                                empty = true;
-                                non_empty = true;
-                            }
-                            Test::Len { n: 1, rest: true } => non_empty = true,
-                            _ => {}
-                        }
-                    }
-                }
-                empty && non_empty
-            }
-            _ => false,
-        }
-    }
-
-    fn emit_if_tree(&mut self, w: &mut Walk<'_, 'a>, id: NodeId) {
-        let a = self.a;
-        let graph = w.graph;
-        match &graph.nodes[id] {
-            Node::Leaf { arm, binds } => {
-                let saved = self.bind_arm(w, *arm, binds);
-                match &w.out_mode {
-                    ArmOut::Assign(r, want) => {
-                        let v = self.expr_into(&w.arms[*arm].body, want.as_ref());
-                        self.emit(docvec![a, *r, " = ", v]);
-                    }
-                    ArmOut::Discard => self.discard(&w.arms[*arm].body),
-                    ArmOut::Linear(s, n, iv) => {
-                        self.emit_linear_step(s, &w.arms[*arm].body, n, *iv);
-                    }
-                    ArmOut::Return => {
-                        unreachable!("emit_if_tree is only used for loop-backed modes")
-                    }
-                }
-                self.restore_go_types(saved);
-            }
-            Node::Switch {
-                place,
-                cases,
-                default,
-            } => {
-                let (tested, fallback) = if matches!(graph.nodes[*default], Node::Fail) {
-                    let ((_, last), rest) = cases.split_last().expect("exhaustive non-empty cases");
-                    (rest, *last)
-                } else {
-                    (&cases[..], *default)
-                };
-                if tested.is_empty() {
-                    self.emit_if_tree(w, fallback);
-                    return;
-                }
-                let mut branches = Vec::with_capacity(tested.len());
-                for (tests, next) in tested {
-                    let cond = self.any(w, *place, tests);
-                    let (stmts, ()) = self.block(|g| g.emit_if_tree(w, *next));
-                    branches.push((cond, block(a, stmts)));
-                }
-                let (else_stmts, ()) = self.block(|g| g.emit_if_tree(w, fallback));
-                let mut tail = else_stmts
-                    .iter()
-                    .any(|s| matches!(s, StmtItem::Doc(_)))
-                    .then(|| block(a, else_stmts));
-                for (cond, then_block) in branches.into_iter().rev() {
-                    tail = Some(match tail {
-                        Some(else_doc) => {
-                            docvec![a, "if ", cond, " ", then_block, " else ", else_doc]
-                        }
-                        None => docvec![a, "if ", cond, " ", then_block],
-                    });
-                }
-                if let Some(doc) = tail {
-                    self.emit(doc);
-                }
-            }
-            Node::Guard { .. } | Node::Fail => {
-                unreachable!("guarded or failing nodes excluded by is_exhaustive_if_tree")
-            }
-        }
     }
 }
 

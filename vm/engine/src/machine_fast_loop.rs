@@ -261,6 +261,19 @@ impl Machine<'_, '_> {
                         }
                     }
                 }
+                Instr::MatchBranch { .. }
+                | Instr::MatchFlag { .. }
+                | Instr::SwitchTag(_)
+                | Instr::UnpackOwned { .. }
+                | Instr::HamtGetBranch { .. } => {
+                    match self.exec_fast_match_op(base, code, pc, instr, &mut sync) {
+                        Ok(next_pc) => {
+                            pc = next_pc;
+                            continue;
+                        }
+                        Err(error) => return self.abort_fast_step(&mut sync, code, pc, error),
+                    }
+                }
                 Instr::GuardInlined { callee, miss_pc } => {
                     let mut ok = self.guard_mode == GuardMode::Normal
                         && self.sandbox.max_stack_depth.is_none();

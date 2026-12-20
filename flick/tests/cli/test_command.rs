@@ -32,7 +32,7 @@ import List
 
 type error Boom = Boom String
 
-crash : String ->{} Unit
+crash : String ->{IO} Unit
 foreign crash from global "JSON.parse"
 
 note : String ->{Host.Console} Unit

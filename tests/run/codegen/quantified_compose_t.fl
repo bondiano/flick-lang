@@ -301,16 +301,16 @@ let run_depth_and_repeated () =
     run_id (run_reader (run_reader (run_reader (run_compose (run_compose repeated)) 100) 20) 3)
   Platform.stdout_line ("repeated=" ++ show repeated_out)
 
-run_eff_once : Unit ->{Host.Console; AppError} Unit
+run_eff_once : Unit ->{State, Host.Console; AppError} Unit
 let run_eff_once () =
   let runs = Ref.make 0
   let skipped = Ref.make 0
-  base_eff : Eff none none Int
+  base_eff : Eff {State} none Int
   let base_eff = task {
     Ref.increment runs
     2500
   }
-  after_err : Eff none none Int
+  after_err : Eff {State} none Int
   let after_err = task {
     Ref.increment skipped
     1
@@ -318,7 +318,7 @@ let run_eff_once () =
   let eff_ok_action : ComposeT
     (ComposeT (ReaderT String) (WriterT (List String)))
     (ExceptT String)
-    (Eff none none)
+    (Eff {State} none)
     Int =
     compose_left_three 200 base_eff
   let eff_ok =
@@ -326,7 +326,7 @@ let run_eff_once () =
   let eff_err_action : ComposeT
     (ReaderT String)
     (ComposeT (WriterT (List String)) (ExceptT String))
-    (Eff none none)
+    (Eff {State} none)
     Int = do {
     _ <- ComposeT (lift (ComposeT (lift (throw_e "abort"))))
     compose_right_three 1 after_err
@@ -336,7 +336,7 @@ let run_eff_once () =
   Platform.stdout_line ("eff_ok=" ++ show eff_ok ++ " runs=" ++ show (Ref.get runs))
   Platform.stdout_line ("eff_err=" ++ show eff_err ++ " skipped=" ++ show (Ref.get skipped))
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   run_parenthesizations ()
   run_depth_and_repeated ()

@@ -4,45 +4,45 @@
 module App.ProviderBlocks exposing (..)
 
 service Log =
-  write : String ->{} Unit
+  write : String -> Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 effect Fail =
-  abort fail : forall a. String ->{} a
+  abort fail : forall a. String -> a
 
-before : Log.Impl -> Clock.Impl -> Unit ->{} Int
+before : Log.Impl -> Clock.Impl -> Unit -> Int
 let before log clock () = provide Log log {
   Log.write "before"
   provide Clock clock { Clock.now () }
 }
 
-after : Log.Impl -> Clock.Impl -> Unit ->{} Int
+after : Log.Impl -> Clock.Impl -> Unit -> Int
 let after log clock () = provide Log log {
   provide Clock clock { Log.write "inside" }
   0
 }
 
-bound : Log.Impl -> Clock.Impl -> Unit ->{} Int
+bound : Log.Impl -> Clock.Impl -> Unit -> Int
 let bound log clock () = provide Log log {
   let n = 1
   provide Clock clock { Clock.now () + n }
 }
 
-handled : Log.Impl -> Clock.Impl -> Unit ->{} Int
+handled : Log.Impl -> Clock.Impl -> Unit -> Int
 let handled log clock () = provide Log log {
   try provide Clock clock { Clock.now () } with
   | Fail.fail _ -> 0
 }
 
-opened : Log.Impl -> Clock.Impl -> Unit ->{} Int
+opened : Log.Impl -> Clock.Impl -> Unit -> Int
 let opened log clock () = provide Log log {
   // kept nested: this comment explains why
   provide Clock clock { Clock.now () }
 }
 
-closed : Log.Impl -> Clock.Impl -> Unit ->{} Int
+closed : Log.Impl -> Clock.Impl -> Unit -> Int
 let closed log clock () = provide Log log {
   provide Clock clock { Clock.now () }
   // after the inner block

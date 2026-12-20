@@ -86,6 +86,9 @@ fn use_stays_an_ordinary_name_without_an_arrow() {
         "let f r = Resource.use r (fun c -> c)\n",
         "let f use = use + 1\n",
         "let f m =\n  do {\n    x <- m\n    use x\n  }\n",
+        "let f use xs =\n  use <| for x <- xs yield x\n",
+        "let f use xs =\n  use == for x <- xs yield x\n",
+        "let f use xs =\n  use |> fun _ -> for x <- xs yield x\n",
     ] {
         assert_eq!(errors(src), Vec::<String>::new(), "{src}");
         assert!(!sexp(src).contains("UseStmt"), "{}", sexp(src));

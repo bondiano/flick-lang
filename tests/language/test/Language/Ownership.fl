@@ -62,8 +62,8 @@ let reconcile_upload u =
 
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int -> Int ->{} Owned Counter
-let make_counter id count = { id = id; count = count }
+make_counter : Int -> Int ->{Alloc} Owned Counter
+let make_counter id count = { id; count }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
 let bump_local loc =
@@ -80,21 +80,21 @@ let read_count_local loc = loc.count
 
 type alias CounterSlot = { tag : Int; box : Owned Counter }
 
-bump_owned : Owned Counter ->{} Owned Counter
+bump_owned : Owned Counter ->{State} Owned Counter
 let bump_owned o =
   o.count = o.count + 1
   o
 
-finish_owned : Owned Counter -> Int ->{} Int
+finish_owned : Owned Counter -> Int ->{State} Int
 let finish_owned o extra =
   let n = borrow_owned o read_count_local
   ignore o
   n + extra
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok o = if ok then Ok (bump_owned o) else Err o
 
-run_once_owned : Once (Unit ->{} Int) ->{} Int
+run_once_owned : Once (Unit ->{State} Int) ->{State} Int
 let run_once_owned f = f ()
 
 tests : List Test.Test

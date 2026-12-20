@@ -316,6 +316,8 @@ pub fn encode_step_outcome(outcome: &StepOutcome) -> Value {
 #[derive(Serialize)]
 struct TestCaseJson<'a> {
     name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<&'a str>,
     passed: bool,
     skipped: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -327,6 +329,7 @@ pub fn encode_test_results(cases: &[TestCaseResult]) -> Value {
         .iter()
         .map(|case| TestCaseJson {
             name: &case.name,
+            place: case.place.as_deref(),
             passed: case.passed,
             skipped: case.skipped,
             message: case.message.as_deref(),

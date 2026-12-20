@@ -10,7 +10,9 @@ use super::*;
 use crate::iface::{Decl, Entity, Export, Interface, Namespace};
 use crate::repl::Session;
 use crate::source::FileId;
-use crate::types::{Binder, Effects, Elem, Form, Instance, Kind, Row, Type, TypeDef, builtins};
+use crate::types::{
+    Binder, Effects, Elem, Form, Instance, Kind, ParamName, Row, Type, TypeDef, builtins,
+};
 
 #[path = "tests_subsumption.rs"]
 mod subsumption;
@@ -128,6 +130,7 @@ pub(super) fn eff_fun(param: Type, services: &[&str], errors: &[&str], result: T
         })
         .collect();
     Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(param),
         effects: Some(Box::new(Effects::new(
             Type::Row(Row::closed(srv_entries)),

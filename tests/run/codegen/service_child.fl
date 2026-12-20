@@ -7,15 +7,15 @@ import Host
 import Platform
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 effect Throw =
-  abort throw : forall a. String ->{} a
+  abort throw : forall a. String -> a
 
 greeter : Greeter.Impl
 let greeter = { greet = ("hello " ++) }
 
-children : Unit ->{} (String, String)
+children : Unit -> (String, String)
 let children () = provide Greeter greeter {
   parallel (task { Greeter.greet "a" }) (task { Greeter.greet "b" })
 }
@@ -23,7 +23,7 @@ let children () = provide Greeter greeter {
 named : String -> Greeter.Impl
 let named who = { greet = (who ++ " " ++ _) }
 
-reprovided : Unit ->{} (String, String, String)
+reprovided : Unit -> (String, String, String)
 let reprovided () = provide Greeter greeter {
   let (left, right) =
     parallel
@@ -32,15 +32,15 @@ let reprovided () = provide Greeter greeter {
   (left, right, Greeter.greet "c")
 }
 
-arms : Unit ->{} (String, String)
+arms : Unit -> (String, String)
 let arms () =
   try parallel (task { Asker.ask () }) (task { Asker.ask () ++ "!" }) with
   | Asker.ask () -> "arm"
 
 effect Asker =
-  ask : Unit ->{} String
+  ask : Unit -> String
 
-caught : Unit ->{} (String, String)
+caught : Unit -> (String, String)
 let caught () =
   parallel
     (task {

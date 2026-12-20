@@ -1,3 +1,4 @@
+use crate::types::ParamName;
 #[test]
 fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_writes() {
     test_checker::with_checker(|checker| {
@@ -34,7 +35,8 @@ fn paired_registration_rejects_foreign_issued_and_stale_actual_without_scope_wri
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+                ownership: Ownership::Unrestricted,
+            },
         );
         checker.env.module = module;
         assert!(checker.register_existential_scope(scope, &witness).is_err());
@@ -75,9 +77,11 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
         let fields = Type::Record(Row {
             entries: Vec::new(),
             tail: Some(Box::new(raw.clone())),
+            optional: None,
             written: Written::default(),
         });
         let errors = Type::Fun {
+            param_name: ParamName::none(),
             param: Box::new(Type::Tuple(Vec::new())),
             effects: Some(Box::new(Effects::new(Type::empty_row(), raw))),
             result: Box::new(Type::Tuple(Vec::new())),
@@ -99,7 +103,8 @@ fn paired_actual_dependency_walk_distinguishes_record_tail_keys_from_error_label
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, },
+                    ownership: Ownership::Unrestricted,
+                },
             );
             let pair = checker
                 .materialize_existential_witness(&Type::con("Probe", &contract_name), name)
@@ -165,7 +170,8 @@ fn paired_copy_and_bound_transport_retain_actual_meta_carriers_and_live_support(
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+                ownership: Ownership::Unrestricted,
+            },
         );
         let b = checker
             .materialize_existential_witness(&Type::con("Probe", "Dependent"), "B")

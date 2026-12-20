@@ -11,7 +11,7 @@ mod await_call;
 mod local_array;
 mod patterns;
 mod storage;
-pub(in crate::translate) use storage::under_block;
+pub(in crate::translate) use storage::{shared_loans, under_block};
 
 use patterns::lit;
 pub use patterns::pat;

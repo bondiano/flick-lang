@@ -132,16 +132,16 @@ foreign pure timer from "flick:Metric" "flickTimer"
   arity 2
 
 /// The current state of the metric.
-value : Metric i s ->{} s
+value : Metric i s ->{IO} s
 foreign effect value from "flick:Metric" "flickValue"
 
 /// `metric |> update input`: the input as the metric takes it.
-update : i -> Metric i s ->{} Unit
+update : i -> Metric i s ->{IO} Unit
 foreign effect update from "flick:Metric" "update"
   arity 1
 
 /// `metric |> modify input`: a gauge adds the input instead of keeping it.
-modify : i -> Metric i s ->{} Unit
+modify : i -> Metric i s ->{IO} Unit
 foreign effect modify from "flick:Metric" "modify"
   arity 1
 
@@ -167,12 +167,12 @@ foreign effect with_current_attributes from "flick:Metric" "flickWithCurrentAttr
   retention call
 
 /// Every metric of the registry and its state.
-snapshot : Unit ->{} List Snapshot
+snapshot : Unit ->{IO} List Snapshot
 foreign effect snapshot from "flick:Metric" "flickSnapshot"
   arity 0
 
 /// The registry as text, a line per metric.
-dump : Unit ->{} String
+dump : Unit ->{IO} String
 foreign effect dump from "flick:Metric" "flickDump"
   arity 0
 

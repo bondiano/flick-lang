@@ -7,7 +7,7 @@ import Ref
 label : String -> String
 let label name = "[\{name}]"
 
-load : Ref Int ->{} String
+load : Ref Int -> String
 let load loads =
   Ref.update loads (+ 1)
   "dev"

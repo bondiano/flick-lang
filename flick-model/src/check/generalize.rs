@@ -11,6 +11,7 @@ pub(super) use substitution::{names, params, substitute_all, substitute_caps};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::{iter, mem};
 
+use super::expr::state;
 use super::regions::regions_of;
 use super::{Checker, Solved};
 use crate::syntax::Name;
@@ -252,26 +253,7 @@ impl Checker<'_> {
             if slot.level <= self.level || slot.solved.is_some() {
                 continue;
             }
-            let name: Name = format!("g{m}").into();
-            let named = Var::Named(name.clone());
-            if self.is_type_meta(m, &related) {
-                self.slots[m as usize].solved = Some(Solved::Type(Type::Var(named)));
-                vars.push((name, Kind::Type));
-            } else if in_errors(&Var::Meta(m), &related) {
-                // a row a type takes, as `Errors e`; a row only of a stage
-                // is closed instead (`core.md` §2.5, item 5)
-                self.slots[m as usize].solved = Some(Solved::Row(Row::var(named)));
-                vars.push((name, Kind::Errors));
-            } else if in_tail(&Var::Meta(m), &related) {
-                // the other fields of a record, as `{value : a | r}`
-                let tail = Fields {
-                    excluded: BTreeSet::new(),
-                    fields: BTreeMap::new(),
-                    tail: Some(named),
-                };
-                self.slots[m as usize].solved = Some(Solved::Fields(tail));
-                vars.push((name, Kind::Fields));
-            }
+            vars.extend(self.quantify(m, &related));
         }
         let pending = mem::take(&mut self.overlays);
         let mut overlays = Vec::new();
@@ -291,6 +273,37 @@ impl Checker<'_> {
             body: self.zonk(t),
             outlives: Vec::new(),
         }
+    }
+
+    /// Quantifies the meta `m` by where it is in `related`, as the variable
+    /// it returns: a type, a row a type takes, a region of local state or
+    /// the tail of a record. A row only of a stage stays a meta.
+    fn quantify(&mut self, m: u32, related: &Type) -> Option<(Name, Kind)> {
+        let name: Name = format!("g{m}").into();
+        let named = Var::Named(name.clone());
+        let (solved, kind) = if self.is_type_meta(m, related) {
+            (Solved::Type(Type::Var(named)), Kind::Type)
+        } else if in_errors(&Var::Meta(m), related) {
+            // a row a type takes, as `Errors e`; a row only of a stage
+            // is closed instead (`core.md` §2.5, item 5)
+            (Solved::Row(Row::var(named)), Kind::Errors)
+        } else if in_state(&Var::Meta(m), related) {
+            // the region of local state of an arrow that no type shows:
+            // each call of a helper without a signature supplies its own
+            (Solved::Type(Type::Var(named)), Kind::Region)
+        } else if in_tail(&Var::Meta(m), related) {
+            // the other fields of a record, as `{value : a | r}`
+            let tail = Fields {
+                excluded: BTreeSet::new(),
+                fields: BTreeMap::new(),
+                tail: Some(named),
+            };
+            (Solved::Fields(tail), Kind::Fields)
+        } else {
+            return None;
+        };
+        self.slots[m as usize].solved = Some(solved);
+        Some((name, kind))
     }
 
     /// Whether meta `m` stands for a type in `t`, not for a row.
@@ -336,6 +349,28 @@ fn in_errors(v: &Var, t: &Type) -> bool {
             in_errors(v, &s.body) || s.overlays.iter().flatten().any(|t| in_errors(v, t))
         }
         Type::Exists(_, _, b) | Type::OpenedExists(_, _, b) => in_errors(v, b),
+        _ => false,
+    }
+}
+
+/// Whether the variable `v` is the region of a `mut` element of a stage in
+/// `t`.
+fn in_state(v: &Var, t: &Type) -> bool {
+    let any = |ts: &[Type]| ts.iter().any(|t| in_state(v, t));
+    let region = Type::Var(v.clone());
+    let stage = |s: &Stage| match s {
+        Stage::Runtime(r, _) => r.elems.get(&state()).is_some_and(|a| a.contains(&region)),
+        Stage::Pure => false,
+    };
+    match t {
+        Type::Fun(p, s, r) => stage(s) || in_state(v, p) || in_state(v, r),
+        Type::App(h, a) => in_state(v, h) || in_state(v, a),
+        Type::Eff(_, _, t) | Type::Ref(t) | Type::Captured(t, _) | Type::Bounded(t, _) => {
+            in_state(v, t)
+        }
+        Type::Record(f) => f.fields.values().any(|t| in_state(v, t)),
+        Type::Tuple(ts) | Type::Dict(_, ts) => any(ts),
+        Type::Forall(s) => in_state(v, &s.body),
         _ => false,
     }
 }

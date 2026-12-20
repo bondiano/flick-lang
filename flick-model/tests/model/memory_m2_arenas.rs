@@ -176,9 +176,9 @@ import Platform
 type error Boom = Boom String
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let res =
     try
@@ -219,12 +219,12 @@ import Effect
 type error ArmErr = ArmErr String
 
 effect Escape =
-  abort escape : forall a. String ->{} a
+  abort escape : forall a. String -> a
 
 effect Yield =
-  control yield_ : Int ->{} Int
+  control yield_ : Int -> Int
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   // 1. abort unwinds nested scopes with arenas + LIFO finalizers; outer arena survives inner close
   let aborted =
@@ -348,15 +348,15 @@ import Context
 import Platform
 
 service Svc =
-  name : Unit ->{} String
+  name : Unit -> String
 
 effect Escape =
-  abort escape : forall a. String ->{} a
+  abort escape : forall a. String -> a
 
 effect Yield =
-  control yield_ : String ->{} String
+  control yield_ : String -> String
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   // 1. abort inside Layer.from_build closes partial layer's arena and runs its LIFO finalizers
   let abort_layer =
@@ -421,7 +421,7 @@ let nap ms =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-run_child_scope : Unit ->{Async} Unit
+run_child_scope : Unit ->{IO, Async} Unit
 let run_child_scope () =
   scope owner {
     let a = Arena.make ()
@@ -444,7 +444,7 @@ let run_child_scope () =
     Host.raw_stdout_line "parent-body"
   }
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   // 1. Failure recovery + nested scope + late arena allocated inside finalizer
   let r1 =
@@ -565,19 +565,19 @@ import Context
 import Platform
 
 service TagA =
-  tag_a : Unit ->{} String
+  tag_a : Unit -> String
 
 service TagB =
-  tag_b : Unit ->{} String
+  tag_b : Unit -> String
 
-alloc_outer : String -> Unit ->{Scope s} Arena.Value s String
+alloc_outer : String -> Unit ->{IO, Scope s} Arena.Value s String
 let alloc_outer label () =
   let a = Arena.make ()
   let v = Arena.alloc a label
   Scope.add_finalizer (task { Host.raw_stdout_line ("outer-fin " ++ Arena.get v) })
   v
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let pref = Context.reference "m2/prefix" (fun () -> "default")
   scope {

@@ -102,18 +102,9 @@ fn suspended_frame_and_captured_closure_preserve_two_version_semantics_on_refere
     run_two_version_render_scenario(ExecutionTier::EngineNative);
 }
 
-#[test]
-#[allow(clippy::too_many_lines)]
-fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
-    let mut session = VmSession::with_host_mode(HostMode::Deterministic);
-    session.set_tier(ExecutionTier::Engine);
-
-    let log = Arc::new(Mutex::new(Vec::new()));
-    session.register_region_invalidator(Box::new(RecordingInvalidator {
-        calls: Arc::clone(&log),
-    }));
-
-    let mut prog = add_const_program("A", "helper", 10);
+/// `A.helper` adding `delta`, and `B.caller = A.helper 7 + 1`.
+fn helper_and_caller_program(delta: i32) -> Program {
+    let mut prog = add_const_program("A", "helper", delta);
     prog.functions.insert(
         2,
         Function {
@@ -156,6 +147,61 @@ fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
         name: Name::new("B", "caller"),
         initializer: 2,
     });
+    prog
+}
+
+/// `Probe.run = A.helper 7`, a phrase that reads the live helper.
+fn helper_probe_program() -> Program {
+    let mut call_funcs = BTreeMap::new();
+    call_funcs.insert(
+        0,
+        Function {
+            params: vec![],
+            body: Block {
+                instructions: vec![
+                    Instruction::Let {
+                        binding: 0,
+                        value: Operation::Global(Name::new("A", "helper")),
+                    },
+                    Instruction::Let {
+                        binding: 1,
+                        value: Operation::Literal(Lit::Int(7)),
+                    },
+                    Instruction::Let {
+                        binding: 2,
+                        value: Operation::Apply {
+                            function: 0,
+                            argument: 1,
+                        },
+                    },
+                ],
+                exit: Exit::Return(2),
+            },
+        },
+    );
+    Program {
+        functions: call_funcs,
+        globals: vec![Global {
+            name: Name::new("Probe", "run"),
+            initializer: 0,
+        }],
+        op_spans: BTreeMap::new(),
+        ..Default::default()
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
+    let mut session = VmSession::with_host_mode(HostMode::Deterministic);
+    session.set_tier(ExecutionTier::Engine);
+
+    let log = Arc::new(Mutex::new(Vec::new()));
+    session.register_region_invalidator(Box::new(RecordingInvalidator {
+        calls: Arc::clone(&log),
+    }));
+
+    let prog = helper_and_caller_program(10);
     let caller = Name::new("B", "caller");
     assert_eq!(
         session.eval_phrase_on_tier(ExecutionTier::Engine, &prog, &caller),
@@ -190,42 +236,7 @@ fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
         vec![vec![Name::new("A", "helper"), Name::new("B", "caller")]]
     );
 
-    let mut call_funcs = BTreeMap::new();
-    call_funcs.insert(
-        0,
-        Function {
-            params: vec![],
-            body: Block {
-                instructions: vec![
-                    Instruction::Let {
-                        binding: 0,
-                        value: Operation::Global(Name::new("A", "helper")),
-                    },
-                    Instruction::Let {
-                        binding: 1,
-                        value: Operation::Literal(Lit::Int(7)),
-                    },
-                    Instruction::Let {
-                        binding: 2,
-                        value: Operation::Apply {
-                            function: 0,
-                            argument: 1,
-                        },
-                    },
-                ],
-                exit: Exit::Return(2),
-            },
-        },
-    );
-    let probe = Program {
-        functions: call_funcs,
-        globals: vec![Global {
-            name: Name::new("Probe", "run"),
-            initializer: 0,
-        }],
-        op_spans: BTreeMap::new(),
-        ..Default::default()
-    };
+    let probe = helper_probe_program();
     let t1_res =
         session.eval_phrase_on_tier(ExecutionTier::Engine, &probe, &Name::new("Probe", "run"));
     let t0_res =
@@ -239,6 +250,45 @@ fn engine_fused_bytecode_invalidates_and_notifies_region_invalidator() {
         }
     );
     assert_eq!(session.shutdown(), Ok(()));
+}
+
+/// The REPL swaps with the whole lowered compilation, so the unchanged
+/// `B.caller` arrives with every swap of `A.helper` (#2263).
+#[test]
+fn repeated_whole_program_swaps_keep_the_session_code_bounded() {
+    for tier in [ExecutionTier::Reference, ExecutionTier::Engine] {
+        let mut session = VmSession::with_host_mode(HostMode::Deterministic);
+        session.set_tier(tier);
+        let caller = Name::new("B", "caller");
+        let loaded = session.eval_phrase_on_tier(tier, &helper_and_caller_program(10), &caller);
+        assert!(matches!(loaded, EvalOutcome::Value { .. }), "{loaded:?}");
+        let initial = session.code_inventory().functions;
+        for delta in 20..30 {
+            let swap = SwapDefinitionsRequest::new(
+                helper_and_caller_program(delta),
+                vec![SwapBinding {
+                    name: Name::new("A", "helper"),
+                    new_scheme: None,
+                }],
+            );
+            session.swap_definitions(swap).expect("swap A.helper");
+            assert_eq!(
+                session.code_inventory().functions,
+                initial,
+                "after swapping in delta {delta} on {tier:?}"
+            );
+        }
+        let probe = Name::new("Probe", "run");
+        assert_eq!(
+            session.eval_phrase_on_tier(tier, &helper_probe_program(), &probe),
+            EvalOutcome::Value {
+                rendered: "36".to_owned(),
+                stdout: String::new(),
+            },
+            "a phrase reads the last helper on {tier:?}"
+        );
+        assert_eq!(session.shutdown(), Ok(()), "zero leaks on {tier:?}");
+    }
 }
 
 #[test]

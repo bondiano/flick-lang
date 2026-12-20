@@ -19,6 +19,7 @@ use crate::types::variance::Variance;
 mod caps;
 mod collect;
 mod overlap;
+mod rows;
 mod verify;
 
 use caps::{norm_has_meta_tail, norm_within, reach_within, row_without_live_norm, split_caps_cow};
@@ -225,11 +226,13 @@ impl Checker<'_> {
                     param: p1,
                     effects: e1,
                     result: r1,
+                    ..
                 },
                 Type::Fun {
                     param: p2,
                     effects: e2,
                     result: r2,
+                    ..
                 },
             ) => {
                 let eff = match (e1, e2) {
@@ -237,6 +240,16 @@ impl Checker<'_> {
                     (Some(x), Some(y)) if x.sync == y.sync => self
                         .match_rigid_row_eq(&x.services, &y.services)
                         .and(|| self.match_rigid_row_eq(&x.errors, &y.errors)),
+                    (None, Some(y)) if !y.sync => {
+                        let empty = Type::empty_row();
+                        self.match_rigid_row_eq(&empty, &y.services)
+                            .and(|| self.match_rigid_row_eq(&empty, &y.errors))
+                    }
+                    (Some(x), None) if !x.sync => {
+                        let empty = Type::empty_row();
+                        self.match_rigid_row_eq(&x.services, &empty)
+                            .and(|| self.match_rigid_row_eq(&x.errors, &empty))
+                    }
                     _ => Match::No,
                 };
                 eff.and(|| self.match_rigid_eq(p1, p2))

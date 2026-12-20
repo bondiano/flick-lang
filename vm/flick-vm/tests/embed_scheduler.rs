@@ -18,7 +18,7 @@ const SCHED_SRC: &str = r#"
 module Sched exposing (work, fetch_twice, fetch_or_default)
 
 fetch_num : Int ->{} Int
-foreign fetch_num from "host:async" "fetch_num"
+foreign pure fetch_num from "host:async" "fetch_num"
 
 sum_loop : Int -> Int -> Int
 let rec sum_loop n acc =
@@ -43,7 +43,7 @@ const LIMITS_SRC: &str = r#"
 module Limits exposing (spin, alloc_list, recurse, call_err)
 
 may_fail : Int ->{} Int
-foreign may_fail from "host" "may_fail"
+foreign pure may_fail from "host" "may_fail"
 
 spin : Int -> Int
 let rec spin n =
@@ -66,7 +66,7 @@ const NATIVE_FFI_SRC: &str = r#"
 module NativeFfi exposing (read_abs)
 
 native_c : Int ->{} Int
-foreign native_c from "libc" "abs"
+foreign pure native_c from "libc" "abs"
 
 read_abs : Int ->{} Int
 let read_abs x =

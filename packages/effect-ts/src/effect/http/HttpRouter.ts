@@ -9,7 +9,7 @@ import type { Data } from "../../data.ts";
 import { service } from "../../effects.ts";
 import { type AnySchema, codecDecode } from "../../schema/index.ts";
 import { method } from "./convert.ts";
-import { type Handler, toHandler } from "./handler.ts";
+import { type Handler, asEffect, toHandler } from "./handler.ts";
 import { flickToUnknown as headersToUnknown } from "./Headers.ts";
 import { mapError } from "./HttpServerError.ts";
 import { flickJson, flickSearchParams } from "./HttpServerRequest.ts";
@@ -36,7 +36,7 @@ export const flickRoute = (m: Option.Option<Data>, path: Router.PathInput, handl
     path,
     Effect.flatMap(Effect.service(Router.RouteContext), (context) =>
       Effect.flatMap(Effect.service(HttpServerRequest), (request) =>
-        Effect.provideService(handler(request), FlickRouteContext, {
+        Effect.provideService(asEffect(handler(request)), FlickRouteContext, {
           params: () => Effect.succeed(pairs(context.params)),
         }),
       ),

@@ -12,7 +12,7 @@ import BigInt
 user : Account -> String -> User
 let user account token = {
   email = account.email
-  token = token
+  token
   username = account.username
   bio = account.bio
   image = account.image
@@ -24,7 +24,7 @@ let profile account following = {
   username = account.username
   bio = account.bio
   image = account.image
-  following = following
+  following
 }
 
 /// A count of the database as a number of the wire.

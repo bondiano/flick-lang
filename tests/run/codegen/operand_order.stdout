@@ -1,0 +1,50 @@
+[hi]
+[lo]
+[1, 2, 3]
+[hi]
+[lo]
+[2, 4, 6]
+[init]
+[hi]
+[lo]
+6
+[hi]
+[lo]
+[init]
+6
+[init]
+[xs]
+3
+[lhs]
+[rhs]
+[1, 2, 3]
+[lhs]
+[rhs]
+[1, 2, 3]
+[rhs]
+[lhs]
+2
+[elem]
+[xs]
+true
+[fallback]
+[i]
+[xs]
+2
+[xs]
+[i]
+[fallback]
+2
+[i]
+[xs]
+[fallback]
+2
+[o]
+[fallback]
+1
+[prefix]
+[s]
+true
+[part]
+[s]
+true

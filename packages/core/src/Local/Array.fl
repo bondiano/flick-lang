@@ -74,7 +74,7 @@ let get a index =
   if index >= 0 && index < size a then
     load a index
   else
-    Fail.fail (IndexError { index = index; length = size a })
+    Fail.fail (IndexError { index; length = size a })
 
 /// Replaces the element at `index`, or fails with `IndexError` outside the
 /// array and leaves every element as it was.
@@ -83,7 +83,7 @@ let set a index x =
   if index >= 0 && index < size a then
     store a index x
   else
-    Fail.fail (IndexError { index = index; length = size a })
+    Fail.fail (IndexError { index; length = size a })
 
 /// A list of the current elements, independent of later writes.
 to_list : Array s a ->{mut s} List a

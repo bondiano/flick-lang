@@ -34,6 +34,7 @@ impl Checker<'_> {
                 param,
                 effects: None,
                 result,
+                ..
             } => Ty::Fun(
                 Box::new(self.logic_of(param, data)),
                 Box::new(self.logic_of(result, data)),
@@ -90,6 +91,7 @@ impl Checker<'_> {
                 param,
                 effects: None,
                 result,
+                ..
             } => Ty::Fun(
                 Box::new(self.contract_logic_of(param, data)),
                 Box::new(self.contract_logic_of(result, data)),
@@ -232,6 +234,7 @@ impl Checker<'_> {
                 param,
                 effects: None,
                 result,
+                ..
             } => Ty::Fun(
                 Box::new(self.logic_field_with(param, data, contracts)),
                 Box::new(self.logic_field_with(result, data, contracts)),

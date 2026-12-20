@@ -10,7 +10,8 @@ use flick_vm_core::flat::{FlatHeap, FlatVal};
 use super::flat_hamt_hash::{
     MAP_TAG_NAME, SET_TAG_NAME, alloc_list, alloc_option_none, alloc_option_some, alloc_tuple,
     extract_collection, extract_root_rep, flat_charge, flat_equal, flat_hash, is_prim_dict,
-    read_tuple_2, read_tuple_3, slice_vals, to_i32, to_u32, unsupported, wrap_collection,
+    is_prim_hash_map, read_tuple_2, read_tuple_3, slice_vals, to_i32, to_u32, unsupported,
+    wrap_collection,
 };
 use super::flat_hamt_tree::{
     CollisionPolicy, InsertOp, NodeUpdate, dfs_entries, find_leaf, insert_node, remove_node,
@@ -259,6 +260,10 @@ fn build_collection(
     wrap_collection(heap, tag_name, witness, acc_root, size)
 }
 
+pub(super) fn is_prim_map(heap: &FlatHeap, coll: FlatVal) -> bool {
+    is_prim_hash_map(heap, coll)
+}
+
 fn prim_find_entry(
     heap: &mut FlatHeap,
     coll: FlatVal,
@@ -266,24 +271,47 @@ fn prim_find_entry(
     fuel: &mut u64,
 ) -> Result<Option<FlatVal>, Error> {
     let hash = to_u32(flat_hash(heap, key, fuel)?);
-    let (_, _, root, _) = {
-        let (_, tn, w, r, _) = extract_collection(heap, coll)?;
-        (tn, w, r, 0)
+    let root = {
+        let (_, _, _, r, _) = extract_collection(heap, coll)?;
+        r
     };
     let Some(leaf) = find_leaf(heap, root, hash, fuel)? else {
         return Ok(None);
     };
-    let entries: Vec<(FlatVal, FlatVal)> = {
-        let (_, slice) = heap.hamt_leaf_info(leaf)?;
-        slice.to_vec()
-    };
-    for (ek, ev) in entries {
+    let len = heap.hamt_leaf_info(leaf)?.1.len();
+    for i in 0..len {
+        let (ek, ev) = heap.hamt_leaf_info(leaf)?.1[i];
         flat_charge(fuel, 1)?;
         if flat_equal(heap, ek, key)? {
             return Ok(Some(ev));
         }
     }
     Ok(None)
+}
+
+/// Fused primitive-key `HashMap.get` lookup for [`crate::opcode::Instr::HamtGetBranch`].
+///
+/// Charges the same base and traversal fuel as `HamtIntrinsic::PrimGet`,
+/// duplicates the found value only when `need_val` is `true`, and returns
+/// `Ok(None)` on miss without allocating an `Option`.
+pub(super) fn prim_get_branch(
+    heap: &mut FlatHeap,
+    coll: FlatVal,
+    key: FlatVal,
+    need_val: bool,
+    fuel: &mut u64,
+) -> Result<Option<FlatVal>, Error> {
+    flat_charge(fuel, 1)?;
+    match prim_find_entry(heap, coll, key, fuel)? {
+        Some(vr) => {
+            if need_val {
+                Ok(Some(heap.dup(vr)?))
+            } else {
+                Ok(Some(FlatVal::UNIT))
+            }
+        }
+        None => Ok(None),
+    }
 }
 
 fn prim_get(

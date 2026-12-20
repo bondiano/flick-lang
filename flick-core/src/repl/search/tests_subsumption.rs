@@ -7,7 +7,7 @@ use crate::repl::search::{
     MatchDistance, MatchKind, ModuleOrigin, SearchHitKind, SearchIndex, SearchLimit,
 };
 use crate::source::FileId;
-use crate::types::{Atom, Effects, Elem, Elided, Instance, Row, Type};
+use crate::types::{Atom, Effects, Elem, Elided, Instance, ParamName, Row, Type};
 
 fn constraint_test_iface() -> Interface {
     let show_a = Type::app(Type::con("Prelude", "Show"), Type::Var("a".into()));
@@ -279,6 +279,7 @@ fn polymorphic_effect_row_and_session_extra_interfaces() {
         ..Row::default()
     });
     let cb = Type::Fun {
+        param_name: ParamName::none(),
         param: Box::new(Type::Var("a".into())),
         effects: Some(Box::new(Effects::new(row_r.clone(), Type::empty_row()))),
         result: Box::new(Type::Var("b".into())),
@@ -289,6 +290,7 @@ fn polymorphic_effect_row_and_session_extra_interfaces() {
         Type::pure_fun(
             cb,
             Type::Fun {
+                param_name: ParamName::none(),
                 param: Box::new(Type::app(
                     Type::con("Prelude", "List"),
                     Type::Var("a".into()),

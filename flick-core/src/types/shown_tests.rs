@@ -81,7 +81,7 @@ fn the_outer_forall_goes_when_nothing_needs_it() {
 fn empty_arrow_rows_are_omitted_from_signatures() {
     for (source, expected) in [
         ("Unit ->{Async; none} Unit", "Unit ->{Async} Unit"),
-        ("Unit ->{none; none} Unit", "Unit ->{} Unit"),
+        ("Unit ->{none; none} Unit", "Unit -> Unit"),
         ("Unit ->{none; e} Unit", "Unit ->{; e} Unit"),
         ("Unit ->{none; AppError} Unit", "Unit ->{; AppError} Unit"),
         (

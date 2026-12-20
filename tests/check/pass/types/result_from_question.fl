@@ -20,7 +20,7 @@ type error Invalid = Invalid Int
 runtime : Result Invalid Int ->{; Invalid} Result AppError Int
 let runtime r = Ok (r? + 1)
 
-caught : Result Invalid Int ->{} Result Invalid Int
+caught : Result Invalid Int -> Result Invalid Int
 let caught r = result { r? + 1 }
 
 optional : Option Int -> Option Int
@@ -42,7 +42,7 @@ let parse s = Ok ((try_into s)? + 1)
 parse_same : String -> Result Int.ParseError Int
 let parse_same s = Ok ((try_into s)? + 1)
 
-parse_runtime : String ->{} Result InputError Int
+parse_runtime : String -> Result InputError Int
 let parse_runtime s = Ok ((try_into s)? + 1)
 
 parse_generic : (TryInto a Int e, From b e) => a -> Result b Int

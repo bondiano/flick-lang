@@ -5,12 +5,12 @@ module App.RecordPayloads exposing (..)
 type Step a b = Step { run : a -> b; seed : a }
 
 make : (a -> b) -> a -> Step a b
-let make run seed = Step { run = run; seed = seed }
+let make run seed = Step { run; seed }
 
 twice : Step a a -> Step a a
-let twice (Step { run; seed }) = Step { run = fun x -> run (run x); seed = seed }
+let twice (Step { run; seed }) = Step { run = fun x -> run (run x); seed }
 
 type Counter a = Counter { bump : Int -> Int; items : List a }
 
 counter : List a -> Counter a
-let counter items = Counter { items = items; bump = (+ 1) }
+let counter items = Counter { items; bump = (+ 1) }

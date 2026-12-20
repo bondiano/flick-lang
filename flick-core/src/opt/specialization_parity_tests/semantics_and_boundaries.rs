@@ -182,7 +182,7 @@ let mut_loop_sum limit =
     i = i + 1
   acc
 
-lazy_and_handlers : Unit ->{Host.Console; AppError} Unit
+lazy_and_handlers : Unit ->{State, Host.Console; AppError} Unit
 let lazy_and_handlers () =
   let forced = Ref.make 0
   let lazy used =
@@ -213,7 +213,7 @@ let lazy_and_handlers () =
       77
   Platform.stdout_line (Ref.get trace ++ \":\" ++ show res)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (region_sum 10))
   Platform.stdout_line (show (mut_loop_sum 10))
@@ -258,7 +258,7 @@ let huge =
   let s = grow 14 \"x\"
   if s == \"\" then 0 else 16384
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (one_shot, repeated, deep, huge))
 ";
@@ -312,7 +312,7 @@ import Platform
 answer : Int
 let answer = Lib.factor 7
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () = Platform.stdout_line (show answer)
 ";
     let lib_v1 = "\

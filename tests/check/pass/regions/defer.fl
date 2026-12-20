@@ -8,15 +8,15 @@ import Host
 type error Boom = Boom String
 
 service Outer =
-  log : String ->{} Unit
+  log : String -> Unit
 
 service Inner =
-  ping : Unit ->{} Unit
+  ping : Unit -> Unit
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say line = Host.raw_stdout_line line
 
-outer_layer : Layer none none {Outer}
+outer_layer : Layer {IO} none {Outer}
 let outer_layer = Layer.succeed Outer { log = say }
 
 inner_layer : Layer none none {Inner}
@@ -26,7 +26,7 @@ may_fail : Bool ->{; Boom} Unit
 let may_fail flag = if flag then Fail.fail (Boom "oops")
 
 // D10, D11, D12, D15, D16, D19, D23 (valid forms)
-full_surface : Bool -> List Int ->{; Boom} Int
+full_surface : Bool -> List Int ->{IO; Boom} Int
 let full_surface cond items = provide outer_layer {
   scope outer {
     defer { Outer.log "outer-defer" }
@@ -65,17 +65,17 @@ let full_surface cond items = provide outer_layer {
 }
 
 // D14 (explicit Scope.defer still works on generic Scope s helpers)
-generic_helper : Unit ->{Scope s} Unit
+generic_helper : Unit ->{IO, Scope s} Unit
 let generic_helper () = Scope.defer (fun _ -> say "generic")
 
 // D20 (contextual identifiers & grouped record calls)
-contextual : Unit ->{} Int
+contextual : Unit ->{IO} Int
 let contextual () =
   let defer = fun (r : { n : Int }) -> r.n
   let errdefer = fun (r : { n : Int }) -> r.n + 1
   let a = (defer) { n = 10 }
   let b = (errdefer) { n = 20 }
-  let layer_fn = fun (x : Layer none none {Outer}) -> x
+  let layer_fn = fun (x : Layer {IO} none {Outer}) -> x
   let defer_layer = layer_fn outer_layer
   provide defer_layer { Outer.log "ok" }
   a + b

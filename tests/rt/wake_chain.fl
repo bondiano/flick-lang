@@ -8,10 +8,11 @@ import Host
 import Effect
 import Platform
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-link : Fiber.Owner s -> Deferred.Deferred none Unit -> Int ->{Async} Deferred.Deferred none Unit
+link :
+  Fiber.Owner s -> Deferred.Deferred none Unit -> Int ->{State, Async} Deferred.Deferred none Unit
 let rec link owner prev i =
   if i == 0 then
     prev
@@ -27,7 +28,7 @@ let rec link owner prev i =
         })
     link owner next (i - 1)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   scope owner {
     let first : Deferred.Deferred none Unit = Deferred.make ()

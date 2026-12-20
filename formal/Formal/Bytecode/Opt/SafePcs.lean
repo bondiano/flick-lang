@@ -1,8 +1,9 @@
+import Formal.Bytecode.Opt.SafePcs.Branch
 import Formal.Bytecode.Opt.SafePcs.Direct
 import Formal.Bytecode.Opt.SafePcs.NonRunning
 
 /-!
-# Interior-PC Exclusion Invariant for Bytecode Instructions (`stepInstr_safe`) (#981)
+# Interior-PC Exclusion Invariant (`stepInstr_safe`)
 -/
 
 namespace Flick.Bytecode
@@ -50,7 +51,9 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
   | .listGetBranch _ _ _ t e | .stringCharCodeAtBranch _ _ _ t e => [t, e]
-  | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g => [l, e, g]
+  | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g
+  | .hamtGetBranch _ _ _ l e g => [l, e, g]
+  | .switchTag _ arms defPc => defPc :: arms.map (fun a => a.2.2.2)
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
   | .closureSpec _ _ _ _ _ _ _ h => if h == 0 then [] else [h]
@@ -367,26 +370,18 @@ theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
     rename_i rVals
     simp only [stepFused]
     exact returnMulti_step_safe_in hsf hrest hms hcs hfbs
-  · -- listGetBranch
-    rename_i lgDst lgIdx lgLst lgSome lgNone
-    simp only [stepFused]
-    exact listGetBranch_step_safe_in hfpc
-      (htgts lgSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
-  · -- stringCharCodeAtBranch
-    rename_i scDst scIdx scStr scSome scNone
-    simp only [stepFused]
-    exact stringCharCodeAtBranch_step_safe_in hfpc
-      (htgts scSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
-  · -- compareOrdBranch
-    rename_i coLeft coRight coLt coEq coGt
-    simp only [stepFused]
-    exact compareOrdBranch_step_safe_in hfpc
-      (htgts coLt (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
-  · -- seqNextBranch
-    rename_i snDst snIter snSome snNone snFb
-    simp only [stepFused]
-    exact seqNextBranch_step_safe_in hfpc
-      (htgts snSome (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact listGetBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact stringCharCodeAtBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact compareOrdBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact seqNextBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact hamtGetBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact switchTag_step_safe_in hfpc (fun t ht => htgts t (by simpa [BInstr.jumpTargets] using ht)) hsf hrest hms hcs hfbs
 
 theorem stepInstr_safe {Bad : CodeId → Nat → Prop} (h0 : ∀ c, ¬ Bad c 0)
     {bp : BProgram} {s : State} {f : Frame} {rest : List Frame}

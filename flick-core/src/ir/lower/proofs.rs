@@ -169,8 +169,8 @@ impl Lower<'_> {
     /// The lemmas of a bundle's `record`, under the superclass fields `path`.
     fn lemma_fields(&mut self, record: &Node, path: &mut Vec<String>, out: &mut Vec<Field>) {
         for field in record.nodes().filter(|n| n.kind == K::RecordField) {
-            let name = (field.child_tokens())
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
+            let name = field
+                .record_field_label()
                 .map(|t| t.text(self.text).to_owned());
             let (Some(name), Some(value)) = (name, field.nodes().last()) else {
                 continue;

@@ -10,7 +10,7 @@ service Journal =
   write : String ->{Host.Console} Unit
 
 service Box =
-  value : Unit ->{} String
+  value : Unit -> String
 
 /// Released when the `provide` of it ends.
 journal : Layer {Host.Console} none {Journal}

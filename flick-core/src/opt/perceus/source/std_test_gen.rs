@@ -344,6 +344,7 @@ fn plain_test_gen_template(b: &ExprBuilder, bind: &str, stages: usize) -> Option
                 )],
             ),
         )),
+        ("testAt", 2) => Some(test_con(b, "$At", &["place", "t"])),
         ("testPure", 2) => Some(test_con(b, "$Pure", &["name", "body"])),
         ("testEffect", 2) => Some(test_con(b, "$Effect", &["name", "task"])),
         ("testClock", 2) => Some(test_con(b, "$Clock", &["name", "task"])),

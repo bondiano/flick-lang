@@ -4,6 +4,7 @@
 /// another names before its turn is checked from inside that one, and
 /// starts with none of this.
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools)]
 struct ItemCx {
     mutation: mutation::Frames,
     locals: Vec<Local>,
@@ -13,13 +14,21 @@ struct ItemCx {
     /// Whether the expression being inferred runs a runtime call at this
     /// stage; lambdas and `task` bodies are deferred and do not count.
     runtime: bool,
+    /// `(services, errors)` rows performed during the current binding's RHS,
+    /// used after settling rows to check T3 value restriction (`FLICK-T013`).
+    performed: Vec<(Type, Type)>,
     /// The stage being checked: what its runtime calls may need.
     stage: effects::Stage,
     /// Row constraints of the declaration being checked.
     subrows: Vec<effects::SubRow>,
+    /// Re-entrancy guard for `grow_row_meta` called from `unify_row_types`.
+    growing_row_meta: bool,
     /// Open row tails added when widening a closed row that fixed a type
     /// variable under subsumption, closed to empty when settled.
     widened_rows: Vec<Type>,
+    /// `widened_from_pure` IDs unified with a non-widened runtime arrow or
+    /// backed by a lambda whose body executed runtime operations.
+    forced_runtime: Vec<u32>,
     operators: Vec<Operator>,
     regions: regions::State,
     /// A name was taken on trust: a class constraint left open has no type
@@ -56,4 +65,10 @@ struct ItemCx {
     ownership: ownership::State,
     /// Active erased-witness admission context (`#1665`).
     erased: erased::ErasedCx,
+    /// The typing table entries that name a local-state region once the
+    /// declaration's constraints settle.
+    region_names: Vec<(Range, local_storage::RegionName)>,
+    /// The names the local schemes of the declaration give regions of
+    /// local state.
+    region_binders: Vec<String>,
 }

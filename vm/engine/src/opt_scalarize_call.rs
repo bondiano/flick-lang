@@ -11,16 +11,15 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 use super::block_table::compute_block_lengths;
 use super::opcode::{CompiledFunction, DirectCallOp, Instr, MAX_TAIL_ARGS, Prepared};
 use super::opt_direct_body::is_hoistable_arg_instr;
-use super::opt_direct_call::register_synth_function;
 use super::opt_pc::{collect_jump_targets, compute_fallback_pcs, rewrite_with_pc_map};
 use super::opt_scalarize_match::{match_con_unpack, reuse_token_is_eliminable};
 use super::opt_scalarize_ret::optimize_scalarized_returns;
 use super::opt_scalarize_synth::synthesize_scalar_arg_fn;
 use super::opt_slots::{entry_block_end, instr_reads_slot, instr_writes_slot};
+use super::opt_synth::{MAX_SCALARIZED_FUNCTIONS, can_synth, register_synth_function};
 
 /// Maximum fields in a scalarized aggregate parameter or return value.
 pub(super) const MAX_SCALAR_AGG_FIELDS: usize = 4;
-const MAX_SCALARIZED_FUNCTIONS: usize = 256;
 const DET_SCALAR_CODE_BASE: CodeId = 0xC000_0000;
 
 /// Callee-side access profile for one parameter slot.
@@ -101,7 +100,7 @@ fn optimize_scalarized_args(
     // 3. Synthesize one scalarized-arg entry point per observed plan.
     let mut plan_codes: BTreeMap<PlanKey, usize> = BTreeMap::new();
     for key in used_plans {
-        if *created >= MAX_SCALARIZED_FUNCTIONS {
+        if *created >= MAX_SCALARIZED_FUNCTIONS || !can_synth(prepared, 1) {
             break;
         }
         let (base_code, ref plan) = key;
@@ -410,7 +409,7 @@ fn find_preceding_agg_ctor(
                         fields.clone(),
                     )
                 }
-                (Instr::Record { dst, fields }, ParamAccess::Record { labels })
+                (Instr::Record { dst, fields, .. }, ParamAccess::Record { labels })
                     if *dst == arg_slot
                         && !fields.is_empty()
                         && fields.len() <= MAX_SCALAR_AGG_FIELDS

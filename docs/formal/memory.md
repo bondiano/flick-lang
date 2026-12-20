@@ -1253,6 +1253,47 @@ without committing to a target-specific physical ABI layout:
   matches total field capacity, **and** has a compatible `CellLayout`. Two typed
   cells with the same field count and incompatible layouts fall back to dropping
   the candidate and allocating a replacement (`stats.reuse_fallbacks += 1`).
+- **C struct cells (`ValueRep::CStruct(i)`, #2178)**: native VM lowering
+  lays out every `@c "struct"` whose fields are plain data (fixed-width
+  numbers, `Bool`, and such structs nested inline) in the program's table
+  `Program::c_structs`: natural C alignment, offsets in declaration order,
+  trailing padding, and sizes that are the same on every supported host.
+  Positional constructors (`Construct`), the record of a tagged record or
+  unboxed record struct (`Record`), and matches on them carry
+  `ValueRep::CStruct(i)`, so a target may store the fields as the C bytes of
+  layout `i`. A C struct has **cell semantics**, not aggregate semantics: it
+  is the same heap object as a `Cell`, because the memory IR has no by-value
+  record and two of the three struct forms are records. It is never a reuse
+  candidate: `memory::validate` rejects `DropReuse` and `Reuse*` on it, and
+  the reuse pass neither takes nor gives tokens for it, since reuse would
+  write Flick values into the C bytes. Validation also checks the table, at
+  image load time too: a nested struct comes earlier in the table, fields
+  are aligned, inside the struct and apart, a tag or type has one layout,
+  and each operation matches its layout's tag, labels and field count.
+  Structs with counted fields (strings, bytes, handles, pointers, callbacks)
+  keep the ordinary cell. The Reference keeps an ordinary tagged object or
+  record for a C struct; the Lean machine gives `cStruct` the same steps as
+  `cell` (`Formal/MemoryMachine/Syntax.lean`). The Engine stores the C bytes
+  (`vm/core/src/flat/c_struct.rs`): a tagged or record header over a cold
+  payload holding the self-describing layout, the little-endian bytes, and
+  the heap objects of fields a register holds boxed (`Int64`, `UInt64`, a
+  `Float` whose NaN bits collide with the value tags, nested structs), which
+  the struct owns so that field reads stay borrowed. Reads decode the
+  bytes; equality, ordering and display compare fields, never padding;
+  export gives the Reference cell; `drop_reuse` gives a null token. Native
+  regions do not build C structs and bail out when they meet one. In Lean,
+  `FlatPayload.cStruct` models that payload (`Formal/FlatHeap/CStruct.lean`)
+  and `SlotSim` relates it to the Reference's tagged cell or record field by
+  field, with each boxed `Int64` or nested struct agreeing with its bytes.
+  `Formal/FlatHeap/CBytes.lean` proves the little-endian and two's
+  complement encodings round-trip for every scalar `CField` (floats as their
+  IEEE bits), that writes to disjoint byte ranges do not disturb each other,
+  and that writes to padding change no field. `Formal/FlatHeap/CStructSim.lean`
+  proves that constructing a C struct (both forms) preserves `FlatSim` and
+  that projecting a field gives a value related to the Reference's. The Lean
+  value model has no floats or small fixed-width integers, so the
+  simulation covers `Bool`, `Int32`, `Int64` and nested fields; the
+  encodings of the rest are proved on their own.
 - **Explicit abstract lowering (`AggregatePolicy`)**:
   `perceus::lower_with_aggregates` and `perceus::lower_roots_with_aggregates`
   lower caller-selected types/constructors as `ValueRep::Aggregate` and attach

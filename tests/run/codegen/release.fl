@@ -31,7 +31,7 @@ let scale factor n =
 triple : Float -> Float
 let triple = scale 3
 
-spin : Float ->{} Float
+spin : Float ->{State} Float
 let rec spin n = spin (n + 1)
 
 size_of : Shape -> Float
@@ -49,7 +49,7 @@ let distinct shapes =
     )
   (canonical, by_size)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let total = first_stage 1 (noisy 2)
   Platform.stdout_line (show total)

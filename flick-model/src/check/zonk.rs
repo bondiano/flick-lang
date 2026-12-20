@@ -137,7 +137,7 @@ impl Checker<'_> {
             Type::Tuple(ts) => Type::Tuple(ts.iter().map(|t| self.zonk(t)).collect()),
             Type::Errors(r) => Type::Errors(self.zonk_row(&r)),
             Type::Caps(c) => Type::Caps(self.zonk_caps(&c)),
-            Type::Impl(r) => Type::Impl(self.zonk_row(&r)),
+            Type::Impl(ri, r) => Type::Impl(self.zonk_row(&ri), self.zonk_row(&r)),
             Type::Tag(r) => Type::Tag(self.zonk_row(&r)),
             Type::Dict(c, ts) => Type::Dict(c, ts.iter().map(|t| self.zonk(t)).collect()),
             Type::Stuck(f, ts) => Type::Stuck(
@@ -159,7 +159,36 @@ impl Checker<'_> {
     pub(super) fn zonk_stage(&self, s: &Stage) -> Stage {
         match s {
             Stage::Pure => Stage::Pure,
-            Stage::Runtime(r, e) => Stage::Runtime(self.zonk_row(r), self.zonk_row(e)),
+            Stage::Runtime(r, e) => {
+                let (zr, ze) = (self.zonk_row(r), self.zonk_row(e));
+                if zr.is_none() && ze.is_none() && self.is_widened_pure_stage(r, e) {
+                    Stage::Pure
+                } else {
+                    Stage::Runtime(zr, ze)
+                }
+            }
+        }
+    }
+
+    fn is_widened_pure_stage(&self, r: &Row, e: &Row) -> bool {
+        if !r.elems.is_empty() || !e.elems.is_empty() || r.vars.len() != 1 || e.vars.len() != 1 {
+            return false;
+        }
+        let Some(Var::Meta(r_id)) = r.vars.iter().next() else {
+            return false;
+        };
+        let Some(Var::Meta(e_id)) = e.vars.iter().next() else {
+            return false;
+        };
+        self.widened_pure_stages.contains(&(*r_id, *e_id))
+    }
+
+    /// Zonk a stage and collapse an empty runtime stage (`->{}`) to `Pure`.
+    /// Used at external checker boundaries (`check_top`, `infer_top`, `runtime`).
+    pub(super) fn zonk_stage_collapsed(&self, s: &Stage) -> Stage {
+        match self.zonk_stage(s) {
+            Stage::Runtime(r, e) if r.is_none() && e.is_none() => Stage::Pure,
+            other => other,
         }
     }
 

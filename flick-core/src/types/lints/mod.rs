@@ -7,7 +7,7 @@
 //! and arms that hide something ([`scope`]). They
 //! run once the module is solved, beside `sugar_lints`.
 
-mod canonical;
+pub(crate) mod canonical;
 mod collections;
 mod conditions;
 mod const_eval;
@@ -86,6 +86,7 @@ impl Checker<'_> {
         self.typing.mutable_reads.contains(&range)
             || self.typing.coercions.contains_key(&range)
             || self.typing.lifts.contains_key(&range)
+            || self.typing.data_lifts.contains_key(&range)
             || self.typing.dicts.contains_key(&range)
             || self.typing.givens.contains_key(&range)
             || self.typing.siblings.contains_key(&range)

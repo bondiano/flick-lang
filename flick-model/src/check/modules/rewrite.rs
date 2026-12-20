@@ -70,7 +70,7 @@ pub(crate) fn map_type_children(
             args.iter().map(on_ty).collect(),
         ),
         Type::Errors(r) => Type::Errors(row(r)),
-        Type::Impl(r) => Type::Impl(row(r)),
+        Type::Impl(ri, r) => Type::Impl(row(ri), row(r)),
         Type::Tag(r) => Type::Tag(row(r)),
         Type::Env(r) => Type::Env(row(r)),
         Type::Forall(s) => Type::Forall(Rc::new(Scheme {
@@ -240,7 +240,8 @@ pub(super) fn has_naked_witness(t: &Type, w: u32) -> bool {
             .iter()
             .chain(ts.iter())
             .any(|x| has_naked_witness(x, w)),
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r),
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r),
+        Type::Impl(ri, r) => row(ri) || row(r),
         Type::Forall(s) => {
             has_naked_witness(&s.body, w)
                 || s.overlays.iter().flatten().any(|t| has_naked_witness(t, w))
@@ -353,7 +354,11 @@ pub(super) fn find_witness(t: &Type, pred: &dyn Fn(u32) -> bool, out: &mut Optio
                 .chain(ts.iter())
                 .for_each(|x| find_witness(x, pred, out));
         }
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+        Type::Impl(ri, r) => {
+            row(ri, out);
+            row(r, out);
+        }
         Type::Forall(s) => {
             find_witness(&s.body, pred, out);
             for t in s.overlays.iter().flatten() {

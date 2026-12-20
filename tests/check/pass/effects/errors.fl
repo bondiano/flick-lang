@@ -108,17 +108,17 @@ type error Gone = Gone String
 gone : String ->{Fail {Gone}} Int
 let gone reason = Fail.fail (Gone reason)
 
-caught : String ->{} Int
+caught : String -> Int
 let caught reason =
   try gone reason with
   | Fail.fail (Gone _) -> 0
 
-short : String ->{} Int
+short : String -> Int
 let short reason =
   try gone reason with
   | Gone _ -> 0
 
-every_failure : String ->{} Int
+every_failure : String -> Int
 let every_failure reason =
   try gone reason with
   | Fail.fail _ -> 0

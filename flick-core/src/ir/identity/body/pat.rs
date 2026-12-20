@@ -67,6 +67,14 @@ pub(in crate::ir::identity) fn collect_pat_binders(pat: &Pat) -> Option<Vec<Stri
                 }
                 Some(())
             }
+            Pat::As(inner, name) => {
+                visit(inner, out, seen)?;
+                if !seen.insert(name.clone()) {
+                    return None;
+                }
+                out.push(name.clone());
+                Some(())
+            }
         }
     }
     let mut out = Vec::new();
@@ -137,6 +145,19 @@ impl Encoder<'_> {
                         let encoded =
                             list(alts, |alt| self.pattern_in(alt, PatMode::OrSlot(slots)))?;
                         node(7, [binder_count, encoded])
+                    }
+                }
+            }
+            Pat::As(inner, name) => {
+                let inner_encoded = self.pattern_in(inner, mode)?;
+                match mode {
+                    PatMode::Bind => {
+                        self.locals.push(name.clone());
+                        node(9, [inner_encoded])
+                    }
+                    PatMode::OrSlot(slots) => {
+                        let slot = *slots.get(name)?;
+                        node(10, [inner_encoded, CborValue::Unsigned(slot)])
                     }
                 }
             }

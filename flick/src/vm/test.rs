@@ -443,6 +443,7 @@ fn execute_suites(
                 skipped.push(ReportItem {
                     name: case.name.clone(),
                     status: "skipped",
+                    place: None,
                     kind: None,
                     message: None,
                 });

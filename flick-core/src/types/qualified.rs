@@ -144,7 +144,7 @@ impl Checker<'_> {
         if no_constructor {
             let path = format!("{qualifier}.{name}");
             if let super::env::Found::Entity(e) = self.env.find_type(&path)
-                && let Some(tag) = self.service_tag(&path)
+                && let Some(tag) = self.service_tag(&path, span)
             {
                 self.record_name(span, Ref::ServiceTag(format!("{}.{}", e.module, e.name)));
                 return tag;
@@ -350,11 +350,10 @@ impl Checker<'_> {
             .dictionary_constructors
             .insert(range(span), runtime_slots);
         let class = Type::apps(Type::con(&entity.module, &entity.name), args);
-        Some(Type::Fun {
-            param: Box::new(Type::Record(Row::closed(fields))),
-            effects: None,
-            result: Box::new(super::module_contract::dictionary_type(&class)?),
-        })
+        Some(Type::pure_fun(
+            Type::Record(Row::closed(fields)),
+            super::module_contract::dictionary_type(&class)?,
+        ))
     }
 
     /// `T.member`, the companion `T$member` of the type `T` in scope.

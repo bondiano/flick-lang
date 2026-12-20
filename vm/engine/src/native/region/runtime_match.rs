@@ -128,6 +128,11 @@ fn select<'p>(
                     true
                 }
             }
+            Work::Check(Pat::As(inner, name), place) => {
+                bindings.push((name.as_str(), place.clone()));
+                work.push(Work::Check(inner, place));
+                true
+            }
             Work::Check(pat, place) => check(ctx, pat, &place, &mut work)?,
         };
         if !matched && !retry(ctx, &mut choices, &mut work, &mut bindings)? {
@@ -295,7 +300,7 @@ fn check<'p>(
             }
             Some(true)
         }
-        Pat::Wild | Pat::Bind(_) | Pat::Or(_) => unreachable!(),
+        Pat::Wild | Pat::Bind(_) | Pat::Or(_) | Pat::As(..) => unreachable!(),
     }
 }
 

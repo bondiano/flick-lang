@@ -85,8 +85,7 @@ fn method_allocates_under_caller_scope_owner_not_provider_owner() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("allocate".into(), 1)],
-                    },
+                        fields: vec![("allocate".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 2),
@@ -246,8 +245,7 @@ fn method_defects_are_not_intercepted_by_caller_try() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("bad".into(), 1)],
-                    },
+                        fields: vec![("bad".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 1),

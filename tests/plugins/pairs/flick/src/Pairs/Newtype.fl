@@ -50,10 +50,7 @@ let wrapped block at name tokens =
 
 invariant : B.Span -> String -> B.NodeId -> Q.Builder -> (B.NodeId, Q.Builder)
 let invariant at check decl builder =
-  Q.decl
-    at
-    (B.DeclInvariant { check = check; value = "value"; prove = "prove"; decl = decl })
-    builder
+  Q.decl at (B.DeclInvariant { check; value = "value"; prove = "prove"; decl }) builder
 
 newtype : B.Span -> String -> String -> (B.NodeId, Q.Builder)
 let newtype at name check =

@@ -38,6 +38,9 @@ mod go_option;
 #[path = "backends/go_record.rs"]
 mod go_record;
 #[cfg(feature = "wasm-backends")]
+#[path = "backends/go_sources_only.rs"]
+mod go_sources_only;
+#[cfg(feature = "wasm-backends")]
 #[path = "backends/interfaces.rs"]
 mod interfaces;
 #[cfg(feature = "wasm-backends")]

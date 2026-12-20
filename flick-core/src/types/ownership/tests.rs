@@ -175,3 +175,215 @@ let via_partial () =
         );
     }
 }
+
+#[test]
+fn loan_diagnostics_point_at_the_site_and_the_loan_origin() {
+    let source = "\
+module App.Loans exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make : Int ->{} Owned Counter
+let make n = { id = n; count = 0 }
+
+escape : Unit ->{} Int
+let escape () =
+  let c = make 1
+  let read = borrow_owned c (fun loc -> fun () -> loc.count)
+  ignore c
+  read ()
+
+conflict : Unit ->{} Int
+let conflict () =
+  let c = make 1
+  borrow_owned c (fun loc ->
+    loc.count = 2
+    borrow_read c .id
+  )
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/Loans.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let range = |start: usize, needle: &str| {
+        let start = u32::try_from(start).expect("small source");
+        (
+            start,
+            start + u32::try_from(needle.len()).expect("short needle"),
+        )
+    };
+    let loan = "borrow_owned c";
+    let cases = [
+        (
+            codes::T118,
+            range(
+                source.find("fun () -> loc.count").expect("closure"),
+                "fun () -> loc.count",
+            ),
+            range(source.find(loan).expect("first loan"), loan),
+        ),
+        (
+            codes::T119,
+            range(source.find("c .id").expect("owner use"), "c"),
+            range(source.rfind(loan).expect("second loan"), loan),
+        ),
+    ];
+    for (code, site, origin) in cases {
+        let found = diagnostics
+            .iter()
+            .find(|d| d.code == code && d.span.is_some_and(|s| (s.start, s.end) == site))
+            .unwrap_or_else(|| panic!("expected {code:?} at {site:?}: {diagnostics:?}"));
+        assert!(
+            found.related.iter().any(|r| {
+                r.message == "the loan starts here" && (r.span.start, r.span.end) == origin
+            }),
+            "expected the loan origin on {code:?}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn an_exclusive_loan_in_a_shared_callback_points_at_both_loans() {
+    let source = "\
+module App.NestedLoans exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make : Int ->{} Owned Counter
+let make n = { id = n; count = 0 }
+
+nested : Unit ->{} Int
+let nested () =
+  let c = make 1
+  let d = make 2
+  let n = borrow_read c (fun view -> borrow_owned d (fun inner -> view.id + inner.count))
+  ignore c
+  ignore d
+  n
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/NestedLoans.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let at = |needle: &str| {
+        let start = u32::try_from(source.find(needle).expect("in source")).expect("small");
+        (start, start + u32::try_from(needle.len()).expect("short"))
+    };
+    let conflict = diagnostics
+        .iter()
+        .find(|d| d.code == codes::T119)
+        .unwrap_or_else(|| panic!("expected T119: {diagnostics:?}"));
+    assert_eq!(
+        conflict.span.map(|s| (s.start, s.end)),
+        Some(at("borrow_owned d"))
+    );
+    assert!(
+        conflict.related.iter().any(|r| {
+            r.message == "the loan starts here" && (r.span.start, r.span.end) == at("borrow_read c")
+        }),
+        "expected the shared loan's origin: {conflict:?}"
+    );
+    assert!(
+        !diagnostics.iter().any(|d| d.code == codes::E001),
+        "the conflict replaces the runtime-call error: {diagnostics:?}"
+    );
+}
+
+#[test]
+fn a_write_in_a_shared_callback_points_at_the_write_and_the_shared_loan() {
+    let source = "\
+module App.SharedWrite exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+make : Int ->{} Owned Counter
+let make n = { id = n; count = 0 }
+
+copy : Unit ->{} Int
+let copy () =
+  let c = make 1
+  let d = make 2
+  let n =
+    borrow_owned c (fun outer ->
+      borrow_read d (fun view ->
+        let seen = outer.count
+        outer.count = view.id
+        seen
+      )
+    )
+  ignore c
+  ignore d
+  n
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/SharedWrite.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let at = |needle: &str| {
+        let start = u32::try_from(source.find(needle).expect("in source")).expect("small");
+        (start, start + u32::try_from(needle.len()).expect("short"))
+    };
+    let [conflict] = diagnostics.as_slice() else {
+        panic!("only the write is rejected: {diagnostics:?}");
+    };
+    assert_eq!(conflict.code, codes::T119);
+    assert_eq!(
+        conflict.span.map(|s| (s.start, s.end)),
+        Some(at("outer.count = view.id"))
+    );
+    assert!(
+        conflict.related.iter().any(|r| {
+            r.message == "the loan starts here" && (r.span.start, r.span.end) == at("borrow_read d")
+        }),
+        "expected the shared loan's origin: {conflict:?}"
+    );
+}
+
+#[test]
+fn a_frozen_view_points_at_its_use_and_the_field_loan() {
+    let source = "\
+module App.FieldLoan exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+type alias Holder = { tag : Int; inner : Owned Counter }
+
+make : Int ->{} Owned Holder
+let make n =
+  let c : Owned Counter = { id = n; count = 0 }
+  { tag = n; inner = c }
+
+peek : Unit ->{} Int
+let peek () =
+  let h = make 1
+  let n =
+    borrow_owned h (fun lo ->
+      borrow_owned lo.inner (fun li ->
+        li.count = lo.tag
+        li.count
+      )
+    )
+  ignore h
+  n
+";
+    let mut sources = SourceMap::default();
+    let file = sources.add("App/FieldLoan.fl", source);
+    let diagnostics = crate::check(&sources, file);
+    let at = |needle: &str| {
+        let start = u32::try_from(source.find(needle).expect("in source")).expect("small");
+        (start, start + u32::try_from(needle.len()).expect("short"))
+    };
+    let [conflict] = diagnostics.as_slice() else {
+        panic!("only the use of the frozen view is rejected: {diagnostics:?}");
+    };
+    assert_eq!(conflict.code, codes::T119);
+    let (start, _) = at("lo.tag");
+    assert_eq!(
+        conflict.span.map(|s| (s.start, s.end)),
+        Some((start, start + 2))
+    );
+    assert!(
+        conflict
+            .related
+            .iter()
+            .any(|r| (r.span.start, r.span.end) == at("borrow_owned lo.inner")),
+        "{:?}",
+        conflict.related
+    );
+}

@@ -35,7 +35,7 @@ let on o =
   | Some t -> DateTime.format_iso t
   | None -> "none"
 
-main : Unit ->{Host.Clock, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Clock, Host.Console, Async; AppError} Unit
 let main () =
   Platform.stdout_line
     ("parse: "
@@ -65,7 +65,7 @@ let main () =
   | Ok workdays -> with_workdays workdays
   | Err (Cron.CronParseError message) -> Platform.stdout_line message
 
-with_workdays : Cron.Cron ->{Host.Clock, Host.Console, Async} Unit
+with_workdays : Cron.Cron ->{State, Host.Clock, Host.Console, Async} Unit
 let with_workdays workdays =
   let monday = at "2024-03-11T09:00:00Z"
   Platform.stdout_line

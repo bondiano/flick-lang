@@ -3,6 +3,7 @@
 //! fusion, bytecode verification, and `RegionInvalidator` hooks).
 
 mod compile;
+mod free_vars;
 mod types;
 
 use std::sync::{Arc, Mutex};

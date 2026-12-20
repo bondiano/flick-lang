@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use crate::check::{live_service, scope_service};
 use crate::syntax::Path;
+use crate::types::unified::SealedEffect;
 use crate::types::{Caps, PROVIDED, Row, Stage, Type, Var, provided};
 
 use super::{Env, disjunction, ty};
@@ -40,6 +41,9 @@ pub(crate) fn row(r: &Row, env: &Env) -> Result<String, String> {
     for (name, args) in &r.elems {
         if *name == live_service() || *name == scope_service() {
             atoms.extend(live_atoms(name, args, env)?);
+        } else if SealedEffect::from_path(name).is_some() {
+            // Sealed ambient effects (`Alloc ⊆ State ⊆ IO`) embed into the
+            // separated-stage core's `.rt` without user-service obligations.
         } else if *name == provided() && provides_nothing(args, env) {
             // `Provided {} ϱ` holds no obligation
         } else if *name == provided() || &*name.module == PROVIDED {
@@ -77,13 +81,19 @@ pub(crate) fn row_pred(r: &Row, env: &Env) -> Result<String, String> {
             for a in live_atoms(name, args, env)? {
                 parts.push(format!("x = .atm (.v {a})"));
             }
+        } else if SealedEffect::from_path(name).is_some() {
+            // Sealed ambient effects embed into the core's `.rt`.
         } else if *name == provided() {
             // `Provided {r} ϱ` of a scheme: an obligation for each service of `r`
             let [Type::Tag(r), s] = &args[..] else {
                 return Err(format!("`{name}` with arguments the core does not write"));
             };
             let a = region(s, env)?;
-            for n in r.elems.keys() {
+            for n in r
+                .elems
+                .keys()
+                .filter(|n| SealedEffect::from_path(n).is_none())
+            {
                 parts.push(format!("x = .ob \"{n}\" (Ty.adt \"{n}\").classOf (.v {a})"));
             }
             for v in env.kept(r.vars.iter()) {
@@ -156,7 +166,9 @@ pub(crate) fn stage(s: &Stage, env: &Env) -> Result<String, String> {
         return Ok(format!("(.rt {r} {e})"));
     };
     let names = (rest.elems.keys())
-        .filter(|n| **n != live_service() && **n != scope_service())
+        .filter(|n| {
+            **n != live_service() && **n != scope_service() && SealedEffect::from_path(n).is_none()
+        })
         .map(ToString::to_string);
     let vars = (env.kept(rest.vars.iter())).map(|v| env.index_of(v).map(|i| format!("v{i}")));
     let mut expected: Vec<(String, usize)> = names
@@ -185,7 +197,12 @@ fn split_obligations(r: &Row, env: &Env) -> Result<(Row, Vec<(String, usize)>), 
                 return Err(format!("`{name}` with arguments the core does not write"));
             };
             let a = region(s, env)?;
-            held.extend(o.elems.keys().map(|n| (n.to_string(), a)));
+            held.extend(
+                o.elems
+                    .keys()
+                    .filter(|n| SealedEffect::from_path(n).is_none())
+                    .map(|n| (n.to_string(), a)),
+            );
             for v in env.kept(o.vars.iter()) {
                 held.push((format!("v{}", env.index_of(v)?), a));
             }

@@ -206,14 +206,12 @@ fn structural_record_equality_uses_labels_not_written_field_order() {
             bind(
                 2,
                 Operation::Record {
-                    fields: vec![("left".into(), 0), ("right".into(), 1)],
-                },
+                    fields: vec![("left".into(), 0), ("right".into(), 1)], rep: ValueRep::Cell },
             ),
             bind(
                 3,
                 Operation::Record {
-                    fields: vec![("right".into(), 1), ("left".into(), 0)],
-                },
+                    fields: vec![("right".into(), 1), ("left".into(), 0)], rep: ValueRep::Cell },
             ),
             bind(
                 4,
@@ -280,8 +278,7 @@ fn record_tag_projection_preserves_its_actual_field_value() {
             bind(
                 1,
                 Operation::Record {
-                    fields: vec![("_tag".into(), 0)],
-                },
+                    fields: vec![("_tag".into(), 0)], rep: ValueRep::Cell },
             ),
             bind(
                 2,

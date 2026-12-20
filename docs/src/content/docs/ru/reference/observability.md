@@ -1,6 +1,6 @@
 ---
 title: "Наблюдаемость"
-source_hash: e8323ad0b269370f
+source_hash: "5fd90b2afa282c0a"
 ---
 
 Трасса отвечает на вопрос «где запрос потратил время?», запись журнала —
@@ -113,7 +113,7 @@ ID запроса), иначе число рядов будет расти вм�
 # import Tracer
 # import Metric
 #
-observe_checkout : Unit ->{Host.Environment} Unit
+observe_checkout : Unit ->{IO, Host.Environment} Unit
 let observe_checkout () =
   provide (Otlp.traces { url = "http://localhost:4318/v1/traces"; service_name = "shop" }) {
     Tracer.with_span "checkout" span_options (task { Metric.update 1 checkouts })
@@ -188,8 +188,8 @@ import Http.Router
 import Prometheus
 
 make_metrics_app :
-  Unit ->{}
-    (Http.ServerRequest.ServerRequest ->{; Http.ServerError.HttpServerError}
+  Unit ->{Alloc}
+    (Http.ServerRequest.ServerRequest ->{IO; Http.ServerError.HttpServerError}
       Http.ServerResponse.ServerResponse)
 let make_metrics_app () =
   Http.Router.router Http.Router.config [Prometheus.route "/metrics"]

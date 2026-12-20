@@ -81,6 +81,7 @@ theorem op_reuseWithDicts (_htr : translate p = .ok bp)
   simp only [transOp] at htrans
   cases rep with
   | aggregate => simp at htrans
+  | cStruct => simp at htrans
   | cell =>
       simp only [bind_eq_ok, pure, Except.pure, Except.ok.injEq] at htrans
       obtain ⟨⟨so, T2⟩, h1, ⟨fs, T3⟩, h2, ⟨ds, T4⟩, h3, h⟩ := htrans
@@ -108,6 +109,7 @@ theorem op_reuse (_htr : translate p = .ok bp)
   simp only [transOp] at htrans
   cases rep with
   | aggregate => simp at htrans
+  | cStruct => simp at htrans
   | cell =>
       simp only [bind_eq_ok, pure, Except.pure, Except.ok.injEq] at htrans
       obtain ⟨⟨so, T2⟩, h1, ⟨fs, T3⟩, h2, h⟩ := htrans

@@ -47,7 +47,7 @@ fn generic_provider_forwarding_binds_callback_owner_before_provider_opens() {
 #[test]
 fn binding_callback_owner_does_not_repeat_callback_construction() {
     let ir = lower_retained(
-        "factory : Unit ->{} (Unit ->{Scope s} Arena.Value s String)\nlet factory () = acquire",
+        "factory : Unit ->{} (Unit ->{Alloc, Scope s} Arena.Value s String)\nlet factory () = acquire",
         "Layer.run layer (factory ())",
     );
     let main = ir
@@ -100,7 +100,7 @@ fn record_literal_binds_latent_callback_owner() {
 #[test]
 fn module_level_record_binds_latent_callback_owner_at_use() {
     let declarations = format!(
-        "{RUN_RECORD}\ncallbacks : {{ acquire : Unit ->{{Read, Scope s}} Arena.Value s String; extra : Int }}\nlet callbacks = {{ acquire = acquire; extra = 7 }}"
+        "{RUN_RECORD}\ncallbacks : {{ acquire : Unit ->{{Alloc, Read, Scope s}} Arena.Value s String; extra : Int }}\nlet callbacks = {{ acquire = acquire; extra = 7 }}"
     );
     let ir = lower_retained(&declarations, "run_record callbacks");
     let main = ir
@@ -117,7 +117,7 @@ fn module_level_record_binds_latent_callback_owner_at_use() {
     );
 }
 
-const TASK_VALUES: &str = "acquire_task : Eff {Scope s} none (Arena.Value s String)\nlet acquire_task = task { acquire () }\nrun_task : Eff {Read | r} e a ->{r; e} a\nlet run_task work =\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  Layer.run layer (fun () -> await work)";
+const TASK_VALUES: &str = "acquire_task : Eff {Alloc, Scope s} none (Arena.Value s String)\nlet acquire_task = task { acquire () }\nrun_task : Eff {Read | r} e a ->{r; e} a\nlet run_task work =\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  Layer.run layer (fun () -> await work)";
 
 #[test]
 fn named_task_binds_owner_without_eager_await() {
@@ -137,7 +137,7 @@ fn named_task_binds_owner_without_eager_await() {
 #[test]
 fn callback_result_task_retains_owner_after_provider_closes() {
     let declarations = format!(
-        "{TASK_VALUES}\nfactory : Unit ->{{}} Eff {{Scope s}} none (Arena.Value s String)\nlet factory () = acquire_task"
+        "{TASK_VALUES}\nfactory : Unit ->{{}} Eff {{Alloc, Scope s}} none (Arena.Value s String)\nlet factory () = acquire_task"
     );
     let ir = lower_retained(&declarations, "await (Layer.run layer factory)");
     let main = ir
@@ -149,7 +149,7 @@ fn callback_result_task_retains_owner_after_provider_closes() {
 
 #[test]
 fn task_result_callback_binds_owner_before_provider() {
-    let declarations = "callback_task : Eff {} none (Unit ->{Scope s} Arena.Value s String)\nlet callback_task = task { acquire }";
+    let declarations = "callback_task : Eff {} none (Unit ->{Alloc, Scope s} Arena.Value s String)\nlet callback_task = task { acquire }";
     let ir = lower_retained(declarations, "Layer.run layer (await callback_task)");
     let main = ir
         .lines()
@@ -195,7 +195,7 @@ fn inner_source_scope_overrides_supplied_higher_rank_region() {
 #[test]
 fn earlier_runtime_arrow_captures_owner_at_its_own_entry() {
     let ir = lower_retained(
-        "prepare : Unit ->{Scope s} Unit ->{Scope s} Arena.Value s String\nlet prepare () () = acquire ()",
+        "prepare : Unit ->{Scope s} Unit ->{Alloc, Scope s} Arena.Value s String\nlet prepare () () = acquire ()",
         "Layer.run layer (prepare ())",
     );
     let prepare = ir
@@ -213,7 +213,7 @@ fn earlier_runtime_arrow_captures_owner_at_its_own_entry() {
 
 #[test]
 fn named_nested_tuple_record_retains_extra_components() {
-    let declarations = "run_tuple : ({ work : Unit ->{Read | r; e} a }, Int) ->{r; e} a\nlet run_tuple pair =\n  let (callbacks, _extra) = pair\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  Layer.run layer callbacks.work\ncallbacks : ({ work : Unit ->{Read, Scope s} Arena.Value s String }, Int)\nlet callbacks = ({ work = acquire }, 7)";
+    let declarations = "run_tuple : ({ work : Unit ->{Read | r; e} a }, Int) ->{r; e} a\nlet run_tuple pair =\n  let (callbacks, _extra) = pair\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  Layer.run layer callbacks.work\ncallbacks : ({ work : Unit ->{Alloc, Read, Scope s} Arena.Value s String }, Int)\nlet callbacks = ({ work = acquire }, 7)";
     let ir = lower_retained(declarations, "run_tuple callbacks");
     let main = ir
         .lines()
@@ -281,7 +281,7 @@ fn widened_branch_and_tuple_keep_scope_free_callbacks_unbound() {
 #[test]
 fn stored_list_is_constructed_once_and_invocations_transport_evidence() {
     let ir = lower_retained(
-        "callbacks : List (Unit ->{Read, Scope s} Arena.Value s String)\nlet callbacks = [acquire]\nunder_list : List (Unit ->{Read | r; e} a) ->{r; e} a\nlet under_list callbacks =\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  match callbacks with\n  | [body, ..._] -> Layer.run layer body\n  | [] -> todo",
+        "callbacks : List (Unit ->{Alloc, Read, Scope s} Arena.Value s String)\nlet callbacks = [acquire]\nunder_list : List (Unit ->{Read | r; e} a) ->{r; e} a\nlet under_list callbacks =\n  let layer = Layer.succeed Read { read = fun () -> \"unused\" }\n  match callbacks with\n  | [body, ..._] -> Layer.run layer body\n  | [] -> todo",
         "under_list callbacks",
     );
     let callbacks = ir

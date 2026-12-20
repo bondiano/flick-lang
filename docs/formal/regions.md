@@ -1269,7 +1269,14 @@ on other regions and every ordinary runtime effect, including runtime calls
 with empty service and error rows. The theorem `LocalState.mem_discharge`
 states this membership condition. A `->{mut s}` helper receives its caller’s
 region. Each block creates a fresh one, so passing a handle to an operation
-indexed by a different region fails. The existing `scope` rules govern
+indexed by a different region fails. A local function without a signature
+whose body takes local state is such a helper too: its region parameter
+binds a fresh region that its stage names, and (Let-Gen) quantifies that
+region ([generalization](core.md#25-generalization)), so a helper called in
+an inner block and in the outer one takes each block's region
+([`local_helpers.fl`](../../tests/run/codegen/local_helpers.fl)). A helper
+inside another binds a region of its own under another name, or none when
+it uses the outer helper's. The existing `scope` rules govern
 resource acquisition and finalization. A legacy `let mut` variable keeps
 its lexical binding and assignment semantics.
 
@@ -1295,7 +1302,14 @@ solved; a foreign binding with no Flick body declares it with `passes r`.
 `LocalState.passes_local` shows that such a function, its row instantiated
 with local state alone, takes only state steps and raises, and
 `LocalState.own_step_survives` that a `runtime` step of its own survives
-every instantiation, so local code keeps rejecting it.
+every instantiation, so local code keeps rejecting it. Under the unified-effect
+contract ([`core.md` §6](core.md#6-unified-pure-and-empty-row-stages-2275--ergo-05)),
+`UnifiedEffects.local_state_passes_unified` replaces the opaque `runtime` atom
+with explicit `Alloc`, `State`, and `IO` tags: a `passes r` function
+instantiated with a pure callback (`[]`) is pure, instantiated with `mut s`
+discharges to `[]`, and any `Alloc`/`State`/`IO` step in its own body survives
+both instantiation and `mut s` discharge; likewise, `Stage.use ⟨ρ; ε⟩ C = ⟨ρ + C; ε⟩`
+commutes unconditionally with row substitution (`Stage.use_subst`).
 
 An eager allocation inside a block contributes a state effect to its own
 `let` right-hand side. Its result has one monomorphic slot type even when

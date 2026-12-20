@@ -1,0 +1,56 @@
+// Nested record update paths with sibling merging, single base evaluation,
+// and unambiguous records in `if` branches without parentheses.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+type alias Address = { city : String; zip : String }
+type alias User = { name : String; age : Int; address : Address }
+type alias State = { user : User; active : Bool }
+type alias Item = { title : String; done : Bool }
+
+finish : Item -> Item
+let finish item = if item.done then item else { ...item; done = true }
+
+choose : Bool -> { a : Int; b : Int }
+let choose ok =
+  if ok then {
+    a = 1
+    b = 2
+  } else {
+    a = 0
+    b = 0
+  }
+
+main : Unit ->{Host.Console; AppError} Unit
+let main () =
+  let mut order = ""
+  let next : State = {
+    ...(
+      match () with
+      | () ->
+        order = order ++ "B"
+        {
+          user = { name = "Al"; age = 20; address = { city = "Oslo"; zip = "0001" } }
+          active = false
+        }
+    )
+    user.name =
+      order = order ++ "1"
+      "Ada"
+    active =
+      order = order ++ "2"
+      true
+    user.address.city =
+      order = order ++ "3"
+      "London"
+    user.age =
+      order = order ++ "4"
+      30
+  }
+  Platform.stdout_line order
+  Platform.stdout_line (show next)
+  Platform.stdout_line (show (finish { title = "ship"; done = false }))
+  Platform.stdout_line (show (choose true))
+  Platform.stdout_line (show (choose false))

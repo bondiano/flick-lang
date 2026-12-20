@@ -406,8 +406,10 @@ impl<'a> Gen<'a> {
         }
         let (init_code, xs_code) = match (xs_opt, piped) {
             (Some(xs_e), _) => {
-                let pair =
-                    self.ordered_into(&[init_expr, xs_e], &[acc_ty.clone(), Some(list_gt.clone())]);
+                let pair = self.ordered_into_spilled(
+                    &[init_expr, xs_e],
+                    &[acc_ty.clone(), Some(list_gt.clone())],
+                );
                 (pair[0], pair[1])
             }
             (None, Some((pv, _))) => {

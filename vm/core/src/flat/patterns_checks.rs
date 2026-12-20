@@ -13,8 +13,8 @@ use super::layout::{
     OBJ_TAGGED, OBJ_UTF16, word0_flags, word0_kind, word0_refcount, word1_aux_id,
 };
 use super::patterns::{
-    BasePlace, CompiledConRep, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc, Work, actual,
-    tagged, tagged_fields_info,
+    BasePlace, CompiledConRep, CompiledFlatCon, CompiledFlatLit, CompiledFlatPat, Place, TaggedSrc,
+    Work, actual, tagged, tagged_fields_info,
 };
 use super::val::FlatVal;
 use crate::accounting::FuelCounter;
@@ -102,33 +102,48 @@ pub(super) fn check<'p>(
                 }
                 CompiledConRep::Tagged => {}
             }
-            let (source, tag, ord, len) = tagged(flat, root, place, "constructor")?;
-            charge(
-                fuel,
-                con.tag_cost
-                    .saturating_add(tag.byte_len())
-                    .saturating_add(2),
-            )?;
-            if tag != con.tag {
-                return Ok(false);
-            }
-            layout(items.len(), len)?;
-            let actual_dicts = len - ord;
-            if ord != con.arity || actual_dicts != con.dicts {
-                return Err(Error::PatternEvidenceLayout {
-                    expected_fields: con.arity,
-                    actual_fields: ord,
-                    expected_dicts: con.dicts,
-                    actual_dicts,
-                });
-            }
-            tagged_children(items, source, place, 0, fuel, work)?;
-            Ok(true)
+            check_tagged_con(flat, root, con, items, place, fuel, work)
         }
-        CompiledFlatPat::Wild | CompiledFlatPat::Bind(_) | CompiledFlatPat::Or(_) => {
+        CompiledFlatPat::Wild
+        | CompiledFlatPat::Bind(_)
+        | CompiledFlatPat::Or(_)
+        | CompiledFlatPat::As(..) => {
             unreachable!("selection-only forms")
         }
     }
+}
+
+fn check_tagged_con<'p>(
+    flat: &FlatHeap,
+    root: FlatVal,
+    con: &CompiledFlatCon,
+    items: &'p [CompiledFlatPat],
+    place: &Place,
+    fuel: &mut u64,
+    work: &mut Vec<Work<'p>>,
+) -> Result<bool, Error> {
+    let (source, tag, ord, len) = tagged(flat, root, place, "constructor")?;
+    charge(
+        fuel,
+        con.tag_cost
+            .saturating_add(tag.byte_len())
+            .saturating_add(2),
+    )?;
+    if tag != con.tag {
+        return Ok(false);
+    }
+    layout(items.len(), len)?;
+    let actual_dicts = len - ord;
+    if ord != con.arity || actual_dicts != con.dicts {
+        return Err(Error::PatternEvidenceLayout {
+            expected_fields: con.arity,
+            actual_fields: ord,
+            expected_dicts: con.dicts,
+            actual_dicts,
+        });
+    }
+    tagged_children(items, source, place, 0, fuel, work)?;
+    Ok(true)
 }
 
 fn layout(expected: usize, actual: usize) -> Result<(), Error> {
@@ -216,12 +231,12 @@ fn record<'p>(
     }
     let shape_raw = if (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) == 0 {
         word1_aux_id(flat.word1(ptr))
-    } else if let Some(ColdObject::LargeRecord { shape, .. }) =
-        flat.cold_get(word1_aux_id(flat.word1(ptr)))
-    {
-        shape.raw()
     } else {
-        return Err(Error::ExpectedRecord);
+        match flat.cold_get(word1_aux_id(flat.word1(ptr))) {
+            Some(ColdObject::LargeRecord { shape, .. }) => shape.raw(),
+            Some(ColdObject::CStruct(data)) => data.shape().ok_or(Error::ExpectedRecord)?.raw(),
+            _ => return Err(Error::ExpectedRecord),
+        }
     };
     let shape = super::interners::ShapeId::from_raw(shape_raw).get();
     for (fid, pat) in patterns.iter().rev() {
@@ -361,12 +376,14 @@ pub fn update_fields(
     }
     let w1 = flat.word1(ptr);
     let cold_payload = (word0_flags(w0) & OBJ_FLAG_COLD_PAYLOAD) != 0;
-    let shape = if !cold_payload {
-        super::interners::ShapeId::from_raw(word1_aux_id(w1)).get()
-    } else if let Some(ColdObject::LargeRecord { shape, .. }) = flat.cold_get(word1_aux_id(w1)) {
-        shape.get()
+    let shape = if cold_payload {
+        match flat.cold_get(word1_aux_id(w1)) {
+            Some(ColdObject::LargeRecord { shape, .. }) => shape.get(),
+            Some(ColdObject::CStruct(data)) => data.shape().ok_or(Error::ExpectedRecord)?.get(),
+            _ => return Err(Error::ExpectedRecord),
+        }
     } else {
-        return Err(Error::ExpectedRecord);
+        super::interners::ShapeId::from_raw(word1_aux_id(w1)).get()
     };
     for &fid in labels {
         let mut found = false;
@@ -426,14 +443,17 @@ pub fn update_fields(
         if let Some(rep_idx) = maybe_rep {
             next.push(mem::replace(&mut operands[rep_idx], FlatVal::UNIT));
         } else {
-            let cur = if !cold_payload {
-                FlatVal::from_raw(flat.slot_raw(ptr, slot_idx))
-            } else if let Some(ColdObject::LargeRecord { fields, .. }) =
-                flat.cold_get(word1_aux_id(w1))
-            {
-                fields[slot_idx]
+            let cur = if cold_payload {
+                match flat.cold_get(word1_aux_id(w1)) {
+                    Some(ColdObject::LargeRecord { fields, .. }) => fields[slot_idx],
+                    // the update builds an ordinary record from the C struct's fields
+                    Some(ColdObject::CStruct(data)) => {
+                        data.field(slot_idx).ok_or(Error::ExpectedRecord)?
+                    }
+                    _ => unreachable!(),
+                }
             } else {
-                unreachable!()
+                FlatVal::from_raw(flat.slot_raw(ptr, slot_idx))
             };
             match flat.dup(cur) {
                 Ok(v) => next.push(v),

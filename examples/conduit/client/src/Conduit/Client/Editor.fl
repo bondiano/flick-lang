@@ -127,10 +127,7 @@ publish : Option String ->{Async, Atom.Write} Unit
 let publish slug =
   let outcome : Result Problems Article =
     try Ok (send slug) with
-    | Unprocessable found -> Err found
-    | Unauthorized found -> Err found
-    | Forbidden found -> Err found
-    | NotFound found -> Err found
+    | Unprocessable found | Unauthorized found | Forbidden found | NotFound found -> Err found
     | HttpApi.ClientError e -> Err (Session.unreachable (HttpApi.ClientError e))
   match outcome with
   | Ok article ->

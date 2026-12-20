@@ -2,13 +2,13 @@
 module App.CapabilityWithout exposing (..)
 
 service Db =
-  query : Unit ->{} Int
+  query : Unit -> Int
 
 service Tx =
-  begin : Unit ->{} Int
+  begin : Unit -> Int
 
 service Clock =
-  tick : Unit ->{} Int
+  tick : Unit -> Int
 
 type error Missing = Missing
 

@@ -17,23 +17,23 @@ type Strategy = Suspend | Dropping | Sliding
 /// for a full queue (`None`: `Suspend`).
 make :
   forall (e : ErrorRow) (affine a).
-  { capacity : Option Int; strategy : Option Strategy } ->{} Queue e a
+  { capacity : Option Int; strategy : Option Strategy } ->{Alloc} Queue e a
 foreign effect make from "flick:Queue" "flickMake"
 
 /// A queue of `capacity` messages whose `offer` waits for room.
-bounded : forall (e : ErrorRow) (linear a). Int ->{} Queue e a
+bounded : forall (e : ErrorRow) (linear a). Int ->{Alloc} Queue e a
 foreign effect bounded from "flick:Queue" "bounded"
 
 /// A queue of `capacity` messages that drops the oldest to make room.
-sliding : forall (e : ErrorRow) (affine a). Int ->{} Queue e a
+sliding : forall (e : ErrorRow) (affine a). Int ->{Alloc} Queue e a
 foreign effect sliding from "flick:Queue" "sliding"
 
 /// A queue of `capacity` messages that drops new ones while full.
-dropping : forall (e : ErrorRow) (affine a). Int ->{} Queue e a
+dropping : forall (e : ErrorRow) (affine a). Int ->{Alloc} Queue e a
 foreign effect dropping from "flick:Queue" "dropping"
 
 /// A queue without a bound.
-unbounded : forall (e : ErrorRow) (linear a). Unit ->{} Queue e a
+unbounded : forall (e : ErrorRow) (linear a). Unit ->{Alloc} Queue e a
 foreign effect unbounded from "flick:Queue" "unbounded"
   arity 0
 
@@ -60,37 +60,37 @@ foreign effect offer_all from "flick:Queue" "offerAll"
 
 /// Fails the queue with `error`: takes drain what is left, then fail with
 /// it. Whether this call ended the queue.
-fail : forall (e : ErrorRow) (linear a). Errors e -> Queue e a ->{} Bool
+fail : forall (e : ErrorRow) (linear a). Errors e -> Queue e a ->{State} Bool
 foreign effect fail from "flick:Queue" "fail"
   arity 1
 
 /// Fails the queue with the whole cause of `failure`.
-fail_cause : forall (e : ErrorRow) (linear a). Failure e -> Queue e a ->{} Bool
+fail_cause : forall (e : ErrorRow) (linear a). Failure e -> Queue e a ->{State} Bool
 foreign effect fail_cause from "flick:Queue" "flickFailCause"
   arity 1
 
 /// Ends the queue: takes drain what is left, then give `None`. Whether
 /// this call ended it.
-end : forall (e : ErrorRow) (linear a). Queue e a ->{} Bool
+end : forall (e : ErrorRow) (linear a). Queue e a ->{State} Bool
 foreign effect end from "flick:Queue" "end"
 
 /// Stops taking offers; once what is left is drained, the queue ends with
 /// an interruption.
-interrupt : forall (e : ErrorRow) (linear a). Queue e a ->{} Bool
+interrupt : forall (e : ErrorRow) (linear a). Queue e a ->{State} Bool
 foreign effect interrupt from "flick:Queue" "interrupt"
 
 /// Ends the queue at once, dropping what is left and interrupting the
 /// tasks that wait on it.
-shutdown : forall (e : ErrorRow) (affine a). Queue e a ->{} Bool
+shutdown : forall (e : ErrorRow) (affine a). Queue e a ->{State} Bool
 foreign effect shutdown from "flick:Queue" "shutdown"
 
 /// Takes every message there is, without waiting.
-clear : forall (e : ErrorRow) (linear a). Queue e a ->{; e} List a
+clear : forall (e : ErrorRow) (linear a). Queue e a ->{State; e} List a
 foreign effect clear from "flick:Queue" "clear"
 
 /// Ends the queue and drains all remaining buffered messages so linear owners
 /// held in the queue are returned for explicit disposal.
-close_drain : forall (e : ErrorRow) (linear a). Queue e a ->{; e} List a
+close_drain : forall (e : ErrorRow) (linear a). Queue e a ->{State; e} List a
 let close_drain queue =
   let _ = end queue
   clear queue
@@ -122,7 +122,7 @@ take : forall (e : ErrorRow) (linear a). Queue e a ->{Async; e} Option a
 foreign effect take from "flick:Queue" "flickTake"
 
 /// Takes the next message if there is one, without waiting.
-poll : forall (e : ErrorRow) (linear a). Queue e a ->{} Option a
+poll : forall (e : ErrorRow) (linear a). Queue e a ->{State} Option a
 foreign effect poll from "flick:Queue" "poll"
 
 /// The next message without taking it, waiting for one; `None` once the
@@ -132,7 +132,7 @@ foreign effect peek from "flick:Queue" "flickPeek"
 
 /// Wakes the tasks waiting to take now, instead of at the queue's next
 /// scheduled release.
-flush : forall (e : ErrorRow) (linear a). Queue e a ->{} Unit
+flush : forall (e : ErrorRow) (linear a). Queue e a ->{State} Unit
 foreign effect flush from "flick:Queue" "flush"
 
 /// Waits until the queue has ended; fails if it was failed.
@@ -140,18 +140,18 @@ await_ : forall (e : ErrorRow) (linear a). Queue e a ->{Async; e} Unit
 foreign effect await_ from "flick:Queue" "await"
 
 /// The number of messages in the queue.
-size : forall (e : ErrorRow) (linear a). Queue e a ->{} Int
+size : forall (e : ErrorRow) (linear a). Queue e a ->{State} Int
 foreign effect size from "flick:Queue" "size"
 
 /// Whether the queue is at its capacity.
-is_full : forall (e : ErrorRow) (linear a). Queue e a ->{} Bool
+is_full : forall (e : ErrorRow) (linear a). Queue e a ->{State} Bool
 foreign effect is_full from "flick:Queue" "isFull"
 
 /// Runs `task` and then ends `queue`, or fails it as the task failed:
 /// `task |> Queue.into queue`.
 into :
   forall (r : ServiceRow) (e : ErrorRow) (c : CaptureRow) (linear a) x.
-  Queue e a -> (Eff r e x)^c ->{r} Bool
+  Queue e a -> (Eff r e x)^c ->{State | r} Bool
 foreign effect into from "flick:Queue" "into"
   arity 1
   retention call

@@ -27,7 +27,7 @@ peer_join_room : Unit ->{Async} Unit
 foreign peer_join_room from "./peer-session.ts" "peerJoinRoom"
   arity 0
 
-peer_leave : Unit ->{} Unit
+peer_leave : Unit ->{IO} Unit
 foreign peer_leave from "./peer-session.ts" "peerLeave"
   arity 0
 
@@ -68,11 +68,11 @@ let peer_toggle model m =
     if not m.peer_open && has_connection m then leave_button model m else Ui.empty,
   ]
 
-action : String -> String -> Bool -> (Unit ->{Atom.Write, Async} Unit) -> Ui
+action : String -> String -> Bool -> (Unit ->{IO, Atom.Write, Async} Unit) -> Ui
 let action id label disabled act =
   Ui.with_host
     { ...Ui.host; id = Some id; class_name = Some "fr-btn" }
-    (Ui.button { disabled = disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
+    (Ui.button { disabled; on_click = Ui.Event.exhaust (fun _ -> task { act () }) } [
       Ui.text label,
     ])
 
@@ -84,7 +84,7 @@ let create_invite model =
   clear_fields model
   peer_offer ()
 
-disconnect : Atom.Writable Model ->{Atom.Write} Unit
+disconnect : Atom.Writable Model ->{IO, Atom.Write} Unit
 let disconnect model =
   clear_fields model
   peer_leave ()

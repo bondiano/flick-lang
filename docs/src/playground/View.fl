@@ -191,7 +191,7 @@ let view model m = ui {
       )
       (div
         { class_name = "fp-panes" }
-        (Ui.render source_pane { model = model; m = m })
+        (Ui.render source_pane { model; m })
         // `split.ts` moves it with the pointer and the arrow keys
         (Ui.with_host
           {

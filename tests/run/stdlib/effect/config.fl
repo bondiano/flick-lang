@@ -44,7 +44,7 @@ let env =
   ]
 
 /// The value read from `env`, or the failure's message.
-read : Config.Config a -> (a -> String) ->{} String
+read : Config.Config a -> (a -> String) -> String
 let read config describe =
   try describe (Config.parse env config) with
   | Config.ConfigError message -> "error: " ++ message
@@ -52,7 +52,7 @@ let read config describe =
 server : Config.Config Server
 let server =
   Config.string "HOST"
-  |> Config.flat_map (fun host -> Config.port "PORT" |> Config.map ({ host = host; port = _ }))
+  |> Config.flat_map (fun host -> Config.port "PORT" |> Config.map ({ host; port = _ }))
 
 even : Int ->{; Config.ConfigError} Int
 let even n = if n % 2 == 0 then n else Fail.fail (Config.ConfigError "odd")

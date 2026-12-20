@@ -30,6 +30,7 @@ impl Checker<'_> {
     }
 
     /// The constants of Γ₀ (§1.5) and the operators.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn constant(&mut self, c: &Const) -> Check<Type> {
         let none = Row::none;
         let a = || var("a");
@@ -58,36 +59,67 @@ impl Checker<'_> {
                 let (vars, sp) = self.service_row(s);
                 Scheme::new(
                     vars,
-                    Type::fun(prelude("Unit"), runtime(sp.clone(), none()), Type::Impl(sp)),
+                    Type::fun(
+                        prelude("Unit"),
+                        runtime(sp.clone(), none()),
+                        Type::Impl(none(), sp),
+                    ),
                 )
             }
             Const::LayerSucceed(s) => {
-                let (vars, sp) = self.service_row(s);
-                Scheme::new(
+                let (mut vars, sp) = self.service_row(s);
+                let ri = Row::var(Var::Named("%ri".into()));
+                vars.push(("%ri".into(), Kind::Services));
+                let s = self.live_scheme(&Scheme::new(
                     vars,
                     Type::fun(
-                        Type::Impl(sp.clone()),
+                        Type::Impl(ri.clone(), sp.clone()),
                         Stage::Pure,
-                        Type::Layer(none(), none(), sp),
+                        Type::Layer(ri, none(), sp),
                     ),
-                )
+                ));
+                let inst = self.instance_of(s);
+                if let Type::Fun(arg, _, _) = &inst
+                    && let Type::Impl(ri_meta, _) = &**arg
+                {
+                    self.within(ri_meta, &Row::io())?;
+                }
+                return Ok(inst);
             }
             Const::LayerEffect(s) => {
                 // named apart from the service's parameters
                 let (mut vars, sp) = self.service_row(s);
-                let (r, e) = (
+                let (r, ri2, e) = (
                     Row::var(Var::Named("%r".into())),
+                    Row::var(Var::Named("%ri2".into())),
                     Row::var(Var::Named("%e".into())),
                 );
-                vars.extend([("%r".into(), Kind::Services), ("%e".into(), Kind::Errors)]);
-                Scheme::new(
+                vars.extend([
+                    ("%r".into(), Kind::Services),
+                    ("%ri2".into(), Kind::Services),
+                    ("%e".into(), Kind::Errors),
+                ]);
+                let combined = r.sum(&ri2).expect("distinct row vars");
+                let s = self.live_scheme(&Scheme::new(
                     vars,
                     Type::fun(
-                        Type::Eff(r.clone(), e.clone(), Rc::new(Type::Impl(sp.clone()))),
+                        Type::Eff(
+                            r.clone(),
+                            e.clone(),
+                            Rc::new(Type::Impl(ri2.clone(), sp.clone())),
+                        ),
                         Stage::Pure,
-                        Type::Layer(r, e, sp),
+                        Type::Layer(combined, e, sp),
                     ),
-                )
+                ));
+                let inst = self.instance_of(s);
+                if let Type::Fun(arg, _, _) = &inst
+                    && let Type::Eff(_, _, body) = &**arg
+                    && let Type::Impl(ri2_meta, _) = &**body
+                {
+                    self.within(ri2_meta, &Row::io())?;
+                }
+                return Ok(inst);
             }
             Const::Prim(p @ (Prim::Lt | Prim::Le | Prim::Gt | Prim::Ge)) => {
                 let t = self.instance_of(prim(*p));
@@ -218,7 +250,7 @@ fn ref_constant(c: &Const) -> Scheme {
             &[("c", Kind::Captures), ("a", Kind::Type)],
             Type::fun(
                 bounded(a()),
-                runtime(none(), none()),
+                runtime(Row::alloc(), none()),
                 Type::Ref(Rc::new(bounded(a()))),
             ),
         ),
@@ -226,7 +258,7 @@ fn ref_constant(c: &Const) -> Scheme {
             &[("c", Kind::Captures), ("a", Kind::Type)],
             Type::fun(
                 captured(Type::Ref(Rc::new(a()))),
-                runtime(none(), none()),
+                runtime(Row::state(), none()),
                 bounded(a()),
             ),
         ),
@@ -237,7 +269,7 @@ fn ref_constant(c: &Const) -> Scheme {
                 Stage::Pure,
                 captured(Type::fun(
                     bounded(a()),
-                    runtime(none(), none()),
+                    runtime(Row::state(), none()),
                     prelude("Unit"),
                 )),
             ),

@@ -21,7 +21,7 @@ later : Unit ->{Async} String
 foreign later from "./stream.mjs" "later"
   arity 0
 
-task_runs : Unit ->{} Float
+task_runs : Unit ->{IO} Float
 foreign task_runs from "./stream.mjs" "taskRuns"
   arity 0
 
@@ -37,15 +37,15 @@ settle : Unit ->{Async} Unit
 foreign settle from "./stream.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./stream.mjs" "text"
   arity 0
 
-complaints : Unit ->{} String
+complaints : Unit ->{IO} String
 foreign complaints from "./stream.mjs" "complaints"
   arity 0
 
-close : Unit ->{} Unit
+close : Unit ->{IO} Unit
 foreign close from "./stream.mjs" "close"
   arity 0
 
@@ -78,7 +78,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   let chunks = provide Atom.layer {
     Atom.set count 5

@@ -6,10 +6,10 @@ import Platform
 type error Missing = Missing
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
 effect Log =
-  log : forall a. Show a => a ->{} Unit
+  log : forall a. Show a => a -> Unit
 
 deferred_log : Unit -> (Int ->{Log} Unit)
 let deferred_log () = loop { break Log.log }
@@ -38,7 +38,7 @@ let polymorphic_exit stop =
     break 8
   }
 
-return_pattern : Unit ->{} Int
+return_pattern : Unit -> Int
 let return_pattern () =
   loop {
     try break 13 with
@@ -53,15 +53,15 @@ instance Pick Box =
     match box with
     | Box n -> loop { break n }
 
-scoped_callback : (forall s. Fiber.Owner s ->{Scope s} String) ->{} String
+scoped_callback : (forall s. Fiber.Owner s ->{Scope s} String) -> String
 let scoped_callback body = loop { break (Scope.run body) }
 
-provided_callback : (Unit ->{Ask} Int) ->{} Int
+provided_callback : (Unit ->{Ask} Int) -> Int
 let provided_callback body =
   let layer = Layer.succeed Ask { ask = fun () -> 4 }
   loop { break (Layer.run layer body) }
 
-handler_exits : Unit ->{} (Int, Int, Int)
+handler_exits : Unit -> (Int, Int, Int)
 let handler_exits () =
   let mut touched = 0
   let guarded =

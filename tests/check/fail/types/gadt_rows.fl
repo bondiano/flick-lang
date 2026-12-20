@@ -11,7 +11,7 @@ pure : Cmd r -> Int
 let pure command =
   match command with
   | Read key -> Db.get key
-//~ FLICK-E001 @13:17-13:27 this is a runtime call
+//~ FLICK-E001 @13:17-13:27 this expression requires service `Db`
 
 type Includes (r : ServiceRow) (s : ServiceRow) =
   | Includes : Includes r {Db | r}

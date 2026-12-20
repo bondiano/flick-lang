@@ -110,7 +110,7 @@ fn local_mutation_labeled_loops_and_scope_finalizers_release_roots_at_every_fuel
 
 import Host
 
-answer : Unit ->{} Int
+answer : Unit ->{IO} Int
 let answer () =
   let mut acc = 0
   'outer: for x <- [1, 2, 3] do {
@@ -186,9 +186,9 @@ fn control_handler_discontinue_and_resume_release_roots_at_every_fuel_prefix() {
 import Host
 
 effect Emit =
-  control emit : Int ->{} Unit
+  control emit : Int -> Unit
 
-answer : Unit ->{} Int
+answer : Unit ->{IO} Int
 let answer () =
   let a =
     try
@@ -229,7 +229,7 @@ import Host
 
 type error Boom = Boom String
 
-run_err : Lazy {} {Boom} Int ->{Async} String
+run_err : Lazy {IO} {Boom} Int ->{IO, Async} String
 let run_err err_cell =
   try
     let _ = await err_cell
@@ -237,7 +237,7 @@ let run_err err_cell =
   with
   | Boom s -> s
 
-answer : Unit ->{Async} String
+answer : Unit ->{IO, Async} String
 let answer () =
   let ok_cell = lazy {
     Host.raw_stdout_line "ok-run"
@@ -253,9 +253,9 @@ let answer () =
   let e2 = run_err err_cell
   show a ++ "," ++ show b ++ "," ++ e1 ++ "," ++ e2
 
-cycle : Unit ->{Async} Int
+cycle : Unit ->{State, Async} Int
 let cycle () =
-  let cell : Ref (Option (Lazy {Async} none Int)) = Ref.make None
+  let cell : Ref (Option (Lazy {State, Async} none Int)) = Ref.make None
   let l = lazy {
     match Ref.get cell with
     | Some x -> await x
@@ -293,7 +293,7 @@ import Host
 
 type error Fail = Fail String
 
-bracketed : Unit ->{} String
+bracketed : Unit ->{IO} String
 let bracketed () =
   try
     Resource.bracket
@@ -303,7 +303,7 @@ let bracketed () =
   with
   | Fail msg -> msg
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () = scope {
   Scope.defer (fun exit ->
     Host.raw_stdout_line ("defer:" ++ show (Exit.is_success exit) ++ "," ++ show (Exit.is_failure exit) ++ "," ++ show (Exit.has_interrupts exit))
@@ -356,7 +356,7 @@ import Host
 
 type error Boom = Boom String
 
-failing : Unit ->{; Boom} String
+failing : Unit ->{IO; Boom} String
 let failing () = scope {
   defer { Host.raw_stdout_line "f-defer-1" }
   errdefer { Host.raw_stdout_line "f-errdefer-1" }
@@ -364,7 +364,7 @@ let failing () = scope {
   from_result (Err (Boom "kaboom"))
 }
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () = scope {
   defer { Host.raw_stdout_line "outer-defer" }
   errdefer { Host.raw_stdout_line "outer-errdefer-skipped" }

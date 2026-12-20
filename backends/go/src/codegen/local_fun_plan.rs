@@ -527,6 +527,7 @@ fn pat_has_or(pat: &Pat) -> bool {
         Pat::Tuple(xs) | Pat::Con(_, xs) => xs.iter().any(pat_has_or),
         Pat::List(xs, rest) => xs.iter().any(pat_has_or) || rest.as_deref().is_some_and(pat_has_or),
         Pat::Record(fs) => fs.iter().any(|(_, p)| pat_has_or(p)),
+        Pat::As(inner, _) => pat_has_or(inner),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => false,
     }
 }

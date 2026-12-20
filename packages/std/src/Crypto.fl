@@ -45,18 +45,18 @@ service Crypto =
   /// Hashes the supplied bytes with the selected digest algorithm.
   digest : DigestAlgorithm -> List Int ->{Async; CryptoError} List Int
   /// Draws a random number in the interval [0, 1).
-  random : Unit ->{} Float
+  random : Unit -> Float
   /// Draws a random Boolean.
-  random_boolean : Unit ->{} Bool
+  random_boolean : Unit -> Bool
   /// Draws a random integer across the signed 32-bit range.
-  random_int : Unit ->{} Int
+  random_int : Unit -> Int
   /// Draws a random floating-point number from the lower bound up to the
   /// upper bound.
-  random_between : Float -> Float ->{} Float
+  random_between : Float -> Float -> Float
   /// Draws a random integer between the two inclusive bounds.
-  random_int_between : Int -> Int ->{} Int
+  random_int_between : Int -> Int -> Int
   /// Returns a random permutation of the input list.
-  random_shuffle : forall a. List a ->{} List a
+  random_shuffle : forall a. List a -> List a
   /// Draws a random UUID in version 4 format.
   random_uuid_v4 : Unit ->{; CryptoError} String
   /// Combines the current time with random bits in a version 7 UUID.
@@ -183,25 +183,25 @@ foreign effect system_random_bytes from "flick:Crypto" "flickRandomBytes"
 system_digest : DigestAlgorithm -> List Int ->{Async; CryptoError} List Int
 foreign effect system_digest from "flick:Crypto" "flickDigest"
 
-system_random : Unit ->{} Float
+system_random : Unit ->{IO} Float
 foreign effect system_random from "flick:Crypto" "flickRandom"
   arity 0
 
-system_random_boolean : Unit ->{} Bool
+system_random_boolean : Unit ->{IO} Bool
 foreign effect system_random_boolean from "flick:Crypto" "flickRandomBoolean"
   arity 0
 
-system_random_int : Unit ->{} Int
+system_random_int : Unit ->{IO} Int
 foreign effect system_random_int from "flick:Crypto" "flickRandomInt"
   arity 0
 
-system_random_between : Float -> Float ->{} Float
+system_random_between : Float -> Float ->{IO} Float
 foreign effect system_random_between from "flick:Crypto" "flickRandomBetween"
 
-system_random_int_between : Int -> Int ->{} Int
+system_random_int_between : Int -> Int ->{IO} Int
 foreign effect system_random_int_between from "flick:Crypto" "flickRandomIntBetween"
 
-system_random_shuffle : List a ->{} List a
+system_random_shuffle : List a ->{IO} List a
 foreign effect system_random_shuffle from "flick:Crypto" "flickRandomShuffle"
 
 system_random_uuid_v4 : Unit ->{; CryptoError} String
@@ -218,7 +218,7 @@ foreign effect system_random_ulid from "flick:Crypto" "flickRandomUlid"
 
 /// The `Crypto` service over the platform's Web Crypto
 /// (`globalThis.crypto`).
-system : Layer none none {Crypto}
+system : Layer {IO} none {Crypto}
 let system =
   Layer.succeed Crypto {
     random_bytes = system_random_bytes

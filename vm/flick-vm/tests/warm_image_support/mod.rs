@@ -72,11 +72,7 @@ pub fn record_ty(fields: &[(&str, Type)]) -> Type {
 }
 
 pub fn pure_fun(param: Type, result: Type) -> Type {
-    Type::Fun {
-        param: Box::new(param),
-        effects: None,
-        result: Box::new(result),
-    }
+    Type::pure_fun(param, result)
 }
 
 pub fn ref_counter_program() -> Program {
@@ -193,6 +189,7 @@ pub fn migrated_record_base_program() -> Program {
                             1,
                             Operation::Record {
                                 fields: vec![("visits".to_owned(), 0)],
+                                rep: ValueRep::Cell,
                             },
                         ),
                         let_(
@@ -273,6 +270,7 @@ pub fn migrate_state_record_program() -> Program {
                             4,
                             Operation::Record {
                                 fields: vec![("visits".to_owned(), 2), ("bonus".to_owned(), 3)],
+                                rep: ValueRep::Cell,
                             },
                         ),
                     ],

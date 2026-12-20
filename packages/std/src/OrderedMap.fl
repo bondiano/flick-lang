@@ -59,8 +59,7 @@ let size tree =
 
 /// The node of a binding over two subtrees, with its size.
 node : k -> v -> OrderedMap k v -> OrderedMap k v -> OrderedMap k v
-let node key value left right =
-  Node { size = size left + size right + 1; key = key; value = value; left = left; right = right }
+let node key value left right = Node { size = size left + size right + 1; key; value; left; right }
 
 /// The node of a binding over `left` and a `right` holding more than three
 /// times as many bindings, rotated to the left: once when the inner subtree
@@ -131,7 +130,7 @@ let rec insert key value tree =
     match compare key n.key with
     | LT -> balanced n.key n.value (insert key value n.left) n.right
     | GT -> balanced n.key n.value n.left (insert key value n.right)
-    | EQ -> Node { ...n; key = key; value = value }
+    | EQ -> Node { ...n; key; value }
 
 /// The least binding of the node of `key` over `left` and `right`, and the
 /// rest of that node, balanced.
@@ -303,7 +302,7 @@ let rec traversed f tree =
     let left = traversed f n.left
     let value = f n.value
     let right = traversed f n.right
-    Node { size = n.size; key = n.key; value = value; left = left; right = right }
+    Node { size = n.size; key = n.key; value; left; right }
 
 /// Whether two maps hold equal bindings in the same key order.
 same : (Eq k, Eq v) => OrderedMap k v -> OrderedMap k v -> Bool

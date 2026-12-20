@@ -216,7 +216,7 @@ let main () = { z = 1; a = 2 }
         .flat_map(|f| f.body.instructions.iter())
         .filter_map(|instr| match instr {
             Instruction::Let {
-                value: Operation::Record { fields },
+                value: Operation::Record { fields, .. },
                 ..
             } => Some(fields.iter().map(|(l, _)| l.clone()).collect()),
             _ => None,
@@ -325,7 +325,7 @@ import JsonPatch
 import Json
 import Platform
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Alloc, Host.Console} Unit
 let main () =
   let r1 = { z = 1; a = "hi" }
   let r2 = { a = "hi"; z = 1 }

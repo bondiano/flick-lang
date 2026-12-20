@@ -9,7 +9,7 @@ import Ref
 
 type Handle (s : Region) = Handle
 
-use_handle : Handle s ->{} Unit
+use_handle : Handle s ->{IO} Unit
 let use_handle _ = ()
 
 // 1-arg control
@@ -82,7 +82,7 @@ let rank2_eff_finalizer v f = Scope.add_finalizer (f v 1)
 // Lazy inside rank-2: forced in defer
 rank2_lazy_defer :
   (Detached r, Fiber.Provided r s) =>
-  a -> (forall x. a -> x -> Lazy {Async | r} none Unit)^c ->{Scope s, Async | r} Unit
+  a -> (forall x. a -> x -> Lazy {Async | r} none Unit)^c ->{Scope s, Async, State | r} Unit
 let rank2_lazy_defer v f = Scope.defer (fun _ -> await (f v 1))
 
 // Pipe application of rank-2 captured parameter
@@ -103,24 +103,24 @@ spawn_rank2 :
 let spawn_rank2 owner v f = ignore (Fiber.spawn owner report (task { f v 1 }))
 
 // Escaping `scope` via calling or partially applying a captured rank-2 parameter
-with_rank2 : ((forall a. a -> Unit ->{} Unit)^{s} ->{Scope s} b) ->{Scope s} b
+with_rank2 : ((forall a. a -> Unit ->{IO} Unit)^{s} ->{Scope s, IO} b) ->{Scope s, IO} b
 let with_rank2 k =
   let h = Handle
-  let f : (forall a. a -> Unit ->{} Unit)^{s} = fun _ () -> use_handle h
+  let f : (forall a. a -> Unit ->{IO} Unit)^{s} = fun _ () -> use_handle h
   k f
 
-escape_call : Unit ->{} (Unit ->{} Unit)
+escape_call : Unit ->{IO} (Unit ->{IO} Unit)
 let escape_call () = scope {
   with_rank2 (fun f -> fun () -> f 1 ())
 }
 
-escape_partial : Unit ->{} (Unit ->{} Unit)
+escape_partial : Unit ->{IO} (Unit ->{IO} Unit)
 let escape_partial () = scope {
   with_rank2 (_ 1)
 }
 
 // A value bound on a cell still admits no use for curried closures
-stash_curried : Handle s -> Ref (Int -> Unit ->{} Unit) ->{} Unit
+stash_curried : Handle s -> Ref (Int -> Unit ->{IO} Unit) ->{State} Unit
 let stash_curried h cell = Ref.set cell (fun _ () -> use_handle h)
 
 // Value-bounded curried/rank-2 callables from qualified records and acquire_release
@@ -136,23 +136,23 @@ let record_rank2_defer v box = Scope.defer (fun exit ->
   box.cb v exit
   ())
 
-noop : Unit ->{} Unit
+noop : Unit ->{IO} Unit
 let noop () = ()
 
-acquired_curried_escape : Unit ->{} (Unit ->{} Unit)
+acquired_curried_escape : Unit ->{IO} (Unit ->{IO} Unit)
 let acquired_curried_escape () = scope {
   let f = Resource.acquire_release (task { fun (_ : Int) () -> noop () }) (fun _ -> ())
   fun () -> f 1 ()
 }
 
-acquired_curried_partial_escape : Unit ->{} (Unit ->{} Unit)
+acquired_curried_partial_escape : Unit ->{IO} (Unit ->{IO} Unit)
 let acquired_curried_partial_escape () = scope {
   let f = Resource.acquire_release (task { fun (_ : Int) () -> noop () }) (fun _ -> ())
   f 1
 }
 
 // Type::Bounded Lazy / Forall cannot drop their region bound against bare callables
-acquired_lazy_escape : Unit ->{} Lazy none none Unit
+acquired_lazy_escape : Unit ->{Alloc} Lazy none none Unit
 let acquired_lazy_escape () = scope {
   Resource.acquire_release (task { lazy { () } }) (fun _ -> ())
 }
@@ -163,63 +163,63 @@ let take_empty_lazy _ = ()
 record_lazy_empty : ({ l : Lazy {Async} none Unit })^{s} ->{} Unit
 let record_lazy_empty box = take_empty_lazy box.l
 
-take_bare_rank2 : (forall a. a ->{} Unit) ->{} Unit
+take_bare_rank2 : (forall a. a ->{IO} Unit) ->{IO} Unit
 let take_bare_rank2 f = f ()
 
-record_forall_bare : ({ f : forall a. a ->{} Unit })^{s} ->{} Unit
+record_forall_bare : ({ f : forall a. a ->{IO} Unit })^{s} ->{IO} Unit
 let record_forall_bare box = take_bare_rank2 box.f
 
 // Storing a local or parameter qualified Eff or Lazy into a bare outer Ref cell
 // (even widened to `(Ref ...)^{s}`) must fail
-stash_task_bounded : Handle s -> (Ref (Eff none none Unit))^{s} ->{} Unit
+stash_task_bounded : Handle s -> (Ref (Eff {IO} none Unit))^{s} ->{State} Unit
 let stash_task_bounded h cell =
-  let t : (Eff none none Unit)^{s} = task { use_handle h }
+  let t : (Eff {IO} none Unit)^{s} = task { use_handle h }
   Ref.set cell t
 
-stash_task_param : (Ref (Eff none none Unit))^{s} -> (Eff none none Unit)^{s} ->{} Unit
+stash_task_param : (Ref (Eff {IO} none Unit))^{s} -> (Eff {IO} none Unit)^{s} ->{State} Unit
 let stash_task_param cell t = Ref.set cell t
 
-stash_lazy_bounded : Handle s -> (Ref (Lazy none none Unit))^{s} ->{} Unit
+stash_lazy_bounded : Handle s -> (Ref (Lazy {IO} none Unit))^{s} ->{State} Unit
 let stash_lazy_bounded h cell =
-  let l : (Lazy none none Unit)^{s} = lazy { use_handle h }
+  let l : (Lazy {IO} none Unit)^{s} = lazy { use_handle h }
   Ref.set cell l
 
 stash_lazy_param :
-  (Ref (Lazy {Async} none Unit))^{s} -> (Lazy {Async} none Unit)^{s} ->{} Unit
+  (Ref (Lazy {Async} none Unit))^{s} -> (Lazy {Async} none Unit)^{s} ->{State} Unit
 let stash_lazy_param cell l = Ref.set cell l
 
 // Checked `lazy` against a bare Ref value bound or explicit `^{}` admits no use
-stash_lazy_direct : Handle s -> Ref (Lazy none none Unit) ->{} Unit
+stash_lazy_direct : Handle s -> Ref (Lazy {IO} none Unit) ->{State} Unit
 let stash_lazy_direct h cell = Ref.set cell (lazy { use_handle h })
 
-local_empty_lazy : Handle s ->{} Unit
+local_empty_lazy : Handle s ->{Alloc} Unit
 let local_empty_lazy h =
-  let l : (Lazy none none Unit)^{} = lazy { use_handle h }
+  let l : (Lazy {IO} none Unit)^{} = lazy { use_handle h }
   ignore l
 
 // Explicit `^{}` on a local curried or rank-2 signature must not be overridden
-local_empty_curried : Handle s ->{} Unit
+local_empty_curried : Handle s ->{IO} Unit
 let local_empty_curried h =
-  f : (Int -> Unit ->{} Unit)^{}
+  f : (Int -> Unit ->{IO} Unit)^{}
   let f _ () = use_handle h
   f 1 ()
 
-local_empty_rank2 : Handle s ->{} Unit
+local_empty_rank2 : Handle s ->{IO} Unit
 let local_empty_rank2 h =
-  f : (forall a. a -> Unit ->{} Unit)^{}
+  f : (forall a. a -> Unit ->{IO} Unit)^{}
   let f _ () = use_handle h
   f 1 ()
 
 // Explicit capture-row variable on local curried/rank-2 signatures must also be respected
-local_var_curried : Handle s ->{} Unit
+local_var_curried : Handle s ->{IO} Unit
 let local_var_curried h =
-  f : (Int -> Unit ->{} Unit)^{c}
+  f : (Int -> Unit ->{IO} Unit)^{c}
   let f _ () = use_handle h
   f 1 ()
 
-local_var_rank2 : Handle s ->{} Unit
+local_var_rank2 : Handle s ->{IO} Unit
 let local_var_rank2 h =
-  f : (forall a. a -> Unit ->{} Unit)^{c}
+  f : (forall a. a -> Unit ->{IO} Unit)^{c}
   let f _ () = use_handle h
   f 1 ()
 
@@ -228,7 +228,7 @@ let local_var_rank2 h =
 open_handle : Unit ->{Scope s} Handle s
 let open_handle () = Handle
 
-noop_eff : Eff none none Unit
+noop_eff : Eff {IO} none Unit
 let noop_eff = task { () }
 
 apply1_rev : b -> (Int -> b)^c ->{} b
@@ -237,7 +237,7 @@ let apply1_rev _ f = f 1
 apply_poly_rev : b -> (a -> b)^c -> a ->{} b
 let apply_poly_rev _ f x = f x
 
-escape_unannotated_lambda : Unit ->{} Unit
+escape_unannotated_lambda : Unit ->{IO} Unit
 let escape_unannotated_lambda () =
   let leaked = scope {
     let h = open_handle ()
@@ -245,7 +245,7 @@ let escape_unannotated_lambda () =
   }
   leaked ()
 
-escape_nested_lambda : Unit ->{} Unit
+escape_nested_lambda : Unit ->{IO} Unit
 let escape_nested_lambda () =
   let leaked = scope {
     let h = open_handle ()
@@ -253,7 +253,7 @@ let escape_nested_lambda () =
   }
   leaked ()
 
-escape_task_curried : Unit ->{} Unit
+escape_task_curried : Unit ->{IO} Unit
 let escape_task_curried () =
   let leaked = scope {
     let h = open_handle ()
@@ -277,7 +277,7 @@ let bypass_769_qualified v fallback f =
   let g = apply_poly_rev fallback f v
   Scope.defer (fun _ -> g (Exit.succeed ()))
 
-escape_acquired_via_apply1 : Unit ->{} Unit
+escape_acquired_via_apply1 : Unit ->{IO} Unit
 let escape_acquired_via_apply1 () =
   let leaked = scope {
     let f = Resource.acquire_release (task { fun (_ : Int) () -> noop () }) (fun _ -> ())
@@ -287,27 +287,27 @@ let escape_acquired_via_apply1 () =
 
 // Type::Bounded callables (from acquire_release or qualified records) must not
 // leak into outer bare Ref cells
-stash_acquired_fn : Unit ->{} Unit
+stash_acquired_fn : Unit ->{IO} Unit
 let stash_acquired_fn () =
-  let cell : Ref (Unit ->{} Unit) = Ref.make noop
+  let cell : Ref (Unit ->{IO} Unit) = Ref.make noop
   scope {
     let f = Resource.acquire_release (task { fun () -> noop () }) (fun _ -> ())
     Ref.set cell f
   }
   (Ref.get cell) ()
 
-stash_acquired_curried : Unit ->{} Unit
+stash_acquired_curried : Unit ->{IO} Unit
 let stash_acquired_curried () =
-  let cell : Ref (Int -> Unit ->{} Unit) = Ref.make (fun _ () -> noop ())
+  let cell : Ref (Int -> Unit ->{IO} Unit) = Ref.make (fun _ () -> noop ())
   scope {
     let f = Resource.acquire_release (task { fun (_ : Int) () -> noop () }) (fun _ -> ())
     Ref.set cell f
   }
   (Ref.get cell) 1 ()
 
-type BoxRank2 = BoxRank2 (forall a. a ->{} Unit)
+type BoxRank2 = BoxRank2 (forall a. a ->{IO} Unit)
 
-stash_acquired_rank2 : Unit ->{} Unit
+stash_acquired_rank2 : Unit ->{IO} Unit
 let stash_acquired_rank2 () =
   let cell : Ref BoxRank2 = Ref.make (BoxRank2 (fun _ -> noop ()))
   scope {
@@ -317,16 +317,16 @@ let stash_acquired_rank2 () =
   match Ref.get cell with
   | BoxRank2 f -> f 1
 
-stash_acquired_eff : Unit ->{} Unit
+stash_acquired_eff : Unit ->{IO} Unit
 let stash_acquired_eff () =
-  let cell : Ref (Eff none none Unit) = Ref.make noop_eff
+  let cell : Ref (Eff {IO} none Unit) = Ref.make noop_eff
   scope {
     let t = Resource.acquire_release (task { task { noop () } }) (fun _ -> ())
     Ref.set cell t
   }
   await (Ref.get cell)
 
-stash_acquired_lazy : Unit ->{Async} Unit
+stash_acquired_lazy : Unit ->{Async, State} Unit
 let stash_acquired_lazy () =
   let cell : Ref (Lazy {Async} none Unit) = Ref.make (lazy { () })
   scope {
@@ -335,20 +335,20 @@ let stash_acquired_lazy () =
   }
   await (Ref.get cell)
 
-stash_record_fn : Ref (Unit ->{} Unit) -> ({ f : Unit ->{} Unit })^{s} ->{} Unit
+stash_record_fn : Ref (Unit ->{IO} Unit) -> ({ f : Unit ->{IO} Unit })^{s} ->{State} Unit
 let stash_record_fn cell box = Ref.set cell box.f
 
-stash_record_curried : Ref (Int -> Unit ->{} Unit) -> ({ f : Int -> Unit ->{} Unit })^{s} ->{} Unit
+stash_record_curried : Ref (Int -> Unit ->{IO} Unit) -> ({ f : Int -> Unit ->{IO} Unit })^{s} ->{State} Unit
 let stash_record_curried cell box = Ref.set cell box.f
 
-stash_record_rank2 : Ref BoxRank2 -> ({ b : BoxRank2 })^{s} ->{} Unit
+stash_record_rank2 : Ref BoxRank2 -> ({ b : BoxRank2 })^{s} ->{State} Unit
 let stash_record_rank2 cell box = Ref.set cell box.b
 
-stash_record_eff : Ref (Eff none none Unit) -> ({ t : Eff none none Unit })^{s} ->{} Unit
+stash_record_eff : Ref (Eff {IO} none Unit) -> ({ t : Eff {IO} none Unit })^{s} ->{State} Unit
 let stash_record_eff cell box = Ref.set cell box.t
 
 stash_record_lazy :
-  Ref (Lazy {Async} none Unit) -> ({ l : Lazy {Async} none Unit })^{s} ->{} Unit
+  Ref (Lazy {Async} none Unit) -> ({ l : Lazy {Async} none Unit })^{s} ->{State} Unit
 let stash_record_lazy cell box = Ref.set cell box.l
 
 // Forall subsumption and Ref unification must enforce Outlives and class constraints
@@ -386,9 +386,9 @@ let swap_class_ref r = r
 //~ FLICK-G003 @86:28-86:39
 //~ FLICK-G003 @92:22-92:33
 //~ FLICK-G003 @103:37-103:48
-//~ FLICK-G002 @114:34-114:40 this uses region `s`, which the type of this function does not keep live
-//~ FLICK-G002 @119:3-119:19 this uses region `s`, which the expected type `Unit ->{} Unit` does not keep live
-//~ FLICK-G002 @124:54-124:66 this uses `s`, which the expected type `Int -> Unit ->{} Unit` does not keep live
+//~ FLICK-G002 @114:3-114:41 this uses region `s`, which the expected type `Unit ->{IO} Unit` does not keep live
+//~ FLICK-G002 @119:3-119:19 this uses region `s`, which the expected type `Unit ->{IO} Unit` does not keep live
+//~ FLICK-G002 @124:54-124:66 this uses `s`, which the expected type `Int -> Unit ->{IO} Unit` does not keep live
 //~ FLICK-G003 @130:34-130:45
 //~ FLICK-G003 @135:32-135:43
 //~ FLICK-G002 @145:13-145:19
@@ -401,7 +401,7 @@ let swap_class_ref r = r
 //~ FLICK-G002 @185:16-185:17
 //~ FLICK-G002 @189:44-189:45
 //~ FLICK-G002 @193:53-193:65
-//~ FLICK-G002 @197:45-197:57
+//~ FLICK-G002 @197:38-197:59
 //~ FLICK-G002 @204:16-204:28
 //~ FLICK-G002 @210:16-210:28
 //~ FLICK-G002 @217:16-217:28

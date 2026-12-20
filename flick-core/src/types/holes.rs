@@ -45,17 +45,16 @@ impl Checker<'_> {
             c.cx.hole_locals.pop();
             match rest {
                 Some(rest) => {
-                    let prev_lift = c.typing.lifts.remove(&node_range);
+                    let lift_mark = c.typing.pending_lifts.len();
                     let prev_coercion = c.typing.coercions.remove(&node_range);
                     c.expect(&value, &rest, node_span);
-                    if let Some(lift) = c.typing.lifts.remove(&node_range) {
-                        c.typing.hole_body_lifts.insert(node_range, lift);
+                    for entry in &mut c.typing.pending_lifts[lift_mark..] {
+                        if entry.0 == node_range {
+                            entry.3 = true;
+                        }
                     }
                     if let Some(coercion) = c.typing.coercions.remove(&node_range) {
                         c.typing.hole_body_coercions.insert(node_range, coercion);
-                    }
-                    if let Some(lift) = prev_lift {
-                        c.typing.lifts.insert(node_range, lift);
                     }
                     if let Some(coercion) = prev_coercion {
                         c.typing.coercions.insert(node_range, coercion);

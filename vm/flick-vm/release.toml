@@ -1,0 +1,8 @@
+# Only for the standalone runtime. Keep the full dev distribution, including
+# the native compiler and graphics stack, in the binary embedded by Quickbins.
+[profile.release]
+lto = "fat"
+
+# Keep speed optimizations for the VM, including its interpreter and heap.
+[profile.release.package."*"]
+opt-level = "s"

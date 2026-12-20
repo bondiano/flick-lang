@@ -165,6 +165,9 @@ pub(super) fn run(options: &RunArguments, global: &GlobalArguments) -> ExitCode 
     if options.backend_options.contains_key("program") {
         return super::run_image::run_pinned(options, global);
     }
+    if options.backend_options.contains_key("code") {
+        return super::code::run(options, global);
+    }
     let host = FsHost::new();
     let mut sources = SourceMap::default();
     let run_source = match resolve_source(&host, &mut sources, options, global) {
