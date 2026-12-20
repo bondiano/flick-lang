@@ -9,7 +9,7 @@ use flick_core::repl::split_fl_declarations;
 
 use super::super::dispatch::{dispatch_input, finish_response};
 use super::super::engine::{EngineResponse, ReplEngine};
-use super::super::transcript::parse_transcript;
+use super::super::transcript::{Pins, parse_transcript};
 use super::super::{DispatchOutcome, DispatchState, InterruptHandle};
 use super::{
     ImageCommand, edit_phrase_in_editor, format_stash, is_replayable_command, parse_image_args,
@@ -39,7 +39,7 @@ where
 {
     match cmd {
         ":save" => handle_save(engine, rest, state, stdout, stderr),
-        ":stash" => handle_stash(rest, state, stdout, stderr),
+        ":stash" => handle_stash(&engine.pinned_header(), rest, state, stdout, stderr),
         ":load" => handle_load(
             engine,
             rest,
@@ -106,6 +106,7 @@ where
 }
 
 fn handle_stash<WOut, WErr>(
+    header: &[String],
     rest: &str,
     state: &mut DispatchState,
     stdout: &mut WOut,
@@ -129,7 +130,7 @@ where
         writeln!(stderr, "failed to create `{}`: {err}", parent.display())?;
         return Ok(record_err(state));
     }
-    let text = format_stash(&state.transcript);
+    let text = format_stash(header, &state.transcript);
     if let Err(err) = fs::write(&path, &text) {
         writeln!(stderr, "failed to write `{}`: {err}", path.display())?;
         return Ok(record_err(state));
@@ -177,12 +178,16 @@ where
     };
     if let Some(parsed) = parse_transcript(&content) {
         let stashed = match parsed {
-            Ok(transcript) if transcript.writes_files() => {
+            Ok(transcript) if transcript.pins != Pins::default() || transcript.writes_files() => {
+                let what = if transcript.pins == Pins::default() {
+                    "sets up project files, which `:load` does not write"
+                } else {
+                    "pins code or a sandbox, which `:load` does not change"
+                };
+                let path = path.display();
                 writeln!(
                     stderr,
-                    "`{}` sets up project files, which `:load` does not write; run it with `flick repl --replay {}`",
-                    path.display(),
-                    path.display()
+                    "`{path}` {what}; run it with `flick repl --replay {path}`"
                 )?;
                 return Ok(record_err(state));
             }

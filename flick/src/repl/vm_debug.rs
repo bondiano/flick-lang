@@ -8,7 +8,6 @@ use flick_vm::session::{ExecutionTier, StepEvalOutcome, StepTaskId};
 use super::output::map_vm_outcome;
 use super::tui::{DebugAction, DebugReply, DebugState};
 use super::vm_engine::VmReplEngine;
-use crate::vm::lower;
 
 pub(super) struct DebugTask {
     id: StepTaskId,
@@ -60,7 +59,7 @@ impl VmReplEngine {
             return Err(lost.diagnostic_message());
         }
         let entry = Name::new(&checked.module, "it");
-        let lowered = lower::lower(&checked.compilation, slice::from_ref(&entry), false)?;
+        let lowered = self.lower_phrase(&checked.compilation, slice::from_ref(&entry))?;
         let id = self
             .host
             .session_mut()
