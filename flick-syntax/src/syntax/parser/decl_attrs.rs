@@ -14,7 +14,8 @@ fn starts_record_field_after_attr(p: &Parser) -> bool {
 
 /// `@name argument…` or `@ns.name argument…`: an attribute of a declaration,
 /// a constructor variant, or a record type field. Its arguments are words,
-/// strings, and numbers (including negative numbers such as `-1`).
+/// strings, and numbers (including negative numbers such as `-1`), which
+/// commas may separate; before a declaration a word may be capitalized.
 pub(super) fn attribute(p: &mut Parser) {
     attribute_with(p, AttrStop::Member);
 }
@@ -36,8 +37,9 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
     } else {
         p.expect(K::Ident);
     }
-    // words, strings, and numbers on the attribute's line:
-    // `@ts "ReadonlyArray<{0}>"`, `@default -1`
+    // words, strings, numbers and commas on the attribute's line:
+    // `@ts "ReadonlyArray<{0}>"`, `@default -1`, `@capability Send when Send k, Send v`;
+    // each attribute's validator rejects the shapes it does not take
     loop {
         if p.raw().line_start {
             break;
@@ -57,6 +59,9 @@ pub(super) fn attribute_with(p: &mut Parser, stop: AttrStop) {
             p.bump();
         } else if p.at(K::Ident) || p.current().is_keyword() {
             p.bump_as(K::Ident);
+        } else if p.at(K::Comma) || (stop == AttrStop::Member && p.at(K::Con)) {
+            // a constructor variant's attribute stops at its constructor: `| @x A`
+            p.bump();
         } else {
             break;
         }

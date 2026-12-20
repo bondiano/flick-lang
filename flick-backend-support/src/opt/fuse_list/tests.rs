@@ -1,5 +1,7 @@
 //! Unit tests for `fuse_list` IR fusion rules.
 
+use std::{mem, thread};
+
 use super::fuse;
 use crate::Known;
 use crate::ir::{
@@ -515,4 +517,38 @@ fn multi_step_range_keeps_single_step_and_fuses_two_steps() {
     ));
     assert!(!has_global(&multi, "List.Core", "any"));
     assert!(!has_global(&multi, "List", "map"));
+}
+
+/// A chain of single-use lets that the release optimizer nests into one
+/// expression thousands deep, `x0 + 1 + 2 + …`: the walk keeps its own
+/// stack, so a small thread stack, like a backend component's, holds it.
+#[test]
+fn a_deep_expression_does_not_grow_the_walk_stack() {
+    let table = lang_table();
+    let mut chain = local("x0", Some(int_ty()));
+    for i in 1..50_000 {
+        chain = Expr::with_ty(
+            ExprKind::Binary(
+                BinOp::Arith(Arith::Add, Num::Int),
+                Box::new(chain),
+                Box::new(int_lit(i)),
+            ),
+            span(),
+            Some(int_ty()),
+        );
+    }
+    let (changed, chain) = thread::Builder::new()
+        .stack_size(256 * 1024)
+        .spawn(move || {
+            let known = Known::of(&table);
+            let mut fresh = 0;
+            let changed = fuse(&mut chain, &mut fresh, &known);
+            (changed, chain)
+        })
+        .expect("a thread starts")
+        .join()
+        .expect("the walk fits in a small stack");
+    assert!(!changed);
+    // dropping a tree this deep recurses too
+    mem::forget(chain);
 }

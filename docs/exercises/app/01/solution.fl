@@ -22,7 +22,7 @@ service Shelf =
   finish : String -> Unit
   books : Unit -> List Books.Book
 
-memory : Ref (List Books.Book) -> Layer {} none {Shelf}
+memory : Ref (List Books.Book) -> Layer {State} none {Shelf}
 let memory store =
   Layer.succeed Shelf {
     add = fun title pages -> Ref.update store (Books.add title pages)
@@ -36,7 +36,7 @@ let summary pages = if pages == 0 then "all read" else "\{pages} pages to go"
 pages_left : Unit ->{Shelf} Int
 let pages_left () = Books.pages_left (Shelf.books ())
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, State} Unit
 let main () =
   let left = provide (memory (Ref.make [])) {
     Shelf.add "Dune" 412

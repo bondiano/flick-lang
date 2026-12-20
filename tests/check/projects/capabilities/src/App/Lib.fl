@@ -1,0 +1,21 @@
+// Opaque types whose importers read the capabilities their representations
+// give them, as this module publishes them.
+module App.Lib exposing (Store, Frozen, Hits, Cell, Pool, make_frozen)
+
+opaque type Store = Store (Ref Int)
+
+opaque type Frozen a = Frozen (List a)
+
+opaque type Hits = Hits { atomic n : Int; label : String }
+
+// Its atomic field asks `Share` of the payload, for `Send` as well.
+opaque type Cell a = Cell { atomic value : a }
+
+// A handle whose representation a reviewed foreign package keeps: importers
+// read the contract its claim declares.
+@reviewed "native-pool@3.0.1 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+@capability Share when Share a
+type Pool a
+
+make_frozen : a -> Frozen a
+let make_frozen x = Frozen [x]

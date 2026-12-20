@@ -1,0 +1,119 @@
+// The negative half of the storage capability matrix: each error names the
+// class and the path to the part that lacks it.
+module App.CapabilitiesFail exposing (..)
+
+import SynchronizedRef exposing (SynchronizedRef)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+type Tree a = Leaf | Node (Tree a) a (Tree a)
+
+type Box a = Box a
+
+type alias Counter = { id : Int; mut count : Int }
+
+type alias Hits = { atomic hits : Int; name : String }
+
+type alias Mixed = { atomic hits : Int; mut last : String }
+
+type alias Job = { id : Int; cell : Ref Int }
+
+type alias Task = { name : String; run : Int -> Int }
+
+linear type Token = Token Int
+
+// A nested `Ref` stops every capability.
+celled_tree : Tree (Ref Int) -> Unit
+let celled_tree tree = need_frozen tree
+
+sent_cell : Job -> Unit
+let sent_cell job = need_send job
+
+shared_cell : Ref Int -> Unit
+let shared_cell cell = need_share cell
+
+// The same wrapper at a mutable payload.
+celled_box : Box Counter -> Unit
+let celled_box box = need_frozen box
+
+// An atomic field does not make an ordinary mutable one shareable.
+shared_mixed : Mixed -> Unit
+let shared_mixed mixed = need_share mixed
+
+frozen_hits : Hits -> Unit
+let frozen_hits hits = need_frozen hits
+
+// An exclusive owner moves; it is neither shared nor immutable.
+shared_owner : Owned Counter -> Unit
+let shared_owner counter = need_share counter
+
+frozen_owner : Owned Counter -> Unit
+let frozen_owner counter = need_frozen counter
+
+// A function's type does not show what it captures.
+shared_task : Task -> Unit
+let shared_task t = need_share t
+
+// A linear value cannot be duplicated, so it is not shared.
+shared_token : Token -> Unit
+let shared_token token = need_share token
+
+// A type without a body has only the contracts its module publishes: a
+// synchronized reference is shared, never frozen.
+frozen_sync : SynchronizedRef Int -> Unit
+let frozen_sync r = need_frozen r
+
+// A storage handle of a `mut` block stays in its region.
+sent_local : Local s Counter -> Unit
+let sent_local view = need_send view
+
+// A variable has a capability only through a given.
+shared_any : a -> Unit
+let shared_any x = need_share x
+
+// An atomic field asks `Share` of its payload even where `Send` is asked:
+// `Switch (Owned Counter)` holds an owner in an atomic field, so neither it
+// nor a value that reaches it can move.
+type Switch a = Flip { atomic at : a } | Nested (Switch (Owned Counter))
+
+sent_switch : Switch Int -> Unit
+let sent_switch s = need_send s
+
+// Each level nests the payload once more: the derivation unfolds a new type
+// on every level and gives up.
+type Nest a = Done | More a (Nest (List a))
+
+frozen_nest : Nest String -> Unit
+let frozen_nest nest = need_frozen nest
+
+// A program cannot declare the compiler's capabilities.
+instance Send Counter =
+  dummy : Int
+
+type BadDeriveShare = BadDeriveShare Int
+  deriving Share
+
+//~ FLICK-T122 @34:24-34:35 `Tree (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through constructor `Node` field 2
+//~ FLICK-T120 @37:21-37:30 `{ cell : Ref Int; id : Int }` is not `Send`: `Ref Int` is a cell that other bindings can alias, reached through field `cell`
+//~ FLICK-T121 @40:24-40:34 `Ref Int` is not `Share`: it is a cell that other bindings can alias
+//~ FLICK-T122 @44:22-44:33 `Box { mut count : Int; id : Int }` is not `DeepImmutable`: field `count` is mutable, reached through constructor `Box` field 1
+//~ FLICK-T121 @48:26-48:36 `{ atomic hits : Int; mut last : String }` is not `Share`: field `last` is mutable
+//~ FLICK-T122 @51:24-51:35 `{ atomic hits : Int; name : String }` is not `DeepImmutable`: field `hits` is atomic
+//~ FLICK-T121 @55:28-55:38 `Owned { mut count : Int; id : Int }` is not `Share`: it is an exclusive owner, which moves but is never shared
+//~ FLICK-T122 @58:28-58:39 `Owned { mut count : Int; id : Int }` is not `DeepImmutable`: it is mutable storage
+//~ FLICK-T121 @62:21-62:31 `{ name : String; run : Int -> Int }` is not `Share`: `Int -> Int` is a function, whose captures are not known, reached through field `run`
+//~ FLICK-T121 @66:26-66:36 `Token` is not `Share`: it is declared `linear` and cannot be duplicated
+//~ FLICK-T122 @71:21-71:32 `SynchronizedRef Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T120 @75:23-75:32 `Local s { mut count : Int; id : Int }` is not `Send`: it is storage of a `mut` block
+//~ FLICK-T121 @79:20-79:30 cannot deduce `Share a` from the constraints in scope
+//~ FLICK-T120 @87:21-87:30 `Switch Int` is not `Send`: `Owned Counter` is an exclusive owner, which moves but is never shared, reached through constructor `Nested` field 1, constructor `Flip` field 1, field `at`
+//~ FLICK-T122 @94:24-94:35 `Nest String` is not `DeepImmutable`: its parts unfold into ever larger types, as when an argument grows on each level, and the check gives up
+//~ FLICK-C012 @97:1-98:14 `Send` is compiler-derived and sealed: the compiler derives it from what a value of the type can reach
+//~ FLICK-C012 @101:3-101:17 `Share` is derived automatically by the compiler and cannot be listed in `deriving`

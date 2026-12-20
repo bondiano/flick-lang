@@ -19,7 +19,7 @@ fn contract(checker: &mut Checker<'_>) {
             native: None,
             stores: false,
             waits: Vec::new(),
-         ownership: Ownership::Unrestricted, },
+         ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
     );
 }
 

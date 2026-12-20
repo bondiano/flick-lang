@@ -23,6 +23,7 @@ mod wrappers;
 
 use std::collections::HashSet;
 
+use super::capability::{capability_class, sealed_capability};
 use super::declare::Declared;
 use super::matching::{Match, Subst};
 use super::{Dict, NUMERIC_CLASSES, RECORD_CLASSES, split, which};
@@ -318,6 +319,10 @@ impl<'n> Checker<'_> {
                     "`{class_name}` is compiler-derived and sealed: declare `affine type` or `linear type` on the type instead"
                 ),
             );
+            return true;
+        }
+        if capability_class(class_module, class_name).is_some() {
+            self.error(codes::C012, span, sealed_capability(class_name));
             return true;
         }
         if which(&NUMERIC_CLASSES, class_module, class_name).is_some()

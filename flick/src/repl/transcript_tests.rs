@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::session_io::{TranscriptEntry, format_stash};
 use super::transcript::{
-    Expect, ExpectKind, Input, ProjectFile, Step, Transcript, parse_transcript,
+    Expect, ExpectKind, Input, Pins, ProjectFile, Step, Transcript, parse_transcript,
 };
 
 fn parse(text: &str) -> Transcript {
@@ -35,13 +35,16 @@ fn stash_writes_v2_and_round_trips_without_failed_entries() {
         succeeded,
         is_command,
     };
-    let stashed = format_stash(&[
-        entry("let x = 10", true, false),
-        entry("1 + \"bad\"", false, false),
-        entry(":t x", true, true),
-        entry(":bogus", false, true),
-        entry("let y = x + 32", true, false),
-    ]);
+    let stashed = format_stash(
+        &[],
+        &[
+            entry("let x = 10", true, false),
+            entry("1 + \"bad\"", false, false),
+            entry(":t x", true, true),
+            entry(":bogus", false, true),
+            entry("let y = x + 32", true, false),
+        ],
+    );
     assert!(stashed.starts_with("-- flick-repl-stash v2\n"), "{stashed}");
     assert!(stashed.contains("-- failed:\n-- 1 + \"bad\""), "{stashed}");
     assert!(stashed.contains("-- failed:\n-- :bogus"), "{stashed}");
@@ -62,12 +65,15 @@ fn stash_counts_lines_of_entries_that_read_as_sections() {
         succeeded,
         is_command,
     };
-    let stashed = format_stash(&[
-        entry(tricky, true, false),
-        entry("phrase 3", false, false),
-        entry(":t s", true, true),
-        entry("s", true, false),
-    ]);
+    let stashed = format_stash(
+        &[],
+        &[
+            entry(tricky, true, false),
+            entry("phrase 3", false, false),
+            entry(":t s", true, true),
+            entry("s", true, false),
+        ],
+    );
     assert!(stashed.contains("-- phrase 1 (lines: 8)\n"), "{stashed}");
     assert!(
         stashed.contains("-- failed: (lines: 1)\n-- phrase 3\n"),
@@ -253,6 +259,69 @@ fn v2_rejects_malformed_sections_with_their_line() {
     ];
     for (body, line, message) in cases {
         let (got_line, got) = parse_error(&format!("{header}{body}"));
+        assert_eq!(got_line, line, "{body:?}: {got}");
+        assert!(got.contains(message), "{body:?}: {got}");
+    }
+}
+
+#[test]
+fn v2_pins_a_store_codes_and_capabilities_before_the_first_step() {
+    let code = format!("01010501{}:0", "ab".repeat(32));
+    let other = format!("01010501{}:1", "ab".repeat(32));
+    let header = [
+        "-- store: ../pins".to_owned(),
+        format!("-- code: {code}"),
+        format!("-- code: {other}"),
+        "-- capabilities: pure".to_owned(),
+    ];
+    let entry = TranscriptEntry {
+        input: "1 + 1".to_owned(),
+        succeeded: true,
+        is_command: false,
+    };
+    let parsed = parse(&format_stash(&header, &[entry]));
+    let pins = Pins {
+        store: Some(PathBuf::from("../pins")),
+        codes: vec![(3, code.clone()), (4, other)],
+        capabilities: Some("pure".to_owned()),
+    };
+    assert_eq!(parsed.pins, pins);
+    assert_eq!(parsed.inputs().collect::<Vec<_>>(), ["1 + 1"]);
+    assert_eq!(
+        parse("-- flick-repl-stash v2\n-- phrase 1\n1\n").pins,
+        Pins::default()
+    );
+
+    let cases = [
+        (
+            format!("-- phrase 1\n1\n-- code: {code}\n"),
+            4,
+            "after the first step",
+        ),
+        ("-- store:\n".to_owned(), 2, "`-- store:` needs a value"),
+        (
+            "-- store: a\n-- store: b\n".to_owned(),
+            3,
+            "`-- store:` is given twice",
+        ),
+        (
+            format!("-- code: {code}\n-- code: {code}\n"),
+            3,
+            "`-- code:` is given twice",
+        ),
+        (
+            "-- code: 0a:0\n".to_owned(),
+            2,
+            "`0a:0` is no code reference",
+        ),
+        (
+            "-- capabilities: some\n".to_owned(),
+            2,
+            "unknown capabilities `some`",
+        ),
+    ];
+    for (body, line, message) in cases {
+        let (got_line, got) = parse_error(&format!("-- flick-repl-stash v2\n{body}"));
         assert_eq!(got_line, line, "{body:?}: {got}");
         assert!(got.contains(message), "{body:?}: {got}");
     }

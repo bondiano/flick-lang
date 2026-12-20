@@ -52,7 +52,24 @@ pub fn fuse(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>) -> bool {
 }
 
 /// Like [`fuse`], parameterized by [`FuseMode`].
+///
+/// Visits `e` in pre-order, each node's children in evaluation order, with a
+/// stack of its own: single-use lets inlined into one expression nest it as
+/// deep as the chain is long, deeper than a component's stack allows.
 pub fn fuse_with(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) -> bool {
+    let mut changed = false;
+    let mut pending = vec![e];
+    let mut children = Vec::new();
+    while let Some(e) = pending.pop() {
+        changed |= fuse_here(e, fresh, lang, mode);
+        e.each_child_mut(&mut |c| children.push(c));
+        pending.extend(children.drain(..).rev());
+    }
+    changed
+}
+
+/// Fuses the chains rooted at `e` itself until none is left.
+fn fuse_here(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMode) -> bool {
     let mut changed = false;
     loop {
         if let ExprKind::Block(stmts, result) = &mut e.kind
@@ -67,7 +84,6 @@ pub fn fuse_with(e: &mut Expr, fresh: &mut usize, lang: &Known<'_>, mode: FuseMo
         }
         break;
     }
-    e.each_child_mut(&mut |c| changed |= fuse_with(c, fresh, lang, mode));
     changed
 }
 

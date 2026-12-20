@@ -38,6 +38,8 @@ pub(super) struct VmProjectState {
     pub(super) startup_diagnostics: Vec<Diagnostic>,
     pub(super) loaded_files: Vec<PathBuf>,
     pub(super) let_bang_sources: BTreeMap<String, String>,
+    /// The globals of the pinned base, which phrases reference without their code.
+    pub(super) pinned_globals: Option<BTreeSet<MemoryName>>,
 }
 
 impl VmReplEngine {
@@ -52,11 +54,20 @@ impl VmReplEngine {
     pub fn with_project_and_config(
         print_options: PrintOptions,
         context: ProjectContext,
-        config: ReplHostConfig,
+        mut config: ReplHostConfig,
     ) -> Self {
+        if context.pinning.capabilities.is_some() {
+            config.sandbox.capabilities = context.pinning.capability_set();
+        }
         let mut engine = Self::with_host_config(print_options, config);
         engine.host.session_mut().set_runtime(context.runtime);
         let host = FsHost::without_backends_in(context.start_dir.clone());
+        if !context.pinning.codes.is_empty() {
+            let pinning = context.pinning.clone();
+            engine.project_state.context = Some(context);
+            engine.start_pinned(&pinning, host, print_options.color);
+            return engine;
+        }
         let mut sources = SourceMap::default();
         let discovered = project::discover(
             &host,

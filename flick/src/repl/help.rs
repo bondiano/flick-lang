@@ -74,6 +74,9 @@ Files and session settings
   :stash <file>          Save the session transcript, including failed phrases
   :load <file>           Load a Flick module or replay a transcript
   :reload / :reload!     Hot-swap compatible modules or confirm a full reload
+  :pin [dir] [ref...]    Run the session on code pinned in a store: build the
+                         project into dir, or rebase onto refs; alone, list
+                         the pin. A pinned :reload builds and re-pins
   :watch <expr>          Pin a pure project expression, refreshed on reload
   :watches / :unwatch <n>
                          List pinned expressions or unpin one

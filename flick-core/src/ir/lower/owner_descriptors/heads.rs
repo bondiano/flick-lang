@@ -149,6 +149,9 @@ impl Build<'_> {
                         Lang::NoControl,
                         Lang::Dup,
                         Lang::Discard,
+                        Lang::Send,
+                        Lang::Share,
+                        Lang::DeepImmutable,
                         Lang::TypeEq,
                     ]
                         .into_iter()
@@ -176,6 +179,9 @@ impl Build<'_> {
                 Lang::NoControl,
                 Lang::Dup,
                 Lang::Discard,
+                Lang::Send,
+                Lang::Share,
+                Lang::DeepImmutable,
                 Lang::TypeEq,
             ] {
                 let Some(item) = lang::table().find(item) else {

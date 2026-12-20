@@ -584,5 +584,6 @@ impl ResourceStore {
 }
 
 pub mod backend_evidence;
+pub mod capabilities;
 #[cfg(test)]
 mod tests;

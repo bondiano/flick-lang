@@ -7,6 +7,7 @@
 use std::collections::HashSet;
 use std::mem;
 
+use super::capability::{capability_class, sealed_capability};
 use super::via::ViaPending;
 use super::{NUMERIC_CLASSES, RECORD_CLASSES, split, super_head, vars, which};
 use crate::diagnostics::{Diagnostic, codes};
@@ -235,6 +236,10 @@ impl<'n> Checker<'_> {
                     "`{cn}` is compiler-derived and sealed: declare `affine type` or `linear type` on the type instead"
                 ),
             );
+            return false;
+        }
+        if capability_class(&cm, &cn).is_some() {
+            self.error(codes::C012, span, sealed_capability(&cn));
             return false;
         }
         if which(&RECORD_CLASSES, &cm, &cn).is_some() {

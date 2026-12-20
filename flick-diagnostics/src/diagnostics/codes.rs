@@ -54,7 +54,7 @@ codes! {
     R013 = Resolve 13, "unused variable";
     R014 = Resolve 14, "unused private definition";
     R015 = Resolve 15, "local shadows another local";
-    R016 = Resolve 16, "lang item or runtime binding outside the built-in modules";
+    R016 = Resolve 16, "lang item, runtime binding or unreviewed capability claim outside the built-in modules";
     R017 = Resolve 17, "private module belongs to another package";
     R018 = Resolve 18, "inline module is private to its source file";
     R019 = Resolve 19, "static module application inside an inline module";
@@ -180,6 +180,9 @@ codes! {
     T117 = Types 117, "an `Owned` record holding shared mutable state";
     T118 = Types 118, "the view of a borrowed `Owned` record outliving its callback";
     T119 = Types 119, "a conflicting access to an `Owned` record during its loan";
+    T120 = Types 120, "a value that cannot move to another execution owner";
+    T121 = Types 121, "a value that several execution owners cannot hold at once";
+    T122 = Types 122, "a value that reaches mutable storage where none may be reached";
     T133 = Types 133, "an arena location the target cannot allocate in";
     T141 = Types 141, "a `provide` block that holds only another `provide` block";
     E001 = Effects 1, "runtime call in a pure position";

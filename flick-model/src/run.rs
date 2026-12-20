@@ -140,6 +140,12 @@ pub fn decls(modules: &[Compiled]) -> Decls {
                         || info.name.starts_with("$defaultRecord_"))
                 {
                     decls.add_default_shape(info, methods);
+                } else {
+                    let path = translate::instance(&info.module, &info.name);
+                    if !decls.instances.contains_key(&path) {
+                        let class = Path::new(&info.class.0, &info.class.1);
+                        decls.coercions.insert(path, (class, info.context.len()));
+                    }
                 }
             }
             if let ir::ItemKind::Foreign(foreign) = &item.kind

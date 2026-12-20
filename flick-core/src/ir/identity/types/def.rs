@@ -20,6 +20,15 @@ fn encode_enum_lit(lit: &EnumLit) -> CborValue {
     }
 }
 
+/// A capability contract: its class and what each argument needs.
+fn encode_contract(class: &str, when: &[(usize, String)]) -> CborValue {
+    let when = when
+        .iter()
+        .map(|(index, class)| CborValue::Array(vec![count(*index), class.as_str().into()]))
+        .collect();
+    CborValue::Array(vec![class.into(), CborValue::Array(when)])
+}
+
 const fn js_class_tag(class: JsClass) -> u8 {
     match class {
         JsClass::Number => 0,
@@ -99,6 +108,7 @@ impl Encoder<'_> {
             stores,
             waits,
             ownership,
+            capabilities,
         } = def;
         let encoded_kind = self.encode_kind(kind)?;
         let encoded_form = self.encode_form(form)?;
@@ -110,7 +120,7 @@ impl Encoder<'_> {
             .with_type_binders((0..arity).map(|i| format!("${i}")), |this| {
                 list(waits, |w| this.encode_type(w))
             })?;
-        Ok(CborValue::Array(vec![
+        let mut encoded = vec![
             encoded_kind,
             encoded_form,
             encoded_variance,
@@ -118,7 +128,14 @@ impl Encoder<'_> {
             CborValue::Bool(*stores),
             encoded_waits,
             ownership_tag(*ownership).into(),
-        ]))
+        ];
+        // a type without a contract keeps the identity it had before contracts
+        if !capabilities.is_empty() {
+            encoded.push(list(capabilities, |c| {
+                Ok(encode_contract(&c.class, &c.when))
+            })?);
+        }
+        Ok(CborValue::Array(encoded))
     }
 
     fn encode_form(&mut self, form: &Form) -> Result<CborValue, NonCanonical> {

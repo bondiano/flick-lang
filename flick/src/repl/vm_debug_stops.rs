@@ -19,7 +19,6 @@ use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
 use super::vm_breakpoints::{PausedKind, PausedPhrase, error};
 use super::vm_engine::VmReplEngine;
 use super::vm_engine_compare::VmPhrasePlan;
-use crate::vm::lower;
 
 impl VmReplEngine {
     /// Synchronizes compiler source tables into [`flick_vm::repl_host::ReplHost`]
@@ -56,7 +55,7 @@ impl VmReplEngine {
             .map(|name| MemoryName::new(&plan.module, name));
         let mut entries = vec![entry.clone()];
         entries.extend(show_entry.clone());
-        let mut lowered = match lower::lower(&plan.compilation, &entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -101,7 +100,7 @@ impl VmReplEngine {
         input: &str,
         interrupt: &AtomicBool,
     ) -> EngineResponse {
-        let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &plan.decl_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -165,7 +164,7 @@ impl VmReplEngine {
         let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
         lower_entries.push(rhs_entry.clone());
         lower_entries.extend(binder_entries.iter().cloned());
-        let mut lowered = match lower::lower(&plan.compilation, &lower_entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &lower_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -339,7 +338,7 @@ impl VmReplEngine {
             }
         };
         let entry = MemoryName::new(&checked.module, "it");
-        let lowered = match lower::lower(&checked.compilation, slice::from_ref(&entry), false) {
+        let lowered = match self.lower_phrase(&checked.compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => return error(format!("VM lowering failed: {err}")),
         };
