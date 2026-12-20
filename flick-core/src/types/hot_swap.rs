@@ -163,6 +163,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         file: FileId::new(0),
         text: "",
         generated: 0,
+        expansion: None,
         derived: Vec::new(),
         env,
         static_witnesses: &[],

@@ -26,6 +26,7 @@ export {
   genOneOf,
   genPair,
   genString,
+  testAt,
   testFixture,
   testGroup,
   testOnly,
@@ -280,6 +281,21 @@ const outcome = (exit: Exit.Exit<string | Setup | TimedOut | undefined, unknown>
   return { kind: "failure", message: describeCause(cause) };
 };
 
+const failedResult = (
+  name: string,
+  place: string | undefined,
+  kind: NonNullable<TestResult["kind"]>,
+  message: string,
+  cleanup?: string,
+): TestResult => ({
+  name,
+  status: "failed",
+  ...(place ? { place } : {}),
+  kind,
+  message,
+  ...(cleanup !== undefined ? { cleanup } : {}),
+});
+
 const runOne = ({ name, test, suites, timeout }: Named, seed: number, runs: Map<Suite, SuiteRun>): Effect.Effect<TestResult> => {
   const mine = suites.flatMap((s) => runs.get(s) ?? []);
   const result = runLeaf(name, test, seed, mine, timeout);
@@ -288,7 +304,9 @@ const runOne = ({ name, test, suites, timeout }: Named, seed: number, runs: Map<
     Effect.map(leave(mine), (failed): TestResult => {
       if (failed === undefined) return r;
       // the suite's release fails the test that ended it
-      return { ...r, status: "failed", ...(r.status === "passed" ? { kind: "cleanup", message: failed } : {}), cleanup: failed };
+      return r.status === "passed"
+        ? failedResult(name, test.place, "cleanup", failed, failed)
+        : failedResult(name, test.place, r.kind ?? "failure", r.message ?? "", failed);
     }),
   );
 };
@@ -310,9 +328,9 @@ const runLeaf = (
           exit,
         ),
       );
-      if (Exit.isSuccess(cleanup)) return body ? { name, status: "failed", ...body } : { name, status: "passed" };
+      if (Exit.isSuccess(cleanup)) return body ? failedResult(name, test.place, body.kind, body.message) : { name, status: "passed" };
       const failed = describeCause(cleanup.cause);
-      return { name, status: "failed", ...(body ?? { kind: "cleanup", message: failed }), cleanup: failed };
+      return failedResult(name, test.place, body?.kind ?? "cleanup", body?.message ?? failed, failed);
     },
   );
 

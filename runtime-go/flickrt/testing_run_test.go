@@ -2,6 +2,7 @@ package flickrt
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -147,5 +148,53 @@ func TestAHookOutOfTimeIsReportedAndTheRunGoesOn(t *testing.T) {
 	}
 	if fmt.Sprint(log) != "[after_all setup b after]" {
 		t.Errorf("ran %v", log)
+	}
+}
+
+func TestDeclarationPlaceReportedOnFailureOnly(t *testing.T) {
+	failCleanup := LayerEffectDiscard(Eff(func(fb *Fiber) Value {
+		fb.owner.add(fb, func(*Fiber, *Cause) Value {
+			Fail("release broke")
+			return Unit
+		})
+		return Unit
+	}))
+	selected := flatten("App.PlaceTest", []Value{
+		TestAt("App.PlaceTest:10", TestPure("passes", Fn(func(*Fiber, Value) Value { return NewData(passTag) }))),
+		TestAt("App.PlaceTest:11", TestPure("asserts", Fn(func(*Fiber, Value) Value { return NewData(Tag("Test.Assertion.Failed"), "expected 5, got 4") }))),
+		TestAt("App.PlaceTest:12", TestEffect("typed", Eff(func(*Fiber) Value { Fail("boom"); return Unit }))),
+		TestAt("App.PlaceTest:13", TestProperty("prop", GenConstant(int32(7)), Fn(func(*Fiber, Value) Value { return NewData(Tag("Test.Assertion.Failed"), "bad") }))),
+		TestSuite("cleanup", failCleanup, []Value{
+			TestAt("App.PlaceTest:15", TestEffect("after_pass", Eff(func(*Fiber) Value { return Unit }))),
+		}),
+	}, nil, nil, marks{})
+	fb := rootFiber()
+	runs := suiteRuns(fb, selected)
+	var results []testResult
+	for _, s := range selected {
+		results = append(results, runOne(fb, s, 7, runs))
+	}
+	if results[0].Place != "" {
+		t.Fatalf("passing test must omit place, got %q", results[0].Place)
+	}
+	wantPlaces := []string{"", "App.PlaceTest:11", "App.PlaceTest:12", "App.PlaceTest:13", "App.PlaceTest:15"}
+	for i, want := range wantPlaces {
+		if results[i].Place != want {
+			t.Errorf("results[%d] (%s) place = %q, want %q", i, results[i].Name, results[i].Place, want)
+		}
+	}
+	gotJSON := testResultJSON(results[1])
+	wantJSON := `{"name":"App.PlaceTest > asserts","status":"failed","place":"App.PlaceTest:11","kind":"assertion","message":"expected 5, got 4"}`
+	if gotJSON != wantJSON {
+		t.Errorf("json =\n got %s\nwant %s", gotJSON, wantJSON)
+	}
+	passJSON := testResultJSON(results[0])
+	if strings.Contains(passJSON, `"place"`) {
+		t.Errorf("passing json must omit place: %s", passJSON)
+	}
+	suiteJSON := testResultJSON(results[4])
+	wantSuiteJSON := `{"name":"App.PlaceTest > cleanup > after_pass","status":"failed","place":"App.PlaceTest:15","kind":"cleanup","message":"fail release broke","cleanup":"fail release broke"}`
+	if suiteJSON != wantSuiteJSON {
+		t.Errorf("suite cleanup json =\n got %s\nwant %s", suiteJSON, wantSuiteJSON)
 	}
 }

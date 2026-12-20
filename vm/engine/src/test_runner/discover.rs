@@ -31,6 +31,7 @@ pub(super) enum FlatLeafNode {
 
 pub(super) struct FlatDiscoveredCase {
     pub(super) name: String,
+    pub(super) place: Option<String>,
     pub(super) timeout_ms: Option<f64>,
     pub(super) leaf: FlatLeafNode,
 }
@@ -123,6 +124,7 @@ pub(super) fn plan_and_import_tests(
                             continue;
                         }
                         let name = node.meta.name;
+                        let place = node.meta.place;
                         let timeout_ms = node.meta.timeout_ms;
                         let res = match node.kind {
                             LeafKind::Pure => import_node_slot(
@@ -183,6 +185,7 @@ pub(super) fn plan_and_import_tests(
                         match res {
                             Ok(leaf) => out.push(FlatPlannedCase::Run(FlatDiscoveredCase {
                                 name,
+                                place,
                                 timeout_ms,
                                 leaf,
                             })),

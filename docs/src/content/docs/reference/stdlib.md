@@ -419,8 +419,11 @@ runs every test; the full name of a test is `Module > group > name`.
 | `--watch` | run again when a file of the project changes |
 | `--target js\|go` | run on Node or as one Go executable, `.flick/test/flick-test`; by default by `build.target` |
 
-Each result is `passed` or `failed` with what failed: `assertion`, `failure`
-(a typed error), `defect`, `cleanup` (the test's scope did not close
+Each result is `passed` or `failed` with its declaration place (`Module:line`,
+captured via `CallSite` on `Test.test`, `Test.effect_test`, `Test.clock_test`,
+`Test.property` and `Test.it`, printed under the failure in human output and
+included as `"place"` in `--reporter json`) and what failed: `assertion`,
+`failure` (a typed error), `defect`, `cleanup` (the test's scope did not close
 cleanly; a test whose body passed fails too) or `interrupted`. The exit code
 is `0` when every test passed, `1` otherwise. SIGINT interrupts the running
 tests, and every one of them closes its scope before the runner exits; under
