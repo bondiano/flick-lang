@@ -54,9 +54,14 @@ impl SwitchingReplEngine {
     /// The `:reload` of a pinned session: builds the sources into its store
     /// and pins the session to the new references.
     pub(super) fn repin(&mut self) -> ReloadOutcome {
-        let store = self.store().unwrap_or_default();
-        let built = self.build(&store);
-        match built.and_then(|codes| self.rebase(store, codes, "re-pinned")) {
+        let repinned = self
+            .store()
+            .ok_or_else(|| NO_STORE.to_owned())
+            .and_then(|store| {
+                let codes = self.build(&store)?;
+                self.rebase(store, codes, "re-pinned")
+            });
+        match repinned {
             Ok(summary) => ReloadOutcome::FullReloaded {
                 revision: self.project_revision(),
                 changed_modules: Vec::new(),
