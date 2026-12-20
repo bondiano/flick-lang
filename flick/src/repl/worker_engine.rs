@@ -348,7 +348,7 @@ where
             interrupt,
             reply,
         })
-        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned()))
+        .unwrap_or_else(|| WatchReply::Refused("the REPL worker did not answer".to_owned().into()))
     }
 
     fn watch_reload_handle(&self) -> Option<WatchReloadHandle> {
