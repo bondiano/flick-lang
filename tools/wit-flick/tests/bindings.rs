@@ -20,7 +20,7 @@ fn emits_typed_imports_and_export_contract_in_the_correct_direction() {
         "first_name : String",
         "type_ : Bytes.Bytes",
         "type Outcome = OutcomeNone | OutcomeGot Payload",
-        "host_query : UInt32 ->{} Result String (List Outcome)",
+        "host_query : UInt32 ->{IO} Result String (List Outcome)",
         "foreign host_query from \"wit:fixture:bridge/host@1.2.3\" \"query\"",
         "mirror : Option Outcome -> Payload ->{r} Result Bytes.Bytes String",
     ] {

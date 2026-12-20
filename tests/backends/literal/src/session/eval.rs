@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use flick_backend::session::protocol::{EvalResult, TypeDescriptor};
-use flick_ir::{Expr, ExprKind, ItemKind, Module, Num, Stmt};
+use flick_ir::{Expr, ExprKind, ItemKind, Module, Num, Stmt, StorageOp};
 
 use super::val::{Val, eval_lit, match_pat};
 
@@ -443,6 +443,10 @@ impl EvalCtx<'_> {
             | ExprKind::Dicts(inner, _)
             | ExprKind::Abstract(_, inner) => self.eval_expr(module, inner, env),
             ExprKind::ReadOwnerEvidence => Ok(Val::Unit),
+            // a runtime computation in a pure stage runs at once
+            ExprKind::Storage(s) if s.op == StorageOp::AtOnce => {
+                self.eval_expr(module, &s.operands[0], env)
+            }
             other => Err(Signal::Fault(format!(
                 "unsupported IR expression in literal session evaluator: {other:?}"
             ))),
