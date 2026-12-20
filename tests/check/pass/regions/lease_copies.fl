@@ -23,5 +23,5 @@ type Handle (s : Region) = Handle Int
 bounded : Handle s -> a^{s} -> a^{s}
 let bounded _ x = x
 
-lend : forall c s r e a b. ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b
+lend : ScopedRef s a -> (forall t. a^{t} ->{r; e} b)^c ->{r; e} b
 let lend = ScopedRef.use
