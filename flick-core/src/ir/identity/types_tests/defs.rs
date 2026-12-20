@@ -421,6 +421,7 @@ fn kind_and_nominal_module_requirement_forms() {
                 stores: false,
                 waits: vec![],
                 ownership: Ownership::Unrestricted,
+                capabilities: Vec::new(),
             })),
             methods: vec![(
                 "render".into(),

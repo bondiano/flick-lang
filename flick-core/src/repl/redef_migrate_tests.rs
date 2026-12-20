@@ -82,6 +82,7 @@ fn find_cells_of_type_discovers_project_ref_cells_and_respects_repl_shadowing() 
                     stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::default(),
+                    capabilities: Vec::new(),
                 }),
                 blocked: None,
                 at: None,

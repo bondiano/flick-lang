@@ -24,7 +24,7 @@ fn current_actual_form_and_checker_issue_are_required() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         assert!(
             checker
@@ -43,7 +43,7 @@ fn current_actual_form_and_checker_issue_are_required() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         assert!(
             checker
@@ -69,7 +69,7 @@ fn aliases_remain_live_without_bumping_the_raw_contract_revision() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         define(checker, vec![member("F", Some(Type::con("Probe", "A")))]);
         let witness = checker
@@ -92,7 +92,7 @@ fn aliases_remain_live_without_bumping_the_raw_contract_revision() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         let current = checker
             .validate_existential_witness(&witness)
@@ -204,7 +204,7 @@ fn failed_full_preflight_changes_no_owned_slot_marker_or_revision() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, })),
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  })),
             methods: Vec::new(),
         };
         define(
@@ -300,7 +300,7 @@ fn alpha_equal_source_carriers_are_repaired_even_when_the_raw_revision_is_equal(
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         define(checker, vec![member("F", Some(body()))]);
         let witness = checker
@@ -341,7 +341,7 @@ fn equal_semantic_owned_definitions_do_not_replace_exact_issued_carriers() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         define(checker, vec![member("F", Some(existential))]);
         let witness = checker
@@ -401,7 +401,7 @@ fn refresh_never_installs_fixed_foreign_declarations_and_rejects_extra_owned_slo
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, })),
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  })),
             methods: Vec::new(),
         };
         define(
@@ -432,7 +432,7 @@ fn refresh_never_installs_fixed_foreign_declarations_and_rejects_extra_owned_slo
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
         );
         checker.env.module = module;
         assert!(checker.validate_existential_witness(&current).is_err());

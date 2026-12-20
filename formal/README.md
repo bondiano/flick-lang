@@ -119,6 +119,21 @@ signature and golden certificates.
   only (zero `sorry`); compiler, FFI, and runtime correspondences remain
   outside these proofs.
 
+- **Sealed storage capabilities** (`Formal/Capabilities.lean`,
+  `Formal/CapabilitiesSound.lean`,
+  [`capabilities.md`](../docs/formal/capabilities.md)). Models how the
+  checker derives `Send`, `Share` and `DeepImmutable` from fields,
+  constructor payloads and the arguments of named types, with recursive
+  types assumed while they unfold and opaque types read through the contracts
+  their modules publish. `sound` and `closed_sound` show that a derived class
+  holds of every value of the type, read as a property of what the value
+  reaches, whenever every contract was derived from its representation;
+  `Shareable.sendable`, `Frozen.sendable` and `Frozen.shareable_of_dup` give
+  the implications used for givens; `forged_contract_unsound` shows that a
+  contract the module did not derive breaks soundness. Pinned in
+  `Formal/Axioms.lean` (zero `sorry`); the checker correspondence remains
+  outside these proofs.
+
 - **Record field visitors** (`Formal/RecordFields.lean`). Looking up a field
   after mapping its type gives the mapped lookup. Given one dictionary for
   each selected field's type, `visit_exact` pairs it with the projected value
