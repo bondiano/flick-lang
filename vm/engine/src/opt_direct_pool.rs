@@ -421,7 +421,8 @@ fn match_curried_with_spans(
                 just_exited_span = true;
             }
             _ => {
-                if !is_hoistable_arg(ins, static_globals)
+                let hoist_apply = allow_spans && matches!(ins, Instr::Apply { .. });
+                if !(is_hoistable_arg(ins, static_globals) || hoist_apply)
                     || forbidden
                         .iter()
                         .any(|&s| instr_reads_slot(ins, s) || instr_writes_slot(ins, s))

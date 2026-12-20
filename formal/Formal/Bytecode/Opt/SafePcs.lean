@@ -51,7 +51,8 @@ theorem computeSources_pc {s : State} {f f1 : Frame} {l r : Source} {h : Heap}
 def BInstr.jumpTargets : BInstr → List Nat
   | .branch _ t e | .compareBranch _ _ _ t e | .matchBranch _ _ t e
   | .listGetBranch _ _ _ t e | .stringCharCodeAtBranch _ _ _ t e => [t, e]
-  | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g => [l, e, g]
+  | .compareOrdBranch _ _ l e g | .seqNextBranch _ _ l e g
+  | .hamtGetBranch _ _ _ l e g => [l, e, g]
   | .switchTag _ arms defPc => defPc :: arms.map (fun a => a.2.2.2)
   | .loadPool _ _ h | .unpackOwned _ _ _ h | .tryCall _ _ _ _ _ _ _ _ h
   | .callDirect _ _ _ _ h | .tailCallDirect _ _ _ _ h => [h]
@@ -377,6 +378,8 @@ theorem stepInstr_safe_in {Bad : CodeId → Nat → Prop}
     exact compareOrdBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
   · simp only [stepFused]
     exact seqNextBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
+  · simp only [stepFused]
+    exact hamtGetBranch_step_safe_in hfpc (htgts _ (by simp [BInstr.jumpTargets])) hframes hrest hms hcs hfbs
   · simp only [stepFused]
     exact switchTag_step_safe_in hfpc (fun t ht => htgts t (by simpa [BInstr.jumpTargets] using ht)) hsf hrest hms hcs hfbs
 

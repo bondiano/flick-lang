@@ -53,8 +53,9 @@ impl RecordSlot {
     pub(super) fn contains_value(&self) -> bool {
         match self {
             RecordSlot::Value => true,
-            RecordSlot::Scalar(_) | RecordSlot::Ordering | RecordSlot::Adt(_) => false,
+            RecordSlot::Scalar(_) | RecordSlot::Ordering => false,
             RecordSlot::Record(r) => r.contains_value(),
+            RecordSlot::Adt(a) => a.contains_value(),
             RecordSlot::Tuple(t) => t.contains_value(),
             RecordSlot::List(elem) => elem.contains_value(),
         }
@@ -142,10 +143,22 @@ impl RecordShape {
         ty: Option<&IrType>,
         depth: usize,
     ) -> Option<RecordShape> {
+        let raw_ty = ty?;
+        decls.cached_record(raw_ty, depth, || {
+            Self::of_depth_uncached(lang, decls, raw_ty, depth)
+        })
+    }
+
+    fn of_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+    ) -> Option<RecordShape> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         let IrType::Record { fields, tail: None } = &*unfolded else {
             return None;
         };
@@ -279,10 +292,6 @@ impl RecordShape {
 
     pub(super) fn contains_value(&self) -> bool {
         self.fields.iter().any(|(_, s)| s.contains_value())
-    }
-
-    pub(super) fn has_value_slots(&self) -> bool {
-        self.contains_value()
     }
 
     pub(super) fn has_pointers(&self) -> bool {

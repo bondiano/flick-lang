@@ -161,6 +161,9 @@ list_sum Value List.Core.sum in std
 list_all Value List.Core.all in std
 list_any Value List.Core.any in std
 list_count_by Value List.Search.count_by in std
+list_get Value List.Core.get in std
+list_zip Value List.Core.zip in std
+list_zip_with Value List.Transform.zip_with in std
 record_label Value Record.label
 wire_codec Value HttpApi.Derive.wire_codec in http
 codec_json Value Codec.json in std
