@@ -77,7 +77,10 @@ in `for`, a closed class), and `std`'s `Std.Prelude` brings `Foldable`
 (`fold`, `fold_map`), `Traversable` (`traverse`, a runtime function mapped
 in order), and over values `Semigroup` (`combine`) and `Monoid` (`empty`).
 `do` goes through `Monad`, `Applicative` and `Alternative`, and `for` through
-`Iterable` (see [expressions](../syntax/#expressions)). What their callbacks
+`Iterable` (see [expressions](../syntax/#expressions)). For step-by-step
+walkthroughs of `Monad`, `Alternative`, standard monads and monad transformers
+in Flick, see [The Monadic Way](../../handbook/the-monadic-way/) and
+[All about monads](../../handbook/all-about-monads/). What their callbacks
 hold is in [qualifiers](../regions/#qualifiers). The `std` module `Collections` adds open
 collection capability classes (`ToSeq`, `Sized`, `Indexed`, `Keyed`, `Member`)
 over concrete collection types; see [collection type classes](../collections/).
