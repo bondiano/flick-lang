@@ -1829,6 +1829,74 @@ cargo test --locked -p flick-core --lib ir::identity::store_layered
 cargo test --locked -p flick --test cli -- vm_pinned::remote
 ```
 
+### Pinned code (CACI-10.9)
+
+A node runs one closed definition by its `CodeRef`, the hash of its
+recursive code group and its member index, from a store alone.
+
+**Pinning.** `build --target vm --store` makes each value the entry's
+module defines and exports an entry point of the program manifest when it
+has closed code, so the root's closure check covers its groups. The
+entry's image is lowered from `main` and those values, and a second action
+per group records it: key `code` (the group), compiler, memory-IR and
+profile under `flick:vm-image:v1`; outputs `image.fvm` and `program`, the
+manifest it was built in. The build prints `<Module.value> <group>:<member>`
+after each root. Values without closed code (anything reaching a host
+primitive, such as an IO `main`) stay pinned by their module manifest only.
+
+**Loading** (`flick/src/vm/code.rs`, `load` and `call`, usable without the
+CLI) runs nothing until every step passes:
+
+1. the group decodes and the member exists and is a value, not an instance;
+2. this store records an image for the group under this VM and profile (a
+   record from elsewhere is never trusted; #1505 owns shared records);
+3. the recorded program's whole closure resolves and verifies, fetching
+   missing objects through the remote store of CACI-10.1;
+4. the image exports the value under the interface hash the program pins
+   (the canonical export with the closure's module provenance);
+5. a fresh `EmbeddedVm` verifies the image (compiler and memory-IR hashes,
+   structure, heap, imports) and checks the capabilities the member
+   reaches, not `main`'s; then the call runs.
+
+Each load owns its VM, so two loads of one object keep separate heaps and
+initialized globals. `--code` runs on the Reference tier; an explicit
+Engine tier is refused. Arguments are Flick literals read by the
+parameter types; the result prints as one.
+
+**Evidence.** Revision: the PR's head, debug build, Linux.
+
+| Requirement | Test (`flick/tests/cli/vm_pinned/code.rs`) |
+| --- | --- |
+| An edit gives a new reference; the old one runs its old code after the sources go; an irrelevant edit keeps the reference | `an_old_reference_runs_its_code_after_the_source_names_new_code` |
+| Two members of one group give distinct results; member 2 of 2, a root or a cut reference, a wrong arity, a bad literal and an Engine tier run nothing; `--capabilities pure` loads a member whose `main` needs the clock | `a_reference_or_call_the_pinned_code_does_not_take_runs_nothing` |
+| Missing bodies stop the load until the next build repairs them; another profile misses with the same reference | `nothing_runs_until_the_whole_closure_and_image_resolve` |
+| Another VM's image, or an image with another contract, recorded for the group is refused; two instances of one image keep separate heaps | `an_image_that_breaks_the_pinned_contract_or_vm_is_refused_and_instances_stay_apart` |
+
+Temporary mutations each fail a test: ignoring the contract check, and
+loading for `main` instead of the member.
+
+**Measurements** (debug build, median of seven runs; `calc` with four
+pinned values):
+
+| Path | Result |
+| --- | --- |
+| `run --code` from a local store | 102 ms |
+| `run --program` (Reference) | 101 ms |
+| Clean `flick run --target vm --vm-tier reference` | 327 ms |
+| Image size, plain build / with `--store` | 36,020 B / 38,897 B |
+| Node B with records only: cold through the remote / warm / remote down | 63 GET, 58,388 B, 168 ms / none, 99 ms / runs, 100 ms |
+
+**Compatibility.** Program roots of projects whose entry modules export
+values with closed code change, since those values are now entry points;
+older roots still restore. Builds without `--store` emit the same images.
+The model and Lean describe no store or loader, so they are unaffected.
+
+```sh
+export FLICK_STD_PATH="$PWD/packages/std"
+cargo test --locked -p flick --test cli -- vm_pinned::code
+cargo test --locked -p flick --bin flick -- vm::literal
+```
+
 ## Module manifests (CACI-08.1, v1)
 
 A module manifest binds the source names of one checked module to the typed

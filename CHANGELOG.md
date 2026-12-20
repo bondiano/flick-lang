@@ -36,6 +36,12 @@ break programs.
   that finds an object damaged moves it to `cas/v1/quarantine`, where it is
   kept for a week, and fails with `FLICK-P012`, which now says to build again
   with `--store`.
+- **Pinned code by hash.** `flick build --target vm --store` also pins each
+  value an entry's module exports that has closed code and prints its
+  `<group>:<member>` reference. `flick run --target vm --store <dir> --code
+  <ref> -- <args>` loads that code into a fresh VM from the store alone and
+  calls it with Flick literals, after its whole closure resolves and the image
+  keeps the contract its program pins; an old reference keeps its old code.
 - **Remote content store.** `FLICK_STORE_REMOTE_POLICY` names an operator's
   JSON file with an HTTPS `endpoint`, a `namespace`, the object kinds to
   `upload` (none by default) and an optional `token_env`. Pinned VM programs
