@@ -33,7 +33,7 @@ pub fn engine(cache_dir: Option<&Path>) -> Result<Engine, String> {
 
 /// Runs `call`, which enters a component, on a thread of its own with room
 /// for the Wasm stack the engine allows, whatever stack the caller has.
-pub(crate) fn on_call_stack<T: Send>(call: impl FnOnce() -> T + Send) -> T {
+pub fn on_call_stack<T: Send>(call: impl FnOnce() -> T + Send) -> T {
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(CALL_STACK)
