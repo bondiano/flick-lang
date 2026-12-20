@@ -70,9 +70,7 @@ foreign effect run_fold from "flick:Stream" "flickRunFoldEffect"
 
 /// Deprecated alias for `Stream.run_fold`.
 run_fold_effect : z -> (z -> a ->{r2; e2} z)^c -> ((Stream r e a)^c ->{r + r2; e + e2} z)^c
-foreign effect run_fold_effect from "flick:Stream" "flickRunFoldEffect"
-  arity 2
-  retention call
+let run_fold_effect = run_fold
 
 /// Runs `f` on each element.
 run_for_each : (a ->{r2; e2} x)^c -> (Stream r e a)^c ->{r + r2; e + e2} Unit

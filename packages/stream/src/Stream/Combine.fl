@@ -427,6 +427,7 @@ partition_effect :
   Filter.FilterEffect r2 e2 a p f ->
   (Stream r e a)^c ->{Scope s | r + r2}
   ((Stream none (e + e2) p)^{s}, (Stream none (e + e2) f)^{s})
+// stays a foreign binding: an alias cannot state `retention owner`
 foreign effect partition_effect from "flick:Stream" "partitionEffect"
   arity 1
   retention owner
