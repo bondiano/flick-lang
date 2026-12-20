@@ -56,6 +56,8 @@ pub(super) struct Data {
     pub cgo: bool,
     /// Build artifact kind (`app` or `library`).
     pub kind: BuildKind,
+    /// Emit Go source files without running `go build`.
+    pub sources_only: bool,
     /// Module selected for `inspect --emit output`.
     pub inspect_module: Option<String>,
     /// Third-party Go modules declared via `[target.go.dependencies]`.
@@ -177,6 +179,7 @@ impl Data {
             windows: parsed.windows,
             cgo: parsed.cgo,
             kind: parsed.kind,
+            sources_only: parsed.sources_only,
             inspect_module: parsed.inspect_module,
             go_deps,
             project_go_sum,
@@ -233,6 +236,7 @@ struct ParsedOptions {
     windows: bool,
     cgo: bool,
     kind: BuildKind,
+    sources_only: bool,
     inspect_module: Option<String>,
 }
 
@@ -241,6 +245,7 @@ fn options(request: &BuildRequest) -> Result<ParsedOptions, Vec<Diagnostic>> {
     let mut windows = None;
     let mut cgo = None;
     let mut kind = None;
+    let mut sources_only = None;
     let mut inspect_module = None;
     for option in &request.target.options {
         let duplicate = match option.key.as_str() {
@@ -281,6 +286,19 @@ fn options(request: &BuildRequest) -> Result<ParsedOptions, Vec<Diagnostic>> {
                 };
                 kind.replace(value).is_some()
             }
+            "option.sources-only" => {
+                let value = match option.value.as_str() {
+                    "true" => true,
+                    "false" => false,
+                    other => {
+                        return Err(failure(
+                            "P012",
+                            format!("invalid boolean `{other}` for option `sources-only`"),
+                        ));
+                    }
+                };
+                sources_only.replace(value).is_some()
+            }
             other => {
                 return Err(failure(
                     "P012",
@@ -300,6 +318,7 @@ fn options(request: &BuildRequest) -> Result<ParsedOptions, Vec<Diagnostic>> {
         windows: windows.unwrap_or(false),
         cgo: cgo.unwrap_or(false),
         kind: kind.unwrap_or(BuildKind::App),
+        sources_only: sources_only.unwrap_or(false),
         inspect_module,
     })
 }

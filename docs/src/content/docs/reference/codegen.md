@@ -903,6 +903,12 @@ project must also let the backend run it: `[tools]` `"flick/go" = ["go"]`
 in `flick.toml`, or `--allow-tool go` for a file built outside a project
 (`FLICK-P029` otherwise). It is built without cgo by default, so no C compiler is
 needed either; pass `--cgo` (or `[target.go] cgo = true`) to build with `CGO_ENABLED=1`.
+Pass `--sources-only` (or set `[target.go] sources-only = true`) to
+`flick build --target go` to emit the Go module sources without invoking
+`go build` or requiring `go` on `PATH` or in `[tools]`: apps write
+`go/<entry>/` (with `main.go`) without producing `flick-<entry>`, and
+libraries or standalone files without a `main` entry write every own module
+and its reached runtime files to `go/lib/` with `init.go` (`flickInit()`).
 
 ### Value ABI (`flick/go`)
 

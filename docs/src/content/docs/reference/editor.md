@@ -225,7 +225,8 @@ code --install-extension flick-<version>.vsix
 
 It starts `flick lsp --stdio`, taking `flick` from `PATH`; the `flick.path`
 setting names another binary. The extension carries the language client it
-needs, so nothing is installed beside it.
+needs, so nothing is installed beside it. It also registers light and dark
+file icons for `.fl` and `.fln` files with VS Code's active file icon theme.
 
 ### Proof goals
 
@@ -290,6 +291,21 @@ repository is private or no matching release exists. An invalid explicit
 path fails to start rather than silently falling back to another binary.
 `binary.arguments` replaces the default `["lsp", "--stdio"]`;
 `binary.env` overrides variables from the worktree's shell environment.
+
+The extension also provides the `Flick (Dark)` and `Flick (Light)` icon themes
+for `.fl`, `.fln`, `flick.toml`, `flick.lock`, and `.fvm` files while keeping
+`Zed (Default)` icons for every other file and folder. Choose them with
+`icon theme selector: toggle` or in `settings.json`:
+
+```json
+{
+  "icon_theme": {
+    "mode": "system",
+    "light": "Flick (Light)",
+    "dark": "Flick (Dark)"
+  }
+}
+```
 
 ## TypeScript projection
 

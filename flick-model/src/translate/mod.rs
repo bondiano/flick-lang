@@ -25,7 +25,10 @@ mod resumptions;
 pub mod types;
 mod unwrap;
 
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 use flick_core::ir::{self, ItemKind};
 use flick_core::types::{Dict, InstanceInfo, OpClass, default_method};
@@ -97,6 +100,7 @@ pub fn program_with_decls<'a>(
     for module in modules {
         let mut tr = Tr::with_local_schemes(&module.name, Some(&decls.local_schemes));
         tr.functions = Rc::clone(&functions);
+        tr.shared_loans = expr::shared_loans(module);
         for item in &module.items {
             tr.item(item, &mut program);
         }
@@ -139,6 +143,8 @@ struct Tr<'a> {
     pub(super) control_loops: Vec<String>,
     pub(super) pure_stage: bool,
     pub(super) pure_local_depth: usize,
+    /// The regions of the module's shared loans.
+    shared_loans: HashSet<String>,
 }
 
 impl<'a> Tr<'a> {
@@ -165,6 +171,7 @@ impl<'a> Tr<'a> {
             control_loops: Vec::new(),
             pure_stage: true,
             pure_local_depth: 0,
+            shared_loans: HashSet::new(),
         }
     }
 
