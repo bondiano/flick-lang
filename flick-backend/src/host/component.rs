@@ -315,10 +315,10 @@ impl WasmBackend {
         }
     }
 
-    fn command_call<T>(
+    fn command_call<T: Send>(
         &self,
         cancel: &Cancellation,
-        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
+        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T> + Send,
     ) -> Result<T, String> {
         let state = State::empty(self.budget, cancel)?;
         self.image.call(state, self.budget, cancel, call)
