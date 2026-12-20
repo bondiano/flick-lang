@@ -1,4 +1,4 @@
-import { closeArenas, ownedArena, ownedPlacedArena } from "@flick-lang/runtime/rt/arena-owner";
+import { closeArenas, ownedArena, ownedLease, ownedPlacedArena } from "@flick-lang/runtime/rt/arena-owner";
 // Lexical owners. Each `scope` has one: a child group of the fibers spawned
 // into it, the foreign work it waits for, and a native scope of resource
 // finalizers. Closing it is two-phase: admission ends, children are
@@ -6,7 +6,8 @@ import { closeArenas, ownedArena, ownedPlacedArena } from "@flick-lang/runtime/r
 // promises settle, and only then resource finalizers run, last first.
 // Arena storage remains available through all of them and is retired last.
 import { Cause, Context, Effect, Exit, Fiber, Scope } from "effect";
-import type { Arena } from "@flick-lang/runtime/core/Arena";
+import type { Arena, ArenaBuffer } from "@flick-lang/runtime/core/Arena";
+import type { BufferPool } from "@flick-lang/runtime/core/BufferPool";
 import type { Option } from "@flick-lang/runtime/core/data";
 
 import { type OwnerEvidence, withOwnerEvidence } from "./owner_evidence.ts";
@@ -231,6 +232,13 @@ export const arenaMakeIn = (code: number, bytes: number): Effect.Effect<Option<A
   Effect.map(Effect.service(CurrentOwner), (owner) => {
     if (owner === undefined) throw new Error("arena requires a scope owner");
     return ownedPlacedArena(owner, code, bytes);
+  });
+
+/** `BufferPool.acquire`: a lease held by the same owner until released. */
+export const bufferPoolAcquire = (pool: BufferPool): Effect.Effect<Option<ArenaBuffer>> =>
+  Effect.map(Effect.service(CurrentOwner), (owner) => {
+    if (owner === undefined) throw new Error("a lease requires a scope owner");
+    return ownedLease(owner, pool);
   });
 
 /** Resolve foreign identity only when a raw scoped operation activates it. */

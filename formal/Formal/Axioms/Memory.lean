@@ -41,6 +41,38 @@ model theorems in `Formal/Axioms/MemoryModel.lean`; imported by
 #guard_msgs in
 #print axioms Flick.MemoryMachine.ArenaBlock.write_read
 
+/-- info: 'Flick.MemoryMachine.ArenaBlock.reservePool_some' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.reservePool_some
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.poolAcquire_some' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.poolAcquire_some
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.poolAcquire_exhausted_free' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.poolAcquire_exhausted_free
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.poolRelease_twice' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.poolRelease_twice
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.release_then_acquire' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.release_then_acquire
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.reclaimHolder_once' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.reclaimHolder_once
+
+/-- info: 'Flick.MemoryMachine.ArenaBlock.reclaim_then_acquire' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.ArenaBlock.reclaim_then_acquire
+
+/-- info: 'Flick.MemoryMachine.State.reclaimLeases_holder' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms Flick.MemoryMachine.State.reclaimLeases_holder
+
 /-- info: 'Flick.MemoryMachine.write_after_close' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.MemoryMachine.write_after_close

@@ -271,8 +271,9 @@ fn effect_row_and_capture_subsumption() {
     );
 }
 
-#[test]
-fn polymorphic_effect_row_and_session_extra_interfaces() {
+/// A session whose project exports `App.Util.map_eff`, a `map` over one
+/// polymorphic service row `r`.
+fn map_eff_session() -> Session {
     let row_r = Type::Row(Row {
         entries: vec![],
         tail: Some(Box::new(Type::Var("r".into()))),
@@ -311,6 +312,12 @@ fn polymorphic_effect_row_and_session_extra_interfaces() {
 
     let mut session = Session::with_target("vm");
     session.set_extra_interfaces(vec![(proj, ModuleOrigin::Project)]);
+    session
+}
+
+#[test]
+fn polymorphic_effect_row_and_session_extra_interfaces() {
+    let mut session = map_eff_session();
 
     let matched = session
         .search(
@@ -351,5 +358,43 @@ fn polymorphic_effect_row_and_session_extra_interfaces() {
             .hits
             .iter()
             .any(|h| h.display_name == "App.Util.map_eff")
+    );
+}
+
+#[test]
+fn pure_query_matches_an_effect_polymorphic_function() {
+    let mut session = map_eff_session();
+
+    // A pure query instantiates the effect row to empty: an exact match.
+    let pure = session
+        .search("(a -> b) -> List a -> List b", SearchLimit::Default)
+        .expect("pure query");
+    let pure_hit = pure
+        .hits
+        .iter()
+        .find(|h| h.display_name == "App.Util.map_eff")
+        .unwrap_or_else(|| panic!("expected App.Util.map_eff in {:?}", pure.hits));
+    assert!(matches!(
+        pure_hit.match_kind,
+        SearchHitKind::Type(MatchDistance {
+            kind: MatchKind::Exact,
+            ..
+        })
+    ));
+
+    // An effectful callback makes the result effectful too, so a pure result does not match.
+    let hidden = session
+        .search(
+            "(Int ->{Console} String) -> List Int -> List String",
+            SearchLimit::Default,
+        )
+        .expect("effectful callback, pure result");
+    assert!(
+        !hidden
+            .hits
+            .iter()
+            .any(|h| h.display_name == "App.Util.map_eff"),
+        "an effectful callback should not match a pure result: {:?}",
+        hidden.hits
     );
 }

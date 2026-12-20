@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "b868812ba7069eb1"
+source_hash: "60a75df9f8fe1359"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -453,6 +453,74 @@ let default_and_explicit () = scope {
 типов: `flick check` принимает программу, потому что наличие места
 зависит от цели. Элементы хранятся в порядке little-endian, а блок
 начинается на границе 8 байт на каждой цели.
+
+### Пулы буферов
+
+`BufferPool` резервирует в арене с бюджетом фиксированный набор одинаковых
+буферов и одалживает каждый из них одной аренде за раз. Общими
+асинхронными ресурсами управляет `Pool`, и его поведение не меняется.
+
+- `BufferPool.make_in : Arena.Placed s m -> Arena.Layout a n -> Int -> a ->{State, Scope s} Result Arena.Failure (BufferPool.BufferPool s m n a)`
+  резервирует заданное число слотов одним запросом и заполняет каждый
+  значением заполнения. Запрос стоит записи слота для пула и, для каждого
+  слота, того, что `Arena.buffer_in` берёт за раскладку. Отклонённый запрос
+  ничего не меняет в арене, а пул без слотов — это `InvalidLayout`.
+- `BufferPool.acquire : Fiber.Outlives {s} t => BufferPool.BufferPool s m n a ->{State, Scope t} Result BufferPool.Exhausted (BufferPool.Lease t m n a)`
+  отдаёт свободный слот в аренду области `t`, не дожидаясь. Если заняты
+  все слоты, сразу возвращает `Exhausted`.
+- `BufferPool.release : BufferPool.Lease t m n a ->{State} Unit` возвращает
+  слот. Пул он не принимает, поэтому аренду нельзя вернуть не в тот пул.
+- `BufferPool.borrow : BufferPool.Lease t m n a -> Once (forall u. BufferPool.Slot u n a ->{mut u} b) ->{State} b`
+  одалживает элементы слота обратному вызову, как `borrow_owned` одалживает
+  ячейку. `BufferPool.read`, `write`, `fill` и `copy_out` работают со
+  `Slot` внутри него, а `BufferPool.capacity` чистая.
+- `BufferPool.slots` чистая. `BufferPool.free` считает свободные слоты и
+  требует `State`.
+
+`Lease` — это `linear type`, и аренду освобождают ровно один раз:
+отбросить её — `FLICK-T107`, использовать после освобождения —
+`FLICK-T106`. Ничто, что достигает слота, не покидает его обратный вызов
+(`FLICK-T134`), а сама аренда заморожена, пока одолжена (`FLICK-T135`).
+Аренда принадлежит области, которая её получила. Если эта область
+закрывается, не освободив аренду, при отмене или сбое, закрытие один раз
+возвращает слот, прежде чем закроются собственные арены области. Поскольку
+аренда линейна, область, которая её держит, не может выбросить ошибку или
+прерваться, пока аренда жива: вместо этого верните аренду в результате.
+
+Каждый слот заполняется один раз, при создании пула. Повторно полученный
+слот хранит элементы, оставленные прежним держателем: заполните его перед
+чтением, если это важно. Получение, освобождение и одалживание ничего не
+выделяют и не меняют бюджет.
+
+```flick
+# import Arena
+# import Buffer
+# import BufferPool
+#
+reuse : Unit ->{State} String
+let reuse () = scope {
+  match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
+  | (Ok source, Some limit) ->
+    match Arena.make_in source limit with
+    | Ok arena ->
+      let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
+      match BufferPool.make_in arena layout 1 0 with
+      | Ok pool ->
+        match BufferPool.acquire pool with
+        | Ok lease ->
+          BufferPool.borrow lease (BufferPool.fill 9 _)
+          let elements = BufferPool.borrow lease (BufferPool.copy_out _)
+          BufferPool.release lease
+          show elements ++ ", free " ++ show (BufferPool.free pool)
+        | Err BufferPool.Exhausted -> "exhausted"
+      | Err _ -> "no pool"
+    | Err _ -> "no block"
+  | _ -> "no allocator"
+}
+```
+
+Пулы работают на VM, в JavaScript и Go. Прямой Wasm отклоняет их с
+`FLICK-P012` при сборке, как и арены.
 
 ## Изменяемые ячейки, циклы и повторное использование на месте
 

@@ -210,9 +210,29 @@ pub enum ArenaIntrinsic {
     Elements,
     /// The largest power of two the buffer starts on, at most the block's.
     Alignment,
+    /// Arena, alignment times eight plus element code, elements per slot,
+    /// slots, fill: a buffer pool of all the slots, or None.
+    PoolMake,
+    /// The number of slots no lease holds.
+    PoolFree,
+    /// A free slot's buffer leased to the current owner, or None.
+    PoolAcquire,
+    /// Returns a leased slot's buffer to its pool.
+    PoolRelease,
 }
 
 impl ArenaIntrinsic {
+    /// The arena operation that runs a lent pool slot's storage operation.
+    pub fn from_storage(op: &StorageOp) -> Option<Self> {
+        Some(match op {
+            StorageOp::SlotLength => Self::Capacity,
+            StorageOp::SlotLoad { .. } => Self::Read,
+            StorageOp::SlotStore { .. } => Self::Write,
+            StorageOp::SlotToList { .. } => Self::Elements,
+            _ => return None,
+        })
+    }
+
     pub const fn arity(self) -> usize {
         match self {
             Self::Support
@@ -220,10 +240,13 @@ impl ArenaIntrinsic {
             | Self::Offset
             | Self::Capacity
             | Self::Elements
-            | Self::Alignment => 1,
+            | Self::Alignment
+            | Self::PoolFree
+            | Self::PoolAcquire
+            | Self::PoolRelease => 1,
             Self::MakeIn | Self::Place | Self::Read => 2,
             Self::Write => 3,
-            Self::BufferIn => 4,
+            Self::BufferIn | Self::PoolMake => 4,
         }
     }
 }
