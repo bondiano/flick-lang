@@ -506,6 +506,14 @@ prints, and `#guard_msgs` turns the difference into an error.
 #guard_msgs in
 #print axioms Flick.Ownership.shared_loan_allows_nested_shared_blocks_exclusive
 
+/-- info: 'Flick.Ownership.field_loan_freezes_binding' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.field_loan_freezes_binding
+
+/-- info: 'Flick.Ownership.shared_field_loan_keeps_binding_readable' depends on axioms: [propext] -/
+#guard_msgs in
+#print axioms Flick.Ownership.shared_field_loan_keeps_binding_readable
+
 /-- info: 'Flick.Ownership.loan_confined_excludes_handle' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms Flick.Ownership.loan_confined_excludes_handle

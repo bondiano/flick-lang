@@ -191,4 +191,5 @@ include!("tests/effects_patterns.rs");
 include!("tests/bounds_provenance.rs");
 include!("tests/func_ref.rs");
 
+mod field_loans;
 mod storage;
