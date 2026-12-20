@@ -22,6 +22,33 @@ use super::machine_try_fuse::ScalarTryTemplate;
 use super::opcode::{Immediate, Instr};
 use super::opt_scalar_handlers::ScalarTailTemplate;
 
+/// Checked string-indexing variant lowered into `Instr::StringCharCodeAtBranch`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "vm-plugins", derive(Serialize, Deserialize))]
+pub enum StringReadKind {
+    /// `String.char_code_at`: non-negative UTF-16 code unit (`Int`).
+    #[default]
+    CharCodeAt,
+    /// `String.code_point_at`: non-negative Unicode scalar/surrogate code point (`Int`).
+    CodePointAt,
+    /// `String.char_at`: non-negative single UTF-16 code-unit `String`.
+    CharAt,
+    /// `String.at`: signed (negative-from-end) single UTF-16 code-unit `String`.
+    At,
+}
+
+impl StringReadKind {
+    #[must_use]
+    pub const fn fusion_tag(self) -> &'static str {
+        match self {
+            Self::CharCodeAt => "str-char-code-at",
+            Self::CodePointAt => "str-code-point-at",
+            Self::CharAt => "str-char-at",
+            Self::At => "str-at",
+        }
+    }
+}
+
 /// Toggleable Engine bytecode preparation passes (`#981`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]

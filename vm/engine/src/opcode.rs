@@ -18,7 +18,7 @@ pub use super::opcode_types::{
     BitOp, CompiledFunction, CompiledHandlerOp, FunctionDebug, PoolEntry, PoolNodeKind, PoolVal,
     PreparedOp, SpecCaptureSource, SpecRecipe,
 };
-pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats};
+pub use super::opcode_types::{PrepareError, PrepareOpts, Prepared, PreparedStats, StringReadKind};
 
 /// Maximum argument count for in-place static tail-call frame reuse.
 pub const MAX_TAIL_ARGS: usize = 8;
@@ -679,12 +679,13 @@ pub enum Instr {
         some_pc: usize,
         none_pc: usize,
     },
-    /// Fused bounds-checked UTF-16 code-unit read and `Option` branch (`#2111`):
-    /// consumes `index` (`Int`) and `string` (`String`). When
-    /// `0 <= index < utf16_len`, writes the UTF-16 code unit (`Int`) into `dst`
-    /// (if `Some`) and jumps to `some_pc`; otherwise jumps to `none_pc` without
-    /// allocating.
+    /// Fused bounds-checked UTF-16 string-indexing read and `Option` branch
+    /// (`#2111`, `#2118`): consumes `index` (`Int`) and `string` (`String`).
+    /// When the resolved index is in range, optionally materializes the code
+    /// unit, code point, or one-unit string into `dst` (skipping allocation on
+    /// `dst: None`) and jumps to `some_pc`; otherwise jumps to `none_pc`.
     StringCharCodeAtBranch {
+        kind: StringReadKind,
         dst: Option<usize>,
         index: usize,
         string: usize,

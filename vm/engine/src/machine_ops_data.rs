@@ -365,9 +365,14 @@ impl Machine<'_, '_> {
 
     #[cfg_attr(not(target_arch = "wasm32"), inline)]
     #[cfg_attr(target_arch = "wasm32", inline(never))]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "hot fused string-read branch takes decoded opcode fields directly"
+    )]
     pub(super) fn exec_string_char_code_at_branch(
         &mut self,
         base: usize,
+        kind: super::opcode::StringReadKind,
         dst: Option<usize>,
         index: usize,
         string: usize,
@@ -382,8 +387,13 @@ impl Machine<'_, '_> {
                 return Err(err);
             }
         };
-        let found = match super::flat_string::string_char_code_at_unit(self.heap, idx_val, str_val)
-        {
+        let found = match super::flat_string::string_read_raw(
+            self.heap,
+            kind,
+            dst.is_some(),
+            idx_val,
+            str_val,
+        ) {
             Ok(found) => found,
             Err(err) => {
                 self.scratch.push(idx_val);
@@ -393,8 +403,16 @@ impl Machine<'_, '_> {
         };
         self.heap.drop_val(str_val)?;
         match (found, dst) {
-            (Some(code), Some(d)) => {
-                self.store_reg_at(base, d, FlatVal::from_int(code))?;
+            (Some(raw), Some(d)) => {
+                let val = match kind {
+                    super::opcode::StringReadKind::CharCodeAt
+                    | super::opcode::StringReadKind::CodePointAt => FlatVal::from_int(raw),
+                    super::opcode::StringReadKind::CharAt | super::opcode::StringReadKind::At => {
+                        let unit = u16::try_from(raw).expect("UTF-16 code unit fits u16");
+                        self.heap.alloc_utf16_unit(unit)?
+                    }
+                };
+                self.store_reg_at(base, d, val)?;
                 Ok(some_pc)
             }
             (Some(_), None) => Ok(some_pc),
@@ -412,13 +430,15 @@ impl Machine<'_, '_> {
                 none_pc,
             } => self.exec_list_get_branch(base, *dst, *index, *list, *some_pc, *none_pc),
             Instr::StringCharCodeAtBranch {
+                kind,
                 dst,
                 index,
                 string,
                 some_pc,
                 none_pc,
-            } => self
-                .exec_string_char_code_at_branch(base, *dst, *index, *string, *some_pc, *none_pc),
+            } => self.exec_string_char_code_at_branch(
+                base, *kind, *dst, *index, *string, *some_pc, *none_pc,
+            ),
             Instr::SeqNextBranch {
                 dst,
                 iterator,
