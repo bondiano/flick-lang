@@ -1,0 +1,119 @@
+// Callback loans of an `Owned` record that keep the owner and the view apart:
+// whatever the callback does with the view ends when it returns.
+module OwnedLoans exposing (..)
+
+type alias Counter = { id : Int; mut count : Int }
+
+type error Stop = Stop Int
+
+make_counter : Int ->{} Owned Counter
+let make_counter n = { id = n; count = 0 }
+
+bump_local : forall (s : Region). Local s Counter ->{mut s} Int
+let bump_local loc =
+  loc.count = loc.count + 1
+  loc.count
+
+new_local : Int ->{mut s} Local s Counter
+let new_local n = { id = n; count = 0 }
+
+// The owner sees what the callback wrote, after each of two loans in a row.
+update_then_read : Unit ->{} Int
+let update_then_read () =
+  let c = make_counter 1
+  let first =
+    borrow_owned c (fun loc ->
+      loc.count = 10
+      loc.count
+    )
+  let second = borrow_owned c bump_local
+  let seen =
+    borrow_read c (fun loc ->
+      let total = loc.id
+      total + first + second
+    )
+  ignore c
+  seen
+
+// The view passed on and aliased inside the callback: every alias dies with it.
+reborrowed_view : Unit ->{} Int
+let reborrowed_view () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      let alias = loc
+      let a = bump_local alias
+      let b = bump_local loc
+      a + b
+    )
+  ignore c
+  n
+
+// A closure over the view, called before the callback returns.
+local_reader : Unit ->{} Int
+let local_reader () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      let read = fun () -> loc.count
+      loc.count = 4
+      read () + read ()
+    )
+  ignore c
+  n
+
+// Shared loans of another owner, and of the same owner inside a shared loan.
+nested_reads : Unit ->{} Int
+let nested_reads () =
+  let c = make_counter 1
+  let d = make_counter 2
+  let n =
+    borrow_owned c (fun loc ->
+      loc.count = borrow_read d (_.id + 1)
+      loc.count
+    )
+  let m = borrow_read d (fun outer -> borrow_read d (outer.id + _.id))
+  ignore c
+  ignore d
+  n + m
+
+// A failure handled inside the callback, and a loop left with `break`.
+handled_inside : Unit ->{} Int
+let handled_inside () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      try
+        loc.count = 2
+        if loc.count > 1 then Fail.fail (Stop loc.count) else loc.count
+      with
+      | Stop k -> k + loc.count
+    )
+  let m =
+    borrow_owned c (fun loc ->
+      loop {
+        loc.count = loc.count + 1
+        if loc.count > 9 then break loc.count
+      }
+    )
+  ignore c
+  n + m
+
+// Fresh local state, stepped by a loop, inside a loan.
+local_state_inside : Unit ->{} Int
+let local_state_inside () =
+  let c = make_counter 1
+  let n =
+    borrow_owned c (fun loc ->
+      let extra = mut {
+        let t = new_local 3
+        loop {
+          t.count = t.count + 2
+          if t.count > 6 then break t.count
+        }
+      }
+      loc.count = loc.count + extra
+      loc.count
+    )
+  ignore c
+  n

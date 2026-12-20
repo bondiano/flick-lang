@@ -66,19 +66,26 @@ impl Checker<'_> {
         let mut total_assigns = 0usize;
         let mut punned_count = 0usize;
         let mut field_evidence = false;
+        let mut labels: Vec<&str> = Vec::with_capacity(stmts.len());
         for stmt in &stmts {
             let Some((label, value)) = braced_record_entry(stmt) else {
                 return BracedBranch::Statements;
             };
+            // A record cannot repeat a label, so `{ n = 1; n }` updates `n`
+            // and then yields it.
+            let label_text = label.text(self.text);
+            if labels.contains(&label_text) {
+                return BracedBranch::Statements;
+            }
+            labels.push(label_text);
             if stmt.kind == K::NameExpr {
                 punned_count += 1;
                 field_evidence = true;
                 continue;
             }
             total_assigns += 1;
-            let name = label.text(self.text);
-            let itself = || self.text_of(value) == name;
-            match self.cx.locals.iter().rev().find(|l| l.name == name) {
+            let itself = || self.text_of(value) == label_text;
+            match self.cx.locals.iter().rev().find(|l| l.name == label_text) {
                 Some(local) if local.binding == Binding::Mut => mut_assigns += 1,
                 Some(local) => field_evidence |= local.binding == Binding::Other || itself(),
                 None => field_evidence = true,
@@ -312,6 +319,19 @@ let signed n =
   }
   (sign, size)
 "#;
+        let errs = errors(src);
+        assert!(errs.is_empty(), "{errs:#?}");
+    }
+
+    #[test]
+    fn a_branch_that_updates_a_variable_and_then_names_it_is_a_block() {
+        let src = r"module App.UpdateThenYield exposing (..)
+pick : Bool -> Int
+let pick flag =
+  let mut n = 0
+  let chosen = if flag then { n = 1; n } else { n = 2; n }
+  chosen
+";
         let errs = errors(src);
         assert!(errs.is_empty(), "{errs:#?}");
     }

@@ -549,3 +549,6 @@ mod tests {
         assert_eq!(vm_only[0].new_text, "backend vm");
     }
 }
+
+#[cfg(test)]
+mod icon_theme_tests;

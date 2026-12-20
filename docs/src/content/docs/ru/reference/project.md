@@ -1,6 +1,6 @@
 ---
 title: "Проект"
-source_hash: "497fab1095491a50"
+source_hash: "f50dff8bb730f2ca"
 ---
 
 Проект — каталог с `flick.toml` (см. [CLI компилятора](../cli/)).
@@ -117,6 +117,7 @@ max-params = 4
 | `target.js.ui` | спецификатор модуля, который рисует и монтирует представления вместо React (экспортирует все имена, которые `Ui` и `Action` берут из `@flick-lang/effect-ts/ui` и `@flick-lang/effect-ts/ui/react`; относительный путь — от корня проекта) | React |
 | `target.go.cgo` | логическое значение; включить cgo (`CGO_ENABLED=1`) при сборке исполняемых файлов Go | `false` |
 | `target.go.kind` | `"app"` или `"library"` (режим `"library"` объявлен, но пока отклоняется `flick/go` с `FLICK-P012`) | `"app"` |
+| `target.go.sources-only` | логическое значение; при `flick build` записывать исходный код Go в `go/<entry>/` (или `go/lib/`, если нет точки входа `main`) без запуска `go build` и без `go` в `[tools]` | `false` |
 | `target.vm.tier` | `"reference"` или `"engine"`; уровень исполнения ВМ (`"engine"` исполняет проверенный регистровый байткод и используется по умолчанию в `flick run`, `flick test` и `flick build --target vm --exe`; `"reference"` выбирает оракул Эталон, исполняемую спецификацию, на которой всегда работает `flick repl`); значение, бывшее до переименования (`"0"`, `"tier0"`, `"1"`, `"tier1"`, `"2"`, `"tier2"`), завершается ошибкой `FLICK-P058` с названием замены; переопределяется флагом `--vm-tier` / `--tier` | `"engine"` |
 | `target.vm.native` | логическое значение; исполняет ли Движок ещё и нативный код (циклы и чистые регионы, скомпилированные Cranelift); Эталон его не учитывает; переопределяется флагом `--native on\|off` | `true` с `native-regions`, иначе `false` |
 | `target.vm.exe` | логическое значение; собирать для каждого входа `flick build --target vm` самодостаточный исполняемый файл Quickbin (`flick-<entry>`) на базе рантайма `flick-vm` | `false` |

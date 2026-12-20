@@ -25,6 +25,7 @@ mod bigint;
 mod call;
 mod closures;
 mod compile;
+mod const_inline;
 mod cost;
 mod decide;
 mod decide_place;
@@ -119,6 +120,7 @@ mod single_fiber;
 mod slot_ops;
 mod slot_opt_derive;
 mod slot_opt_ops;
+mod sources;
 mod stmt;
 mod storage;
 mod stream_fuse;
@@ -150,6 +152,7 @@ pub use runtime::{
 };
 pub(crate) use scalar_ops::is_scalar_method_head;
 pub use shape::Types;
+pub use sources::{go_sources, go_sources_release};
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};

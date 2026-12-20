@@ -108,8 +108,29 @@ mod tests {
     }
 
     #[test]
+    fn format_fln_preserves_char_literals_and_comments() {
+        let input = "{\n  letter = 'a'\n  quote  = '\"' // comment after quote char\n  esc    = '\\n'\n  emoji  = '\\u{1F680}'\n  pair   = (\n    1, // first\n    2, // second\n  )\n}\n";
+        let formatted = format_fln(FileId::default(), "chars.fln", input).expect("valid fln");
+        for snippet in [
+            "letter = 'a'",
+            "quote = '\"' // comment after quote char",
+            "esc = '\\n'",
+            "emoji = '\\u{1F680}'",
+            "1, // first",
+            "2, // second",
+        ] {
+            assert!(
+                formatted.contains(snippet),
+                "expected `{snippet}` in:\n{formatted}"
+            );
+        }
+        let again = format_fln(FileId::default(), "chars.fln", &formatted).expect("idempotent");
+        assert_eq!(again, formatted);
+    }
+
+    #[test]
     fn format_fln_reports_syntax_errors_with_s007() {
-        for bad in ["{ a = [ }", "{ x = 1e9999 }"] {
+        for bad in ["{ a = [ }", "{ x = 1e9999 }", "{ x = 1e50f32 }"] {
             let errs = format_fln(FileId::default(), "bad.fln", bad).expect_err("invalid fln");
             assert!(!errs.is_empty(), "{bad}");
             assert!(

@@ -347,6 +347,91 @@ fn emit_shared_entry(
     Some(output)
 }
 
+pub(super) fn emit_library_sources(
+    request: &BuildRequest,
+    data: &mut Data,
+    (is_own, inline_stats): (&[bool], &BTreeMap<String, ModuleInlineStats>),
+    paths: &BTreeMap<String, String>,
+    unsupported: &mut Vec<Unsupported>,
+) -> Option<Output> {
+    if request.target.profile == Profile::Release {
+        let config = SpecializeConfig::default();
+        let roots = {
+            let (own, _) = split_module_refs(&data.program.modules, is_own);
+            specialize::own_roots(&own)
+        };
+        let stats = match specialize::specialize_in_place_with_templates(
+            &mut data.program.modules,
+            is_own,
+            &data.program.lang,
+            &roots,
+            &config,
+            Some(&data.templates),
+        ) {
+            Ok(s) => s,
+            Err(u) => {
+                unsupported.push(u);
+                return None;
+            }
+        };
+        let out = {
+            let lang = Known::of(&data.program.lang);
+            let lines: Vec<&[u32]> = data.lines.iter().map(Vec::as_slice).collect();
+            let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
+            let (own, builtins) = split_module_refs(&data.program.modules, is_own);
+            let out = codegen::go_sources_release(&Input {
+                own: &own,
+                builtins: &builtins,
+                entry: "",
+                suites: &[],
+                test: false,
+                paths,
+                lines: &lines,
+                sources: &sources,
+                foreign: &data.foreign,
+                bindings: &data.bindings,
+                lang: &lang,
+            });
+            if let Some(st) = stats
+                && let Err(u) = specialize::finish_report(&out, st, &config, &own, &roots)
+            {
+                unsupported.push(u);
+            }
+            check_inline_size_report(&out, &own, inline_stats);
+            out
+        };
+        data.program.modules = Vec::new();
+        data.program.files = Vec::new();
+        data.lines = Vec::new();
+        data.sources = Vec::new();
+        data.facts.clear();
+        data.foreign.clear();
+        unsupported.extend(out.diagnostics.iter().cloned());
+        Some(out)
+    } else {
+        let lang = Known::of(&data.program.lang);
+        let lines: Vec<&[u32]> = data.lines.iter().map(Vec::as_slice).collect();
+        let sources: Vec<&str> = data.sources.iter().map(String::as_str).collect();
+        let (own, builtins) = split_module_refs(&data.program.modules, is_own);
+        let out = codegen::go_sources(&Input {
+            own: &own,
+            builtins: &builtins,
+            entry: "",
+            suites: &[],
+            test: false,
+            paths,
+            lines: &lines,
+            sources: &sources,
+            foreign: &data.foreign,
+            bindings: &data.bindings,
+            lang: &lang,
+        });
+        check_inline_size_report(&out, &own, inline_stats);
+        unsupported.extend(out.diagnostics.iter().cloned());
+        Some(out)
+    }
+}
+
 fn check_inline_size_report(
     output: &Output,
     own: &[&Module],

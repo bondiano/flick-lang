@@ -45,8 +45,9 @@ no `node_modules` and no other npm package.
 - **Flick: Interrupt** (`flick.repl.interrupt`) interrupts an active REPL evaluation without stopping the session.
 - **Flick: Restart** (`flick.repl.restart`) restarts the REPL session, restoring declarations and clearing stale inline results and diagnostics.
 
-Files ending in `.fl` are recognized as Flick, with spaces-only indentation,
-and are formatted by the server on save.
+Files ending in `.fl` and `.fln` are recognized as Flick and Flick Notation,
+carry light and dark file icons, use spaces-only indentation, and are formatted
+by the server on save.
 
 ## Development
 

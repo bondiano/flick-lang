@@ -262,6 +262,7 @@ impl<'c> Checker<'c> {
         if let Some((call_range, region_name, exclusive)) = self.cx.regions.pending_borrow.take() {
             if let Some((_, Type::Skolem(id))) = skolems.first() {
                 self.typing.borrow_regions.insert(*id, region_name.clone());
+                self.open_loan(*id, &region_name);
             }
             self.typing
                 .storage_borrows
@@ -872,6 +873,7 @@ impl<'c> Checker<'c> {
             None => self.open_stage(),
         };
         stage.storage.infer = inferred;
+        self.loan_stage(node, &mut stage);
         if let Some(provide_base) = self.cx.regions.immediate_provide.take() {
             stage.provides = provide_base;
         }
@@ -1014,16 +1016,19 @@ impl<'c> Checker<'c> {
             if let Some((j, meta)) = unknown
                 && *j == i
             {
-                // a number literal's variable stands for a number only; any
-                // other failure is the closure's captures, which `close_over`
-                // reports
+                // a number literal's variable stands for a number only; a
+                // loan's region is reported here; any other failure is the
+                // closure's captures, which `close_over` reports
                 let meta = meta.clone();
                 let numeric = self
                     .store
                     .resolve(&meta)
                     .inference_meta_root()
                     .is_some_and(|m| self.store.is_numeric(m));
-                if self.unify(&meta, &ty).is_err() && numeric {
+                if let Err(mismatch) = self.unify(&meta, &ty)
+                    && !self.closure_loan_escape(&mismatch, span)
+                    && numeric
+                {
                     let shown = self.show(&meta);
                     self.error(
                         codes::T003,
