@@ -258,3 +258,78 @@ test("with IndexedDB unavailable, the REPL still evaluates phrases and shows the
     await blockedContext.close();
   }
 });
+
+test("a shared source pane and its watches open unsaved and run nothing until Save and Run", async ({ page, browser }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/repl/");
+  await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
+
+  await page.locator("#fr-source-toggle").click();
+  const source = page.locator("#fr-source-cm .cm-content");
+  await expect(source).toBeVisible({ timeout: 15_000 });
+  await source.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("module Scratch exposing (..)\n\nprice : Int -> Int\nlet price n = n * 2\n");
+  await page.locator("#fr-source-save-btn").click();
+  await expect(page.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 20_000 });
+
+  await submitPhrase(page, "1 + 1");
+  await expect(page.locator(".fr-cell").nth(0)).toContainText("2 : Int", { timeout: 20_000 });
+  await submitPhrase(page, "import Scratch");
+  await expect(page.locator(".fr-cell").nth(1)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+  await submitPhrase(page, "Scratch.price 21");
+  await expect(page.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+  await submitPhrase(page, ":watch Scratch.price 2");
+  await expect(page.locator("#fr-watch-list .fr-watch")).toHaveText("#1 Scratch.price 2 = 4 : Int (rev 1)", {
+    timeout: 20_000,
+  });
+
+  await page.locator("#fr-share-btn").click();
+  await expect.poll(() => new URL(page.url()).hash.startsWith("#session="), { timeout: 10_000 }).toBe(true);
+  const sharedUrl = page.url();
+
+  const fresh = await browser.newContext();
+  try {
+    const recipient = await fresh.newPage();
+    await recipient.setViewportSize({ width: 1440, height: 900 });
+    await recipient.goto(sharedUrl);
+    await expect(recipient.locator(".fr-status")).toContainText("Shared session loaded", { timeout: 60_000 });
+
+    // the pane and its watch are back, but nothing in them was checked or computed
+    await expect(recipient.locator("#fr-source-cm .cm-content")).toContainText("let price n = n * 2", {
+      timeout: 15_000,
+    });
+    await expect(recipient.locator("#fr-source-revision")).toContainText("not saved yet");
+    const watch = recipient.locator("#fr-watch-list .fr-watch");
+    await expect(watch).toHaveText("#1 Scratch.price 2 (not calculated until Save)");
+
+    // a phrase before the first use of Scratch replays; from that one on they wait
+    await expect(recipient.locator(".fr-cell").nth(0)).toContainText("2 : Int");
+    for (const index of [1, 2]) {
+      const cell = recipient.locator(".fr-cell").nth(index);
+      await expect(cell).toContainText("save it in the Source pane");
+      await expect(cell.getByRole("button", { name: "Run", exact: true })).toBeVisible();
+    }
+    await expect(recipient.locator(".fr-cell").nth(2)).not.toContainText("42 : Int");
+
+    await recipient.locator("#fr-source-save-btn").click();
+    await expect(recipient.locator("#fr-source-revision")).toContainText("rev 1", { timeout: 20_000 });
+    await expect(watch).toHaveText("#1 Scratch.price 2 = 4 : Int (rev 1)", { timeout: 20_000 });
+    for (const index of [1, 2]) {
+      await recipient.locator(".fr-cell").nth(index).getByRole("button", { name: "Run", exact: true }).click();
+      await expect(recipient.locator(".fr-cell").nth(index)).not.toHaveClass(/fr-cell-err/, { timeout: 20_000 });
+    }
+    await expect(recipient.locator(".fr-cell").nth(2)).toContainText("42 : Int", { timeout: 20_000 });
+
+    // a reload brings the pane and its watch back unsaved, as a link does
+    await recipient.goto(sharedUrl.split("#")[0] ?? sharedUrl);
+    await expect(recipient.locator(".fr-status")).not.toContainText("Loading", { timeout: 60_000 });
+    await expect(recipient.locator("#fr-source-cm .cm-content")).toContainText("let price n = n * 2", {
+      timeout: 15_000,
+    });
+    await expect(recipient.locator("#fr-source-revision")).toContainText("not saved yet");
+    await expect(watch).toHaveText("#1 Scratch.price 2 (not calculated until Save)");
+  } finally {
+    await fresh.close();
+  }
+});

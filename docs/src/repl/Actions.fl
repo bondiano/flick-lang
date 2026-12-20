@@ -2,6 +2,8 @@ module Actions exposing (
   update,
   report,
   boot,
+  save_session,
+  append_cell,
   sync_from_editor,
   set_pending,
   submit_pending,
@@ -77,6 +79,7 @@ import Bridge exposing (
 )
 import JsError exposing (JsError(..))
 import PeerIO
+import Watches
 import State exposing (
   Backend(..),
   BootRestore,
@@ -195,7 +198,9 @@ let save_session model =
   let cur = Atom.current model
   if cur.peer.role == "local" && (PeerIO.peer_status ()).role == "local" then
     let ok =
-      try persist_autosave cur.cells cur.history with
+      try
+        persist_autosave cur.cells cur.history (Watches.pane_text cur) (List.map .expr cur.watches)
+      with
       | JsError _ -> false
     update model ({ ..._; storage_available = ok })
 
@@ -241,6 +246,7 @@ let boot model =
         load_error = ""
       })
       if not (List.is_empty res.cells) then scroll_transcript ()
+      Watches.restore_pane model res.source res.watches
     if not invited then ignore (focus_editor ())
   with
   | JsError err -> update model ({ ..._; loading = false; load_error = err.message })
@@ -904,13 +910,14 @@ let is_shareable_cell cell =
   let is_session_cmd = String.starts_with ":handle" trimmed || String.starts_with ":provide" trimmed
   List.contains cell.output.tag shareable_tags && (not is_colon || is_session_cmd) && trimmed != ""
 
-share_session : Atom.Writable Model ->{Atom.Write, Async} Unit
+share_session : Atom.Writable Model ->{IO, Atom.Write, Async} Unit
 let share_session model =
   let m = Atom.current model
   if not m.loading && not m.running then
     let phrases = List.map .input (List.filter is_shareable_cell m.cells)
+    let watches = List.map .expr m.watches
     let status =
-      try share_session_link (backend_name m.backend) phrases with
+      try share_session_link (backend_name m.backend) phrases (Watches.pane_text m) watches with
       | JsError _ -> "unavailable"
     let note =
       match status with
@@ -980,6 +987,9 @@ let web_repl_commands = [
   ":provide",
   ":image",
   ":rerun",
+  ":watch",
+  ":watches",
+  ":unwatch",
   ":break",
   ":breaks",
   ":delete",
@@ -1161,6 +1171,7 @@ let dispatch_query_or_tool model locale trimmed (cmd, rest) =
       | ":time" -> run_time model locale trimmed rest
       | ":image" -> run_image model locale trimmed rest
       | ":rerun" -> run_rerun model locale trimmed rest
+      | ":watch" | ":watches" | ":unwatch" -> run_watch_command model locale trimmed (cmd, rest)
       | ":break"
         | ":breaks"
         | ":delete"
@@ -1174,6 +1185,36 @@ let dispatch_query_or_tool model locale trimmed (cmd, rest) =
         | ":abort" ->
         run_debug model trimmed
       | _ -> report_unknown_command model locale trimmed cmd
+
+/// `:watch <expr>` pins an expression over the source pane's accepted
+/// module, `:watches` lists the watches and `:unwatch <id>` drops one.
+run_watch_command :
+  Atom.Writable Model -> Locale -> String -> (String, String) ->{IO, Atom.Write, Async} Unit
+let run_watch_command model locale trimmed (cmd, rest) =
+  let arg = String.trim rest
+  let shown text = append_cell model trimmed (info_output "watches" text)
+  let usage text = append_cell model trimmed (info_output "fault" text)
+  match cmd with
+  | ":watches" -> shown (Watches.watches_text locale (Atom.current model).watches)
+  | ":watch" ->
+    if arg == "" then
+      usage (tr locale "usage: :watch <expr>" "использование: :watch <выражение>")
+    else
+      match Watches.add_watch model arg with
+      | Ok line ->
+        shown line
+        save_session model
+      | Err message -> usage message
+  | _ ->
+    let digits = if String.starts_with "#" arg then String.slice 1 (String.length arg) arg else arg
+    match Int.parse digits with
+    | None -> usage (tr locale "usage: :unwatch <id>" "использование: :unwatch <номер>")
+    | Some id ->
+      if Watches.remove_watch model id then
+        shown (tr locale ("removed watch #" ++ digits) ("наблюдение #" ++ digits ++ " удалено"))
+        save_session model
+      else
+        usage (tr locale ("no watch #" ++ digits) ("нет наблюдения #" ++ digits))
 
 dispatch_colon_command : Atom.Writable Model -> Model -> String ->{IO, Atom.Write, Async} Unit
 let dispatch_colon_command model m trimmed =
@@ -1442,6 +1483,13 @@ let reset_session model =
       live_stderr = ""
       storage_available = storage_ok
       status_note = tr m.locale "Session reset" "Сессия сброшена"
+      // the fresh session has no accepted source: the pane keeps only its text
+      source_revision = 0
+      source_diagnostics = []
+      source_note = ""
+      source_report = ""
+      watches = []
+      next_watch = 1
     })
     PeerIO.clear_transcript ()
   with
