@@ -51,6 +51,9 @@ pub struct TypeDef {
     /// Declared ownership modifier (`linear` or `affine`) removing `Dup`/`Discard`.
     #[serde(default, skip_serializing_if = "Ownership::is_unrestricted")]
     pub ownership: Ownership,
+    /// The storage capabilities an opaque type publishes to its importers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<CapabilityContract>,
 }
 
 /// How typing reads a type with `@native when …`: as the type without
@@ -79,6 +82,7 @@ impl TypeDef {
             stores: false,
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
+            capabilities: Vec::new(),
         }
     }
 
@@ -91,6 +95,17 @@ impl TypeDef {
             &self.form
         }
     }
+}
+
+/// A storage capability a type publishes: its class holds for an application
+/// of the type when each listed argument has the class listed with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CapabilityContract {
+    /// The class's lang item: `send`, `share` or `deep_immutable`.
+    pub class: String,
+    /// The class each argument needs, by the index of its parameter.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub when: Vec<(usize, String)>,
 }
 
 fn all_unrestricted(items: &[Ownership]) -> bool {

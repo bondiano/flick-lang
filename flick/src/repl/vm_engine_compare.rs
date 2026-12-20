@@ -21,7 +21,6 @@ use super::output::{accelerate_list_range, format_repl_value, map_vm_outcome};
 use super::recovery::{CommittedPhrase, build_cached_binders};
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
-use crate::vm::lower;
 
 /// Owned execution metadata extracted from [`Accepted`] so `Session` borrows end
 /// before checking lost bindings or driving `ReplHost`.
@@ -96,7 +95,7 @@ impl VmReplEngine {
         if let Some(show_name) = show_entry.as_ref() {
             lower_entries.push(show_name.clone());
         }
-        let mut lowered = match lower::lower(&plan.compilation, &lower_entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &lower_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -152,7 +151,7 @@ impl VmReplEngine {
         if self.host.debugging() {
             return self.eval_debugged_declarations(plan, decl_kind, input, interrupt);
         }
-        let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &plan.decl_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -278,7 +277,7 @@ impl VmReplEngine {
         let mut lower_entries = Vec::with_capacity(1 + binder_entries.len());
         lower_entries.push(rhs_entry.clone());
         lower_entries.extend(binder_entries.iter().cloned());
-        let mut lowered = match lower::lower(compilation, &lower_entries, false) {
+        let mut lowered = match self.lower_phrase(compilation, &lower_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();
@@ -414,7 +413,7 @@ impl VmReplEngine {
                 .record_decl(plan.module, source.to_owned());
             return Ok(true);
         }
-        let mut lowered = match lower::lower(&plan.compilation, &plan.decl_entries, false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, &plan.decl_entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();

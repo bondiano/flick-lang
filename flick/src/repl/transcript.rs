@@ -5,10 +5,15 @@
 //! `-- command:` and `-- failed:` sections. Version 2, which `:stash` writes,
 //! adds `-- file: <path>` (a file of the temporary project), `-- edit: <path>`
 //! (replace a file between steps) and `-- expect` lines checked after the
-//! phrase or command they follow.
+//! phrase or command they follow. Before the first step, `-- store: <dir>`,
+//! `-- code: <group>:<member>` and `-- capabilities: <preset>` pin the code
+//! and sandbox the session runs on (`#1538`); older readers skip them as
+//! comments.
 
 use std::mem;
 use std::path::{Component, Path, PathBuf};
+
+use flick_core::ir::identity::parse_code;
 
 pub(crate) const STASH_HEADER: &str = "-- flick-repl-stash v2";
 const STASH_HEADER_V1: &str = "-- flick-repl-stash v1";
@@ -18,7 +23,22 @@ const STASH_HEADER_V1: &str = "-- flick-repl-stash v1";
 pub(crate) struct Transcript {
     pub files: Vec<ProjectFile>,
     pub steps: Vec<Step>,
+    pub pins: Pins,
 }
+
+/// The pinned code and sandbox a transcript's session runs on.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Pins {
+    /// The `-- store:` directory as written, relative to the transcript.
+    pub store: Option<PathBuf>,
+    /// Each `-- code:` reference with its line.
+    pub codes: Vec<(usize, String)>,
+    /// The `-- capabilities:` preset: `all`, `pure` or `untrusted`.
+    pub capabilities: Option<String>,
+}
+
+/// The sandbox presets of `--capabilities`.
+pub(crate) const CAPABILITY_PRESETS: [&str; 3] = ["all", "pure", "untrusted"];
 
 /// One `-- file:` or `-- edit:` section; `line` is its 1-based header line.
 #[derive(Debug, PartialEq, Eq)]
@@ -167,6 +187,9 @@ pub(crate) fn is_directive(line: &str) -> bool {
         || section_header(0, trimmed).is_some()
         || trimmed.starts_with("-- file:")
         || trimmed.starts_with("-- edit:")
+        || trimmed.starts_with("-- store:")
+        || trimmed.starts_with("-- code:")
+        || trimmed.starts_with("-- capabilities:")
         || trimmed == "-- expect"
         || trimmed.starts_with("-- expect ")
 }
@@ -260,6 +283,11 @@ impl Parser<'_> {
                 return Ok(());
             }
             if self.v2 {
+                for key in ["store", "code", "capabilities"] {
+                    if let Some(rest) = trimmed.strip_prefix(&format!("-- {key}:")) {
+                        return self.pin(number, key, rest.trim());
+                    }
+                }
                 if let Some(rest) = trimmed.strip_prefix("-- file:") {
                     return self.start_file(number, rest, false);
                 }
@@ -308,6 +336,47 @@ impl Parser<'_> {
         self.flush();
         self.expect_target = None;
         self.section = section;
+    }
+
+    fn pin(&mut self, line: usize, key: &str, value: &str) -> Result<(), ParseError> {
+        self.start(Section::None);
+        if !self.out.steps.is_empty() {
+            return Err(error(
+                line,
+                format!("`-- {key}:` after the first step; it applies to the whole session"),
+            ));
+        }
+        if value.is_empty() {
+            return Err(error(line, format!("`-- {key}:` needs a value")));
+        }
+        let pins = &mut self.out.pins;
+        let twice = match key {
+            "store" => pins.store.replace(PathBuf::from(value)).is_some(),
+            "capabilities" if !CAPABILITY_PRESETS.contains(&value) => {
+                return Err(error(
+                    line,
+                    format!("unknown capabilities `{value}`; use `all`, `pure` or `untrusted`"),
+                ));
+            }
+            "capabilities" => pins.capabilities.replace(value.to_owned()).is_some(),
+            _ if parse_code(value).is_none() => {
+                return Err(error(
+                    line,
+                    format!(
+                        "`{value}` is no code reference: a group's 72 hexadecimal digits, `:` and a member"
+                    ),
+                ));
+            }
+            _ if pins.codes.iter().any(|(_, code)| code == value) => true,
+            _ => {
+                pins.codes.push((line, value.to_owned()));
+                false
+            }
+        };
+        if twice {
+            return Err(error(line, format!("`-- {key}:` is given twice")));
+        }
+        Ok(())
     }
 
     fn start_file(&mut self, line: usize, raw: &str, edit: bool) -> Result<(), ParseError> {

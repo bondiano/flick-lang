@@ -73,10 +73,23 @@ test("native declarations resolve a primitive String re-export", async () => {
   assert.equal(await evaluateExercise({ export: "length", argument_types: ["string"], return_type: "number", output: "5" }, nativeOperations(dir)), "passed");
 });
 
-test("running exercise fixtures pass the same evaluator with the native rt emitter", async () => {
+test("an export that runs is declared as an Effect by both emitters", async () => {
+  // `->{State}` is the sealed row an export needs to run; no exercise's export needs one
+  const source = "module Main exposing (main, letters)\nimport Host\nimport Platform\nimport Ref\nletters : String ->{State} Int\nlet letters text =\n  let seen = Ref.make 0\n  Ref.set seen (String.length text)\n  Ref.get seen\nmain : Unit ->{Host.Console, State} Unit\nlet main () = Platform.stdout_line (show (letters \"Flick\"))\n";
+  const rules = { export: "letters", argument_types: ["string"], return_type: "number", output: "5" };
+  for (const rt of [false, true]) {
+    const dir = path.join(repo, "target/tmp/docs-lesson-runs", rt ? "rt" : "effect");
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "Main.fl"), source);
+    assert.equal(await evaluateExercise({ ...rules, runs: true }, nativeOperations(dir, undefined, rt)), "passed");
+    assert.equal(await evaluateExercise(rules, nativeOperations(dir, undefined, rt)), "type");
+  }
+});
+
+test("exercise fixtures pass the same evaluator with the native rt emitter", async () => {
   const id = "effects/01";
   const exercise = loadExercise(id);
-  assert.equal(exercise.check.runs, true);
   for (const name of ["starter", "solution", "broken"]) {
     const dir = path.join(repo, "target/tmp/docs-lesson-rt", name);
     rmSync(dir, { recursive: true, force: true });
@@ -85,7 +98,7 @@ test("running exercise fixtures pass the same evaluator with the native rt emitt
     assert.equal(await evaluateExercise(exercise.check, nativeOperations(dir, exercise.starter_error, true)),
       name === "starter" ? "fix-errors" : name === "broken" ? "output" : "passed");
     if (name === "starter") {
-      await assert.rejects(() => nativeOperations(dir, "FLICK-T003").check(), /FLICK-E002/);
+      await assert.rejects(() => nativeOperations(dir, "FLICK-T003").check(), /FLICK-E001/);
     }
   }
 });

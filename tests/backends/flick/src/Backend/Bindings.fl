@@ -594,7 +594,7 @@ type alias BuildResult = {
 
 type InputError = InputErrorUndeclared | InputErrorUnavailable | InputErrorDigestMismatch
 
-inputs_read : String -> Result InputError Bytes.Bytes
+inputs_read : String ->{IO} Result InputError Bytes.Bytes
 foreign inputs_read from "wit:flick:backend/inputs@0.1.0" "read"
 
 type alias Exports (r : ServiceRow) = {

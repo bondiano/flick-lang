@@ -62,12 +62,12 @@ let slow ms _ =
   Effect.sleep (millis ms)
   Http.ServerResponse.text "slow" ok
 
-done : Deferred.Deferred none Unit -> ServerRequest ->{Async} ServerResponse
+done : Deferred.Deferred none Unit -> ServerRequest ->{State, Async} ServerResponse
 let done gate _ =
   let _ = Deferred.succeed () gate
   Http.ServerResponse.text "closing" ok
 
-pure_server : Unit ->{Host.Console, Async; AppError} Unit
+pure_server : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let pure_server () =
   try
     provide Http.Server.layer_services {
@@ -84,7 +84,7 @@ let pure_server () =
   with
   | Http.ServerError.ServeError message -> App.fail message
 
-closing_server : Float -> Float -> Unit ->{Host.Console, Async; AppError} Unit
+closing_server : Float -> Float -> Unit ->{State, Host.Console, Async; AppError} Unit
 let closing_server grace pause () =
   try
     provide Http.Server.layer_services {
@@ -104,10 +104,10 @@ let closing_server grace pause () =
   with
   | Http.ServerError.ServeError message -> App.fail message
 
-drain_server : Unit ->{Host.Console, Async; AppError} Unit
+drain_server : Unit ->{State, Host.Console, Async; AppError} Unit
 let drain_server = closing_server 3000 300
 
-expire_server : Unit ->{Host.Console, Async; AppError} Unit
+expire_server : Unit ->{State, Host.Console, Async; AppError} Unit
 let expire_server = closing_server 200 5000
 
 "#;

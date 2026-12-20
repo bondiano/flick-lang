@@ -33,6 +33,7 @@ fn contract(manifest: Option<Type>) -> TypeDef {
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     }
 }
 
@@ -81,6 +82,7 @@ fn actual(key_type: Type) -> Interface {
                     stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::Unrestricted,
+                    capabilities: Vec::new(),
                 }),
                 None,
             ),
@@ -152,6 +154,7 @@ fn manifest_class_requires_nominal_identity() {
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
     let actual = Interface {
         module: "Keys".into(),
@@ -388,6 +391,7 @@ fn class_contract_with_quantified_superclass_matches_renamed_params_and_checks_o
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
 
     let contract = TypeDef {
@@ -406,6 +410,7 @@ fn class_contract_with_quantified_superclass_matches_renamed_params_and_checks_o
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
 
     let actual_with = |param: &str, binder: &str, ownership: Vec<Ownership>| Interface {
@@ -449,6 +454,7 @@ fn class_contract_with_quantified_superclass_matches_renamed_params_and_checks_o
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
     assert_eq!(
         check(

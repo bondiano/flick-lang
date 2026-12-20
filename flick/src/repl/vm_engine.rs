@@ -34,7 +34,6 @@ use super::vm_errors;
 use super::vm_project::VmProjectState;
 use super::vm_watch::WatchState;
 use super::watches::{WatchOp, WatchReply};
-use crate::vm::lower;
 
 /// Live VM REPL engine combining incremental checking with persistent VM execution.
 pub struct VmReplEngine {
@@ -158,7 +157,7 @@ impl ReplEngine for VmReplEngine {
         if let Some(err_resp) = self.check_vm_lost_binding(&compilation, &module) {
             return err_resp;
         }
-        let lowered = match lower::lower(&compilation, slice::from_ref(&entry), false) {
+        let lowered = match self.lower_phrase(&compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();

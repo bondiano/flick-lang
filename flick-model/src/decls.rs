@@ -103,6 +103,10 @@ pub struct Decls {
     pub classes: HashMap<Path, Class>,
     /// The dictionary of each instance: a function of its context's.
     pub instances: HashMap<Path, Scheme>,
+    /// The class and context size of each instance flick-core wrote with no
+    /// declared head, which the checker checks at each use
+    /// (`check/coercions.rs`).
+    pub coercions: HashMap<Path, (Path, usize)>,
     /// `type module Sig = ...` contracts by `Module.Sig`.
     pub module_contracts: HashMap<Path, ModuleContract>,
     /// Each alias, with its parameters and representation: what an opaque

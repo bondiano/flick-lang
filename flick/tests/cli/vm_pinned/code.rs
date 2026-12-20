@@ -265,7 +265,7 @@ fn nothing_runs_until_the_whole_closure_and_image_resolve() {
 
 /// The key the debug image of the `code` group or `program` root at
 /// `address` is recorded under.
-fn image_key(subject: &str, address: &str) -> ActionKey {
+pub(super) fn image_key(subject: &str, address: &str) -> ActionKey {
     let mut key = Key::default();
     key.add(subject, address);
     key.add("compiler", format_hash(&compiler_hash()));
@@ -274,7 +274,7 @@ fn image_key(subject: &str, address: &str) -> ActionKey {
     key.action_key("flick:vm-image:v1")
 }
 
-fn image_object(image: &VmImage) -> VerifiedObject {
+pub(super) fn image_object(image: &VmImage) -> VerifiedObject {
     let bytes = image.encode().expect("an image");
     VerifiedObject::from_payload(ContentId::from(ArtifactHash::from_payload(&bytes)), &bytes)
         .expect("an object")

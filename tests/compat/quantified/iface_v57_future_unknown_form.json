@@ -1,5 +1,5 @@
 {
-  "iface-version": 56,
+  "iface-version": 57,
   "compiler": "0.99.0",
   "module": "Compat.Future",
   "exports": [

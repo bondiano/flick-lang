@@ -110,7 +110,8 @@ where
     if trimmed.starts_with(':') {
         let cmd = trimmed.split_whitespace().next().unwrap_or("");
         let outcome = dispatch_command(engine, trimmed, origin, state, stdout, stderr, interrupt)?;
-        let record_cmd = !matches!(cmd, ":stash" | ":quit" | ":q" | ":tui" | ":debug")
+        // `:stash` writes a pin as the transcript's header, not as a step
+        let record_cmd = !matches!(cmd, ":stash" | ":pin" | ":quit" | ":q" | ":tui" | ":debug")
             && (state.last_failed
                 || (!matches!(cmd, ":load" | ":edit")
                     && session_io::is_replayable_command(trimmed)));
@@ -248,7 +249,7 @@ where
         ":watch" | ":watches" | ":unwatch" => {
             dispatch_watch_command(engine, cmd, rest, state, stdout, stderr, interrupt)
         }
-        ":reload" | ":reload!" | ":module" | ":redef" | ":migrate" => {
+        ":reload" | ":reload!" | ":module" | ":pin" | ":redef" | ":migrate" => {
             dispatch_project_command(engine, cmd, rest, confirm_reader, state, stdout, stderr)
         }
         ":handle" | ":provide" | ":bg" | ":jobs" | ":kill" | ":backend" | ":restart" | ":rerun"

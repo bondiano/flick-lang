@@ -164,7 +164,8 @@ impl GuestFunction<'_> {
         } else if self.pure() {
             String::new()
         } else {
-            "{}".into()
+            // a host import without a named service may do anything the host does
+            "{IO}".into()
         };
         let result = self.result_type(types)?;
         Ok(format!("{} ->{row} {result}", params.join(" -> ")))

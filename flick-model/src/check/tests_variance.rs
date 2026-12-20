@@ -2,7 +2,7 @@
 //! from its constructors, and subtyping of data by it, of records and of
 //! tuples field by field.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 
 use super::Checker;
@@ -352,4 +352,40 @@ fn dictionary_subtyping_follows_inferred_class_variance_and_keeps_reach() {
             .check_top(&Term::lam("x", Term::Var("x".into())), &drop_reach)
             .is_err()
     );
+}
+
+/// A headless instance forwarding `Default.Dict fnS` is checked at its use:
+/// covariant `Default` lets a pure source serve a runtime head, not the
+/// other way round.
+#[test]
+fn a_headless_instance_is_checked_at_its_use_by_class_variance() {
+    let (pure, runs) = (unit_fn(Stage::Pure), unit_fn(rt()));
+    let class = Path::new(T, "Default");
+    let use_at = |source: &Type, wanted: &Type| {
+        let mut d = class_decls();
+        let (src, coerce) = (
+            Path::new(T, "instance src"),
+            Path::new(T, "instance coerce"),
+        );
+        let dict = |t: &Type| Type::Dict(class.clone(), Rc::from([t.clone()]));
+        d.instances
+            .insert(src.clone(), Scheme::new(Vec::new(), dict(source)));
+        d.coercions.insert(coerce.clone(), (class.clone(), 0));
+        let forward = Term::Field(Rc::new(Term::Global(src)), "default_val".into());
+        let globals = HashMap::from([(
+            coerce.clone(),
+            Term::Record(Rc::from([("default_val".into(), forward)])),
+        )]);
+        let mut checker = Checker::new(&d);
+        checker.globals = Some(&globals);
+        checker.check_top(
+            &Term::Global(coerce),
+            &Scheme::new(Vec::new(), dict(wanted)),
+        )
+    };
+    assert!(use_at(&pure, &runs).is_ok());
+    assert!(use_at(&pure, &pure).is_ok());
+    // rejected by the stage, not for want of a type
+    let rejected = use_at(&runs, &pure).expect_err("a runtime source serves no pure head");
+    assert_ne!(rejected.rule, "Var", "{rejected}");
 }

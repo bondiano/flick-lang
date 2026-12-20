@@ -11,7 +11,7 @@ let say = Platform.stdout_line
 quiet : Failure e -> Unit
 let quiet _ = ()
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{Host.Console, Async, State} Unit
 let main () =
   scope owner {
     Scope.defer (fun _ -> say "the finalizer runs last")

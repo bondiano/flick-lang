@@ -3,15 +3,15 @@
 //! signature of (Let-Sig) and (Fix) with its outer qualifier inferred
 //! (`regions.md` §2.6).
 
-use std::mem;
 use std::rc::Rc;
+use std::{iter, mem};
 
 use super::expr::mono;
 use super::regions::place_qualifiers;
 use super::{Check, Checker, error};
 use crate::subst::free_vars;
 use crate::syntax::{Name, Term};
-use crate::types::{Caps, Scheme, Stage, Type};
+use crate::types::{Caps, Row, Scheme, Stage, Type, Var};
 
 #[derive(Clone, Copy)]
 enum OperandTarget<'a> {
@@ -323,6 +323,9 @@ impl Checker<'_> {
 
     /// (Let-Rec): without a signature the recursive calls are monomorphic;
     /// with one they take its regions, as its body is checked at them.
+    /// Without one, the recursive calls take an arrow whose last stage is
+    /// open, so a body that steps (`{mut s}`, a service) grows it by `⊆`
+    /// rather than meeting a pure arrow; left open, it closes to pure.
     pub(super) fn let_rec(
         &mut self,
         f: &Name,
@@ -335,17 +338,75 @@ impl Checker<'_> {
             self.signed(lam, s, Some(f))?
         } else {
             self.level += 1;
-            let t = self.fresh();
+            let arrows = iter::successors(Some(lam), |e| match e {
+                Term::Lam(_, body) => Some(&**body),
+                _ => None,
+            })
+            .skip(1)
+            .count();
+            let seed = (arrows > 0).then(|| self.open_stage());
+            let t = match &seed {
+                Some(seed) => self.rec_seed(arrows, seed),
+                None => self.fresh(),
+            };
             self.locals.push((f.clone(), mono(t.clone())));
             let inferred = self.infer(lam);
             self.locals.pop();
             self.level -= 1;
-            self.unify(&t, &inferred?)?;
+            let inferred = inferred?;
+            if let Some(seed) = seed {
+                let (inferred, body) = self.with_last_stage(&inferred, arrows, &seed)?;
+                self.unify(&t, &inferred)?;
+                self.stage_within(&body, &seed)?;
+            } else {
+                self.unify(&t, &inferred)?;
+            }
             self.generalize(&t)
         };
         let bound = s.clone();
         self.note(lam, |n| n.scheme = Some(bound));
         self.body(f, s, e2, expected)
+    }
+
+    /// `R⟨?r; ?e⟩`, pure while its rows stay open, and closed to `none`
+    /// before its binding generalizes.
+    fn open_stage(&mut self) -> Stage {
+        let (r_id, e_id) = (self.meta(), self.meta());
+        let (r, e) = (Row::var(Var::Meta(r_id)), Row::var(Var::Meta(e_id)));
+        self.widened_rows.extend([r.clone(), e.clone()]);
+        self.widened_pure_stages.insert((r_id, e_id));
+        Stage::Runtime(r, e)
+    }
+
+    /// `?a₁ → … → ?aₙ →seed ?b`, pure arrows but the last.
+    fn rec_seed(&mut self, arrows: usize, seed: &Stage) -> Type {
+        let result = self.fresh();
+        (0..arrows).fold(result, |r, i| {
+            let stage = if i == 0 { seed.clone() } else { Stage::Pure };
+            Type::fun(self.fresh(), stage, r)
+        })
+    }
+
+    /// `t` with the stage of its `arrows`-th arrow `seed`, and the stage it had.
+    fn with_last_stage(&self, t: &Type, arrows: usize, seed: &Stage) -> Check<(Type, Stage)> {
+        match self.resolve(t) {
+            Type::Captured(inner, c) => {
+                let (inner, s) = self.with_last_stage(&inner, arrows, seed)?;
+                Ok((Type::Captured(Rc::new(inner), c), s))
+            }
+            Type::Fun(p, s, r) if arrows == 1 => Ok((Type::Fun(p, seed.clone(), r), s)),
+            Type::Fun(p, s, r) => {
+                let (r, last) = self.with_last_stage(&r, arrows - 1, seed)?;
+                Ok((Type::Fun(p, s, Rc::new(r)), last))
+            }
+            other => error(
+                "App",
+                format!(
+                    "this is not a function: it has type `{}`",
+                    self.zonk(&other)
+                ),
+            ),
+        }
     }
 
     /// (Fix): `fix f. λx. e` is `let rec f : σ = λx. e in f`, with `σ` the

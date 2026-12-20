@@ -1,9 +1,8 @@
 export = "total_age"
 argument_types = ["string"]
 return_type = "number"
-runs = true
 output = "77 -1"
-starter_error = "FLICK-E002"
+starter_error = "FLICK-E001"
 title = "Practice: say how it fails"
 title_ru = "Практика: укажите типизированную ошибку"
 task = "parse_age fails with Invalid on a word that is not a number, but its signature does not say so. Make the signature tell the truth, then check your answer."

@@ -106,15 +106,15 @@ int main(int argc, char **argv) {
         bonus_ctx_t bonus_ctx = { 0, 1 };
         async_ctx_t async_ctx = { 0, 0, 0 };
         CHECK(
-            flick_vm_register_host_fn(vm, "host", "turn_bonus", "() -> Int", host_turn_bonus, &bonus_ctx) == FLICK_OK,
+            flick_vm_register_host_fn(vm, "host", "turn_bonus", "() ->{IO} Int", host_turn_bonus, &bonus_ctx) == FLICK_OK,
             "register turn_bonus"
         );
         CHECK(
-            flick_vm_register_host_fn(vm, "host:async", "fetch_async", "Int -> Int", host_fetch_async, &async_ctx) == FLICK_OK,
+            flick_vm_register_host_fn(vm, "host:async", "fetch_async", "Int ->{IO} Int", host_fetch_async, &async_ctx) == FLICK_OK,
             "register fetch_async"
         );
         CHECK(
-            flick_vm_register_host_fn(vm, "host", "may_fail", "Int -> Int", host_may_fail, NULL) == FLICK_OK,
+            flick_vm_register_host_fn(vm, "host", "may_fail", "Int ->{IO} Int", host_may_fail, NULL) == FLICK_OK,
             "register may_fail"
         );
         CHECK(flick_vm_load_image_file(vm, image_path) == FLICK_OK, "load_image_file");

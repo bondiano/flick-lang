@@ -3,6 +3,7 @@
 //! are derived only together with `Eq`, so all of them use the same fields.
 //! A class marked `@derive` is derived by its plugin, before checking.
 
+use super::capability::capability_class;
 use super::declare::Declared;
 use super::solve::Outcome;
 use super::{Dict, STRUCTURAL, has_metas, split, which};
@@ -92,7 +93,9 @@ impl<'n> Checker<'_> {
         let names_generic = (classes.iter()).any(|(m, c)| lang::is(Lang::Generic, m, c));
         let mut emitted_generic = *generic || names_generic;
         for (class_module, class) in classes {
-            if Self::is_ownership_class(&class_module, &class).is_some() {
+            if Self::is_ownership_class(&class_module, &class).is_some()
+                || capability_class(&class_module, &class).is_some()
+            {
                 self.error(
                     codes::C012,
                     span,

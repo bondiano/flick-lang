@@ -13,13 +13,13 @@ say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
 /// The rows of `sql`, shown.
-rows : String ->{Async, Vm.Sqlite.Sqlite; SqliteError} String
+rows : String ->{State, Async, Vm.Sqlite.Sqlite; SqliteError} String
 let rows sql = show (Vm.Sqlite.query sql []).rows
 
 /// What `body` did, or why it failed.
 attempt :
   String ->
-  (Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit) ->{Async, Vm.Sqlite.Sqlite, Host.Console}
+  (Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit) ->{State, Async, Vm.Sqlite.Sqlite, Host.Console}
   Unit
 let attempt label body =
   let got =
@@ -30,7 +30,7 @@ let attempt label body =
     | SqliteError f -> show f.reason ++ " " ++ f.message
   say (label ++ ": " ++ got)
 
-create : Unit ->{Async, Vm.Sqlite.Sqlite; SqliteError} Unit
+create : Unit ->{State, Async, Vm.Sqlite.Sqlite; SqliteError} Unit
 let create () =
   ignore (Vm.Sqlite.execute
     "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT, score REAL, raw BLOB)"
@@ -38,7 +38,7 @@ let create () =
 
 /// Every kind of value through parameters, and transactions that commit,
 /// roll back on a typed error, and nest.
-values : Unit ->{Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit
+values : Unit ->{State, Async, Vm.Sqlite.Sqlite, Host.Console; SqliteError} Unit
 let values () =
   create ()
   let inserted =
@@ -90,7 +90,7 @@ let forever =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c"
 
 /// Statements that would open other files, which the host refuses.
-hostile : String ->{Async, Vm.Sqlite.Sqlite, Host.Console} Unit
+hostile : String ->{State, Async, Vm.Sqlite.Sqlite, Host.Console} Unit
 let hostile dir =
   attempt "attach" (fun () ->
     ignore (Vm.Sqlite.execute ("ATTACH '" ++ dir ++ "/other.db' AS other") [])
@@ -106,14 +106,14 @@ let hostile dir =
   )
 
 /// Holds the file's lock until the connection closes.
-exclusive : String ->{Async; SqliteError} Unit
+exclusive : String ->{IO, Async; SqliteError} Unit
 let exclusive path = provide Vm.Sqlite.file path {
   ignore (Vm.Sqlite.query "PRAGMA locking_mode = EXCLUSIVE" [])
   create ()
   ignore (Vm.Sqlite.execute "INSERT INTO notes (body) VALUES (?)" [Text "exclusive"])
 }
 
-run : List String ->{Async, Host.Console; SqliteError} Unit
+run : List String ->{IO, Async, Host.Console; SqliteError} Unit
 let run args =
   match args with
   | ["memory"] -> provide Vm.Sqlite.memory { values () }
@@ -151,7 +151,7 @@ let run args =
     say
       "usage: memory | write PATH | read PATH | forever PATH | timeout | hostile DIR | reopen PATH"
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   try run (Platform.args ()) with
   | SqliteError f -> say ("error " ++ show f.reason ++ ": " ++ f.message)
