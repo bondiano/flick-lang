@@ -1,6 +1,7 @@
 //! A callback's own region (`(forall t. a^t -> x)`, as `ScopedRef.use`
 //! hands out its value) makes its parameter a lease: the value cannot leave
-//! the callback, whatever its type, though the callback may use it.
+//! the callback unless its type holds nothing, though the callback may use
+//! it.
 
 use std::rc::Rc;
 
@@ -93,13 +94,22 @@ fn data_cannot_keep_a_lease() {
     leaked(body, &["a"], Type::fun(var("a"), Stage::Pure, list));
 }
 
-/// `lease 1 (fun x -> x)`: a lease of a type that holds nothing is still a
-/// lease.
+/// `lease 1 (fun x -> x)`: a scalar is a copy no release can change, which
+/// may leave its callback.
 #[test]
-fn a_lease_of_a_scalar_cannot_be_returned() {
+fn a_lease_of_a_scalar_may_be_returned() {
     let callback = Term::lam("x", x());
     let body = call("lease", vec![Term::Lit(Lit::Int(1)), callback]);
-    leaked(body, &[], int());
+    assert_eq!(check(&body, &[], int()), Ok(()));
+}
+
+/// `fun y -> lease y (fun x -> x)` at `Ref Int`: a cell its release may still
+/// write is a lease, though its type shows no region.
+#[test]
+fn a_lease_of_a_cell_cannot_be_returned() {
+    let body = Term::lam("y", call("lease", vec![y(), Term::lam("x", x())]));
+    let cell = Type::Ref(Rc::new(int()));
+    leaked(body, &[], Type::fun(cell.clone(), Stage::Pure, cell));
 }
 
 /// `fun y -> lease y (fun x -> observe x)` and `lease 1 (fun x -> 0)`: the

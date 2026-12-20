@@ -97,7 +97,7 @@ impl Checker<'_> {
             } else {
                 identity
             };
-            let callable = self.bounded_callable(identity, captures);
+            let callable = self.bounded_callable(identity, &self.result_bound(captures, expected));
             return Some(self.subsume(&callable, expected, span));
         }
         None
@@ -310,6 +310,24 @@ impl Checker<'_> {
                 out.entries.push((label, atom));
             }
         }
+    }
+
+    /// What a bounded callable's result keeps of `captures` where it fits
+    /// `expected`: a result of a rigid type variable keeps no region but a
+    /// lease, as the function returns there only what fits the variable,
+    /// which a region bound does not.
+    fn result_bound(&self, captures: &Type, expected: &Type) -> Type {
+        let Type::Fun { result, .. } = self.whnf(expected) else {
+            return captures.clone();
+        };
+        if !matches!(self.whnf(&result), Type::Var(_) | Type::Skolem(_)) {
+            return captures.clone();
+        }
+        let mut norm = self.store.normalize(captures);
+        norm.entries.retain(|(_, atom)| {
+            self.is_lease(atom) || !matches!(self.atom_kind(atom, &[]), Some(Kind::Region))
+        });
+        norm.into_type()
     }
 
     fn bounds_a_lease(&self, captures: &Type) -> bool {

@@ -191,8 +191,7 @@ impl Checker<'_> {
             allowed = allowed.union(&c);
             allowed.atoms.extend(b.into_iter().map(|(a, _)| a));
         }
-        // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`);
-        // a `C` that names a region holds whatever `α` is
+        // `α^{≤C}` reaches `α`, and is within what allows `C` (§2.1, `docs/formal/regions.md#a-bounded-variable-reaches-what-the-variable-reaches`)
         for (a, c) in bounded {
             // A generic value is opaque: using it is no inspection of the
             // regions its bound permits. Zonking a concrete type exposes
@@ -200,7 +199,7 @@ impl Checker<'_> {
             if h.rule == "Live" && !self.is_region(&a) {
                 continue;
             }
-            if !allowed.atoms.contains(&a) || self.names_region(&c) {
+            if !allowed.atoms.contains(&a) {
                 held = held.union(&self.zonk_caps(&c));
             }
         }

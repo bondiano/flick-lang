@@ -189,36 +189,45 @@ impl Checker<'_> {
                     self.reach_into(&Type::Bounded(t.clone(), c.clone()), out, bounded, position);
                 }
             }
-            // a bound by a callback's own region is a lease: the value
-            // reaches the region and what its type reaches, whatever that type
-            Type::Bounded(t, c) if !position && self.names_lease(c) => {
-                *out = out.union(&self.zonk_caps(c));
-                go(t, out);
-            }
-            Type::Bounded(t, c) => match self.resolve(t) {
-                Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => bounded.push((v, c.clone())),
-                _ if self.holds_nothing(t) => {}
-                _ => {
-                    let mut inner = Caps::default();
-                    go(t, &mut inner);
-                    if position {
-                        // The position admits what its complete type shows
-                        // (a of List a), as well as its written bound.
-                        *out = out.union(&inner).union(c);
-                        return;
-                    }
-                    // Refining a complete field type never creates hidden
-                    // storage in it. Keep its declared storage and regions;
-                    // the bound constrains its remaining abstract atoms.
-                    for atom in &inner.atoms {
-                        if !self.is_region(atom) {
-                            bounded.push((atom.clone(), c.clone()));
-                        }
-                    }
-                    inner.atoms.retain(|v| self.is_region(v));
-                    *out = out.union(&inner);
+            Type::Bounded(t, c) => {
+                // a bound that names a region is no bound of generic code:
+                // `α ∈ X` does not discharge it on a variable, which holds it
+                // and a position of which admits it; over another bound it
+                // only narrows that one, which decides. A bound by a
+                // callback's own region is a lease, held whatever the type
+                // unless it holds nothing, as no release changes such a copy
+                let direct = matches!(self.follow(t), Type::Var(_));
+                let lease = !position && self.names_lease(c) && !self.holds_nothing(t);
+                if self.names_region(c) && (direct || lease) {
+                    *out = out.union(&self.zonk_caps(c));
                 }
-            },
+                match self.resolve(t) {
+                    Type::Var(v @ Var::Named(_)) if !self.is_region(&v) => {
+                        bounded.push((v, c.clone()))
+                    }
+                    _ if self.holds_nothing(t) => {}
+                    _ => {
+                        let mut inner = Caps::default();
+                        go(t, &mut inner);
+                        if position {
+                            // The position admits what its complete type shows
+                            // (a of List a), as well as its written bound.
+                            *out = out.union(&inner).union(c);
+                            return;
+                        }
+                        // Refining a complete field type never creates hidden
+                        // storage in it. Keep its declared storage and regions;
+                        // the bound constrains its remaining abstract atoms.
+                        for atom in &inner.atoms {
+                            if !self.is_region(atom) {
+                                bounded.push((atom.clone(), c.clone()));
+                            }
+                        }
+                        inner.atoms.retain(|v| self.is_region(v));
+                        *out = out.union(&inner);
+                    }
+                }
+            }
             // `Errors {E ῡ} ≡ E ῡ` (`core.md` §1.5) reaches what its errors
             // do, and a variable of the row what the errors it stands for do
             // (`docs/formal/regions.md#errors-reaches-its-payloads`)
@@ -285,7 +294,8 @@ impl Checker<'_> {
         let Type::Fun(param, ..) = self.resolve(body) else {
             return;
         };
-        let (Type::Bounded(_, c) | Type::Captured(_, c)) = self.resolve(&param) else {
+        // the parameter as written: resolving would look through its bound
+        let (Type::Bounded(_, c) | Type::Captured(_, c)) = &*param else {
             return;
         };
         for ((_, k), r) in s.vars.iter().zip(rigid) {
