@@ -80,3 +80,5 @@ mod tuple_ordering_tests;
 mod typed_tests;
 #[cfg(test)]
 mod untyped_list_tests;
+#[cfg(test)]
+mod value_slot_tests;

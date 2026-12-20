@@ -295,18 +295,22 @@ pub(super) fn merge_adt_shape(
     key: &AdtShape,
     ops: AdtOps,
 ) -> bool {
-    if let Some((existing_key, existing_ops)) = map.remove_entry(key) {
+    if let Some((mut existing_key, existing_ops)) = map.remove_entry(key) {
         let mut merged_ops = existing_ops;
         let ops_changed = merged_ops.merge(ops);
-        let replace_key = (existing_key.variants.is_empty() && !key.variants.is_empty())
-            || (existing_key.group.is_none() && key.group.is_some());
-        let kept = if replace_key {
-            key.clone()
-        } else {
-            existing_key
-        };
-        map.insert(kept, merged_ops);
-        ops_changed || replace_key
+        let mut key_changed = false;
+        if existing_key.variants.is_empty() && !key.variants.is_empty() {
+            existing_key.variants.clone_from(&key.variants);
+            existing_key.slots.clone_from(&key.slots);
+            key_changed = true;
+        }
+        if existing_key.group.is_none() && key.group.is_some() {
+            existing_key.group.clone_from(&key.group);
+            existing_key.group_index = key.group_index;
+            key_changed = true;
+        }
+        map.insert(existing_key, merged_ops);
+        ops_changed || key_changed
     } else {
         map.insert(key.clone(), ops);
         true
@@ -409,7 +413,9 @@ fn close_tuples(ts: &mut TypeShapes) -> bool {
     for (tup, ops) in snapshot {
         let eq_w = ops.has(AdtOps::EQ_WITH);
         for slot in &tup.fields {
-            changed |= close_go_type(ts, &slot.to_go_type(), ops, eq_w);
+            if let Some(gt) = slot.to_go_type() {
+                changed |= close_go_type(ts, &gt, ops, eq_w);
+            }
         }
     }
     changed

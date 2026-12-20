@@ -542,19 +542,21 @@ fn nested_or_pattern_boxes_typed_option_when_outer_or_widens_to_value() {
 import Host
 import Platform
 
-type Node = Wrap (Option Node) | FunNode (Int -> Int)
+type Node a =
+  | Wrap (Option (Node a)) : Node a
+  | TagNode : Node Int
 
-direct_nested_or : Option Node -> Option Node
+direct_nested_or : Option (Node Int) -> Option (Node Int)
 let direct_nested_or o =
   let (Some (Wrap x) | (x | x)) = o
   x
 
-deep_nested_or : Option Node -> Option Node
+deep_nested_or : Option (Node Int) -> Option (Node Int)
 let deep_nested_or o =
   let ((Some (Wrap x) | (x | x)) | x) = o
   x
 
-match_nested_or : Option (Option Node) -> Option Node
+match_nested_or : Option (Option (Node Int)) -> Option (Node Int)
 let match_nested_or o =
   match o with
   | Some (Some (Wrap x)) | Some (x | x) -> x

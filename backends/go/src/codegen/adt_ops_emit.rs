@@ -237,7 +237,8 @@ fn field_show_expr(var: &str, pool: Option<usize>, slot: &AdtSlot) -> String {
 
 fn adt_slot_needs_show_arg(slot: &AdtSlot) -> bool {
     match slot {
-        AdtSlot::Scalar(_)
+        AdtSlot::Value
+        | AdtSlot::Scalar(_)
         | AdtSlot::Ordering
         | AdtSlot::Unit
         | AdtSlot::Record(_)

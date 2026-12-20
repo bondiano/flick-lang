@@ -3,13 +3,16 @@
 //! value structs, concrete tuple value structs, and closed ADT structs / pointers.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
 
 use flick_backend_support::Known;
-use flick_ir::{IrType, Lang, Module, TypeDecl, TypeInterner, TypeRef};
+use flick_ir::{IrType, ItemKind, Lang, Module, TypeDecl, TypeInterner, TypeRef};
 use flick_pretty::{Document, DocumentArena};
 
 use super::adt::AdtShape;
+use super::adt_ptr::in_ptr_builder;
 use super::arith::Native;
 pub(super) use super::fun_repr::FunRepr;
 use super::layout::{Code, call};
@@ -106,26 +109,185 @@ pub(crate) struct TypeDeclInfo<'a> {
     pub(super) decl: &'a TypeDecl,
     pub(super) own: bool,
     pub(super) package: Option<&'a str>,
+    /// Whether the module omitted constructors for this declared ADT (e.g.
+    /// `@native when go`), so runtime values use an opaque Go runtime type
+    /// instead of compiled Flick ADT structs.
+    pub(super) native_repr: bool,
 }
 
-/// Type declarations indexed by `(module, type_name)`.
-pub(crate) type TypeDecls<'a> = HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>;
+#[derive(Default)]
+struct LayoutCaches {
+    recursive: HashMap<(String, String), bool>,
+    go_type: HashMap<(bool, IrType), Option<GoType>>,
+    adt: HashMap<IrType, Option<AdtShape>>,
+    record: HashMap<IrType, Option<RecordShape>>,
+    tuple: HashMap<IrType, Option<TupleShape>>,
+    opt: HashMap<IrType, Option<OptRepr>>,
+}
+
+/// Type declarations indexed by `(module, type_name)` with per-pass layout caches.
+#[derive(Default)]
+pub(crate) struct TypeDecls<'a> {
+    map: HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>,
+    caches: RefCell<LayoutCaches>,
+}
+
+impl<'a> Deref for TypeDecls<'a> {
+    type Target = HashMap<(&'a str, &'a str), TypeDeclInfo<'a>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.map
+    }
+}
+
+#[cfg(test)]
+impl<'a> TypeDecls<'a> {
+    pub(crate) fn insert(
+        &mut self,
+        key: (&'a str, &'a str),
+        val: TypeDeclInfo<'a>,
+    ) -> Option<TypeDeclInfo<'a>> {
+        self.caches.get_mut().clear();
+        self.map.insert(key, val)
+    }
+}
+
+impl TypeDecls<'_> {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(super) fn cached_is_recursive(
+        &self,
+        module: &str,
+        name: &str,
+        compute: impl FnOnce() -> bool,
+    ) -> bool {
+        let key = (module.to_owned(), name.to_owned());
+        if let Some(&hit) = self.caches.borrow().recursive.get(&key) {
+            return hit;
+        }
+        let val = compute();
+        self.caches.borrow_mut().recursive.insert(key, val);
+        val
+    }
+
+    pub(super) fn cached_adt(
+        &self,
+        ty: &IrType,
+        depth: usize,
+        compute: impl FnOnce() -> Option<AdtShape>,
+    ) -> Option<AdtShape> {
+        if depth != 0 || in_ptr_builder() {
+            return compute();
+        }
+        if let Some(hit) = self.caches.borrow().adt.get(ty) {
+            return hit.clone();
+        }
+        let val = compute();
+        self.caches.borrow_mut().adt.insert(ty.clone(), val.clone());
+        val
+    }
+
+    pub(super) fn cached_record(
+        &self,
+        ty: &IrType,
+        depth: usize,
+        compute: impl FnOnce() -> Option<RecordShape>,
+    ) -> Option<RecordShape> {
+        if depth != 0 || in_ptr_builder() {
+            return compute();
+        }
+        if let Some(hit) = self.caches.borrow().record.get(ty) {
+            return hit.clone();
+        }
+        let val = compute();
+        self.caches
+            .borrow_mut()
+            .record
+            .insert(ty.clone(), val.clone());
+        val
+    }
+
+    pub(super) fn cached_tuple(
+        &self,
+        ty: &IrType,
+        depth: usize,
+        compute: impl FnOnce() -> Option<TupleShape>,
+    ) -> Option<TupleShape> {
+        if depth != 0 || in_ptr_builder() {
+            return compute();
+        }
+        if let Some(hit) = self.caches.borrow().tuple.get(ty) {
+            return hit.clone();
+        }
+        let val = compute();
+        self.caches
+            .borrow_mut()
+            .tuple
+            .insert(ty.clone(), val.clone());
+        val
+    }
+
+    pub(super) fn cached_opt(
+        &self,
+        ty: &IrType,
+        depth: usize,
+        compute: impl FnOnce() -> Option<OptRepr>,
+    ) -> Option<OptRepr> {
+        if depth != 0 || in_ptr_builder() {
+            return compute();
+        }
+        if let Some(hit) = self.caches.borrow().opt.get(ty) {
+            return hit.clone();
+        }
+        let val = compute();
+        self.caches.borrow_mut().opt.insert(ty.clone(), val.clone());
+        val
+    }
+}
+
+impl LayoutCaches {
+    #[cfg(test)]
+    fn clear(&mut self) {
+        self.recursive.clear();
+        self.go_type.clear();
+        self.adt.clear();
+        self.record.clear();
+        self.tuple.clear();
+        self.opt.clear();
+    }
+}
 
 pub(crate) fn type_decls<'a>(own: &[&'a Module], builtins: &[&'a Module]) -> TypeDecls<'a> {
-    let mut out = HashMap::new();
+    let mut map = HashMap::new();
     for (is_own, slice) in [(true, own), (false, builtins)] {
         for m in slice {
+            let lowered_ctor_types: HashSet<&str> = m
+                .items
+                .iter()
+                .filter_map(|item| match &item.kind {
+                    ItemKind::Constructor(c) => Some(c.ty.as_str()),
+                    _ => None,
+                })
+                .collect();
             for decl in &m.types {
-                out.entry((m.name.as_str(), decl.name.as_str()))
+                let native_repr = !decl.constructors.is_empty()
+                    && !lowered_ctor_types.contains(decl.name.as_str());
+                map.entry((m.name.as_str(), decl.name.as_str()))
                     .or_insert(TypeDeclInfo {
                         decl,
                         own: is_own,
                         package: m.package.as_deref(),
+                        native_repr,
                     });
             }
         }
     }
-    out
+    TypeDecls {
+        map,
+        caches: RefCell::new(LayoutCaches::default()),
+    }
 }
 
 /// A Go value representation more specific than erased `flickrt.Value`.
@@ -229,10 +391,11 @@ impl GoType {
 
     pub(super) fn contains_value(&self) -> bool {
         match self {
-            GoType::Scalar(_) | GoType::Ordering | GoType::Adt(_) => false,
+            GoType::Scalar(_) | GoType::Ordering => false,
             GoType::Fun(_) => true,
             GoType::Opt(r) => r.contains_value(),
             GoType::Record(r) => r.contains_value(),
+            GoType::Adt(a) => a.contains_value(),
             GoType::Tuple(t) => t.contains_value(),
             GoType::List(elem) => elem.contains_value(),
         }
@@ -275,10 +438,30 @@ impl GoType {
         depth: usize,
         allow_fun: bool,
     ) -> Option<GoType> {
+        let raw_ty = ty?;
+        if depth == 0 && !in_ptr_builder() {
+            let key = (allow_fun, raw_ty.clone());
+            if let Some(hit) = decls.caches.borrow().go_type.get(&key) {
+                return hit.clone();
+            }
+            let val = Self::of_mode_depth_uncached(lang, decls, raw_ty, 0, allow_fun);
+            decls.caches.borrow_mut().go_type.insert(key, val.clone());
+            return val;
+        }
+        Self::of_mode_depth_uncached(lang, decls, raw_ty, depth, allow_fun)
+    }
+
+    fn of_mode_depth_uncached(
+        lang: &Known,
+        decls: &TypeDecls,
+        ty: &IrType,
+        depth: usize,
+        allow_fun: bool,
+    ) -> Option<GoType> {
         if depth > MAX_LAYOUT_DEPTH {
             return None;
         }
-        let unfolded = unfold_head(decls, ty?).ok()?;
+        let unfolded = unfold_head(decls, ty).ok()?;
         match &*unfolded {
             IrType::Tuple(_) => {
                 TupleShape::of_depth(lang, decls, Some(&unfolded), depth).map(GoType::Tuple)
