@@ -33,7 +33,7 @@ let watch label b =
   | None -> ()
   Scope.add_finalizer (task { say (label ++ " finalizer reads " ++ show (Arena.copy_out b)) })
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 cancellation : Unit ->{State, Host.Console, Async} Unit
