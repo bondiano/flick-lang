@@ -333,6 +333,7 @@ let pick = keep\n",
     assert!(js.contains("export const keep = $f_keep;"), "{js}");
 }
 
+mod eval_order;
 mod folding;
 mod runtime_and_direct;
 
