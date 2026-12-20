@@ -15,6 +15,7 @@
 //! Preservation can be checked on the states of the machine (the model properties, `just model`).
 
 mod bindings;
+mod callback_bounds;
 mod coercions;
 pub mod compat;
 mod constants;
@@ -44,6 +45,8 @@ mod zonk;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_callback_rows;
 #[cfg(test)]
 mod tests_ffi;
 #[cfg(test)]

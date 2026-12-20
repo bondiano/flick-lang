@@ -3,18 +3,12 @@
 # of a docs example. A `gap` is a form the model does not translate, a `disagree` a
 # divergence `docs/formal` records. The list may only shrink.
 
-disagree docs/src/content/docs/handbook/all-about-monads.md 0c61852aec49ff48 # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
-disagree docs/src/content/docs/handbook/all-about-monads.md a7ef3efd57364d26 # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
-disagree docs/src/content/docs/handbook/blow-your-mind.md 9f85351b3a7c14fc # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
 disagree docs/src/content/docs/reference/http-api.md 2e31308d084c0ace # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/http-api.md 45b4a23ddcdbccb8 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
 disagree docs/src/content/docs/reference/rpc.md abafd438ed31ded3 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/rpc.md cf3996566f18614d # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/reference/server-fn.md 9a232262191b63ef # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
-disagree docs/src/content/docs/ru/handbook/all-about-monads.md 0c61852aec49ff48 # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
-disagree docs/src/content/docs/ru/handbook/all-about-monads.md a7ef3efd57364d26 # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
-disagree docs/src/content/docs/ru/handbook/blow-your-mind.md 9f85351b3a7c14fc # the model types an inline callback differently from its named η-equivalent: map2's callback-bound row leaks into fold_right's open metas (#2354)
 disagree docs/src/content/docs/ru/reference/http-api.md 2e31308d084c0ace # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/http-api.md 45b4a23ddcdbccb8 # a type variable as an element of an error row, `{t | e}`, is outside the core (docs/formal/core.md §1.2)
 disagree docs/src/content/docs/ru/reference/regions.md 74e0a790d9f7b254 # the model's row has one `Scope` element, so acquiring into an inner and an outer region in one stage unifies the two (parameter-preserving rows: `Scope inner` and `Scope outer` are two elements)
