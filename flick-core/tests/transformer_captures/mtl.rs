@@ -209,8 +209,8 @@ let leak () =
 fn except_errors_of_runtime_callbacks_find_their_instance() {
     for error in ["quiet", "fun () -> quiet ()"] {
         accepts(&format!(
-            "quiet : Unit ->{{}} Float\nlet quiet () = 1\nthrown : Unit ->{{}} Float\n\
-             let thrown () =\n  action : ExceptT (Unit ->{{}} Float) Identity Float\n  \
+            "quiet : Unit ->{{IO}} Float\nlet quiet () = 1\nthrown : Unit ->{{}} Float\n\
+             let thrown () =\n  action : ExceptT (Unit ->{{IO}} Float) Identity Float\n  \
              let action = throw_error ({error})\n  ignore action\n  0\n"
         ));
     }
@@ -364,7 +364,7 @@ let leak () =
 #[test]
 fn outer_refs_may_store_pure_scoped_actions() {
     accepts(
-        r"store : Unit ->{Files; OpenError} Unit
+        r"store : Unit ->{Files, State; OpenError} Unit
 let store () =
   empty_action : WriterT Log Identity Unit
   let empty_action = pure ()
@@ -376,7 +376,7 @@ let store () =
 ",
     );
     accepts(
-        r"store : Unit ->{Files; OpenError} Unit
+        r"store : Unit ->{Files, State; OpenError} Unit
 let store () =
   let cell = Ref.make []
   scope {
@@ -489,35 +489,35 @@ let observe () =
 /// it is accepted, and leaving the scope it is rejected.
 #[test]
 fn effectful_callbacks_keep_their_region_through_transformers() {
-    let read = "read_handle : forall s. Handle s ->{} Float\n\
+    let read = "read_handle : forall s. Handle s ->{IO} Float\n\
                 foreign effect read_handle from \"./x.js\" \"read\"\n  retention call\n";
     // the callback written first: the operations take its type
-    let log = "read_fn : (Unit ->{} Float)^{resource}\n    \
+    let log = "read_fn : (Unit ->{IO} Float)^{resource}\n    \
                let read_fn = fun () -> read_handle handle\n    ";
     for (held, bare, made) in [
         (
-            "WriterT (List ((Unit ->{} Float)^{resource})) Identity Unit",
-            "WriterT (List (Unit ->{} Float)) Identity Unit",
+            "WriterT (List ((Unit ->{IO} Float)^{resource})) Identity Unit",
+            "WriterT (List (Unit ->{IO} Float)) Identity Unit",
             "tell [read_fn]",
         ),
         (
-            "ExceptT ((Unit ->{} Float)^{resource}) Identity Float",
-            "ExceptT (Unit ->{} Float) Identity Float",
+            "ExceptT ((Unit ->{IO} Float)^{resource}) Identity Float",
+            "ExceptT (Unit ->{IO} Float) Identity Float",
             "throw_error read_fn",
         ),
         (
-            "StateT Float Identity ((Unit ->{} Float)^{resource})",
-            "StateT Float Identity (Unit ->{} Float)",
+            "StateT Float Identity ((Unit ->{IO} Float)^{resource})",
+            "StateT Float Identity (Unit ->{IO} Float)",
             "state (fun old -> (read_fn, old))",
         ),
         (
-            "ReaderT Float Identity ((Unit ->{} Float)^{resource})",
-            "ReaderT Float Identity (Unit ->{} Float)",
+            "ReaderT Float Identity ((Unit ->{IO} Float)^{resource})",
+            "ReaderT Float Identity (Unit ->{IO} Float)",
             "reader (fun _ -> read_fn)",
         ),
         (
-            "MaybeT Identity ((Unit ->{} Float)^{resource})",
-            "MaybeT Identity (Unit ->{} Float)",
+            "MaybeT Identity ((Unit ->{IO} Float)^{resource})",
+            "MaybeT Identity (Unit ->{IO} Float)",
             "pure read_fn",
         ),
     ] {

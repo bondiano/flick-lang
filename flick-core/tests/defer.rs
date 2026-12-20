@@ -144,7 +144,7 @@ service S =
 layer : Layer none none {S}
 let layer = Layer.succeed S { noop = fun () -> () }
 
-run : Unit ->{} Unit
+run : Unit ->{IO} Unit
 let run () = scope outer {
   let exit = \"user-local\"
   provide layer {
@@ -221,7 +221,7 @@ service S =
 layer : Layer none none {S}
 let layer = Layer.succeed S { noop = fun () -> () }
 
-run : Unit ->{} Unit
+run : Unit ->{IO} Unit
 let run () =
   let _ = \"😀\"
   scope owner {
@@ -401,7 +401,7 @@ module App.Actions exposing (run, generic_helper)
 
 import Host
 
-run : Unit ->{} Unit
+run : Unit ->{IO} Unit
 let run () = scope {
   let exit = \"outer\"
   defer { Host.raw_stdout_line \"d\" }
@@ -409,7 +409,7 @@ let run () = scope {
   Scope.defer (fun _ -> Host.raw_stdout_line \"s\")
 }
 
-generic_helper : Unit ->{Scope s} Unit
+generic_helper : Unit ->{Scope s, IO} Unit
 let generic_helper () =
   Scope.defer (fun _ -> Host.raw_stdout_line \"g\")
 ";
@@ -573,7 +573,7 @@ type error Boom = Boom
 work : Unit ->{; Boom} Int
 let work () = 1
 
-run : Option Int ->{} Int
+run : Option Int ->{IO} Int
 let run opt = scope outer {
   let Some n = opt else
     defer { Host.raw_stdout_line \"else\" }
