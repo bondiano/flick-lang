@@ -60,7 +60,7 @@ eventsListen *EventsListen
 arenaMake *ArenaMake
 arenaAlloc ArenaAlloc
 arenaGet ArenaGet
-arenaSupport ArenaSupport
+arenaSupport ArenaSupport(int32) string
 arenaMakeIn *ArenaMakeIn
 arenaRemaining ArenaRemaining
 arenaOffset ArenaOffset

@@ -129,7 +129,9 @@ pub fn arena_op<H: ArenaBlockHeap + KernelRuntimeHeap>(
                 return Err(Ok(DefectSpec::arena_owner_closed()));
             }
             // a budget below one byte is refused, as on every target
-            let budget = usize::try_from(int(&args[1]).map_err(Err)?).ok().filter(|&b| b > 0);
+            let budget = usize::try_from(int(&args[1]).map_err(Err)?)
+                .ok()
+                .filter(|&b| b > 0);
             let supported = location_support(int(&args[0]).map_err(Err)?).is_empty();
             let placed = budget
                 .filter(|_| supported)

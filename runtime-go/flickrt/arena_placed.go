@@ -62,7 +62,7 @@ func arenaLocation(code int32) string {
 }
 
 // ArenaSupport is the reason this target cannot allocate in a location, or "".
-func ArenaSupport(code Value) Value { return arenaLocation(code.(int32)) }
+func ArenaSupport(code int32) string { return arenaLocation(code) }
 
 // ArenaMakeIn reserves the whole budget in fb.owner, or returns None.
 func ArenaMakeIn(fb *Fiber, code, bytes Value) Value {
