@@ -28,6 +28,10 @@ import Option
 import Result
 import Seq
 
+// Immutable on every target: JS keeps the bytes in storage only this module
+// allocates and never adopts a host buffer, Go in a string, the VM in an
+// immutable byte buffer.
+@capability DeepImmutable
 @lang bytes
 /// An immutable sequence of bytes, with one byte of storage per element.
 type Bytes

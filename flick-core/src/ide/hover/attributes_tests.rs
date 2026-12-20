@@ -254,3 +254,32 @@ fn attribute_hover_explains_inline_and_keeps_the_function_docs() {
     let (markdown, _) = ide.hover(file, name).expect("inc");
     assert!(markdown.contains("Adds one."), "{markdown}");
 }
+
+#[test]
+fn attribute_hover_explains_capability_claims_and_their_review() {
+    let source = "module App.Main exposing (..)\n\n@reviewed \"native-pool@3.0.1 sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08\"\n@capability Share when Share a\ntype Pool a\n";
+    let f = fixture_of(&[("src/App/Main.fl", source)]);
+    let ide = f.ide();
+    let file = f.file("App.Main");
+    for (needle, expected, code) in [
+        (
+            "@reviewed",
+            "Vouches for the `@capability` claims",
+            "@reviewed \"native-pool@3.0.1 sha256:",
+        ),
+        (
+            "@capability",
+            "Claims a storage capability",
+            "@capability Share when Share a",
+        ),
+    ] {
+        let start = u32::try_from(source.find(needle).expect("attribute")).expect("small");
+        let (markdown, range) = ide.hover(file, start + 1).expect(needle);
+        assert!(markdown.contains(expected), "{needle}: {markdown}");
+        assert!(markdown.contains(code), "{needle}: {markdown}");
+        assert_eq!(
+            range,
+            (start, start + u32::try_from(needle.len()).expect("small"))
+        );
+    }
+}

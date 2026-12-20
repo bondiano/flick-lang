@@ -1,6 +1,9 @@
 /// A gate tasks wait at until it opens.
 module Latch exposing (..)
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread.
+@capability Share
 /// A gate, open or closed.
 type Latch
 

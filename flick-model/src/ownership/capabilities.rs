@@ -344,6 +344,38 @@ impl Env {
         Some(&found.needs)
     }
 
+    /// Whether the representation of `n`, seen through `visible`, has
+    /// `contract.class` while each parameter has what the contract needs:
+    /// `ContractsValid` for one contract. A claimed contract over a covering
+    /// body is accepted only when this holds of that body.
+    #[must_use]
+    pub fn contract_valid(
+        &self,
+        visible: &dyn Fn(usize) -> bool,
+        n: usize,
+        contract: &Contract,
+    ) -> bool {
+        let givens: Vec<Vec<Given>> = contract
+            .needs
+            .iter()
+            .map(|&c| vec![Given::Class(c)])
+            .collect();
+        let scope = Scope {
+            visible,
+            givens: &givens,
+        };
+        let applied = Ty::Adt(n, (0..contract.needs.len()).map(Ty::Var).collect());
+        (visible)(n)
+            && self.derive(
+                &scope,
+                FUEL,
+                &mut Vec::new(),
+                contract.class,
+                false,
+                &applied,
+            )
+    }
+
     /// The contracts the module of `n`, which sees `visible`, publishes for
     /// it: each class its representation has when each of its `arity`
     /// parameters has the weakest class that suffices.

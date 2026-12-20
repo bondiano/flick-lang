@@ -59,7 +59,26 @@ language's own types the checker lists (scalars, `String`, `FuncRef`,
 `ServiceTag`, and `List` and `Redacted` of arguments that have the class).
 
 **No declared evidence.** `instance`, `deriving` and `via` for a capability
-are rejected (`FLICK-C012`), and a contract is never written by hand.
+are rejected (`FLICK-C012`).
+
+**Claimed contracts.** A type whose representation the checker cannot see,
+one without a body or a native type, may claim contracts with
+`@capability Class when Class a, …`; a `Share` or `DeepImmutable` claim
+gives `Send` too. Such a contract was not derived by its module, so it is an
+assumption `ContractsValid` makes, not one it proves:
+
+- A native type has a covering body that the checker sees. Each claim must
+  hold of it (`contract_valid`: `derive` over the body under the claim's own
+  requirements, the condition of `ContractsValid` for that one contract), or
+  the claim is rejected with `FLICK-T120`–`FLICK-T122`. The native
+  representation that replaces the body on some targets is not checked.
+- A type without a body has no representation to check.
+- Outside the built-in modules each claim needs `@reviewed` with the package
+  and SHA-256 of the reviewed version (`FLICK-R016`). Inside them, a claim is
+  a reviewed part of the standard library: `Bytes` and the other immutable
+  values are `DeepImmutable`; the synchronized and transactional primitives
+  are `Share` when their parameters are, because Go guards their storage with
+  a lock or a transaction and JS and the VM run fibers on one thread.
 
 ## 3. What is proved in Lean 4
 
@@ -80,7 +99,10 @@ and no axioms beyond `propext` and `Quot.sound`, prove:
    the derivation uses for givens hold of values.
 3. **No forged contracts (`forged_contract_unsound`):** a contract that its
    module did not derive can make `derive` accept a type with a value that
-   lacks the class, so the hypothesis `ContractsValid` cannot be dropped.
+   lacks the class, so the hypothesis `ContractsValid` cannot be dropped. A
+   claimed contract over a native representation or a type without a body
+   is such a contract unless the claim is true of the values; the theorems
+   hold for programs whose claims are, which is what `@reviewed` asserts.
 
 ## 4. Executable model
 
@@ -90,7 +112,8 @@ contracts as the checker does. Its tests check the derivation matrix
 (recursive types, the same wrapper at two payloads, mixed `atomic` and `mut`
 records, owners, `affine` values, functions, growing payloads and opaque
 types with and without contracts), the contracts derived from
-representations, the implications from givens, the forged contract, and two
+representations, the check of a claimed contract against its covering body,
+the implications from givens, the forged contract, and two
 `proptest` properties over generated types and their values: each derived
 class holds of every value, and the implications between capabilities hold.
 
@@ -107,6 +130,11 @@ outside the Lean files and are covered by checker tests
 - **Kinds:** only parameters of kind `Type` appear in contracts; arguments of
   other kinds (rows, symbols, numbers) hold no storage, and the model has
   none.
+- **Claimed contracts:** a claim's `when` may leave a parameter out, which
+  says the type holds none of its values; a model contract names a class for
+  every parameter. Over a covering body the checker gives such a parameter
+  no class, so a body that stores it fails. Native representations and types
+  without a body are outside the model, and their claims are trusted.
 - **Functions and packed modules:** they hold no capability yet, because
   their types do not show what they capture.
 - **Runtime behavior:** the predicates describe what a value reaches, not
