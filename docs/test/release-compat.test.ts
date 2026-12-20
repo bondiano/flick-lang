@@ -91,7 +91,7 @@ test("release browser compiler checks tour lessons and runs emitted JS on bundle
   }
 
   // 2. Compile representative `run` lessons with the release compiler + release JS backend and execute on current runtime.
-  const runnableSample = ["hello", "numbers", "records", "services", "handlers", "concurrency", "schema", "config"];
+  const runnableSample = ["hello", "numbers", "pipes", "records", "patterns", "concurrency", "schema", "config"];
   const tmpBase = path.join(repoRoot, "target/tmp/release-compat");
   rmSync(tmpBase, { recursive: true, force: true });
 
