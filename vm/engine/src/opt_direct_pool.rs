@@ -7,10 +7,10 @@ use flick_core::ir::memory::{CodeId, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{DirectCallOp, Instr, PoolNodeKind, Prepared};
-use super::opt_direct_body::{
-    CurriedChain, analyze_curried_chain, is_hoistable_arg_instr, is_unary_perform_shim,
-    synthesize_direct_function,
+use super::opt_direct_binary::{
+    collect_static_closure_globals, is_hoistable_arg, synth_chain_entry,
 };
+use super::opt_direct_body::{CurriedChain, analyze_curried_chain, is_unary_perform_shim};
 use super::opt_direct_call::{GlobalTarget, LocalTarget};
 use super::opt_list_get_inline::is_option_match_helper_stub;
 use super::opt_pc::{
@@ -18,7 +18,6 @@ use super::opt_pc::{
 };
 use super::opt_short_body::analyze_short_pure;
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
-use super::opt_synth::{MAX_DIRECT_FUNCTIONS, can_synth, register_synth_function};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum HeadKey {
@@ -38,6 +37,15 @@ struct SpanCallSite {
     raw: RawMatch,
     direct_code: usize,
     guard_globals: Vec<(usize, usize)>,
+}
+
+struct ScanCtx<'a> {
+    instrs: &'a [Instr],
+    targets: &'a [usize],
+    fallbacks: &'a [bool],
+    only_pool: bool,
+    allow_spans: bool,
+    static_globals: &'a BTreeSet<usize>,
 }
 
 struct OutBuf {
@@ -67,23 +75,6 @@ impl OutBuf {
             self.push(ins, spans[p], false);
         }
     }
-}
-
-fn synth_chain_entry(
-    prepared: &mut Prepared,
-    chain: &CurriedChain,
-    session_mode: bool,
-    next_ir: &mut CodeId,
-    created: &mut usize,
-) -> Option<usize> {
-    if *created >= MAX_DIRECT_FUNCTIONS || !can_synth(prepared, 1) {
-        return None;
-    }
-    let direct_code = prepared.functions.len();
-    let direct_fn = synthesize_direct_function(prepared, chain, direct_code)?;
-    register_synth_function(prepared, direct_fn, chain.leaf_code, session_mode, next_ir);
-    *created += 1;
-    Some(direct_code)
 }
 
 /// Lowers saturated calls to pooled captureless closures (`LoadPool`) and
@@ -134,6 +125,7 @@ pub(super) fn optimize_direct_pool_and_nested(
         pool_chains.push((pool_id, chain));
     }
 
+    let static_globals = collect_static_closure_globals(prepared, session_mode);
     let mut pool_targets: Vec<(usize, usize, usize)> = Vec::new();
     let rounds = if session_mode { 1 } else { 3 };
 
@@ -147,26 +139,30 @@ pub(super) fn optimize_direct_pool_and_nested(
         for func in &prepared.functions {
             let target_counts = collect_target_counts(&func.instructions);
             let fallback_pcs = compute_fallback_pcs(&func.instructions);
-            for pc in 0..func.instructions.len() {
-                if fallback_pcs[pc] {
+            let ctx = ScanCtx {
+                instrs: &func.instructions,
+                targets: &target_counts,
+                fallbacks: &fallback_pcs,
+                only_pool,
+                allow_spans,
+                static_globals: &static_globals,
+            };
+            for (pc, &is_fb) in fallback_pcs
+                .iter()
+                .enumerate()
+                .take(func.instructions.len())
+            {
+                if is_fb {
                     continue;
                 }
-                if let Some((key, _)) = try_match_head(
-                    &func.instructions,
-                    pc,
-                    &target_counts,
-                    &fallback_pcs,
-                    only_pool,
-                    allow_spans,
-                    &|k| match k {
-                        HeadKey::Pool(id) => pool_chains
-                            .iter()
-                            .find(|(pid, _)| *pid == id)
-                            .map(|(_, c)| c.arity),
-                        HeadKey::Global(g) => global_chains.get(&g).map(|(_, c)| c.arity),
-                        HeadKey::Local(c, n) => local_chains.get(&(c, n)).map(|ch| ch.arity),
-                    },
-                ) && !used.contains(&key)
+                if let Some((key, _)) = try_match_head(&ctx, pc, &|k| match k {
+                    HeadKey::Pool(id) => pool_chains
+                        .iter()
+                        .find(|(pid, _)| *pid == id)
+                        .map(|(_, c)| c.arity),
+                    HeadKey::Global(g) => global_chains.get(&g).map(|(_, c)| c.arity),
+                    HeadKey::Local(c, n) => local_chains.get(&(c, n)).map(|ch| ch.arity),
+                }) && !used.contains(&key)
                 {
                     used.push(key);
                 }
@@ -227,6 +223,7 @@ pub(super) fn optimize_direct_pool_and_nested(
                 &pool_targets,
                 only_pool,
                 allow_spans,
+                &static_globals,
             ) {
                 any_changed = true;
             }
@@ -261,28 +258,24 @@ struct RawMatch {
 }
 
 fn try_match_head(
-    instrs: &[Instr],
+    ctx: &ScanCtx<'_>,
     pc: usize,
-    target_counts: &[usize],
-    fallback_pcs: &[bool],
-    only_pool: bool,
-    allow_spans: bool,
     arity_of: &dyn Fn(HeadKey) -> Option<usize>,
 ) -> Option<(HeadKey, RawMatch)> {
-    let (key, dst, head_span_end, captures, outer_fb_slots) = match &instrs[pc] {
+    let (key, dst, head_span_end, captures, outer_fb_slots) = match &ctx.instrs[pc] {
         Instr::LoadPool {
             dst,
             pool_id,
             hit_pc,
         } => {
-            if !is_self_contained_span(instrs, pc, *hit_pc, target_counts) {
+            if !is_self_contained_span(ctx.instrs, pc, *hit_pc, ctx.targets) {
                 return None;
             }
-            let mut fb = collect_span_slots(instrs, pc + 1, *hit_pc);
+            let mut fb = collect_span_slots(ctx.instrs, pc + 1, *hit_pc);
             fb.remove(dst);
             (HeadKey::Pool(*pool_id), *dst, *hit_pc, &[][..], fb)
         }
-        Instr::Global { dst, global } if !only_pool => (
+        Instr::Global { dst, global } if !ctx.only_pool => (
             HeadKey::Global(*global),
             *dst,
             pc + 1,
@@ -293,7 +286,7 @@ fn try_match_head(
             dst,
             code,
             captures,
-        } if !only_pool => (
+        } if !ctx.only_pool => (
             HeadKey::Local(*code, captures.len()),
             *dst,
             pc + 1,
@@ -303,39 +296,26 @@ fn try_match_head(
         _ => return None,
     };
     let arity = arity_of(key)?;
-    let raw = match_curried_with_spans(
-        instrs,
-        head_span_end,
-        dst,
-        captures,
-        &outer_fb_slots,
-        arity,
-        target_counts,
-        fallback_pcs,
-        allow_spans,
-    )?;
+    let raw = match_curried_with_spans(ctx, head_span_end, dst, captures, &outer_fb_slots, arity)?;
     Some((key, raw))
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "flat matcher without allocations"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "single-pass curried apply scanner across pure argument spans"
-)]
+#[expect(clippy::too_many_lines, reason = "single-pass curried apply scanner")]
 fn match_curried_with_spans(
-    instrs: &[Instr],
+    ctx: &ScanCtx<'_>,
     scan_start: usize,
     init_fn_slot: usize,
     captures: &[usize],
     outer_fb_slots: &BTreeSet<usize>,
     arity: usize,
-    target_counts: &[usize],
-    fallback_pcs: &[bool],
-    allow_spans: bool,
 ) -> Option<RawMatch> {
+    let (instrs, target_counts, fallback_pcs, allow_spans, static_globals) = (
+        ctx.instrs,
+        ctx.targets,
+        ctx.fallbacks,
+        ctx.allow_spans,
+        ctx.static_globals,
+    );
     if arity == 0 {
         return None;
     }
@@ -441,7 +421,7 @@ fn match_curried_with_spans(
                 just_exited_span = true;
             }
             _ => {
-                if !is_hoistable_arg_instr(ins)
+                if !is_hoistable_arg(ins, static_globals)
                     || forbidden
                         .iter()
                         .any(|&s| instr_reads_slot(ins, s) || instr_writes_slot(ins, s))
@@ -457,6 +437,7 @@ fn match_curried_with_spans(
 }
 
 #[cfg_attr(target_arch = "wasm32", inline(never))]
+#[expect(clippy::too_many_arguments, reason = "flat span-preserving rewriter")]
 #[expect(
     clippy::too_many_lines,
     reason = "single-pass span-preserving rewriter"
@@ -469,12 +450,21 @@ fn rewrite_fn_span_sites(
     pool_targets: &[(usize, usize, usize)],
     only_pool: bool,
     allow_spans: bool,
+    static_globals: &BTreeSet<usize>,
 ) -> bool {
     let func = &prepared.functions[func_idx];
     let old_len = func.instructions.len();
     let target_counts = collect_target_counts(&func.instructions);
     let fallback_pcs = compute_fallback_pcs(&func.instructions);
 
+    let ctx = ScanCtx {
+        instrs: &func.instructions,
+        targets: &target_counts,
+        fallbacks: &fallback_pcs,
+        only_pool,
+        allow_spans,
+        static_globals,
+    };
     let mut sites: Vec<SpanCallSite> = Vec::new();
     let mut pc = 0usize;
     while pc < old_len {
@@ -482,22 +472,14 @@ fn rewrite_fn_span_sites(
             pc += 1;
             continue;
         }
-        let matched = try_match_head(
-            &func.instructions,
-            pc,
-            &target_counts,
-            &fallback_pcs,
-            only_pool,
-            allow_spans,
-            &|k| match k {
-                HeadKey::Pool(id) => pool_targets
-                    .iter()
-                    .find(|&&(pid, _, _)| pid == id)
-                    .map(|&(_, a, _)| a),
-                HeadKey::Global(g) => global_targets.get(&g).map(|t| t.arity),
-                HeadKey::Local(c, n) => local_targets.get(&(c, n)).map(|t| t.arity),
-            },
-        );
+        let matched = try_match_head(&ctx, pc, &|k| match k {
+            HeadKey::Pool(id) => pool_targets
+                .iter()
+                .find(|&&(pid, _, _)| pid == id)
+                .map(|&(_, a, _)| a),
+            HeadKey::Global(g) => global_targets.get(&g).map(|t| t.arity),
+            HeadKey::Local(c, n) => local_targets.get(&(c, n)).map(|t| t.arity),
+        });
         if let Some((key, raw)) = matched {
             let (direct_code, guard_globals) = match key {
                 HeadKey::Pool(id) => {
