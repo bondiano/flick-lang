@@ -115,11 +115,14 @@ impl Checker<'_> {
         receiver: &Type,
         callback: &Term,
     ) -> Check<Type> {
+        let lease = self.leased_slot(receiver);
         let row = self.fresh();
-        self.unify(
-            receiver,
-            &Type::app(Type::con("Prelude", "Owned"), row.clone()),
-        )?;
+        if lease.is_none() {
+            self.unify(
+                receiver,
+                &Type::app(Type::con("Prelude", "Owned"), row.clone()),
+            )?;
+        }
         self.level += 1;
         self.rigid += 1;
         let s: Name = format!("{name}#{}", self.rigid).into();
@@ -133,7 +136,13 @@ impl Checker<'_> {
         }
         self.local_blocks.push((region.clone(), 0, false));
         self.tyvars.push((name.clone(), Inst::Type(region.clone())));
-        let loan = Type::app(Type::app(Type::con("Prelude", "Local"), region), row);
+        let loan = match lease {
+            Some((n, a)) => Type::app(
+                Type::app(Type::app(Type::con("BufferPool", "Slot"), region), n),
+                a,
+            ),
+            None => Type::app(Type::app(Type::con("Prelude", "Local"), region), row),
+        };
         let checked = if let Term::Lam(x, body) = callback {
             self.locals.push((x.clone(), mono(loan)));
             let res = self.own_stage(body, None);
@@ -170,6 +179,25 @@ impl Checker<'_> {
         self.lower(&result, self.level);
         self.perform(&stage)?;
         Ok(t)
+    }
+
+    /// The length and element of a buffer pool lease, `Lease t m n a`, whose
+    /// loan lends the slot `Slot u n a` in the loan's region `u`.
+    fn leased_slot(&self, receiver: &Type) -> Option<(Type, Type)> {
+        let Type::App(head, a) = self.resolve(receiver) else {
+            return None;
+        };
+        let Type::App(head, n) = self.resolve(&head) else {
+            return None;
+        };
+        let Type::App(head, _) = self.resolve(&head) else {
+            return None;
+        };
+        let Type::App(head, _) = self.resolve(&head) else {
+            return None;
+        };
+        (self.resolve(&head) == Type::con("BufferPool", "Lease"))
+            .then(|| ((*n).clone(), (*a).clone()))
     }
 
     /// A step on the region of the local block at `index`. A shared loan's

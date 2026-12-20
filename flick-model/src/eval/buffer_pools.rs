@@ -3,6 +3,8 @@
 //! region at a time; the region returns the slots it still holds when it
 //! closes, before any of its own arenas detach.
 
+use std::mem;
+
 use super::arena_blocks::{Pool, SLOT_BYTES, WIDTHS, int, lit, option};
 use super::{Control, Machine, Step, stuck};
 use crate::syntax::{Path, RegionOp, Term};
@@ -53,13 +55,22 @@ impl Machine<'_> {
                 };
                 let holders = vec![None; handles.len()];
                 let pools = &mut self.block(*owner, *id)?.pools;
-                pools.insert(pool, Pool { slots: handles, holders });
+                pools.insert(
+                    pool,
+                    Pool {
+                        slots: handles,
+                        holders,
+                    },
+                );
                 self.lambda.pools.insert(pool, *id);
                 option(Some(Term::Cap(p.clone(), Some(*owner), pool)))
             }
             (RegionOp::PoolFree, [Term::Cap(_, Some(owner), id)]) => {
                 let pool = self.pool(*owner, *id)?;
-                lit(i64::try_from(pool.holders.iter().filter(|h| h.is_none()).count()).expect("a count"))
+                lit(
+                    i64::try_from(pool.holders.iter().filter(|h| h.is_none()).count())
+                        .expect("a count"),
+                )
             }
             (RegionOp::PoolAcquire, [Term::Cap(_, Some(owner), id)]) => {
                 let holder = self
@@ -86,7 +97,10 @@ impl Machine<'_> {
                     .ok_or_else(|| stuck(format!("not a lease: object {id}")))?;
                 let block = self.block(*owner, arena)?;
                 let held = block.pools.values_mut().find_map(|pool| {
-                    let i = pool.slots.iter().position(|s| matches!(s, Term::Cap(_, _, x) if x == id))?;
+                    let i = pool
+                        .slots
+                        .iter()
+                        .position(|s| matches!(s, Term::Cap(_, _, x) if x == id))?;
                     Some(&mut pool.holders[i])
                 });
                 match held {
@@ -102,11 +116,15 @@ impl Machine<'_> {
     /// Returns every slot region `pi` still holds. A pool whose arena closed
     /// first has nothing to return.
     pub(super) fn reclaim_leases(&mut self, pi: usize) {
-        for pool in std::mem::take(&mut self.lambda.regions[pi].pools) {
+        for pool in mem::take(&mut self.lambda.regions[pi].pools) {
             let Some(&arena) = self.lambda.pools.get(&pool) else {
                 continue;
             };
-            let block = self.lambda.arenas.get_mut(&arena).and_then(|a| a.block.as_mut());
+            let block = self
+                .lambda
+                .arenas
+                .get_mut(&arena)
+                .and_then(|a| a.block.as_mut());
             if let Some(slots) = block.and_then(|b| b.pools.get_mut(&pool)) {
                 for holder in &mut slots.holders {
                     if *holder == Some(pi) {
