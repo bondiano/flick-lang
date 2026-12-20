@@ -32,7 +32,8 @@ break programs.
   callback and `FLICK-T135` a use of the lease while it is lent. Slots are
   filled once, and a reacquired slot keeps what its previous holder wrote.
   Leasing allocates nothing. The VM, JavaScript and Go run pools; direct Wasm
-  refuses them with `FLICK-P012`.
+  refuses them with `FLICK-P012`. The IR moves to 0.32.0 for the pool
+  intrinsics, so backend components built for 0.31.0 are refused.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
