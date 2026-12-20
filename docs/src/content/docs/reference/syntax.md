@@ -327,9 +327,11 @@ with what the keyword does:
 | `await` | `await … : Float`: the result and the type of the operand |
 | `ignore` | `ignore : Eff {Store} {StoreError} Float -> Unit`: the type of what is discarded, with a warning when it is an `Eff` that is not run |
 | `orelse` | `option orelse fallback : String`: the unwrapped result type, lazy evaluation note, and explicit grouping when chained or mixed with `\|>` or `<\|` |
-| `[` / `]` (in `xs[i]`, `arr[i] = v`) | `xs[i] : Option v` (or the slot type for writes) and the resolved `Index` / `IndexMut` instance |
 
 Other keywords show nothing on hover; the names around them show their types.
+Hovering on the brackets of tight indexing (`xs[i]`, `arr[i] = v`) shows the
+result or slot type (`Option v` for reads) and the resolved `Index` or
+`IndexMut` instance.
 
 ## Operator table
 
@@ -519,11 +521,13 @@ class_members = block of: signature | let | type_decl | law
 law         = "law" name { atom_pattern | premise } "where" goal
 contract    = block of: "require" expr | "ensure" expr   // one entry inline
 foreign     = "foreign" [mode] name "from" ("global" String | "inline" String | String String) [metadata]
+            | "foreign" [mode] "from" ("global" String | String) [metadata] "{" { foreign_entry } "}"
             | "foreign" "module" "inline" String
             | "foreign" "blocked" name String
+foreign_entry = { attribute } [mode] name ":" type [String] [metadata]
 native      = "@native" (String | "global" String | "inline" String | String String) "when" when_cond [metadata]
 mode        = "pure" | "effect"
-metadata    = indented lines: meta_name { atom | "mut" }
+metadata    = indented lines: (meta_name | "no" meta_name) { atom | "mut" }
 proof       = "proof" name { atom_pattern | premise } "where" goal "=" block
 premise     = "(" name ":" goal ")"
 goal        = "same_type" atom atom | "lawful" type ["from" expr] | expr

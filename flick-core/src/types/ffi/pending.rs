@@ -8,6 +8,8 @@ use crate::types::typing::Range;
 
 pub(in crate::types) struct PendingForeign {
     pub(super) decl: Node,
+    /// Enclosing `ForeignGroup` when `decl` is a `ForeignEntry`.
+    pub(super) group: Option<Node>,
     pub(super) scheme: Type,
     pub(super) info: ForeignInfo,
     pub(super) retention: Option<Retention>,
@@ -87,20 +89,27 @@ impl Checker<'_> {
             if arity.is_some_and(|n| n <= stages) {
                 pending.info.arity = *arity;
             } else {
-                self.bad_meta(node, &format!(
-                    "`arity` takes the number of JS arguments, at most the {stages} parameters of the signature"
-                ));
+                self.report_meta_for_entry(
+                    codes::F001,
+                    self.span(node),
+                    pending.span,
+                    format!(
+                        "`arity` takes the number of JS arguments, at most the {stages} parameters of the signature"
+                    ),
+                );
             }
         }
         for (item, mapping, error) in &pending.catch {
             if mode == ForeignMode::Pure {
                 pending.info.catch = None;
-                self.bad_meta(
-                    item,
-                    "a `foreign pure` call cannot throw: `catch` needs another mode",
+                self.report_meta_for_entry(
+                    codes::F001,
+                    self.span(item),
+                    pending.span,
+                    "a `foreign pure` call cannot throw: `catch` needs another mode".to_owned(),
                 );
             } else if let Some(error) = error {
-                self.check_catch_mapping(mapping, body, error);
+                self.check_catch_mapping(mapping, body, error, pending.span);
             }
         }
     }

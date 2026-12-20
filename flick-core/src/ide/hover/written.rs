@@ -5,9 +5,9 @@ use std::collections::HashSet;
 use super::{Ide, tree};
 use crate::fmt::foralls;
 use crate::project::Analyzed;
-use crate::syntax::cst::Node;
+use crate::syntax::cst::{Node, foreign_group_entries, foreign_words};
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::keeps_for_owner;
+use crate::types::{keeps_for_owner, keeps_for_owner_in};
 
 /// A signature as written, without an outer `forall` it does not need.
 pub(super) fn signature_as_written(node: &Node, text: &str, outer: &HashSet<String>) -> String {
@@ -44,24 +44,40 @@ impl Ide<'_> {
     pub(super) fn signature(&self, module: &str, name: &str) -> Option<String> {
         let source = self.source(module)?;
         let mut nodes = source.tree.nodes();
-        let sig = nodes.find(|d| {
+        if let Some(sig) = nodes.find(|d| {
             d.kind == K::Signature
                 && d.child_tokens()
                     .next()
                     .is_some_and(|t| t.text(&source.text) == name)
-        })?;
-        // the constraints of `retention owner` are in no text: show the scheme
-        if nodes
-            .next()
-            .is_some_and(|decl| keeps_for_owner(decl, &source.text))
-        {
-            return None;
+        }) {
+            // the constraints of `retention owner` are in no text: show the scheme
+            if nodes
+                .next()
+                .is_some_and(|decl| keeps_for_owner(decl, &source.text))
+            {
+                return None;
+            }
+            return Some(signature_as_written(
+                sig.nodes().next()?,
+                &source.text,
+                &HashSet::new(),
+            ));
         }
-        Some(signature_as_written(
-            sig.nodes().next()?,
-            &source.text,
-            &HashSet::new(),
-        ))
+        for group in source.tree.nodes().filter(|d| d.kind == K::ForeignGroup) {
+            for entry in foreign_group_entries(group) {
+                if foreign_words(entry)
+                    .1
+                    .is_some_and(|t| t.text(&source.text) == name)
+                {
+                    if keeps_for_owner_in(entry, Some(group), &source.text) {
+                        return None;
+                    }
+                    let ty = entry.nodes().find(|n| n.kind != K::ForeignMeta)?;
+                    return Some(signature_as_written(ty, &source.text, &HashSet::new()));
+                }
+            }
+        }
+        None
     }
 
     /// The signature of `method` as the instance `instance` of `m` writes it.

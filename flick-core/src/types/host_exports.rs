@@ -75,14 +75,21 @@ impl<'a> Checker<'a> {
                         }
                     }
                 }
-                K::ForeignDecl => {
+                K::ForeignDecl | K::ForeignEntry => {
                     self.reject_exports(
                         &mut pending,
                         "`@export` belongs before a top-level `let` function, not a `foreign` declaration",
                     );
                 }
-                K::RecGroup => {
-                    pending.clear();
+                K::RecGroup | K::ForeignGroup => {
+                    if decl.kind == K::ForeignGroup {
+                        self.reject_exports(
+                            &mut pending,
+                            "`@export` belongs before a top-level `let` function, not a `foreign` declaration",
+                        );
+                    } else {
+                        pending.clear();
+                    }
                     let members: Vec<&Node> = decl
                         .nodes()
                         .filter(|n| n.kind == K::Members)

@@ -58,6 +58,8 @@ fn attribute_target(parent_kind: K, next_kind: Option<K>) -> Option<AttributeTar
                         | K::InstanceDecl
                         | K::ServiceDecl
                         | K::ForeignDecl
+                        | K::ForeignGroup
+                        | K::ForeignEntry
                         | K::KindDecl
                         | K::ModuleTypeDecl
                         | K::InlineModuleDecl

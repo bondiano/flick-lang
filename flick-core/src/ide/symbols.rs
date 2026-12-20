@@ -35,11 +35,25 @@ impl Ide<'_> {
             .filter(|d| !d.signature)
             .collect();
         decls.sort_by_key(|d| d.span.start);
-        let tops: Vec<(u32, u32)> = m.tree.nodes().map(Node::range).collect();
+        let mut tops: Vec<(u32, u32)> = Vec::new();
+        for node in m.tree.nodes() {
+            if matches!(node.kind, K::RecGroup | K::ForeignGroup) {
+                for member in node
+                    .nodes()
+                    .filter(|n| n.kind == K::Members)
+                    .flat_map(Node::nodes)
+                {
+                    tops.push(member.range());
+                }
+            } else {
+                tops.push(node.range());
+            }
+        }
         let enclosing = |d: &Declared| {
             tops.iter()
                 .copied()
-                .find(|(s, e)| *s <= d.span.start && d.span.end <= *e)
+                .filter(|(s, e)| *s <= d.span.start && d.span.end <= *e)
+                .min_by_key(|(s, e)| e.saturating_sub(*s))
                 .unwrap_or((d.span.start, d.span.end))
         };
         let outline = |d: &Declared, children| Outline {

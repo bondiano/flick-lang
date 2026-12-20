@@ -171,10 +171,13 @@ fn source_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 
 fn rec_member_offsets(text: &str) -> HashSet<usize> {
     if !text.lines().any(|line| {
-        line.trim_start().strip_prefix("rec").is_some_and(|rest| {
-            rest.chars()
-                .next()
-                .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_')
+        let trimmed = line.trim_start();
+        ["rec", "foreign"].into_iter().any(|kw| {
+            trimmed.strip_prefix(kw).is_some_and(|rest| {
+                rest.chars()
+                    .next()
+                    .is_none_or(|ch| !ch.is_ascii_alphanumeric() && ch != '_')
+            })
         })
     }) {
         return HashSet::new();
@@ -185,7 +188,7 @@ fn rec_member_offsets(text: &str) -> HashSet<usize> {
     parsed
         .tree
         .nodes()
-        .filter(|node| node.kind == K::RecGroup)
+        .filter(|node| matches!(node.kind, K::RecGroup | K::ForeignGroup))
         .flat_map(Node::nodes)
         .filter(|node| node.kind == K::Members)
         .flat_map(Node::nodes)
@@ -310,6 +313,9 @@ fn declared(line: &str) -> Option<String> {
     ];
     if words.get(1) == Some(&":") {
         return Some(words[0].to_owned());
+    }
+    if matches!(words.first(), Some(&"pure" | &"effect")) && words.get(2) == Some(&":") {
+        return Some(words[1].to_owned());
     }
     if !words.first().is_some_and(|f| skip.contains(f)) {
         return None;

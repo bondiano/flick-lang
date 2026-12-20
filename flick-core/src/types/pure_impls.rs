@@ -36,6 +36,7 @@ impl<'a> Checker<'a> {
     /// Collects `@pure_impl helper` attributes attached to top-level value
     /// declarations and validates that each names a signed value in this
     /// module.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn collect_pure_impls(&mut self, decls: &[&'a Node]) {
         let text = self.text;
         let mut pending: Vec<((u32, u32), String)> = Vec::new();
@@ -71,7 +72,7 @@ impl<'a> Checker<'a> {
                         pending.clear();
                     }
                 }
-                K::ForeignDecl => {
+                K::ForeignDecl | K::ForeignEntry => {
                     if pending.is_empty() {
                         continue;
                     }
@@ -79,6 +80,39 @@ impl<'a> Checker<'a> {
                         raw.push((name.to_owned(), mem::take(&mut pending)));
                     } else {
                         pending.clear();
+                    }
+                }
+                K::ForeignGroup => {
+                    pending.clear();
+                    let members: Vec<&'a Node> = decl
+                        .nodes()
+                        .filter(|n| n.kind == K::Members)
+                        .flat_map(Node::nodes)
+                        .collect();
+                    let mut group_pending: Vec<((u32, u32), String)> = Vec::new();
+                    for member in members {
+                        match member.kind {
+                            K::Attribute => {
+                                if let Some(parts) = attr_parts(member, text)
+                                    && !parts.namespaced
+                                    && parts.name == "pure_impl"
+                                    && let Some(helper) = member
+                                        .child_tokens()
+                                        .find(|t| t.start >= parts.name_end && t.kind == K::Ident)
+                                        .map(|t| t.text(text).to_owned())
+                                {
+                                    group_pending.push((member.range(), helper));
+                                }
+                            }
+                            K::ForeignEntry if !group_pending.is_empty() => {
+                                if let Some(name) = foreign_name(member, text) {
+                                    raw.push((name.to_owned(), mem::take(&mut group_pending)));
+                                } else {
+                                    group_pending.clear();
+                                }
+                            }
+                            _ => group_pending.clear(),
+                        }
                     }
                 }
                 _ => pending.clear(),
@@ -330,7 +364,7 @@ impl<'a> Checker<'a> {
         self.typing
             .pure_impl_dispatch
             .insert(item.ref_range, (item.module.clone(), helper));
-        self.replace_pending_type(item.ref_range, pure_ty.clone());
+        self.replace_pending_type(item.ref_range, &pure_ty);
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.typing
@@ -353,7 +387,7 @@ impl<'a> Checker<'a> {
                 break;
             };
             if !is_hole_outer {
-                self.replace_pending_type(app_range, result.clone());
+                self.replace_pending_type(app_range, &result);
             }
             for (at, actual, expected, hole_body) in &mut self.typing.pending_lifts {
                 if *at == arg_range && !*hole_body {
@@ -372,7 +406,7 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn replace_pending_type(&mut self, at: Range, ty: Type) {
+    fn replace_pending_type(&mut self, at: Range, ty: &Type) {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.typing.pending_ir_values.retain(|(r, _)| *r != at);
@@ -381,7 +415,7 @@ impl<'a> Checker<'a> {
         #[cfg(feature = "ide")]
         {
             self.typing.pending_types.retain(|(r, _)| *r != at);
-            self.typing.pending_types.push((at, ty));
+            self.typing.pending_types.push((at, ty.clone()));
         }
         #[cfg(all(target_arch = "wasm32", not(feature = "ide")))]
         let _ = (at, ty);

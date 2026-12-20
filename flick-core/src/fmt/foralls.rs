@@ -60,6 +60,14 @@ fn visit(node: &mut Node, text: &str, outer: &HashSet<String>, scope_known: bool
                 shorten(sig, text, outer);
             }
         }
+        for position in &positions {
+            if let Some(Element::Node(entry)) = node.children.get_mut(*position)
+                && entry.kind == K::ForeignEntry
+                && scope_known
+            {
+                shorten(entry, text, outer);
+            }
+        }
         // Each let body has the variables of its own signature in scope.
         for (at, position) in positions.iter().enumerate() {
             let sig_vars = at.checked_sub(1)

@@ -6,6 +6,7 @@
 //! `Adapter::words` for backend validation.
 
 mod bridge_shape;
+mod group;
 pub(super) mod imply;
 mod native;
 mod ownership;
@@ -24,7 +25,7 @@ pub use imply::{
     AxisTagModel, BackendTagModel, HostTagModel, NativeOverrideEnv, OverrideSelection,
 };
 pub use native::{NativeOverrideInfo, RepresentedType, type_native_condition};
-pub use retention::keeps_for_owner;
+pub use retention::{keeps_for_owner, keeps_for_owner_in};
 pub use spec::{
     AdapterArgKind, AdapterArgSpec, AdapterWordSpec, CORE_FOREIGN_META, CoreForeignMeta,
     ForeignBackendSpec, TypeFormAttrSpec, core_foreign_meta,
@@ -77,16 +78,24 @@ pub const PURE_OVER_CAPABILITY: &[(&str, &str)] = &[
 ];
 
 impl Checker<'_> {
-    /// Checks the metadata of the foreign declaration `decl` of type
-    /// `scheme` and records its calling convention.
+    #[cfg(test)]
     pub fn foreign_info(&mut self, decl: &Node, scheme: &Type) {
-        let pending = self.read_meta(decl, scheme);
+        self.foreign_info_in(decl, None, scheme);
+    }
+
+    pub fn foreign_info_in(&mut self, decl: &Node, group: Option<&Node>, scheme: &Type) {
+        let pending = match group {
+            Some(group) => self.read_meta_grouped(decl, group, scheme),
+            None => self.read_meta(decl, scheme),
+        };
         self.typing.pending_foreigns.push(pending);
     }
 
     #[allow(clippy::too_many_lines)]
     fn finalized_foreign_info(&mut self, mut pending: PendingForeign, scheme: &Type) {
         let decl = pending.decl.clone();
+        let group = pending.group.clone();
+        let source_owner = group.as_ref().unwrap_or(&decl);
         let decl = &decl;
         let (binders, constraints, body) = match scheme {
             Type::Forall {
@@ -100,7 +109,7 @@ impl Checker<'_> {
         let stages = self.arrow_stages(scheme);
         if stages.contains(&Stage::Sync)
             && !self.options.stages_by_class
-            && !self.storage_primitive(decl)
+            && !self.storage_primitive(source_owner)
         {
             self.bad_meta(
                 decl,
@@ -110,7 +119,7 @@ impl Checker<'_> {
         let mode = if pending.native_override.is_some() {
             suspends::native_override_mode(&body)
         } else {
-            self.foreign_mode(decl, &body)
+            self.foreign_mode(decl, group.as_ref(), &body)
         };
         let stages: Vec<bool> = stages.iter().map(|&s| s != Stage::Pure).collect();
         let dicts = match scheme {
@@ -159,11 +168,19 @@ impl Checker<'_> {
             decl, scheme, &body, &binders, &params, &stages, retention, span,
         );
         self.check_foreign_ownership(
-            decl, scheme, &binders, &params, &body, &info, retention, span,
+            source_owner,
+            scheme,
+            &binders,
+            &params,
+            &body,
+            &info,
+            retention,
+            span,
         );
         #[cfg(not(target_arch = "wasm32"))]
         self.check_pending_foreign_value_abi(
             decl,
+            group.as_ref(),
             pending.native_override.as_ref().map(|(r, _, _)| *r),
             &info,
             &params,
@@ -415,7 +432,7 @@ impl Checker<'_> {
         Some(error)
     }
 
-    fn check_catch_mapping(&mut self, mapping: &Node, body: &Type, error: &Type) {
+    fn check_catch_mapping(&mut self, mapping: &Node, body: &Type, error: &Type, entry_span: Span) {
         let span = self.span(mapping);
         let row = self.error_row(body);
         let error = self.zonk(error);
@@ -425,17 +442,19 @@ impl Checker<'_> {
         });
         if !allowed {
             let shown = self.show(&error);
-            self.error(
+            self.report_meta_for_entry(
                 codes::F003,
                 span,
+                entry_span,
                 format!(
                     "`catch` makes `{shown}`, which the error row of the signature does not list"
                 ),
             );
         } else if !self.captures_of(&error).entries.is_empty() {
-            self.error(
+            self.report_meta_for_entry(
                 codes::F003,
                 span,
+                entry_span,
                 "the error `catch` makes holds a capability of a scope, which must not leave it"
                     .to_owned(),
             );
@@ -461,55 +480,9 @@ impl Checker<'_> {
     }
 }
 
-/// Whether `t` mentions one of the variables `names`.
-fn mentions(t: &Type, names: &[String]) -> bool {
-    match t {
-        Type::Var(v) => names.contains(v),
-        Type::App { head, arg } => mentions(head, names) || mentions(arg, names),
-        Type::Fun {
-            param,
-            effects,
-            result,
-            ..
-        } => {
-            mentions(param, names)
-                || mentions(result, names)
-                || effects
-                    .as_ref()
-                    .is_some_and(|e| mentions(&e.services, names) || mentions(&e.errors, names))
-        }
-        Type::Tuple(items) => items.iter().any(|i| mentions(i, names)),
-        Type::Record(row) | Type::Row(row) => {
-            row.entries.iter().any(|(_, t)| mentions(t, names))
-                || row.tail.as_ref().is_some_and(|t| mentions(t, names))
-        }
-        Type::Union(a, b) => mentions(a, names) || mentions(b, names),
-        Type::Without { row, .. } => mentions(row, names),
-        Type::Captured { ty, captures, .. } | Type::Bounded { ty, captures } => {
-            mentions(ty, names) || mentions(captures, names)
-        }
-        Type::Forall { body, .. } => mentions(body, names),
-        _ => false,
-    }
-}
-
-/// Returns the raw token slice when `node` is a single plain string literal
-/// (`K::Literal` with one non-trivia `K::String` token and no child nodes),
-/// accepting plain, raw (`r"..."`, `r#"..."#`), and multiline (`"""..."""`)
-/// string literals while rejecting postfix expressions (`"a".b`, `"a"()`) and
-/// string interpolation.
-fn plain_string_literal<'a>(text: &'a str, node: &Node) -> Option<&'a str> {
-    if node.kind != K::Literal || node.nodes().next().is_some() {
-        return None;
-    }
-    let mut tokens = node.child_tokens();
-    let token = tokens.next()?;
-    if token.kind != K::String || tokens.next().is_some() {
-        return None;
-    }
-    Some(token.text(text))
-}
-
+#[cfg(test)]
+#[path = "ffi/group_tests.rs"]
+mod group_tests;
 #[cfg(test)]
 #[path = "ffi/metadata_tests.rs"]
 mod metadata_tests;

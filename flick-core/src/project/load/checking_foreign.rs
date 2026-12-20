@@ -141,7 +141,7 @@ impl Checking<'_> {
                     } else {
                         codes::F001
                     };
-                    checked.push(Diagnostic::error(code, d.message, d.span));
+                    push_adapter_diagnostic(checked, code, d.message, d.span, file, range);
                 }
             }
             #[cfg(feature = "native-project")]
@@ -159,7 +159,7 @@ impl Checking<'_> {
                     } else {
                         codes::F001
                     };
-                    checked.push(Diagnostic::error(code, d.message, d.span));
+                    push_adapter_diagnostic(checked, code, d.message, d.span, file, range);
                 }
             }
             _ => {
@@ -296,6 +296,26 @@ fn is_checked_official_backend(id: &str) -> bool {
     {
         let _ = id;
         false
+    }
+}
+
+#[cfg(any(feature = "native-js", feature = "native-project"))]
+fn push_adapter_diagnostic(
+    checked: &mut Vec<Diagnostic>,
+    code: Code,
+    message: String,
+    span: Span,
+    file: FileId,
+    entry_range: (u32, u32),
+) {
+    let entry_span = Span::new(file, entry_range.0, entry_range.1);
+    if span.file == file && entry_range.0 <= span.start && span.end <= entry_range.1 {
+        checked.push(Diagnostic::error(code, message, span));
+    } else {
+        checked.push(
+            Diagnostic::error(code, message, entry_span)
+                .with_related(span, "inherited from shared `foreign` block metadata"),
+        );
     }
 }
 

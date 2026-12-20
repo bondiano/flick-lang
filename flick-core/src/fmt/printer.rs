@@ -185,6 +185,8 @@ impl<'a> Printer<'a> {
             | K::ServiceDecl
             | K::InlineModuleDecl => self.class(n),
             K::ForeignDecl | K::NativeOverride => self.foreign(n),
+            K::ForeignGroup => self.foreign_group(n),
+            K::ForeignEntry => self.foreign_entry(n),
             // the arguments of a derive are its plugin's words
             K::DerivingArgs => self.as_written(n),
             K::PluginExpr | K::PluginDecl => self.plugin_block(n),

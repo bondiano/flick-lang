@@ -119,8 +119,11 @@ impl Validator<'_> {
                     (node.kind, child.kind),
                     (
                         K::SourceFile | K::Members,
-                        K::InlineModuleDecl | K::RecGroup
-                    ) | (K::InlineModuleDecl | K::RecGroup, K::Members)
+                        K::InlineModuleDecl | K::RecGroup | K::ForeignGroup
+                    ) | (
+                        K::InlineModuleDecl | K::RecGroup | K::ForeignGroup,
+                        K::Members
+                    )
                 );
             self.walk(child, inner);
             self.top_level = outer_top;

@@ -76,7 +76,12 @@ impl Checker<'_> {
     /// says of its one region: what a capture row keeps outlives it, and what
     /// kept work uses is provided and detached. With other than one region the
     /// signature has to say which.
-    pub(in crate::types) fn with_owner_constraints(&self, decl: &Node, scheme: Type) -> Type {
+    pub(in crate::types) fn with_owner_constraints(
+        &self,
+        decl: &Node,
+        group: Option<&Node>,
+        scheme: Type,
+    ) -> Type {
         if !owner_classes_loaded() {
             return scheme;
         }
@@ -92,7 +97,7 @@ impl Checker<'_> {
         if let (Some(region), None, true) = (
             regions.next(),
             regions.next(),
-            keeps_for_owner(decl, self.text),
+            keeps_for_owner_in(decl, group, self.text),
         ) {
             let region = Type::Var(region.name.clone());
             let needs = |class, row: &str| {
@@ -183,17 +188,49 @@ fn owner_classes_loaded() -> bool {
     lang::module_of(Lang::Outlives).is_some() && lang::module_of(Lang::Provided).is_some()
 }
 
+/// Whether `decl` (or its enclosing `ForeignGroup`) sets `retention owner`
+/// after accounting for entry-level overrides and `no retention`.
+pub fn keeps_for_owner_in(decl: &Node, group: Option<&Node>, text: &str) -> bool {
+    if !matches!(decl.kind, K::ForeignDecl | K::ForeignEntry) {
+        return false;
+    }
+    let meta_retention = |owner: &Node| -> Option<Option<&str>> {
+        let mut found = None;
+        for item in owner
+            .nodes()
+            .filter(|n| n.kind == K::ForeignMeta)
+            .flat_map(Node::nodes)
+        {
+            let Some(name) = item.child_tokens().find(|t| t.kind == K::Ident) else {
+                continue;
+            };
+            let word = name.text(text);
+            if word == "retention" {
+                let value = item.nodes().next().map(|n| {
+                    let (s, e) = n.range();
+                    text[s as usize..e as usize].trim()
+                });
+                found = Some(value);
+            } else if word == "no"
+                && item.nodes().next().is_some_and(|n| {
+                    let (s, e) = n.range();
+                    text[s as usize..e as usize].trim() == "retention"
+                })
+            {
+                found = Some(None);
+            }
+        }
+        found
+    };
+    if let Some(entry_ret) = meta_retention(decl) {
+        return entry_ret == Some("owner");
+    }
+    group.and_then(meta_retention) == Some(Some("owner"))
+}
+
 /// Whether `decl` is a foreign declaration that says `retention owner`.
 pub fn keeps_for_owner(decl: &Node, text: &str) -> bool {
-    (decl.kind == K::ForeignDecl)
-        && (decl.nodes().filter(|n| n.kind == K::ForeignMeta))
-            .flat_map(Node::nodes)
-            .any(|item| {
-                let name = item.child_tokens().find(|t| t.kind == K::Ident);
-                let value = item.nodes().next().map(|n| n.text(text));
-                name.is_some_and(|t| t.text(text) == "retention")
-                    && value.is_some_and(|v| v.trim() == "owner")
-            })
+    keeps_for_owner_in(decl, None, text)
 }
 
 /// The variables `class` constrains first in `constraints`.

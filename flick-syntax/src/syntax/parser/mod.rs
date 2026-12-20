@@ -18,6 +18,7 @@ mod decl;
 mod decl_context;
 mod expr;
 mod expr_blocks;
+mod foreign_group;
 mod fragment;
 mod handlers;
 mod holes;
@@ -169,6 +170,7 @@ struct Rest<'t> {
 }
 
 /// Per-context parser flags saved and restored by [`Parser::push`] / [`Parser::pop`].
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, Default)]
 struct ContextFlags {
     /// `provide e { … }` and `codec e { … }`: `{` ends the head expression.
@@ -177,6 +179,9 @@ struct ContextFlags {
     in_do_bind: bool,
     /// Inside inline `for` clauses before `do` / `yield`: `do` ends the `for` header.
     in_for_head: bool,
+    /// Inside the top-level type of a `ForeignEntry`: a trailing `"hostName"`
+    /// string or indented lowercase metadata line ends the type.
+    in_foreign_entry_type: bool,
 }
 
 pub(crate) struct Parser<'t> {
@@ -311,6 +316,7 @@ impl<'t> Parser<'t> {
         if matches!(ctx, Ctx::Bracket | Ctx::Aligned { .. }) {
             self.flags.in_do_bind = false;
             self.flags.in_for_head = false;
+            self.flags.in_foreign_entry_type = false;
         }
     }
 

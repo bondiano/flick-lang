@@ -4,7 +4,7 @@
 //! state alone, a call of it runs only local code, so a `mut` block of a pure
 //! function may make it.
 
-use std::mem;
+use std::{iter, mem};
 
 use super::kinds::Kind;
 use super::local_storage::state_region;
@@ -236,10 +236,20 @@ impl Checker<'_> {
     /// `passes r` of the foreign function `name` declared by `decl`, which
     /// has no Flick body: trusted, as `foreign pure` is, once `r` names a row
     /// variable of its signature `scheme`. An interface without bodies needs it too.
-    pub(super) fn foreign_passes(&mut self, name: &str, decl: &Node, scheme: &Type) {
+    pub(super) fn foreign_passes(
+        &mut self,
+        name: &str,
+        decl: &Node,
+        group: Option<&Node>,
+        scheme: &Type,
+    ) {
         let binders = row_binders(scheme);
         let mut rows = Vec::new();
-        let items = (decl.nodes().filter(|n| n.kind == K::ForeignMeta)).flat_map(Node::nodes);
+        let items = group
+            .into_iter()
+            .chain(iter::once(decl))
+            .flat_map(|owner| owner.nodes().filter(|n| n.kind == K::ForeignMeta))
+            .flat_map(Node::nodes);
         for item in items {
             let word = item.child_tokens().find(|t| t.kind == K::Ident);
             if word.is_none_or(|w| w.text(self.text) != "passes") {
@@ -251,9 +261,10 @@ impl Checker<'_> {
                 .map(|n| self.text_of(n).trim().to_owned());
             match row {
                 Some(row) if binders.contains(&row) => rows.push(row),
-                _ => self.error(
+                _ => self.report_meta_for_entry(
                     codes::F001,
                     self.span(item),
+                    self.span(decl),
                     "`passes` names a row variable of the signature".to_owned(),
                 ),
             }

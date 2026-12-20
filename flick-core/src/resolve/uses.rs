@@ -183,6 +183,7 @@ impl Walker<'_> {
                 self.walk_attribute(node);
                 return;
             }
+            K::ForeignMeta => return self.foreign_meta(node),
             K::NativeOverride => return self.native_override(node),
             K::BinExpr => {
                 // down a chain of operators in a loop: its left operand, then the others
@@ -275,15 +276,8 @@ impl Walker<'_> {
         self.release(mark);
     }
 
-    fn native_override(&mut self, node: &Node) {
-        // Only `catch <fn>` inside metadata carries a Flick value expression;
-        // `when` tags and adapter keyword arguments (such as `signal`) are not names.
-        for item in node
-            .nodes()
-            .filter(|n| n.kind == K::ForeignMeta)
-            .flat_map(Node::nodes)
-            .filter(|n| n.kind == K::MetaItem)
-        {
+    fn foreign_meta(&mut self, meta: &Node) {
+        for item in meta.nodes().filter(|n| n.kind == K::MetaItem) {
             if item
                 .child_tokens()
                 .find(|t| t.kind == K::Ident)
@@ -293,6 +287,14 @@ impl Walker<'_> {
                     self.walk(arg);
                 }
             }
+        }
+    }
+
+    fn native_override(&mut self, node: &Node) {
+        // Only `catch <fn>` inside metadata carries a Flick value expression;
+        // `when` tags and adapter keyword arguments (such as `signal`) are not names.
+        for meta in node.nodes().filter(|n| n.kind == K::ForeignMeta) {
+            self.foreign_meta(meta);
         }
     }
 

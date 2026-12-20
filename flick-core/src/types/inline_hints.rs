@@ -69,11 +69,21 @@ impl Checker<'_> {
                         .collect();
                     self.check_inline_hints(&members);
                 }
+                K::ForeignGroup => {
+                    self.misplaced_hints(&pending, ", not a `foreign` declaration");
+                    pending.clear();
+                    let members: Vec<&Node> = decl
+                        .nodes()
+                        .filter(|n| n.kind == K::Members)
+                        .flat_map(Node::nodes)
+                        .collect();
+                    self.check_inline_hints(&members);
+                }
                 // the parser reports a broken declaration, the syntax check a hint before a module
                 K::Error | K::InlineModuleDecl | K::ModuleApplyDecl => pending.clear(),
                 kind => {
                     let what = match kind {
-                        K::ForeignDecl => ", not a `foreign` declaration",
+                        K::ForeignDecl | K::ForeignEntry => ", not a `foreign` declaration",
                         K::TypeDecl | K::TypeLetDecl => ", not a type",
                         K::ErrorDecl => ", not an error type",
                         K::KindDecl => ", not a kind",

@@ -369,7 +369,7 @@ fn written(module: &str, path: &[&Node], field: &Node, text: &str) -> Declared {
     let owner = path.iter().rev().find_map(|n| match n.kind {
         K::Variant | K::TypeDecl => tree::name_of(n, K::Con, text),
         K::Signature => tree::name_of(n, K::Ident, text),
-        K::ForeignDecl => foreign_words(n).1.map(|t| t.text(text)),
+        K::ForeignDecl | K::ForeignEntry => foreign_words(n).1.map(|t| t.text(text)),
         _ => None,
     });
     Declared {

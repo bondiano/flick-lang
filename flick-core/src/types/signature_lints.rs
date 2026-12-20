@@ -9,12 +9,18 @@ use crate::diagnostics::{Diagnostic, Edit, Severity, codes};
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
-use crate::types::keeps_for_owner;
+use crate::types::ffi::keeps_for_owner_in;
 
 impl Checker<'_> {
     /// Warns of each constraint in `node`, the signature of type `scheme` of the
     /// foreign declaration `decl`, that its `retention owner` gives anyway.
-    pub(super) fn redundant_owner_constraints(&mut self, decl: &Node, node: &Node, scheme: &Type) {
+    pub(super) fn redundant_owner_constraints(
+        &mut self,
+        decl: &Node,
+        group: Option<&Node>,
+        node: &Node,
+        scheme: &Type,
+    ) {
         let Type::Forall {
             vars,
             constraints,
@@ -26,7 +32,7 @@ impl Checker<'_> {
         let Some(constrained) = constrained_type(node) else {
             return;
         };
-        if !keeps_for_owner(decl, self.text) {
+        if !keeps_for_owner_in(decl, group, self.text) {
             return;
         }
         let (Some(context), Some(signed)) = (constrained.nodes().next(), last_type(constrained))
@@ -46,7 +52,7 @@ impl Checker<'_> {
                 body: body.clone(),
             };
             matches!(
-                self.with_owner_constraints(decl, without),
+                self.with_owner_constraints(decl, group, without),
                 Type::Forall { constraints, .. } if constraints.contains(&one)
             )
         };

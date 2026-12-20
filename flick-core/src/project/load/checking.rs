@@ -28,6 +28,8 @@ use super::{
     BindingOrigin, CalleeOrigin, Loaded, Loader, Root, StaticArgument, StaticCapture, Virtual,
 };
 use crate::clock::{micros, timed};
+#[cfg(any(feature = "native-js", feature = "native-project"))]
+use crate::diagnostics::Code;
 use crate::diagnostics::{Diagnostic, Severity, codes};
 use crate::iface::{Decl, Namespace, certificates, closed};
 #[cfg(feature = "native-project")]

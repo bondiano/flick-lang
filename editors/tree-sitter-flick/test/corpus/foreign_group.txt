@@ -1,0 +1,45 @@
+==================
+Grouped foreign blocks with shared metadata and opt-outs
+==================
+
+foreign from "./compiler.ts"
+  catch JsError.from_js
+{
+  check : String ->{Async; JsError} Int "check"
+  pure version : Unit -> String "getVersion"
+    no catch
+}
+
+foreign pure from global "Math" {
+  sin : Float -> Float
+}
+
+---
+
+(source_file
+  (keyword) (keyword) (string)
+  (keyword) (constructor) (member)
+  (braces
+    (identifier) (operator) (constructor) (operator) (braces (constructor) (operator) (constructor)) (constructor) (string)
+    (identifier) (identifier) (operator) (constructor) (operator) (constructor) (string)
+    (identifier) (keyword))
+  (keyword) (keyword) (keyword) (keyword) (string)
+  (braces
+    (identifier) (operator) (constructor) (operator) (constructor)))
+
+==================
+Tight indexing and mutable index assignment
+==================
+
+let first = xs[0]
+let app = f [0, 1]
+arr[i] = v
+arr[i] += 1
+
+---
+
+(source_file
+  (keyword) (identifier) (operator) (identifier) (brackets (number))
+  (keyword) (identifier) (operator) (identifier) (brackets (number) (operator) (number))
+  (identifier) (brackets (identifier)) (operator) (identifier)
+  (identifier) (brackets (identifier)) (operator) (number))

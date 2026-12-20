@@ -314,8 +314,10 @@ impl Ide<'_> {
         let mut owner = self.module(file)?;
         let path = tree::path_to(&owner.tree, offset);
         let node = path.last()?;
-        if !matches!(node.kind, K::Signature | K::ForeignDecl | K::ExposeItem)
-            && patterns::binder(node).is_none()
+        if !matches!(
+            node.kind,
+            K::Signature | K::ForeignDecl | K::ForeignEntry | K::ExposeItem
+        ) && patterns::binder(node).is_none()
         {
             return None;
         }

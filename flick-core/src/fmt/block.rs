@@ -320,7 +320,7 @@ impl<'a> Printer<'a> {
         };
         let statements = inner.map_or_default(statements);
         let members = inner.is_some_and(|i| i.kind == K::Members);
-        let always = n.kind == K::RecGroup;
+        let always = matches!(n.kind, K::RecGroup | K::ForeignGroup);
         self.braces_of((lbrace, rbrace), &statements, (members, always), suffix)
     }
 

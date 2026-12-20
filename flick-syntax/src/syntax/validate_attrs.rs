@@ -231,7 +231,9 @@ pub(super) fn check(
             if top_level
                 && (matches!(
                     next,
-                    Some(K::Signature | K::LetDecl | K::ForeignDecl | K::Attribute)
+                    Some(
+                        K::Signature | K::LetDecl | K::ForeignDecl | K::ForeignEntry | K::Attribute
+                    )
                 ) || (next.is_none() && allow_trailing_attribute))
             {
                 return;

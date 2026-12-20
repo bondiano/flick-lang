@@ -293,6 +293,12 @@ syntax_kinds! {
         Fundep,
         Members,
         ForeignDecl,
+        /// `foreign [mode] from (global "path" | "module") [meta] { entries }`:
+        /// grouped foreign bindings sharing a host source, default mode, and
+        /// metadata (`#2284`).
+        ForeignGroup,
+        /// One entry inside a [`ForeignGroup`]: `[mode] name : Type ["host"] [meta]`.
+        ForeignEntry,
         /// `foreign module inline "…"`: host-language preamble shared by the
         /// module's foreign bindings.
         ForeignPreamble,
