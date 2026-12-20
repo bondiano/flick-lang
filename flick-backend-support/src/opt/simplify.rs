@@ -46,9 +46,44 @@ pub(super) fn pass(
         call.each_child_mut(&mut |c| changed |= pass(c, arity, lang, preserve_types));
         return changed;
     }
+    if let ExprKind::Binary(..) = e.kind {
+        return left_spine(e, arity, lang, preserve_types);
+    }
     let mut changed = false;
     e.each_child_mut(&mut |c| changed |= pass(c, arity, lang, preserve_types));
-    changed |= walk::ordered(e, arity);
+    changed | here(e, arity, lang, preserve_types)
+}
+
+/// [`pass`] over an operator and the operators nested on its left: single-use
+/// lets inlined into one expression nest them as deep as the chain is long, so
+/// they are taken apart and simplified innermost first, in the order recursion
+/// would.
+fn left_spine(e: &mut Expr, arity: Arity, lang: &crate::Known<'_>, preserve_types: bool) -> bool {
+    let unit = |span| Expr::new(ExprKind::Lit(Lit::Unit), span);
+    let mut spine = Vec::new();
+    let mut first = mem::replace(e, unit(e.span));
+    while let ExprKind::Binary(_, l, _) = &mut first.kind {
+        let span = l.span;
+        let l = mem::replace(&mut **l, unit(span));
+        spine.push(mem::replace(&mut first, l));
+    }
+    let mut changed = pass(&mut first, arity, lang, preserve_types);
+    while let Some(mut node) = spine.pop() {
+        let ExprKind::Binary(_, l, r) = &mut node.kind else {
+            unreachable!("only operators are on the spine");
+        };
+        **l = first;
+        changed |= pass(r, arity, lang, preserve_types);
+        changed |= here(&mut node, arity, lang, preserve_types);
+        first = node;
+    }
+    *e = first;
+    changed
+}
+
+/// The rewrites of [`pass`] at `e`, once its children are simplified.
+fn here(e: &mut Expr, arity: Arity, lang: &crate::Known<'_>, preserve_types: bool) -> bool {
+    let mut changed = walk::ordered(e, arity);
     changed |= specialize::operator(e, lang, preserve_types)
         | fold::fold(e, lang, preserve_types)
         | beta::beta(e, preserve_types)

@@ -3,7 +3,7 @@
     "id": "vm_bytes",
     "version": "0.1.0"
   },
-  "sha256": "1455c5e2af2bd545ce2fd1a6feaa7071a57e7a1ba8ae0502f2fdbbcb21d69d55",
+  "sha256": "5b2b3afc495fcd6d7861551b0b3e6f9240b2902454dc5efeb9c96de5c5928293",
   "vm_plugin_api": {
     "minimum": "0.1.0",
     "maximum_exclusive": "0.2.0"

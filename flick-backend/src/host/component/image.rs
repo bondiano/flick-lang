@@ -8,6 +8,7 @@ use flick_wasmtime_host::{Cancellation, describe_trap, prepare};
 use wasmtime::component::{Component, HasSelf, Linker};
 use wasmtime::{Engine, Store};
 
+use super::super::runtime::on_call_stack;
 use super::super::session as host_session;
 use super::{Budget, State, bindings};
 use crate::CallTimings;
@@ -72,12 +73,12 @@ impl Image {
         Ok(image)
     }
 
-    pub(super) fn call<T>(
+    pub(super) fn call<T: Send>(
         &self,
         state: State,
         budget: Budget,
         cancellation: &Cancellation,
-        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
+        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T> + Send,
     ) -> Result<T, String> {
         self.call_timed(
             state,
@@ -90,30 +91,33 @@ impl Image {
     }
 
     /// [`Self::call`], recording its instantiation and the guest's own work.
-    pub(super) fn call_timed<T>(
+    /// The guest runs on a thread of its own, whatever stack the caller has.
+    pub(super) fn call_timed<T: Send>(
         &self,
         state: State,
         budget: Budget,
         cancellation: &Cancellation,
-        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T>,
-        trap: impl Fn(&wasmtime::Error) -> String,
+        call: impl FnOnce(&bindings::Backend, &mut Store<State>) -> wasmtime::Result<T> + Send,
+        trap: impl Fn(&wasmtime::Error) -> String + Sync,
         timed: &mut CallTimings,
     ) -> Result<T, String> {
-        let started = Instant::now();
-        let mut store = Store::new(self.component.engine(), state);
-        store.limiter(|state| &mut state.limits);
-        prepare(&mut store, budget.fuel, budget.output).map_err(|e| trap(&e))?;
-        let _active = cancellation.enter(&mut store)?;
-        let instance = self.pre.instantiate(&mut store).map_err(|e| trap(&e))?;
-        timed.instantiate = started.elapsed();
-        let called = Instant::now();
-        let result = call(&instance, &mut store);
-        timed.guest = called.elapsed();
-        let result =
-            result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| trap(&e)))?;
-        if let Some(violation) = store.data().violation.as_ref() {
-            return Err(violation.clone());
-        }
-        Ok(result)
+        on_call_stack(|| {
+            let started = Instant::now();
+            let mut store = Store::new(self.component.engine(), state);
+            store.limiter(|state| &mut state.limits);
+            prepare(&mut store, budget.fuel, budget.output).map_err(|e| trap(&e))?;
+            let _active = cancellation.enter(&mut store)?;
+            let instance = self.pre.instantiate(&mut store).map_err(|e| trap(&e))?;
+            timed.instantiate = started.elapsed();
+            let called = Instant::now();
+            let result = call(&instance, &mut store);
+            timed.guest = called.elapsed();
+            let result =
+                result.map_err(|e| store.data().violation.clone().unwrap_or_else(|| trap(&e)))?;
+            if let Some(violation) = store.data().violation.as_ref() {
+                return Err(violation.clone());
+            }
+            Ok(result)
+        })
     }
 }
