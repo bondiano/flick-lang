@@ -27,6 +27,7 @@ pub mod ops_record;
 pub mod ops_reuse;
 pub mod ops_runtime;
 pub mod ops_strings;
+mod ops_unpack;
 pub mod patterns;
 mod patterns_checks;
 mod plugin_values;
