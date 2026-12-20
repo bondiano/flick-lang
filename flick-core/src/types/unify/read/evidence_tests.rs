@@ -232,7 +232,7 @@ mod read_tests {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, },
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             );
             let ty = Type::Exists {
                 scope: Scope::default(),

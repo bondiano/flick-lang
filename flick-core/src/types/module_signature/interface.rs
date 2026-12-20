@@ -131,6 +131,7 @@ impl ModuleSignature {
                         stores: false,
                         waits: Vec::new(),
                         ownership: *ownership,
+                        capabilities: Vec::new(),
                     }),
                     None,
                 ),

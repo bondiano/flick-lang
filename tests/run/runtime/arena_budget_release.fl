@@ -9,7 +9,7 @@ import Host
 import Platform
 
 effect Throw =
-  abort throw : forall a. String ->{} a
+  abort throw : forall a. String -> a
 
 type alias Pair s = Arena.Buffer s Buffer.Managed 2 UInt8
 

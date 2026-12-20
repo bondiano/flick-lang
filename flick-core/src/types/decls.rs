@@ -256,6 +256,7 @@ impl Checker<'_> {
                 stores: false,
                 waits: Vec::new(),
                 ownership: super::ty::Ownership::Unrestricted,
+                capabilities: Vec::new(),
             },
         );
     }

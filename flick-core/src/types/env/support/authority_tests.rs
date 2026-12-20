@@ -14,7 +14,7 @@ fn class_definition() -> TypeDef {
         native: None,
         stores: false,
         waits: Vec::new(),
-     ownership: Ownership::Unrestricted, }
+     ownership: Ownership::Unrestricted, capabilities: Vec::new()  }
 }
 
 fn class_support_interface(class_support: bool, dictionary_support: bool) -> Interface {
@@ -44,7 +44,7 @@ fn class_support_interface(class_support: bool, dictionary_support: bool) -> Int
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             dictionary_support,
         ),
     ] {
@@ -160,7 +160,7 @@ fn identified_nested_real_class_retains_nominal_dictionary_authority() {
         native: None,
         stores: false,
         waits: Vec::new(),
-     ownership: Ownership::Unrestricted, });
+     ownership: Ownership::Unrestricted, capabilities: Vec::new()  });
     assert!(read(write(&interface).expect("publishable interface").as_bytes(), "Provider").is_err());
     let mut abstract_view = interface.clone();
     let Form::ModuleContract { requirements } = &mut abstract_view.exports[0]
@@ -227,7 +227,7 @@ fn public_service_projections_do_not_acquire_support_authority() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, }),
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  }),
             blocked: None,
             at: None,
             via: Vec::new(),
@@ -296,7 +296,7 @@ fn nested_nominal_views_establish_companions_not_global_definition_equality() {
                 native: None,
                 stores: false,
                 waits: Vec::new(),
-             ownership: Ownership::Unrestricted, },
+             ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             owner_path: vec![],
         }],
         ..Interface::default()

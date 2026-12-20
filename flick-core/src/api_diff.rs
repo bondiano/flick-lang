@@ -337,6 +337,7 @@ fn canonical(e: &Export) -> Export {
             stores: d.stores,
             waits: Vec::new(),
             ownership: d.ownership,
+            capabilities: d.capabilities.clone(),
         }
     });
     Export {

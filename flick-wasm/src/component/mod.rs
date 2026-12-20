@@ -16,9 +16,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use flick_backend::{
-    Abi, BuildRequest, Entry, Environment, ForeignBinding, InputKind, JAVASCRIPT_SOURCE_PATHS,
-    JavascriptEntry, JavascriptFile, JavascriptProjection, JavascriptSourcePaths, Mode,
-    ModuleInput, ModuleRole, OptionValue, Profile, Projection, Source, Symbol, TargetRequest,
+    Abi, BuildRequest, Capability, Entry, Environment, ForeignBinding, InputKind,
+    JAVASCRIPT_SOURCE_PATHS, JavascriptEntry, JavascriptFile, JavascriptProjection,
+    JavascriptSourcePaths, Mode, ModuleInput, ModuleRole, OptionValue, Profile, Projection, Source,
+    Symbol, TargetRequest, storage_requirements,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use flick_backend::{DeclaredInputs, Limits, validate_request};
@@ -30,6 +31,7 @@ use flick_core::iface::Namespace;
 use flick_core::project::Analysis;
 use flick_core::source::{FileId, SourceMap};
 use flick_core::types;
+use flick_ir::STORAGE_CAPABILITY_VERSION;
 
 use crate::{DISPLAYED, path};
 pub(crate) use finish::finish;
@@ -362,6 +364,15 @@ pub(crate) fn prepare(
             resolved: r.specifier,
             abi: binding_abi.clone(),
             inputs: vec![],
+        })
+        .collect();
+
+    // Declare the storage the reached code uses, such as a handler's local frame, as the CLI does.
+    request.target.required_capabilities = storage_requirements(&request, &program)
+        .into_keys()
+        .map(|name| Capability {
+            name: name.into(),
+            version: STORAGE_CAPABILITY_VERSION.into(),
         })
         .collect();
 

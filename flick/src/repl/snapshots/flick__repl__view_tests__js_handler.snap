@@ -5,16 +5,25 @@ expression: handler
 … 1 line of session code
 const $rt_operation = $n0.operation;
 const $rt_handle = $n0.handle;
+import * as $n1 from "@flick-lang/runtime/rt/fiber";
+const $rt_runIn = $n1.runIn;
 import * as Repl_P1 from "./P1.js";
 
 const $op_0 = /*#__PURE__*/ $rt_operation(Repl_P1.$s_Ask, "ask", 1);
 
-export const it = () => $rt_handle(
-  [[Repl_P1.$s_Ask, [["ask", ($arg) => 41, "tail", 0, 1]]]],
-  $g_0,
-  undefined,
-  undefined
-);
+export const it = /*#__PURE__*/ (() => {
+  const $t1 = $rt_runIn(
+    (
+      () => $rt_handle(
+        [[Repl_P1.$s_Ask, [["ask", ($arg) => 41, "tail", 0, 1]]]],
+        $g_0,
+        undefined,
+        undefined
+      )
+    )()
+  );
+  return $t1;
+})();
 
 function* $g_0() {
   return (yield $op_0(undefined)) + 1 | 0;

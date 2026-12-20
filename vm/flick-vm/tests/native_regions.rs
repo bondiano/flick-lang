@@ -128,7 +128,7 @@ let retaining_loop_hits_arena_limit count =
   | Nil -> 0
   | Cons (_, h) _ -> h + count
 
-cell_identity_preserved : Int ->{} Int
+cell_identity_preserved : Int ->{State} Int
 let cell_identity_preserved seed =
   let c1 = Ref.make seed
   let c2 = c1
@@ -417,7 +417,7 @@ fn foreign_cell_handle_triggers_cell_identity_bailout_without_leaks() {
 module Regions.CellArg exposing (make_cell, check_same)
 
 import Ref
-make_cell : Int ->{} Ref Int
+make_cell : Int ->{Alloc} Ref Int
 let make_cell n = Ref.make n
 
 check_same : Ref Int -> (Bool, Int)

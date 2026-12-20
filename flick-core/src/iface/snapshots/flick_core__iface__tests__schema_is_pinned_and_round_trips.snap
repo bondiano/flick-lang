@@ -3,7 +3,7 @@ source: flick-core/src/iface/tests.rs
 expression: json
 ---
 {
-  "iface-version": 55,
+  "iface-version": 56,
   "compiler": "0.4.0",
   "module": "App.Shapes",
   "exports": [
@@ -106,7 +106,18 @@ expression: json
       "decl": "opaque",
       "definition": {
         "kind": "type",
-        "form": "nominal"
+        "form": "nominal",
+        "capabilities": [
+          {
+            "class": "send"
+          },
+          {
+            "class": "share"
+          },
+          {
+            "class": "deep_immutable"
+          }
+        ]
       },
       "at": [
         208,
