@@ -14,6 +14,7 @@ mod inline_hints;
 mod quantified_compat;
 #[cfg(feature = "cbor")]
 mod serialization_depth;
+mod wire_sharing;
 
 fn program(x: f64) -> Program {
     let span = Span::new(FileId::new(7), 1, 4);

@@ -2,9 +2,7 @@ use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use flick_wasmtime_host::{
-    Cancellation, MemoryLimits, describe_trap, memory_limits, verify_sha256_pin,
-};
+use flick_wasmtime_host::{Cancellation, MemoryLimits, memory_limits, verify_sha256_pin};
 use wasmtime::{Engine, Error, Store};
 
 use super::command as commands;
@@ -15,9 +13,9 @@ use crate::session::{
     BackendSession, PhraseOutput, PhraseRequest, SessionCapability, SessionConfig, SessionPlan,
 };
 use crate::{
-    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, DeclaredInputs, Descriptor,
-    Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile, Severity,
-    TargetSupport,
+    Backend, BackendPin, BuildRequest, BuildResult, CallTimings, Checked, DeclaredInputs,
+    Descriptor, Diagnostic, GenerateCall, Inputs, Limits, OptionValue, Packages, ProjectFile,
+    Severity, TargetSupport,
 };
 
 #[allow(clippy::all, clippy::pedantic)]
@@ -493,42 +491,15 @@ impl Backend for WasmBackend {
         request: &BuildRequest,
         inputs: &mut dyn Inputs,
     ) -> Result<TargetSupport, Vec<Diagnostic>> {
-        if request.backend != self.pin {
-            return Err(self.failure(
-                "preflight",
-                "request backend pin differs from the loaded component",
-            ));
-        }
         let started = Instant::now();
-        let prepared = State::prepare(request, inputs, self.budget, &self.cancellation)
-            .map_err(|e| self.failure("preflight", &e))?;
-        self.cancellation
-            .check()
-            .map_err(|e| self.failure("preflight", &e))?;
-        let request = convert::request(request);
-        let mut timed = CallTimings {
-            prepare: started.elapsed(),
-            input_digests: prepared.input_digests,
-            request_size_checks: prepared.request_size_checks,
-            ..CallTimings::default()
-        };
-        let outcome = self.image.call_timed(
-            prepared.state,
-            self.budget,
-            &self.cancellation,
-            |i, store| i.call_check_target(store, &request),
-            describe_trap,
-            &mut timed,
-        );
+        let prepared = self.prepare_check(request, inputs)?;
+        let wire = convert::request(request);
+        let call = self.run_check(&wire, prepared, started.elapsed(), started);
         *self
             .last_call
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(timed);
-        match outcome {
-            Ok(Ok(support)) => Ok(convert::support(support)),
-            Ok(Err(diagnostics)) => Err(convert::diagnostics(diagnostics)),
-            Err(error) => Err(self.failure("preflight", &error)),
-        }
+            .unwrap_or_else(PoisonError::into_inner) = call.parts;
+        call.outcome
     }
 
     fn generate(
@@ -559,6 +530,15 @@ impl Backend for WasmBackend {
         inputs: &mut dyn Inputs,
     ) -> (GenerateCall, Option<GenerateCall>) {
         self.generate_at_once(request, inputs)
+    }
+
+    fn check_and_generate(
+        &self,
+        request: &BuildRequest,
+        inputs: &mut dyn Inputs,
+        replay: bool,
+    ) -> Checked {
+        self.check_and_generate_at_once(request, inputs, replay)
     }
 }
 

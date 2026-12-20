@@ -7,7 +7,8 @@
 //! `TypeRef` serializes inline as [`IrType`].
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{BuildHasherDefault, DefaultHasher};
 use std::mem;
 use std::sync::Arc;
 
@@ -77,7 +78,7 @@ pub(crate) struct WireQuantified {
 fn wire_constraint(
     c: &Constraint,
     table: &mut Vec<WireIrType>,
-    ids: &mut BTreeMap<TypeRef, u32>,
+    ids: &mut WireIds,
 ) -> WireConstraint {
     WireConstraint {
         module: c.module.clone(),
@@ -123,8 +124,33 @@ enum DecodeState {
     },
 }
 
+/// The ids of a wire table: by allocation first, then by structure, so a
+/// shared handle costs one hash lookup and only a new allocation of an
+/// already seen type pays the structural comparison. The ids themselves come
+/// from the structure alone.
+#[derive(Default)]
+pub(crate) struct WireIds {
+    /// Each handle is kept so its address cannot be reused while the table
+    /// lives. Seeded hashing would ask a component's host for randomness.
+    by_ptr: HashMap<*const IrType, (TypeRef, u32), BuildHasherDefault<DefaultHasher>>,
+    by_type: BTreeMap<TypeRef, u32>,
+}
+
+impl WireIds {
+    fn get(&self, ty: &TypeRef) -> Option<u32> {
+        match self.by_ptr.get(&Arc::as_ptr(&ty.0)) {
+            Some(&(_, id)) => Some(id),
+            None => self.by_type.get(ty).copied(),
+        }
+    }
+
+    fn remember(&mut self, ty: &TypeRef, id: u32) {
+        self.by_ptr.insert(Arc::as_ptr(&ty.0), (ty.clone(), id));
+    }
+}
+
 thread_local! {
-    static ENCODE_POOL: RefCell<Option<BTreeMap<TypeRef, u32>>> = const { RefCell::new(None) };
+    static ENCODE_POOL: RefCell<Option<WireIds>> = const { RefCell::new(None) };
     static DECODE_POOL: RefCell<Option<DecodeState>> = const { RefCell::new(None) };
 }
 
@@ -132,9 +158,9 @@ thread_local! {
 /// [`TypeRef`]s reachable from `modules`.
 pub(crate) fn collect_table<'a>(
     modules: impl IntoIterator<Item = &'a Module>,
-) -> (Vec<WireIrType>, BTreeMap<TypeRef, u32>) {
+) -> (Vec<WireIrType>, WireIds) {
     let mut table = Vec::new();
-    let mut ids = BTreeMap::new();
+    let mut ids = WireIds::default();
     for module in modules {
         module.each_type_ref(&mut |ty| {
             intern_wire(ty, &mut table, &mut ids);
@@ -143,8 +169,12 @@ pub(crate) fn collect_table<'a>(
     (table, ids)
 }
 
-fn intern_wire(ty: &TypeRef, table: &mut Vec<WireIrType>, ids: &mut BTreeMap<TypeRef, u32>) -> u32 {
-    if let Some(&id) = ids.get(ty) {
+fn intern_wire(ty: &TypeRef, table: &mut Vec<WireIrType>, ids: &mut WireIds) -> u32 {
+    if let Some(&(_, id)) = ids.by_ptr.get(&Arc::as_ptr(&ty.0)) {
+        return id;
+    }
+    if let Some(&id) = ids.by_type.get(ty) {
+        ids.remember(ty, id);
         return id;
     }
     let wire = match &**ty {
@@ -201,7 +231,8 @@ fn intern_wire(ty: &TypeRef, table: &mut Vec<WireIrType>, ids: &mut BTreeMap<Typ
     };
     let id = u32::try_from(table.len()).expect("fewer than 2^32 distinct IR types");
     table.push(wire);
-    ids.insert(ty.clone(), id);
+    ids.by_type.insert(ty.clone(), id);
+    ids.remember(ty, id);
     id
 }
 
@@ -287,11 +318,11 @@ pub(crate) fn decode_table<E: de::Error>(wire_types: Vec<WireIrType>) -> Result<
 
 /// RAII guard installing an encode table on the current thread.
 pub(crate) struct EncodeGuard {
-    prev: Option<BTreeMap<TypeRef, u32>>,
+    prev: Option<WireIds>,
 }
 
 impl EncodeGuard {
-    pub(crate) fn enter(ids: BTreeMap<TypeRef, u32>) -> EncodeGuard {
+    pub(crate) fn enter(ids: WireIds) -> EncodeGuard {
         let prev = ENCODE_POOL.with(|cell| cell.borrow_mut().replace(ids));
         EncodeGuard { prev }
     }
@@ -392,7 +423,7 @@ pub(crate) fn resolve_deferred_modules<E: de::Error>(
 }
 
 pub(super) fn serialize_ref<S: Serializer>(ty: &TypeRef, serializer: S) -> Result<S::Ok, S::Error> {
-    let pooled = ENCODE_POOL.with(|cell| cell.borrow().as_ref().map(|ids| ids.get(ty).copied()));
+    let pooled = ENCODE_POOL.with(|cell| cell.borrow().as_ref().map(|ids| ids.get(ty)));
     match pooled {
         Some(Some(id)) => serializer.serialize_u32(id),
         Some(None) => Err(ser::Error::custom(
