@@ -48,6 +48,9 @@ pub enum Elem {
     Service(Atom),
     /// `Live C` in a row of services: what the stage needs alive.
     Live,
+    /// In a capture row: the value holds storage that is not `Send`, which
+    /// only its owner may use.
+    Owner,
     /// The obligation to provide the service the element names.
     Provided(Box<Elem>),
     /// Excludes every `Provided` obligation in a `Type::Without` tail when a
@@ -56,6 +59,8 @@ pub enum Elem {
 }
 
 const LIVE: &str = "Fiber.Live ";
+/// No capture variable is spelled with a `-`, so the text names no atom.
+const OWNER: &str = "^owner-local";
 const PROVIDED: &str = "Fiber.Provided ";
 const PROVIDED_ANY: &str = "Fiber.Provided *";
 
@@ -124,6 +129,8 @@ impl Elem {
         };
         if text == LIVE {
             Elem::Live
+        } else if text == OWNER {
+            Elem::Owner
         } else if text == PROVIDED_ANY {
             Elem::ProvidedAny
         } else if let Some(rest) = text.strip_prefix(PROVIDED) {
@@ -219,6 +226,7 @@ impl fmt::Display for Elem {
             Elem::Error(atom) => write!(f, "~{atom}"),
             Elem::Service(atom) => write!(f, "@{atom}"),
             Elem::Live => f.write_str(LIVE),
+            Elem::Owner => f.write_str(OWNER),
             Elem::Provided(of) => write!(f, "{PROVIDED}{of}"),
             Elem::ProvidedAny => f.write_str(PROVIDED_ANY),
         }
@@ -238,6 +246,7 @@ impl Ord for Elem {
                     Elem::Live => 4,
                     Elem::Provided(_) => 5,
                     Elem::ProvidedAny => 6,
+                    Elem::Owner => 7,
                 };
                 rank(self)
                     .cmp(&rank(other))
@@ -290,6 +299,7 @@ mod tests {
             Elem::Error(Atom::meta(7)),
             Elem::Service(Atom::Var("S".into())),
             Elem::Live,
+            Elem::Owner,
             Elem::Provided(Box::new(Elem::named("App.Main.Db"))),
             Elem::Provided(Box::new(Elem::Service(Atom::Var("r".into())))),
             Elem::ProvidedAny,

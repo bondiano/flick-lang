@@ -76,6 +76,7 @@ enum ElemSortKey {
     Live,
     Provided(Box<Self>),
     ProvidedAny,
+    Owner,
 }
 
 impl ElemSortKey {
@@ -89,6 +90,7 @@ impl ElemSortKey {
             Self::Live => 5,
             Self::Provided(_) => 6,
             Self::ProvidedAny => 7,
+            Self::Owner => 8,
         }
     }
 }
@@ -492,6 +494,7 @@ impl Encoder<'_> {
                 (ElemSortKey::Provided(Box::new(key)), node(6, [cbor]))
             }
             Elem::ProvidedAny => (ElemSortKey::ProvidedAny, node(7, [])),
+            Elem::Owner => (ElemSortKey::Owner, node(8, [])),
         })
     }
 

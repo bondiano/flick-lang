@@ -1,5 +1,6 @@
 use crate::types::Ownership;
 use crate::types::lang::Lang;
+use crate::types::regions::owner_entry;
 use crate::types::ty::{Binder, Norm, Row, Type};
 use crate::types::unify::test_checker::with_source;
 use crate::types::{Atom, Elem, Elided, Kind};
@@ -111,11 +112,12 @@ fn published_capture_rows_follow_resolved_record_payloads() {
             let mut expected = Norm::default();
             checker.capture_row(&captures, &mut expected);
             let expected = expected.into_type();
+            // a cell is storage only its owner may use
             let expected_capture = if scoped {
-                Type::Row(Row::closed(vec![(
-                    Elem::Capture(Atom::Var("s".into())),
-                    Type::Var("s".into()),
-                )]))
+                Type::Row(Row::closed(vec![
+                    owner_entry(),
+                    (Elem::Capture(Atom::Var("s".into())), Type::Var("s".into())),
+                ]))
             } else {
                 Type::empty_row()
             };

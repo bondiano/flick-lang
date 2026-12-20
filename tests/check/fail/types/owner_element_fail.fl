@@ -1,0 +1,39 @@
+// Only `^{}` rules out storage that only its owner may use: code that
+// captures it does not fit there and is not `Send`.
+module App.OwnerElementFail exposing (..)
+
+import Ref
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+counter : Unit ->{Alloc} (Unit ->{State} Int)
+let counter () =
+  let cell = Ref.make 0
+  fun () -> Ref.get cell
+
+sent_counter : Unit ->{Alloc} Unit
+let sent_counter () = need_send (counter ())
+
+shared_counter : Unit ->{Alloc} Unit
+let shared_counter () = need_share (counter ())
+
+leaked : Unit ->{Alloc} (Unit ->{State} Int)^{}
+let leaked () =
+  let cell = Ref.make 0
+  fun () -> Ref.get cell
+
+leaked_task : Ref Int -> (Eff {State} none Int)^{}
+let leaked_task cell = task { Ref.get cell }
+
+sent_literal : Ref Int -> Unit
+let sent_literal cell = need_send (fun () -> Ref.get cell)
+
+//~ FLICK-T120 @19:23-19:32 `Unit ->{State} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-T121 @22:25-22:35 `Unit ->{State} Int` is not `Share`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out
+//~ FLICK-G001 @27:3-27:25 this function uses `cell`, which holds storage that only its owner may use, but the expected type `Unit ->{State} Int` holds no captures
+//~ FLICK-G001 @30:24-30:45 this task uses `cell`, which holds storage that only its owner may use, but the expected type `Eff {State} none Int` holds no captures
+//~ FLICK-T120 @33:25-33:34 `Unit ->{State; _} Int` is not `Send`: it is a function that may capture storage only its owner may use: only the qualifier `^{}` rules that out

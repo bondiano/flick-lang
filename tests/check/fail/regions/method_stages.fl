@@ -37,7 +37,7 @@ let through_generic () =
   }
   later ()
 
-// a stage said to hold nothing may still hold it: holding is no use
+// a stage said to hold nothing holds no value of a type variable, which may not be `Send`
 class Empty (f : Type -> Type) =
   empty : f a -> (Unit -> Int)^{}
 
@@ -53,4 +53,5 @@ instance Written (Holder h) =
   written : Holder h a -> Unit -> Holder h a
   let written x () = x
 
+//~ FLICK-G001 @45:3-47:6 this function holds storage that only its owner may use, but the expected type `Unit -> Int` holds no captures
 //~ FLICK-T059 @53:3-53:45 this method has the type its class gives it

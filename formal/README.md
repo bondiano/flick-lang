@@ -132,7 +132,14 @@ signature and golden certificates.
   the implications used for givens; `forged_contract_unsound` shows that a
   contract the module did not derive breaks soundness. Pinned in
   `Formal/Axioms.lean` (zero `sorry`); the checker correspondence remains
-  outside these proofs.
+  outside these proofs. **Gap:** the owner element of capture rows (#1280)
+  is not in Lean yet. Here every function and computation holds no class,
+  while the checker and `flick-model` (`Ty::Closed`) give code under `^{}`
+  the classes of what it captures, and read a bare qualifier and every
+  written one but `^{}` as admitting storage only its owner may use. A
+  follow-up adds the owner atom (`Atom.o`), what reaches it, the E1 and B'
+  elision rules in `Ty.elide` and `Scheme.elide`, and re-proves the lemmas
+  that case on atoms.
 
 - **Record field visitors** (`Formal/RecordFields.lean`). Looking up a field
   after mapping its type gives the mapped lookup. Given one dictionary for

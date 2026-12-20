@@ -3,15 +3,23 @@
 /// joined only when they share it.
 module EqHash exposing (..)
 
-type EqHash w a = Witness (a -> a -> Bool) (a -> Int)
+// The witness keeps two functions that capture nothing, which every target
+// can call from any fiber. The covering body, which the other targets run,
+// derives the same; a function is never `DeepImmutable`.
+@capability Share
+type EqHash w a = Witness (a -> a -> Bool)^{} (a -> Int)^{}
   @native when js || go || vm
 
+// A tag that only types name: it has no values, so nothing can reach storage
+// through it.
+@capability DeepImmutable
 /// The witness of the canonical `Eq` and `Hash` instances.
 type Canonical
 
 /// Calls `body` with a witness of a fresh identity made of `eq` and `hash`,
-/// which must agree: equal values have equal hashes.
-with : (a -> a -> Bool) -> (a -> Int) -> (forall w. EqHash w a -> b)^c -> b
+/// which must agree: equal values have equal hashes. Neither may capture
+/// anything, so the witness and its collections can cross fibers.
+with : (a -> a -> Bool)^{} -> (a -> Int)^{} -> (forall w. EqHash w a -> b)^c -> b
 let with eq hash body = body (Witness eq hash)
   @native "flick:rt" "eqHashWith" when js || go || vm
     retention call
