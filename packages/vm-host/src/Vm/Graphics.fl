@@ -1,5 +1,6 @@
-/// GPU devices for the native VM. A device can be used without opening a
-/// window. Its queue and its resources belong to the same session.
+/// GPU devices, buffers, textures, views, samplers and checked transfers for
+/// the native VM. A device can be used without opening a window. Its queue
+/// and its resources belong to the same session.
 @when "vm"
 module Vm.Graphics exposing (
   Device,
@@ -13,21 +14,55 @@ module Vm.Graphics exposing (
   GraphicsError(..),
   Buffer,
   Texture,
+  TextureView,
+  Sampler,
+  BufferUsage(..),
+  TextureFormat(..),
+  TextureUsage(..),
+  FilterMode(..),
+  AddressMode(..),
+  BufferDescriptor,
+  TextureDescriptor,
+  TextureViewDescriptor,
+  SamplerDescriptor,
+  BufferCopy,
+  TextureRegion,
+  ImageLayout,
   Pipeline,
   CommandBuffer,
   RenderPass,
   Submission,
   defaults,
+  copy_buffer_alignment,
+  copy_bytes_per_row_alignment,
+  padded_bytes_per_row,
+  texture_2d,
+  full_region,
+  default_texture_view,
+  default_sampler,
   open_device,
   info,
   queue,
   clear,
+  create_buffer,
+  write_buffer,
+  copy_buffer,
+  read_buffer,
+  create_texture,
+  write_texture,
+  read_texture,
+  copy_buffer_to_texture,
+  copy_texture_to_buffer,
+  create_texture_view,
+  create_sampler,
 )
 
+import Bytes exposing (Bytes)
 import Duration
 import Effect
-import Result
+import Fiber
 import Resource
+import Result
 
 /// An adapter and device owned by the current scope.
 type Device
@@ -38,10 +73,23 @@ type Queue
 /// The drawing target borrowed by a call to Vm.Window.with_frame.
 type Frame
 
-/// Descriptors for future render commands. The native VM currently supports
-/// clearing a frame. It does not expose constructors for these handles yet.
+/// A GPU buffer owned by the scope that created it.
 type Buffer
+
+/// A 2D GPU texture owned by the scope that created it.
 type Texture
+
+/// A subresource view over a contiguous mip range of a 2D texture.
+type TextureView
+
+/// Sampling filter and coordinate wrapping state owned by the current scope.
+type Sampler
+
+/// An in-flight asynchronous readback owned by the inner scope of `read_buffer`
+/// or `read_texture`.
+type Readback
+
+/// Descriptors for future render commands.
 type Pipeline
 type CommandBuffer
 
@@ -64,6 +112,8 @@ type alias Info = {
   features : List String
   max_texture_dimension_2d : Int
   max_buffer_size : Int
+  max_uniform_buffer_binding_size : Int
+  min_uniform_buffer_offset_alignment : Int
 }
 
 /// Linear red, green, blue and alpha components in the range from 0 to 1.
@@ -77,9 +127,122 @@ type alias Failure = { reason : Reason; message : String }
 type error GraphicsError = GraphicsError Failure
   deriving Eq, Show
 
+/// Intended uses of a GPU buffer. Pass a non-empty list to `create_buffer`.
+/// `BufferMapRead` may only be combined with `BufferCopyDst`.
+type BufferUsage =
+  | BufferVertex
+  | BufferIndex
+  | BufferUniform
+  | BufferCopySrc
+  | BufferCopyDst
+  | BufferMapRead
+  deriving Eq, Show
+
+/// Pixel storage format of a 2D texture.
+type TextureFormat =
+  | Rgba8Unorm
+  | Rgba8UnormSrgb
+  | Bgra8Unorm
+  | Bgra8UnormSrgb
+  | R8Unorm
+  | Depth24Plus
+  deriving Eq, Show
+
+/// Intended uses of a 2D texture. Pass a non-empty list to `create_texture`.
+type TextureUsage = TextureCopySrc | TextureCopyDst | TextureBinding | RenderAttachment
+  deriving Eq, Show
+
+/// Filtering mode for texture sampling.
+type FilterMode = Nearest | Linear
+  deriving Eq, Show
+
+/// Addressing mode outside normalized texture coordinates `[0, 1]`.
+type AddressMode = ClampToEdge | Repeat | MirrorRepeat
+  deriving Eq, Show
+
+/// Description of a GPU buffer. `size` must be positive and `usage` non-empty.
+type alias BufferDescriptor = { size : Int; usage : List BufferUsage }
+
+/// Description of a 2D GPU texture.
+type alias TextureDescriptor = {
+  width : Int
+  height : Int
+  mip_level_count : Int
+  format : TextureFormat
+  usage : List TextureUsage
+}
+
+/// Subresource view over a contiguous mip range of a 2D texture.
+type alias TextureViewDescriptor = { base_mip_level : Int; mip_level_count : Option Int }
+
+/// Sampling filter and coordinate wrapping modes.
+type alias SamplerDescriptor = {
+  mag_filter : FilterMode
+  min_filter : FilterMode
+  mipmap_filter : FilterMode
+  address_mode_u : AddressMode
+  address_mode_v : AddressMode
+}
+
+/// Byte range copy between two distinct GPU buffers.
+type alias BufferCopy = { src_offset : Int; dst_offset : Int; size : Int }
+
+/// Subregion of one mip level of a 2D texture.
+type alias TextureRegion = { mip_level : Int; x : Int; y : Int; width : Int; height : Int }
+
+/// Byte layout of 2D image rows inside a `Bytes` value or GPU `Buffer`.
+type alias ImageLayout = { offset : Int; bytes_per_row : Int }
+
+type alias BufferRange = { offset : Int; size : Int }
+
+type alias TextureTransfer = {
+  mip_level : Int
+  x : Int
+  y : Int
+  width : Int
+  height : Int
+  offset : Int
+  bytes_per_row : Int
+}
+
 /// A modest device request for a simple window.
 defaults : Config
 let defaults = { max_texture_dimension_2d = 8192; max_buffer_size = 16777216 }
+
+/// Minimum byte alignment for buffer offsets and sizes in buffer transfers.
+copy_buffer_alignment : Int
+let copy_buffer_alignment = 4
+
+/// Minimum byte alignment for `bytes_per_row` in buffer-texture copies.
+copy_bytes_per_row_alignment : Int
+let copy_bytes_per_row_alignment = 256
+
+/// Rounds a positive row byte width up to a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes); non-positive inputs yield 0.
+padded_bytes_per_row : Int -> Int
+let padded_bytes_per_row unpadded = if unpadded <= 0 then 0 else ((unpadded + 255) / 256) * 256
+
+/// Descriptor for a single-mip 2D texture.
+texture_2d : Int -> Int -> TextureFormat -> List TextureUsage -> TextureDescriptor
+let texture_2d width height format usage = { width; height; mip_level_count = 1; format; usage }
+
+/// Full mip-0 region covering `width` by `height` texels.
+full_region : Int -> Int -> TextureRegion
+let full_region width height = { mip_level = 0; x = 0; y = 0; width; height }
+
+/// Default view covering all mip levels of a 2D texture.
+default_texture_view : TextureViewDescriptor
+let default_texture_view = { base_mip_level = 0; mip_level_count = None }
+
+/// Nearest-neighbor, clamp-to-edge sampler descriptor.
+default_sampler : SamplerDescriptor
+let default_sampler = {
+  mag_filter = Nearest
+  min_filter = Nearest
+  mipmap_filter = Nearest
+  address_mode_u = ClampToEdge
+  address_mode_v = ClampToEdge
+}
 
 raw_open : Config ->{; GraphicsError} Device
 foreign effect raw_open from "flick:vm/Graphics" "open"
@@ -121,3 +284,176 @@ foreign effect queue from "flick:vm/Graphics" "queue"
 clear : Frame^c -> Color ->{; GraphicsError} Unit
 foreign effect clear from "flick:vm/Graphics" "clear"
   retention call
+
+raw_buffer_create : Device^d -> BufferDescriptor ->{; GraphicsError} Buffer
+foreign effect raw_buffer_create from "flick:vm/Graphics" "buffer_create"
+  retention call
+
+raw_buffer_destroy : Buffer ->{IO} Unit
+foreign effect raw_buffer_destroy from "flick:vm/Graphics" "buffer_destroy"
+
+/// Creates a GPU buffer owned by the current scope. Closing the scope
+/// releases the buffer and returns its persistent bytes to the device budget.
+create_buffer :
+  Fiber.Outlives d s => Device^d -> BufferDescriptor ->{IO, Scope s; GraphicsError} Buffer^{s}
+let create_buffer device descriptor =
+  Resource.make (task { raw_buffer_create device descriptor }) (fun b _ -> raw_buffer_destroy b)
+
+/// Uploads `data` into `buffer` at byte `offset`. Both `offset` and
+/// `Bytes.length data` must be multiples of `copy_buffer_alignment` (4 bytes)
+/// and fit within `buffer`. The driver copies `data` into staging storage
+/// before returning, so Flick storage is isolated immediately on return.
+write_buffer : Device^d -> Buffer^b -> Int -> Bytes ->{IO; GraphicsError} Unit
+foreign effect write_buffer from "flick:vm/Graphics" "buffer_write"
+  retention call
+
+/// Copies `copy.size` bytes from `src` at `copy.src_offset` to `dst` at
+/// `copy.dst_offset`. `src` and `dst` must be distinct buffers on `device`,
+/// with offsets and `size` aligned to `copy_buffer_alignment` (4 bytes).
+copy_buffer : Device^d -> Buffer^s -> Buffer^t -> BufferCopy ->{IO; GraphicsError} Unit
+foreign effect copy_buffer from "flick:vm/Graphics" "buffer_copy"
+  retention call
+
+raw_buffer_read : Device^d -> Buffer^b -> BufferRange ->{; GraphicsError} Readback
+foreign effect raw_buffer_read from "flick:vm/Graphics" "buffer_read"
+  retention call
+
+raw_texture_create : Device^d -> TextureDescriptor ->{; GraphicsError} Texture
+foreign effect raw_texture_create from "flick:vm/Graphics" "texture_create"
+  retention call
+
+raw_texture_destroy : Texture ->{IO} Unit
+foreign effect raw_texture_destroy from "flick:vm/Graphics" "texture_destroy"
+
+/// Creates a 2D GPU texture owned by the current scope. Closing the scope
+/// releases the texture and returns its persistent bytes to the device budget.
+create_texture :
+  Fiber.Outlives d s => Device^d -> TextureDescriptor ->{IO, Scope s; GraphicsError} Texture^{s}
+let create_texture device descriptor =
+  Resource.make (task { raw_texture_create device descriptor }) (fun t _ -> raw_texture_destroy t)
+
+raw_texture_write : Device^d -> Texture^t -> TextureTransfer -> Bytes ->{IO; GraphicsError} Unit
+foreign effect raw_texture_write from "flick:vm/Graphics" "texture_write"
+  retention call
+
+pack_transfer : TextureRegion -> ImageLayout -> TextureTransfer
+let pack_transfer region layout = {
+  mip_level = region.mip_level
+  x = region.x
+  y = region.y
+  width = region.width
+  height = region.height
+  offset = layout.offset
+  bytes_per_row = layout.bytes_per_row
+}
+
+/// Uploads 2D image rows from `data` into `region` of `texture` using `layout`.
+/// `layout.bytes_per_row` must be at least one row of texels for non-empty
+/// regions, and `data` must cover all written rows starting at `layout.offset`.
+/// The driver copies `data` into staging storage before returning.
+write_texture :
+  Device^d -> Texture^t -> TextureRegion -> ImageLayout -> Bytes ->{IO; GraphicsError} Unit
+let write_texture device texture region layout data =
+  raw_texture_write device texture (pack_transfer region layout) data
+
+raw_texture_read : Device^d -> Texture^t -> TextureRegion ->{; GraphicsError} Readback
+foreign effect raw_texture_read from "flick:vm/Graphics" "texture_read"
+  retention call
+
+raw_copy_buffer_to_texture :
+  Device^d -> Buffer^b -> Texture^t -> TextureTransfer ->{IO; GraphicsError} Unit
+foreign effect raw_copy_buffer_to_texture from "flick:vm/Graphics" "copy_buffer_to_texture"
+  retention call
+
+/// Copies texel rows from `buffer` into `region` of `texture`.
+/// `layout.bytes_per_row` must be a multiple of `copy_bytes_per_row_alignment`
+/// (256 bytes) and `layout.offset` a multiple of the texture's pixel byte size.
+copy_buffer_to_texture :
+  Device^d -> Buffer^b -> Texture^t -> ImageLayout -> TextureRegion ->{IO; GraphicsError} Unit
+let copy_buffer_to_texture device buffer texture layout region =
+  raw_copy_buffer_to_texture device buffer texture (pack_transfer region layout)
+
+raw_copy_texture_to_buffer :
+  Device^d -> Texture^t -> Buffer^b -> TextureTransfer ->{IO; GraphicsError} Unit
+foreign effect raw_copy_texture_to_buffer from "flick:vm/Graphics" "copy_texture_to_buffer"
+  retention call
+
+/// Copies texel rows from `region` of `texture` into `buffer`.
+/// `layout.bytes_per_row` must be a multiple of `copy_bytes_per_row_alignment`
+/// (256 bytes) and `layout.offset` a multiple of the texture's pixel byte size.
+copy_texture_to_buffer :
+  Device^d -> Texture^t -> Buffer^b -> TextureRegion -> ImageLayout ->{IO; GraphicsError} Unit
+let copy_texture_to_buffer device texture buffer region layout =
+  raw_copy_texture_to_buffer device texture buffer (pack_transfer region layout)
+
+raw_texture_view_create :
+  Device^d -> Texture^t -> TextureViewDescriptor ->{; GraphicsError} TextureView
+foreign effect raw_texture_view_create from "flick:vm/Graphics" "texture_view_create"
+  retention call
+
+raw_texture_view_destroy : TextureView ->{IO} Unit
+foreign effect raw_texture_view_destroy from "flick:vm/Graphics" "texture_view_destroy"
+
+/// Creates a subresource view over a contiguous mip range of `texture`.
+create_texture_view :
+  (Fiber.Outlives d s, Fiber.Outlives t s) =>
+  Device^d -> Texture^t -> TextureViewDescriptor ->{IO, Scope s; GraphicsError} TextureView^{s}
+let create_texture_view device texture descriptor =
+  Resource.make (task { raw_texture_view_create device texture descriptor }) (fun v _ ->
+    raw_texture_view_destroy v
+  )
+
+raw_sampler_create : Device^d -> SamplerDescriptor ->{; GraphicsError} Sampler
+foreign effect raw_sampler_create from "flick:vm/Graphics" "sampler_create"
+  retention call
+
+raw_sampler_destroy : Sampler ->{IO} Unit
+foreign effect raw_sampler_destroy from "flick:vm/Graphics" "sampler_destroy"
+
+/// Creates a texture sampler owned by the current scope.
+create_sampler :
+  Fiber.Outlives d s => Device^d -> SamplerDescriptor ->{IO, Scope s; GraphicsError} Sampler^{s}
+let create_sampler device descriptor =
+  Resource.make (task { raw_sampler_create device descriptor }) (fun s _ -> raw_sampler_destroy s)
+
+raw_readback_poll : Readback^c ->{; GraphicsError} Option Bytes
+foreign effect raw_readback_poll from "flick:vm/Graphics" "readback_poll"
+  retention call
+
+raw_readback_cancel : Readback ->{IO} Unit
+foreign effect raw_readback_cancel from "flick:vm/Graphics" "readback_cancel"
+
+wait_readback : Readback^c ->{Async; GraphicsError} Bytes
+let rec wait_readback req =
+  match raw_readback_poll req with
+  | Some bytes -> bytes
+  | None ->
+    Effect.sleep (Result.with_default Duration.zero (Duration.millis 1))
+    wait_readback req
+
+/// Reads `size` bytes starting at `offset` from `buffer` into a new `Bytes`
+/// value. Works on `BufferCopySrc` buffers (via temporary staging storage
+/// accounted separately from persistent resources) and `BufferMapRead` buffers.
+/// Cancelling the fiber or losing the device while pending releases temporary
+/// storage once.
+read_buffer : Device^d -> Buffer^b -> Int -> Int ->{IO, Async; GraphicsError} Bytes
+let read_buffer device buffer offset size = scope {
+  let req =
+    Resource.make (task { raw_buffer_read device buffer { offset; size } }) (fun r _ ->
+      raw_readback_cancel r
+    )
+  wait_readback req
+}
+
+/// Copies `region` of a `TextureCopySrc` color texture into temporary padded
+/// staging storage and reads the tightly packed pixel rows back into a new
+/// `Bytes` value. Cancelling the fiber or losing the device while pending
+/// releases temporary storage once.
+read_texture : Device^d -> Texture^t -> TextureRegion ->{IO, Async; GraphicsError} Bytes
+let read_texture device texture region = scope {
+  let req =
+    Resource.make (task { raw_texture_read device texture region }) (fun r _ ->
+      raw_readback_cancel r
+    )
+  wait_readback req
+}

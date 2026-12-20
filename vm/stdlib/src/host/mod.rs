@@ -313,8 +313,30 @@ pub fn graphics_error(heap: &mut Heap, reason: &str, message: &str) -> Result<Va
 pub fn run_service_pure(heap: &mut Heap, op: HostServiceIntrinsic) -> Result<Value, Error> {
     use HostServiceIntrinsic as H;
     match op {
-        H::GraphicsClose | H::WindowClose | H::WindowAbandon => return Ok(Value::Unit),
-        H::GraphicsOpen | H::GraphicsReady | H::GraphicsInfo | H::GraphicsQueue => {
+        H::GraphicsClose
+        | H::GraphicsBufferDestroy
+        | H::GraphicsTextureDestroy
+        | H::GraphicsTextureViewDestroy
+        | H::GraphicsSamplerDestroy
+        | H::GraphicsReadbackCancel
+        | H::WindowClose
+        | H::WindowAbandon => return Ok(Value::Unit),
+        H::GraphicsOpen
+        | H::GraphicsReady
+        | H::GraphicsInfo
+        | H::GraphicsQueue
+        | H::GraphicsBufferCreate
+        | H::GraphicsBufferWrite
+        | H::GraphicsBufferCopy
+        | H::GraphicsBufferRead
+        | H::GraphicsTextureCreate
+        | H::GraphicsTextureWrite
+        | H::GraphicsTextureRead
+        | H::GraphicsBufferToTexture
+        | H::GraphicsTextureToBuffer
+        | H::GraphicsTextureViewCreate
+        | H::GraphicsSamplerCreate
+        | H::GraphicsReadbackPoll => {
             return graphics_error(heap, "Unavailable", "this host has no graphics service");
         }
         H::GraphicsClear

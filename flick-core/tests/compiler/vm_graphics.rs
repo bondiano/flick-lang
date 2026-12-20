@@ -104,3 +104,64 @@ let escape window =
     assert_eq!(error.code, codes::T007);
     assert!(error.message.contains("would escape"), "{error:?}");
 }
+
+#[test]
+fn gpu_resources_and_transfers_lower_without_a_foreign_bridge() {
+    let source = r"module App.Main exposing (main)
+import Bytes
+import Vm.Graphics as Graphics exposing (GraphicsError(..))
+
+main : Unit ->{IO, Async; GraphicsError} Unit
+let main () = scope {
+  let d = Graphics.open_device Graphics.defaults
+  let b = Graphics.create_buffer d { size = 16; usage = [Graphics.BufferCopyDst, Graphics.BufferCopySrc] }
+  let b2 = Graphics.create_buffer d { size = 16; usage = [Graphics.BufferCopyDst] }
+  Graphics.write_buffer d b 0 Bytes.empty
+  Graphics.copy_buffer d b b2 { src_offset = 0; dst_offset = 0; size = 0 }
+  let _ = Graphics.read_buffer d b 0 4
+  let t = Graphics.create_texture d (Graphics.texture_2d 2 2 Graphics.Rgba8Unorm [Graphics.TextureCopyDst, Graphics.TextureCopySrc])
+  let _v = Graphics.create_texture_view d t Graphics.default_texture_view
+  let _s = Graphics.create_sampler d Graphics.default_sampler
+  Graphics.write_texture d t (Graphics.full_region 0 0) { offset = 0; bytes_per_row = 0 } Bytes.empty
+  Graphics.copy_buffer_to_texture d b t { offset = 0; bytes_per_row = 0 } (Graphics.full_region 0 0)
+  Graphics.copy_texture_to_buffer d t b2 (Graphics.full_region 0 0) { offset = 0; bytes_per_row = 0 }
+  let _ = Graphics.read_texture d t (Graphics.full_region 2 2)
+  ()
+}
+";
+    let (diagnostics, compilation) = project::compile(
+        &App(source),
+        &mut SourceMap::default(),
+        None,
+        &[PathBuf::from("App/Main.fl")],
+    );
+    assert!(
+        diagnostics.iter().all(|d| d.severity != Severity::Error),
+        "{diagnostics:?}"
+    );
+    repl::lower_compilation(&compilation, &[Name::new("App.Main", "main")], false)
+        .expect("all GPU resource and transfer bindings lower for the native VM");
+}
+
+#[test]
+fn a_gpu_buffer_cannot_escape_its_owning_scope() {
+    let error = frame_error(
+        r"module App.Main exposing (escape)
+import Ref
+import Vm.Graphics as Graphics exposing (GraphicsError)
+
+escape : Graphics.Device^{s} ->{IO; GraphicsError} Unit
+let escape device =
+  let cell = Ref.make None
+  scope {
+    let buf = Graphics.create_buffer device { size = 16; usage = [Graphics.BufferCopyDst] }
+    Ref.set cell (Some buf)
+  }
+",
+    );
+    assert_eq!(error.code, codes::G002, "{error:?}");
+    assert!(
+        error.message.contains("scope") || error.message.contains("region"),
+        "{error:?}"
+    );
+}

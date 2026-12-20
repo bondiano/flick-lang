@@ -331,6 +331,27 @@ pub const fn graphics_host_binding(op: HostServiceIntrinsic) -> Option<(Capabili
         H::GraphicsInfo => (Capability::Graphics, "Vm.Graphics.info"),
         H::GraphicsQueue => (Capability::Graphics, "Vm.Graphics.queue"),
         H::GraphicsClear => (Capability::Graphics, "Vm.Graphics.clear"),
+        H::GraphicsBufferCreate | H::GraphicsBufferDestroy => {
+            (Capability::Graphics, "Vm.Graphics.create_buffer")
+        }
+        H::GraphicsBufferWrite => (Capability::Graphics, "Vm.Graphics.write_buffer"),
+        H::GraphicsBufferCopy => (Capability::Graphics, "Vm.Graphics.copy_buffer"),
+        H::GraphicsBufferRead | H::GraphicsReadbackPoll | H::GraphicsReadbackCancel => {
+            (Capability::Graphics, "Vm.Graphics.read_buffer")
+        }
+        H::GraphicsTextureCreate | H::GraphicsTextureDestroy => {
+            (Capability::Graphics, "Vm.Graphics.create_texture")
+        }
+        H::GraphicsTextureWrite => (Capability::Graphics, "Vm.Graphics.write_texture"),
+        H::GraphicsTextureRead => (Capability::Graphics, "Vm.Graphics.read_texture"),
+        H::GraphicsBufferToTexture => (Capability::Graphics, "Vm.Graphics.copy_buffer_to_texture"),
+        H::GraphicsTextureToBuffer => (Capability::Graphics, "Vm.Graphics.copy_texture_to_buffer"),
+        H::GraphicsTextureViewCreate | H::GraphicsTextureViewDestroy => {
+            (Capability::Graphics, "Vm.Graphics.create_texture_view")
+        }
+        H::GraphicsSamplerCreate | H::GraphicsSamplerDestroy => {
+            (Capability::Graphics, "Vm.Graphics.create_sampler")
+        }
         H::WindowOpen | H::WindowReady | H::WindowClose => {
             (Capability::Window, "Vm.Window.open_window")
         }

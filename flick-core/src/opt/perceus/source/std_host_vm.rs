@@ -134,6 +134,53 @@ fn graphics_foreign(b: &ExprBuilder, from: &str, bind: &str, stages: usize) -> O
         ("flick:vm/Graphics", "info", 1) => fallible_1(b, "HostService.GraphicsInfo"),
         ("flick:vm/Graphics", "queue", 1) => fallible_1(b, "HostService.GraphicsQueue"),
         ("flick:vm/Graphics", "clear", 2) => fallible_2(b, "HostService.GraphicsClear"),
+        ("flick:vm/Graphics", "buffer_create", 2) => {
+            fallible_2(b, "HostService.GraphicsBufferCreate")
+        }
+        ("flick:vm/Graphics", "buffer_destroy", 1) => {
+            finalizer_1(b, "HostService.GraphicsBufferDestroy")
+        }
+        ("flick:vm/Graphics", "buffer_write", 4) => {
+            fallible_4(b, "HostService.GraphicsBufferWrite")
+        }
+        ("flick:vm/Graphics", "buffer_copy", 4) => fallible_4(b, "HostService.GraphicsBufferCopy"),
+        ("flick:vm/Graphics", "buffer_read", 3) => fallible_3(b, "HostService.GraphicsBufferRead"),
+        ("flick:vm/Graphics", "texture_create", 2) => {
+            fallible_2(b, "HostService.GraphicsTextureCreate")
+        }
+        ("flick:vm/Graphics", "texture_destroy", 1) => {
+            finalizer_1(b, "HostService.GraphicsTextureDestroy")
+        }
+        ("flick:vm/Graphics", "texture_write", 4) => {
+            fallible_4(b, "HostService.GraphicsTextureWrite")
+        }
+        ("flick:vm/Graphics", "texture_read", 3) => {
+            fallible_3(b, "HostService.GraphicsTextureRead")
+        }
+        ("flick:vm/Graphics", "copy_buffer_to_texture", 4) => {
+            fallible_4(b, "HostService.GraphicsBufferToTexture")
+        }
+        ("flick:vm/Graphics", "copy_texture_to_buffer", 4) => {
+            fallible_4(b, "HostService.GraphicsTextureToBuffer")
+        }
+        ("flick:vm/Graphics", "texture_view_create", 3) => {
+            fallible_3(b, "HostService.GraphicsTextureViewCreate")
+        }
+        ("flick:vm/Graphics", "texture_view_destroy", 1) => {
+            finalizer_1(b, "HostService.GraphicsTextureViewDestroy")
+        }
+        ("flick:vm/Graphics", "sampler_create", 2) => {
+            fallible_2(b, "HostService.GraphicsSamplerCreate")
+        }
+        ("flick:vm/Graphics", "sampler_destroy", 1) => {
+            finalizer_1(b, "HostService.GraphicsSamplerDestroy")
+        }
+        ("flick:vm/Graphics", "readback_poll", 1) => {
+            fallible_1(b, "HostService.GraphicsReadbackPoll")
+        }
+        ("flick:vm/Graphics", "readback_cancel", 1) => {
+            finalizer_1(b, "HostService.GraphicsReadbackCancel")
+        }
         ("flick:vm/Window", "ready", 1) => fallible_1(b, "HostService.WindowReady"),
         ("flick:vm/Window", "open", 2) => fallible_2(b, "HostService.WindowOpen"),
         ("flick:vm/Window", "close", 1) => {
@@ -184,6 +231,20 @@ fn fallible_3(b: &ExprBuilder, op: &str) -> Expr {
         &["a", "c", "d"],
         unwrap_result(b, b.app3(rt(b, op), b.loc("a"), b.loc("c"), b.loc("d"))),
     )
+}
+
+fn fallible_4(b: &ExprBuilder, op: &str) -> Expr {
+    b.lam(
+        &["a", "c", "d", "e"],
+        unwrap_result(
+            b,
+            b.app4(rt(b, op), b.loc("a"), b.loc("c"), b.loc("d"), b.loc("e")),
+        ),
+    )
+}
+
+fn finalizer_1(b: &ExprBuilder, op: &str) -> Expr {
+    b.lam(&["h"], b.app(rt(b, op), b.loc("h")))
 }
 
 fn scoped_1(b: &ExprBuilder, acquire_op: &str, release_op: &str) -> Expr {
@@ -290,8 +351,48 @@ fn fs_layer_template(b: &ExprBuilder) -> Expr {
     b.lam(&["tag"], b.app2(rt(b, "Layer.Succeed"), b.loc("tag"), ops))
 }
 
+fn graphics_intrinsic_by_name(name: &str) -> Option<HostServiceIntrinsic> {
+    use HostServiceIntrinsic as H;
+    Some(match name {
+        "GraphicsReady" => H::GraphicsReady,
+        "GraphicsOpen" => H::GraphicsOpen,
+        "GraphicsClose" => H::GraphicsClose,
+        "GraphicsInfo" => H::GraphicsInfo,
+        "GraphicsQueue" => H::GraphicsQueue,
+        "GraphicsClear" => H::GraphicsClear,
+        "GraphicsBufferCreate" => H::GraphicsBufferCreate,
+        "GraphicsBufferDestroy" => H::GraphicsBufferDestroy,
+        "GraphicsBufferWrite" => H::GraphicsBufferWrite,
+        "GraphicsBufferCopy" => H::GraphicsBufferCopy,
+        "GraphicsBufferRead" => H::GraphicsBufferRead,
+        "GraphicsTextureCreate" => H::GraphicsTextureCreate,
+        "GraphicsTextureDestroy" => H::GraphicsTextureDestroy,
+        "GraphicsTextureWrite" => H::GraphicsTextureWrite,
+        "GraphicsTextureRead" => H::GraphicsTextureRead,
+        "GraphicsBufferToTexture" => H::GraphicsBufferToTexture,
+        "GraphicsTextureToBuffer" => H::GraphicsTextureToBuffer,
+        "GraphicsTextureViewCreate" => H::GraphicsTextureViewCreate,
+        "GraphicsTextureViewDestroy" => H::GraphicsTextureViewDestroy,
+        "GraphicsSamplerCreate" => H::GraphicsSamplerCreate,
+        "GraphicsSamplerDestroy" => H::GraphicsSamplerDestroy,
+        "GraphicsReadbackPoll" => H::GraphicsReadbackPoll,
+        "GraphicsReadbackCancel" => H::GraphicsReadbackCancel,
+        "WindowOpen" => H::WindowOpen,
+        "WindowReady" => H::WindowReady,
+        "WindowClose" => H::WindowClose,
+        "WindowAcquire" => H::WindowAcquire,
+        "WindowFinish" => H::WindowFinish,
+        "WindowAbandon" => H::WindowAbandon,
+        "InputPoll" => H::InputPoll,
+        _ => return None,
+    })
+}
+
 pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIntrinsic> {
     use HostServiceIntrinsic as H;
+    if let Some(op) = graphics_intrinsic_by_name(name) {
+        return Some(op);
+    }
     Some(match name {
         "FileOpen" => H::FileOpen,
         "FileClose" => H::FileClose,
@@ -359,19 +460,6 @@ pub(super) fn host_service_intrinsic_by_name(name: &str) -> Option<HostServiceIn
         "HttpRespond" => H::HttpRespond,
         "HttpRouteMatch" => H::HttpRouteMatch,
         "HttpHandler" => H::HttpHandler,
-        "GraphicsReady" => H::GraphicsReady,
-        "GraphicsOpen" => H::GraphicsOpen,
-        "GraphicsClose" => H::GraphicsClose,
-        "GraphicsInfo" => H::GraphicsInfo,
-        "GraphicsQueue" => H::GraphicsQueue,
-        "GraphicsClear" => H::GraphicsClear,
-        "WindowOpen" => H::WindowOpen,
-        "WindowReady" => H::WindowReady,
-        "WindowClose" => H::WindowClose,
-        "WindowAcquire" => H::WindowAcquire,
-        "WindowFinish" => H::WindowFinish,
-        "WindowAbandon" => H::WindowAbandon,
-        "InputPoll" => H::InputPoll,
         "SqliteOpen" => H::SqliteOpen,
         "SqliteClose" => H::SqliteClose,
         "SqliteQuery" => H::SqliteQuery,
