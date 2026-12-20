@@ -5,6 +5,10 @@ module TxPriorityQueue exposing (..)
 
 import Tx
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+// Its order comes from an `Ord a` dictionary, which captures nothing.
+@capability Share when Share a
 /// A transactional priority queue of `a`.
 type TxPriorityQueue a
 

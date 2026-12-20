@@ -1,0 +1,71 @@
+// Declared storage capabilities: the contracts of standard types whose
+// representation typing cannot see, and the reviewed claims of a package on a
+// type without a body and on a native type whose covering body derives them.
+module App.CapabilityContracts exposing (..)
+
+import Bytes exposing (Bytes)
+import Chunk exposing (Chunk)
+import Duration exposing (Duration)
+import Net exposing (IpAddress)
+import SynchronizedRef exposing (SynchronizedRef)
+import TxRef exposing (TxRef)
+import Trie exposing (Trie)
+import BigDecimal exposing (BigDecimal)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+frozen_bytes : Bytes -> Unit
+let frozen_bytes b = need_frozen b
+
+shared_bytes : Bytes -> Unit
+let shared_bytes b = need_share b
+
+sent_duration : Duration -> Unit
+let sent_duration d = need_send d
+
+frozen_address : IpAddress -> Unit
+let frozen_address a = need_frozen a
+
+frozen_chunk : Chunk Int -> Unit
+let frozen_chunk c = need_frozen c
+
+frozen_trie : Trie String -> Unit
+let frozen_trie t = need_frozen t
+
+frozen_decimal : BigDecimal -> Unit
+let frozen_decimal d = need_frozen d
+
+shared_ref : SynchronizedRef Int -> Unit
+let shared_ref r = need_share r
+
+sent_ref : SynchronizedRef (List String) -> Unit
+let sent_ref r = need_send r
+
+shared_tx : TxRef Int -> Unit
+let shared_tx r = need_share r
+
+share_any : Share a => SynchronizedRef a -> Unit
+let share_any r = need_share r
+
+@reviewed "native-handles@1.0.0 sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+@capability Share
+type Handle
+
+shared_handle : Handle -> Unit
+let shared_handle h = need_share h
+
+@reviewed "native-pairs@2.1.0 sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+@capability Share when Share a
+@capability DeepImmutable when DeepImmutable a
+type Pair a = Pair a a
+  @native when js || go || vm
+
+shared_pair : Pair String -> Unit
+let shared_pair p = need_share p

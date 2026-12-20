@@ -5,6 +5,9 @@ module TxReentrantLock exposing (..)
 
 import Tx
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+@capability Share
 /// A transactional read/write lock.
 type TxReentrantLock
 

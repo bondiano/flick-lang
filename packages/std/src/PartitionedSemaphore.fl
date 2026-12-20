@@ -2,6 +2,9 @@
 /// the others. Keys are compared by `==`.
 module PartitionedSemaphore exposing (..)
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread, so what tasks share is the keys.
+@capability Share when Share k
 /// A pool of permits whose waiters are grouped by keys of `k`.
 type PartitionedSemaphore k
 

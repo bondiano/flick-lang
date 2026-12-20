@@ -3,6 +3,10 @@
 /// operation keeps a position.
 module RegExp exposing (..)
 
+// Immutable from Flick on every target: Go's compiled regexp is safe for
+// concurrent use, the JS runtime clones a pattern before a search that would
+// move its lastIndex, and the VM keeps a compiled pattern.
+@capability DeepImmutable
 /// A JS regular expression with its flags.
 type RegExp
 

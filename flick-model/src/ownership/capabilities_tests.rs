@@ -225,6 +225,33 @@ fn a_forged_contract_accepts_a_value_that_lacks_the_class() {
     assert!(!sendable(&value));
 }
 
+/// A claim over a covering body stands only if that body derives it: an
+/// atomic slot is `Share` over a `Share` payload but never `DeepImmutable`,
+/// and a cell is not `Send`, while every derived contract is valid.
+#[test]
+fn a_claimed_contract_must_hold_of_its_covering_body() {
+    let env = sample();
+    let all = |_: usize| true;
+    let claim = |class, needs: Vec<Class>| Contract { class, needs };
+    assert!(env.contract_valid(&all, CELL, &claim(Class::Share, vec![Class::Share])));
+    assert!(!env.contract_valid(&all, CELL, &claim(Class::Share, vec![Class::Send])));
+    assert!(!env.contract_valid(&all, CELL, &claim(Class::Frozen, vec![Class::Frozen])));
+    assert!(!env.contract_valid(&all, STORE, &claim(Class::Send, Vec::new())));
+    assert!(!env.contract_valid(&importer, CELL, &claim(Class::Share, vec![Class::Share])));
+    for (n, arity) in [
+        (BOX, 1),
+        (LIST, 1),
+        (COUNTER, 0),
+        (CELL, 1),
+        (TREE, 1),
+        (ROSE, 1),
+    ] {
+        for contract in env.derive_contracts(&all, n, arity) {
+            assert!(env.contract_valid(&all, n, &contract), "{n}: {contract:?}");
+        }
+    }
+}
+
 /// Values of the closed type `ty`, at most `depth` constructors deep.
 fn values(env: &Env, ty: &Ty, depth: usize) -> Vec<Val> {
     const CAP: usize = 16;
