@@ -113,6 +113,12 @@ break programs.
   losing `let!` bindings. `:watch`, `:watches` and `:unwatch` pin
   expressions over it, computed in a fresh VM after every accepted save,
   with the terminal's line format and purity rules.
+- **Watches in a shared browser session.** The host of a shared REPL
+  session calculates its watches once and sends guests the whole list after
+  every change, as the terminal's `watch/changed` does; a guest that joins
+  late or reconnects gets it on joining. A guest's **Source** shows the
+  host's watches read-only, its `:watch` and `:unwatch` run on the host, and
+  leaving restores the guest's own pane and watches.
 
 ### Breaking
 
