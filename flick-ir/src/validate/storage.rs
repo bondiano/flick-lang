@@ -110,6 +110,58 @@ impl Validator<'_> {
         }
     }
 
+    /// A buffer pool lease's loan, which `storage_borrow` takes first: a
+    /// `Lease m a` lends a `Slot a` of the same elements, under the loan's
+    /// fresh region, to a synchronous callback whose result holds no slot.
+    /// Lowering erases regions from both types, so the checker alone sees
+    /// a slot hidden behind a region variable. `false` when the receiver is
+    /// no lease.
+    fn lease_borrow(&mut self, region: &str, args: &[Expr], result: Option<&TypeRef>) -> bool {
+        let source = self.effective_expr_type(&args[0]);
+        let Some(lease) = source
+            .as_deref()
+            .and_then(|ty| self.types.is_lang_named(ty, Lang::BufferLease))
+        else {
+            return false;
+        };
+        let callback = self.effective_expr_type(&args[1]);
+        let callback_ty = callback.as_deref().map(|ty| {
+            self.types
+                .is_lang_named(ty, Lang::Once)
+                .and_then(|args| args.first().map(|inner| &**inner))
+                .unwrap_or(ty)
+        });
+        let Some(IrType::Fun {
+            stage: Stage::Sync | Stage::Pure,
+            param,
+            result: out,
+        }) = callback_ty
+        else {
+            self.storage_problem("borrow requires a synchronous loan callback");
+            return true;
+        };
+        let slot = self.types.is_lang_named(param, Lang::BufferSlot);
+        let lends_the_slot = matches!((slot, lease), (Some([a]), [_, held]) if a == held);
+        if !lends_the_slot
+            || region.is_empty()
+            || self.storage_regions.iter().any(|r| r == region)
+            || self.mentions_slot(out)
+        {
+            self.storage_problem("borrow requires a fresh, nonescaping loan of the lease's slot");
+        }
+        self.storage_result(out, result);
+        true
+    }
+
+    fn mentions_slot(&self, ty: &IrType) -> bool {
+        if self.types.is_lang_named(ty, Lang::BufferSlot).is_some() {
+            return true;
+        }
+        let mut found = false;
+        ty.each_child(&mut |t| found |= self.mentions_slot(t));
+        found
+    }
+
     fn storage_transfer(&mut self, args: &[Expr], result: Option<&TypeRef>) {
         let ty = self.effective_expr_type(&args[0]);
         if ty
@@ -125,6 +177,9 @@ impl Validator<'_> {
     }
 
     fn storage_borrow(&mut self, region: &str, args: &[Expr], result: Option<&TypeRef>) {
+        if self.lease_borrow(region, args, result) {
+            return;
+        }
         let source = self.effective_expr_type(&args[0]);
         let Some(source) = source.as_deref().and_then(StorageLayout::from_type) else {
             self.storage_problem("borrow requires an exclusive storage receiver");

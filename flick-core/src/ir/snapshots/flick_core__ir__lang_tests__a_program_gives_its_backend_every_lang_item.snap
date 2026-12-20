@@ -102,6 +102,8 @@ outlives Type Fiber.Outlives
 provided Type Fiber.Provided
 no_control Type Prelude.NoControl
 detached Type Prelude.Detached
+buffer_lease Type BufferPool.Lease in std
+buffer_slot Type BufferPool.Slot in std
 instances Type Instances.Instances
 map2 Value Prelude.map2
 flat_map Value Prelude.flat_map

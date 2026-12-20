@@ -195,6 +195,9 @@ lang_items! {
     Provided = "provided",
     NoControl = "no_control",
     Detached = "detached",
+    // a buffer pool lease and the slot it lends, which storage checks name
+    BufferLease = "buffer_lease" in "std",
+    BufferSlot = "buffer_slot" in "std",
     // the module of the built-in instances
     Instances = "instances",
     // class methods that syntax stands for
