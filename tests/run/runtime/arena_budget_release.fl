@@ -16,7 +16,7 @@ type alias Pair s = Arena.Buffer s Buffer.Managed 2 UInt8
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-pair : Unit ->{Scope s} Option (Pair s)
+pair : Unit ->{State, Scope s} Option (Pair s)
 let pair () =
   match (Arena.allocator Arena.managed_memory, Arena.budget 32) with
   | (Ok source, Some limit) ->
@@ -28,14 +28,14 @@ let pair () =
   | _ -> None
 
 // sets the second element and reads both in a finalizer
-watch : Fiber.Provided {Host.Console} s => String -> Pair s ->{Scope s, Host.Console} Unit
+watch : Fiber.Provided {Host.Console} s => String -> Pair s ->{State, Scope s, Host.Console} Unit
 let watch label b =
   match Buffer.fin (Buffer.next Buffer.one) 1 with
   | Some i -> Arena.write i 2 b
   | None -> ()
   Scope.add_finalizer (task { say (label ++ " finalizer reads " ++ show (Arena.copy_out b)) })
 
-success : Unit ->{Host.Console} Unit
+success : Unit ->{State, Host.Console} Unit
 let success () = scope {
   match pair () with
   | Some b -> watch "success" b
@@ -43,7 +43,7 @@ let success () = scope {
   say "success body"
 }
 
-failure : Unit ->{Host.Console} Unit
+failure : Unit ->{State, Host.Console} Unit
 let failure () =
   let why =
     try
@@ -57,7 +57,7 @@ let failure () =
     | Throw.throw why -> why
   say ("failure arm " ++ why)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   success ()
   failure ()

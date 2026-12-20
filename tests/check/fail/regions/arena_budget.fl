@@ -1,6 +1,6 @@
 // A budgeted arena's buffer is used only while its region is live, and never
-// inside a loan's callback, which allows no runtime call. A loan nested in a
-// callback widens it with `mut` regions alone, never with a `Scope`.
+// inside a loan's callback, which allows neither `State` nor a `Scope`. A loan
+// nested in a callback widens it with `mut` regions alone, never with a `Scope`.
 module App.ArenaBudgetFail exposing (..)
 
 import Arena
@@ -13,7 +13,7 @@ type alias Bytes1 s = Arena.Buffer s Buffer.Managed 1 UInt8
 layout : Arena.Layout UInt8 1
 let layout = { element = Arena.u8; align = 1; capacity = Buffer.one }
 
-bytes1 : Unit ->{Scope s} Option (Bytes1 s)
+bytes1 : Unit ->{State, Scope s} Option (Bytes1 s)
 let bytes1 () =
   match (Arena.allocator Arena.managed_memory, Arena.budget 64) with
   | (Ok source, Some limit) ->
@@ -22,14 +22,14 @@ let bytes1 () =
     | Err _ -> None
   | _ -> None
 
-read_later : Unit ->{} (Unit ->{} List UInt8)
+read_later : Unit ->{State} (Unit ->{State} List UInt8)
 let read_later () = scope {
   match bytes1 () with
   | None -> fun () -> []
   | Some b -> fun () -> Arena.copy_out b
 }
 
-write_later : Unit ->{} (Buffer.Fin 1 -> Unit ->{} Unit)
+write_later : Unit ->{State} (Buffer.Fin 1 -> Unit ->{State} Unit)
 let write_later () = scope {
   match bytes1 () with
   | None -> fun _ () -> ()
@@ -37,7 +37,7 @@ let write_later () = scope {
 }
 
 // a buffer cannot leave the scope of its region to be read in another one
-in_other_scope : Unit ->{} List UInt8
+in_other_scope : Unit ->{State} List UInt8
 let in_other_scope () = scope {
   let kept = scope { bytes1 () }
   match kept with
@@ -46,28 +46,28 @@ let in_other_scope () = scope {
 }
 
 // outside every scope a read also lacks the `Scope` it needs
-outside_scope : Unit ->{} List UInt8
+outside_scope : Unit ->{State} List UInt8
 let outside_scope () =
   let kept = scope { bytes1 () }
   match kept with
   | None -> []
   | Some b -> Arena.copy_out b
 
-in_loan : Owned Box -> Bytes1 s ->{Scope s} Int
+in_loan : Owned Box -> Bytes1 s ->{State, Scope s} Int
 let in_loan owner b =
   borrow_owned owner (fun view ->
     ignore (Arena.copy_out b)
     view.value
   )
 
-write_in_loan : Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{Scope s} Int
+write_in_loan : Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{State, Scope s} Int
 let write_in_loan owner i b =
   borrow_owned owner (fun view ->
     Arena.write i 2 b
     view.value
   )
 
-in_nested_loan : Owned Box -> Owned Box -> Bytes1 s ->{Scope s} Int
+in_nested_loan : Owned Box -> Owned Box -> Bytes1 s ->{State, Scope s} Int
 let in_nested_loan outer inner b =
   borrow_owned outer (fun o ->
     borrow_owned inner (fun v ->
@@ -76,7 +76,7 @@ let in_nested_loan outer inner b =
     )
   )
 
-write_in_nested_loan : Owned Box -> Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{Scope s} Int
+write_in_nested_loan : Owned Box -> Owned Box -> Buffer.Fin 1 -> Bytes1 s ->{State, Scope s} Int
 let write_in_nested_loan outer inner i b =
   borrow_owned outer (fun o ->
     borrow_owned inner (fun v ->
@@ -95,7 +95,15 @@ let write_in_nested_loan outer inner i b =
 //~ FLICK-G002 @53:5-53:9
 //~ FLICK-G002 @54:5-54:11
 //~ FLICK-G004 @54:15-54:31
-//~ FLICK-E001 @59:13-59:29
-//~ FLICK-E001 @66:5-66:22
-//~ FLICK-E001 @74:15-74:31
-//~ FLICK-E001 @83:7-83:24
+//~ FLICK-E002 @59:13-59:29
+//~ FLICK-G002 @59:13-59:29
+//~ FLICK-G004 @59:13-59:29
+//~ FLICK-E002 @66:5-66:22
+//~ FLICK-G002 @66:5-66:22
+//~ FLICK-G004 @66:5-66:22
+//~ FLICK-E002 @74:15-74:31
+//~ FLICK-G002 @74:15-74:31
+//~ FLICK-G004 @74:15-74:31
+//~ FLICK-E002 @83:7-83:24
+//~ FLICK-G002 @83:7-83:24
+//~ FLICK-G004 @83:7-83:24

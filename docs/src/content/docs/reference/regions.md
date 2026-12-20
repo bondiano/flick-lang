@@ -362,7 +362,7 @@ let read_after_close () = scope {
 limit. `Arena.make_in` reserves a byte budget from an explicit allocator
 once, and every later request either fits what remains or fails:
 
-- `Arena.allocator : Arena.Location m ->{} Result Arena.Failure (Arena.Allocator m)`
+- `Arena.allocator : Arena.Location m -> Result Arena.Failure (Arena.Allocator m)`
   gives the allocator of a location: `Arena.managed_memory`,
   `Arena.linear_memory`, `Arena.internal_ram` or `Arena.external_ram`. An
   allocator lives as long as the program, so it outlives every arena drawn
@@ -373,16 +373,21 @@ once, and every later request either fits what remains or fails:
   reserves the whole budget in the owner of `s`, as `Arena.make` does. The
   block returns to its allocator once, after the owner's finalizers, whether
   the scope succeeds, fails or is interrupted.
-- `Arena.place : Arena.Placed s m -> a^c ->{} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
+- `Arena.place : Arena.Placed s m -> a^c ->{State} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
   keeps a value in a slot; a refusal hands the value back.
-- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
+- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{State, Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
   builds `n` fixed-width elements, all equal to the fill value. A layout
   names the element (`Arena.u8`, `Arena.u16`, `Arena.u32`, `Arena.i32`,
   `Arena.i64`, `Arena.f32` or `Arena.f64`), the alignment and the capacity.
-- `Arena.read` and `Arena.write` take a `Fin n` index and need region `s`
-  live, as does `Arena.copy_out`, which copies the elements into an ordinary
-  list. `Arena.capacity` and `Arena.remaining` are pure. `Arena.aligned`
-  gives `Aligned` evidence checked on the buffer's actual start.
+- `Arena.read` and `Arena.write` take a `Fin n` index and need `State` and
+  region `s` live, as does `Arena.copy_out`, which copies the elements into
+  an ordinary list. `Arena.remaining` reads the budget, so it needs `State`.
+  `Arena.capacity` is pure, fixed when the buffer was reserved.
+  `Arena.aligned` gives `Aligned` evidence checked on the buffer's actual
+  start.
+
+A request, a read or a write observes or changes memory that other code can
+reach, so it needs `State`, as `Ref.set` does.
 
 Every request costs its padding, its payload and `Arena.slot_bytes`
 (16 bytes) for its slot record, on every target. Placing a value costs only
@@ -397,7 +402,7 @@ and never changes the budget.
 # import Arena
 # import Buffer
 #
-default_and_explicit : Unit ->{} String
+default_and_explicit : Unit ->{State} String
 let default_and_explicit () = scope {
   let slots = Arena.make ()
   let first = Arena.get (Arena.alloc slots "default")
@@ -419,8 +424,8 @@ let default_and_explicit () = scope {
 A buffer follows the same rules as a slot: reading or writing it after its
 scope closes is `FLICK-G002`, and so is reading it inside a closure that
 outlives the scope. Inside a `borrow_owned` callback, a nested one included,
-a read or write is `FLICK-E001`: the callback's effects cannot include
-`Scope s`.
+a read or write is `FLICK-E002`: the callback's effects include neither
+`State` nor `Scope s`.
 
 Which locations exist depends on the target:
 

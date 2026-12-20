@@ -1,6 +1,6 @@
 ---
 title: "Регионы и захваты"
-source_hash: "2dde5fec066a8d9c"
+source_hash: "03d8d488407a4a8c"
 ---
 
 `scope` освобождает полученные ресурсы, когда его тело завершается.
@@ -376,7 +376,7 @@ let read_after_close () = scope {
 и каждый следующий запрос либо помещается в остаток, либо завершается
 ошибкой:
 
-- `Arena.allocator : Arena.Location m ->{} Result Arena.Failure (Arena.Allocator m)`
+- `Arena.allocator : Arena.Location m -> Result Arena.Failure (Arena.Allocator m)`
   даёт распределитель места: `Arena.managed_memory`, `Arena.linear_memory`,
   `Arena.internal_ram` или `Arena.external_ram`. Распределитель живёт столько
   же, сколько программа, поэтому переживает каждую арену, взятую у него, и
@@ -386,17 +386,22 @@ let read_after_close () = scope {
   резервирует весь бюджет во владельце `s`, как и `Arena.make`. Блок
   возвращается распределителю один раз, после финализаторов владельца,
   чем бы ни завершилась область: успехом, ошибкой или прерыванием.
-- `Arena.place : Arena.Placed s m -> a^c ->{} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
+- `Arena.place : Arena.Placed s m -> a^c ->{State} Result (Arena.Failure, a^c) (Arena.Value s (a^c))`
   хранит значение в слоте; при отказе значение возвращается.
-- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
+- `Arena.buffer_in : Arena.Placed s m -> Arena.Layout a n -> a ->{State, Scope s} Result Arena.Failure (Arena.Buffer s m n a)`
   создаёт `n` элементов фиксированной ширины, равных заполняющему значению.
   Раскладка называет элемент (`Arena.u8`, `Arena.u16`, `Arena.u32`,
   `Arena.i32`, `Arena.i64`, `Arena.f32` или `Arena.f64`), выравнивание и
   ёмкость.
-- `Arena.read` и `Arena.write` принимают индекс `Fin n` и требуют живого
-  региона `s`, как и `Arena.copy_out`, которая копирует элементы в обычный
-  список. `Arena.capacity` и `Arena.remaining` чистые. `Arena.aligned` даёт
-  свидетельство `Aligned`, проверенное по фактическому началу буфера.
+- `Arena.read` и `Arena.write` принимают индекс `Fin n` и требуют `State` и
+  живого региона `s`, как и `Arena.copy_out`, которая копирует элементы в
+  обычный список. `Arena.remaining` читает бюджет, поэтому требует `State`.
+  `Arena.capacity` чистая: ёмкость задана при резервировании буфера.
+  `Arena.aligned` даёт свидетельство `Aligned`, проверенное по фактическому
+  началу буфера.
+
+Запрос, чтение и запись наблюдают или меняют память, доступную другому коду,
+поэтому требуют `State`, как и `Ref.set`.
 
 Каждый запрос стоит своего выравнивающего заполнения, своих данных и
 `Arena.slot_bytes` (16 байт) на запись о слоте, на каждой цели. Размещение
@@ -411,7 +416,7 @@ let read_after_close () = scope {
 # import Arena
 # import Buffer
 #
-default_and_explicit : Unit ->{} String
+default_and_explicit : Unit ->{State} String
 let default_and_explicit () = scope {
   let slots = Arena.make ()
   let first = Arena.get (Arena.alloc slots "default")
@@ -433,8 +438,8 @@ let default_and_explicit () = scope {
 Буфер подчиняется тем же правилам, что и слот: чтение или запись после
 закрытия его области — это `FLICK-G002`, как и чтение внутри замыкания,
 которое переживает область. Внутри обратного вызова `borrow_owned`, в том
-числе вложенного, чтение или запись — это `FLICK-E001`: эффекты обратного
-вызова не могут включать `Scope s`.
+числе вложенного, чтение или запись — это `FLICK-E002`: эффекты обратного
+вызова не включают ни `State`, ни `Scope s`.
 
 Какие места существуют, зависит от цели:
 

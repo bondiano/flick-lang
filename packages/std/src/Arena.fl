@@ -95,8 +95,8 @@ external_ram : Location ExternalRam
 let external_ram = Location 3
 
 // The reason this target cannot allocate in the location, or "" when it can.
-support : Int ->{} String
-foreign support from "flick:rt" "arenaSupport"
+support : Int -> String
+foreign pure support from "flick:rt" "arenaSupport"
 
 /// A source of memory in location `m`. It lives as long as the program, so
 /// it outlives every arena drawn from it and every finalizer of that arena.
@@ -104,7 +104,7 @@ opaque type Allocator m = Allocator (Location m)
 
 /// The allocator of `place` on this target, or the reason it has none. A
 /// refusal never falls back to another location.
-allocator : Location m ->{} Result Failure (Allocator m)
+allocator : Location m -> Result Failure (Allocator m)
 let allocator place =
   match place with
   | Location code ->
@@ -195,22 +195,22 @@ let make_in source limit =
     | None -> Err (Unsupported ("the allocator cannot reserve " ++ show n ++ " bytes"))
 
 /// The bytes of the budget no request has taken.
-remaining : Placed s m ->{} Int
+remaining : Placed s m ->{State} Int
 foreign remaining from "flick:rt" "arenaRemaining"
   retention call
 
 // The end of the payload in the block, where the next payload starts.
-offset : Placed s m ->{} Int
+offset : Placed s m ->{State} Int
 foreign offset from "flick:rt" "arenaOffset"
   retention call
 
-place_slot : Placed s m -> a^c ->{} Result (a^c) (Value s (a^c))
+place_slot : Placed s m -> a^c ->{State} Result (a^c) (Value s (a^c))
 foreign place_slot from "flick:rt" "arenaPlace"
   retention call
 
 /// Moves `value` into a slot, charging only `slot_bytes`. Data the value
 /// refers to stays where it is. A refused request returns the value.
-place : Placed s m -> a^c ->{} Result (Failure, a^c) (Value s (a^c))
+place : Placed s m -> a^c ->{State} Result (Failure, a^c) (Value s (a^c))
 let place arena value =
   match place_slot arena value with
   | Ok view -> Ok view
@@ -228,7 +228,7 @@ opaque type Buffer (s : Region) m (n : Nat) a = Buffer (Handle s m a)
 type alias Layout a n = { element : Element a; align : Int; capacity : Size n }
 
 // `spec` is the alignment times eight plus the element code.
-reserve_buffer : Placed s m -> Int -> Int -> a ->{Scope s} Option (Handle s m a)
+reserve_buffer : Placed s m -> Int -> Int -> a ->{State, Scope s} Option (Handle s m a)
 foreign reserve_buffer from "flick:rt" "arenaBufferIn"
   arity 4
   retention call
@@ -242,7 +242,7 @@ let padding at align = Int.bit_and (align - Int.bit_and at (align - 1)) (align -
 /// The request costs the padding, the capacity times the element width, and
 /// `slot_bytes`. The alignment must be a power of two no smaller than the
 /// element's alignment.
-buffer_in : Placed s m -> Layout a n -> a ->{Scope s} Result Failure (Buffer s m n a)
+buffer_in : Placed s m -> Layout a n -> a ->{State, Scope s} Result Failure (Buffer s m n a)
 let buffer_in arena layout fill =
   let align = layout.align
   let w = width layout.element
@@ -260,53 +260,53 @@ let buffer_in arena layout fill =
         let requested = padding (offset arena) align + n * w + slot_bytes
         Err (Exhausted { requested; remaining = remaining arena })
 
-capacity_of : Handle s m a ->{} Int
-foreign capacity_of from "flick:rt" "arenaCapacity"
+capacity_of : Handle s m a -> Int
+foreign pure capacity_of from "flick:rt" "arenaCapacity"
   retention call
 
 /// The number of elements.
-capacity : Buffer s m n a ->{} Int
+capacity : Buffer s m n a -> Int
 let capacity b =
   match b with
   | Buffer handle -> capacity_of handle
 
-read_at : Handle s m a -> Int ->{Scope s} a
+read_at : Handle s m a -> Int ->{State, Scope s} a
 foreign read_at from "flick:rt" "arenaRead"
   retention call
 
-write_at : Handle s m a -> Int -> a ->{Scope s} Unit
+write_at : Handle s m a -> Int -> a ->{State, Scope s} Unit
 foreign write_at from "flick:rt" "arenaWrite"
   arity 3
   retention call
 
 /// The element at a bounded index.
-read : Fin n -> Buffer s m n a ->{Scope s} a
+read : Fin n -> Buffer s m n a ->{State, Scope s} a
 let read i b =
   match b with
   | Buffer handle -> read_at handle (Buffer.index i)
 
 /// Replaces the element at a bounded index. A write never allocates and
 /// never changes the budget.
-write : Fin n -> a -> Buffer s m n a ->{Scope s} Unit
+write : Fin n -> a -> Buffer s m n a ->{State, Scope s} Unit
 let write i x b =
   match b with
   | Buffer handle -> write_at handle (Buffer.index i) x
 
-elements : Handle s m a ->{Scope s} List a
+elements : Handle s m a ->{State, Scope s} List a
 foreign elements from "flick:rt" "arenaElements"
   retention call
 
 /// An explicit copy of the elements into an ordinary list, with its own
 /// lifetime. `Buffer.exact` turns it into a buffer of managed memory.
-copy_out : Buffer s m n a ->{Scope s} List a
+copy_out : Buffer s m n a ->{State, Scope s} List a
 let copy_out b =
   match b with
   | Buffer handle -> elements handle
 
 // The largest power of two the buffer's start is a multiple of, at most what
 // the target guarantees for the start of the block.
-alignment_of : Handle s m a ->{} Int
-foreign alignment_of from "flick:rt" "arenaAlignment"
+alignment_of : Handle s m a -> Int
+foreign pure alignment_of from "flick:rt" "arenaAlignment"
   retention call
 
 // The checked buffer itself, as evidence.
@@ -316,7 +316,7 @@ foreign pure certify from "flick:rt" "identity"
 
 /// Evidence that the buffer starts on a multiple of `boundary` bytes, checked
 /// on the actual start.
-aligned : Size b -> Buffer s m n a ->{} Option (Aligned b (Buffer s m n a))
+aligned : Size b -> Buffer s m n a -> Option (Aligned b (Buffer s m n a))
 let aligned boundary b =
   match (Buffer.size boundary, b) with
   | (Some k, Buffer handle) ->

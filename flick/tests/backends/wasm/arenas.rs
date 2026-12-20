@@ -7,7 +7,7 @@ import Buffer
 import Host
 import Platform
 
-main : () ->{Host.Console} Unit
+main : () ->{State, Host.Console} Unit
 let main () = scope {
   let slots = Arena.make ()
   let _ = Arena.alloc slots 1

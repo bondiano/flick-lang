@@ -17,11 +17,11 @@ let placed bytes =
   | (Ok source, Some limit) -> Result.to_option (Arena.make_in source limit)
   | _ -> None
 
-bytes1 : Arena.Placed s Buffer.Managed ->{Scope s} Option (Bytes1 s)
+bytes1 : Arena.Placed s Buffer.Managed ->{State, Scope s} Option (Bytes1 s)
 let bytes1 arena = Result.to_option (Arena.buffer_in arena layout 7)
 
 // write then read through a bounded index
-bump : Bytes1 s ->{Scope s} UInt8
+bump : Bytes1 s ->{State, Scope s} UInt8
 let bump b =
   match Buffer.fin Buffer.one 0 with
   | None -> 0
@@ -30,7 +30,7 @@ let bump b =
     Arena.read i b
 
 // an outer arena's buffer is read and written in an inner scope
-nested : Unit ->{} Int
+nested : Unit ->{State} Int
 let nested () = scope {
   match placed 64 with
   | None -> 0
@@ -43,7 +43,7 @@ let nested () = scope {
 }
 
 // a slot holds a value; its nested data is not placed
-slot : Unit ->{} String
+slot : Unit ->{State} String
 let slot () = scope {
   match placed 64 with
   | None -> ""
@@ -54,7 +54,7 @@ let slot () = scope {
 }
 
 // holding a buffer or an arena after its region closes is not a use
-held : Unit ->{} (Unit ->{} Unit)
+held : Unit ->{State} (Unit ->{} Unit)
 let held () = scope {
   match placed 64 with
   | None -> fun () -> ()
@@ -65,7 +65,7 @@ let held () = scope {
 }
 
 // the default arena is unchanged
-default_arena : Unit ->{} String
+default_arena : Unit ->{State} String
 let default_arena () = scope {
   let arena = Arena.make ()
   Arena.get (Arena.alloc arena "default")

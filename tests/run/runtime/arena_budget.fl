@@ -30,20 +30,20 @@ let three = Buffer.next (Buffer.next Buffer.one)
 
 type alias Size3 = Buffer.Size 3
 
-bytes3 : Arena.Placed s Buffer.Managed ->{Scope s} Result Failure (Bytes3 s)
+bytes3 : Arena.Placed s Buffer.Managed ->{State, Scope s} Result Failure (Bytes3 s)
 let bytes3 arena = Arena.buffer_in arena { element = Arena.u8; align = 1; capacity = three } 7
 
 word :
-  Arena.Placed s Buffer.Managed ->{Scope s} Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
+  Arena.Placed s Buffer.Managed ->{State, Scope s} Result Failure (Arena.Buffer s Buffer.Managed 1 UInt32)
 let word arena =
   Arena.buffer_in arena { element = Arena.u32; align = 4; capacity = Buffer.one } 70000
 
-contents : Bytes3 s ->{Scope s} String
+contents : Bytes3 s ->{State, Scope s} String
 let contents b = show (Arena.copy_out b)
 
 // 3 bytes and a slot leave 21 of 40: the word needs 1 byte of padding, 4 of
 // payload and 16 for its slot, an exact fit. With 39 bytes it is one short.
-fit : Int ->{Host.Console} Unit
+fit : Int ->{State, Host.Console} Unit
 let fit bytes = scope {
   match placed bytes with
   | Err failure -> Platform.stdout_line (describe failure)
@@ -69,7 +69,7 @@ let fit bytes = scope {
       | Err (failure, back) -> Platform.stdout_line (describe failure ++ ", kept " ++ back)
 }
 
-layouts : Unit ->{Host.Console} Unit
+layouts : Unit ->{State, Host.Console} Unit
 let layouts () = scope {
   match placed 64 with
   | Err failure -> Platform.stdout_line (describe failure)
@@ -89,7 +89,7 @@ sixteen : Buffer.Size n -> Buffer.Size (Buffer.Twice (Buffer.Twice (Buffer.Twice
 let sixteen b = Buffer.double (Buffer.double (Buffer.double (Buffer.double b)))
 
 // 2^28 elements of 8 bytes exceed the largest budget an Int can describe.
-huge : Arena.Placed s Buffer.Managed ->{Scope s} String
+huge : Arena.Placed s Buffer.Managed ->{State, Scope s} String
 let huge arena =
   let bound = sixteen (sixteen (sixteen (sixteen (sixteen (sixteen (sixteen Buffer.one))))))
   match Arena.buffer_in arena { element = Arena.i64; align = 8; capacity = bound } 0 with
@@ -109,7 +109,7 @@ let widths () =
       Arena.width Arena.f64,
     ])
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   widths ()
   fit 40
