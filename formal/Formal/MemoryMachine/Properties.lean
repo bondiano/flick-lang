@@ -99,9 +99,10 @@ private theorem stepClosing_fuel_indep (s : State) (f : Nat) (oid : OwnerId) (ex
           | cons fin rest => cases s; rfl
           | nil =>
               dsimp only
-              have hset : ({ ({ s with fuel := f } : State).setOwner (retireOwnerArenas s.heap o).2 with
+              have hset : ({ (({ s with fuel := f } : State).reclaimLeases oid).setOwner
+                    (retireOwnerArenas s.heap o).2 with
                   heap := (retireOwnerArenas s.heap o).1 } : State) =
-                { { s.setOwner (retireOwnerArenas s.heap o).2 with
+                { { (s.reclaimLeases oid).setOwner (retireOwnerArenas s.heap o).2 with
                     heap := (retireOwnerArenas s.heap o).1 } with fuel := f } := by
                 cases s; rfl
               rw [hset]

@@ -11,6 +11,7 @@ use flick_vm_core::{
 use flick_vm_stdlib::runtime::coop as std_coop;
 use flick_vm_stdlib::{FuelCounter, primitives};
 
+use crate::buffer_pools;
 use crate::evidence::OwnerEvidence;
 use crate::impl_ref_heap_cells::{
     ref_apply_modify_pair, ref_arena_get, ref_arena_push, ref_detach_lazy, ref_force_lazy_step,
@@ -431,6 +432,9 @@ impl KernelHeap for Heap {
         *block = None;
         detached.extend(mem::take(contents));
         Ok(())
+    }
+    fn k_pool_reclaim(&mut self, slot: &Value, owner: usize) -> Result<(), Error> {
+        buffer_pools::reclaim(self, slot, owner)
     }
     fn k_alloc_cell(&mut self, execution: usize, contents: Value) -> (Value, Value) {
         let root = self.allocate(Data::Cell {

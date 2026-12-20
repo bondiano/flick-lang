@@ -157,6 +157,10 @@ impl<'a> Gen<'a> {
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
             | StorageOp::ArrayToList { .. } => self.local_array(storage),
+            StorageOp::SlotLength
+            | StorageOp::SlotLoad { .. }
+            | StorageOp::SlotStore { .. }
+            | StorageOp::SlotToList { .. } => self.slot(storage),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 self.unsupported(span, storage.op.capability())
             }

@@ -97,6 +97,10 @@ impl<'d> Gen<'_, 'd> {
             | StorageOp::ArrayLoad { .. }
             | StorageOp::ArrayStore { .. }
             | StorageOp::ArrayToList { .. } => self.local_array(storage),
+            StorageOp::SlotLength
+            | StorageOp::SlotLoad { .. }
+            | StorageOp::SlotStore { .. }
+            | StorageOp::SlotToList { .. } => self.slot(storage),
             StorageOp::Transfer | StorageOp::Atomic { .. } => {
                 unreachable!("backend storage capabilities checked before emission")
             }
