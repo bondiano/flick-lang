@@ -110,7 +110,7 @@ let main () =
       let pad = List.repeat 244 238
       let padded = row0 ++ pad ++ row1 ++ pad
       let region = Graphics.full_region 3 2
-      Graphics.write_texture device tex region { offset = 0; bytes_per_row = 256 } (mk_bytes padded)
+      Graphics.write_texture device tex { region; layout = { offset = 0; bytes_per_row = 256 } } (mk_bytes padded)
       assert_bytes "padded rgba8 read_texture" (row0 ++ row1) (
         Graphics.read_texture device tex region
       )
@@ -135,8 +135,7 @@ let main () =
         device
         r8_buf
         r8
-        { offset = 0; bytes_per_row = 256 }
-        (Graphics.full_region 5 3)
+        { region = Graphics.full_region 5 3; layout = { offset = 0; bytes_per_row = 256 } }
       assert_bytes "r8 padded copy_buffer_to_texture" (r0 ++ r1 ++ r2) (
         Graphics.read_texture device r8 (Graphics.full_region 5 3)
       )

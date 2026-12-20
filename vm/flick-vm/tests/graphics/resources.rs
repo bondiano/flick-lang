@@ -82,7 +82,7 @@ let main () =
       let pad = List.repeat 244 238
       let padded = row0 ++ pad ++ row1 ++ pad
       let region = Graphics.full_region 3 2
-      Graphics.write_texture device tex region { offset = 0; bytes_per_row = 256 } (mk_bytes padded)
+      Graphics.write_texture device tex { region; layout = { offset = 0; bytes_per_row = 256 } } (mk_bytes padded)
       let pixels = Graphics.read_texture device tex region
       assert_eq_bytes "padded rgba8 texture roundtrip" (row0 ++ row1) pixels
 
@@ -90,7 +90,7 @@ let main () =
         size = 512
         usage = [Graphics.BufferCopyDst, Graphics.BufferCopySrc]
       }
-      Graphics.copy_texture_to_buffer device tex staging region { offset = 0; bytes_per_row = 256 }
+      Graphics.copy_texture_to_buffer device tex staging { region; layout = { offset = 0; bytes_per_row = 256 } }
       let row1_via_buf = Graphics.read_buffer device staging 256 12
       assert_eq_bytes "copy_texture_to_buffer row1" row1 row1_via_buf
 
@@ -100,7 +100,7 @@ let main () =
           Graphics.TextureCopySrc,
         ]
       )
-      Graphics.copy_buffer_to_texture device staging tex2 { offset = 0; bytes_per_row = 256 } region
+      Graphics.copy_buffer_to_texture device staging tex2 { region; layout = { offset = 0; bytes_per_row = 256 } }
       let pixels2 = Graphics.read_texture device tex2 region
       assert_eq_bytes "copy_buffer_to_texture roundtrip" (row0 ++ row1) pixels2
       ()
@@ -230,8 +230,7 @@ let main () =
         Graphics.write_texture
           d1
           t1
-          (Graphics.full_region 2 2)
-          { offset = 0; bytes_per_row = 8 }
+          { region = Graphics.full_region 2 2; layout = { offset = 0; bytes_per_row = 8 } }
           (mk_bytes [1, 2, 3, 4])
       )
       expect_reason "unaligned copy_buffer_to_texture" Graphics.Invalid (fun () ->
@@ -239,8 +238,7 @@ let main () =
           d1
           b1
           t1
-          { offset = 0; bytes_per_row = 8 }
-          (Graphics.full_region 2 2)
+          { region = Graphics.full_region 2 2; layout = { offset = 0; bytes_per_row = 8 } }
       )
       expect_reason "bad view mip" Graphics.Invalid (fun () -> scope {
         let _ = Graphics.create_texture_view d1 t1 { base_mip_level = 1; mip_level_count = None }

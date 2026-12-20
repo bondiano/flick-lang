@@ -122,9 +122,9 @@ let main () = scope {
   let t = Graphics.create_texture d (Graphics.texture_2d 2 2 Graphics.Rgba8Unorm [Graphics.TextureCopyDst, Graphics.TextureCopySrc])
   let _v = Graphics.create_texture_view d t Graphics.default_texture_view
   let _s = Graphics.create_sampler d Graphics.default_sampler
-  Graphics.write_texture d t (Graphics.full_region 0 0) { offset = 0; bytes_per_row = 0 } Bytes.empty
-  Graphics.copy_buffer_to_texture d b t { offset = 0; bytes_per_row = 0 } (Graphics.full_region 0 0)
-  Graphics.copy_texture_to_buffer d t b2 (Graphics.full_region 0 0) { offset = 0; bytes_per_row = 0 }
+  Graphics.write_texture d t { region = Graphics.full_region 0 0; layout = { offset = 0; bytes_per_row = 0 } } Bytes.empty
+  Graphics.copy_buffer_to_texture d b t { region = Graphics.full_region 0 0; layout = { offset = 0; bytes_per_row = 0 } }
+  Graphics.copy_texture_to_buffer d t b2 { region = Graphics.full_region 0 0; layout = { offset = 0; bytes_per_row = 0 } }
   let _ = Graphics.read_texture d t (Graphics.full_region 2 2)
   ()
 }

@@ -28,6 +28,7 @@ module Vm.Graphics exposing (
   BufferCopy,
   TextureRegion,
   ImageLayout,
+  TextureCopy,
   Pipeline,
   CommandBuffer,
   RenderPass,
@@ -193,6 +194,9 @@ type alias TextureRegion = { mip_level : Int; x : Int; y : Int; width : Int; hei
 /// Byte layout of 2D image rows inside a `Bytes` value or GPU `Buffer`.
 type alias ImageLayout = { offset : Int; bytes_per_row : Int }
 
+/// Combined texture subregion and image byte layout for texture transfers.
+type alias TextureCopy = { region : TextureRegion; layout : ImageLayout }
+
 type alias BufferRange = { offset : Int; size : Int }
 
 type alias TextureTransfer = {
@@ -336,25 +340,25 @@ raw_texture_write : Device^d -> Texture^t -> TextureTransfer -> Bytes ->{IO; Gra
 foreign effect raw_texture_write from "flick:vm/Graphics" "texture_write"
   retention call
 
-pack_transfer : TextureRegion -> ImageLayout -> TextureTransfer
-let pack_transfer region layout = {
-  mip_level = region.mip_level
-  x = region.x
-  y = region.y
-  width = region.width
-  height = region.height
-  offset = layout.offset
-  bytes_per_row = layout.bytes_per_row
+pack_transfer : TextureCopy -> TextureTransfer
+let pack_transfer copy = {
+  mip_level = copy.region.mip_level
+  x = copy.region.x
+  y = copy.region.y
+  width = copy.region.width
+  height = copy.region.height
+  offset = copy.layout.offset
+  bytes_per_row = copy.layout.bytes_per_row
 }
 
-/// Uploads 2D image rows from `data` into `region` of `texture` using `layout`.
-/// `layout.bytes_per_row` must be at least one row of texels for non-empty
-/// regions, and `data` must cover all written rows starting at `layout.offset`.
-/// The driver copies `data` into staging storage before returning.
-write_texture :
-  Device^d -> Texture^t -> TextureRegion -> ImageLayout -> Bytes ->{IO; GraphicsError} Unit
-let write_texture device texture region layout data =
-  raw_texture_write device texture (pack_transfer region layout) data
+/// Uploads 2D image rows from `data` into `copy.region` of `texture` using
+/// `copy.layout`. `copy.layout.bytes_per_row` must be at least one row of
+/// texels for non-empty regions, and `data` must cover all written rows
+/// starting at `copy.layout.offset`. The driver copies `data` into staging
+/// storage before returning.
+write_texture : Device^d -> Texture^t -> TextureCopy -> Bytes ->{IO; GraphicsError} Unit
+let write_texture device texture copy data =
+  raw_texture_write device texture (pack_transfer copy) data
 
 raw_texture_read : Device^d -> Texture^t -> TextureRegion ->{; GraphicsError} Readback
 foreign effect raw_texture_read from "flick:vm/Graphics" "texture_read"
@@ -365,26 +369,26 @@ raw_copy_buffer_to_texture :
 foreign effect raw_copy_buffer_to_texture from "flick:vm/Graphics" "copy_buffer_to_texture"
   retention call
 
-/// Copies texel rows from `buffer` into `region` of `texture`.
-/// `layout.bytes_per_row` must be a multiple of `copy_bytes_per_row_alignment`
-/// (256 bytes) and `layout.offset` a multiple of the texture's pixel byte size.
-copy_buffer_to_texture :
-  Device^d -> Buffer^b -> Texture^t -> ImageLayout -> TextureRegion ->{IO; GraphicsError} Unit
-let copy_buffer_to_texture device buffer texture layout region =
-  raw_copy_buffer_to_texture device buffer texture (pack_transfer region layout)
+/// Copies texel rows from `buffer` into `copy.region` of `texture`.
+/// `copy.layout.bytes_per_row` must be a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes) and `copy.layout.offset` a
+/// multiple of the texture's pixel byte size.
+copy_buffer_to_texture : Device^d -> Buffer^b -> Texture^t -> TextureCopy ->{IO; GraphicsError} Unit
+let copy_buffer_to_texture device buffer texture copy =
+  raw_copy_buffer_to_texture device buffer texture (pack_transfer copy)
 
 raw_copy_texture_to_buffer :
   Device^d -> Texture^t -> Buffer^b -> TextureTransfer ->{IO; GraphicsError} Unit
 foreign effect raw_copy_texture_to_buffer from "flick:vm/Graphics" "copy_texture_to_buffer"
   retention call
 
-/// Copies texel rows from `region` of `texture` into `buffer`.
-/// `layout.bytes_per_row` must be a multiple of `copy_bytes_per_row_alignment`
-/// (256 bytes) and `layout.offset` a multiple of the texture's pixel byte size.
-copy_texture_to_buffer :
-  Device^d -> Texture^t -> Buffer^b -> TextureRegion -> ImageLayout ->{IO; GraphicsError} Unit
-let copy_texture_to_buffer device texture buffer region layout =
-  raw_copy_texture_to_buffer device texture buffer (pack_transfer region layout)
+/// Copies texel rows from `copy.region` of `texture` into `buffer`.
+/// `copy.layout.bytes_per_row` must be a multiple of
+/// `copy_bytes_per_row_alignment` (256 bytes) and `copy.layout.offset` a
+/// multiple of the texture's pixel byte size.
+copy_texture_to_buffer : Device^d -> Texture^t -> Buffer^b -> TextureCopy ->{IO; GraphicsError} Unit
+let copy_texture_to_buffer device texture buffer copy =
+  raw_copy_texture_to_buffer device texture buffer (pack_transfer copy)
 
 raw_texture_view_create :
   Device^d -> Texture^t -> TextureViewDescriptor ->{; GraphicsError} TextureView
