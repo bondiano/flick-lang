@@ -98,7 +98,7 @@ let rec drain acc q =
   | Some v -> drain (acc + (v % 7)) q
   | None -> acc
 
-run : Int ->{Async} Int
+run : Int ->{State, Alloc, Async} Int
 let run n =
   let q : Queue.Queue none Int = Queue.bounded n
   fill 0 n q
@@ -114,7 +114,7 @@ import Queue
 unexpected : Failure e ->{} Unit
 let unexpected _ = ()
 
-produce : Int -> Int -> Queue.Queue none Int ->{Async} Unit
+produce : Int -> Int -> Queue.Queue none Int ->{State, Async} Unit
 let rec produce i n q =
   if i >= n then
     let _ = Queue.end q
@@ -129,7 +129,7 @@ let rec consume acc q =
   | Some v -> consume (acc + (v % 7)) q
   | None -> acc
 
-run : Int ->{Async} Int
+run : Int ->{State, Alloc, Async} Int
 let run n =
   let q : Queue.Queue none Int = Queue.bounded 1024
   scope s {
@@ -152,7 +152,7 @@ type error Boom = Boom String
 unexpected : Failure e ->{} Unit
 let unexpected _ = ()
 
-test_fifo_waiters : Unit ->{Async} String
+test_fifo_waiters : Unit ->{Alloc, Async} String
 let test_fifo_waiters () =
   let q : Queue.Queue none Int = Queue.bounded 1
   let _ = Queue.offer 0 q
@@ -174,7 +174,7 @@ let test_fifo_waiters () =
   }
   "fifo: " ++ show got
 
-test_waiter_cancellation : Unit ->{Async} String
+test_waiter_cancellation : Unit ->{State, Async} String
 let test_waiter_cancellation () =
   let q : Queue.Queue none Int = Queue.bounded 1
   let _ = Queue.offer 1 q
@@ -202,7 +202,7 @@ let test_waiter_cancellation () =
   }
   "cancel_offer: " ++ show res_offer ++ "\ncancel_take: " ++ show res_take
 
-test_strategies_and_zero_cap : Unit ->{Async} String
+test_strategies_and_zero_cap : Unit ->{State, Async} String
 let test_strategies_and_zero_cap () =
   let d : Queue.Queue none Int = Queue.dropping 2
   let d_ok = (Queue.offer 1 d, Queue.offer 2 d, Queue.offer 3 d, Queue.is_full d, Queue.size d)
@@ -221,7 +221,7 @@ let test_strategies_and_zero_cap () =
     ++ "\ncap0: "
     ++ show (Queue.offer 1 d0, Queue.offer 1 s0, Queue.is_full d0, Queue.is_full s0)
 
-test_batches : Unit ->{Async; Boom} String
+test_batches : Unit ->{State, Async; Boom} String
 let test_batches () =
   let q : Queue.Queue {Boom} Int = Queue.bounded 4
   let _ = Queue.offer_all [1, 2, 3, 4] q
@@ -256,7 +256,7 @@ let test_batches () =
     ++ "\nmulti_between: "
     ++ show multi
 
-test_lifecycle : Unit ->{Async; Boom} String
+test_lifecycle : Unit ->{State, Async; Boom} String
 let test_lifecycle () =
   let qc : Queue.Queue none Int = Queue.unbounded ()
   let _ = Queue.offer_all [1, 2, 3, 4, 5] qc
@@ -292,7 +292,7 @@ let test_lifecycle () =
     ++ "\nshutdown: "
     ++ show sd
 
-run : Unit ->{Async} String
+run : Unit ->{State, Alloc, Async} String
 let run () =
   try
     test_fifo_waiters ()
@@ -321,7 +321,7 @@ let rec fill i q =
     let _ = Queue.offer i q
     fill (i + 1) q
 
-run : Unit ->{Async} Int
+run : Unit ->{Alloc, Async} Int
 let run () =
   let q : Queue.Queue none Int = Queue.unbounded ()
   fill 0 q
