@@ -76,6 +76,9 @@ let choose_int_ctrl n reps =
     r = r + 1
   total
 
+identity : a -> a
+let identity x = x
+
 id_res : Result Int Int -> Result Int Int
 let id_res = identity
 

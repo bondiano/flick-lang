@@ -32,7 +32,7 @@ import Float32
 @c "pointer"
 type RawPtr
 
-c_noop : Unit ->{} Unit
+c_noop : Unit ->{IO} Unit
 foreign c_noop from "__FIXTURE_LIB__" "c_noop"
   arity 0
 
@@ -83,18 +83,18 @@ foreign pure c_opt_str_len from "__FIXTURE_LIB__" "c_opt_str_len"
 c_sum_bytes : Bytes -> Int -> Int
 foreign pure c_sum_bytes from "__FIXTURE_LIB__" "c_sum_bytes"
 
-c_ptr_slot_addr : Int ->{} Option RawPtr
+c_ptr_slot_addr : Int ->{IO} Option RawPtr
 foreign c_ptr_slot_addr from "__FIXTURE_LIB__" "c_ptr_slot_addr"
   nullable
 
-c_ptr_write : RawPtr -> Int ->{} Unit
+c_ptr_write : RawPtr -> Int ->{IO} Unit
 foreign c_ptr_write from "__FIXTURE_LIB__" "c_ptr_write"
 
-c_ptr_read : Option RawPtr ->{} Int
+c_ptr_read : Option RawPtr ->{IO} Int
 foreign c_ptr_read from "__FIXTURE_LIB__" "c_ptr_read"
   optional 0
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () =
   let _ = c_noop ()
   let ok_bool = c_not_bool false && not (c_not_bool true)
@@ -209,40 +209,40 @@ fn opaque_handles_finalize_exactly_once_across_exit_paths_and_owned_disarms_fina
 @c from "__FIXTURE_LIB__" "c_counter_free"
 type Counter
 
-c_counter_reset_stats : Unit ->{} Unit
+c_counter_reset_stats : Unit ->{IO} Unit
 foreign c_counter_reset_stats from "__FIXTURE_LIB__" "c_counter_reset_stats"
   arity 0
 
-c_counter_live_count : Unit ->{} Int
+c_counter_live_count : Unit ->{IO} Int
 foreign c_counter_live_count from "__FIXTURE_LIB__" "c_counter_live_count"
   arity 0
 
-c_counter_finalizer_runs : Unit ->{} Int
+c_counter_finalizer_runs : Unit ->{IO} Int
 foreign c_counter_finalizer_runs from "__FIXTURE_LIB__" "c_counter_finalizer_runs"
   arity 0
 
-c_counter_owned_consumes : Unit ->{} Int
+c_counter_owned_consumes : Unit ->{IO} Int
 foreign c_counter_owned_consumes from "__FIXTURE_LIB__" "c_counter_owned_consumes"
   arity 0
 
-c_counter_bad_frees : Unit ->{} Int
+c_counter_bad_frees : Unit ->{IO} Int
 foreign c_counter_bad_frees from "__FIXTURE_LIB__" "c_counter_bad_frees"
   arity 0
 
-c_counter_new : Int ->{} Counter
+c_counter_new : Int ->{IO} Counter
 foreign c_counter_new from "__FIXTURE_LIB__" "c_counter_new"
 
-c_counter_add : Counter -> Int ->{} Int
+c_counter_add : Counter -> Int ->{IO} Int
 foreign c_counter_add from "__FIXTURE_LIB__" "c_counter_add"
 
-c_counter_get : Counter ->{} Int
+c_counter_get : Counter ->{IO} Int
 foreign c_counter_get from "__FIXTURE_LIB__" "c_counter_get"
 
-c_counter_consume_owned : Counter ->{} Int
+c_counter_consume_owned : Counter ->{IO} Int
 foreign c_counter_consume_owned from "__FIXTURE_LIB__" "c_counter_consume_owned"
   owned 0
 
-main : Unit ->{Async} Int
+main : Unit ->{IO, Async} Int
 let main () =
   let _ = c_counter_reset_stats ()
   let scoped_val = scope s {
@@ -279,23 +279,23 @@ type Counter
 
 type error AbortErr = AbortErr
 
-c_counter_reset_stats : Unit ->{} Unit
+c_counter_reset_stats : Unit ->{IO} Unit
 foreign c_counter_reset_stats from "__FIXTURE_LIB__" "c_counter_reset_stats"
   arity 0
 
-c_counter_new : Int ->{} Counter
+c_counter_new : Int ->{IO} Counter
 foreign c_counter_new from "__FIXTURE_LIB__" "c_counter_new"
 
-c_counter_add : Counter -> Int ->{} Int
+c_counter_add : Counter -> Int ->{IO} Int
 foreign c_counter_add from "__FIXTURE_LIB__" "c_counter_add"
 
-c_counter_get : Counter ->{} Int
+c_counter_get : Counter ->{IO} Int
 foreign c_counter_get from "__FIXTURE_LIB__" "c_counter_get"
 
 abort_now : Unit ->{; AbortErr} Int
 let abort_now () = Fail.fail AbortErr
 
-main : Unit ->{; AbortErr} Int
+main : Unit ->{IO; AbortErr} Int
 let main () =
   let _ = c_counter_reset_stats ()
   let h = c_counter_new 7
@@ -307,19 +307,19 @@ let main () =
     let check_stats = compile_vm_source(
         r#"module App.Main exposing (main)
 
-c_counter_live_count : Unit ->{} Int
+c_counter_live_count : Unit ->{IO} Int
 foreign c_counter_live_count from "__FIXTURE_LIB__" "c_counter_live_count"
   arity 0
 
-c_counter_finalizer_runs : Unit ->{} Int
+c_counter_finalizer_runs : Unit ->{IO} Int
 foreign c_counter_finalizer_runs from "__FIXTURE_LIB__" "c_counter_finalizer_runs"
   arity 0
 
-c_counter_bad_frees : Unit ->{} Int
+c_counter_bad_frees : Unit ->{IO} Int
 foreign c_counter_bad_frees from "__FIXTURE_LIB__" "c_counter_bad_frees"
   arity 0
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () =
   if c_counter_live_count () == 0 && c_counter_finalizer_runs () == 1 && c_counter_bad_frees () == 0
   then 1
@@ -351,21 +351,21 @@ let main () =
 @c from "__FIXTURE_LIB__" "c_counter_free"
 type Counter
 
-c_counter_reset_stats : Unit ->{} Unit
+c_counter_reset_stats : Unit ->{IO} Unit
 foreign c_counter_reset_stats from "__FIXTURE_LIB__" "c_counter_reset_stats"
   arity 0
 
-c_counter_new : Int ->{} Counter
+c_counter_new : Int ->{IO} Counter
 foreign c_counter_new from "__FIXTURE_LIB__" "c_counter_new"
 
-c_counter_get : Counter ->{} Int
+c_counter_get : Counter ->{IO} Int
 foreign c_counter_get from "__FIXTURE_LIB__" "c_counter_get"
 
 boom : Int -> Int
 let boom x =
   if x > 0 then todo else x
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () =
   let _ = c_counter_reset_stats ()
   let h = c_counter_new 19
@@ -398,21 +398,21 @@ let main () =
 @c from "__FIXTURE_LIB__" "c_counter_free"
 type Counter
 
-c_counter_reset_stats : Unit ->{} Unit
+c_counter_reset_stats : Unit ->{IO} Unit
 foreign c_counter_reset_stats from "__FIXTURE_LIB__" "c_counter_reset_stats"
   arity 0
 
-c_counter_new : Int ->{} Counter
+c_counter_new : Int ->{IO} Counter
 foreign c_counter_new from "__FIXTURE_LIB__" "c_counter_new"
 
-c_counter_get : Counter ->{} Int
+c_counter_get : Counter ->{IO} Int
 foreign c_counter_get from "__FIXTURE_LIB__" "c_counter_get"
 
-c_counter_consume_owned : Counter ->{} Int
+c_counter_consume_owned : Counter ->{IO} Int
 foreign c_counter_consume_owned from "__FIXTURE_LIB__" "c_counter_consume_owned"
   owned 0
 
-main : Unit ->{} Int
+main : Unit ->{IO} Int
 let main () =
   let _ = c_counter_reset_stats ()
   let h = c_counter_new 99
