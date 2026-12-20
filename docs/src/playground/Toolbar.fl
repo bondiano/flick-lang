@@ -65,7 +65,7 @@ let icon_button label glyph disabled act =
         glyph,
       ]))
 
-labeled_button : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+labeled_button : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let labeled_button label glyph disabled act =
   Ui.with_host
     { ...Ui.host; class_name = Some "fp-tool-btn" }
@@ -82,7 +82,7 @@ let gallery = "fp-gallery"
 more_menu_id : String
 let more_menu_id = "fp-more-menu"
 
-menu_item : String -> Ui -> Bool -> (Unit ->{Async, Atom.Write} Unit) -> Ui
+menu_item : String -> Ui -> Bool -> (Unit ->{IO, Async, Atom.Write} Unit) -> Ui
 let menu_item label glyph disabled act =
   attributes
     [("popoverTarget", more_menu_id), ("popoverTargetAction", "hide")]
