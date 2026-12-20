@@ -1,5 +1,5 @@
 {
-  "ir_version": "0.31.0",
+  "ir_version": "0.32.0",
   "compiler": "flick 0.99.0",
   "files": [
     "Compat/Future.fl"

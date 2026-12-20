@@ -1,0 +1,58 @@
+module App.Main exposing (..)
+
+import App.Lib exposing (Store, Frozen, Hits, Cell, Pool)
+
+need_send : forall (affine a). Send a => a -> Unit
+let need_send _ = ()
+
+need_share : Share a => a -> Unit
+let need_share _ = ()
+
+need_frozen : forall (affine a). DeepImmutable a => a -> Unit
+let need_frozen _ = ()
+
+// A contract holds when the arguments have what it asks of them.
+frozen : Frozen (List Int) -> Hits -> Unit
+let frozen values hits =
+  need_frozen values
+  need_share hits
+  need_send hits
+
+// A contract may ask a stronger capability of an argument.
+shared_cell : Cell (List Int) -> Unit
+let shared_cell cell =
+  need_share cell
+  need_send cell
+
+sent_owner_cell : Cell (Owned { mut n : Int }) -> Unit
+let sent_owner_cell cell = need_send cell
+
+// A representation that reaches a cell publishes nothing.
+sent_store : Store -> Unit
+let sent_store store = need_send store
+
+frozen_cells : Frozen (Ref Int) -> Unit
+let frozen_cells values = need_frozen values
+
+frozen_hits : Hits -> Unit
+let frozen_hits hits = need_frozen hits
+
+// A declared contract crosses the module boundary as a derived one does, and
+// a `Share` claim gives `Send` too.
+shared_pool : Pool (List Int) -> Unit
+let shared_pool pool =
+  need_share pool
+  need_send pool
+
+pool_of_cells : Pool (Ref Int) -> Unit
+let pool_of_cells pool = need_share pool
+
+frozen_pool : Pool Int -> Unit
+let frozen_pool pool = need_frozen pool
+
+//~ FLICK-T120 @28:28-28:37 `Cell (Owned { mut n : Int })` is not `Send`: `Owned { mut n : Int }` is an exclusive owner, which moves but is never shared, reached through argument 1 of `Cell`
+//~ FLICK-T120 @32:24-32:33 `Store` is not `Send`: it publishes no `Send` contract
+//~ FLICK-T122 @35:27-35:38 `Frozen (Ref Int)` is not `DeepImmutable`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Frozen`
+//~ FLICK-T122 @38:24-38:35 `Hits` is not `DeepImmutable`: it publishes no `DeepImmutable` contract
+//~ FLICK-T121 @48:26-48:36 `Pool (Ref Int)` is not `Share`: `Ref Int` is a cell that other bindings can alias, reached through argument 1 of `Pool`
+//~ FLICK-T122 @51:24-51:35 `Pool Int` is not `DeepImmutable`: it publishes no `DeepImmutable` contract

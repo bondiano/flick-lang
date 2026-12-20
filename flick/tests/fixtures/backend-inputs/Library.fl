@@ -1,4 +1,4 @@
 module Library exposing (inc)
 
-inc : Int ->{} Int
+inc : Int ->{IO} Int
 foreign inc from "./helper.mjs" "inc"

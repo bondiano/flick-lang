@@ -1,6 +1,7 @@
 //! Loading [`VmImage`]s into a live [`VmSession`] and executing standalone images.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice;
 
 use flick_core::iface::{self, Interface};
 use flick_core::ir::memory::{CodeId, Name};
@@ -32,7 +33,7 @@ pub fn load_image_into_session(
     session: &mut VmSession,
     image: &VmImage,
 ) -> Result<LoadReport, ImageError> {
-    load_selected(session, image, image.entry())
+    load_selected(session, image, image.entry().map(slice::from_ref))
 }
 
 impl VmSession {
@@ -42,13 +43,25 @@ impl VmSession {
         image: &VmImage,
         entry: &Name,
     ) -> Result<LoadReport, ImageError> {
-        if !image.program.globals.iter().any(|g| &g.name == entry) {
+        self.load_image_for_entries(image, slice::from_ref(entry))
+    }
+
+    /// Load an image for several entries, checking the capabilities and
+    /// services each of them reaches, as for a REPL session pinned to code.
+    pub fn load_image_for_entries(
+        &mut self,
+        image: &VmImage,
+        entries: &[Name],
+    ) -> Result<LoadReport, ImageError> {
+        if let Some(entry) =
+            (entries.iter()).find(|e| !image.program.globals.iter().any(|g| &g.name == *e))
+        {
             return Err(ImageError::Vm(format!(
                 "unknown image entry `{}.{}`",
                 entry.module, entry.name
             )));
         }
-        load_selected(self, image, Some(entry))
+        load_selected(self, image, Some(entries))
     }
 }
 
@@ -59,12 +72,12 @@ impl VmSession {
 fn load_selected(
     session: &mut VmSession,
     image: &VmImage,
-    entry: Option<&Name>,
+    entries: Option<&[Name]>,
 ) -> Result<LoadReport, ImageError> {
     crate::ensure_host_installed();
     verify_hashes(image)?;
     verify_image(image)?;
-    let cap_roots = image_capability_roots(image, entry);
+    let cap_roots = image_capability_roots(image, entries);
     check_program_capabilities(&image.program, cap_roots.as_deref(), session.capabilities())?;
 
     let already_loaded = session.loaded_modules();
@@ -93,7 +106,7 @@ fn load_selected(
     }
 
     // Check cross-module references before allocating any live code or heap slots.
-    image.check_linked_runtime(session, entry)?;
+    image.check_linked_runtime(session, entries)?;
 
     // Validate heap snapshot indices before mutating `session`.
     for entry in &image.globals {
@@ -381,9 +394,9 @@ pub(super) fn restore_standalone_persistent(
 /// globals for synthetic images without interfaces), prevents false denials on
 /// unused root-layer services while still statically rejecting any capability
 /// actually reachable from user code.
-fn image_capability_roots(image: &VmImage, entry: Option<&Name>) -> Option<Vec<Name>> {
-    if let Some(entry) = entry {
-        return Some(vec![entry.clone()]);
+fn image_capability_roots(image: &VmImage, entries: Option<&[Name]>) -> Option<Vec<Name>> {
+    if let Some(entries) = entries {
+        return Some(entries.to_vec());
     }
     // REPL snapshots and library images lowered with `Host.live` carry
     // transitive `std` / `Host.live` helper modules (`ChildProcess`, `File`, ...)

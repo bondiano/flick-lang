@@ -314,6 +314,10 @@ type RawCause
 /// An inert report of a cause: the kind of each reason, safe tags and text.
 type CauseReport
 
+// Immutable on every target: a JSON value is built by the parser or an
+// encoder and never updated; JS keeps JSON.parse's values, Go the slices and
+// records its parser makes, the VM data of its own.
+@capability DeepImmutable
 @lang json
 /// A JSON value: what a JSON codec reads and writes.
 type Json
@@ -418,3 +422,17 @@ class Dup (linear a)
 @lang discard
 /// Values of `a` may be implicitly discarded; compiler-derived and sealed.
 class Discard (linear a)
+
+@lang send
+/// A value of `a` may move to another execution owner; compiler-derived and
+/// sealed.
+class Send (linear a)
+
+@lang share
+/// Several execution owners may hold one value of `a` at once; compiler-derived
+/// and sealed.
+class Share (linear a)
+
+@lang deep_immutable
+/// No value of `a` reaches mutable storage; compiler-derived and sealed.
+class DeepImmutable (linear a)

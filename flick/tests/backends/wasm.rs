@@ -54,6 +54,9 @@ fn a_flick_export_runs_as_a_typed_component_on_runtime_inputs() {
     }
 }
 
+#[path = "wasm/arenas.rs"]
+mod arenas;
+
 #[path = "wasm/local.rs"]
 mod local;
 

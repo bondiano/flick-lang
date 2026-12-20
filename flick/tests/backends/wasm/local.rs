@@ -157,7 +157,7 @@ fn wasm_refuses_nonlocal_storage_before_writing_an_artifact() {
             ),
             (
                 "src/Main.fl",
-                "module Main exposing (main)\n\ntype alias Counter = { mut value : Int }\n\nmain : Unit ->{} Unit\nlet main () =\n  let c : Counter = { value = 0 }\n  c.value = 42\n",
+                "module Main exposing (main)\n\ntype alias Counter = { mut value : Int }\n\nmain : Unit ->{State} Unit\nlet main () =\n  let c : Counter = { value = 0 }\n  c.value = 42\n",
             ),
         ],
     );

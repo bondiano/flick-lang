@@ -418,6 +418,7 @@ const fn is_pure_intrinsic(kind: Intrinsic) -> bool {
         | Intrinsic::Graph(_) => true,
         Intrinsic::PrintLine
         | Intrinsic::LocalArray(_)
+        | Intrinsic::Arena(_)
         | Intrinsic::RefMake
         | Intrinsic::RefGet
         | Intrinsic::RefSet

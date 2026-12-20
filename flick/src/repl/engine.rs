@@ -192,6 +192,20 @@ pub trait ReplEngine {
         }
     }
 
+    /// Pins the session to code by hash, or lists the pin (`:pin`).
+    fn pin(&mut self, _args: &str) -> EngineResponse {
+        EngineResponse::Error {
+            stdout: String::new(),
+            message: "`:pin` is not supported by this REPL host".to_owned(),
+        }
+    }
+
+    /// The lines `:stash` writes before the first step to pin a replay to
+    /// the session's code and sandbox.
+    fn pinned_header(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// Re-runs a recorded phrase by its 1-based phrase number (`:rerun <N>`).
     fn rerun(&mut self, phrase_id: usize, _interrupt: Arc<AtomicBool>) -> EngineResponse {
         EngineResponse::Error {

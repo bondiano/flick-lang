@@ -5,6 +5,9 @@ module TxChunk exposing (..)
 import Chunk
 import Tx
 
+// Shared by its tasks: its storage changes only in STM transactions, which Go
+// commits under the transaction lock, and JS and the VM run on one thread.
+@capability Share when Share a
 /// A transactional chunk of `a`.
 type TxChunk a
 

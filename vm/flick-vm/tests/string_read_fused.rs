@@ -130,7 +130,7 @@ let escaping_and_pipes () =
   let ra = match String.char_at 2 "hello" with | None -> "?" | Some ch -> ch
   let rw = match String.at (-2) "hello" with | None -> 0 | Some _ -> 1
   Option.with_default "?" e1 ++ "|" ++ Option.with_default "none" e2 ++ "|" ++ p1 ++ "|" ++ show p2 ++ "|" ++ ra ++ "|" ++ show rw
-eager_default_order : Unit ->{} String
+eager_default_order : Unit ->{State} String
 let eager_default_order () =
   let log = Ref.make 0
   let bump () =

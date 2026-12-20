@@ -42,6 +42,8 @@ is `FLICK-R021` until you start the REPL in a project that declares it.
 | `--project <path>`, `-p <name>` | Runs in the named project directory (or nearest enclosing `flick.toml` by default) or workspace member; automatically loads project modules on the VM target and scopes history per canonical project root. |
 | `--watch` | Watches project and `:load`ed `.fl` files and hot-swaps compatible edits on save without disturbing the active prompt, printing each accepted project revision (`rev N`) and ignoring unchanged saves. With `--listen`, saved project files reload the shared session and editors follow its watches through `watch/changed`. |
 | `--replay <file>` | Runs a [transcript](#replaying-transcripts) in a fresh temporary project and checks its expectations; exits `1` naming the first step that misses one. |
+| `--store <dir>` | With `--target vm`, the store that `:pin` and a pinned `:reload` build into. In a replay it replaces the transcript's `-- store:` line ([pinned code](#replaying-pinned-code)). |
+| `--capabilities all\|pure\|untrusted` | With `--target vm`, what phrases and pinned code may use (`all` by default). In a replay it replaces the transcript's `-- capabilities:` line. |
 | `--listen [stdio\|<path>\|tcp]` | Serves one shared project session over the versioned `flick-repl/0.1` Content-Length JSON-RPC protocol (`0600` Unix socket in the project cache directory by default, localhost TCP with a bearer token on Windows or `--listen tcp`, or `--listen stdio` for editor-spawned servers). |
 | `--connect [<path>\|tcp]` | Attaches a streaming terminal or one-shot client to a running `flick repl --listen` server; streams broadcast `output`, `=> <value> : <type>` results, `file:line:col` diagnostics, and `[<backend>]` state updates, and forwards `Ctrl-C` (`SIGINT`) as a non-blocking `interrupt` RPC without closing the terminal. |
 | `--start` | With `--connect`, starts a background project `flick repl --listen` server automatically when none is listening. |
@@ -638,6 +640,9 @@ is `-- flick-repl-stash v2`. Each section below runs until the next one:
 | `-- phrase N`, `-- command:` | A phrase or `:` command, run as the next step. `:stash`, `:save`, `:load`, `:edit`, `:image`, `:help` and `:quit` are skipped. |
 | `-- edit: <path>` | Replaces a file as the next step; a `:reload` after it picks the change up. |
 | `-- failed:` | A failed entry that `:stash` kept as comments; it is skipped. |
+| `-- store: <dir>` | The store that [pinned code](#replaying-pinned-code) loads from, relative to the transcript's directory. |
+| `-- code: <group>:<member>` | A reference to pinned code; one line per value, all from one build. |
+| `-- capabilities: <preset>` | `all`, `pure` or `untrusted`: what phrases and pinned code may use. |
 | `(lines: N)` after a `phrase`, `command` or `failed` header | `:stash` adds it when the entry's own lines could read as sections; the next N lines are then the entry's text. |
 | `-- expect value: <v>` | The step printed `<v> : <type>`, or exactly `<v>`, such as the output of `:reload`. |
 | `-- expect type: <t>` | The step printed `<value> : <t>`, or exactly `<t>`, such as the output of `:t`. |
@@ -648,8 +653,9 @@ is `-- flick-repl-stash v2`. Each section below runs until the next one:
 are compared as the printed text, so write them as the REPL prints them. A
 step without `-- expect failure` or `-- expect diagnostic` must succeed.
 Outside a section, a line must be blank or start with `--`. An unknown
-`-- expect` line, a `-- file:` after the first step, or a path that is
-absolute or contains `..` makes the transcript invalid.
+`-- expect` line, a `-- file:` after the first step, a `-- store:`,
+`-- code:` or `-- capabilities:` line after it or given twice, or a path that
+is absolute or contains `..` makes the transcript invalid.
 
 The run prints each step's output and exits `0` when every step meets its
 expectations. At the first step that misses one, it exits `1` and names the
@@ -724,6 +730,63 @@ session without checking its expectations. It refuses a transcript with
 and points to `--replay`. `:stash` writes version 2; `:load` and `--replay`
 still read version 1 files, whose lines starting with `-- file:`, `-- edit:`
 or `-- expect` are ordinary phrase text.
+
+### Replaying pinned code
+
+A transcript of source steps runs whatever the project holds when it
+replays. To replay the code a session ran, pin it by hash:
+`flick build --target vm --store <dir>` records each value with closed code
+that the entry module exports, and prints its reference,
+`<group>:<member>` (see [pinned code](../vm/#pinned-code)). The `:pin`
+command does the same in a session.
+
+A session keeps three things apart: the project revision (`rev N`, the
+sources it accepted), the code references (immutable code in the store),
+and the VM instance that runs the code with its own heap and lazy values.
+With `-- code:` lines, the replay loads the code those references pin as
+the base of the session, before the first step. Phrases call the pinned
+code and are checked against its pinned interfaces, not against the
+project's sources. A reference never changes, so the transcript gives the
+old result after the sources move on.
+
+This transcript was stashed from a session pinned while `price` was
+`x * 2`. After `price` changed to `x * 3`, it still replays `(42, 42)`
+in a fresh process. Without its three header lines, it replays the sources
+and gets `(63, 63)`:
+
+```text
+-- flick-repl-stash v2
+-- store: ../pins
+-- code: 0101050165f83eb715d482fbf515ca05fd4063fe6031006a3e80b6fb1f4f0933bf903f31:0
+-- code: 01010501dbeaf5df2e2777d9e2b8cb6304e0961176d6ed870bea0261f21efa8d5c49adfd:0
+
+-- phrase 1
+(App.Cart.total, App.Cart.quote 21)
+-- expect value: (42, 42)
+```
+
+- `-- store:` resolves against the transcript's directory. `--store`
+  replaces it, and `--capabilities` replaces `-- capabilities:`.
+- Every reference must come from one build, and the store must hold that
+  build's VM image for this compiler and the debug profile.
+- If the pin does not load, the replay prints `FLICK-P071` and exits `1`
+  before the first step. This covers a missing object, another compiler or
+  profile, a member past the end of its group, an image that breaks the
+  contract its program pins, and a capability the preset denies.
+- In a pinned session, `:reload` builds the current sources into the store
+  and re-pins them. An `-- edit:` followed by `:reload` therefore replays on
+  new code and prints `re-pinned` with the values.
+- `:pin <dir>` builds the accepted revision into `<dir>` and runs the session
+  on it. `:pin <dir> <ref>…` rebases on existing references without a build,
+  and `:pin` alone prints the store and the references. A rebase restarts
+  the VM and restores declarations and plain-data `let!` bindings, as
+  `:restart` does.
+- `:stash` writes the store's absolute path, the references, and any preset
+  other than `all` as header lines. `:load` refuses such a transcript and
+  points to `--replay`.
+- Pinned code runs only on `--target vm`. A `flick` from before pinned
+  transcripts (`#1538`) reads these lines as comments and replays the
+  sources instead.
 
 ## Backends and the browser REPL
 
@@ -949,8 +1012,9 @@ Run `flick repl --eval ':?'` to print the command guide.
 | `:promote <name> <Mod>` / `:promote apply` | — | Preview moving a session definition, with the session definitions it uses, into a project module as a diff; apply writes the reviewed preview atomically. |
 | `:stash <file>` | — | Write the raw session transcript (including failed phrases) to a file. |
 | `:load <file>` | — | Load a `.fl` module or replay a stashed transcript into the session. |
-| `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). |
+| `:reload` | — | Re-check changed modules, atomically hot-swap compatible definitions and new initializers, and advance the project revision (`rev N`). In a [pinned session](#replaying-pinned-code) it builds the sources into the store and re-pins. |
 | `:reload!` | — | Confirm a full reload, replay session declarations, and advance the project revision (`rev N`). |
+| `:pin [dir] [ref…]` | — | Run the session on [pinned code](#replaying-pinned-code): build the accepted revision into `dir`, or rebase on existing references; alone, print the store and references. |
 | `:watch <expr>` | — | Pin a pure project expression and recompute it after each accepted reload ([details](#watching-project-expressions)). |
 | `:watches` | — | List watches with their values, types and revisions. |
 | `:unwatch <n>` | — | Remove watch `n`. |

@@ -25,7 +25,6 @@ use super::engine::{EngineResponse, notify_execution_start};
 use super::output::accelerate_list_range;
 use super::vm_engine::VmReplEngine;
 use super::vm_errors;
-use crate::vm::lower;
 
 const MIGRATION_FUEL_LIMIT: u64 = 1_000_000;
 
@@ -175,7 +174,7 @@ impl VmReplEngine {
             .iter()
             .map(|t| MemoryName::new(check_module, &t.name))
             .collect();
-        let mut lowered = match lower::lower(compilation, &entries, false) {
+        let mut lowered = match self.lower_phrase(compilation, &entries) {
             Ok(lowered) => lowered,
             Err(err) => {
                 return EngineResponse::Error {
@@ -239,7 +238,7 @@ impl VmReplEngine {
         cells: &[MigratedCellTarget],
     ) -> EngineResponse {
         let entry = MemoryName::new(check_module, migrate_entry);
-        let mut lowered = match lower::lower(compilation, slice::from_ref(&entry), false) {
+        let mut lowered = match self.lower_phrase(compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 return EngineResponse::Error {
@@ -321,7 +320,7 @@ impl VmReplEngine {
                 .iter()
                 .map(|c| MemoryName::new(&new_module, &c.name))
                 .collect();
-            let commit_lowered = match lower::lower(&commit_comp, &commit_entries, false) {
+            let commit_lowered = match self.lower_phrase(&commit_comp, &commit_entries) {
                 Ok(lowered) => lowered,
                 Err(err) => {
                     self.session.rollback_last();
@@ -371,7 +370,7 @@ impl VmReplEngine {
     #[allow(clippy::too_many_lines)]
     fn execute_cell_migration(&mut self, plan: MigrateCellPlan) -> EngineResponse {
         let entry = MemoryName::new(&plan.check_module, &plan.migrate_entry);
-        let mut lowered = match lower::lower(&plan.compilation, slice::from_ref(&entry), false) {
+        let mut lowered = match self.lower_phrase(&plan.compilation, slice::from_ref(&entry)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 return EngineResponse::Error {
@@ -447,7 +446,7 @@ impl VmReplEngine {
             self.host.register_module_interface(m.interface.clone());
         }
         let to = MemoryName::new(&new_module, &plan.name);
-        let commit_lowered = match lower::lower(&commit_comp, slice::from_ref(&to), false) {
+        let commit_lowered = match self.lower_phrase(&commit_comp, slice::from_ref(&to)) {
             Ok(lowered) => lowered,
             Err(err) => {
                 self.session.rollback_last();

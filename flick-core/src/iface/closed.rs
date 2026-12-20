@@ -326,6 +326,7 @@ mod tests {
                 stores: false,
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
+                capabilities: Vec::new(),
             },
             owner_path: vec!["Nested".into()],
         });
@@ -458,6 +459,7 @@ mod tests {
             stores: false,
             waits: Vec::new(),
             ownership: Ownership::Unrestricted,
+            capabilities: Vec::new(),
         });
         assert!(!export_is_closed(&open_service));
         assert!(serde_json::to_value(&open_service).is_err());

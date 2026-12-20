@@ -243,4 +243,6 @@ import Formal.RecordSpread
 import Formal.HotSwap
 import Formal.TypeIndex
 import Formal.Ownership
+import Formal.Capabilities
+import Formal.CapabilitiesSound
 import Formal.UnifiedEffects

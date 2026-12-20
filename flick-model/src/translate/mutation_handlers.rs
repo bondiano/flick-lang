@@ -79,11 +79,14 @@ impl Tr<'_> {
             .map(|(_, n)| n)
     }
     pub(super) fn read_cell(name: &Name) -> Term {
-        Term::app(Term::konst(Const::RefGet), Term::Var(name.clone()))
+        Term::app(Term::konst(Const::CellGet), Term::Var(name.clone()))
     }
     pub(super) fn write_cell(&self, x: &str, value: Term, rest: Term) -> Term {
         let cell = self.cell(x).expect("model cell");
-        let set = Term::apps(Term::konst(Const::RefSet), [Term::Var(cell.clone()), value]);
+        let set = Term::apps(
+            Term::konst(Const::CellSet),
+            [Term::Var(cell.clone()), value],
+        );
         Term::Let("_".into(), None, Rc::new(set), Rc::new(rest))
     }
     /// The compiler-generated return callback runs in place and may use cells.
@@ -182,7 +185,7 @@ impl Tr<'_> {
             .into_iter()
             .rev()
             .fold(value, |body, (_, name, initial)| {
-                let cell = Term::app(Term::konst(Const::RefMake), initial);
+                let cell = Term::app(Term::konst(Const::CellMake), initial);
                 Term::Let(name, None, Rc::new(cell), Rc::new(body))
             })
     }

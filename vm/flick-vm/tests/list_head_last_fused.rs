@@ -234,7 +234,7 @@ let heap_and_consumers n =
     i = i + 1
   out ++ ":" ++ show score
 
-strict_single_eval : () ->{} String
+strict_single_eval : () ->{State} String
 let strict_single_eval () =
   let log = Ref.make ""
   let push tag v =

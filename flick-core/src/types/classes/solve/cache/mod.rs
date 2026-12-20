@@ -39,7 +39,7 @@ use super::ClosedGivens;
 use crate::types::classes::Dict;
 use crate::types::ty::Type;
 use crate::types::unify::Equality;
-pub(super) use ops::EntailCacheBegin;
+pub(super) use ops::{EntailCacheBegin, EntailCacheGuard};
 pub(super) use template::ContextSummary;
 use template::{ScopedKey, TemplateDict};
 use walk::{equalities_match_pairs, hash_dict, is_cacheable_type};

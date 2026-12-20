@@ -195,6 +195,7 @@ mod tests {
                         stores: false,
                         waits: Vec::new(),
                         ownership: Ownership::Unrestricted,
+                        capabilities: Vec::new(),
                     },
                 );
             }
@@ -236,6 +237,7 @@ mod tests {
                     stores: false,
                     waits: Vec::new(),
                     ownership: Ownership::Unrestricted,
+                    capabilities: Vec::new(),
                 },
             );
             assert_eq!(
@@ -272,6 +274,7 @@ mod tests {
                         stores: false,
                         waits: Vec::new(),
                         ownership: Ownership::Unrestricted,
+                        capabilities: Vec::new(),
                     },
                 );
                 body = Type::con("Probe", &name);

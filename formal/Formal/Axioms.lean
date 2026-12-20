@@ -34,6 +34,7 @@ import Formal.RecordOrder
 import Formal.RecordSpread
 import Formal.RecordFields
 import Formal.TypeLiterals
+import Formal.Axioms.MemoryModel
 import Formal.Axioms.Memory
 import Formal.Axioms.Bytecode
 import Formal.Axioms.TypeIndex
@@ -43,6 +44,7 @@ import Formal.Axioms.QuantHeld
 import Formal.Axioms.ListFuse
 import Formal.Axioms.Transient
 import Formal.Axioms.LocalState
+import Formal.Axioms.Capabilities
 import Formal.Axioms.UnifiedEffects
 import Formal.HotSwap
 import Formal.Ownership

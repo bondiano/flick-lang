@@ -123,6 +123,19 @@ pub struct ReplArguments {
     #[arg(long, value_name = "RUNTIME", conflicts_with_all = ["attach", "connect"])]
     pub runtime: Option<String>,
 
+    /// Store `:pin` pins into and loads from (`--target vm`); overrides a replayed transcript's `-- store:`.
+    #[arg(long, value_name = "DIR", conflicts_with_all = ["attach", "connect"])]
+    pub store: Option<PathBuf>,
+
+    /// Host capabilities of phrases and pinned code: `all` (default), `pure` or `untrusted` (`--target vm`); overrides a replayed transcript's `-- capabilities:`.
+    #[arg(
+        long,
+        value_name = "PRESET",
+        value_parser = ["all", "pure", "untrusted"],
+        conflicts_with_all = ["attach", "connect"]
+    )]
+    pub capabilities: Option<String>,
+
     /// VM execution tier for `--target vm`: only `reference`, the default.
     #[arg(long = "vm-tier", value_name = "TIER")]
     pub vm_tier: Option<String>,

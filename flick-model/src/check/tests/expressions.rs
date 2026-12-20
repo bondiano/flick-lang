@@ -231,3 +231,37 @@ fn seq_iter_checks_supported_sources_and_reports_unsupported_as_translation_gap(
         "Translation",
     );
 }
+
+/// A call of a pure arrow that a type variable widened to `R⟨?r; ?e⟩` needs
+/// `Live` of its qualifier only if that stage ends up runtime: the call's
+/// placeholder takes `Live C` once `Log` is in `?r`, and nothing once `?r`
+/// closes to `none`.
+#[test]
+fn a_widened_pure_call_needs_live_only_when_it_ends_up_runtime() {
+    let decls = decls();
+    let held = Caps::var(Var::Named("s".into()));
+    let pure = Type::fun(ty("Unit"), Stage::Pure, ty("Unit"));
+    for runtime in [false, true] {
+        let mut c = Checker::new(&decls);
+        let Type::Fun(_, widened, _) = c.widen_for_meta(&pure) else {
+            panic!("a widened arrow stays an arrow");
+        };
+        let Stage::Runtime(row, _) = c.call_stage(&widened, held.clone()) else {
+            panic!("a widened stage is runtime until it settles");
+        };
+        let Stage::Runtime(open, _) = &widened else {
+            panic!("a pure arrow widens to an open runtime stage");
+        };
+        if runtime {
+            c.within(&Row::one(log()), open).expect("`?r` grows by `Log`");
+        }
+        c.close_widened_rows().expect("closes");
+        c.settle_deferred_live().expect("settles");
+        let row = c.zonk_row(&row);
+        assert_eq!(
+            row.elems.contains_key(&super::live_service()),
+            runtime,
+            "{row}"
+        );
+    }
+}

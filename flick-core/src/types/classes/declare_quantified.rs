@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use super::capability::capability_class;
 use super::{RECORD_CLASSES, split, vars, which};
 use crate::diagnostics::codes;
 use crate::iface::Namespace;
@@ -208,6 +209,7 @@ impl Checker<'_> {
         };
         let forbidden = which(&RECORD_CLASSES, &cm, &cn).is_some()
             || Self::is_ownership_class(&cm, &cn).is_some()
+            || capability_class(&cm, &cn).is_some()
             || lang::is(Lang::Outlives, &cm, &cn)
             || lang::is(Lang::Provided, &cm, &cn)
             || lang::is(Lang::TypeEq, &cm, &cn)

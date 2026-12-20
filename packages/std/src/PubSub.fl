@@ -4,6 +4,9 @@ module PubSub exposing (..)
 
 import NonEmpty
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread, so what tasks share is the payload.
+@capability Share when Share a
 /// A hub that hands each message of `a` to all its subscribers.
 type PubSub a
 

@@ -33,6 +33,14 @@ use crate::vm::lower;
 
 impl VmReplEngine {
     pub(super) fn reload_impl(&mut self, mode: ReloadMode) -> ReloadOutcome {
+        if self.is_pinned() {
+            // only the session as a whole re-pins, see `backend_pinned`
+            return ReloadOutcome::Error {
+                diagnostics: Vec::new(),
+                message: "a pinned session runs no sources; `:reload` builds them into the store and re-pins".to_owned(),
+                already_reported: false,
+            };
+        }
         let started = Instant::now();
         let fresh_roots = self.session.has_external_project().then(|| {
             let tests = sources::test_files(self.session.project());

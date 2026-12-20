@@ -7,10 +7,20 @@ use super::{ClosedGivens, EvidenceTrust, Outcome, QuantGiven, QuantStep};
 use crate::diagnostics::codes;
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst};
-use crate::types::classes::solve_fundep::FdAnalysis;
+use crate::types::classes::solve_fundep::{FdAnalysis, FdImprovement};
 use crate::types::classes::{Dict, split, vars};
 use crate::types::env::Instance;
 use crate::types::ty::Type;
+
+/// The evidence `by_instance` settles on before it recurses into it.
+enum Choice<'a> {
+    Done(Outcome),
+    Quant(&'a QuantGiven, Subst),
+    Instance(&'a Instance, Subst),
+    /// No unique match: the dependencies' improvements may still settle the
+    /// constraint; otherwise it is stuck when a candidate is unknown.
+    Improve(Vec<FdImprovement<'a>>, bool),
+}
 
 impl Checker<'_> {
     pub(in crate::types::classes) fn structural_quant_conflict(
@@ -69,9 +79,35 @@ impl Checker<'_> {
         givens: &ClosedGivens,
         chain: &mut Vec<Type>,
     ) -> Outcome {
+        // Every level of a derivation holds this frame, so matching, the
+        // functional dependencies and coercion run in helpers and this
+        // frame only dispatches.
+        let instances = self.class_instances(class);
+        match self.choose_evidence(c, class, args, givens, &instances) {
+            Choice::Done(outcome) => outcome,
+            Choice::Quant(q, subst) => {
+                let mut out = self.by_quant_premises(q, &subst, givens, chain);
+                self.coerce_outcome(&q.head, &subst, c, &mut out);
+                out
+            }
+            Choice::Instance(instance, subst) => {
+                let mut out = self.by_context(instance, &subst, givens, chain);
+                self.coerce_outcome(&instance.head, &subst, c, &mut out);
+                out
+            }
+            Choice::Improve(improvements, unknown) => {
+                match self.apply_fd_improvements(c, args, &improvements, givens, chain) {
+                    Some(outcome) => outcome,
+                    None => self.stuck_or_missing(c, givens, unknown),
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn class_instances(&self, class: (&str, &str)) -> Vec<Instance> {
         let excluding = self.classes.excluding.clone();
-        let instances: Vec<Instance> = self
-            .env
+        self.env
             .instances()
             .filter(|i| {
                 split(&i.head).is_some_and(|(k, _)| k == class)
@@ -80,7 +116,18 @@ impl Checker<'_> {
                         .is_some_and(|(m, n)| m == &i.module && n == &i.name)
             })
             .cloned()
-            .collect();
+            .collect()
+    }
+
+    #[inline(never)]
+    fn choose_evidence<'a>(
+        &mut self,
+        c: &Type,
+        class: (&str, &str),
+        args: &[Type],
+        givens: &'a ClosedGivens,
+        instances: &'a [Instance],
+    ) -> Choice<'a> {
         let signs = self.class_variances(class.0, class.1, args.len());
         let mut unknown = false;
         let mut quant_matched: Vec<(&QuantGiven, Subst)> = Vec::new();
@@ -96,7 +143,7 @@ impl Checker<'_> {
             }
         }
         let mut inst_matched: Vec<(&Instance, Subst)> = Vec::new();
-        for instance in &instances {
+        for instance in instances {
             let mut subst = Subst::new();
             match self.match_head_variance_with_signs(
                 &signs,
@@ -120,18 +167,26 @@ impl Checker<'_> {
         // explicit-dictionary quantified givens matching the same head AND
         // (b) a quantified given overlapping a matching global instance (`FLICK-C003`).
         if quant_matched.len() > 1 || (quant_matched.len() == 1 && !inst_matched.is_empty()) {
-            return self.quant_conflict_outcome(c, &quant_matched, &inst_matched);
+            return Choice::Done(self.quant_conflict_outcome(c, &quant_matched, &inst_matched));
         }
         // Equality-based functional-dependency coherence across all quantified
         // givens and global instances together before committing any match or
         // type refinement.
-        let fd_improvements = match self.analyze_fundeps(givens, &instances, class, args) {
+        let fd_improvements = match self.analyze_fundeps(givens, instances, class, args) {
             FdAnalysis::Conflict {
                 paths,
                 globals_only,
                 global_names,
                 held,
-            } => return self.fd_conflict_outcome(c, paths, globals_only, &global_names, held),
+            } => {
+                return Choice::Done(self.fd_conflict_outcome(
+                    c,
+                    paths,
+                    globals_only,
+                    &global_names,
+                    held,
+                ));
+            }
             FdAnalysis::Ok {
                 improvements,
                 unknown: fd_unknown,
@@ -144,27 +199,24 @@ impl Checker<'_> {
         // is still `Unknown`, so refining a metavariable can never silently
         // switch the chosen dictionary.
         if quant_matched.len() == 1 && !unknown {
-            let (q, subst) = &quant_matched[0];
-            let mut out = self.by_quant_premises(q, subst, givens, chain);
-            self.coerce_outcome(&q.head, subst, c, &mut out);
-            return out;
+            let (q, subst) = quant_matched.swap_remove(0);
+            return Choice::Quant(q, subst);
         }
         if inst_matched.len() == 1 && !unknown {
-            let (instance, subst) = &inst_matched[0];
-            let mut out = self.by_context(instance, subst, givens, chain);
-            self.coerce_outcome(&instance.head, subst, c, &mut out);
-            return out;
+            let (instance, subst) = inst_matched.swap_remove(0);
+            return Choice::Instance(instance, subst);
         }
         if inst_matched.len() > 1 {
             if self.already_reported_overlap(&inst_matched) {
-                return Outcome::Solved(Dict::Error);
+                return Choice::Done(Outcome::Solved(Dict::Error));
             }
             unknown = true;
         }
-        if let Some(outcome) = self.apply_fd_improvements(c, args, &fd_improvements, givens, chain)
-        {
-            return outcome;
-        }
+        Choice::Improve(fd_improvements, unknown)
+    }
+
+    #[inline(never)]
+    fn stuck_or_missing(&mut self, c: &Type, givens: &ClosedGivens, mut unknown: bool) -> Outcome {
         // an assumption may still apply once the unknown types are known
         unknown |= givens
             .atomic

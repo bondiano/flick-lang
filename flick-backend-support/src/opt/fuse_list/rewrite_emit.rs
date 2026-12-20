@@ -1,10 +1,11 @@
 //! Per-element pipeline emission inside a fused `List` loop body.
 
 use super::rewrite::{ChainTypes, PreparedStep};
+use super::zip::StepFn1;
 use crate::ir::{
     Arith, Arm, BinOp, Constructor, Expr, ExprKind, IrType, Num, Pat, Span, Stage, Stmt, TypeRef,
 };
-use crate::opt::fuse::{Function, fresh_name};
+use crate::opt::fuse::fresh_name;
 use crate::opt::walk::droppable;
 
 struct EmitCtx<'a> {
@@ -88,7 +89,7 @@ fn emit_pipeline_ctx(steps: &[PreparedStep], elem: Expr, ctx: &mut EmitCtx<'_>) 
 }
 
 fn emit_map_step(
-    func: &Function,
+    func: &StepFn1,
     rest: &[PreparedStep],
     elem: Expr,
     ctx: &mut EmitCtx<'_>,
@@ -112,7 +113,7 @@ fn emit_map_step(
 }
 
 fn emit_filter_step(
-    pred: &Function,
+    pred: &StepFn1,
     rest: &[PreparedStep],
     elem: Expr,
     ctx: &mut EmitCtx<'_>,
@@ -149,7 +150,7 @@ fn emit_filter_step(
 }
 
 fn emit_filter_map_step(
-    func: &Function,
+    func: &StepFn1,
     some_con: &Constructor,
     out_elem_ty: Option<&TypeRef>,
     rest: &[PreparedStep],
@@ -187,7 +188,7 @@ fn emit_filter_map_step(
 }
 
 fn emit_short_pred_step(
-    pred: &Function,
+    pred: &StepFn1,
     acc_var: &str,
     stop_on_true: bool,
     elem: Expr,
@@ -195,8 +196,19 @@ fn emit_short_pred_step(
     tys: &ChainTypes,
     span: Span,
 ) -> Expr {
-    let d = done_var.expect("any/all sets done_var");
     let test = pred.apply(elem);
+    emit_short_pred_body(test, acc_var, stop_on_true, done_var, tys, span)
+}
+
+pub(super) fn emit_short_pred_body(
+    test: Expr,
+    acc_var: &str,
+    stop_on_true: bool,
+    done_var: Option<&str>,
+    tys: &ChainTypes,
+    span: Span,
+) -> Expr {
+    let d = done_var.expect("any/all sets done_var");
     let stop_block = Expr::with_ty(
         ExprKind::Block(
             vec![
@@ -220,7 +232,7 @@ fn emit_short_pred_step(
     )
 }
 
-fn add_int_one(var_name: &str, tys: &ChainTypes, span: Span) -> Expr {
+pub(super) fn add_int_one(var_name: &str, tys: &ChainTypes, span: Span) -> Expr {
     Expr::with_ty(
         ExprKind::Binary(
             BinOp::Arith(Arith::Add, Num::Int),
@@ -243,20 +255,31 @@ fn emit_take_step(
     ctx: &mut EmitCtx<'_>,
     span: Span,
 ) -> Expr {
+    let next = emit_pipeline_ctx(rest, elem, ctx);
+    emit_take_prefix(rem_var, ctx.done_var, next, ctx.tys, span)
+}
+
+pub(super) fn emit_take_prefix(
+    rem_var: &str,
+    done_var: Option<&str>,
+    next: Expr,
+    tys: &ChainTypes,
+    span: Span,
+) -> Expr {
     let dec_val = Expr::with_ty(
         ExprKind::Binary(
             BinOp::Arith(Arith::Sub, Num::Int),
             Box::new(Expr::with_ty(
                 ExprKind::Var(rem_var.to_owned()),
                 span,
-                ctx.tys.int.clone(),
+                tys.int.clone(),
             )),
-            Box::new(ctx.tys.int_expr(1, span)),
+            Box::new(tys.int_expr(1, span)),
         ),
         span,
-        ctx.tys.int.clone(),
+        tys.int.clone(),
     );
-    let d = ctx.done_var.expect("take sets done_var");
+    let d = done_var.expect("take sets done_var");
     let check_done = Expr::with_ty(
         ExprKind::If(
             Box::new(Expr::with_ty(
@@ -265,20 +288,19 @@ fn emit_take_step(
                     Box::new(Expr::with_ty(
                         ExprKind::Var(rem_var.to_owned()),
                         span,
-                        ctx.tys.int.clone(),
+                        tys.int.clone(),
                     )),
-                    Box::new(ctx.tys.int_expr(0, span)),
+                    Box::new(tys.int_expr(0, span)),
                 ),
                 span,
-                ctx.tys.bool_ty.clone(),
+                tys.bool_ty.clone(),
             )),
-            Box::new(ctx.tys.assign_block(d, ctx.tys.bool_expr(true, span), span)),
-            Box::new(ctx.tys.unit_expr(span)),
+            Box::new(tys.assign_block(d, tys.bool_expr(true, span), span)),
+            Box::new(tys.unit_expr(span)),
         ),
         span,
-        ctx.tys.unit.clone(),
+        tys.unit.clone(),
     );
-    let next = emit_pipeline_ctx(rest, elem, ctx);
     Expr::with_ty(
         ExprKind::Block(
             vec![
@@ -288,7 +310,7 @@ fn emit_take_step(
             Box::new(next),
         ),
         span,
-        ctx.tys.unit.clone(),
+        tys.unit.clone(),
     )
 }
 

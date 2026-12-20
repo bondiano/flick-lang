@@ -67,15 +67,15 @@ let reply_id cfg _ =
 upload : ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse
 let upload request = Http.ServerResponse.text (Http.ServerRequest.text request) ok
 
-counted : { prefix : String } -> Ref Int -> ServerRequest ->{RouteContext, Async} ServerResponse
+counted : { prefix : String } -> Ref Int -> ServerRequest ->{State, RouteContext, Async} ServerResponse
 let counted cfg hits request =
   let _ = Ref.update hits (+ 1)
   reply_id cfg request
 
-count : Ref Int -> ServerRequest ->{Async} ServerResponse
+count : Ref Int -> ServerRequest ->{State, Async} ServerResponse
 let count hits _ = Http.ServerResponse.text (show (Ref.get hits)) ok
 
-pure_server : Unit ->{Host.Console, Async; AppError} Unit
+pure_server : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let pure_server () =
   let cfg = { prefix = "ok:" }
   try
@@ -93,7 +93,7 @@ let pure_server () =
   with
   | Http.ServerError.ServeError message -> App.fail message
 
-ref_server : Unit ->{Host.Console, Async; AppError} Unit
+ref_server : Unit ->{State, Alloc, Host.Console, Async; AppError} Unit
 let ref_server () =
   let cfg = { prefix = "ok:" }
   let hits = Ref.make 0

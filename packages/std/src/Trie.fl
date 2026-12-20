@@ -38,6 +38,13 @@ import Seq
 import String
 import Trie.Node as N
 
+// It holds what its values hold: Go keeps a persistent trie whose transient
+// edits touch only nodes stamped with their own edit token, so a built trie
+// never changes. The covering body, which the other targets run, derives the
+// same.
+@capability Send when Send v
+@capability Share when Share v
+@capability DeepImmutable when DeepImmutable v
 /// A trie with values `v`.
 type Trie v = Trie { blank : Option v; root : N.Node v; count : Int }
   @native when go

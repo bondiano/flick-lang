@@ -25,7 +25,7 @@ service Shelf =
   finish : String -> Unit
   books : Unit -> List Books.Book
 
-memory : Ref (List Books.Book) -> Layer {} none {Shelf}
+memory : Ref (List Books.Book) -> Layer {State} none {Shelf}
 let memory store =
   Layer.succeed Shelf {
     add = fun title pages -> Ref.update store (Books.add title pages)
@@ -39,7 +39,7 @@ let report () =
   List.each_effect (fun book -> Platform.stdout_line (Books.line book)) books
   Platform.stdout_line "pages left: \{Books.pages_left books}"
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, State} Unit
 let main () = provide (memory (Ref.make [])) {
   Shelf.add "Dune" 412
   Shelf.add "Emma" 474

@@ -25,6 +25,9 @@ impl Checker<'_> {
     /// source reference to the binding currently being checked. Primitive
     /// constants implement their declarations, even at that binding's path.
     pub(super) fn declared_global(&mut self, p: &Path) -> Check<Type> {
+        if let Some(t) = self.coercion(p) {
+            return t;
+        }
         let s = self.decls.value(p).or_else(|| self.decls.instances.get(p));
         match s {
             Some(s) => {
@@ -162,7 +165,7 @@ impl Checker<'_> {
                 if !self.row_primitives.is_empty() {
                     self.solve_row_primitives(false)?;
                 }
-                let s_live = live_stage(&s, &self.qualifier(f));
+                let s_live = self.call_stage(&s, self.qualifier(f));
                 self.perform(&s_live)?;
                 let r = (*r).clone();
                 if s == Stage::Pure && self.is_callable(&r) {

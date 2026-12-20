@@ -268,7 +268,7 @@ impl Expr {
     }
 
     /// Calls `f` on each direct subexpression, mutably, in evaluation order.
-    pub fn each_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
+    pub fn each_child_mut<'a>(&'a mut self, f: &mut dyn FnMut(&'a mut Expr)) {
         match &mut self.kind {
             ExprKind::Dicts(inner, _)
             | ExprKind::Abstract(_, inner)
@@ -294,8 +294,8 @@ impl Expr {
                 }
                 f(body);
             }
-            ExprKind::LoopExit { .. } | ExprKind::Loop { .. } | ExprKind::Each { .. } => {
-                self.each_loop_child_mut(f);
+            kind @ (ExprKind::LoopExit { .. } | ExprKind::Loop { .. } | ExprKind::Each { .. }) => {
+                kind.each_loop_child_mut(f);
             }
             ExprKind::App {
                 func,
@@ -397,9 +397,9 @@ impl Expr {
     }
 }
 
-impl Expr {
-    fn each_loop_child_mut(&mut self, f: &mut dyn FnMut(&mut Expr)) {
-        match &mut self.kind {
+impl ExprKind {
+    fn each_loop_child_mut<'a>(&'a mut self, f: &mut dyn FnMut(&'a mut Expr)) {
+        match self {
             ExprKind::LoopExit { value, .. } => {
                 if let Some(value) = value {
                     f(value);

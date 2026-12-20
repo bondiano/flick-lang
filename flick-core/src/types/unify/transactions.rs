@@ -304,7 +304,7 @@ mod transaction_tests {
                     native: None,
                     stores: false,
                     waits: Vec::new(),
-                 ownership: Ownership::Unrestricted, },
+                 ownership: Ownership::Unrestricted, capabilities: Vec::new()  },
             );
             let variable = checker.fresh();
             let left = Type::apps(

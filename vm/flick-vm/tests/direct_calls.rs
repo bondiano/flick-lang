@@ -188,7 +188,7 @@ let combine2 a b =
   let d = a - b
   if d > 0 then a * 10 + b else a * 100 + b
 
-run_eval_order : Int ->{} Int
+run_eval_order : Int ->{State} Int
 let run_eval_order seed =
   let log = Ref.make seed
   let bump k =

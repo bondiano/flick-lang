@@ -9,7 +9,9 @@ pub mod host;
 mod inputs;
 mod request;
 mod storage;
-pub use storage::{check_storage, storage_requirements, storage_requirements_view};
+pub use storage::{
+    check_storage, location_requirements_view, storage_requirements, storage_requirements_view,
+};
 mod validate;
 mod value_abi;
 mod wit;

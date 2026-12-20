@@ -5,9 +5,15 @@
 /// addresses are equal when their canonical texts are.
 module Net exposing (..)
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// A DNS record of any type; `format_record` writes it.
 type DnsRecord
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IPv4 or IPv6 address: `2001:db8::1`.
 type IpAddress
 
@@ -25,6 +31,9 @@ instance Eq IpAddress =
 instance Show IpAddress =
   let show x = format_ip x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IP address with its prefix length: `10.1.2.3/8`.
 type IpInterface
 
@@ -42,6 +51,9 @@ instance Eq IpInterface =
 instance Show IpInterface =
   let show x = format_interface x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IP network without host bits: `10.0.0.0/8`.
 type IpNetwork
 
@@ -59,6 +71,9 @@ instance Eq IpNetwork =
 instance Show IpNetwork =
   let show x = format_network x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// A MAC address: `aa:bb:cc:dd:ee:ff`.
 type MacAddress
 
@@ -76,6 +91,9 @@ instance Eq MacAddress =
 instance Show MacAddress =
   let show x = format_mac x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// A lowercased domain name: `example.com`.
 type DomainName
 
@@ -93,6 +111,9 @@ instance Eq DomainName =
 instance Show DomainName =
   let show x = format_domain x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IPv6 address with a zone: `fe80::1%eth0`.
 type ScopedIpv6Literal
 
@@ -110,6 +131,9 @@ instance Eq ScopedIpv6Literal =
 instance Show ScopedIpv6Literal =
   let show x = format_scoped x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IP address, a scoped IPv6 literal or a domain name.
 type Host
 
@@ -127,6 +151,9 @@ instance Eq Host =
 instance Show Host =
   let show x = format_host x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// A host and a port: `example.com:8080`.
 type HostPort
 
@@ -144,6 +171,9 @@ instance Eq HostPort =
 instance Show HostPort =
   let show x = format_host_port x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IP socket address: `127.0.0.1:80`, `[::1]:80`.
 type InetAddress
 
@@ -161,6 +191,9 @@ instance Eq InetAddress =
 instance Show InetAddress =
   let show x = format_inet x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// A Unix socket path: `/run/app.sock`.
 type UnixPathAddress
 
@@ -178,6 +211,9 @@ instance Eq UnixPathAddress =
 instance Show UnixPathAddress =
   let show x = format_unix_path x
 
+// Immutable on every target: Go keeps a netip.Addr or a small parsed struct,
+// and JS Effect's decoded address values; the VM has no Net.
+@capability DeepImmutable
 /// An IP socket address or a Unix socket path.
 type SocketAddress
 

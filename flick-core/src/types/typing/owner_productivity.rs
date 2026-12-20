@@ -90,6 +90,9 @@ pub(super) fn certificate(syntax: &OwnerTypeTemplates) -> Option<OwnerProductivi
         Lang::NoControl,
         Lang::Dup,
         Lang::Discard,
+        Lang::Send,
+        Lang::Share,
+        Lang::DeepImmutable,
         Lang::TypeEq,
     ] {
         if let Some(item) = lang::table().find(item) {

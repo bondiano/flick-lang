@@ -8,10 +8,10 @@ import Ref
 label : String -> String
 let label name = "[\{name}]"
 
-note : Ref (List String) -> String -> Unit
+note : Ref (List String) -> String ->{State} Unit
 let note log line = Ref.update log (++ [line])
 
-open_res : Ref (List String) -> String ->{Scope s} String
+open_res : Ref (List String) -> String ->{Scope s, State} String
 let open_res log name =
   Resource.make
     (task {
@@ -20,7 +20,7 @@ let open_res log name =
     })
     (fun n _ -> note log "release \{n}")
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, State} Unit
 let main () =
   let log = Ref.make []
   let used = open_res log (label "db")

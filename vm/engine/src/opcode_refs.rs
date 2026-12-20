@@ -114,6 +114,7 @@ impl Instr {
             Self::LayerRun { .. } => InstrKind::LayerRun,
             Self::AsyncOp { .. } => InstrKind::AsyncOp,
             Self::LocalArray { .. } => InstrKind::LocalArray,
+            Self::Arena { .. } => InstrKind::Arena,
             Self::LayerOp { .. } => InstrKind::LayerOp,
             Self::Recovery { .. } => InstrKind::Recovery,
             Self::FromResult { .. } => InstrKind::FromResult,
@@ -139,6 +140,7 @@ impl Instr {
             Self::StringCharCodeAtBranch { .. } => InstrKind::StringCharCodeAtBranch,
             Self::CompareOrdBranch { .. } => InstrKind::CompareOrdBranch,
             Self::SeqNextBranch { .. } => InstrKind::SeqNextBranch,
+            Self::HamtGetBranch { .. } => InstrKind::HamtGetBranch,
             Self::SwitchTag(_) => InstrKind::SwitchTag,
         }
     }
@@ -268,6 +270,7 @@ impl Instr {
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
             | Self::LocalArray { .. }
+            | Self::Arena { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }
@@ -284,6 +287,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::HamtGetBranch { .. }
             | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }
@@ -420,6 +424,7 @@ impl Instr {
             | Self::LayerRun { .. }
             | Self::AsyncOp { .. }
             | Self::LocalArray { .. }
+            | Self::Arena { .. }
             | Self::LayerOp { .. }
             | Self::Recovery { .. }
             | Self::FromResult { .. }
@@ -436,6 +441,7 @@ impl Instr {
             | Self::StringCharCodeAtBranch { .. }
             | Self::CompareOrdBranch { .. }
             | Self::SeqNextBranch { .. }
+            | Self::HamtGetBranch { .. }
             | Self::SwitchTag(_)
             | Self::Move { .. }
             | Self::Jump { .. }

@@ -337,6 +337,7 @@ fn canonical(e: &Export) -> Export {
             stores: d.stores,
             waits: Vec::new(),
             ownership: d.ownership,
+            capabilities: d.capabilities.clone(),
         }
     });
     Export {
@@ -369,9 +370,10 @@ pub(crate) fn canonical_type(ty: &Type) -> Type {
 }
 
 /// Rename the enclosing contract's parameters and row labels with the same
-/// fresh-name supply as its inner quantifiers.
+/// fresh-name supply as its inner quantifiers. A pure arrow is written `->`
+/// whichever form it has, so two types compare by what they mean.
 pub(crate) fn canonical_type_in(ty: &Type, names: &[(String, String)], next: &mut usize) -> Type {
-    rename(ty, names, next)
+    rename(ty, names, next).with_canonical_pure_arrows()
 }
 
 /// `ty` with its free variables renamed by `names` and those its `forall`s

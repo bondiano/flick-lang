@@ -155,7 +155,10 @@ fn first_error(diagnostics: &[Diagnostic]) -> Option<&Diagnostic> {
     diagnostics.iter().find(|d| d.severity == Severity::Error)
 }
 
-fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> Checker<'a> {
+pub(in crate::types) fn standalone_checker<'a>(
+    interfaces: &[Interface],
+    builtins: &'a Builtins,
+) -> Checker<'a> {
     let env = Env::from_interfaces(interfaces, builtins);
     let store = Store::default();
     let kinds = KindStore::for_witnesses(store.witness_authority());
@@ -163,6 +166,7 @@ fn standalone_checker<'a>(interfaces: &[Interface], builtins: &'a Builtins) -> C
         file: FileId::new(0),
         text: "",
         generated: 0,
+        expansion: None,
         derived: Vec::new(),
         env,
         static_witnesses: &[],

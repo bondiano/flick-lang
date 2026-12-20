@@ -388,6 +388,7 @@ fn forged_contract(req: types::ModuleRequirement) -> Interface {
                 stores: false,
                 waits: Vec::new(),
                 ownership: Ownership::Unrestricted,
+                capabilities: Vec::new(),
             }),
             blocked: None,
             at: None,
@@ -438,6 +439,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
     let bad_kind = TypeDef {
         kind: Kind::Named {
@@ -454,6 +456,7 @@ fn rejects_forged_variance_in_nested_module_signatures_and_anonymous_nominals() 
         stores: false,
         waits: Vec::new(),
         ownership: Ownership::Unrestricted,
+        capabilities: Vec::new(),
     };
     let anon_nominal = ModuleRequirement::Nominal {
         name: "C".into(),

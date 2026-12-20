@@ -6,13 +6,7 @@ expression: matched
 
 fn f0 <Repl.View.it>() [slots=17] ; [native-region: candidate]
   0000: lit r0, 41
-  0001: construct r1, Prelude.Option.Some(r0)
-  0002: switch_tag r1, [Prelude.Option.Some -> 0003, Prelude.Option.None -> 0006], default -> 0009 ; [fused: switch-tag]
-  0003: project_owned r6, r1.0 ; [fused: project-owned]
-  0004: compute r8, +, r6, 1 ; [fused: compute]
-  0005: return r8
-  0006: drop r1
-  0007: lit r13, 0
-  0008: return r13
-  0009: drop r1
-  0010: match_fail
+  0001: move r6, r0 ; [fused: short-apply]
+  0002: jump -> 0003
+  0003: compute r8, +, r6, 1 ; [fused: compute]
+  0004: return r8

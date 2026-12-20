@@ -5,9 +5,13 @@ mod binary;
 #[cfg(feature = "vm")]
 mod build;
 pub(crate) mod check;
+#[cfg(feature = "vm")]
+pub(crate) mod code;
 mod descriptor;
 #[cfg(feature = "vm")]
 mod extensions;
+#[cfg(feature = "vm")]
+mod literal;
 #[cfg(feature = "vm")]
 pub(crate) mod lower;
 #[cfg(feature = "vm")]

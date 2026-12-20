@@ -264,7 +264,8 @@ impl Machine<'_, '_> {
                 Instr::MatchBranch { .. }
                 | Instr::MatchFlag { .. }
                 | Instr::SwitchTag(_)
-                | Instr::UnpackOwned { .. } => {
+                | Instr::UnpackOwned { .. }
+                | Instr::HamtGetBranch { .. } => {
                     match self.exec_fast_match_op(base, code, pc, instr, &mut sync) {
                         Ok(next_pc) => {
                             pc = next_pc;

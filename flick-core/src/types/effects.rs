@@ -13,6 +13,7 @@ mod solve;
 mod stage_place;
 mod subsume;
 mod widen;
+mod widened_live;
 
 use super::local_storage::{Permissions, without_state};
 use super::ty::{Effects, Type, Written};
@@ -21,6 +22,7 @@ use crate::diagnostics::codes;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 use crate::syntax::kind::SyntaxKind as K;
+use widened_live::WaitingLive;
 
 pub use solve::SubRow;
 pub(super) use widen::clear_written;
@@ -279,6 +281,11 @@ impl Checker<'_> {
         self.note_step(services);
         let services = &self.settle_performed(services, span);
         let services = &self.lexical_owner(services, span);
+        let (services, waits) = match widened {
+            Some(effects) => self.widened_use(effects, services),
+            None => (services.clone(), None),
+        };
+        let services = &services;
         self.cx.regions.raised.push((errors.clone(), span));
         self.cx.performed.push((services.clone(), errors.clone()));
         self.cx.runtime = true;
@@ -302,7 +309,7 @@ impl Checker<'_> {
             let site = self.cx.stage.site;
             let error_site = self.cx.stage.error_site.unwrap_or(site);
             let bound_errors = self.cx.stage.errors.clone();
-            self.sub_row(services, &Type::empty_row(), site, span, false);
+            self.sub_row_waiting(services, &Type::empty_row(), site, span, waits);
             self.sub_row(errors, &bound_errors, error_site, span, true);
             return;
         }
@@ -321,7 +328,7 @@ impl Checker<'_> {
             (self.cx.stage.services.clone(), self.cx.stage.errors.clone());
         let site = self.cx.stage.site;
         let error_site = self.cx.stage.error_site.unwrap_or(site);
-        self.sub_row(services, &bound_services, site, span, false);
+        self.sub_row_waiting(services, &bound_services, site, span, waits);
         self.sub_row(errors, &bound_errors, error_site, span, true);
     }
 
@@ -438,8 +445,32 @@ impl Checker<'_> {
         span: Span,
         errors: bool,
     ) {
+        self.push_sub_row(actual, declared, site, span, errors, None);
+    }
+
+    /// `sub_row` of services that hold back the `Live` of a widened arrow.
+    pub(super) fn sub_row_waiting(
+        &mut self,
+        actual: &Type,
+        declared: &Type,
+        site: usize,
+        span: Span,
+        waits: Option<WaitingLive>,
+    ) {
+        self.push_sub_row(actual, declared, site, span, false, waits);
+    }
+
+    fn push_sub_row(
+        &mut self,
+        actual: &Type,
+        declared: &Type,
+        site: usize,
+        span: Span,
+        errors: bool,
+        waits: Option<WaitingLive>,
+    ) {
         let norm = self.store.normalize(actual);
-        if norm.entries.is_empty() && norm.tails.is_empty() {
+        if waits.is_none() && norm.entries.is_empty() && norm.tails.is_empty() {
             return;
         }
         self.cx.subrows.push(SubRow {
@@ -450,6 +481,7 @@ impl Checker<'_> {
             errors,
             provides: None,
             givens: self.equalities_in_scope(),
+            waits,
         });
     }
 
@@ -465,6 +497,7 @@ impl Checker<'_> {
             errors: false,
             provides: Some(region.clone()),
             givens: self.equalities_in_scope(),
+            waits: None,
         });
     }
 

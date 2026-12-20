@@ -55,7 +55,7 @@ fn go_sources_compiles_library_without_main_and_reports_unsupported() {
 
     // Unsupported constructs inside a library module are reported even without `main`.
     let bad = "module Lib.Bad exposing (now)\n\n\
-         now : Unit ->{} Float\n\
+         now : Unit ->{IO} Float\n\
          foreign now from global \"Date.now\"\n";
     let bad_ir = lower_text("Lib.Bad", bad).expect("lowers");
     let bad_out = go_sources(&Input {

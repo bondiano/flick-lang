@@ -264,6 +264,7 @@ foreign pure length from "flick:rt" "listLength"
 is_empty : forall (affine a). List a -> Bool
 let is_empty xs = length xs == 0
 
+@lang list_get
 /// The element at `index`, counting from 0.
 get : Int -> List a -> Option a
 foreign pure get from "flick:rt" "listGet"
@@ -367,6 +368,7 @@ let slice start end xs =
   if lo >= hi then [] else picked (hi - lo) (fun i -> lo + i) xs
   @native "flick:rt" "listSlice" when js || go || vm
 
+@lang list_zip
 /// The pairs of the elements at each index of both, as long as the shorter.
 zip : List a -> List b -> List (a, b)
 let zip xs ys =

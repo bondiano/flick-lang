@@ -99,7 +99,7 @@ fn wrap_if_done(done_var: &str, inner: Expr, span: Span, tys: &ChainTypes) -> Ex
     )
 }
 
-fn wrap_generate_or_scalar(
+pub(super) fn wrap_generate_or_scalar(
     body: Expr,
     is_scalar: bool,
     out_ty: Option<&TypeRef>,

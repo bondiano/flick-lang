@@ -128,7 +128,7 @@ let run_unmatched_reraise x =
   try raise_unhandled x with
   | BadInput v -> v
 
-run_mutable_unit_arm : Unit ->{} Int
+run_mutable_unit_arm : Unit ->{State} Int
 let run_mutable_unit_arm () =
   // `Unit` tail arm capturing a mutable `Ref` cell MUST NOT be memoized!
   let cell = Ref.make 0

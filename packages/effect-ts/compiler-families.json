@@ -9,6 +9,7 @@
     "@flick-lang/runtime/rt atomLocal",
     "@flick-lang/runtime/rt atomMutation",
     "@flick-lang/runtime/rt atomOnServer",
+    "@flick-lang/runtime/rt atomPending",
     "@flick-lang/runtime/rt atomPendingPure",
     "@flick-lang/runtime/rt atomQuery",
     "@flick-lang/runtime/rt atomQueryStream",

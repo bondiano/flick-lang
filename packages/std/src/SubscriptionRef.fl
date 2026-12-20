@@ -1,6 +1,9 @@
 /// A `SynchronizedRef` that publishes each new value to its subscribers.
 module SubscriptionRef exposing (..)
 
+// Shared by its tasks: Go guards its storage with a mutex, and JS and the VM
+// run their fibers on one thread, so what tasks share is the payload.
+@capability Share when Share a
 /// A reference to a value of `a` that publishes its changes.
 type SubscriptionRef a
 

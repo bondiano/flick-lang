@@ -398,6 +398,32 @@ type Fields (rd : ServiceRow)
     (constructor)))
 
 ==================
+A capability claim with commas and its review
+==================
+
+@reviewed "pkg@1.2.0 sha256:0123"
+@capability Send when Send k, Send v
+type Table k v
+
+---
+
+(source_file
+  (attribute)
+  (string)
+  (attribute)
+  (constructor)
+  (keyword)
+  (constructor)
+  (identifier)
+  (operator)
+  (constructor)
+  (identifier)
+  (keyword)
+  (constructor)
+  (identifier)
+  (identifier))
+
+==================
 Module environment condition
 ==================
 

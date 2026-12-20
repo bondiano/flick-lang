@@ -8,7 +8,7 @@ service Log =
 service Box =
   value : Unit -> String
 
-log : Layer none none {Log}
+log : Layer {IO} none {Log}
 let log = Layer.succeed Log { line = Host.raw_stdout_line }
 
 box : Layer {Log} none {Box}
@@ -19,7 +19,7 @@ let box =
     Layer.build_with_memo_map memo (Layer.succeed Box { value = fun () -> "box" })
   )
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, IO} Unit
 let main () = provide log {
   provide box { Log.line ("use " ++ Box.value ()) }
   Log.line "after the provide"

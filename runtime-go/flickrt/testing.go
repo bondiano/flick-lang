@@ -104,6 +104,7 @@ func GenFunction(fb *Fiber, d, g Value) Value {
 // suite: a group whose tests get the services of its layer.
 type test struct {
 	name  string
+	place string
 	body  Value // pure: Unit -> Assertion
 	task  Value // effect
 	gen   gen   // property, with its check
@@ -124,6 +125,12 @@ type test struct {
 	// the shared fixture of Test.share; the ones a suite shares
 	share  *fixture
 	shares map[*fixture]bool
+}
+
+func TestAt(place, t Value) Value {
+	copied := *t.(*test)
+	copied.place = place.(string)
+	return &copied
 }
 
 func TestPure(name, body Value) Value   { return &test{name: name.(string), body: body} }
@@ -203,6 +210,7 @@ func flatten(prefix string, tests []Value, out []named, suites []*test, m marks)
 type testResult struct {
 	Name    string `json:"name"`
 	Status  string `json:"status"`
+	Place   string `json:"place,omitempty"`
 	Kind    string `json:"kind,omitempty"`
 	Message string `json:"message,omitempty"`
 	Cleanup string `json:"cleanup,omitempty"`
@@ -389,6 +397,9 @@ func writeTestResult(r testResult, completed, total int, elapsed time.Duration, 
 	}
 	fmt.Fprintf(stdout, "  %s%s%s %s[%d/%d]%s %s  %s(%d ms)%s\n", markerColor, marker, reset, dim, completed, total, reset, r.Name, dim, elapsed.Milliseconds(), reset)
 	if r.Status != "passed" {
+		if r.Place != "" {
+			fmt.Fprintf(stdout, "    %s%s%s\n", dim, r.Place, reset)
+		}
 		fmt.Fprintf(stdout, "    %s: %s\n", r.Kind, strings.ReplaceAll(r.Message, "\n", "\n    "))
 		if r.Cleanup != "" && r.Kind != "cleanup" {
 			fmt.Fprintf(stdout, "    and cleanup failed: %s\n", strings.ReplaceAll(r.Cleanup, "\n", "\n    "))
@@ -449,7 +460,7 @@ func reportTests(results, skipped []testResult, seed int64, reporter string, col
 // testResultJSON is a result as JSON.stringify writes it, keys in its order.
 func testResultJSON(r testResult) string {
 	out := "{\"name\":" + QuoteJSON(r.Name) + ",\"status\":" + QuoteJSON(r.Status)
-	for _, f := range [][2]string{{"kind", r.Kind}, {"message", r.Message}, {"cleanup", r.Cleanup}} {
+	for _, f := range [][2]string{{"place", r.Place}, {"kind", r.Kind}, {"message", r.Message}, {"cleanup", r.Cleanup}} {
 		if f[1] != "" {
 			out += "," + QuoteJSON(f[0]) + ":" + QuoteJSON(f[1])
 		}
