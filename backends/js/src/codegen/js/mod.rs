@@ -66,6 +66,8 @@ mod items_instance;
 mod kernel;
 mod labels;
 mod lift;
+#[cfg(feature = "release-opt")]
+mod list_get_match;
 mod literal;
 mod local_array;
 #[cfg(feature = "release-opt")]

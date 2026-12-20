@@ -28,6 +28,8 @@ const FUSED_LIST_ROLES: &[Lang] = &[
     Lang::ListAll,
     Lang::ListAny,
     Lang::ListCountBy,
+    Lang::ListZip,
+    Lang::ListZipWith,
 ];
 
 /// Context for fusing canonical stdlib `List` pipelines during Perceus lowering.

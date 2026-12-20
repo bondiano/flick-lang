@@ -359,6 +359,9 @@ impl<'a> Gen<'a> {
                 }
             }
             ExprKind::Match(scrutinee, arms) => {
+                if self.specialized && self.try_match_direct_list_get_discard(scrutinee, arms) {
+                    return;
+                }
                 let s = self.expr_typed(scrutinee);
                 let s = self.spill_typed(s);
                 self.arms(s.code.doc, s.ty.as_ref(), arms, &ArmOut::Discard);

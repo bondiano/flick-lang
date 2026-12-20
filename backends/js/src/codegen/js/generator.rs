@@ -181,6 +181,8 @@ impl<'d> Gen<'_, 'd> {
                 };
                 self.buf.push(stmt);
             }
+            #[cfg(feature = "release-opt")]
+            ExprKind::Match(scrutinee, arms) if self.match_direct_get_discard(scrutinee, arms) => {}
             ExprKind::Match(scrutinee, arms) => {
                 let s = self.expr(scrutinee);
                 let s = self.subject(s);

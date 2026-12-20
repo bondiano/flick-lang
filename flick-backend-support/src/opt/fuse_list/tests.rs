@@ -7,11 +7,11 @@ use crate::ir::{
     Span, Stage, Stmt, TypeRef,
 };
 
-fn span() -> Span {
+pub(super) fn span() -> Span {
     Span::new(FileId::new(0), 0, 0)
 }
 
-fn lang_table() -> Vec<LangItem> {
+pub(super) fn lang_table() -> Vec<LangItem> {
     let val = |lang: &str, module: &str, name: &str| LangItem {
         lang: lang.to_owned(),
         module: module.to_owned(),
@@ -54,7 +54,7 @@ fn lang_table() -> Vec<LangItem> {
     ]
 }
 
-fn int_ty() -> TypeRef {
+pub(super) fn int_ty() -> TypeRef {
     TypeRef::new(IrType::Named {
         module: "Prelude".to_owned(),
         name: "Int".to_owned(),
@@ -62,7 +62,7 @@ fn int_ty() -> TypeRef {
     })
 }
 
-fn bool_ty() -> TypeRef {
+pub(super) fn bool_ty() -> TypeRef {
     TypeRef::new(IrType::Named {
         module: "Prelude".to_owned(),
         name: "Bool".to_owned(),
@@ -70,7 +70,7 @@ fn bool_ty() -> TypeRef {
     })
 }
 
-fn list_int_ty() -> TypeRef {
+pub(super) fn list_int_ty() -> TypeRef {
     TypeRef::new(IrType::Named {
         module: "Prelude".to_owned(),
         name: "List".to_owned(),
@@ -78,7 +78,7 @@ fn list_int_ty() -> TypeRef {
     })
 }
 
-fn global(module: &str, name: &str) -> Expr {
+pub(super) fn global(module: &str, name: &str) -> Expr {
     Expr::new(
         ExprKind::Global {
             module: module.to_owned(),
@@ -89,7 +89,7 @@ fn global(module: &str, name: &str) -> Expr {
     )
 }
 
-fn app(func: Expr, arg: Expr, ty: Option<TypeRef>) -> Expr {
+pub(super) fn app(func: Expr, arg: Expr, ty: Option<TypeRef>) -> Expr {
     Expr::with_ty(
         ExprKind::App {
             func: Box::new(func),
@@ -102,7 +102,7 @@ fn app(func: Expr, arg: Expr, ty: Option<TypeRef>) -> Expr {
     )
 }
 
-fn lam1(param: &str, body: Expr) -> Expr {
+pub(super) fn lam1(param: &str, body: Expr) -> Expr {
     Expr::new(
         ExprKind::Lambda {
             params: vec![Param {
@@ -117,7 +117,7 @@ fn lam1(param: &str, body: Expr) -> Expr {
     )
 }
 
-fn lam2(p1: &str, p2: &str, body: Expr) -> Expr {
+pub(super) fn lam2(p1: &str, p2: &str, body: Expr) -> Expr {
     Expr::new(
         ExprKind::Lambda {
             params: vec![
@@ -140,15 +140,15 @@ fn lam2(p1: &str, p2: &str, body: Expr) -> Expr {
     )
 }
 
-fn local(name: &str, ty: Option<TypeRef>) -> Expr {
+pub(super) fn local(name: &str, ty: Option<TypeRef>) -> Expr {
     Expr::with_ty(ExprKind::Local(name.to_owned()), span(), ty)
 }
 
-fn int_lit(n: i32) -> Expr {
+pub(super) fn int_lit(n: i32) -> Expr {
     Expr::with_ty(ExprKind::Lit(Lit::Int(n)), span(), Some(int_ty()))
 }
 
-fn has_global(e: &Expr, module: &str, name: &str) -> bool {
+pub(super) fn has_global(e: &Expr, module: &str, name: &str) -> bool {
     if matches!(&e.kind, ExprKind::Global { module: m, name: n, .. } if m == module && n == name) {
         return true;
     }
@@ -157,7 +157,7 @@ fn has_global(e: &Expr, module: &str, name: &str) -> bool {
     found
 }
 
-fn has_loop(e: &Expr) -> bool {
+pub(super) fn has_loop(e: &Expr) -> bool {
     if matches!(&e.kind, ExprKind::Loop { .. } | ExprKind::Each { .. }) {
         return true;
     }

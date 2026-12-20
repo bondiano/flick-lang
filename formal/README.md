@@ -578,14 +578,15 @@ signature and golden certificates.
   and the simulation uses a many-to-one hoisted cell relation (`World.H`) across the loop's
   binders. Like O1b, O4 holds of the literals only: concurrent forces of the hoisted cell may die
   without waiters, and re-evaluating `e` per iteration has no syntactic potential bound.
-- **Fusion of `List.map`, `List.filter`, and `List.fold_left`** (`Formal/Equiv/ListFuse.lean`,
+- **Fusion of `List.map`, `List.filter`, `List.fold_left`, `List.zip`, and `List.zip_with`** (`Formal/Equiv/ListFuse.lean`,
   `Formal/Equiv/ListFuse/`, `Formal/Axioms/ListFuse.lean`): `Equiv.map_fold_ctxEquiv`,
-  `Equiv.filter_fold_ctxEquiv`, and `Equiv.map_filter_fold_ctxEquiv` prove contextual equivalence
-  (`CtxEquiv`) of fusing pure, total (`PureFn`, `PurePred`, `PureFn2`, non-throwing, `Tm.NoDrec`)
-  `map`, `filter`, and `fold_left` pipelines over a list value into a single `fold_left` pass via
-  the pure-join simulation (`ctxEquiv_of_pure_join`, `JoinTm`, `csteps_join`). Like O1b and O4,
-  these hold for the literals (`CtxEquiv`) and cover the core calculus, not the Rust optimizer or
-  JS/Go runtimes.
+  `Equiv.filter_fold_ctxEquiv`, `Equiv.map_filter_fold_ctxEquiv`, `Equiv.zip_fold_ctxEquiv`,
+  `Equiv.zip_all_ctxEquiv`, `Equiv.zip_map_fold_ctxEquiv`, and `Equiv.zipWith_fold_ctxEquiv`
+  prove contextual equivalence (`CtxEquiv`) of fusing pure, total (`PureFn`, `PurePred`, `PureFn2`,
+  `PurePairFn`, `PurePairPred`, `PurePairFn2`, non-throwing, `Tm.NoDrec`) pipelines over single
+  lists or two-list `zip`/`zip_with` inputs into a single loop via the pure-join simulation
+  (`ctxEquiv_of_pure_join`, `JoinTm`, `csteps_join`). Like O1b and O4, these hold for the literals
+  (`CtxEquiv`) and cover the core calculus, not the Rust optimizer or JS/Go/VM runtimes.
 - **Automatic transient collection sessions** (`Formal/Equiv/Transient.lean`,
   `Formal/Axioms/Transient.lean`, `docs/formal/transients.md`): `Transient.applyOp_preserves_unowned`,
   `Transient.session_finish_matches_persistent`, `Transient.session_abort_preserves_orig`, and
