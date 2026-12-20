@@ -143,8 +143,9 @@ pub trait CallbackInvoker {
     fn invoke_callback(&mut self, closure: &Value, args: Vec<Value>) -> CallbackOutcome;
 
     /// The address of the bytes the caller lends in place of the `index`-th
-    /// C argument (a `Bytes` parameter), valid until the call returns; the
-    /// argument value is then a placeholder.
+    /// C argument (a `Bytes` parameter, or a struct passed by `pointer` in
+    /// its C layout), valid until the call returns; the argument value is
+    /// then a placeholder.
     fn lent_bytes(&self, _index: usize) -> Option<usize> {
         None
     }
