@@ -110,50 +110,11 @@ impl<'a> Gen<'a> {
             return true;
         }
         let mut out: Vec<StmtItem<'a>> = Vec::new();
+        if out_mode.uses_loop() {
+            self.break_barrier_depth += 1;
+        }
         if shared {
-            // the names of an arm gone to, assigned by each branch that goes there;
-            // keep a typed Go type when every branch reaching the arm agrees on it
-            let mut order: Vec<&str> = Vec::new();
-            for node in &graph.nodes {
-                if let Node::Guard { arm, binds, .. } | Node::Leaf { arm, binds } = node
-                    && w.labels[*arm].is_some()
-                {
-                    for &(name, place) in binds {
-                        let place_ty = self.place_type(&w, place);
-                        w.shared_types
-                            .entry(name)
-                            .and_modify(|slot| {
-                                if *slot != place_ty {
-                                    *slot = None;
-                                }
-                            })
-                            .or_insert_with(|| {
-                                order.push(name);
-                                place_ty
-                            });
-                    }
-                }
-            }
-            for name in order {
-                let local = a.alloc_str(&names::local(name));
-                let ty = w.shared_types[name].clone();
-                if let Some(gt) = &ty {
-                    self.register_go_type(gt);
-                }
-                let go_ty = self.go_type_name(ty.as_ref());
-                out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
-                out.push(StmtItem::Guard(local));
-                self.forget_schema_local(name);
-                self.local_funcs.remove(name);
-                match ty {
-                    Some(gt) => {
-                        self.go_types.insert(name.to_owned(), gt);
-                    }
-                    None => {
-                        self.go_types.remove(name);
-                    }
-                }
-            }
+            self.emit_shared_arm_locals(&mut w, &mut out);
             let (tests, ()) = self.block(|g| g.node(&mut w, graph.root, None));
             out.push(statement(a, block(a, tests)).into());
             for (arm, label) in arms.iter().zip(&w.labels) {
@@ -165,6 +126,9 @@ impl<'a> Gen<'a> {
         } else {
             let (tests, ()) = self.block(|g| g.node(&mut w, graph.root, None));
             out.extend(tests);
+        }
+        if out_mode.uses_loop() {
+            self.break_barrier_depth -= 1;
         }
         self.restore_local_env(saved_env);
         if out_mode.uses_loop() {
@@ -180,6 +144,53 @@ impl<'a> Gen<'a> {
             }
         }
         true
+    }
+
+    fn emit_shared_arm_locals(&mut self, w: &mut Walk<'_, 'a>, out: &mut Vec<StmtItem<'a>>) {
+        let a = self.a;
+        // the names of an arm gone to, assigned by each branch that goes there;
+        // keep a typed Go type when every branch reaching the arm agrees on it
+        let mut order: Vec<&str> = Vec::new();
+        for node in &w.graph.nodes {
+            if let Node::Guard { arm, binds, .. } | Node::Leaf { arm, binds } = node
+                && w.labels[*arm].is_some()
+            {
+                for &(name, place) in binds {
+                    let place_ty = self.place_type(w, place);
+                    w.shared_types
+                        .entry(name)
+                        .and_modify(|slot| {
+                            if *slot != place_ty {
+                                *slot = None;
+                            }
+                        })
+                        .or_insert_with(|| {
+                            order.push(name);
+                            place_ty
+                        });
+                }
+            }
+        }
+        for name in order {
+            let local = a.alloc_str(&names::local(name));
+            let ty = w.shared_types[name].clone();
+            if let Some(gt) = &ty {
+                self.register_go_type(gt);
+            }
+            let go_ty = self.go_type_name(ty.as_ref());
+            out.push(statement(a, docvec![a, "var ", local, " ", go_ty]).into());
+            out.push(StmtItem::Guard(local));
+            self.forget_schema_local(name);
+            self.local_funcs.remove(name);
+            match ty {
+                Some(gt) => {
+                    self.go_types.insert(name.to_owned(), gt);
+                }
+                None => {
+                    self.go_types.remove(name);
+                }
+            }
+        }
     }
 
     /// The body of an arm: its value in `result`, discarded, or returned.

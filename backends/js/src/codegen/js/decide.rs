@@ -17,7 +17,7 @@ use std::borrow::Cow;
 use super::doc::Js;
 #[cfg(feature = "release-opt")]
 use super::doc::{After, Before, MULTILINE, Stmt, block, stmt_flags, text_flags};
-use super::pattern::Test as Tested;
+use super::pattern::{MatchOut, Test as Tested};
 use super::{Gen, names};
 #[cfg(feature = "release-opt")]
 use crate::ir::Lit;
@@ -35,21 +35,15 @@ struct Walk<'g> {
     arms: &'g [Arm],
     /// The JS of each place, once written.
     places: Vec<Option<String>>,
-    /// The variable of the value and the label of the `match` block.
-    result: Option<(&'g str, &'g str)>,
+    /// How each matched arm delivers its body.
+    result: MatchOut<'g>,
 }
 
 impl<'d> Gen<'_, 'd> {
     /// The arms of a `match` on `subject` as their decision graph; `false`
     /// when there is none, or it writes an arm more than once, and the
-    /// arms are tried one by one. `result` is the variable of its value and
-    /// the label of its block.
-    pub(super) fn decide(
-        &mut self,
-        subject: &str,
-        arms: &[Arm],
-        result: Option<(&str, &str)>,
-    ) -> bool {
+    /// arms are tried one by one.
+    pub(super) fn decide(&mut self, subject: &str, arms: &[Arm], result: MatchOut<'_>) -> bool {
         // A match of many arms tries them in turn: the backend runs as a
         // component with a fixed fuel budget, which a graph of the derived
         // methods of a large enum spends for no gain. So does one of a walked
@@ -75,17 +69,23 @@ impl<'d> Gen<'_, 'd> {
     }
 
     /// The body of an arm: its value in the variable of the `match`,
-    /// leaving its block unless it is at its `end`, or in tail position.
-    pub(super) fn arm_body(&mut self, body: &Expr, result: Option<(&str, &str)>, end: bool) {
+    /// discarded, or in tail position.
+    pub(super) fn arm_body(&mut self, body: &Expr, result: MatchOut<'_>, end: bool) {
         match result {
-            Some((r, label)) => {
+            MatchOut::Assign(r, label) => {
                 let v = self.expr(body);
                 self.buf.push(self.assign(r, v));
                 if !end {
                     self.buf.push(self.line(&format!("break {label};")));
                 }
             }
-            None => self.tail_expr(body),
+            MatchOut::Discard(label) => {
+                self.discard(body);
+                if !end {
+                    self.buf.push(self.line(&format!("break {label};")));
+                }
+            }
+            MatchOut::Return => self.tail_expr(body),
         }
     }
 
@@ -213,6 +213,7 @@ impl<'d> Gen<'_, 'd> {
         let a = self.a;
         let mut body_docs = Vec::new();
         let mut flags = text_flags(&subject) | MULTILINE;
+        self.switch_depth += 1;
         for (tests, next) in cases {
             for test in tests {
                 let Test::Lit(lit) = test else {
@@ -231,6 +232,7 @@ impl<'d> Gen<'_, 'd> {
             let last_case = body_docs.pop().expect("non-empty tests");
             body_docs.push(docvec![a, last_case, " ", block(a, &stmts)]);
         }
+        self.switch_depth -= 1;
         let inner = a.concat(body_docs.into_iter().map(|d| docvec![a, a.line(), d]));
         let doc = docvec![
             a,
@@ -280,6 +282,7 @@ impl<'d> Gen<'_, 'd> {
         let a = self.a;
         let mut body_docs = Vec::new();
         let mut flags = text_flags(&subject) | MULTILINE;
+        self.switch_depth += 1;
         for (tests, next) in cases {
             for test in tests {
                 let Test::Tag(c) = test else {
@@ -297,6 +300,7 @@ impl<'d> Gen<'_, 'd> {
             let last_case = body_docs.pop().expect("non-empty tests");
             body_docs.push(docvec![a, last_case, " ", block(a, &stmts)]);
         }
+        self.switch_depth -= 1;
         let inner = a.concat(body_docs.into_iter().map(|d| docvec![a, a.line(), d]));
         let doc = docvec![
             a,

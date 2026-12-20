@@ -227,12 +227,23 @@ fn a_function_of_more_stages_than_a_word_has_bits_compiles() {
 
 #[test]
 fn a_loop_with_an_exit_keeps_the_flags_of_its_exits() {
-    let go = app(&SUM.replace(
+    // Statement-position break emits direct Go `break` without `$loop` flags (#2249).
+    let direct = app(&SUM.replace(
         "    i = i - 1\n",
         "    i = i - 1\n    if acc > 100 then break\n",
     ));
-    assert!(go.contains("_x24_loop"), "{go}");
-    assert!(go.contains("var l_acc int32 = int32(0)"), "{go}");
+    assert!(!direct.contains("_x24_loop"), "{direct}");
+    assert!(direct.contains("var l_acc int32 = int32(0)"), "{direct}");
+    // Expression-position break falls back to completion flags.
+    let fallback = app(&SUM.replace(
+        "    i = i - 1\n",
+        "    i = i - 1\n    let _ = if acc > 100 then break else ()\n    ()\n",
+    ));
+    assert!(fallback.contains("_x24_loop"), "{fallback}");
+    assert!(
+        fallback.contains("var l_acc int32 = int32(0)"),
+        "{fallback}"
+    );
 }
 
 #[test]

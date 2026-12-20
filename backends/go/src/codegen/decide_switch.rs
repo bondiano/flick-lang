@@ -252,7 +252,8 @@ impl<'a> Gen<'a> {
         mut emit_case: impl FnMut(&mut Self, &mut Walk<'_, 'a>, NodeId),
     ) -> Document<'a> {
         let a = self.a;
-        match plan {
+        self.break_barrier_depth += 1;
+        let doc = match plan {
             SwitchPlan::TypeSwitch { cases } => {
                 let subject = self.place(w, place);
                 let var = self.temp();
@@ -322,7 +323,9 @@ impl<'a> Gen<'a> {
                 }
                 docvec![a, "switch ", expr, " {", a.concat(case_docs), a.line(), "}"]
             }
-        }
+        };
+        self.break_barrier_depth -= 1;
+        doc
     }
 
     /// Emits `Node::Switch` as a Go `switch` (or `switch x := s.(type)`) when

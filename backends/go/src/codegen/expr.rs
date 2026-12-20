@@ -138,6 +138,7 @@ impl<'a> Gen<'a> {
             }
             ExprKind::If(cond, then, other) => return self.if_expr(e, cond, then, other, want),
             ExprKind::Match(scrutinee, arms) => return self.match_expr(e, scrutinee, arms, want),
+            ExprKind::ControlLoop { .. } => return self.control_loop_typed(e, want),
             ExprKind::Con(_) | ExprKind::App { .. } => self.app_typed(e, want),
             ExprKind::Dicts(inner, _) if matches!(inner.kind, ExprKind::Con(_)) => {
                 self.app_typed(e, want)
