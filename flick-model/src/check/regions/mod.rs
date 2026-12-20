@@ -277,6 +277,25 @@ impl Checker<'_> {
         self.zonk_caps(c).atoms.iter().any(|v| self.is_region(v))
     }
 
+    /// Records as leases the regions a higher-rank parameter's `∀` binds
+    /// that bound the parameter of its function `body`, as `ScopedRef.use`
+    /// lends its value; one that bounds what a task gives back is an
+    /// acquisition's.
+    pub(super) fn note_leases(&mut self, body: &Type, s: &Scheme, rigid: &[Name]) {
+        let Type::Fun(param, ..) = self.resolve(body) else {
+            return;
+        };
+        let (Type::Bounded(_, c) | Type::Captured(_, c)) = self.resolve(&param) else {
+            return;
+        };
+        for ((_, k), r) in s.vars.iter().zip(rigid) {
+            let region = Var::Named(r.clone());
+            if *k == Kind::Region && c.atoms.contains(&region) {
+                self.regions.leases.insert(region);
+            }
+        }
+    }
+
     fn names_lease(&self, c: &Caps) -> bool {
         self.zonk_caps(c)
             .atoms
