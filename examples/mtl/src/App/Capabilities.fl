@@ -66,12 +66,12 @@ let identity_run input =
   }
   Identity.run (run 3 10 action)
 
-eff_run : Float ->{; AppError} ((Result String Float, List String), Float)
+eff_run : Float ->{State; AppError} ((Result String Float, List String), Float)
 let eff_run input =
   let counter = Ref.make 0
-  base : Eff none none Unit
+  base : Eff {State} none Unit
   let base = task { Ref.update counter (+ 1) }
-  action : Stack (Eff none none) Float
+  action : Stack (Eff {State} none) Float
   let action = do {
     lift_base base
     workflow input
@@ -82,7 +82,7 @@ let eff_run input =
   if Ref.get counter != 1 then App.fail "lifted base action did not run exactly once"
   observed
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line "identity \{format (identity_run 2)}"
   Platform.stdout_line "identity \{format (identity_run (0 - 1))}"

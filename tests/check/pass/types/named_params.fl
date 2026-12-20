@@ -2,7 +2,7 @@
 module App.NamedParams exposing (..)
 
 service Log =
-  write : (message : String) ->{} Unit
+  write : (message : String) -> Unit
 
 type error NotFound = NotFound String
 

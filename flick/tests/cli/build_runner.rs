@@ -99,7 +99,7 @@ import Http.ServerRequest
 import Platform
 import App
 
-main : Fetch ->{Env, Host.Console; AppError} ServerResponse
+main : Fetch ->{IO, Env, Host.Console; AppError} ServerResponse
 let main event =
   Host.Console.stdout_line (\"handling \" ++ Http.ServerRequest.url event.request)
   if Http.ServerRequest.url event.request == \"/boom\" then App.fail \"boom\"

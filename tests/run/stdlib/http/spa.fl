@@ -32,7 +32,7 @@ let hello =
   HttpApi.endpoint HttpApi.Get "/api/hello" (Record.label : Record.Label "hello")
   |> HttpApi.with_success 200 (Codec.json Hello.schema)
 
-api : HttpApi.Api none { greet : { hello : HttpApi.Request Unit Unit Unit Unit ->{} Hello } }
+api : HttpApi.Api none { greet : { hello : HttpApi.Request Unit Unit Unit Unit -> Hello } }
 let api =
   HttpApi.api "Greet"
   |> HttpApi.add_group (HttpApi.group (Record.label : Record.Label "greet") |> HttpApi.add hello)
@@ -66,7 +66,7 @@ let allowed request =
       "-"
       (Http.Headers.get "access-control-allow-origin" (Http.ClientResponse.headers response))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () = provide (Layer.merge
   Http.FetchClient.layer
   (Layer.merge Http.Server.layer_services FileSystem.node)) {

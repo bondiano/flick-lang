@@ -10,7 +10,7 @@ import Stream
 import Host
 import Platform
 
-script : Unit ->{} String
+script : Unit ->{IO} String
 foreign script from "./worker.mjs" "script"
   arity 0
 
@@ -47,7 +47,7 @@ let handlers = {
 serve : Unit ->{Async} Unit
 let serve () = Rpc.serve_node_worker group handlers
 
-call : Unit ->{Host.Console, Async; AppError} Unit
+call : Unit ->{IO, Host.Console, Async; AppError} Unit
 let call () =
   try
     scope s {
@@ -65,7 +65,7 @@ let call () =
   | Rpc.ClientError message -> Platform.stdout_line ("client: " ++ message)
   | NotFound e -> Platform.stdout_line ("not found " ++ show e.id)
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   match Platform.args () with
   | ["worker"] -> serve ()

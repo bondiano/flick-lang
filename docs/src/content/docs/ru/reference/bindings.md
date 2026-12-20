@@ -1,6 +1,6 @@
 ---
 title: "Связывания и локальное исполнение"
-source_hash: "6a643b883abeeb5f"
+source_hash: "f54e19618f1afe7c"
 ---
 
 ## Блоки
@@ -215,11 +215,11 @@ let rec depth = fun
 ```flick
 import Ref
 
-make_empty : forall a. Unit ->{} Ref (Option a)
+make_empty : forall a. Unit ->{Alloc} Ref (Option a)
 let make_empty () =
   Ref.make None
 
-fresh_cell : forall a. Eff none none (Ref (Option a))
+fresh_cell : forall a. Eff {Alloc} none (Ref (Option a))
 let fresh_cell =
   task { Ref.make None }
 ```

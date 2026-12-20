@@ -111,7 +111,7 @@ let for_inline_binding pairs = for (a, _) as pair <- pairs yield (a, pair)
 fail_both : Bool ->{; NotFound, Timeout} Int
 let fail_both flag = if flag then Fail.fail (NotFound "missing") else Fail.fail (Timeout 500)
 
-handle_single_as : Unit ->{} String
+handle_single_as : Unit -> String
 let handle_single_as () =
   try
     let _ = Fail.fail (NotFound "x")
@@ -121,7 +121,7 @@ let handle_single_as () =
     let _ : NotFound = err
     msg
 
-handle_catch_all_as : Bool ->{} String
+handle_catch_all_as : Bool -> String
 let handle_catch_all_as flag =
   try
     let _ = fail_both flag
@@ -131,7 +131,7 @@ let handle_catch_all_as flag =
     let _ : Errors {NotFound, Timeout} = err
     "caught"
 
-handle_multi_or_as : Bool ->{} String
+handle_multi_or_as : Bool -> String
 let handle_multi_or_as flag =
   try
     let _ = fail_both flag
@@ -146,7 +146,7 @@ let fail_not_found () =
   let _ = Fail.fail (NotFound "gone")
   "ok"
 
-catch_as : Unit ->{} String
+catch_as : Unit -> String
 let catch_as () =
   fail_not_found () catch
   | NotFound msg as err ->

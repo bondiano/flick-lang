@@ -440,7 +440,7 @@ let sum_erased_opt s =
     }
     acc
 
-get_all_reprs : Unit ->{} String
+get_all_reprs : Unit ->{State} String
 let get_all_reprs () =
   let r0 = Ref.make 7
   let r1 = Ref.make 9
@@ -457,7 +457,7 @@ let get_all_reprs () =
   let gi64 = Option.with_default 0i64 (List.get 1 (id_erased [1i64, 42i64]))
   show (gi, gf, gs, gb, go_, gbig, gtup, glist, gopt, gref, gi64)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let a = sum_erased_pair "ABCD"
   let b = sum_erased_opt "ABCD"
@@ -493,7 +493,7 @@ import Option
 import Platform
 import Ref
 
-run_eff : String ->{} (Int, List Int, Int)
+run_eff : String ->{State} (Int, List Int, Int)
 let run_eff s =
   let cs = Bytes.from_string s
   let total = Ref.make 0
@@ -510,7 +510,7 @@ let run_eff s =
   let after_task = await deferred
   (Ref.get total, mapped, after_task)
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line (show (run_eff "AB"))
 "#;

@@ -176,7 +176,7 @@ impl Checker<'_> {
 
     /// A parameter's elided storage row supplements what its arguments show;
     /// it does not bound them (`Ty.reach` of an elided `Captured` in the model).
-    pub(super) fn parameter_captures(&self, param: &Type) -> Norm {
+    pub(in crate::types) fn parameter_captures(&self, param: &Type) -> Norm {
         let mut reached = self.captures_of(param);
         if let Type::Captured {
             ty,

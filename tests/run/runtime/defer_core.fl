@@ -15,18 +15,18 @@ import Resource
 type error Boom = Boom String
 
 service Outer =
-  log : String ->{} Unit
+  log : String -> Unit
 
 service Inner =
-  tag : Unit ->{} String
+  tag : Unit -> String
 
 effect Abort =
-  abort bail : forall a. String ->{} a
+  abort bail : forall a. String -> a
 
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
-outer_layer : Layer none none {Outer}
+outer_layer : Layer {IO} none {Outer}
 let outer_layer = Layer.succeed Outer { log = fun msg -> say ("outer:" ++ msg) }
 
 inner_layer : Layer none none {Inner}
@@ -35,7 +35,7 @@ let inner_layer = Layer.succeed Inner { tag = fun () -> "inner-svc" }
 fail_boom : String ->{; Boom} String
 let fail_boom msg = Fail.fail (Boom msg)
 
-maybe_defer : Bool -> Bool ->{} Unit
+maybe_defer : Bool -> Bool ->{IO} Unit
 let maybe_defer take_a take_b = scope {
   if take_a then defer { say "d10:untaken-SKIP" }
   if take_b then defer { say "d10:taken" }
@@ -43,7 +43,7 @@ let maybe_defer take_a take_b = scope {
   say "d10:after-same-scope-loop"
 }
 
-test_d01_to_d04 : Unit ->{} Unit
+test_d01_to_d04 : Unit ->{IO} Unit
 let test_d01_to_d04 () =
   // D01 + D02: success, returning Err data, returning None data
   say "-- D01/D02 --"
@@ -91,7 +91,7 @@ let test_d01_to_d04 () =
   }
   say caught_inside
 
-test_d05_to_d12 : Unit ->{} Unit
+test_d05_to_d12 : Unit ->{IO} Unit
 let test_d05_to_d12 () =
   // D05: shared LIFO across acquire_release, Scope.defer, defer, errdefer
   say "-- D05 --"
@@ -138,7 +138,7 @@ let test_d05_to_d12 () =
     }
   }
 
-test_d16_to_d23 : Unit ->{} Unit
+test_d16_to_d23 : Unit ->{IO} Unit
 let test_d16_to_d23 () =
   // D16 + D18 + D23: local error handling in cleanup, unreached defer, nested scope in cleanup
   say "-- D16/D18/D23 --"
@@ -181,7 +181,7 @@ let test_d16_to_d23 () =
     | Abort.bail why -> "bail:" ++ why
   say aborted
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () =
   test_d01_to_d04 ()
   test_d05_to_d12 ()

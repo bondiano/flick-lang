@@ -32,7 +32,7 @@ import App
 ping : ServerRequest ->{; Http.Body.HttpBodyError} ServerResponse
 let ping _ = Http.ServerResponse.text "pong" Http.ServerResponse.defaults
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   provide Http.Server.layer_services {
     try

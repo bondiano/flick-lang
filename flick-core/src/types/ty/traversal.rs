@@ -67,6 +67,7 @@ impl Type {
                         sync: e.sync,
                         direct: e.direct,
                         provides: e.provides.as_ref().map(&mut *f),
+                        widened_from_pure: e.widened_from_pure,
                         written: e.written.clone(),
                     })
                 }),
@@ -423,5 +424,36 @@ fn free_variable(ty: &Type, name: &str) -> bool {
             ty.for_each_child(&mut |child| found = found || free_variable(child, name));
             found
         }
+    }
+}
+
+impl Type {
+    /// Where this row is written, when it is a row written as a type.
+    pub fn written(&self) -> Written {
+        match self {
+            Type::Row(r) => r.written.clone(),
+            _ => Written::default(),
+        }
+    }
+
+    /// The function head without collecting the arguments.
+    pub(in crate::types) fn application_head(&self) -> &Type {
+        let mut ty = self;
+        while let Type::App { head, .. } = ty {
+            ty = head;
+        }
+        ty
+    }
+
+    /// The head constructor and arguments of an application.
+    pub fn spine(&self) -> (&Type, Vec<&Type>) {
+        let mut args = Vec::new();
+        let mut head = self;
+        while let Type::App { head: h, arg } = head {
+            args.push(&**arg);
+            head = h;
+        }
+        args.reverse();
+        (head, args)
     }
 }

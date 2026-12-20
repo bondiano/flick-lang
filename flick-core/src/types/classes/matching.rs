@@ -111,6 +111,16 @@ fn match_type_inner(
                 (None, None) => Match::Yes,
                 (Some(x), Some(y)) => match_type_inner(bound_vars, &x.services, &y.services, subst)
                     .and(|| match_type_inner(bound_vars, &x.errors, &y.errors, subst)),
+                (None, Some(y)) if !y.sync => {
+                    let empty = Type::empty_row();
+                    match_type_inner(bound_vars, &empty, &y.services, subst)
+                        .and(|| match_type_inner(bound_vars, &empty, &y.errors, subst))
+                }
+                (Some(x), None) if !x.sync => {
+                    let empty = Type::empty_row();
+                    match_type_inner(bound_vars, &x.services, &empty, subst)
+                        .and(|| match_type_inner(bound_vars, &x.errors, &empty, subst))
+                }
                 _ => Match::No,
             };
             effects
@@ -262,6 +272,14 @@ pub fn unify_heads(left: &Type, right: &Type, subst: &mut Subst) -> bool {
                 (Some(x), Some(y)) => {
                     unify_heads(&x.services, &y.services, subst)
                         && unify_heads(&x.errors, &y.errors, subst)
+                }
+                (None, Some(y)) if !y.sync => {
+                    let empty = Type::empty_row();
+                    unify_heads(&empty, &y.services, subst) && unify_heads(&empty, &y.errors, subst)
+                }
+                (Some(x), None) if !x.sync => {
+                    let empty = Type::empty_row();
+                    unify_heads(&x.services, &empty, subst) && unify_heads(&x.errors, &empty, subst)
                 }
                 _ => false,
             };

@@ -13,7 +13,7 @@ import Resource
 type error Oops = Oops String
 
 /// Prints through the trusted host adapter, which a release may use.
-say : String ->{} Unit
+say : String ->{IO} Unit
 let say = Host.raw_stdout_line
 
 nap : Float ->{Async} Unit
@@ -34,10 +34,10 @@ let ended exit =
 
 type Conn = Conn String
 
-release : Conn -> Exit e b ->{} Unit
+release : Conn -> Exit e b ->{IO} Unit
 let release (Conn name) exit = say ("release " ++ name ++ ": " ++ ended exit)
 
-open : String ->{Async, Scope s} Conn^{s}
+open : String ->{IO, Async, Scope s} Conn^{s}
 let open name =
   Resource.make
     (task {
@@ -46,7 +46,7 @@ let open name =
     })
     release
 
-refused : String ->{Async, Scope s; Oops} Conn^{s}
+refused : String ->{IO, Async, Scope s; Oops} Conn^{s}
 let refused name =
   Resource.make
     (task {
@@ -55,7 +55,7 @@ let refused name =
     })
     release
 
-nested : Unit ->{Async} Unit
+nested : Unit ->{IO, Async} Unit
 let nested () = scope {
   let _a = open "a"
   Scope.defer (fun exit -> say ("deferred: " ++ ended exit))
@@ -67,7 +67,7 @@ let nested () = scope {
   say "outer body"
 }
 
-children : Unit ->{Async} Unit
+children : Unit ->{IO, Async} Unit
 let children () = scope owner {
   let _parent = open "parent"
   ignore (Fiber.spawn
@@ -83,27 +83,27 @@ let children () = scope owner {
   say "body ends"
 }
 
-not_acquired : Unit ->{Async; Oops} Unit
+not_acquired : Unit ->{IO, Async; Oops} Unit
 let not_acquired () = scope {
   let _kept = open "kept"
   let _refused = refused "refused"
   say "not reached"
 }
 
-failing : Unit ->{Async; Oops} Unit
+failing : Unit ->{IO, Async; Oops} Unit
 let failing () = scope {
   let _f = open "f"
   Scope.defer (fun exit -> say ("deferred: " ++ ended exit))
   Fail.fail (Oops "body failed")
 }
 
-slow : Unit ->{Async} Unit
+slow : Unit ->{IO, Async} Unit
 let slow () = scope {
   let _t = open "t"
   nap 10000
 }
 
-main : Unit ->{Async; AppError} Unit
+main : Unit ->{IO, Async; AppError} Unit
 let main () =
   say "== nested"
   nested ()

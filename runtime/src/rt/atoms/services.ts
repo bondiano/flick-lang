@@ -74,6 +74,7 @@ const PENDING = /*#__PURE__*/ Symbol.for("@flick-lang/runtime/Atom.pending");
 
 /** `Atom.pending`: the read of a task still loading. */
 export const atomPending = (): never => raise(die(PENDING));
+export const atomPendingPure = atomPending;
 
 /** Whether `cause` is a task still loading under `Atom.ready`. */
 export const isPending = (cause: Cause): boolean => cause.reasons.some((r) => r._tag === "Die" && r.defect === PENDING);

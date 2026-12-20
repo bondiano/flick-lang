@@ -30,20 +30,20 @@ ms50 : Duration.Duration
 let ms50 = Result.with_default Duration.zero (Duration.millis 50)
 
 /// How a task that may fail with `Boom` ends.
-outcome : Eff none {Boom} String ->{} String
+outcome : Eff r {Boom} String ->{r} String
 let outcome t =
   try await t with
   | Boom n -> "Boom " ++ show n
 
 /// A task that counts its runs in `runs` and gives the count.
-counting : Ref Float -> Eff none none Float
+counting : Ref Float -> Eff {State} none Float
 let counting runs = task {
   Ref.update runs (+ 1)
   Ref.get runs
 }
 
 /// Fails with `Boom n` for the first `failures` runs.
-flaky : Ref Float -> Float -> Eff none {Boom} Float
+flaky : Ref Float -> Float -> Eff {State} {Boom} Float
 let flaky runs failures = task {
   Ref.update runs (+ 1)
   let n = Ref.get runs
@@ -56,17 +56,17 @@ let even n = if n % 2 == 0 then n * 10 else Fail.fail (Odd n)
 parity : Float -> Result String Float
 let parity n = if n % 2 == 0 then Ok (n * 10) else Err ("odd " ++ show n)
 
-head_of : Eff none none (List Float) ->{} String
+head_of : Eff none none (List Float) -> String
 let head_of t =
   try show (Effect.head t) with
   | Cause.NoSuchElementError _ -> "empty"
 
-checked : Eff none {Odd} Float ->{} String
+checked : Eff none {Odd} Float -> String
 let checked t =
   try show (await t) with
   | Odd n -> "Odd " ++ show n
 
-single : Unit ->{Host.Console, Async} Unit
+single : Unit ->{State, Host.Console, Async} Unit
 let single () =
   let exit : Exit {Boom} Float = Effect.exit (task { Fail.fail (Boom 1) })
   Platform.stdout_line ("exit: " ++ show (Exit.is_failure exit))
@@ -196,7 +196,7 @@ let collections () =
     ("filter_map_or_fail: "
       ++ checked (task { Effect.filter_map_or_fail parity (fun _ -> Odd 0) (task { 4 }) }))
 
-resources : Unit ->{Host.Console, Async} Unit
+resources : Unit ->{State, Host.Console, Async} Unit
 let resources () =
   let log = Ref.make []
   let used =
@@ -235,7 +235,7 @@ let transactions () =
   let reason = meta.retryReason
   Platform.stdout_line ("tx: " ++ show (meta.attempt, reason))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   single ()
   collections ()

@@ -59,7 +59,7 @@ let run_matches () =
       | One a -> show (x + a)
   Console.log (r4 ++ "," ++ r5)
 
-run_bindings : Unit ->{Host.Console} Unit
+run_bindings : Unit ->{State, Host.Console} Unit
 let run_bindings () =
   let x as y = 5
   let (p, q) as tup = (2, 3)
@@ -117,7 +117,7 @@ let run_handlers () =
       | NotFound again -> msg ++ "=" ++ again
   Console.log (e1 ++ "|" ++ e2 ++ "|" ++ e3)
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   run_matches ()
   run_bindings ()

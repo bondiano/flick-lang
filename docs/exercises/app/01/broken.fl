@@ -18,9 +18,9 @@ module Books exposing (Book, add, finish, pages_left) =
   let pages_left books = List.sum [for book <- books; if not book.read yield book.pages]
 
 service Shelf =
-  add : String -> Int ->{} Unit
-  finish : String ->{} Unit
-  books : Unit ->{} List Books.Book
+  add : String -> Int -> Unit
+  finish : String -> Unit
+  books : Unit -> List Books.Book
 
 memory : Ref (List Books.Book) -> Layer {} none {Shelf}
 let memory store =

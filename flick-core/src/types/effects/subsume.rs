@@ -3,7 +3,7 @@
 use crate::source::Span;
 use crate::types::Checker;
 use crate::types::lang::Lang;
-use crate::types::ty::{Binder, Type};
+use crate::types::ty::{Binder, Type, Written};
 use crate::types::unify::{Mismatch, Unified};
 
 impl Checker<'_> {
@@ -81,6 +81,19 @@ impl Checker<'_> {
                 },
             ) => {
                 match (e1, e2) {
+                    (Some(x), None) if !x.sync => {
+                        if (super::sealed::definitely_non_empty(&self.store, &x.services)
+                            || super::sealed::definitely_non_empty(&self.store, &x.errors))
+                            && self.is_assumed_pure(&e)
+                        {
+                            return Err(Mismatch::Types(a.clone(), e.clone()));
+                        }
+                        let empty = Type::empty_row();
+                        self.tighten_closed_subsumed(&x.services, &empty);
+                        let site = self.expected_site(&e, Written::default());
+                        self.sub_row(&x.services, &empty, site, span, false);
+                        self.sub_row(&x.errors, &empty, site, span, true);
+                    }
                     (Some(_), None) => {
                         return Err(Mismatch::Types(a.clone(), e.clone()));
                     }
@@ -146,10 +159,30 @@ impl Checker<'_> {
                             self.sub_row(&e1, &e2, site, span, true);
                             self.unify(&o1, &o2)
                         }
-                        _ => self.subsume_data(&a, &e, span),
+                        _ => match (
+                            self.service_impl_in_parts(&a),
+                            self.service_impl_in_parts(&e),
+                        ) {
+                            (Some((ri1, r1)), Some((ri2, r2))) => {
+                                let written = self.local_place_at(&ri2, span);
+                                let site = self.expected_site(&e, written);
+                                self.sub_row(&ri1, &ri2, site, span, false);
+                                self.unify(&r1, &r2)
+                            }
+                            _ => self.subsume_data(&a, &e, span),
+                        },
                     },
                 },
             },
+        }
+    }
+
+    fn service_impl_in_parts(&self, t: &Type) -> Option<(Type, Type)> {
+        let t = self.whnf(t);
+        let (head, args) = t.spine();
+        match args[..] {
+            [ri, r] if head.is_lang(Lang::ServiceImplIn) => Some((ri.clone(), r.clone())),
+            _ => None,
         }
     }
 

@@ -12,7 +12,7 @@ type Either a b = Left a | Right b
 type alias Counter = { name : String; mut count : Int }
 
 effect Step =
-  control step : Unit ->{} Int
+  control step : Unit -> Int
 
 use_ticket : Ticket -> Int
 let use_ticket (Ticket n) = n
@@ -137,14 +137,14 @@ full_call_owner_first : Ticket -> Int
 let full_call_owner_first t = ticket_then_int t 5
 
 // Storage handle borrowing: reading/writing `Dup` fields borrows `Owned` without moving it.
-owned_field_borrow : Unit ->{} Int
+owned_field_borrow : Unit ->{State} Int
 let owned_field_borrow () =
   let box : Owned Counter = { name = "hits"; count = 1 }
   box.count = box.count + 2
   box.count
 
 // SafeUse independence: ownership composes cleanly inside `scope` (OWN-09).
-scoped_linear_ok : Ticket ->{} Int
+scoped_linear_ok : Ticket -> Int
 let scoped_linear_ok t = scope {
   let t2 = bump_ticket t
   use_ticket t2
@@ -153,7 +153,7 @@ let scoped_linear_ok t = scope {
 // Effect `control` handlers (OWN-15):
 // - single-shot `resume` is valid with live linear `Ticket`
 // - multi-shot `resume` stays valid with unrestricted locals or untouched outer linear `Ticket`
-single_shot_resume_linear : Ticket ->{} Int
+single_shot_resume_linear : Ticket -> Int
 let single_shot_resume_linear t =
   try
     let n = Step.step ()
@@ -161,7 +161,7 @@ let single_shot_resume_linear t =
   with
   | Step.step () -> resume 1
 
-multi_shot_resume_unrestricted : Int ->{} Int
+multi_shot_resume_unrestricted : Int -> Int
 let multi_shot_resume_unrestricted x =
   try
     let n = Step.step ()
@@ -169,7 +169,7 @@ let multi_shot_resume_unrestricted x =
   with
   | Step.step () -> resume 1 + resume 2
 
-multi_shot_resume_untouched_outer : Ticket ->{} Int
+multi_shot_resume_untouched_outer : Ticket -> Int
 let multi_shot_resume_untouched_outer t =
   let total =
     try Step.step () with

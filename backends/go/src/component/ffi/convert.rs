@@ -526,8 +526,8 @@ fn format_signature(
         ("pure", _) => " -> ".to_owned(),
         ("async", None) => " ->{Async} ".to_owned(),
         ("async", Some(e)) => format!(" ->{{Async; {e}}} "),
-        (_, None) => " ->{} ".to_owned(),
-        (_, Some(e)) => format!(" ->{{; {e}}} "),
+        (_, None) => " ->{IO} ".to_owned(),
+        (_, Some(e)) => format!(" ->{{IO; {e}}} "),
     };
     let _ = write!(out, "{last}{arrow}{result}");
     out

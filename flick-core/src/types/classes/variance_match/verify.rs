@@ -8,6 +8,7 @@ use super::caps::{
 };
 use crate::types::Checker;
 use crate::types::classes::matching::{Match, Subst, match_neutral};
+use crate::types::effects;
 use crate::types::kinds::Kind;
 use crate::types::lang::Lang;
 use crate::types::ty::{Binder, Effects, Norm, Row, Stage, Type, Written, stage_of};
@@ -126,6 +127,15 @@ impl Checker<'_> {
     ) -> Match {
         match (e1, e2) {
             (None, _) => Match::Yes,
+            (Some(x), None) if !x.sync => {
+                let empty = Type::empty_row();
+                let mut live_x = live_caps_in_row(self, &x.services);
+                merge_norm(&mut live_x, ca);
+                let live_ok = norm_within(&live_x, cb);
+                live_ok
+                    .and(|| self.verify_row_le(&x.services, &empty, true))
+                    .and(|| self.verify_row_le(&x.errors, &empty, false))
+            }
             (Some(_), None) => Match::No,
             (Some(x), Some(y)) => {
                 if stage_of(Some(x)) == Stage::Runtime && stage_of(Some(y)) == Stage::Sync {
@@ -154,8 +164,19 @@ impl Checker<'_> {
             stage_norm(self, sup)
         };
         let t_open = norm_has_meta_tail(&t_norm);
+        let t_sealed = if is_services {
+            effects::sealed::max_sealed(&t_norm)
+        } else {
+            None
+        };
         let mut res = Match::Yes;
         for (l, a_ty) in &s_norm.entries {
+            if is_services
+                && let Some(lvl) = effects::sealed::SealedEffect::of_label(l)
+                && t_sealed.is_some_and(|hi| lvl <= hi)
+            {
+                continue;
+            }
             match t_norm.entries.iter().find(|(tl, _)| tl == l) {
                 Some((_, b_ty)) => res = res.and(|| self.match_rigid_eq(a_ty, b_ty)),
                 None if t_open => res = res.and(|| Match::Unknown),
@@ -431,6 +452,7 @@ impl Checker<'_> {
                     sync: a.sync && b.sync,
                     direct: a.direct && b.direct,
                     provides: None,
+                    widened_from_pure: None,
                     written: Written::default(),
                 })))
             }
@@ -472,6 +494,7 @@ impl Checker<'_> {
                 sync: a.sync || b.sync,
                 direct: a.direct || b.direct,
                 provides: None,
+                widened_from_pure: None,
                 written: Written::default(),
             })),
         }

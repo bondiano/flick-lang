@@ -23,7 +23,7 @@ let nap millis =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// How a fiber ended: `succeeded`, or the reasons of its failure, `I` for
@@ -36,10 +36,10 @@ let ended ex =
   | None -> "succeeded"
 
 /// Appends `name` to `log`.
-note : Ref (List String) -> String ->{} Unit
+note : Ref (List String) -> String ->{State} Unit
 let note log name = Ref.modify log ((), _ ++ [name])
 
-main : Unit ->{Host.Console, Host.Clock, Async} Unit
+main : Unit ->{State, Host.Console, Host.Clock, Async} Unit
 let main () =
   Effect.sleep Duration.zero
   Effect.yield_now ()

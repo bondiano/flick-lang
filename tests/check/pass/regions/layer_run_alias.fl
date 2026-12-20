@@ -5,15 +5,15 @@ module App.LayerRunAlias exposing (..)
 import Ref
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 service Other =
-  ping : Unit ->{} Unit
+  ping : Unit -> Unit
 
 service Box =
-  value : Unit ->{} String
+  value : Unit -> String
 
-report : Failure e ->{} Unit
+report : Failure e -> Unit
 let report _ = ()
 
 greeter : Layer none none {Greeter}
@@ -55,12 +55,12 @@ let decorate =
       { greet = (prefix ++) }
     })
 
-alias_basic : Unit ->{} String
+alias_basic : Unit -> String
 let alias_basic () =
   let run_g = Layer.run greeter
   run_g (fun () -> Greeter.greet "ok")
 
-alias_outer_service_child : Unit ->{} Unit
+alias_outer_service_child : Unit -> Unit
 let alias_outer_service_child () = provide greeter {
   scope outer {
     let run_o = Layer.run other
@@ -71,7 +71,7 @@ let alias_outer_service_child () = provide greeter {
   }
 }
 
-alias_outer_service_finalizer : Unit ->{} Unit
+alias_outer_service_finalizer : Unit -> Unit
 let alias_outer_service_finalizer () = provide greeter {
   scope {
     let run_o = Layer.run other
@@ -82,7 +82,7 @@ let alias_outer_service_finalizer () = provide greeter {
   }
 }
 
-alias_inner_scope_child : Unit ->{} Unit
+alias_inner_scope_child : Unit -> Unit
 let alias_inner_scope_child () =
   let run_g = Layer.run greeter
   run_g (fun () -> scope inner {
@@ -97,10 +97,10 @@ let alias_given_other owner =
     ignore (Fiber.spawn owner report (task { ignore (Greeter.greet "outer") }))
   )
 
-alias_ho_apply_valid : Unit ->{} String
+alias_ho_apply_valid : Unit -> String
 let alias_ho_apply_valid () = apply (Layer.run greeter) (fun () -> Greeter.greet "ok")
 
-alias_ho_apply_outer_service : Unit ->{} Unit
+alias_ho_apply_outer_service : Unit -> Unit
 let alias_ho_apply_outer_service () = provide greeter {
   scope outer {
     apply (Layer.run other) (fun () ->
@@ -110,10 +110,10 @@ let alias_ho_apply_outer_service () = provide greeter {
   }
 }
 
-alias_ho_with_runner_valid : Unit ->{} String
+alias_ho_with_runner_valid : Unit -> String
 let alias_ho_with_runner_valid () = with_runner (Layer.run greeter) (fun () -> Greeter.greet "ok")
 
-alias_ho_with_runner_outer_service : Unit ->{} Unit
+alias_ho_with_runner_outer_service : Unit -> Unit
 let alias_ho_with_runner_outer_service () = provide other {
   scope outer {
     with_runner (Layer.run greeter) (fun () ->
@@ -123,22 +123,22 @@ let alias_ho_with_runner_outer_service () = provide other {
   }
 }
 
-alias_pipe_valid : Unit ->{} String
+alias_pipe_valid : Unit -> String
 let alias_pipe_valid () =
   let run_g = Layer.run greeter
   (fun () -> Greeter.greet "ok") |> run_g
 
-alias_compose_valid : Unit ->{} String
+alias_compose_valid : Unit -> String
 let alias_compose_valid () =
   let run_g = identity >> Layer.run greeter
   run_g (fun () -> Greeter.greet "ok")
 
-alias_hole_valid : Unit ->{} String
+alias_hole_valid : Unit -> String
 let alias_hole_valid () =
   let run_g = Layer.run greeter _
   run_g (fun () -> Greeter.greet "ok")
 
-alias_mk_outer_service : Unit ->{} Unit
+alias_mk_outer_service : Unit -> Unit
 let alias_mk_outer_service () =
   let mk = Layer.run
   provide greeter {
@@ -156,7 +156,7 @@ let alias_generic_eff layer t =
   let run_l = Layer.run layer
   run_l (fun () -> await t)
 
-alias_generic_inner_scope : Layer none none o -> Unit ->{} Unit
+alias_generic_inner_scope : Layer none none o -> Unit -> Unit
 let alias_generic_inner_scope layer () = provide greeter {
   let run_l = Layer.run layer
   run_l (fun () -> scope inner {
@@ -164,7 +164,7 @@ let alias_generic_inner_scope layer () = provide greeter {
   })
 }
 
-alias_sequential_after_layer_run : Unit ->{} Unit
+alias_sequential_after_layer_run : Unit -> Unit
 let alias_sequential_after_layer_run () = provide greeter {
   scope outer {
     let run_g = Layer.run greeter
@@ -175,12 +175,12 @@ let alias_sequential_after_layer_run () = provide greeter {
   }
 }
 
-alias_pipe_layer_valid : Unit ->{} String
+alias_pipe_layer_valid : Unit -> String
 let alias_pipe_layer_valid () =
   let run_g = greeter |> Layer.run
   run_g (fun () -> Greeter.greet "ok")
 
-alias_layer_with_inputs : Unit ->{} Unit
+alias_layer_with_inputs : Unit -> Unit
 let alias_layer_with_inputs () = provide greeter {
   scope outer {
     let run_b = Layer.run box_layer
@@ -191,14 +191,14 @@ let alias_layer_with_inputs () = provide greeter {
   }
 }
 
-alias_unapplied_greeter : Unit ->{} String
+alias_unapplied_greeter : Unit -> String
 let alias_unapplied_greeter () =
   let f = Layer.run
   let msg = f greeter (fun () -> Greeter.greet "ok")
   let _ = f greeter (fun () -> String.length msg)
   msg
 
-alias_unapplied_other : Unit ->{} Unit
+alias_unapplied_other : Unit -> Unit
 let alias_unapplied_other () = provide greeter {
   scope outer {
     let f = Layer.run
@@ -209,7 +209,7 @@ let alias_unapplied_other () = provide greeter {
   }
 }
 
-alias_annotated_wrapper_valid : Unit ->{} String
+alias_annotated_wrapper_valid : Unit -> String
 let alias_annotated_wrapper_valid () = provide other {
   scope outer {
     with_greeter (fun () ->
@@ -222,7 +222,7 @@ let alias_annotated_wrapper_valid () = provide other {
   }
 }
 
-alias_annotated_generic_valid : Unit ->{} Unit
+alias_annotated_generic_valid : Unit -> Unit
 let alias_annotated_generic_valid () = provide greeter {
   scope outer {
     run_with other (fun () ->
@@ -232,7 +232,7 @@ let alias_annotated_generic_valid () = provide greeter {
   }
 }
 
-alias_non_provider_combinator : Unit ->{} Unit
+alias_non_provider_combinator : Unit -> Unit
 let alias_non_provider_combinator () = provide greeter {
   scope outer {
     apply noop_runner (fun () ->
@@ -241,7 +241,7 @@ let alias_non_provider_combinator () = provide greeter {
   }
 }
 
-alias_decorate_valid : Unit ->{} String
+alias_decorate_valid : Unit -> String
 let alias_decorate_valid () = provide greeter {
   let run_d = Layer.run decorate
   run_d (fun () -> Greeter.greet "ok")
@@ -250,7 +250,7 @@ let alias_decorate_valid () = provide greeter {
 // Non-providing higher-order functions whose callback row has an open tail not
 // shared with the outer row must NOT be treated as providers (regression).
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 log_layer : Layer none none {Log}
 let log_layer = Layer.succeed Log { info = fun _ -> () }
@@ -260,16 +260,16 @@ let wrap_cb f =
   Log.info "wrap"
   f
 
-memoize_cb : (Unit ->{Greeter | r} Unit) ->{} (Unit ->{Greeter | r} Unit)
+memoize_cb : (Unit ->{Greeter | r} Unit) -> (Unit ->{Greeter | r} Unit)
 let memoize_cb f = f
 
-stash_cb : Ref (Unit ->{Greeter | r} Unit) -> (Unit ->{Greeter | r} Unit) ->{} Unit
+stash_cb : Ref (Unit ->{Greeter | r} Unit) -> (Unit ->{Greeter | r} Unit) ->{State} Unit
 let stash_cb cell f = Ref.set cell f
 
-defer_to_eff : (Unit ->{Greeter | r} a) ->{} Eff {Greeter | r} none a
+defer_to_eff : (Unit ->{Greeter | r} a) -> Eff {Greeter | r} none a
 let defer_to_eff f = task { f () }
 
-non_provider_wrap_thunk : Unit ->{} Unit
+non_provider_wrap_thunk : Unit -> Unit
 let non_provider_wrap_thunk () = provide greeter, log_layer {
   scope outer {
     let wrapped =
@@ -278,7 +278,7 @@ let non_provider_wrap_thunk () = provide greeter, log_layer {
   }
 }
 
-non_provider_wrap_prebound : Unit ->{} Unit
+non_provider_wrap_prebound : Unit -> Unit
 let non_provider_wrap_prebound () = provide greeter, log_layer {
   scope outer {
     let g () = ignore (Fiber.spawn outer report (task { ignore (Greeter.greet "ok") }))
@@ -287,7 +287,7 @@ let non_provider_wrap_prebound () = provide greeter, log_layer {
   }
 }
 
-non_provider_memoize : Unit ->{} Unit
+non_provider_memoize : Unit -> Unit
 let non_provider_memoize () = provide greeter {
   scope outer {
     let f =
@@ -298,7 +298,7 @@ let non_provider_memoize () = provide greeter {
   }
 }
 
-non_provider_stash : Unit ->{} Unit
+non_provider_stash : Unit ->{State} Unit
 let non_provider_stash () = provide greeter {
   scope outer {
     let cell = Ref.make (fun () -> ignore (Greeter.greet "init"))
@@ -309,7 +309,7 @@ let non_provider_stash () = provide greeter {
   }
 }
 
-non_provider_defer_to_eff : Unit ->{} Unit
+non_provider_defer_to_eff : Unit -> Unit
 let non_provider_defer_to_eff () = provide greeter {
   scope outer {
     let t =

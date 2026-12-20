@@ -19,16 +19,16 @@ fn e002_never_suggests_editing_another_binding_signature() {
             "global cell binding",
             "global_cell : Ref (Unit ->{} Unit)\n\
              foreign pure global_cell from \"./c.js\" \"c\"\n\
-             caller : Unit ->{Log} Unit\n\
+             caller : Unit ->{State, Log} Unit\n\
              let caller () = Ref.set global_cell (fun () -> Log.line \"x\")\n",
         ),
         (
             "contravariant function from another binding",
-            "needs_logged : (Unit ->{Log} Unit) ->{Log} Unit\n\
+            "needs_logged : (Unit ->{State, Log} Unit) ->{State, Log} Unit\n\
              let needs_logged f = f ()\n\
-             needs_quiet : (Unit ->{} Unit) ->{} Unit\n\
+             needs_quiet : (Unit ->{State} Unit) ->{State} Unit\n\
              let needs_quiet f = f ()\n\
-             caller : Bool ->{Log} Unit\n\
+             caller : Bool ->{State, Log} Unit\n\
              let caller b =\n  \
                let g = if b then needs_logged else needs_quiet\n  \
                g (fun () -> Log.line \"x\")\n",
@@ -71,11 +71,11 @@ fn e002_never_suggests_editing_another_binding_signature() {
         let diagnostics = crate::check(&sources, file);
         let e002: Vec<_> = diagnostics
             .iter()
-            .filter(|d| d.code == codes::E002)
+            .filter(|d| matches!(d.code, codes::E001 | codes::E002))
             .collect();
         assert!(
             !e002.is_empty(),
-            "{name}: expected E002, got {diagnostics:?}"
+            "{name}: expected E001 or E002, got {diagnostics:?}"
         );
         let edits: Vec<_> = e002
             .iter()
@@ -107,9 +107,9 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
                 let quiet () = ()\n\
                 logged : Unit ->{Log} Unit\n\
                 let logged () = Log.line \"x\"\n\
-                caller : Unit ->{Log} Unit\n\
+                caller : Unit ->{State, Log} Unit\n\
                 let caller () =\n  \
-                  cell : Ref (Unit ->{} Unit)\n  \
+                  cell : Ref (Unit ->{State} Unit)\n  \
                   let cell = Ref.make quiet\n  \
                   Ref.set cell logged\n";
     let mut sources = SourceMap::default();
@@ -131,7 +131,7 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
         "`quiet` must stay untouched:\n{out}"
     );
     assert!(
-        out.contains("cell : Ref (Unit ->{Log} Unit)"),
+        out.contains("cell : Ref (Unit ->{Log, State} Unit)"),
         "`cell` should receive `Log`:\n{out}"
     );
 
@@ -139,11 +139,11 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
     // in a closed function: edit targets `bad`, not `quiet`.
     let closed_caller = "module Probe exposing (..)\n\
                          import Ref\nservice Log =\n  line : String ->{} Unit\n\
-                         quiet : Unit ->{} Unit\n\
+                         quiet : Unit ->{State} Unit\n\
                          let quiet () = ()\n\
                          logged : Unit ->{Log} Unit\n\
                          let logged () = Log.line \"x\"\n\
-                         bad : Unit ->{} Unit\n\
+                         bad : Unit ->{State} Unit\n\
                          let bad () =\n  \
                            let cell = Ref.make quiet\n  \
                            Ref.set cell logged\n  \
@@ -164,11 +164,11 @@ fn e002_edits_own_local_cell_or_signature_not_unrelated_quiet_binding() {
     let mut rewritten = closed_caller.to_owned();
     rewritten.replace_range(caller_edit.span.range(), &caller_edit.replacement);
     assert!(
-        rewritten.contains("quiet : Unit ->{} Unit"),
+        rewritten.contains("quiet : Unit ->{State} Unit"),
         "`quiet` must stay untouched:\n{rewritten}"
     );
     assert!(
-        rewritten.contains("bad : Unit ->{Log} Unit"),
+        rewritten.contains("bad : Unit ->{Log, State} Unit"),
         "`bad` should receive `Log`:\n{rewritten}"
     );
 }

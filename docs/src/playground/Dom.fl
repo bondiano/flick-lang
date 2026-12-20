@@ -14,7 +14,7 @@ module Dom exposing (
 import JsError exposing (JsError(..))
 import State exposing (Configuration)
 
-configuration : Unit ->{} Configuration
+configuration : Unit ->{IO} Configuration
 foreign configuration from "./dom.ts" "configuration"
   arity 0
 
@@ -22,21 +22,21 @@ safe_text : String -> String
 foreign pure safe_text from "./dom.ts" "safeText"
   arity 1
 
-source_value : Unit ->{} String
+source_value : Unit ->{IO} String
 foreign source_value from "./dom.ts" "sourceValue"
   arity 0
 
-notify : String ->{} Unit
+notify : String ->{IO} Unit
 foreign notify from "./dom.ts" "notify"
   arity 1
 
 /// The `tab` of the page's query, or `""`.
-tab_in_address : Unit ->{} String
+tab_in_address : Unit ->{IO} String
 foreign tab_in_address from "./dom.ts" "tabInAddress"
   arity 0
 
 /// The `compiler` of the page's query or hash (`"release"` or `""`).
-compiler_in_address : Unit ->{} String
+compiler_in_address : Unit ->{IO} String
 foreign compiler_in_address from "./dom.ts" "compilerInAddress"
   arity 0
 

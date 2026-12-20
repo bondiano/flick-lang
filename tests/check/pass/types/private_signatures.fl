@@ -5,7 +5,7 @@ module App.PrivateSignatures exposing (run_all, even_pub)
 import Ref
 
 service Log =
-  write : String ->{} Unit
+  write : String -> Unit
 
 type alias Counter = { mut value : Int }
 
@@ -91,7 +91,7 @@ rec {
   let odd_priv n = if n == 0 then false else even_pub (n - 1)
 }
 
-run_all : Ref Int ->{Log} Int
+run_all : Ref Int ->{State, Log} Int
 let run_all cell =
   log_twice "start"
   countdown 2

@@ -38,7 +38,7 @@ let wrong = Ui.button { disabled = "no"; on_click = noop } []
 
 counter : Ref Float -> Ui
 let counter count = Ui.text (show (Ref.get count))
-//                                 ^^^^^^^^^^^^^ FLICK-E001 runtime call
+//                                 ^^^^^^^^^^^^^ FLICK-E001 this expression requires service `State`, but `counter` is pure
 
 no_policy : Ui
 let no_policy = Ui.button { disabled = false; on_click = fun _ -> task { Atom.set saved "x" } } []

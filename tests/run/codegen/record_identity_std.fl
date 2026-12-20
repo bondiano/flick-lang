@@ -32,7 +32,7 @@ let key_tag xs =
   | [(k, _)] -> k.tag
   | _ -> "bad"
 
-check_filter : Unit ->{Host.Console} Unit
+check_filter : Unit ->{Alloc, Host.Console} Unit
 let check_filter () =
   let r1 = { z = 1; a = "hi" }
   let r2 = { a = "hi"; z = 1 }
@@ -71,7 +71,7 @@ let check_filter () =
         ch_rec_strict,
       ))
 
-check_tx_hashmap : Unit ->{Host.Console} Unit
+check_tx_hashmap : Unit ->{Alloc, Host.Console} Unit
 let check_tx_hashmap () =
   let shared = { a = 1 }
   let k1 : CustomKey = { id = 1; tag = "old" }
@@ -180,7 +180,7 @@ let check_dollar_keys () =
     | _ -> (true, true, true, -2, -2)
   Platform.stdout_line ("dollar_keys: " ++ show rec_distinct ++ " | " ++ show json_distinct)
 
-check_gadt : Unit ->{Host.Console, Async} Unit
+check_gadt : Unit ->{State, Host.Console, Async} Unit
 let check_gadt () =
   // Two ShowBox values carrying parameterized Show (List Int) dictionaries
   let b1 = pack [1, 2]
@@ -207,7 +207,7 @@ let check_gadt () =
   Platform.stdout_line
     ("gadt: " ++ show (eq_ok, f_eq, f_strict, deduped, adj, inter, uni, v1 == v2, Ref.get lookups))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   check_filter ()
   check_tx_hashmap ()

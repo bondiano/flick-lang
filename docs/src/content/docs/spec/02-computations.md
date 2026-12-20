@@ -1,6 +1,6 @@
 ---
 title: "Values of computations and their execution"
-source_hash: "22da9cac96c36b0d"
+source_hash: "76328e2a465271bd"
 ---
 
 ## Two different kinds of functions
@@ -62,11 +62,11 @@ The call `Users.get` happens twice. Storing `request` does not make it a cache a
 
 ## Purity, empty rows and the `Alloc ⊆ State ⊆ IO` hierarchy
 
-> **Contract change (`#2275` / ERGO-05):** this specification supersedes the
+> **Contract change (`#2275` / `#2279`):** this specification supersedes the
 > earlier separation between pure arrows `a -> b` and empty-row arrows
 > `a ->{} b`. The formal theorems (T1, T2a, T2b, T3) are mechanized in Lean
-> (`formal/Formal/UnifiedEffects/`). Compiler, standard library, and
-> `flick migrate` rollout follow in `#2279` (`ERGO-06`) and `#2283` (`ERGO-07`).
+> (`formal/Formal/UnifiedEffects/`), and the checker, IR, backends, formatter,
+> and `flick migrate unified-effects` implement this contract.
 
 An arrow whose service and error rows are both empty is the same type as a pure
 arrow:

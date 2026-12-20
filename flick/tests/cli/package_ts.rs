@@ -18,11 +18,11 @@ type Moment
 @ts \"Date\"
 type Stamp
 
-now : Unit ->{} Moment
+now : Unit ->{IO} Moment
 foreign now from \"./clock.mjs\" \"now\"
   arity 0
 
-stamp : Moment ->{} Stamp
+stamp : Moment ->{IO} Stamp
 foreign stamp from \"./clock.mjs\" \"stamp\"
 ";
 
@@ -50,10 +50,10 @@ const MAIN: &str = "module Main exposing (main, today, later)
 
 import Lib.Clock
 
-today : Unit ->{} Lib.Clock.Stamp
+today : Unit ->{IO} Lib.Clock.Stamp
 let today () = Lib.Clock.stamp (Lib.Clock.now ())
 
-later : Unit ->{} Lib.Clock.Moment
+later : Unit ->{IO} Lib.Clock.Moment
 let later = Lib.Clock.now
 
 main : Unit ->{} Unit

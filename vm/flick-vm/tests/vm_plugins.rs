@@ -135,7 +135,7 @@ fn a_host_function_of_another_type_fails_to_link_naming_the_binding() {
             plugin: "vm_fixture".to_owned(),
             binding: "VmFixture.host_greet".to_owned(),
             declared: "Int -> String".to_owned(),
-            program: "String ->{} String".to_owned(),
+            program: "String ->{IO} String".to_owned(),
         }
     );
     assert!(

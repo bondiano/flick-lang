@@ -29,17 +29,17 @@ let fail_status code =
   else
     "ok"
 
-handle_try : Int ->{} String
+handle_try : Int -> String
 let handle_try code =
   try fail_status code with
   | Unprocessable msg | Unauthorized msg | Forbidden msg | NotFound msg -> "err:" ++ msg
 
-handle_catch : Int ->{} String
+handle_catch : Int -> String
 let handle_catch code =
   fail_status code catch
   | Unprocessable msg | Unauthorized msg | Forbidden msg | NotFound msg -> "catch:" ++ msg
 
-handle_mixed_fail : Int ->{} String
+handle_mixed_fail : Int -> String
 let handle_mixed_fail code =
   try fail_status code with
   | Unprocessable msg | Fail.fail (Unauthorized msg) | Forbidden msg | Fail.fail (NotFound msg) ->
@@ -54,7 +54,7 @@ let fail_flag_or_timeout k =
   else
     Fail.fail Timeout
 
-handle_partial : Int ->{} String
+handle_partial : Int -> String
 let handle_partial k =
   try
     fail_flag_or_timeout k catch

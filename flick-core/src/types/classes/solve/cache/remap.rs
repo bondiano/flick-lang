@@ -99,6 +99,7 @@ fn remap_effects(e: &Effects, skolems: &mut Vec<u32>, budget: &mut usize) -> Opt
         sync: e.sync,
         direct: e.direct,
         provides,
+        widened_from_pure: e.widened_from_pure,
         written: e.written.clone(),
     })
 }

@@ -12,7 +12,7 @@ type error Missing = Missing String
 
 service Files =
   open : forall s. String ->{Scope s} File s
-  name : forall s. File s ->{} String
+  name : forall s. File s -> String
 
 pure_count : Int -> Int
 let pure_count n =
@@ -61,7 +61,7 @@ let loop_reads xs =
   limit = limit + 1
   for x <- xs do if x > limit then Platform.stdout_line "\{x}"
 
-try_reads : String ->{} Int
+try_reads : String -> Int
 let try_reads key =
   let mut fallback = 1
   fallback = fallback * 2
@@ -72,7 +72,7 @@ let try_reads key =
   with
   | Missing _ -> fallback
 
-arm_assigns : String ->{} String
+arm_assigns : String -> String
 let arm_assigns key =
   let mut status = "ok"
   try Fail.fail (Missing key) with
@@ -89,7 +89,7 @@ let inside_lambda xs =
     )
     xs
 
-in_try_body : String ->{} Int
+in_try_body : String -> Int
 let in_try_body key =
   let mut status = 0
   try
@@ -98,7 +98,7 @@ let in_try_body key =
   with
   | Missing _ -> status
 
-in_loop : List Int ->{} Int
+in_loop : List Int -> Int
 let in_loop xs =
   let mut total = 0
   for x <- xs do total = total + x

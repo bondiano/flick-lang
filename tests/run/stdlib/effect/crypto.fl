@@ -81,7 +81,7 @@ let checks () =
   with
   | Crypto.CryptoError _ -> line "negative size" "refused" ()
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try provide Crypto.system { checks () } with
   | Crypto.CryptoError message -> line "error" message ()

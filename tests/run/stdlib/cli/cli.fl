@@ -53,7 +53,7 @@ let attempt command args =
   try Cli.run command args with
   | Cli.CliError message -> Platform.stdout_line ("CliError: " ++ message)
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   attempt greet ["Ada"]
   attempt greet ["--loud", "-n", "2", "--color", "green-light", "Bob"]

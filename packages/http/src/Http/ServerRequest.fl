@@ -37,8 +37,8 @@ remote_address : ServerRequest -> Option String
 foreign pure remote_address from "flick:http/HttpServerRequest" "flickRemoteAddress"
 
 /// The cookies of the `Cookie` header.
-cookies : ServerRequest ->{} List (String, Redacted String)
-foreign cookies from "flick:http/HttpServerRequest" "flickCookies"
+cookies : ServerRequest -> List (String, Redacted String)
+foreign pure cookies from "flick:http/HttpServerRequest" "flickCookies"
 
 /// The parameters of the URL's query.
 search_params : ServerRequest -> Http.UrlParams.UrlParams

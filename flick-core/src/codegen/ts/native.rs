@@ -1,6 +1,27 @@
-use super::{Origin, Piece, Projection, TsForm, Type, Vars};
+use std::slice;
+
+use super::{NativeOverrideEnv, Origin, Piece, Projection, TsForm, Type, TypeDef, Vars};
+use crate::syntax::when;
+use crate::types::OverrideSelection;
 
 impl Projection<'_> {
+    /// Whether the JS backend has its own type for `def`: its `@native when …`
+    /// holds where the build selected clauses, so its values are the
+    /// backend's, not its constructors. With `--no-native-overrides` none is.
+    pub(super) fn native_on_js(&self, def: &TypeDef) -> bool {
+        let env = self
+            .natives
+            .unwrap_or_else(|| NativeOverrideEnv::default_js());
+        !env.disable_native_overrides
+            && (def.native.as_deref())
+                .and_then(|c| when::parse(c).ok())
+                .is_some_and(|expr| {
+                    matches!(
+                        env.select(slice::from_ref(&expr)),
+                        OverrideSelection::Selected(0)
+                    )
+                })
+    }
     /// `form`, the TypeScript form `module` gives its type `name`, applied
     /// to `args` on the selected runtime; `None` when the type is not given
     /// all its arguments.

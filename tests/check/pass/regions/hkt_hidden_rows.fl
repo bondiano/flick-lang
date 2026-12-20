@@ -7,7 +7,7 @@ type File (s : Region)
 
 service Fs =
   open : forall s. Unit ->{Scope s} File s
-  read : forall s. File s ->{} String
+  read : forall s. File s -> String
 
 type Thunk a = Thunk (Unit ->{Fs} a)
 

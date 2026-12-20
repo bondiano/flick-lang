@@ -10,7 +10,7 @@ type Box a = Box { value : a }
 type Sink a = Sink (a -> Unit)
 
 service Tick =
-  step : Unit ->{} Int
+  step : Unit -> Int
 
 class Default a =
   default : a
@@ -48,20 +48,20 @@ instance Combine (Unit -> Int) =
 instance Combine (Unit ->{Tick} Int) =
   let combine f g = fun () -> f () + g ()
 
-base_rt : Unit ->{} Int
+base_rt : Unit -> Int
 let base_rt () = 7
 
 tick_rt : Unit ->{Tick} Int
 let tick_rt () = Tick.step ()
 
-run_scoped_default : Unit ->{} Int
+run_scoped_default : Unit -> Int
 let run_scoped_default () = scope s {
   let b : (Box ((Unit -> Int)^{s}))^{s} = default
   match b with
   | Box r -> r.value ()
 }
 
-run_convert_scoped : Unit ->{} Int
+run_convert_scoped : Unit -> Int
 let run_convert_scoped () = scope s {
   f : (Unit -> Int)^{s}
   let f = convert base_rt

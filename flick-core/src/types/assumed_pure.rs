@@ -49,7 +49,8 @@ impl Checker<'_> {
     /// Notes where the stages of a local function bind their parameters.
     pub(super) fn note_local_params(&mut self, at: u32, parts: &LetParts) {
         let lambda = parts.body.and_then(only_lambda);
-        if parts.params.is_empty() && lambda.is_none() {
+        let section_hole = parts.body.and_then(only_section_hole);
+        if parts.params.is_empty() && lambda.is_none() && section_hole.is_none() {
             return;
         }
         let binders = parts
@@ -58,6 +59,7 @@ impl Checker<'_> {
             .copied()
             .chain(lambda.into_iter().flat_map(lambda_params))
             .map(binder)
+            .chain(section_hole.into_iter().map(Some))
             .collect();
         self.cx.local_params.insert(at, binders);
     }
@@ -122,6 +124,28 @@ impl Checker<'_> {
         }
     }
 
+    /// Whether `expected` matches an unannotated local arrow assumed pure on
+    /// application, so a definitely-effectful argument reports `FLICK-T003`
+    /// with the binder note and annotation fix rather than plain `FLICK-E002`.
+    pub(super) fn is_assumed_pure(&self, expected: &Type) -> bool {
+        let plain = super::report::uncaptured(&self.zonk(expected));
+        self.find_assumed_pure(&plain).is_some()
+    }
+
+    fn find_assumed_pure(&self, expected: &Type) -> Option<usize> {
+        let parameter = (self.cx.parameter.as_ref())
+            .filter(|(_, ty)| super::report::uncaptured(&self.zonk(ty)) == *expected);
+        if let Some((binder, _)) = parameter {
+            // Every use of this parameter can point to the same binding.
+            self.cx
+                .assumed_pure
+                .iter()
+                .position(|assumption| assumption.at == *binder)
+        } else {
+            self.arrow_without_parameter(expected)
+        }
+    }
+
     /// When `expected`, a pure arrow taken for a local, met the runtime
     /// function `actual`: the `FLICK-T003` just reported at `span` says so at
     /// the local's binder and offers to annotate it.
@@ -149,18 +173,7 @@ impl Checker<'_> {
         {
             return;
         }
-        let parameter = (self.cx.parameter.as_ref())
-            .filter(|(_, ty)| super::report::uncaptured(&self.zonk(ty)) == *expected);
-        let found = if let Some((binder, _)) = parameter {
-            // Every use of this parameter can point to the same binding.
-            self.cx
-                .assumed_pure
-                .iter()
-                .position(|assumption| assumption.at == *binder)
-        } else {
-            self.arrow_without_parameter(expected)
-        };
-        let Some(index) = found else {
+        let Some(index) = self.find_assumed_pure(expected) else {
             return;
         };
         let assumption = &mut self.cx.assumed_pure[index];
@@ -182,8 +195,9 @@ impl Checker<'_> {
         let note =
             format!("`{name}` has no type written, so applying it took it for a pure function");
         let mut last = last.with_related(binder, note);
-        // A let header takes its parameter's type in the signature (T005).
-        if !self.root.is_some_and(|root| let_parameter(root, at)) {
+        // A let header takes its parameter's type in the signature (T005), and
+        // an anonymous section hole `_` cannot take an inline type annotation.
+        if name != "_" && !self.root.is_some_and(|root| let_parameter(root, at)) {
             last = last.with_fix(|| {
                 let shown = self.show_written(actual);
                 (
@@ -221,6 +235,26 @@ fn only_lambda(body: &Node) -> Option<&Node> {
     let mut statements = body.nodes();
     let node = unparen(statements.next()?);
     (node.kind == K::FunExpr && statements.next().is_none()).then_some(node)
+}
+
+/// A function body consisting of a single-parameter anonymous section (`(_ ())`),
+/// returning the start offset of its first hole (`_` or `_1`).
+fn only_section_hole(body: &Node) -> Option<u32> {
+    let mut statements = body.nodes();
+    let node = unparen(statements.next()?);
+    if node.kind != K::SectionExpr || statements.next().is_some() {
+        return None;
+    }
+    let mut stack = vec![node];
+    while let Some(cur) = stack.pop() {
+        if matches!(cur.kind, K::HoleExpr | K::PlaceholderExpr) {
+            return Some(cur.range().0);
+        }
+        for child in cur.nodes().collect::<Vec<_>>().into_iter().rev() {
+            stack.push(child);
+        }
+    }
+    None
 }
 
 /// The parameters of a lambda and of each lambda it immediately returns.

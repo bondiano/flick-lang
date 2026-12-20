@@ -230,13 +230,13 @@ import Ref
 
 refined type Positive = Int where fun n -> n > 0
 
-take_flag : Ref Bool ->{} Bool
+take_flag : Ref Bool ->{State} Bool
 let take_flag flag =
   let previous = Ref.get flag
   Ref.set flag (not previous)
   previous
 
-claim : Ref Bool -> Int ->{} Option Positive
+claim : Ref Bool -> Int ->{State} Option Positive
 let claim flag n =
   if take_flag flag then
     if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
@@ -263,7 +263,7 @@ let take_flag flag =
   Ref.set flag (not previous)
   previous
 
-claim : Ref Bool -> Int ->{} Option Positive
+claim : Ref Bool -> Int ->{State} Option Positive
 let claim flag n =
   if take_flag flag then
     if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
@@ -285,7 +285,7 @@ import Ref
 
 refined type Positive = Int where fun n -> n > 0
 
-type alias FlagCheck = Ref Bool ->{} Bool
+type alias FlagCheck = Ref Bool ->{State} Bool
 
 take_flag : FlagCheck
 let take_flag flag =
@@ -293,7 +293,7 @@ let take_flag flag =
   Ref.set flag (not previous)
   previous
 
-claim : Ref Bool -> Int ->{} Option Positive
+claim : Ref Bool -> Int ->{State} Option Positive
 let claim flag n =
   if take_flag flag then
     if not (take_flag flag) || n > 0 then Some (Positive.prove n) else None
@@ -315,7 +315,7 @@ import Ref
 
 refined type Positive = Int where fun n -> n > 0
 
-take_flag : Ref Bool ->{} Bool
+take_flag : Ref Bool ->{State} Bool
 let take_flag flag =
   let previous = Ref.get flag
   Ref.set flag (not previous)
@@ -324,7 +324,7 @@ let take_flag flag =
 is_even : Int -> Bool
 let is_even n = n % 2 == 0
 
-bound_once : Ref Bool -> Int ->{} Option Positive
+bound_once : Ref Bool -> Int ->{State} Option Positive
 let bound_once flag n =
   let b = take_flag flag
   if b then

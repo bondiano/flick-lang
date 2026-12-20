@@ -16,7 +16,7 @@ let report scores = for {
 } do
   Platform.stdout_line (name ++ " " ++ show score)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   for x <- [1, 2, 3] do Platform.stdout_line ("item " ++ show x)
   report [("ada", 3), ("bob", 1), ("cy", 2)]

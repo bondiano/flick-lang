@@ -90,7 +90,7 @@ let reports () =
   say ("first_success_of []: " ++ RawCause.describe (Failure.inspect (failure_of none_left)))
 
 /// The cause each message is logged with, as a logger made by `make` gets it.
-logged : Unit ->{Host.Console, Async} Unit
+logged : Unit ->{IO, Host.Console, Async} Unit
 let logged () =
   let seen = Ref.make []
   let collect = {
@@ -119,7 +119,7 @@ let logged () =
   say ("structured: " ++ show (Ref.get texts))
 
 /// Handlers in the forms the first case does not take.
-handlers : Unit ->{Host.Console} Unit
+handlers : Unit ->{IO, Host.Console} Unit
 let handlers () =
   let replaced : Exit {Boom} String =
     Effect.exit
@@ -175,7 +175,7 @@ let collections () =
   say ("for_each: " ++ show (Effect.for_each Effect.Sequential (+ 1) xs))
   say ("replicate_effect: " ++ show (Effect.replicate_effect (Effect.Bounded 2) 3 (task { 7 })))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   pretty ()
   reports ()

@@ -15,18 +15,19 @@ module App.Main exposing (main)
 import Duration
 import Effect
 import Host
+import Ref
 
 type IntList = Nil | Cons Int IntList
 
 type error BadItem = BadItem Int
 
 effect Abort =
-  abort bail : forall a. String ->{} a
+  abort bail : forall a. String -> a
 
 effect Step =
-  control step : Int ->{} Int
+  control step : Int -> Int
 
-build : Int -> IntList ->{} IntList
+build : Int -> IntList -> IntList
 let rec build n acc =
   if n <= 0 then acc else build (n - 1) (Cons n acc)
 
@@ -38,7 +39,7 @@ let rec map_fallible xs =
       if h == 3 then Fail.fail (BadItem h)
       else Cons (h * 10) (map_fallible t)
 
-map_defect : IntList ->{} IntList
+map_defect : IntList -> IntList
 let rec map_defect xs =
   match xs with
   | Nil -> Nil
@@ -62,7 +63,7 @@ let rec map_control xs =
       let v = Step.step h
       Cons v (map_control t)
 
-sum : IntList -> Int ->{} Int
+sum : IntList -> Int -> Int
 let rec sum xs acc =
   match xs with
   | Nil -> acc
@@ -74,7 +75,7 @@ let nap ms =
   | Ok d -> Effect.sleep d
   | Err _ -> ()
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   let r_err =
     try
@@ -110,11 +111,12 @@ let main () =
     | Abort.bail msg -> "aborted:" ++ msg
   Host.raw_stdout_line r_abort
 
+  let n4 = Ref.get (Ref.make 4)
   let r_ctrl_ok =
     try
       scope {
         Scope.add_finalizer (task { Host.raw_stdout_line "fin-ctrl-ok" })
-        let ys = map_control (build 4 Nil)
+        let ys = map_control (build n4 Nil)
         "ctrl-sum:" ++ show (sum ys 0)
       }
     with

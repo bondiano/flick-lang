@@ -335,8 +335,8 @@ fn a_program_s_go_mod_requires_the_modules_of_its_packages() {
 fn what_the_target_cannot_run_yet_is_reported() {
     let errors = compile(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\
-         now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
-         main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n",
+         now : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n\
+         main : Unit ->{IO, Host.Console} Unit\nlet main () = Platform.stdout_line (show (now ()))\n",
     );
     assert_eq!(
         errors.iter().map(|error| error.code).collect::<Vec<_>>(),
@@ -350,7 +350,7 @@ fn what_the_target_cannot_run_yet_is_reported() {
 fn unreachable_foreigns_do_not_reject_a_supported_entry() {
     let errors = compile(
         "module App exposing (main)\n\nimport Host\nimport Platform\n\
-         now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
+         now : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n\
          main : Unit ->{Host.Console} Unit\nlet main () = Platform.stdout_line \"hi\"\n",
     );
     assert_eq!(errors, []);

@@ -71,20 +71,20 @@ foreign pure c_non_alpha_make from "./libc_abi_fixture" "c_non_alpha_make"
 c_non_alpha_score : NonAlpha -> Float
 foreign pure c_non_alpha_score from "./libc_abi_fixture" "c_non_alpha_score"
 
-c_counter_new : Int ->{} Counter
+c_counter_new : Int ->{IO} Counter
 foreign c_counter_new from "./libc_abi_fixture" "c_counter_new"
 
-c_counter_add : Counter -> Int ->{} Int
+c_counter_add : Counter -> Int ->{IO} Int
 foreign c_counter_add from "./libc_abi_fixture" "c_counter_add"
 
-c_counter_finalizer_runs : Unit ->{} Int
+c_counter_finalizer_runs : Unit ->{IO} Int
 foreign c_counter_finalizer_runs from "./libc_abi_fixture" "c_counter_finalizer_runs"
   arity 0
 
-c_fold_range : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{} Int
+c_fold_range : Int -> Int -> Int -> FuncRef (Int -> Int -> Int) ->{IO} Int
 foreign c_fold_range from "./libc_abi_fixture" "c_fold_range"
 
-compute_summary : Unit ->{Async} String
+compute_summary : Unit ->{IO, Async} String
 let compute_summary () =
   let sum = c_add_i32 19 23
   let greet = Option.with_default "none" (c_greeting true)
@@ -99,7 +99,7 @@ let compute_summary () =
   let folded = c_fold_range 1 4 0 (fun acc x -> acc + x)
   show sum ++ ":" ++ greet ++ ":" ++ show dot ++ ":" ++ show na ++ ":" ++ show counted ++ ":" ++ show fin_runs ++ ":" ++ show folded
 
-main : Unit ->{Async, Host.Console} Unit
+main : Unit ->{IO, Async, Host.Console} Unit
 let main () =
   Platform.stdout_line (compute_summary ())
 "#;

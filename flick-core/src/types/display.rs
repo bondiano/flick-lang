@@ -317,6 +317,7 @@ impl Printer<'_, '_> {
         }
         match effects {
             None => out.push_str(" -> "),
+            Some(e) if is_empty(&e.services) && is_empty(&e.errors) => out.push_str(" -> "),
             Some(e) => {
                 out.push_str(" ->{");
                 if !is_empty(&e.services) {

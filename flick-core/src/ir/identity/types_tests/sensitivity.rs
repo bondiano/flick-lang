@@ -134,6 +134,7 @@ fn distinguishes_effects_services_errors_sync_direct_and_provides() {
         sync: false,
         direct: false,
         provides: None,
+        widened_from_pure: None,
         written: Effects::new(Type::empty_row(), Type::empty_row()).written,
     };
     let wrap = |eff: Effects| Type::Fun {
@@ -250,7 +251,13 @@ fn distinguishes_higher_rank_scopes_and_argument_order() {
 
 #[test]
 fn distinguishes_stages_constraint_order_and_gadt_type_eq() {
-    let eff = Effects::new(Type::empty_row(), Type::empty_row());
+    let eff = Effects::new(
+        Type::Row(Row::closed(vec![(
+            Elem::named("App.Db"),
+            Type::con("App", "Db"),
+        )])),
+        Type::empty_row(),
+    );
     let pure_then_rt = Type::pure_fun(
         int_ty(),
         Type::Fun {

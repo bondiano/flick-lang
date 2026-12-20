@@ -6,7 +6,7 @@ import Cause
 import LogLevel
 
 /// The level `Effect.log` writes at.
-current_log_level : Unit ->{} LogLevel.LogLevel
+current_log_level : Unit ->{IO} LogLevel.LogLevel
 foreign effect current_log_level from "flick:References" "flickCurrentLogLevel"
   arity 0
 
@@ -30,17 +30,17 @@ foreign effect with_unhandled_log_level from "flick:References" "flickWithUnhand
   retention call
 
 /// The annotations log messages of the current task get, as text.
-current_log_annotations : Unit ->{} List (String, String)
+current_log_annotations : Unit ->{IO} List (String, String)
 foreign effect current_log_annotations from "flick:References" "flickCurrentLogAnnotations"
   arity 0
 
 /// The labels of the log spans around the current task, innermost first.
-current_log_spans : Unit ->{} List String
+current_log_spans : Unit ->{IO} List String
 foreign effect current_log_spans from "flick:References" "flickCurrentLogSpans"
   arity 0
 
 /// The stack frame of the traced function the current task runs in.
-current_stack_frame : Unit ->{} Option Cause.StackFrame
+current_stack_frame : Unit ->{IO} Option Cause.StackFrame
 foreign effect current_stack_frame from "flick:References" "flickCurrentStackFrame"
   arity 0
 
@@ -64,6 +64,6 @@ foreign effect with_tracer_timing from "flick:References" "flickWithTracerTiming
   retention call
 
 /// The annotations the spans of the current task get, as text.
-span_annotations : Unit ->{} List (String, String)
+span_annotations : Unit ->{IO} List (String, String)
 foreign effect span_annotations from "flick:References" "flickTracerSpanAnnotations"
   arity 0

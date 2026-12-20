@@ -31,6 +31,7 @@ mod scopes;
 mod solve;
 mod unfold;
 
+pub(in crate::types) use live::{add_live, merge as merge_live};
 pub use live::{has_live, strip_live};
 pub use outlives::Outlives;
 pub use provided::Provide;
@@ -217,10 +218,11 @@ impl DerefMut for DeferredHold {
 
 /// The types whose values hold nothing of their arguments: a witness
 /// describes values of its type, holding none of them.
-pub(super) const HOLD_NOTHING: [Lang; 6] = [
+pub(super) const HOLD_NOTHING: [Lang; 7] = [
     Lang::Layer,
     Lang::ServiceTag,
     Lang::ServiceImpl,
+    Lang::ServiceImplIn,
     Lang::Schema,
     Lang::Url,
     Lang::Form,

@@ -139,6 +139,7 @@ pub struct Checker<'d> {
     /// Fresh open tails added when widening a closed row that fixed a type
     /// variable under subsumption; closed to `none` when settled.
     widened_rows: Vec<Row>,
+    widened_pure_stages: BTreeSet<(u32, u32)>,
     /// Rows before normalization merges overlapping named instances.
     row_instances: Vec<(Row, row_facts::Givens)>,
     solving_row_upper: bool,
@@ -225,6 +226,7 @@ impl<'d> Checker<'d> {
             pending: Vec::new(),
             calls: Vec::new(),
             widened_rows: Vec::new(),
+            widened_pure_stages: BTreeSet::new(),
             row_instances: Vec::new(),
             solving_row_upper: false,
             structural: Vec::new(),
@@ -272,7 +274,7 @@ impl<'d> Checker<'d> {
         self.tyvars.truncate(tyvars);
         checked?;
         self.finish()?;
-        if self.stage != Stage::Pure {
+        if self.zonk_stage_collapsed(&self.stage.clone()) != Stage::Pure {
             return error(
                 "Module",
                 format!("the initialization is not pure: {}", self.stage),
@@ -294,7 +296,7 @@ impl<'d> Checker<'d> {
         self.stage = Stage::Pure;
         let t = self.infer(e)?;
         self.finish()?;
-        let stage = self.zonk_stage(&self.stage.clone());
+        let stage = self.zonk_stage_collapsed(&self.stage.clone());
         Ok((self.zonk(&t), stage))
     }
 

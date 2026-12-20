@@ -171,9 +171,9 @@ const route =
       // each request makes its own service: concurrent requests do not share it
       const serve = (): Effect.Effect<unknown, unknown, unknown> =>
         auth === null
-          ? handler(decoded.success)
+          ? valueOf(handler(decoded.success))
           : Effect.flatMap(valueOf(auth.check(decoded.success)), (impl) =>
-              Effect.provideService(handler(decoded.success), auth.tag, impl),
+              Effect.provideService(valueOf(handler(decoded.success)), auth.tag, impl),
             );
       const run = Effect.andThen(Effect.all(hooks, { discard: true }), serve);
       return yield* Effect.matchEffect(Effect.provideContext(run, context), {

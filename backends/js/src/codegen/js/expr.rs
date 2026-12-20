@@ -307,7 +307,7 @@ impl<'d> Gen<'_, 'd> {
     }
 
     fn try_expr(&mut self, body: &Expr, arms: &[Arm]) -> Js<'d> {
-        if !self.generator && !self.sync {
+        if arms.is_empty() && !self.generator && !self.sync {
             return self.expr(body);
         }
         if self.kernel && !self.generator {

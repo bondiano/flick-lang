@@ -8,7 +8,7 @@ type Slot a
 empty : Unit -> Slot a
 foreign pure empty from "./slot.js" "empty"
 
-put : Slot a -> a ->{} Unit
+put : Slot a -> a ->{State} Unit
 foreign put from "./slot.js" "put"
 
 let anything = empty ()
@@ -25,14 +25,14 @@ per_call : Unit -> Slot a
 let per_call () = empty ()
 
 // a local cell is not generalized: its uses decide its one type
-poke : Unit ->{} Unit
+poke : Unit ->{State} Unit
 let poke () =
   let slot = empty ()
   put slot 1
   put slot "one"
 //         ^^^^^ FLICK-T003 expected `Int`, found `String`
 
-poke_annotated : Unit ->{} Unit
+poke_annotated : Unit ->{State} Unit
 let poke_annotated () =
   let annotated : forall a. Slot (Option a) = empty ()
 //                                            ^^^^^^^^ FLICK-T072 this value has the type `Slot (Option a)` for every type

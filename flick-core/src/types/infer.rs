@@ -32,6 +32,7 @@ pub type Body<'b, 'c> = dyn FnMut(&mut Checker<'c>, &Stages, Option<Type>) -> Ty
 /// What [`Checker::function_typed`] keeps across the call of a body.
 struct OpenFunction {
     saved: bool,
+    perf_mark: usize,
     owner_mark: usize,
     mark: usize,
     givens: usize,
@@ -286,6 +287,7 @@ impl<'c> Checker<'c> {
         self.record_givens(self.span(node), &givens);
         self.classes.givens.extend(givens);
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let (holds, held) = (self.cx.regions.holds.len(), self.cx.regions.held.len());
         self.check(node, &body);
         if self.names_top_level(node) {
@@ -294,8 +296,10 @@ impl<'c> Checker<'c> {
             self.cx.regions.holds.truncate(holds);
             self.cx.regions.held.truncate(held);
         }
-        let runtime = mem::replace(&mut self.cx.runtime, saved);
-        self.cx.runtime |= runtime;
+        let raw_runtime = mem::replace(&mut self.cx.runtime, saved);
+        self.cx.runtime |= raw_runtime;
+        let performed = self.cx.performed[perf_mark..].to_vec();
+        let runtime = self.has_impure_effects(&performed);
         self.classes.givens.truncate(mark);
         self.store.level -= 1;
         let span = self.span(node);
@@ -431,21 +435,34 @@ impl<'c> Checker<'c> {
     ) -> Type {
         let row = self.store.zonk_row(row);
         let actual = if let Some(captures) = self.whnf_captured(expected).1 {
-            let row = super::ty::Row {
+            let hidden = self.hidden_qualifier(expected);
+            let checked_row = super::ty::Row {
                 entries: row
                     .entries
-                    .into_iter()
-                    .map(|(n, t)| (n, self.data_field(&t, &captures)))
+                    .iter()
+                    .map(|(n, t)| {
+                        let field = if let Some(ref hidden) = hidden
+                            && self.is_callable(t)
+                            && !matches!(
+                                self.qualified_head(t),
+                                Type::Captured { .. } | Type::Bounded { .. }
+                            ) {
+                            self.place_qualifiers(&Self::qualify_hidden(t.clone(), hidden.clone()))
+                        } else {
+                            self.data_field(t, &captures)
+                        };
+                        (n.clone(), field)
+                    })
                     .collect(),
-                tail: row.tail,
-                optional: row.optional,
+                tail: row.tail.clone(),
+                optional: row.optional.clone(),
                 ..super::ty::Row::default()
             };
             // each field holds within the bound where it is checked; the
             // literal is compared with those fields, as the value's own
             // record shows its fields bare
-            let actual = self.record(node, Some(&row));
-            self.expect(&actual, &Type::Record(row), self.span(node));
+            let actual = self.record(node, Some(&checked_row));
+            self.expect(&actual, &Type::Record(checked_row), self.span(node));
             actual
         } else {
             let actual = self.record(node, Some(&row));
@@ -784,6 +801,7 @@ impl<'c> Checker<'c> {
         node: &Node,
     ) -> Box<OpenFunction> {
         let saved = mem::take(&mut self.cx.runtime);
+        let perf_mark = self.cx.performed.len();
         let mark = self.cx.locals.len();
         let givens = self.classes.givens.len();
         let uses = self.uses_mark();
@@ -871,9 +889,23 @@ impl<'c> Checker<'c> {
         }
         let inferred = last.is_none();
         let mut stage = match last {
-            Some(effects) => self.body_stage(effects.as_deref(), node, expected),
+            Some(ref effects) => self.body_stage(effects.as_deref(), node, expected),
             None => self.open_stage(),
         };
+        if matches!(last, Some(None)) {
+            let mut held = super::ty::Norm::default();
+            for (param_ty, _) in &stages {
+                let mut reached = self.parameter_captures(param_ty);
+                reached.entries.retain(|(_, atom)| {
+                    matches!(
+                        self.atom_kind(atom, &[]),
+                        Some(super::kinds::Kind::Region | super::kinds::Kind::CaptureRow)
+                    )
+                });
+                super::regions::merge_live(&mut held, reached);
+            }
+            stage.services = super::regions::add_live(&stage.services, held);
+        }
         stage.storage.infer = inferred;
         self.loan_stage(node, &mut stage);
         if let Some(provide_base) = self.cx.regions.immediate_provide.take() {
@@ -888,6 +920,7 @@ impl<'c> Checker<'c> {
         let outer = mem::replace(&mut self.cx.stage, stage);
         Box::new(OpenFunction {
             saved,
+            perf_mark,
             owner_mark,
             mark,
             givens,
@@ -916,6 +949,7 @@ impl<'c> Checker<'c> {
     fn close_function(&mut self, open: Box<OpenFunction>, result: Type, node: &Node) -> Type {
         let OpenFunction {
             saved,
+            perf_mark,
             owner_mark,
             mark,
             givens,
@@ -930,9 +964,21 @@ impl<'c> Checker<'c> {
             returns,
             outer,
         } = *open;
-        let inner = mem::replace(&mut self.cx.stage, outer);
-        if inner.storage.at_once && inner.pure.is_some() && !inner.storage.bound.is_empty() {
-            self.typing.storage_at_once.insert(node.range());
+        let mut inner = mem::replace(&mut self.cx.stage, outer);
+        if inner.pure.is_some() {
+            if inner.storage.at_once {
+                self.typing.storage_at_once.insert(node.range());
+            } else if !inner.storage.pending_at_once.is_empty() {
+                let pending = mem::take(&mut inner.storage.pending_at_once);
+                self.typing
+                    .pending_widened_at_once
+                    .push((node.range(), pending));
+            }
+        } else if inner.runtime
+            && let Some((_, Some(eff))) = stages.last()
+            && let Some(id) = eff.widened_from_pure
+        {
+            self.cx.forced_runtime.push(id);
         }
         self.typing.owner_stack.truncate(owner_mark);
         if inferred_result && self.unify(&returns, &result).is_err() {
@@ -979,6 +1025,7 @@ impl<'c> Checker<'c> {
         self.cx.locals.truncate(mark);
         self.classes.givens.truncate(givens);
         self.cx.runtime = saved;
+        self.cx.performed.truncate(perf_mark);
         self.end_reader(&result, span);
         let result = self.curry(stages, closures, unknown.as_ref(), result, span);
         let result = if wrap_once {
@@ -1000,11 +1047,22 @@ impl<'c> Checker<'c> {
         result: Type,
         span: source::Span,
     ) -> Type {
+        let key = super::typing::range(span);
         let modes = stages
             .iter()
-            .map(|(_, e)| super::ty::stage_of(e.as_deref()))
+            .enumerate()
+            .map(|(idx, (_, e))| {
+                if let Some(eff) = e.as_deref()
+                    && eff.widened_from_pure.is_some()
+                {
+                    self.typing
+                        .pending_widened_stages
+                        .push((key, idx, eff.clone()));
+                }
+                super::ty::stage_of(e.as_deref())
+            })
             .collect();
-        self.typing.stages.insert(super::typing::range(span), modes);
+        self.typing.stages.insert(key, modes);
         let mut ty = result;
         for (i, ((param, effects), (held, expected))) in
             stages.into_iter().zip(closures).enumerate().rev()

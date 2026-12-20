@@ -21,7 +21,7 @@ type error Flaky = Flaky Int
 /// Lines in the order they were noted.
 type alias Log = Ref (List String)
 
-note : Log -> String ->{} Unit
+note : Log -> String ->{State} Unit
 let note log text = Ref.set log (Ref.get log ++ [text])
 
 ms : Float -> Duration.Duration
@@ -39,7 +39,7 @@ let duration_label r =
   | Ok v -> Duration.format v
   | Err _ -> "err"
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 /// The defect of a failure, or what it holds instead.
@@ -50,7 +50,7 @@ let defect_of f =
   | Err rest -> "no defect " ++ show (Cause.has_fails rest)
 
 /// Fails with `Flaky n` on the first `failures` runs, counting them.
-flaky : Ref Int -> Int -> Eff none {Flaky} Int
+flaky : Ref Int -> Int -> Eff {State} {Flaky} Int
 let flaky runs failures = task {
   Ref.set runs (Ref.get runs + 1)
   let n = Ref.get runs
@@ -58,14 +58,14 @@ let flaky runs failures = task {
 }
 
 /// How many times a task runs, repeated by `schedule`.
-count : Schedule.Schedule none none Unit o ->{Async} Int
+count : Schedule.Schedule none none Unit o ->{State, Async} Int
 let count schedule =
   let runs = Ref.make 0
   let _ = Effect.repeat schedule (task { Ref.update runs (+ 1) })
   Ref.get runs
 
 /// The outputs of the first steps of `schedule`, without its delays.
-outputs : Schedule.Schedule none none Int Duration.Duration ->{Async} List String
+outputs : Schedule.Schedule none none Int Duration.Duration ->{State, Async} List String
 let outputs schedule =
   let seen = Ref.make []
   let traced = Schedule.tap (fun m -> Ref.update seen (++ [Duration.format m.output])) schedule

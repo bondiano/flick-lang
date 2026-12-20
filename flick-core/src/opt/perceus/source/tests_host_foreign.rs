@@ -9,7 +9,7 @@ use crate::ir::{ForeignMode, memory, tests::lower_text};
 fn host_foreign_bindings_lower_to_non_c_foreign_calls_on_vm() {
     let text = r#"module Game.Score exposing (apply_turn, pure_sum, async_bonus)
 
-turn_bonus : { score : Int; points : Int } ->{} Int
+turn_bonus : { score : Int; points : Int } ->{IO} Int
 foreign turn_bonus from "host" "bonus"
 
 pure_bonus : Int -> Int
@@ -18,7 +18,7 @@ foreign pure pure_bonus from "host" "pure_bonus"
 wait_bonus : Int ->{Async} Int
 foreign wait_bonus from "host:game" "wait_bonus"
 
-apply_turn : { score : Int; points : Int } ->{} Int
+apply_turn : { score : Int; points : Int } ->{IO} Int
 let apply_turn turn = turn.score + turn.points + turn_bonus turn
 
 pure_sum : Int -> Int

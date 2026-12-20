@@ -40,7 +40,7 @@ type error AppError = AppError { message : String; details : Option String }
 
 service Users =
   get : UserId ->{; NotFound} User
-  list : Unit ->{} List User
+  list : Unit -> List User
 
 class Show a =
   show : a -> String
@@ -75,7 +75,7 @@ hypot : Float -> Float -> Float
 foreign pure hypot from global "Math.hypot"
   arity 2
 
-now : Unit ->{} Float
+now : Unit -> Float
 foreign now from global "Date.now"
   arity 0
 
@@ -85,7 +85,7 @@ foreign read_text from "./fs.js" "readText"
   catch FsError.from_js
   cancel signal
 
-push : Array a -> a ->{} Unit
+push : Array a -> a -> Unit
 foreign push from "./array.js" "push"
   this
   arity 1
@@ -124,9 +124,9 @@ component counter (props : { start : Float }) =
   ui { text (show (Atom.get count)) }
 
 effect Emit a =
-  control emit : a ->{} Unit
-  abort stop : forall b. Unit ->{} b
-  tail : Unit ->{} a
+  control emit : a -> Unit
+  abort stop : forall b. Unit -> b
+  tail : Unit -> a
 
 proof right_identity (v : Option a)
 where equal (flat_map pure v) v =

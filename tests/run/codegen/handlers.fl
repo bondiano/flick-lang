@@ -6,10 +6,10 @@ import Host
 import Platform
 
 effect Ask =
-  ask : Unit ->{} Int
+  ask : Unit -> Int
 
 effect Throw =
-  abort throw : forall b. String ->{} b
+  abort throw : forall b. String -> b
 
 type error Oops = Oops String
 
@@ -19,7 +19,7 @@ let asked () = Ask.ask () + 1
 checked : Int ->{Throw} Int
 let checked n = if n < 0 then Throw.throw "negative" else n * 2
 
-attempt : (Unit ->{Throw} Int) ->{} String
+attempt : (Unit ->{Throw} Int) -> String
 let attempt body =
   try show (body ()) with
   | Throw.throw message -> "thrown: " ++ message

@@ -33,6 +33,9 @@ impl Lower<'_> {
         let lift = first
             .then(|| self.typing.lifts.get(&key).cloned())
             .flatten();
+        let data_lift = first
+            .then(|| self.typing.data_lifts.get(&key).cloned())
+            .flatten();
         let coercion = first
             .then(|| self.typing.coercions.get(&key).cloned())
             .flatten();
@@ -49,6 +52,10 @@ impl Lower<'_> {
         if let Some(lift) = lift {
             let lifted_ty = expr.ty.as_ref().map(|t| apply_lift_type(t, &lift));
             expr = Expr::with_ty(ExprKind::Lift(Box::new(expr), lift), span, lifted_ty);
+        }
+        if let Some(data_lift) = data_lift {
+            let target = self.ir_data_lift_target(key);
+            expr = self.apply_data_lift(expr, &data_lift, span, target);
         }
         if let Some(coercion) = coercion {
             let target = self.ir_coercion_target(key);

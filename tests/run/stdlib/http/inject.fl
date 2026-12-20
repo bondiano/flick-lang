@@ -34,11 +34,11 @@ type alias Notes = {
 
 type alias Handler = ServerRequest ->{Async; Http.ServerError.HttpServerError} ServerResponse
 
-post_note : HttpApi.Request Unit Unit Unit Note ->{} Note
+post_note : HttpApi.Request Unit Unit Unit Note -> Note
 let post_note request = { text = "posted " ++ request.payload.text }
 
 /// The server's router: the API under `/api`.
-app : Unit ->{} Handler
+app : Unit ->{Alloc} Handler
 let app () =
   let api = HttpApi.api "Notes" |> HttpApi.add_group Notes.api |> HttpApi.Mount.under "/api"
   let handlers = {
@@ -63,7 +63,7 @@ let post server base text =
   try (HttpApi.Inject.call server base Notes.endpoints.post request).text with
   | HttpApi.ClientError e -> "client error " ++ show e.status
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () =
   server : Handler
   let server = app ()

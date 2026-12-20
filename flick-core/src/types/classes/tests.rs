@@ -22,7 +22,7 @@ use crate::iface::{self, Interface};
 use crate::resolve::{self, Module};
 use crate::source::SourceMap;
 use crate::syntax;
-use crate::types::{Limits, Options, Thresholds, Watched, builtins, check_with_evidence};
+use crate::types::{Limits, Options, Thresholds, Watched, builtins, run as check_types};
 
 /// Checks `modules` in order, each seeing the interfaces of those before;
 /// returns the diagnostics and dictionaries of the last one.
@@ -60,8 +60,8 @@ fn check_all(modules: &[(&str, &str)]) -> (Vec<Diagnostic>, Vec<Dict>) {
             native_overrides: None,
             plugin_attributes: &[],
         };
-        let (more, evidence) =
-            check_with_evidence(&module, &imported, builtins(), options, &mut interface);
+        let (more, typing, evidence) =
+            check_types(&module, &imported, builtins(), options, &mut interface);
         diagnostics.extend(more);
         diagnostics.retain(|d| !d.unnecessary());
         if index + 1 < modules.len() {
@@ -71,7 +71,27 @@ fn check_all(modules: &[(&str, &str)]) -> (Vec<Diagnostic>, Vec<Dict>) {
             assert_eq!(decoded, interface);
             done.insert((*name).to_owned(), decoded);
         }
-        last = (diagnostics, evidence.into_iter().map(|(_, d)| d).collect());
+        let unwrap = |d: Dict| -> Dict {
+            let mut cur = d;
+            while let Dict::Instance {
+                name: ref n,
+                ref args,
+                ..
+            } = cur
+                && let Some(c) = typing.dict_coercions.iter().find(|c| c.name == *n)
+            {
+                cur = if c.context.len() == 1 && args.len() == 1 {
+                    args[0].clone()
+                } else {
+                    c.source_dict.clone()
+                };
+            }
+            cur
+        };
+        last = (
+            diagnostics,
+            evidence.into_iter().map(|(_, d)| unwrap(d)).collect(),
+        );
     }
     last
 }

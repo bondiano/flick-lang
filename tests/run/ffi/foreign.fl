@@ -19,12 +19,12 @@ type error FsError = FsError String
 type error HttpError = HttpError String
 
 service Http =
-  get : String ->{} String
+  get : String -> String
 
 from_js : JsValue -> FsError
 let from_js value = FsError "the file system failed"
 
-counted : Float ->{} Float
+counted : Float ->{IO} Float
 foreign effect counted from "./bindings.mjs" "counted"
 
 later : Float ->{Async} Float
@@ -38,14 +38,14 @@ fail_async : String ->{Async; FsError} Unit
 foreign fail_async from "./bindings.mjs" "reject"
   catch from_js
 
-log : String ->{} Unit
+log : String ->{IO} Unit
 foreign log from "./bindings.mjs" "log"
 
 hypot : Float -> Float -> Float
 foreign pure hypot from global "Math.hypot"
   arity 2
 
-now_millis : Unit ->{} Float
+now_millis : Unit ->{IO} Float
 foreign now_millis from global "Date.now"
   arity 0
 
@@ -93,13 +93,13 @@ same_callback : (forall v. String^v -> String)^c -> (forall v. String^v -> Strin
 foreign pure same_callback from "./bindings.mjs" "sameCallback"
   retention call
 
-twice : (Float ->{} Float) ->{} Float
+twice : (Float ->{IO} Float) ->{IO} Float
 foreign effect twice from "./bindings.mjs" "twice"
 
 await_both : Js.PromiseCallback Float Float ->{Async} Float
 foreign await_both from "./bindings.mjs" "awaitBoth"
 
-sync_outcome : Unit ->{} String
+sync_outcome : Unit -> String
 let sync_outcome () =
   try
     fail_sync "boom"
@@ -115,14 +115,14 @@ let async_outcome () =
   with
   | FsError reason -> "async: " ++ reason
 
-user_name : Layer none none {Http} ->{} String
+user_name : Layer none none {Http} -> String
 let user_name http =
   let user =
     try provide http { fetch_user (UserId 7) } with
     | HttpError reason -> { id = 0; name = reason }
   user.name
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   let request = task { counted 21 }
   let same = identity request

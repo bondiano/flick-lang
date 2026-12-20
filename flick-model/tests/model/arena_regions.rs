@@ -286,7 +286,11 @@ fn arena_get_preserves_the_use_qualifier_of_a_captured_callback() {
     let signature = |result| {
         Scheme::new(
             vec![("s".into(), Kind::Region), ("t".into(), Kind::Region)],
-            Type::fun(view.clone(), runtime(), result),
+            Type::fun(
+                view.clone(),
+                Stage::Runtime(Row::state(), Row::none()),
+                result,
+            ),
         )
     };
     let read = Term::lam("view", get(var("view")));

@@ -9,16 +9,16 @@ import Tx
 type TxPriorityQueue a
 
 /// A new empty queue.
-empty : Ord a => Unit ->{} TxPriorityQueue a
+empty : Ord a => Unit ->{Alloc} TxPriorityQueue a
 foreign effect empty from "flick:TxPriorityQueue" "flickEmpty"
   arity 0
 
 /// A new queue of the elements of the list.
-from_iterable : Ord a => List a ->{} TxPriorityQueue a
+from_iterable : Ord a => List a ->{Alloc} TxPriorityQueue a
 foreign effect from_iterable from "flick:TxPriorityQueue" "flickFromIterable"
 
 /// A new queue of the elements, as `from_iterable`.
-make : Ord a => List a ->{} TxPriorityQueue a
+make : Ord a => List a ->{Alloc} TxPriorityQueue a
 foreign effect make from "flick:TxPriorityQueue" "flickMake"
 
 /// The number of elements.

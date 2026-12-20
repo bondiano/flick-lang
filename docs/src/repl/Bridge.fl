@@ -67,11 +67,11 @@ highlight_value : String -> List SyntaxToken
 foreign pure highlight_value from "./bridge.ts" "highlightValue"
   arity 1
 
-is_highlighting_ready : Unit ->{} Bool
+is_highlighting_ready : Unit ->{IO} Bool
 foreign is_highlighting_ready from "./bridge.ts" "isHighlightingReady"
   arity 0
 
-configuration : Unit ->{} Configuration
+configuration : Unit ->{IO} Configuration
 foreign configuration from "./bridge.ts" "configuration"
   arity 0
 
@@ -90,35 +90,35 @@ foreign mount_cell_editor from "./bridge.ts" "mountCellEditor"
   arity 3
   catch JsError.from_js
 
-unmount_cell_editor : Unit ->{} Unit
+unmount_cell_editor : Unit ->{IO} Unit
 foreign unmount_cell_editor from "./bridge.ts" "unmountCellEditor"
   arity 0
 
-cell_editor_text : Unit ->{} String
+cell_editor_text : Unit ->{IO} String
 foreign cell_editor_text from "./bridge.ts" "cellEditorText"
   arity 0
 
-editor_text : Unit ->{} String
+editor_text : Unit ->{IO} String
 foreign editor_text from "./bridge.ts" "editorText"
   arity 0
 
-set_editor_text : String ->{} Unit
+set_editor_text : String ->{IO} Unit
 foreign set_editor_text from "./bridge.ts" "setEditorText"
   arity 1
 
-use_guest_editor : Bool -> String ->{} Unit
+use_guest_editor : Bool -> String ->{IO} Unit
 foreign use_guest_editor from "./bridge.ts" "useGuestEditor"
   arity 2
 
-focus_editor : Unit ->{} Bool
+focus_editor : Unit ->{IO} Bool
 foreign focus_editor from "./bridge.ts" "focusEditor"
   arity 0
 
-scroll_transcript : Unit ->{} Unit
+scroll_transcript : Unit ->{IO} Unit
 foreign scroll_transcript from "./bridge.ts" "scrollTranscript"
   arity 0
 
-scroll_to_element : String ->{} Unit
+scroll_to_element : String ->{IO} Unit
 foreign scroll_to_element from "./bridge.ts" "scrollToElement"
   arity 1
 
@@ -127,7 +127,7 @@ foreign copy_text from "./bridge.ts" "copyText"
   arity 1
   catch JsError.from_js
 
-take_live_streams : Unit ->{} { stdout : String; stderr : String }
+take_live_streams : Unit ->{IO} { stdout : String; stderr : String }
 foreign take_live_streams from "./bridge.ts" "takeLiveStreams"
   arity 0
 
@@ -142,7 +142,7 @@ foreign debug_command from "./bridge.ts" "debugCommand"
   catch JsError.from_js
 
 /// Where a debugger stop paused a phrase, `Module.fn:42`, or `""`.
-debug_location : Unit ->{} String
+debug_location : Unit ->{IO} String
 foreign debug_location from "./bridge.ts" "debugLocation"
   arity 0
 

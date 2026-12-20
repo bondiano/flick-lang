@@ -82,7 +82,14 @@ impl Checker<'_> {
                         .map_or_else(|| value.clone(), |c| self.data_field(&value, c));
                 }
                 // errors are `abort`: a stage that is no `for` clause takes them, through its row
-                if self.cx.stage.pure.is_some() || self.cx.stage.only_sync.is_some() {
+                if self.cx.stage.only_sync.is_some()
+                    || (self.cx.stage.pure.is_some()
+                        && !self.cx.stage.in_result
+                        && super::effects::sealed::is_empty_effect_row(
+                            &self.store,
+                            &self.cx.stage.errors,
+                        ))
+                {
                     self.error(
                         codes::E001,
                         span,

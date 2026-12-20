@@ -10,7 +10,7 @@ import Events
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
 report : Failure e ->{} Unit
@@ -25,14 +25,14 @@ let finalizer_exit _ w = Scope.add_finalizer_exit w
 effect_finalizer : Fiber.Owner s -> (Option RawCause ->{} Unit)^c ->{Scope s} Unit
 let effect_finalizer _ w = Effect.add_finalizer w
 
-release : Fiber.Owner s -> (Raw ->{} Unit)^c ->{Scope s} Unit
+release : Fiber.Owner s -> (Raw ->{IO} Unit)^c ->{Scope s, IO} Unit
 let release _ r = ignore (Resource.acquire_release (task { make_conn "x" }) r)
 
 channel_queue :
   Fiber.Owner s -> (Channel.Channel none none Unit Float Unit none Unit)^c ->{Scope s} Unit
 let channel_queue _ ch = ignore (Channel.to_queue { capacity = None; strategy = None } ch)
 
-listener : Fiber.Owner s -> (a -> Eff none none Unit)^c ->{} Events.Listener s a
+listener : Fiber.Owner s -> (a -> Eff none none Unit)^c ->{State} Events.Listener s a
 let listener owner h = Events.listen owner (Events.queue 8) report h
 
 managed : Fiber.Owner s -> (Eff none none Float)^c ->{Scope s} Unit

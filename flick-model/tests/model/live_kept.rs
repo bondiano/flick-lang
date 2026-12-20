@@ -136,7 +136,7 @@ fn a_child_qualified_by_a_younger_region_is_rejected() {
 /// rejected with `FLICK-G003`; if it outlives the owner, it is accepted.
 #[test]
 fn a_called_rank2_parameter_keeps_its_qualifier_in_a_child() {
-    let runtime = || Stage::Runtime(Row::none(), Row::none());
+    let runtime = || Stage::Runtime(Row::io(), Row::none());
     let rank2_1 = |q: &str| {
         let body = Type::fun(Type::Var(Var::Named("a".into())), runtime(), unit());
         Type::Captured(

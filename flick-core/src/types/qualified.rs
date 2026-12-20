@@ -144,7 +144,7 @@ impl Checker<'_> {
         if no_constructor {
             let path = format!("{qualifier}.{name}");
             if let super::env::Found::Entity(e) = self.env.find_type(&path)
-                && let Some(tag) = self.service_tag(&path)
+                && let Some(tag) = self.service_tag(&path, span)
             {
                 self.record_name(span, Ref::ServiceTag(format!("{}.{}", e.module, e.name)));
                 return tag;

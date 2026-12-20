@@ -16,9 +16,9 @@ import Ref
 type error Boot = Boot String
 
 type alias Connection = {
-  release : Unit ->{} Unit
+  release : Unit ->{Prelude.State} Unit
   initialize : Unit ->{; Boot} Unit
-  fetch : String ->{} String
+  fetch : String -> String
 }
 
 service Db =
@@ -36,7 +36,7 @@ initial : State
 let initial = { attempts = 0; next = 0; active = 0; peak = 0; closed = [] }
 
 // Mode 1 fails acquisition; mode 2 fails initialization after acquisition.
-live : Int -> Ref State -> Layer none none {Db}
+live : Int -> Ref State -> Layer {Prelude.State} none {Db}
 let live mode state =
   Layer.succeed Db {
     acquire = fun () ->
@@ -60,11 +60,11 @@ let live mode state =
 acquire : Unit ->{Db; Boot} Connection
 let acquire () = Db.acquire ()
 
-release : Connection ->{} Unit
+release : Connection ->{Prelude.State} Unit
 let release connection = connection.release ()
 
 initialize : Connection ->{; Boot} Unit
 let initialize connection = connection.initialize ()
 
-fetch : Connection -> String ->{} String
+fetch : Connection -> String -> String
 let fetch connection key = connection.fetch key

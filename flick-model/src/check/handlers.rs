@@ -301,7 +301,8 @@ impl Checker<'_> {
                 self.sum(&r, services)?,
                 self.sum(&e, errors)?,
             ))),
-            bound => Ok(bound),
+            Some(Stage::Pure) => Ok(Some(Stage::Runtime(services.clone(), errors.clone()))),
+            None => Ok(None),
         }
     }
 

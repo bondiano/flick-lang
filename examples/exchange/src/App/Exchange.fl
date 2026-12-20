@@ -10,11 +10,11 @@ import Ref
 
 service Exchange =
   submit : String ->{; Malformed} List Event
-  book : Unit ->{} Book
+  book : Unit -> Book
 
 /// The exchange over the book in `book`, which it leaves there after each
 /// command.
-layer : Ref Book -> Layer none none {Exchange}
+layer : Ref Book -> Layer {State} none {Exchange}
 let layer book =
   Layer.succeed Exchange {
     submit = fun line ->

@@ -29,7 +29,7 @@ let sum xs =
   }
   total
 
-recover : Unit ->{} (Int, Int)
+recover : Unit -> (Int, Int)
 let recover () =
   let mut value = 0
   let recovered =

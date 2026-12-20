@@ -23,7 +23,7 @@ let settings orders traders =
   else
     ({ orders; traders })
 
-run_command : Cli.Command {Host.Console, Async} {AppError}
+run_command : Cli.Command {State, Host.Console, Async} {AppError}
 let run_command = cli "run" {
   description "Run a session and print what the book did"
   /// How many commands the traders send
@@ -36,7 +36,7 @@ let run_command = cli "run" {
     for line <- View.report session tally book do Platform.stdout_line line
 }
 
-watch_command : Cli.Command {Host.Console, Async} {AppError}
+watch_command : Cli.Command {State, Host.Console, Async} {AppError}
 let watch_command = cli "watch" {
   description "Run a session and redraw the book as it fills"
   /// How many commands the traders send
@@ -61,14 +61,14 @@ let watch_command = cli "watch" {
     Platform.stdout_write (View.frame session orders tally book)
 }
 
-command : Cli.Command {Host.Console, Async} {AppError}
+command : Cli.Command {State, Host.Console, Async} {AppError}
 let command = cli "exchange" {
   description "A limit order book that traders fill at once"
   subcommand run_command
   subcommand watch_command
 }
 
-main : Unit ->{Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Environment, Host.Arguments, Host.Console, Async; AppError} Unit
 let main () =
   try Cli.run_version "0.1.0" command (Platform.args ()) with
   | Cli.CliError message -> App.fail message

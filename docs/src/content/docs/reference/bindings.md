@@ -209,11 +209,11 @@ of a known service can still be generalized.
 ```flick
 import Ref
 
-make_empty : forall a. Unit ->{} Ref (Option a)
+make_empty : forall a. Unit ->{Alloc} Ref (Option a)
 let make_empty () =
   Ref.make None
 
-fresh_cell : forall a. Eff none none (Ref (Option a))
+fresh_cell : forall a. Eff {Alloc} none (Ref (Option a))
 let fresh_cell =
   task { Ref.make None }
 ```

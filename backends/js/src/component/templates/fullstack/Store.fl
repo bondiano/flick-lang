@@ -7,11 +7,11 @@ import App.Todo exposing (Todo)
 import Ref
 
 service Store =
-  all : Unit ->{} List Todo
-  add : String ->{} Todo
+  all : Unit -> List Todo
+  add : String -> Todo
 
 /// A store that forgets everything when the server stops.
-memory : Unit ->{} Store.Impl
+memory : Unit ->{Alloc} ServiceImplIn {State} {Store}
 let memory () =
   let todos = Ref.make []
   {

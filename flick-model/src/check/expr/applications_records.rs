@@ -243,10 +243,17 @@ impl Checker<'_> {
                 self.unify(&m, &Type::Record(open))?;
                 Ok(t)
             }
-            Type::Impl(r) => {
+            Type::Impl(ri, r) => {
                 let s = self.service(&r)?;
                 let args = self.zonk_row(&r).elems[&s].clone();
-                let op = self.decls.operation(&s, l).map(|op| at_args(op, &args));
+                let ri = self.zonk_row(&ri);
+                let op = self.decls.operation(&s, l).map(|op| {
+                    let mut op = at_args(op, &args);
+                    if !ri.is_none() {
+                        op.body = super::dicts::add_ambient_to_last_arrow(&op.body, &ri);
+                    }
+                    op
+                });
                 match op {
                     Some(op) => Ok(self.instantiate(&op)),
                     None => error("Field", format!("`{}` has no operation `{l}`", s.name)),

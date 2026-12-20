@@ -15,7 +15,7 @@ type error Unauthorized = Unauthorized
 
 /// Who calls.
 service Session =
-  user : Unit ->{} String
+  user : Unit -> String
 
 session : String -> Session.Impl
 let session name = { user = fun () -> name }

@@ -16,7 +16,7 @@ service Users =
   get : UserId ->{; NotFound} User
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 load_view : UserId ->{Users, Log; NotFound} UserView
 let load_view id =

@@ -10,19 +10,19 @@ type alias Leaf = { id : Int; mut count : Int }
 type alias Counter = { id : Int; mut count : Int; deeper : Owned Leaf }
 type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
 
-make_holder : Int ->{} Owned Holder
+make_holder : Int ->{Alloc} Owned Holder
 let make_holder n =
   let leaf : Owned Leaf = { id = n + 2; count = 0 }
   let counter : Owned Counter = { id = n + 1; count = 0; deeper = leaf }
   { tag = n; seen = 0; inner = counter }
 
-make_leaf : Int ->{} Owned Leaf
+make_leaf : Int ->{Alloc} Owned Leaf
 let make_leaf n = { id = n; count = 0 }
 
 hundreds : Local s Leaf ->{mut s} Int
 let hundreds leaf = leaf.count * 100
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let h = make_holder 1
   let d = make_leaf 5

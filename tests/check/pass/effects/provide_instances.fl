@@ -4,10 +4,10 @@
 module App.ProvideInstances exposing (..)
 
 service Store a =
-  get : Unit ->{} a
+  get : Unit -> a
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 ints : Layer none none {Store Int}
 let ints = Layer.succeed Store { get = fun () -> 42 }

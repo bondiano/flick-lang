@@ -94,6 +94,7 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
                     sync: e.sync,
                     direct: e.direct,
                     provides: e.provides.as_ref().map(|p| transform_type(p, map, mode)),
+                    widened_from_pure: e.widened_from_pure,
                     written: e.written.clone(),
                 })
             }),

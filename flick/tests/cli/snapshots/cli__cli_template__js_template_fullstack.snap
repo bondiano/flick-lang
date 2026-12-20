@@ -1,5 +1,6 @@
 ---
 source: flick/tests/cli/cli_template.rs
+assertion_line: 64
 expression: tree
 ---
 === .gitignore ===
@@ -149,7 +150,7 @@ import Server
 
 /// Who calls: what `Server.authenticated` makes of a call's cookie.
 service Session =
-  user : Unit ->{} String
+  user : Unit -> String
 
 /// Every todo: anyone may read them.
 list : Unit ->{Server.Server, Store} List Todo
@@ -193,7 +194,7 @@ let check headers =
       Fail.fail Server.Unauthorized
   | None -> Fail.fail Server.Unauthorized
 
-main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Environment, Host.Console, Async; AppError} Unit
 let main () =
   let port = Option.with_default 3000 (Option.bind String.to_number (Platform.env "PORT"))
   let store = Layer.succeed App.Store.Store (App.Store.memory ())
@@ -229,11 +230,11 @@ import App.Todo exposing (Todo)
 import Ref
 
 service Store =
-  all : Unit ->{} List Todo
-  add : String ->{} Todo
+  all : Unit -> List Todo
+  add : String -> Todo
 
 /// A store that forgets everything when the server stops.
-memory : Unit ->{} Store.Impl
+memory : Unit ->{Alloc} ServiceImplIn {State} {Store}
 let memory () =
   let todos = Ref.make []
   {
@@ -313,7 +314,7 @@ let page =
     Ui.render list_view todos,
   ]
 
-main : Unit ->{Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 let main () =
   match Ui.Dom.container "app" with
   | None -> App.fail "the page has no #app"

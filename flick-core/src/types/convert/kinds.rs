@@ -17,7 +17,13 @@ pub fn is_type(kind: K) -> bool {
     ((K::NameType..=K::CaptureType).contains(&kind) || is_index_expression(kind))
         && !matches!(
             kind,
-            K::EffectAnnot | K::Row | K::RowTail | K::RowSpread | K::RowOmit | K::RecordTypeField
+            K::EffectAnnot
+                | K::Row
+                | K::RowTail
+                | K::RowSpread
+                | K::RowOmit
+                | K::LocalRow
+                | K::RecordTypeField
         )
 }
 

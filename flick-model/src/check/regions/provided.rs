@@ -17,6 +17,7 @@ use super::super::{Check, Checker, error};
 use super::ProvidedNeed;
 use super::{live_service, scope_service};
 use crate::syntax::{Name, Path};
+use crate::types::unified::SealedEffect;
 use crate::types::{PROVIDED, Row, Stage, Type, Var, provided};
 
 /// The key of `{Provided {S} ϱ}`: the service, or `~ρ` for a rigid tail.
@@ -45,6 +46,7 @@ impl Checker<'_> {
             .filter(|s| {
                 **s != scope_service()
                     && **s != Path::new("Prelude", "Async")
+                    && SealedEffect::from_path(s).is_none()
                     && **s != live_service()
                     && **s != provided()
                     && &*s.module != PROVIDED

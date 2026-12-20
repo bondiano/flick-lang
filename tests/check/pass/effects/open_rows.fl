@@ -4,13 +4,13 @@
 module App.OpenRows exposing (..)
 
 service Log =
-  line : String ->{} Unit
+  line : String -> Unit
 
 service Primary =
-  query : String ->{} Float
+  query : String -> Float
 
 service Replica =
-  query : String ->{} Float
+  query : String -> Float
 
 type error Missing = Missing String
 
@@ -37,7 +37,7 @@ let recover t =
   | Missing _ -> 0.0
 
 /// of a computation that cannot raise it too,
-safe : Eff none none Float ->{} Float
+safe : Eff none none Float -> Float
 let safe t = recover t
 
 /// and out of a row nothing is known of.

@@ -65,7 +65,7 @@ let sealed path =
   let hidden = scope { Sealed (FileSystem.open_scoped path) }
   ()
 
-outer_cell : Path ->{FileSystem; OpenError} Unit
+outer_cell : Path ->{FileSystem, State; OpenError} Unit
 let outer_cell path =
   let cell = Ref.make None
   scope {
@@ -73,7 +73,7 @@ let outer_cell path =
     Ref.set cell (Some file)
   }
 
-outer_callback : Path ->{FileSystem; OpenError} Unit
+outer_callback : Path ->{FileSystem, State; OpenError} Unit
 let outer_callback path =
   let cell = Ref.make (task { "" })
   scope {
@@ -104,7 +104,7 @@ no_owner : Path ->{FileSystem; OpenError} Unit
 let no_owner path = ignore (FileSystem.open_scoped path)
 
 // a cell made empty in a scope and written there still cannot leave it
-empty_cell_out : Path ->{FileSystem; OpenError} Unit
+empty_cell_out : Path ->{FileSystem, State; OpenError} Unit
 let empty_cell_out path =
   let out = scope inner {
     let cell = Ref.make None

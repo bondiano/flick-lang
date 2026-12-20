@@ -120,7 +120,7 @@ fn a_record_through_a_generic_call_refuses() {
 #[test]
 fn the_foreign_boundary_refuses() {
     let main = format!(
-        "{MAIN}\nfetch : Unit ->{{}} User\nforeign fetch from global \"fetchUser\"\n  arity 0\n"
+        "{MAIN}\nfetch : Unit ->{{IO}} User\nforeign fetch from global \"fetchUser\"\n  arity 0\n"
     );
     refused(
         &main,

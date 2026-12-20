@@ -1,14 +1,14 @@
 //! Expressions and statements. A Go expression is returned; statements it
 //! needs go into the current statement list before it.
 
-use flick_pretty::{Document, docvec};
+use flick_pretty::docvec;
 
 use super::arith::Native;
 use super::decide::ArmOut;
 use super::go_type::{GoType, Typed, Want};
 use super::layout::{Code, call, if_else, statement};
 use super::{Gen, names};
-use flick_ir::{Arm, BinOp, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
+use flick_ir::{Arm, EnumLit, Expr, ExprKind, Lift, Lit, Stage};
 
 /// A literal as Go: numbers typed as the runtime holds them.
 pub(super) fn literal(lit: &Lit) -> String {
@@ -51,12 +51,26 @@ pub(super) fn enum_literal(literal: &EnumLit) -> String {
 /// is expected, or the result of a task.
 pub(super) fn lift(how: &Lift) -> String {
     match how {
-        Lift::Stage { from, to, result } => format!(
-            "flickrt.LiftStage({}, {}, {})",
-            *from != Stage::Pure,
-            *to != Stage::Pure,
-            result.as_deref().map_or_else(|| "nil".to_owned(), lift)
-        ),
+        Lift::Stage {
+            param,
+            from,
+            to,
+            result,
+        } => match param.as_deref() {
+            Some(param) => format!(
+                "flickrt.LiftStageParam({}, {}, {}, {})",
+                lift(param),
+                *from != Stage::Pure,
+                *to != Stage::Pure,
+                result.as_deref().map_or_else(|| "nil".to_owned(), lift)
+            ),
+            None => format!(
+                "flickrt.LiftStage({}, {}, {})",
+                *from != Stage::Pure,
+                *to != Stage::Pure,
+                result.as_deref().map_or_else(|| "nil".to_owned(), lift)
+            ),
+        },
         Lift::Eff(inner) => format!("flickrt.LiftEff({})", lift(inner)),
     }
 }
@@ -111,6 +125,16 @@ impl<'a> Gen<'a> {
         let raw = match &e.kind {
             ExprKind::Block(stmts, result) => {
                 return self.eval_block_expr(e, stmts, result, want);
+            }
+            ExprKind::Storage(storage)
+                if matches!(
+                    storage.op,
+                    flick_ir::StorageOp::Region { .. }
+                        | flick_ir::StorageOp::RegionParam { .. }
+                        | flick_ir::StorageOp::AtOnce
+                ) =>
+            {
+                return self.storage_scoped_typed(storage, want);
             }
             ExprKind::If(cond, then, other) => return self.if_expr(e, cond, then, other, want),
             ExprKind::Match(scrutinee, arms) => return self.match_expr(e, scrutinee, arms, want),
@@ -217,6 +241,9 @@ impl<'a> Gen<'a> {
                 call(self.a, "flickrt.DictOf", self.entries(fields, values)).into()
             }
             ExprKind::Ignore(inner) => {
+                if inner.span != e.span {
+                    self.line(inner.span);
+                }
                 self.discard(inner);
                 self.unit()
             }
@@ -244,8 +271,10 @@ impl<'a> Gen<'a> {
             } => self.operation(service, name, stages),
             ExprKind::ServiceTag(key) => self.code(&names::string(key)),
             ExprKind::Label(label) => self.code(&names::string(label)),
-            // outside effectful code nothing can fail with a typed error
-            ExprKind::Handle(h) if h.is_try() && self.fiber.is_none() => self.expr(&h.body),
+            // a `try` with no error arms outside effectful code just runs its body
+            ExprKind::Handle(h) if h.is_try() && h.errors.is_empty() && self.fiber.is_none() => {
+                self.expr(&h.body)
+            }
             ExprKind::Handle(h) if h.is_try() => self.try_expr(&h.body, &h.errors),
             ExprKind::Await(task) => {
                 let t = self.expr(task);
@@ -362,57 +391,5 @@ impl<'a> Gen<'a> {
             code: self.code(r),
             ty: r_ty,
         }
-    }
-
-    /// Emits `e` in tail position: its value is returned.
-    pub(super) fn tail_expr(&mut self, e: &Expr) {
-        if self.try_exit_tail_session(e) || self.try_exit_tail_list_append(e) {
-            return;
-        }
-        match &e.kind {
-            ExprKind::Block(stmts, result) => {
-                self.tail_block_expr(e, stmts, result);
-            }
-            ExprKind::If(cond, then, other) => {
-                let test = self.expr_bool(cond).doc;
-                let saved_funcs = self.local_funcs.clone();
-                let (then, ()) = self.block(|g| g.tail_expr(then));
-                self.local_funcs = saved_funcs.clone();
-                let (other, ()) = self.block(|g| g.tail_expr(other));
-                self.local_funcs = saved_funcs;
-                self.emit(if_else(self.a, test, then, other));
-            }
-            ExprKind::Match(scrutinee, arms) => {
-                if self.specialized && self.try_schema_json_match_tail(scrutinee, arms) {
-                    return;
-                }
-                let s = self.expr_typed(scrutinee);
-                let s = self.spill_typed(s);
-                self.arms(s.code.doc, s.ty.as_ref(), arms, &ArmOut::Return);
-            }
-            ExprKind::Binary(op @ (BinOp::And | BinOp::Or), lhs, rhs) if self.jumps_in(rhs) => {
-                self.tail_logic(*op, lhs, rhs);
-            }
-            _ if self.jump(e) => {}
-            _ => {
-                self.line(e.span);
-                let ret = self.returns.clone();
-                let v = self.expr_into(e, ret.as_ref());
-                self.emit(docvec![self.a, "return ", v]);
-            }
-        }
-    }
-
-    /// Each label, then its value, as one item of a list.
-    pub(super) fn entries(
-        &self,
-        fields: &[(String, Expr)],
-        values: Vec<Code<'a>>,
-    ) -> Vec<Document<'a>> {
-        fields
-            .iter()
-            .zip(values)
-            .map(|((label, _), v)| docvec![self.a, self.string(label), ", ", v])
-            .collect()
     }
 }

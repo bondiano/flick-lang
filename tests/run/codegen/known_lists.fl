@@ -48,7 +48,7 @@ let counted x = List.length [x, note "e" 5]
 first : Int ->{Host.Console} Option Int
 let first x = List.head [note "f" 6, x]
 
-thrown : Int ->{} String
+thrown : Int -> String
 let thrown x =
   try show (List.get 0 [x, boom "late"]) with
   | Boom label -> "boom " ++ label

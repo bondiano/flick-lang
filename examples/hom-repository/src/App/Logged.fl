@@ -14,5 +14,5 @@ let get key =
   Log.info "get \{key}"
   Base.get key
 
-layer : Layer {Driver.Db} {Driver.Boot} {Repo}
+layer : Layer {State, Driver.Db} {Driver.Boot} {Repo}
 let layer = Base.layer

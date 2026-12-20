@@ -5,7 +5,7 @@ import Host
 import Platform
 import Ref
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   let cell = Ref.make 1
   Ref.set cell 2

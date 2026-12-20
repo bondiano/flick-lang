@@ -348,14 +348,15 @@ impl Checker<'_> {
         self.rows_settled(ty, &kind, node)
     }
 
-    /// `a -> b`, `a ->{r; e} b`.
+    /// `a -> b`, `a ->{r; e} b`. Under unified effects (`#2275`/`#2279`),
+    /// empty rows (`a ->{} b`, `a ->{none; none} b`) canonicalize to `a -> b`.
     fn arrow(&mut self, node: &Node, children: &[&Node], free: Free) -> Type {
         let effect_node = children.iter().find(|c| c.kind == K::EffectAnnot).copied();
-        let (param_name, param) = self.parameter(children[0], effect_node.is_some(), free);
-        let effects = effect_node.map(|e| Box::new(self.effects(e, free)));
+        let effects = effect_node.and_then(|e| self.arrow_effects(e, free));
+        let (param_name, param) = self.parameter(children[0], effects.is_some(), free);
         let result = children.iter().skip(1).find(|c| is_type(c.kind));
         let result = match result {
-            Some(r) if effects.is_none() && self.spaced_effect_arrow(node, r) => Type::Error,
+            Some(r) if effect_node.is_none() && self.spaced_effect_arrow(node, r) => Type::Error,
             Some(r) => self.ty(r, &Kind::Type, free),
             None => Type::Error,
         };

@@ -105,12 +105,12 @@ suite "berry and combinators" {
 
   test "ChoiceT over Eff stays cold until run_choice_t awaits lifted effects" {
     let log = Ref.make []
-    step : String -> Eff none none String
+    step : String -> Eff {State} none String
     let step tag = task {
       Ref.update log (++ [tag])
       tag
     }
-    workflow : Covariant.ChoiceT Choices (Eff none none) String
+    workflow : Covariant.ChoiceT Choices (Eff {State} none) String
     let workflow = do {
       prefix <- lift (step "init")
       picked <- choose (Choices "a" ["b"])

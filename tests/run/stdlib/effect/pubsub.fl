@@ -10,7 +10,7 @@ import NonEmpty
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-hubs : Unit ->{Host.Console, Async} Unit
+hubs : Unit ->{State, Host.Console, Async} Unit
 let hubs () =
   let hub : PubSub.PubSub String = PubSub.bounded { capacity = 4; replay = None }
   let got = scope s {
@@ -52,5 +52,5 @@ let hubs () =
   PubSub.await_shutdown closing
   say ("shutdown: " ++ show (before, PubSub.is_shutdown closing))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () = hubs ()

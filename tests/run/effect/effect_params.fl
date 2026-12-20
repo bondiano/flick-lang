@@ -5,7 +5,7 @@ import Host
 import Platform
 
 effect Ask a =
-  ask : Unit ->{} a
+  ask : Unit -> a
 
 type error Missing a = Missing a
 

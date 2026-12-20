@@ -9,7 +9,7 @@ import Tx
 type TxReentrantLock
 
 /// A new lock, not held.
-make : Unit ->{} TxReentrantLock
+make : Unit ->{Alloc} TxReentrantLock
 foreign effect make from "flick:TxReentrantLock" "make"
   arity 0
 

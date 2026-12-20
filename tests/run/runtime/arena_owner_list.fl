@@ -4,12 +4,12 @@ import Arena
 import Host
 import Platform
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 layer : Layer none none {Read}
 let layer = Layer.succeed Read { read = fun () -> "unused" }
-acquire : Unit ->{Scope s} Arena.Value s String
+acquire : Unit ->{Alloc, Scope s} Arena.Value s String
 let acquire () = Arena.alloc (Arena.make ()) "owned"
-callbacks : List (Unit ->{Read, Scope s} Arena.Value s String)
+callbacks : List (Unit ->{Alloc, Read, Scope s} Arena.Value s String)
 let callbacks = [acquire]
 
 module Box exposing (Box, make, get) =
@@ -19,7 +19,7 @@ module Box exposing (Box, make, get) =
   get : Box a -> a
   let get (Box value) = value
 
-acquire_read : Unit ->{Read, Scope s} Arena.Value s String
+acquire_read : Unit ->{Alloc, Read, Scope s} Arena.Value s String
 let acquire_read () = acquire ()
 
 under_box : Box.Box (Unit ->{Read | r; e} a) ->{r; e} a
@@ -30,7 +30,7 @@ let under_list callbacks =
   match callbacks with
   | [] -> None
   | [body, ..._] -> Some (Layer.run layer body)
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () = scope {
   match under_list callbacks with
   | None -> Platform.stdout_line "missing"

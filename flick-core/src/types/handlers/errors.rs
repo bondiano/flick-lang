@@ -51,10 +51,8 @@ impl Checker<'_> {
             let every = self.store.fresh_error_row();
             let errors = Type::app(Type::lang(Lang::Errors), every.clone());
             let (_, guarded, span) = self.arm(arm, &errors, ty);
-            if self.cx.stage.pure.is_none() {
-                self.sites.push(Site::Expected(errors, Written::default()));
-                self.sub_row(raised, &every, self.sites.len() - 1, span, true);
-            }
+            self.sites.push(Site::Expected(errors, Written::default()));
+            self.sub_row(raised, &every, self.sites.len() - 1, span, true);
             caught.all |= !guarded;
             return;
         }
@@ -225,13 +223,11 @@ impl Checker<'_> {
         }
         self.cx.locals.truncate(mark);
 
-        if self.cx.stage.pure.is_none() {
-            for (every, span) in catch_all_rows {
-                let errors_ty = Type::app(Type::lang(Lang::Errors), every.clone());
-                self.sites
-                    .push(Site::Expected(errors_ty, Written::default()));
-                self.sub_row(raised, &every, self.sites.len() - 1, span, true);
-            }
+        for (every, span) in catch_all_rows {
+            let errors_ty = Type::app(Type::lang(Lang::Errors), every.clone());
+            self.sites
+                .push(Site::Expected(errors_ty, Written::default()));
+            self.sub_row(raised, &every, self.sites.len() - 1, span, true);
         }
 
         // Validate each alternative, check intra-arm and cross-arm redundancy,

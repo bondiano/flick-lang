@@ -13,18 +13,18 @@ type alias WithLease = { lease : Lease; mut count : Int }
 type alias WithOwnedChild = { child : Owned Child; mut count : Int }
 
 // 1. Copying a non-duplicable payload (linear, affine, or exclusive Owned child) is rejected.
-copy_linear_slot : Owned WithTicket ->{} (Owned WithTicket, Owned WithTicket)
+copy_linear_slot : Owned WithTicket ->{Alloc} (Owned WithTicket, Owned WithTicket)
 let copy_linear_slot orig =
   let copy = { ...orig; count = 2 }
 //                ^^^^ FLICK-T109
   (orig, copy)
 
-copy_affine_slot : Owned WithLease ->{} Owned WithLease
+copy_affine_slot : Owned WithLease ->{Alloc} Owned WithLease
 let copy_affine_slot orig =
   { ...orig; count = 2 }
 //     ^^^^ FLICK-T109
 
-copy_exclusive_child : Owned WithOwnedChild ->{} Owned WithOwnedChild
+copy_exclusive_child : Owned WithOwnedChild ->{Alloc} Owned WithOwnedChild
 let copy_exclusive_child orig =
   { ...orig; count = 2 }
 //     ^^^^ FLICK-T109
@@ -56,7 +56,7 @@ let open_storage_spread a =
   { ...a; count = 2 }
 //     ^ FLICK-T003
 
-cross_owner_spread : Local s Counter ->{mut s} Owned Counter
+cross_owner_spread : Local s Counter ->{mut s, Alloc} Owned Counter
 let cross_owner_spread a =
   { ...a; count = 2 }
 //^^^^^^^^^^^^^^^^^^^ FLICK-T003
@@ -76,7 +76,7 @@ let pure_local_spread orig =
 consume_owned : Owned Counter -> Unit
 let consume_owned _ = ()
 
-spread_after_move : Owned Counter ->{} Owned Counter
+spread_after_move : Owned Counter ->{Alloc} Owned Counter
 let spread_after_move orig =
   consume_owned orig
   { ...orig; count = 2 }

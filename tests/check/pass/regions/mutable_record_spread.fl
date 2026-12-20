@@ -29,7 +29,7 @@ let spread_local_inferred start = mut s {
 }
 
 // Owned storage spread borrows `orig` (keeping it live) and allocates fresh `Owned`.
-spread_owned : Unit ->{} (Int, Int, Int)
+spread_owned : Unit ->{State} (Int, Int, Int)
 let spread_owned () =
   let orig : Owned Counter = { name = "owned"; count = 1 }
   let copy = { ...orig; count = 2 }
@@ -40,7 +40,7 @@ let spread_owned () =
   (orig.count, copy.count, clone.count)
 
 // Confined mutable record spread allocates fresh top-level slots and shares nested child.
-spread_confined : Unit ->{} (Int, Int, Int)
+spread_confined : Unit ->{State} (Int, Int, Int)
 let spread_confined () =
   let child : Child = { value = 7 }
   let orig : ConfinedParent = { count = 1; child }
@@ -58,14 +58,14 @@ let spread_mixed_local n = mut s {
   (orig.count, overridden_atomic.count)
 }
 
-spread_mixed_owned : Unit ->{} (String, Int, Int)
+spread_mixed_owned : Unit ->{State} (String, Int, Int)
 let spread_mixed_owned () =
   let orig : Owned Mixed = { name = "m"; count = 1; ticks = 4 }
   let copy = { ...orig; count = 2 }
   (copy.name, orig.count, copy.count)
 
 // Overriding a `!Dup` slot avoids copying it, so the spread is legal.
-override_linear_slot : Owned HeldTicket -> Ticket ->{} (Owned HeldTicket, Owned HeldTicket)
+override_linear_slot : Owned HeldTicket -> Ticket ->{Alloc} (Owned HeldTicket, Owned HeldTicket)
 let override_linear_slot orig replacement =
   let copy = { ...orig; ticket = replacement }
   (orig, copy)

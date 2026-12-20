@@ -566,7 +566,7 @@ mount :
   forall c r.
   Ui.Dom.Container ->
   (Failure none ->{r; none} Unit)^c ->
-  Ui^c ->{Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
+  Ui^c ->{IO, Async, Atom.Registry, Atom.Write, ...Host.BrowserLive | r; none} Never
 # let mount = Ui.Dom.mount
 ```
 
@@ -591,7 +591,7 @@ runner, or the launcher of a `main` without one, provides them:
 # report : Failure none ->{} Unit
 # let report _ = ()
 #
-main : Unit ->{Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 let main () =
   match Ui.Dom.container "app" with
   | None -> App.fail "missing root"

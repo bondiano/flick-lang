@@ -1,6 +1,6 @@
 ---
 title: "FLICK-F001"
-source_hash: "9393da17bcb19625"
+source_hash: "cd94f4418721eaf1"
 ---
 
 Внешние метаданные должны соответствовать сигнатуре, режиму и правилам
@@ -15,7 +15,7 @@ source_hash: "9393da17bcb19625"
 без слова режима сигнатура сама определяет, как вызывается хост.
 
 ```flick
-now_millis : Unit ->{} Float
+now_millis : Unit ->{IO} Float
 foreign now_millis from global "Date.now"
   arity 0
 ```

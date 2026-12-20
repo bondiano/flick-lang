@@ -166,7 +166,8 @@ pub use builtins::{
 pub use class_members::class_defaults;
 pub(crate) use classes::super_slot;
 pub use classes::{
-    Dict, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod, ViaTransport, match_type, which,
+    CoercedMethod, Dict, DictCoercion, Match, STRUCTURAL, ViaDirection, ViaInstance, ViaMethod,
+    ViaTransport, match_type, which,
 };
 pub use comprehension::{comprehension, for_parts};
 pub use contracts::ContractInfo;
@@ -230,10 +231,10 @@ pub use ty::{
 pub(crate) use type_let::termination::admits as admits_recursion;
 pub use type_let::{BudgetKind, EvalBudget, EvalStats};
 pub use typing::{
-    Constructor, DefaultShape, ForeignInfo, ForeignOwnerNode, ForeignOwnerPolicy, GenericInfo,
-    Identity, InstanceInfo, Lift, Owner, OwnerAbstract, OwnerProductivity, OwnerRawHead,
-    OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates, Range, Ref, StageKey, StorageSpreadInfo,
-    Typing, default_method, passes_dictionary,
+    AdtCtorLift, Constructor, DataLift, DefaultShape, ForeignInfo, ForeignOwnerNode,
+    ForeignOwnerPolicy, GenericInfo, Identity, InstanceInfo, Lift, Owner, OwnerAbstract,
+    OwnerProductivity, OwnerRawHead, OwnerTypeExpr, OwnerTypeKind, OwnerTypeTemplates, Range, Ref,
+    StageKey, StorageSpreadInfo, Typing, default_method, passes_dictionary,
 };
 pub use variance::{
     Variance, decl_param_names, format_interface_summary, format_markdown,
@@ -439,7 +440,7 @@ fn checker_in<'a>(
         indices: type_let::State::default(),
         annotation_contexts: Vec::new(),
         named_witnesses: module_contract::NamedWitnesses::default(),
-        sites: Vec::new(),
+        sites: vec![effects::Site::ModuleInit],
         literals: Vec::new(),
         signatures: Vec::new(),
         equalities: Vec::new(),

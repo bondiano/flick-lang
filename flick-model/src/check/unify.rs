@@ -110,7 +110,11 @@ impl Checker<'_> {
                 .chain(ts.iter())
                 .for_each(|t| self.metas_zonked(t, skip_vacuous_bounds, out)),
             Type::Caps(c) => caps(c, out),
-            Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+            Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r, out),
+            Type::Impl(ri, r) => {
+                row(ri, out);
+                row(r, out);
+            }
             Type::Forall(s) => {
                 self.metas_zonked(&s.body, skip_vacuous_bounds, out);
                 for part in s.overlays.iter().flatten() {
@@ -168,6 +172,7 @@ impl Checker<'_> {
     }
 
     /// `τ ≡ τ'`.
+    #[allow(clippy::too_many_lines)]
     pub(super) fn unify(&mut self, a: &Type, b: &Type) -> Check<()> {
         // one opaque alias on both sides is equal by its arguments, as it is
         // outside its module: unfolding one that names itself would not end
@@ -245,16 +250,19 @@ impl Checker<'_> {
                 self.unify_rows(o, o2)
             }
             (Type::Record(f), Type::Record(g)) => self.unify_fields(f, g),
-            (Type::Impl(r), t @ Type::Record(_)) | (t @ Type::Record(_), Type::Impl(r)) => {
-                let ops = Type::Record(self.implementation(r)?);
+            (Type::Impl(ri, r), t @ Type::Record(_)) | (t @ Type::Record(_), Type::Impl(ri, r)) => {
+                let ops = Type::Record(self.implementation_in(ri, r)?);
                 self.unify(&ops, t)
             }
             (Type::Tuple(xs), Type::Tuple(ys)) if xs.len() == ys.len() => xs
                 .iter()
                 .zip(ys.iter())
                 .try_for_each(|(x, y)| self.unify(x, y)),
+            (Type::Impl(ri1, r1), Type::Impl(ri2, r2)) => {
+                self.unify_rows(ri1, ri2)?;
+                self.unify_rows(r1, r2)
+            }
             (Type::Errors(r), Type::Errors(s))
-            | (Type::Impl(r), Type::Impl(s))
             | (Type::Tag(r), Type::Tag(s))
             | (Type::Env(r), Type::Env(s)) => self.unify_rows(r, s),
             (Type::Errors(r), t) | (t, Type::Errors(r)) => self.project(r, t),
@@ -347,10 +355,10 @@ impl Checker<'_> {
                 self.unify_rows(r, r2)?;
                 self.unify_rows(e, e2)
             }
-            _ => error(
-                "≡",
-                format!("the stages `{s}` and `{t}` differ: a runtime arrow is no pure one"),
-            ),
+            (Stage::Pure, Stage::Runtime(r, e)) | (Stage::Runtime(r, e), Stage::Pure) => {
+                self.unify_rows(r, &Row::none())?;
+                self.unify_rows(e, &Row::none())
+            }
         }
     }
 

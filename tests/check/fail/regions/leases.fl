@@ -8,32 +8,32 @@ import Ref
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : Raw^c ->{} Unit
+close_conn : Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-conn : String ->{Scope s} Raw^{s}
+conn : String ->{Scope s, IO} Raw^{s}
 let conn name = Resource.acquire_release (task { make_conn name }) close_conn
 
-returned : Unit ->{} Unit
+returned : Unit ->{IO} Unit
 let returned () = scope {
   let r = ScopedRef.from_acquire (task { conn "a" })
   let leaked = ScopedRef.use r (fun c -> c)
   ()
 }
 
-kept : Unit ->{} Unit
+kept : Unit ->{IO} Unit
 let kept () = scope {
   let r = ScopedRef.from_acquire (task { conn "a" })
-  later : Unit ->{} Unit
+  later : Unit ->{IO} Unit
   let later = ScopedRef.use r (fun c -> fun () -> close_conn c)
   ()
 }
 
-stashed : Unit ->{} Unit
+stashed : Unit ->{IO} Unit
 let stashed () = scope {
   let cell = Ref.make None
   let r =

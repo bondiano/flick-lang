@@ -51,7 +51,7 @@ let run_locals () =
       ++ ","
       ++ show g)
 
-run_storage : Unit ->{Host.Console} Unit
+run_storage : Unit ->{State, Host.Console} Unit
 let run_storage () =
   let result = mut s {
     let cell : Local s Cell = { total = 5; text = "a"; items = [10] }
@@ -90,7 +90,7 @@ let run_storage () =
     | Boom -> owned.value
   Console.log (show after_fail)
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   run_locals ()
   run_storage ()

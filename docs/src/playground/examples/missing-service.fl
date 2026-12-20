@@ -5,9 +5,9 @@ import Host
 import Platform
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
-report : String ->{} String
+report : String -> String
 let report name =
   Log.info "reporting \{name}"
   "done"

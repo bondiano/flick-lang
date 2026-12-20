@@ -15,12 +15,12 @@ import ScopedCache
 import Ref
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 greeter : Layer none none {Greeter}
 let greeter = Layer.succeed Greeter { greet = identity }
 
-released : Unit ->{Async} Unit
+released : Unit ->{State, Async} Unit
 let released () = provide greeter {
   scope {
     let res =
@@ -32,7 +32,7 @@ let released () = provide greeter {
   }
 }
 
-refreshed : Unit ->{Async} Unit
+refreshed : Unit ->{State, Async} Unit
 let refreshed () = provide greeter {
   scope {
     let res =
@@ -75,7 +75,7 @@ let scoped_ref_set_given r =
     (task { Resource.acquire_release (task { "w" }) (fun _ -> ignore (Greeter.greet "release")) })
     r
 
-scoped_ref_set_given_used : Unit ->{} Unit
+scoped_ref_set_given_used : Unit -> Unit
 let scoped_ref_set_given_used () = provide greeter {
   scope {
     let r = ScopedRef.make (fun () -> "init")
@@ -83,7 +83,7 @@ let scoped_ref_set_given_used () = provide greeter {
   }
 }
 
-scoped_ref_set_in_use : Unit ->{} Unit
+scoped_ref_set_in_use : Unit -> Unit
 let scoped_ref_set_in_use () = provide greeter {
   scope {
     let r = ScopedRef.make (fun () -> "init")
@@ -120,7 +120,7 @@ let pool () = provide greeter {
 acquire_pool_item : String ->{Scope s} String
 let acquire_pool_item value = Resource.acquire_release (task { value }) (fun _ -> ())
 
-pool_from_task : Unit ->{Async} Unit
+pool_from_task : Unit ->{State, Async} Unit
 let pool_from_task () =
   let made = Ref.make 0
   let item = task {

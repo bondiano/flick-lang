@@ -1,10 +1,9 @@
 ---
 source: flick-core/src/iface/tests.rs
-assertion_line: 149
 expression: json
 ---
 {
-  "iface-version": 54,
+  "iface-version": 55,
   "compiler": "0.4.0",
   "module": "App.Shapes",
   "exports": [
@@ -427,7 +426,17 @@ expression: json
           "effects": {
             "services": {
               "row": {
-                "entries": []
+                "entries": [
+                  [
+                    "Prelude.IO",
+                    {
+                      "con": {
+                        "module": "Prelude",
+                        "name": "IO"
+                      }
+                    }
+                  ]
+                ]
               }
             },
             "errors": {
@@ -445,8 +454,8 @@ expression: json
         }
       },
       "at": [
-        496,
-        499
+        498,
+        501
       ]
     },
     {
@@ -459,8 +468,8 @@ expression: json
         "form": "nominal"
       },
       "at": [
-        528,
-        532
+        530,
+        534
       ]
     },
     {
@@ -507,8 +516,8 @@ expression: json
         ]
       },
       "at": [
-        541,
-        546
+        543,
+        548
       ]
     },
     {
@@ -521,8 +530,8 @@ expression: json
         "form": "error"
       },
       "at": [
-        585,
-        593
+        587,
+        595
       ]
     },
     {
@@ -548,8 +557,8 @@ expression: json
         }
       },
       "at": [
-        585,
-        593
+        587,
+        595
       ]
     },
     {
@@ -609,8 +618,8 @@ expression: json
         }
       },
       "at": [
-        623,
-        626
+        625,
+        628
       ]
     },
     {
@@ -680,8 +689,8 @@ expression: json
         }
       },
       "at": [
-        705,
-        709
+        707,
+        711
       ]
     },
     {
@@ -757,8 +766,8 @@ expression: json
         }
       },
       "at": [
-        823,
-        828
+        825,
+        830
       ]
     }
   ],

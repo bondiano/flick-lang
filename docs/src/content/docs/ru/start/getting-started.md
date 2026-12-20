@@ -1,7 +1,7 @@
 ---
 title: Начало работы
 description: Установите инструменты, создайте приложение и запустите его.
-source_hash: bc52e466a5be4e68
+source_hash: "b50e01479661915e"
 ---
 
 ## Установка
@@ -120,7 +120,7 @@ let run () =
   let name = Host.Arguments.args () |> List.head |> Option.with_default "world"
   Host.Console.stdout_line (greet name)
 
-main : Unit ->{; AppError} Unit
+main : Unit ->{IO; AppError} Unit
 let main () = provide (Layer.merge Host.arguments Host.console) { run () }
 ```
 

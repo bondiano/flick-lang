@@ -12,7 +12,7 @@ import Platform
 type error Refused = Refused
   deriving Show
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0
 
@@ -20,12 +20,12 @@ settle : Unit ->{Async} Unit
 foreign settle from "./dom.mjs" "settle"
   arity 0
 
-text : Unit ->{} String
+text : Unit ->{IO} String
 foreign text from "./dom.mjs" "text"
   arity 0
 
 /// The `n`-th run of a query, counted per name.
-run_of : String ->{} Float
+run_of : String ->{IO} Float
 foreign run_of from "./query.mjs" "run"
   arity 1
 
@@ -74,10 +74,10 @@ let placed = Atom.mutation ["orders"] place
 delivered : Unit ->{Atom.Write} Unit
 let delivered = Atom.mutation ["orders", "stock"] (fun () -> ())
 
-report : Failure e ->{} Unit
+report : Failure e -> Unit
 let report _ = ()
 
-main : Unit ->{Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Clock, Host.Random, Host.Console, Async; AppError} Unit
 let main () =
   setup ()
   match Ui.Dom.container "app" with

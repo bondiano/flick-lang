@@ -9,10 +9,10 @@ module App.Generalization exposing (
 
 import Ref
 
-make_empty : Unit ->{} Ref (Option a)
+make_empty : Unit ->{Alloc} Ref (Option a)
 let make_empty () = Ref.make None
 
-use_separate_cells : Unit ->{} Unit
+use_separate_cells : Unit ->{State} Unit
 let use_separate_cells () =
   let numbers = make_empty ()
   let names = make_empty ()
@@ -25,17 +25,17 @@ let make_identity () = identity
 identity_again : a -> a
 let identity_again = make_identity ()
 
-fresh_cell : Eff none none (Ref (Option a))
+fresh_cell : Eff {Alloc} none (Ref (Option a))
 let fresh_cell = task { Ref.make None }
 
-use_tasks : Unit ->{} Unit
+use_tasks : Unit ->{State} Unit
 let use_tasks () =
   let numbers = await fresh_cell
   let names = await fresh_cell
   Ref.set numbers (Some 42)
   Ref.set names (Some "Ada")
 
-increment : Ref Float ->{} Float
+increment : Ref Float ->{State} Float
 let increment counter =
   Ref.modify counter (fun current ->
     let next = current + 1
@@ -49,20 +49,20 @@ let empty_pair =
   (empty, empty)
 
 // the operand of an operator stays of one type, which the uses settle
-operators : Unit ->{} (Int, List String)
+operators : Unit -> (Int, List String)
 let operators () =
   let add = (+)
   let prefixed = (fun mark lines -> List.map (mark ++) lines)
   (add 1 2, prefixed "> " ["c"])
 
 // a local function takes records with other fields at each use
-fields : Unit ->{} (Int, String)
+fields : Unit -> (Int, String)
 let fields () =
   let get r = r.value
   (get { value = 1 }, get { value = "a"; other = 2 })
 
 // an operator of a local function in another keeps the outer one of one type
-nested : Int ->{} (Int, Int)
+nested : Int -> (Int, Int)
 let nested n =
   let outer x =
     let inner = (+ x)

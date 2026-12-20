@@ -229,14 +229,14 @@ let four_layer_example =
     (run_except
       (run_writer (run_compose (run_state (run_reader (run_compose (run_compose action)) "us") 0))))
 
-eff_captured_example : Unit ->{} Result String Int
+eff_captured_example : Unit ->{State} Result String Int
 let eff_captured_example () =
   let seen = Ref.make 0
-  base : Eff none none Int
+  base : Eff {State} none Int
   let base = task {
     Ref.set seen 2500
     Ref.get seen
   }
-  action : ComposeT (ReaderT String) (ExceptT String) (Eff none none) Int
+  action : ComposeT (ReaderT String) (ExceptT String) (Eff {State} none) Int
   let action = compose_captured (+ 200) base
   await (run_except (run_reader (run_compose action) "us"))

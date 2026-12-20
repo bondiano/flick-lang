@@ -424,6 +424,8 @@ impl<'a> Checker<'a> {
                 self.settle_operators();
             }
         }
+        self.settle_rows();
+        self.solve_classes(false);
         self.solve_rows();
         self.settle_row_steps();
         self.solve_classes(true);
