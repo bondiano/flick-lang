@@ -25,10 +25,6 @@ impl Lower<'_> {
             .iter()
             .map(|operand| self.expr(operand, env, block))
             .collect::<Result<Vec<_>, _>>();
-        Some(
-            args.and_then(|args| {
-                self.intrinsic(kind, false, args, block, span)
-            }),
-        )
+        Some(args.and_then(|args| self.intrinsic(kind, false, args, block, span)))
     }
 }

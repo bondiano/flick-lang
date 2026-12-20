@@ -70,7 +70,14 @@ impl<'a> Gen<'a> {
             }
             StorageOp::SlotLoad { .. } => {
                 let values = self.ordered(&[&args[0], &args[1]]);
-                self.value_temp(docvec![a, "flickrt.ArenaRead(", values[0], ", ", values[1], ")"])
+                self.value_temp(docvec![
+                    a,
+                    "flickrt.ArenaRead(",
+                    values[0],
+                    ", ",
+                    values[1],
+                    ")"
+                ])
             }
             StorageOp::SlotStore { .. } => {
                 let values = self.ordered(&[&args[0], &args[1], &args[2]]);

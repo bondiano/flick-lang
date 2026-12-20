@@ -68,7 +68,10 @@ pub fn acquire<H: ArenaBlockHeap>(
         return Err(Ok(DefectSpec::arena_owner_closed()));
     }
     let (slot, arena, index) = first(heap, pool).map_err(Err)?;
-    let taken = heap.k_buffer_block(execution, &slot)?.0.pool_acquire(index, owner);
+    let taken = heap
+        .k_buffer_block(execution, &slot)?
+        .0
+        .pool_acquire(index, owner);
     let lease = match taken.ok_or_else(not_a_pool)? {
         Some(at) => Some(heap.k_project(pool, at - index).map_err(Err)?),
         None => None,
@@ -83,7 +86,11 @@ pub fn acquire<H: ArenaBlockHeap>(
 }
 
 /// Returns a leased slot to its pool.
-pub fn release<H: ArenaBlockHeap>(heap: &mut H, execution: usize, lease: &H::Val) -> Outcome<H::Val> {
+pub fn release<H: ArenaBlockHeap>(
+    heap: &mut H,
+    execution: usize,
+    lease: &H::Val,
+) -> Outcome<H::Val> {
     let (_, _, index) = heap.k_view_place(lease).map_err(Err)?;
     if heap.k_buffer_block(execution, lease)?.0.pool_release(index) {
         Ok(H::Val::unit())

@@ -229,7 +229,10 @@ impl StorageOp {
     pub fn is_slot(&self) -> bool {
         matches!(
             self,
-            Self::SlotLength | Self::SlotLoad { .. } | Self::SlotStore { .. } | Self::SlotToList { .. }
+            Self::SlotLength
+                | Self::SlotLoad { .. }
+                | Self::SlotStore { .. }
+                | Self::SlotToList { .. }
         )
     }
 
