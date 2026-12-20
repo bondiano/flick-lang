@@ -460,3 +460,19 @@ fn published_ownership_summary_round_trips_changes_fingerprint_and_rejects_stale
             .contains("invalid ownership summary")
     );
 }
+
+#[test]
+fn optional_record_fields_round_trip_and_change_fingerprint() {
+    let required = interface_of(
+        "module App.Shapes exposing (Filter)\ntype alias Filter = { a : Int; b : Option String }\n",
+    );
+    let optional = interface_of(
+        "module App.Shapes exposing (Filter)\ntype alias Filter = { a : Int; b? : String }\n",
+    );
+    assert_ne!(
+        fingerprint(&required).expect("required"),
+        fingerprint(&optional).expect("optional")
+    );
+    let wire = write(&optional).expect("publishable");
+    assert_eq!(read(wire.as_bytes(), "App.Shapes"), Ok(optional));
+}

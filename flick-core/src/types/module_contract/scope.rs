@@ -136,22 +136,15 @@ impl WitnessScope<'_> {
             Type::Record(row) | Type::Row(row) => {
                 let record = matches!(ty, Type::Record(_));
                 let row = super::Row {
-                    entries: row
-                        .entries
-                        .iter()
-                        .map(|(label, value)| (label.clone(), self.ty(value)))
+                    entries: (row.entries.iter())
+                        .map(|(l, v)| (l.clone(), self.ty(v)))
                         .collect(),
-                    tail: row
-                        .tail
-                        .as_ref()
-                        .map(|tail| Box::new(self.ty_in(tail, record || field_row))),
-                    written: row.written,
+                    tail: (row.tail.as_ref())
+                        .map(|t| Box::new(self.ty_in(t, record || field_row))),
+                    optional: row.optional.clone(),
+                    written: row.written.clone(),
                 };
-                if record {
-                    Type::Record(row)
-                } else {
-                    Type::Row(row)
-                }
+                if record { Type::Record(row) } else { Type::Row(row) }
             }
             Type::Union(a, b) => Type::Union(
                 Box::new(self.ty_in(a, field_row)),

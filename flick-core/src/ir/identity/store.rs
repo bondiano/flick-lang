@@ -28,7 +28,7 @@ use super::action::MemoryActions;
 use super::address::{
     ActionKey, AddressError, ArtifactHash, BodyHash, CodeHash, EvidenceHash, FactHash,
     InstanceHash, InterfaceHash, LayoutHash, ManifestHash, ProofHash, QueryKey, SemanticRef,
-    SourceHash, SpecializationKey, TypeHash, domain_name,
+    SourceHash, SpecializationKey, TypeHash, domain_kind, domain_name,
 };
 use super::cbor::{CborValue, DecodeLimits, FrameError, decode_frame, encode_frame, verify_frame};
 
@@ -67,13 +67,29 @@ impl ContentId {
     /// store: a malformed address and the key of a computation are refused.
     pub fn from_wire(wire: &[u8]) -> Result<Self, AddressError> {
         let address = SemanticRef::from_wire(wire)?;
-        match address.domain() {
-            SpecializationKey::DOMAIN_TAG | QueryKey::DOMAIN_TAG | ActionKey::DOMAIN_TAG => {
-                Err(AddressError::UnknownDomain(address.domain()))
-            }
-            _ => Ok(Self(address)),
+        if computation(address.domain()) {
+            return Err(AddressError::UnknownDomain(address.domain()));
         }
+        Ok(Self(address))
     }
+
+    /// The kind of object the address names, such as `interface`.
+    pub fn kind(self) -> &'static str {
+        domain_kind(self.0.domain()).expect("an address has a known domain")
+    }
+
+    /// Whether `kind` names a kind of object, as [`kind`](Self::kind) does.
+    pub fn is_kind(kind: &str) -> bool {
+        (0..=u8::MAX).any(|tag| !computation(tag) && domain_kind(tag) == Some(kind))
+    }
+}
+
+/// Whether the domain `tag` names computations rather than content.
+const fn computation(tag: u8) -> bool {
+    matches!(
+        tag,
+        SpecializationKey::DOMAIN_TAG | QueryKey::DOMAIN_TAG | ActionKey::DOMAIN_TAG
+    )
 }
 
 impl From<ContentId> for SemanticRef {
@@ -144,7 +160,7 @@ impl VerifiedObject {
 }
 
 /// Checks that `bytes` are the canonical frame `id` names.
-fn verify(id: ContentId, bytes: &[u8]) -> Result<(), Mismatch> {
+pub(super) fn verify(id: ContentId, bytes: &[u8]) -> Result<(), Mismatch> {
     let address = id.0;
     if blake3::hash(bytes).as_bytes() != address.digest() {
         return Err(Mismatch::Digest);

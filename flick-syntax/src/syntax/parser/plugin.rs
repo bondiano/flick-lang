@@ -68,7 +68,7 @@ pub(super) fn at_block(p: &Parser) -> bool {
             }
             _ if depth > 0 => {}
             // where `{` ends the head, as after `provide`, it is not the body
-            K::LBrace if !p.no_brace => return true,
+            K::LBrace if !p.flags.no_brace => return true,
             k if is_argument(k) => arguments += 1,
             _ => break,
         }
@@ -112,7 +112,7 @@ pub(super) fn block(p: &mut Parser) -> SyntaxKind {
     let brackets = p.catalog.bracket_args(p.text_of(p.raw()));
     p.bump();
     arguments(p, brackets);
-    if p.at(K::LBrace) && !p.no_brace {
+    if p.at(K::LBrace) && !p.flags.no_brace {
         raw_braces(p);
     }
     K::PluginExpr

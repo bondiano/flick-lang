@@ -283,7 +283,8 @@ fn subst_row(row: &Row, subst: &BTreeMap<String, Type>) -> Row {
             .map(|(k, v)| (k.clone(), subst_type(v, subst)))
             .collect(),
         tail: row.tail.as_deref().map(|t| Box::new(subst_type(t, subst))),
-        written: row.written,
+        optional: row.optional.clone(),
+        written: row.written.clone(),
     }
 }
 

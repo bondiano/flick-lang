@@ -10,6 +10,7 @@ use super::{
 use crate::check::Inst;
 use crate::check::regions::{arg_caps, live_service};
 use crate::syntax::{Storage, StorageOwner};
+use crate::types::Kind;
 use flick_ir::StorageFieldMode;
 
 enum CheckedOwner {
@@ -27,7 +28,7 @@ impl CheckedOwner {
     }
 }
 
-fn state() -> Path {
+pub(in crate::check) fn state() -> Path {
     Path::new("$storage", "State")
 }
 
@@ -107,14 +108,28 @@ impl Checker<'_> {
     }
 
     fn storage_effect(&mut self, owner: &CheckedOwner) -> Check<()> {
+        self.perform(&Self::storage_stage(owner))
+    }
+
+    /// The step of a load of a mutable field, which a shared loan's
+    /// callback may make on the views around it.
+    fn storage_load(&mut self, owner: &CheckedOwner) -> Check<()> {
+        self.perform_load(&Self::storage_stage(owner))
+    }
+
+    fn storage_stage(owner: &CheckedOwner) -> Stage {
         let mut row = Row::none();
         if let Some(region) = owner.local_region() {
             row.elems.insert(state(), Rc::from([region.clone()]));
         }
-        self.perform(&Stage::Runtime(row, Row::none()))
+        Stage::Runtime(row, Row::none())
     }
 
-    pub(in crate::check) fn discharge_storage(&mut self, stage: &Stage) -> Check<Option<Stage>> {
+    pub(in crate::check) fn discharge_storage(
+        &mut self,
+        stage: &Stage,
+        load: bool,
+    ) -> Check<Option<Stage>> {
         let Stage::Runtime(row, errors) = stage else {
             return Ok(None);
         };
@@ -133,6 +148,7 @@ impl Checker<'_> {
                 .rposition(|(t, _, _)| self.resolve(t) == r),
         };
         let Some(index) = active else { return Ok(None) };
+        self.shared_access(index, load)?;
         let active = self.local_blocks[index].0.clone();
         self.unify(region, &active)?;
         self.local_blocks[index].1 += 1;
@@ -302,7 +318,7 @@ impl Checker<'_> {
         if *ctor != Type::con("$storage", "Atomic") {
             return error("Storage", "atomic load requires an atomic field");
         }
-        self.storage_effect(&owner)?;
+        self.storage_load(&owner)?;
         let ty = (*value).clone();
         if let CheckedOwner::Local(region) = owner
             && self.can_hide_storage(&ty)
@@ -329,9 +345,21 @@ impl Checker<'_> {
                 if self.storage_region(s).is_ok() {
                     return self.infer(body);
                 }
+                // an arrow inferred without a signature: the region is a
+                // variable its state steps put on the arrow, and (Let-Gen)
+                // quantifies it, so each call supplies the caller's region
+                if self.stage_bound.is_none() {
+                    let region = self.fresh_inst(&Kind::Region);
+                    self.tyvars.push((s.clone(), region));
+                    let result = self.infer(body);
+                    self.tyvars.pop();
+                    return result;
+                }
                 error("Storage", "a local-state parameter requires a local arrow")
             }
-            (Storage::Borrow(name), [cell, callback]) => self.borrow_block(name, cell, callback),
+            (Storage::Borrow(name, exclusive), [cell, callback]) => {
+                self.borrow_block(name, *exclusive, cell, callback)
+            }
             (Storage::Alloc(owner, modes), [value]) => {
                 let owner = self.storage_owner(owner)?;
                 let initial = self.infer(value)?;
@@ -389,7 +417,7 @@ impl Checker<'_> {
                     Ok(prelude("Unit"))
                 } else {
                     if mutable {
-                        self.storage_effect(&owner)?;
+                        self.storage_load(&owner)?;
                     }
                     if let CheckedOwner::Local(region) = owner
                         && self.can_hide_storage(&ty)

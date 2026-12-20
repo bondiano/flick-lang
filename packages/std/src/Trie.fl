@@ -58,11 +58,11 @@ let insert key value (Trie trie) =
   let len = String.length key
   if len == 0 then
     let count = if Option.is_some trie.blank then trie.count else trie.count + 1
-    Trie { ...trie; blank = Some value; count = count }
+    Trie { ...trie; blank = Some value; count }
   else
     let res = N.put (N.cursor key len 0) (key, value) trie.root
     let count = if res.added then trie.count + 1 else trie.count
-    Trie { ...trie; root = res.node; count = count }
+    Trie { ...trie; root = res.node; count }
   @native "flick:rt" "trieInsert" when go
 
 /// The trie with each entry inserted in order.
@@ -83,7 +83,7 @@ let remove key (Trie trie) =
   else
     match N.drop (N.cursor key len 0) trie.root with
     | None -> Trie trie
-    | Some root -> Trie { ...trie; root = root; count = trie.count - 1 }
+    | Some root -> Trie { ...trie; root; count = trie.count - 1 }
   @native "flick:rt" "trieRemove" when go
 
 /// The trie without any of the keys.
@@ -232,7 +232,7 @@ let map f (Trie trie) =
     match trie.blank with
     | Some value -> Some (f value "")
     | None -> None
-  Trie { blank = blank; root = N.map_node_key f trie.root; count = trie.count }
+  Trie { blank; root = N.map_node_key f trie.root; count = trie.count }
   @native "flick:rt" "trieMap" when go
     arity 2
     retention call
@@ -246,7 +246,7 @@ let filter f (Trie trie) =
     | None -> None
   let res = N.filter_node f trie.root
   let blank_count = if Option.is_some blank then 1 else 0
-  Trie { blank = blank; root = res.node; count = blank_count + res.count }
+  Trie { blank; root = res.node; count = blank_count + res.count }
   @native "flick:rt" "trieFilter" when go
     arity 2
     retention call

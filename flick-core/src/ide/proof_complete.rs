@@ -491,13 +491,7 @@ fn law_record<'a>(path: &[&'a Node], text: &'a str) -> Option<(&'a Node, Vec<&'a
 }
 
 fn field_name<'a>(node: &Node, text: &'a str) -> Option<&'a str> {
-    (node.kind == K::RecordField)
-        .then(|| {
-            node.child_tokens()
-                .find(|t| matches!(t.kind, K::Ident | K::Con))
-                .map(|t| t.text(text))
-        })
-        .flatten()
+    node.record_field_label().map(|t| t.text(text))
 }
 
 fn qualifier_before(text: &str, dot: u32) -> Option<&str> {

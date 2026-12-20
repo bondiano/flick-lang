@@ -4,7 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Run mode: auto (changed scope on Linux) or full (all 4 OS/arch targets)"
+        type: choice
+        default: full
+        options: [full, auto]
   workflow_call:
+    inputs:
+      mode:
+        type: string
+        default: full
+
+permissions:
+  contents: read
+  pull-requests: read
 
 # Replace superseded checks on main and PRs. Each release tag has its own ref.
 concurrency:
@@ -12,9 +27,44 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.ref == 'refs/heads/main' }}
 
 jobs:
+  changes:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      run_semantic_linux: ${{ steps.scope.outputs.run_semantic_linux }}
+      run_semantic_cross_platform: ${{ steps.scope.outputs.run_semantic_cross_platform }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .tool-versions
+      - name: Resolve semantic-identity scope
+        id: scope
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+          INPUT_MODE: ${{ inputs.mode }}
+          HAS_FULL_LABEL: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+        run: |
+          mode="auto"
+          if [ "$EVENT_NAME" = "workflow_call" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            mode="${INPUT_MODE:-full}"
+          elif [ "$HAS_FULL_LABEL" = "true" ]; then
+            mode="full"
+          fi
+          node .github/scripts/ci-scope.mjs \
+            --mode "$mode" \
+            --github-output "$GITHUB_OUTPUT" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
   # Independent pure-Python D04 CBOR + BLAKE3-256 verification of all
   # published semantic identity golden vectors (zero Rust / flick-core calls).
   verify-vectors:
+    needs: changes
+    if: needs.changes.outputs.run_semantic_linux == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
@@ -22,15 +72,31 @@ jobs:
       - name: Independent semantic hash vector verifier
         run: python3 tools/semantic-identity/verify_vectors.py
 
+  rust-vectors-linux:
+    name: rust-vectors (ubuntu-26.04)
+    needs: changes
+    if: needs.changes.outputs.run_semantic_linux == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Semantic hash vectors (process 1)
+        run: "cargo test --locked -p flick-core --lib ir::identity::"
+      - name: Semantic hash vectors (process 2)
+        run: "cargo test --locked -p flick-core --lib ir::identity::"
+
   # Cross-platform Rust golden-vector, compatibility-boundary, and shuffle
-  # verification in two separate fresh processes across 4 host OS/arch targets.
-  rust-vectors:
+  # verification across ARM64, macOS, and Windows: full/cron/release/ci:full only.
+  rust-vectors-cross-platform:
     name: rust-vectors (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.run_semantic_cross_platform == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-26.04, timeout: 30 }
           - { os: ubuntu-26.04-arm, timeout: 30 }
           - { os: macos-15, timeout: 30 }
           - { os: windows-latest, timeout: 45 }

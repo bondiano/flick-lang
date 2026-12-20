@@ -117,7 +117,7 @@ let storage_question = fun
           "dist-sql"
           "Distributed SQL"
           "Consensus SQL across all regions ($390/mo)"
-          (DistributedSql { regions = regions }),
+          (DistributedSql { regions }),
       ]
 
 cache_question : Topology -> Storage -> Question Cache
@@ -204,9 +204,9 @@ let blueprint tier = do {
   rollout <- choose (rollout_question tier topology storage)
   pure
     (Domain.evaluate tier {
-      topology = topology
-      storage = storage
-      cache = cache
-      rollout = rollout
+      topology
+      storage
+      cache
+      rollout
     })
 }

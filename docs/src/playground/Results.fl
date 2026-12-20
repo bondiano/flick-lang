@@ -127,7 +127,7 @@ let current_problems model m =
           "Повторите загрузку или компиляцию с помощью кнопки выше, чтобы проверить код."),
     ]
   else
-    Ui.render problems_pane { model = model; m = m; diagnostics = m.diagnostics }
+    Ui.render problems_pane { model; m; diagnostics = m.diagnostics }
 
 execution_status : Model -> String
 let execution_status m =
@@ -303,7 +303,7 @@ let execution_output model m =
       else
         empty
       if m.execution.status == "invalid" then
-        Ui.render problems_pane { model = model; m = m; diagnostics = m.execution.diagnostics }
+        Ui.render problems_pane { model; m; diagnostics = m.execution.diagnostics }
       else
         empty
       if is_stale m then

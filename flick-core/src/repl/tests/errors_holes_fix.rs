@@ -285,8 +285,10 @@ fn fix_plan_applies_safe_fixes_formats_diff_and_refuses_unsafe() {
     let mut session = Session::with_target("vm");
     assert!(session.plan_last_fix().is_none());
 
-    // Safe fix: record in braces of `if` branch (`FLICK-T074`).
-    let bad = "if true then { a = 1 } else ({ a = 2 })";
+    // Safe fix: ambiguous record in braces of `if` branch (`FLICK-T074`) when
+    // a field name collides with an in-scope `let mut` binding.
+    let bad = "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })";
+    let fixed = "if true then { let mut a = 0; ignore a; if true then ({ a = 1 }) else ({ a = 2 }) } else ({ a = 3 })";
     let diags = reject(&mut session, bad);
     assert!(
         diags.iter().any(|d| d.code == codes::T074),
@@ -294,10 +296,7 @@ fn fix_plan_applies_safe_fixes_formats_diff_and_refuses_unsafe() {
         shown(&diags)
     );
     let plan = session.plan_last_fix().expect("failed phrase recorded");
-    assert_eq!(
-        plan.rewritten.as_deref(),
-        Some("if true then ({ a = 1 }) else ({ a = 2 })")
-    );
+    assert_eq!(plan.rewritten.as_deref(), Some(fixed));
     assert!(!plan.applied_safe.is_empty());
     let diff = format_fix_diff(
         &plan.original,
@@ -305,8 +304,7 @@ fn fix_plan_applies_safe_fixes_formats_diff_and_refuses_unsafe() {
         false,
     );
     assert!(
-        diff.contains("- if true then { a = 1 } else ({ a = 2 })")
-            && diff.contains("+ if true then ({ a = 1 }) else ({ a = 2 })"),
+        diff.contains(&format!("- {bad}")) && diff.contains(&format!("+ {fixed}")),
         "unexpected diff:\n{diff}"
     );
 

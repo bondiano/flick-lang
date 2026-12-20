@@ -14,7 +14,7 @@ use crate::types::ty::Type;
 #[derive(Debug, Default)]
 pub struct Builtins {
     pub(super) types: TypeDefs,
-    pub(super) values: HashMap<Entity, Type>,
+    pub(super) values: HashMap<Entity, Cow<'static, Type>>,
     pub(super) parents: HashMap<Entity, String>,
     /// The exports of the prelude, by plain name.
     pub(super) prelude: HashMap<(Namespace, String), Entity>,
@@ -45,18 +45,22 @@ impl Builtins {
 
     /// [`Builtins::add`] of an interface that outlives it, without a copy.
     pub fn add_borrowed(&mut self, interface: &'static Interface) {
-        self.learn(interface);
+        self.learn(interface, Cow::Borrowed);
         (self.interfaces).insert(interface.module.clone(), Cow::Borrowed(interface));
     }
 
     /// Learns one more built-in module, after the ones it depends on.
     pub fn add(&mut self, interface: &Interface) {
-        self.learn(interface);
+        self.learn(interface, |scheme| Cow::Owned(scheme.clone()));
         (self.interfaces).insert(interface.module.clone(), Cow::Owned(interface.clone()));
     }
 
     /// What every module knows of `interface`: its instances and exports.
-    fn learn(&mut self, interface: &Interface) {
+    fn learn<'a>(
+        &mut self,
+        interface: &'a Interface,
+        keep: impl Fn(&'a Type) -> Cow<'static, Type>,
+    ) {
         for instance in &interface.instances {
             if self
                 .seen
@@ -70,6 +74,7 @@ impl Builtins {
             &mut self.values,
             &mut self.parents,
             interface,
+            keep,
         );
         if interface.module == lang::prelude() {
             for export in &interface.exports {
@@ -83,11 +88,12 @@ impl Builtins {
 }
 
 /// Records the definitions, schemes and constructor parents an interface exports.
-pub(super) fn learn_exports(
+pub(super) fn learn_exports<'a, T>(
     types: &mut TypeDefs,
-    values: &mut HashMap<Entity, Type>,
+    values: &mut HashMap<Entity, T>,
     parents: &mut HashMap<Entity, String>,
-    interface: &Interface,
+    interface: &'a Interface,
+    keep: impl Fn(&'a Type) -> T,
 ) {
     for support in &interface.support_types {
         if let Some(implementation) = impl_def(&support.definition) {
@@ -113,10 +119,40 @@ pub(super) fn learn_exports(
             types.define(&entity.module, entity.name.clone(), def.clone());
         }
         if let Some(scheme) = &export.scheme {
-            values.insert(entity.clone(), scheme.clone());
+            values.insert(entity.clone(), keep(scheme));
         }
         if let Some(parent) = &export.parent {
             parents.insert(entity.clone(), parent.clone());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{ptr, slice};
+
+    use super::Builtins;
+    use crate::types::{self, Env};
+
+    #[test]
+    fn a_borrowed_builtin_keeps_its_original_value_scheme() {
+        let (interface, entity, scheme) = types::builtins()
+            .iter()
+            .find_map(|interface| {
+                interface
+                    .exports
+                    .iter()
+                    .find_map(|export| Some((interface, &export.entity, export.scheme.as_ref()?)))
+            })
+            .expect("a typed built-in export");
+        let interfaces = slice::from_ref(interface);
+        let borrowed = Builtins::borrowing(interfaces);
+        let env = Env::from_interfaces(&[], &borrowed);
+        assert!(ptr::eq(env.value(entity).expect("known export"), scheme));
+        let owned = Builtins::new(interfaces);
+        assert_eq!(
+            Env::from_interfaces(&[], &owned).value(entity),
+            Some(scheme)
+        );
     }
 }

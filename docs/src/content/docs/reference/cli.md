@@ -226,7 +226,9 @@ Flick verifies the pinned catalog, the compiler binary, the locked package
 action and the object's digest before reuse. A miss builds from local
 inputs. `--offline` uses previously admitted objects from the same policy.
 The [replica protocol](https://github.com/bondiano/flick-lang/blob/main/docs/architecture/checked-package-replica.md)
-describes the catalog and its publication.
+describes the catalog and its publication. Pinned VM programs can fetch
+missing objects from a remote store that `FLICK_STORE_REMOTE_POLICY` names;
+the [VM reference](../vm/) describes its policy.
 
 Watch commands compare individual paths and their state, including file
 creation and deletion; one unrelated timestamp cannot hide another edit.
@@ -510,7 +512,10 @@ limit applies to the linked binary that `go build` creates, such as `flick-main`
 | `ffi check [paths] [--dir <mod>]` | a command of the Go backend (`go:ffi check`): checks generated and reviewed Go bindings and their policies against their Go packages; without paths checks the source root |
 
 - **Options (`[target.go]`)**: `--cgo` (`build`, `run`, `dev`, `test`; enables
-  `CGO_ENABLED=1`, default `false`).
+  `CGO_ENABLED=1`, default `false`), `--sources-only` (`build`; emits Go
+  source files under `go/<entry>/` or `go/lib/` without running `go build` or
+  requiring `go` on `PATH` or a `main` entry, default `false`), and `--kind`
+  (`build`; `app` or `library`, default `app`).
 - **Project templates**: `app`, `cli`, `lib`, `plugin` (Prelude-only, zero
   Flick dependencies), and `prelude` (minimal Prelude-only library with zero
   Flick dependencies), all with `[build] target = "go"`,

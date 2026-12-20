@@ -2,9 +2,18 @@
 //! Its arguments carry the predicate's dictionaries in canonical label order.
 
 use crate::ir::{Expr, ExprKind, Item, ItemKind, Lit, Param, Pat, Stage};
+use crate::resolve::Module;
 use crate::source::Span;
 use crate::types::lang::{self, Lang};
 use flick_ir::{Dict, InstanceInfo};
+
+/// The span of the whole module, which anchors the instances generated for it.
+/// The tree of an inline module with generated code can list its tokens out of
+/// source order, so its first start may lie past its last end.
+pub(super) fn root_span(module: &Module<'_>) -> Span {
+    let (first, last) = module.tree.range();
+    Span::new(module.file, first.min(last), first.max(last))
+}
 
 pub(super) fn instance(module: &str, name: &str, labels: &[String], span: Span) -> Item {
     let at = |kind| Expr::new(kind, span);

@@ -326,12 +326,20 @@ impl Machine<'_, '_> {
                 let matched = self.eval_match_flag(*object, pattern, code, pc)?;
                 self.frame_mut().pc = if matched { *then_pc } else { *else_pc };
             }
+            Instr::SwitchTag(op) => {
+                let next_pc = self.exec_switch_tag_at(base, code, pc, op)?;
+                self.frame_mut().pc = next_pc;
+            }
             Instr::UnpackOwned {
                 object,
                 reuse_dst,
                 dsts,
                 hit_pc,
-            } => self.exec_unpack_owned(*object, *reuse_dst, dsts, *hit_pc)?,
+            } => {
+                let next_pc =
+                    self.exec_unpack_owned_at(base, pc, *object, *reuse_dst, dsts, *hit_pc)?;
+                self.frame_mut().pc = next_pc;
+            }
             Instr::LoadPool {
                 dst,
                 pool_id,

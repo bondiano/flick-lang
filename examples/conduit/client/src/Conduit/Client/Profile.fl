@@ -32,7 +32,7 @@ let profiles =
         (task {
           match Paths.Username.parse name with
           | Ok username ->
-            Session.call (Session.at jwt { username = username } ()) Api.Users.endpoints.get_profile
+            Session.call (Session.at jwt { username } ()) Api.Users.endpoints.get_profile
           | Err _ -> Fail.fail (NotFound [("profile", ["not found"])])
         })
   )
@@ -54,7 +54,7 @@ let listed =
             offset = None
           }
           Session.call
-            { path = (); query = query; headers = Session.credentials jwt; payload = () }
+            { path = (); query; headers = Session.credentials jwt; payload = () }
             Api.Articles.endpoints.list_articles
         })
   )
@@ -118,7 +118,7 @@ component page (props : { name : String; favorites : Bool }) = ui {
   | Atom.Loaded body ->
     let profile = body.profile
     div { class_name = "profile-page" }
-      render user_info { profile = profile; reader = Session.signed_in () }
+      render user_info { profile; reader = Session.signed_in () }
       div { class_name = "container" }
         div { class_name = "row" }
           div { class_name = "col-xs-12 col-md-10 offset-md-1" }

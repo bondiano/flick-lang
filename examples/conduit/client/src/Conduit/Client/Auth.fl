@@ -33,7 +33,7 @@ let form_input name input placeholder bind = ui {
     class_name = Some "form-control form-control-lg"
   }
   fieldset { class_name = "form-group" }
-    with_host attributes (field { bind = bind; placeholder = placeholder; on_input = None })
+    with_host attributes (field { bind; placeholder; on_input = None })
 }
 
 /// A text area of a form, named `name`.
@@ -41,7 +41,7 @@ form_area : String -> String -> Atom.Writable String -> Ui
 let form_area name placeholder bind = ui {
   let attributes = { ...host; name = Some name; class_name = Some "form-control form-control-lg" }
   fieldset { class_name = "form-group" }
-    with_host attributes (field_area { bind = bind; placeholder = placeholder; on_input = None })
+    with_host attributes (field_area { bind; placeholder; on_input = None })
 }
 
 /// Keeps the token of `user`, clears the form and goes home.
@@ -72,9 +72,7 @@ sign_in : Action.Action Unit
 let sign_in =
   Action.exhaust (fun _ -> task {
     let user = { email = Some (Atom.current email); password = Some (Atom.current password) }
-    failed (fun () ->
-      (Session.call (Session.at None () { user = user }) Api.Public.endpoints.login).user
-    )
+    failed (fun () -> (Session.call (Session.at None () { user }) Api.Public.endpoints.login).user)
   })
 
 /// Signs up with the name, email and password written.
@@ -87,7 +85,7 @@ let sign_up =
       password = Some (Atom.current password)
     }
     failed (fun () ->
-      (Session.call (Session.at None () { user = user }) Api.Public.endpoints.register).user
+      (Session.call (Session.at None () { user }) Api.Public.endpoints.register).user
     )
   })
 

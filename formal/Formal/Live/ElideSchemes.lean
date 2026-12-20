@@ -88,6 +88,12 @@ theorem «show» :
       (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .string) Caps.none) Caps.none) := by
   elide_eq
 
+/-- `Prelude.default : forall a. Default a => a` -/
+theorem default :
+    Ty.Reads (Ty.elide Caps.none (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.tvar 0) Caps.none) Caps.none)
+      (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.tvar 0) Caps.none) := by
+  elide_eq
+
 /-- `Prelude.display : forall a. Display a => a -> String` -/
 theorem display :
     Ty.Reads (Ty.elide Caps.none (.arrow (.dict 0 (Ty.spine [(.tvar 0)])) .pure (.arrow (.tvar 0) .pure (.base .string) Caps.none) Caps.none) Caps.none)

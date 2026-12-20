@@ -8,7 +8,8 @@ mod component_revision;
 mod inspect_and_cache;
 
 use std::fs;
-use std::process::Output;
+use std::path::Path;
+use std::process::{Command, Output};
 
 use crate::common::{APP, flick, flick_in, project};
 
@@ -161,6 +162,14 @@ fn help_shows_only_go_options_for_each_verb() {
             "go {verb}:\n{text}"
         );
         assert!(text.contains("--cgo"), "go {verb}:\n{text}");
+        if verb == "build" {
+            assert!(text.contains("--sources-only"), "go build:\n{text}");
+        } else {
+            assert!(
+                !text.contains("--sources-only"),
+                "go {verb}: unexpected --sources-only\n{text}"
+            );
+        }
         for forbidden in [
             "Options of `flick/js`:",
             "--typescript",
@@ -358,6 +367,26 @@ fn unknown_invalid_wrong_verb_and_cross_backend_options_fail_with_p058() {
         "{err}"
     );
 
+    let sources_only_on_js = flick_in(&js_dir, &["build", "--sources-only"]);
+    assert_eq!(code(&sources_only_on_js), Some(2), "{sources_only_on_js:?}");
+    let err = stderr(&sources_only_on_js);
+    assert!(
+        err.contains("FLICK-P058") && err.contains("flick/go") && err.contains("--target go"),
+        "{err}"
+    );
+
+    let sources_only_on_go_run = flick_in(&go_dir, &["run", "--sources-only"]);
+    assert_eq!(
+        code(&sources_only_on_go_run),
+        Some(2),
+        "{sources_only_on_go_run:?}"
+    );
+    let err = stderr(&sources_only_on_go_run);
+    assert!(
+        err.contains("FLICK-P058") && err.contains("flick build"),
+        "{err}"
+    );
+
     let ts_on_go = flick_in(&go_dir, &["build", "--typescript"]);
     assert_eq!(code(&ts_on_go), Some(2), "{ts_on_go:?}");
     let err = stderr(&ts_on_go);
@@ -478,4 +507,59 @@ fn cli_flag_overrides_toml_and_option_changes_invalidate_cache() {
     assert!(dts_build.status.success(), "{dts_build:?}");
     assert!(dir.join("dist/App/Main.d.ts").is_file());
     assert_eq!(count_cache(), 3);
+}
+
+#[test]
+fn go_sources_only_builds_library_without_go_toolchain_or_entry() {
+    let dir = project(
+        "backend_opts_go_sources_only_lib",
+        &[
+            (
+                "flick.toml",
+                "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n",
+            ),
+            ("src/Lib/Math.fl", LIB),
+        ],
+    );
+
+    // Without `--sources-only`, a Go library still reports FLICK-P012 and hints at `--sources-only`.
+    let default_build = flick_in(&dir, &["build", "--offline"]);
+    assert_eq!(code(&default_build), Some(1), "{default_build:?}");
+    let err = stderr(&default_build);
+    assert!(
+        err.contains("FLICK-P012") && err.contains("--sources-only"),
+        "{err}"
+    );
+
+    // With `--sources-only`, no `go` binary or `[tools]` grant is needed.
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../packages/std");
+    let built = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["build", "--sources-only", "--offline"])
+        .current_dir(&dir)
+        .env("FLICK_STD_PATH", &std)
+        .env("PATH", "")
+        .output()
+        .expect("flick executes");
+    assert!(built.status.success(), "{built:?}");
+    assert!(dir.join("dist/go/lib/go.mod").is_file());
+    assert!(dir.join("dist/go/lib/init.go").is_file());
+    assert!(dir.join("dist/go/lib/m_Lib_Math.go").is_file());
+    assert!(dir.join("dist/go/lib/flickrt").is_dir());
+    assert!(!dir.join("dist/go/lib/main.go").exists());
+
+    // `[target.go] sources-only = true` enables it without the CLI flag and hits cache.
+    fs::write(
+        dir.join("flick.toml"),
+        "schema-version = 1\n[project]\nkind = \"lib\"\n[build]\ntarget = \"go\"\n[target.go]\nsources-only = true\n",
+    )
+    .expect("update flick.toml");
+    let from_toml = Command::new(env!("CARGO_BIN_EXE_flick"))
+        .args(["build", "--offline"])
+        .current_dir(&dir)
+        .env("FLICK_STD_PATH", &std)
+        .env("PATH", "")
+        .output()
+        .expect("flick executes");
+    assert!(from_toml.status.success(), "{from_toml:?}");
+    assert!(dir.join("dist/go/lib/m_Lib_Math.go").is_file());
 }

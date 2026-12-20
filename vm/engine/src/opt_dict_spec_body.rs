@@ -7,10 +7,10 @@ use flick_core::ir::memory::{CodeId, Intrinsic, MemorySpan};
 
 use super::block_table::compute_block_lengths;
 use super::opcode::{CompiledFunction, Instr, PoolNodeKind, PoolVal, Prepared};
+use super::opt_dict_spec::{call_or_tail_instr, push_unique_guards};
 use super::opt_direct_body::{
     analyze_curried_chain, is_hoistable_arg_instr, synthesize_direct_function,
 };
-use super::opt_direct_call::register_synth_function;
 use super::opt_join_calls::has_distinct_elements;
 use super::opt_pc::{
     collect_target_counts, compute_fallback_pcs, is_self_contained_span, rewrite_with_pc_map,
@@ -18,27 +18,7 @@ use super::opt_pc::{
 };
 use super::opt_scalar_pass::match_static_global_closure;
 use super::opt_slots::{instr_reads_slot, instr_writes_slot};
-
-pub(super) fn push_unique_guards(dst: &mut Vec<(usize, usize)>, extra: &[(usize, usize)]) {
-    for &g in extra {
-        if !dst.contains(&g) {
-            dst.push(g);
-        }
-    }
-}
-
-pub(super) fn call_or_tail_instr(
-    is_tail: bool,
-    dst: usize,
-    code: usize,
-    args: Vec<usize>,
-) -> Instr {
-    if is_tail {
-        Instr::TailCall { dst, code, args }
-    } else {
-        Instr::Call { dst, code, args }
-    }
-}
+use super::opt_synth::{MAX_DICT_SPEC_FUNCTIONS, can_synth, register_synth_function};
 
 fn touches_any(ins: &Instr, slots: &[usize]) -> bool {
     slots
@@ -385,6 +365,7 @@ fn lookup_pool_static_method(prepared: &Prepared, pool_id: usize, field: usize) 
     clippy::too_many_lines,
     reason = "single-pass invariant dictionary specialization of a target worker"
 )]
+#[expect(clippy::too_many_arguments, reason = "dict-spec worker synthesis")]
 pub(super) fn synthesize_dict_spec(
     prepared: &mut Prepared,
     target: usize,
@@ -393,6 +374,7 @@ pub(super) fn synthesize_dict_spec(
     session_mode: bool,
     next_ir: &mut CodeId,
     direct_method_cache: &mut Vec<(usize, usize)>,
+    created: &mut usize,
 ) -> Option<(usize, Vec<(usize, usize)>)> {
     let target_fn = prepared.functions.get(target)?.clone();
     if dict_arg_idx >= target_fn.params.len() || !has_distinct_elements(&target_fn.params) {
@@ -466,6 +448,12 @@ pub(super) fn synthesize_dict_spec(
                             {
                                 spec_code + 1 + pos
                             } else {
+                                let needed = 2 + pending_direct_methods.len();
+                                if *created + needed > MAX_DICT_SPEC_FUNCTIONS
+                                    || !can_synth(prepared, needed)
+                                {
+                                    return None;
+                                }
                                 let planned = spec_code + 1 + pending_direct_methods.len();
                                 pending_direct_methods.push((m_code, direct_fn, leaf_code));
                                 planned
@@ -554,11 +542,16 @@ pub(super) fn synthesize_dict_spec(
         debug: target_fn.debug,
         block_len,
     };
+    let total_needed = 1 + pending_direct_methods.len();
+    if *created + total_needed > MAX_DICT_SPEC_FUNCTIONS || !can_synth(prepared, total_needed) {
+        return None;
+    }
     let registered = register_synth_function(prepared, spec_fn, target, session_mode, next_ir);
     debug_assert_eq!(registered, spec_code);
     for (m_code, direct_fn, leaf_code) in pending_direct_methods {
         let idx = register_synth_function(prepared, direct_fn, leaf_code, session_mode, next_ir);
         direct_method_cache.push((m_code, idx));
     }
+    *created += total_needed;
     Some((spec_code, spec_guards))
 }

@@ -8,7 +8,7 @@ use super::comments::Comment;
 use super::expr::Part;
 use super::printer::{Calls, Doc, INDENT, Item, Printer, nodes, position, token};
 use crate::syntax::cst::{Element, Node, Token};
-use crate::syntax::kind::SyntaxKind as K;
+use crate::syntax::kind::{SyntaxKind as K, keyword};
 
 /// The separator after an item: `(broken, flat)`.
 type Separator = (&'static str, &'static str);
@@ -223,13 +223,60 @@ impl<'a> Printer<'a> {
         })
     }
 
-    /// `name = value` of a record or a codec.
+    /// `name = value` of a record or a codec, canonicalizing `name = name` to `name`.
     pub fn field(&mut self, n: &'a Node) -> Doc<'a> {
         let (Some(eq), Some(block)) = (position(n, K::Eq), n.nodes().next()) else {
             return self.generic(n);
         };
+        if let Some(punned) = self.punned_field(n, eq, block) {
+            return punned;
+        }
         let head = self.elements(n, &n.children[..=eq]);
         self.body(head, Value::Block(block), n.range().1, &[])
+    }
+
+    /// Canonicalizes `name = name` to `name` when `name` is an unadorned
+    /// unqualified identifier, not a reserved record-label keyword, with no
+    /// comments between the label and the value.
+    fn punned_field(&mut self, n: &'a Node, eq: usize, block: &'a Node) -> Option<Doc<'a>> {
+        let mut head_tokens = n.children[..eq].iter().filter_map(|c| match c {
+            Element::Token(t) if !t.kind.is_trivia() => Some(*t),
+            _ => None,
+        });
+        let (Some(label), None) = (head_tokens.next(), head_tokens.next()) else {
+            return None;
+        };
+        if label.kind != K::Ident {
+            return None;
+        }
+        let name = label.text(self.text);
+        if keyword(name).is_some() {
+            return None;
+        }
+        if block.kind != K::Block || !block.child_tokens().all(|t| t.kind == K::Semi) {
+            return None;
+        }
+        let mut exprs = block.nodes();
+        let (Some(val), None) = (exprs.next(), exprs.next()) else {
+            return None;
+        };
+        if val.kind != K::NameExpr || val.has_token(K::Dot) {
+            return None;
+        }
+        let mut val_tokens = val.child_tokens();
+        let (Some(val_tok), None) = (val_tokens.next(), val_tokens.next()) else {
+            return None;
+        };
+        if val_tok.kind != K::Ident || val_tok.text(self.text) != name {
+            return None;
+        }
+        let end = n.range().1;
+        if self.comments.has_in(label.end, end) {
+            return None;
+        }
+        let doc = self.tok(label);
+        self.comments.cursor = end;
+        Some(doc)
     }
 
     /// `[@attr ...]* name : Type` of a record type.

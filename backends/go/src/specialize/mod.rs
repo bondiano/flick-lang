@@ -100,6 +100,26 @@ pub fn inspect_roots(
         .collect()
 }
 
+/// Root keys for source-only builds without a `main` entry: every item defined
+/// in `own`, plus referenced keys of binderless top-level destructures.
+#[must_use]
+pub fn own_roots(own: &[&Module]) -> Vec<(String, String)> {
+    let mut roots = Vec::new();
+    for module in own {
+        for item in &module.items {
+            let defined = reach::defined(item);
+            if defined.is_empty() {
+                reach::uses(item, &mut roots);
+            } else {
+                for name in defined {
+                    roots.push((module.name.clone(), name));
+                }
+            }
+        }
+    }
+    roots
+}
+
 /// Runs deterministic whole-program specialization over `own` and `builtins`
 /// from `roots`, returning `Ok(None)` when no requested root exists in the
 /// program (so `codegen::go` can emit its standard missing-entry diagnostic).

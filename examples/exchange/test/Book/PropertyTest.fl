@@ -26,11 +26,11 @@ let command id reused (roll, (side, (price, qty))) =
   if roll < 2 then
     Cancel (id - price)
   else if roll == 2 then
-    Place { id = id; side = side; price = Market; qty = qty }
+    Place { id; side; price = Market; qty }
   else if roll == 9 then
-    Place { id = reused; side = side; price = Limit (price + 5); qty = qty }
+    Place { id = reused; side; price = Limit (price + 5); qty }
   else
-    Place { id = id; side = side; price = Limit (price + 5); qty = qty }
+    Place { id; side; price = Limit (price + 5); qty }
 
 /// The commands of the draws, numbered from 0.
 numbered : List Draw -> List Command
@@ -61,7 +61,7 @@ let steps commands =
     List.fold_left
       (fun (book, done) command ->
         let (next, events) = Book.step command book
-        (next, done ++ [{ command = command; book = next; events = events }])
+        (next, done ++ [{ command; book = next; events }])
       )
       (Book.empty, [])
       commands

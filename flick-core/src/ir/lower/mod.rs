@@ -14,6 +14,7 @@ pub mod contracts;
 pub mod contracts;
 mod conversions;
 mod debug;
+mod default_shape;
 mod defer;
 mod derived;
 mod do_notation;
@@ -90,14 +91,11 @@ fn lower_inner<'a>(
     for decl in module.tree.nodes() {
         lower.item(decl, &mut items);
     }
+    let root = all_fields::root_span(module);
     for (name, labels) in &typing.all_fields_instances {
-        items.push(all_fields::instance(
-            module.name,
-            name,
-            labels,
-            lower.span(module.tree),
-        ));
+        items.push(all_fields::instance(module.name, name, labels, root));
     }
+    default_shape::extend_items(module.name, &typing.default_instances, root, &mut items);
     for info in &typing.instances {
         let span = Span::new(module.file, info.span.0, info.span.1);
         let methods = match (&info.derived, &info.generic, &info.enumerates) {

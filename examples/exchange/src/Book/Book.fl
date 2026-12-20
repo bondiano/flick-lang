@@ -87,11 +87,11 @@ let rec sweep crosses qty queue pass =
         sweep crosses (qty - filled) (without_top cleaned) {
           ...pass
           live = HashMap.remove maker.id pass.live
-          events = events
+          events
         }
       else
         let rest = { ticket = maker.ticket; qty = left - filled }
-        (0, cleaned, { ...pass; live = HashMap.insert maker.id rest pass.live; events = events })
+        (0, cleaned, { ...pass; live = HashMap.insert maker.id rest pass.live; events })
     | (cleaned, _) -> (qty, cleaned, pass)
 
 /// Rests the unfilled `left` of a limit order in `queue`, at the priority
@@ -105,10 +105,7 @@ let rest priority left queue pass =
   else
     match order.price with
     | Limit price -> (
-      PriorityQueue.push
-        (priority price)
-        { id = order.id; price = price; ticket = pass.ticket }
-        queue,
+      PriorityQueue.push (priority price) { id = order.id; price; ticket = pass.ticket } queue,
       {
         ...pass
         live = HashMap.insert order.id { ticket = pass.ticket; qty = left } pass.live
@@ -128,17 +125,17 @@ let crosses = fun
 place : Order -> Book -> (Book, List Event)
 let place order (Book book) =
   let matches = crosses order.side order.price
-  let start = { order = order; live = book.live; events = []; ticket = book.tickets }
+  let start = { order; live = book.live; events = []; ticket = book.tickets }
   let tickets = book.tickets + 1
   match order.side with
   | Buy ->
     let (left, asks, filled) = sweep matches order.qty book.asks start
     let (bids, pass) = rest BidPrice left book.bids filled
-    (Book { bids = bids; asks = asks; live = pass.live; tickets = tickets }, pass.events)
+    (Book { bids; asks; live = pass.live; tickets }, pass.events)
   | Sell ->
     let (left, bids, filled) = sweep matches order.qty book.bids start
     let (asks, pass) = rest identity left book.asks filled
-    (Book { bids = bids; asks = asks; live = pass.live; tickets = tickets }, pass.events)
+    (Book { bids; asks; live = pass.live; tickets }, pass.events)
 
 /// Why the book refuses to place `order`, if it does.
 refusal : Live -> Order -> Option Reason

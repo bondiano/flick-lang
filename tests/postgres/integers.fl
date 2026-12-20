@@ -1,0 +1,105 @@
+// Against a real PostgreSQL: typed `integer` (required and nullable) and
+// `double precision` columns decoded through both `INSERT ... RETURNING` and
+// `SELECT`, plus `Int` and `Float` arithmetic and numeric aggregates. Run by
+// `flick/tests/sql_postgres.rs` on a fresh database.
+module App.Integers exposing (main)
+
+import Sql exposing (Pg, EncodeError, DbError, DecodeError)
+import Database exposing (Database)
+import Database.Migrate exposing (MigrationError(..))
+import Float
+import Host
+import Int
+import Platform
+
+sql migration 1 "counters" {
+  create table counters (
+    id integer primary key,
+    remaining integer not null,
+    bonus integer,
+    ratio double precision not null
+  );
+}
+
+type alias CounterRow = { remaining : Int; bonus : Option Int; ratio : Float }
+
+insert_counter :
+  Sql.Template Pg { id : Int; remaining : Int; bonus : Option Int; ratio : Float } CounterRow
+let insert_counter = sql p {
+  insert_into Counters
+  values { id = p.id; remaining = p.remaining; bonus = p.bonus; ratio = p.ratio }
+  returning {
+    remaining = Counters.remaining;
+    bonus = Counters.bonus;
+    ratio = Counters.ratio;
+  }
+}
+
+all_counters : Sql.Template Pg {} { id : Int; remaining : Int; bonus : Option Int; ratio : Float }
+let all_counters = sql {
+  from c in Counters
+  order_by c.id
+  select {
+    id = c.id;
+    remaining = c.remaining;
+    bonus = c.bonus;
+    ratio = c.ratio;
+  }
+}
+
+counter_stats : Sql.Template Pg {} { total : Option Float; average : Option Float }
+let counter_stats = sql {
+  from c in Counters
+  select { total = sum c.remaining; average = avg c.remaining }
+}
+
+format_bonus : Option Int -> String
+let format_bonus bonus =
+  match bonus with
+  | Some b -> Int.to_string (b + 10)
+  | None -> "none"
+
+format_row : String -> Int -> Option Int -> Float -> String
+let format_row label remaining bonus ratio =
+  label
+    ++ " "
+    ++ Int.to_string (remaining - 1)
+    ++ " "
+    ++ format_bonus bonus
+    ++ " "
+    ++ Float.to_string (ratio + 0.25)
+
+run : Unit ->{Host.Console, Async, Database; MigrationError, EncodeError, DbError, DecodeError} Unit
+let run () =
+  ignore (Database.Migrate.run migrations)
+  match
+    Database.query (Sql.bind insert_counter { id = 1; remaining = 3; bonus = Some 5; ratio = 1.5 })
+  with
+  | [row] -> Platform.stdout_line (format_row "ret1" row.remaining row.bonus row.ratio)
+  | _ -> Platform.stdout_line "missing1"
+  match
+    Database.query (Sql.bind insert_counter { id = 2; remaining = 4; bonus = None; ratio = 2.5 })
+  with
+  | [row] -> Platform.stdout_line (format_row "ret2" row.remaining row.bonus row.ratio)
+  | _ -> Platform.stdout_line "missing2"
+  for row <- Database.query (Sql.bind all_counters {}) do
+    Platform.stdout_line
+      (format_row ("sel" ++ Int.to_string row.id) row.remaining row.bonus row.ratio)
+  match Database.query (Sql.bind counter_stats {}) with
+  | [stats] ->
+    let total = Option.with_default 0.0 stats.total
+    let average = Option.with_default 0.0 stats.average
+    Platform.stdout_line
+      ("stats " ++ Float.to_string (total + 0.5) ++ " " ++ Float.to_string average)
+  | _ -> Platform.stdout_line "no stats"
+
+main : Unit ->{Host.Environment, Host.Console, Async; AppError} Unit
+let main () =
+  let url = Option.with_default "" (Platform.env "DATABASE_URL")
+  provide (Database.pg (Database.config url)) {
+    try run () with
+    | MigrationError message -> Platform.stdout_line ("migration error " ++ message)
+    | DbError e -> Platform.stdout_line ("database error " ++ e.code ++ " " ++ e.message)
+    | EncodeError e -> Platform.stdout_line ("encode error " ++ e.parameter ++ " " ++ e.message)
+    | DecodeError e -> Platform.stdout_line ("decode error " ++ e.column ++ " " ++ e.message)
+  }

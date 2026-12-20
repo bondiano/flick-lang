@@ -22,6 +22,8 @@ const PAIR: &str = "(App.Cart.total, App.Cart.quote 21)";
 
 #[path = "vm_watch_cover_tests.rs"]
 mod cover;
+#[path = "vm_watch_together_tests.rs"]
+mod together;
 
 fn open(proj: &TempProject) -> VmReplEngine {
     let ctx = ProjectContext {

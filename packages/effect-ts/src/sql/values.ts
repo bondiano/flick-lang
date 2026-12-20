@@ -52,6 +52,7 @@ export const dbError = (cause: unknown): DbError => {
 
 /** Type OIDs each kind accepts. */
 const OIDS: Readonly<Record<string, ReadonlyArray<number>>> = {
+  int: [21, 23, 26],
   number: [21, 23, 26, 700, 701],
   bigint: [20],
   numeric: [1700],
@@ -75,6 +76,10 @@ export interface Column {
 /** A value of a kind as the driver takes it. */
 export const encodeKind = (kind: string, value: unknown): Result.Result<unknown, string> => {
   switch (kind) {
+    case "int":
+      return typeof value === "number" && Number.isInteger(value) && value >= -2147483648 && value <= 2147483647
+        ? Result.succeed(value)
+        : Result.fail(`${String(value)} is not an Int`);
     case "number":
       return typeof value === "number" && Number.isFinite(value)
         ? Result.succeed(value)
@@ -95,6 +100,13 @@ export const encodeKind = (kind: string, value: unknown): Result.Result<unknown,
 /** A value read as text, of a kind. */
 export const decodeKind = (kind: string, text: string): Result.Result<unknown, string> => {
   switch (kind) {
+    case "int": {
+      if (!/^-?\d+$/.test(text)) return Result.fail(`${text} is not an Int`);
+      const n = Number(text);
+      return Number.isInteger(n) && n >= -2147483648 && n <= 2147483647
+        ? Result.succeed(n)
+        : Result.fail(`${text} is not an Int`);
+    }
     case "number": {
       const n = Number(text);
       return Number.isNaN(n) && text !== "NaN" ? Result.fail(`${text} is not a number`) : Result.succeed(n);

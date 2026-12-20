@@ -1,5 +1,8 @@
 impl Lower<'_> {
     pub(super) fn block(&mut self, node: &Node) -> Expr {
+        if self.typing.braced_records.contains(&node.range()) {
+            return self.braced_record(node);
+        }
         let span = self.span(node);
         let mark = self.scope.len();
         let statements: Vec<&Node> = node.nodes().collect();
@@ -8,6 +11,45 @@ impl Lower<'_> {
         let block = self.statements(&statements, span, siblings.as_ref());
         self.scope.truncate(mark);
         block
+    }
+
+    /// Lowers a braced `if` branch (`then { a = 1; b }`) that the checker
+    /// classified as an unambiguous record literal.
+    fn braced_record(&mut self, node: &Node) -> Expr {
+        let span = self.span(node);
+        let fields: Vec<(String, Expr)> = node
+            .nodes()
+            .filter_map(|stmt| match stmt.kind {
+                K::AssignStmt => {
+                    let target = stmt.nodes().next()?;
+                    let label = target
+                        .child_tokens()
+                        .find(|t| t.kind == K::Ident)?
+                        .text(self.text)
+                        .to_owned();
+                    let value = stmt.nodes().nth(1)?;
+                    Some((label, self.expr(value)))
+                }
+                K::NameExpr => {
+                    let label = stmt
+                        .child_tokens()
+                        .find(|t| t.kind == K::Ident)?
+                        .text(self.text)
+                        .to_owned();
+                    Some((label, self.expr(stmt)))
+                }
+                _ => None,
+            })
+            .collect();
+        if let Some(owner) = self.typing.storage_accesses.get(&node.range()).cloned() {
+            let (labels, operands) = fields.into_iter().unzip();
+            let op = flick_ir::StorageOp::Alloc { owner, labels };
+            return self.storage_expr(op, operands, node);
+        }
+        let mut fields = fields;
+        self.append_omitted_optional_fields(node, &mut fields, span);
+        let ty = self.ir_type(node.range());
+        Expr::with_ty(ExprKind::Record(fields), span, ty)
     }
 
     /// The statements of a block; a `let assert` takes the ones after it.
