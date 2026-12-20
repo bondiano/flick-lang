@@ -222,6 +222,7 @@ test("the source pane keeps watches on the latest accepted revision through edit
 
   // a watch sees only the accepted source, never a session name
   await submitRepl(page, "let local = 1");
+  await expect(page.locator(".fr-cell").last()).toContainText("Added to the session", { timeout: 20_000 });
   await submitRepl(page, ":watch local + 1");
   await expect(page.locator(".fr-cell").last()).toContainText("a watch sees only project code", { timeout: 20_000 });
 });
