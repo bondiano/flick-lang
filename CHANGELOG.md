@@ -15,10 +15,13 @@ break programs.
   mutable buffer of fixed-width scalars with `Arena.read`, `Arena.write` and
   `Arena.copy_out`. Each request costs its padding, its payload and a
   16-byte slot record on every target; a request that does not fit fails
-  with `Exhausted` and changes nothing. The VM, JavaScript and Go allocate in
+  with `Exhausted` and changes nothing. Requests, reads and writes need
+  `State`, as `Ref.set` does. The VM, JavaScript and Go allocate in
   managed memory. A build for JavaScript or Go refuses another location
   with `FLICK-T133` at its witness, the VM refuses it at run time with
-  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`.
+  `Unsupported`, and direct Wasm refuses arenas with `FLICK-P012`. The IR
+  moves to 0.31.0 for the new arena intrinsics, so backend components built
+  for 0.30.0 are refused.
 - **Provider lists.** `[lint] provider-lists` (`FLICK-T141`, an error by
   default) reports a `provide` block whose body is only another `provide`
   block. Its safe fix writes the providers as one list,
