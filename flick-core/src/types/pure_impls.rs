@@ -354,6 +354,7 @@ impl<'a> Checker<'a> {
         None
     }
 
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::needless_pass_by_value))]
     fn apply_pure_impl_dispatch(
         &mut self,
         item: &PendingPureImpl,
@@ -406,6 +407,10 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[cfg_attr(
+        all(target_arch = "wasm32", not(feature = "ide")),
+        allow(clippy::unused_self)
+    )]
     fn replace_pending_type(&mut self, at: Range, ty: &Type) {
         #[cfg(not(target_arch = "wasm32"))]
         {
