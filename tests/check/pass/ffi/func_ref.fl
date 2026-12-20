@@ -10,7 +10,7 @@ describe : Show a => a -> String
 let describe value = "<" ++ show value ++ ">"
 
 /// A host function that keeps nothing of its comparison past the call.
-sort_by : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
+sort_by : FuncRef (Int -> Int -> Int) -> List Int ->{IO} List Int
 foreign sort_by from "./sort.mjs" "sortBy"
 
 apply : FuncRef (Int -> Int) -> Int -> Int
@@ -59,7 +59,7 @@ let constrained value =
   let _ = show value
   apply (fun n -> n + 1) 0
 
-sorted : List Int ->{} List Int
+sorted : List Int ->{IO} List Int
 let sorted xs = sort_by (fun a b -> a - b) xs
 
 // a section or an application hole that captures nothing is closed, as the

@@ -89,7 +89,7 @@ let patches before after =
       ++ show (String.contains "\n" (Formatter.format_json 2 data)))
     ()
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{IO, Host.Console; AppError} Unit
 let main () =
   let corner_x = corner |> Optic.compose_lens x_of
   line "get" (show (shape |> Optic.get corner_x)) ()

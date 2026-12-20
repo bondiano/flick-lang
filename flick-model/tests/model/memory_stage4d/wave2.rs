@@ -271,10 +271,10 @@ let simple = Logger.make (show _1.logLevel ++ " " ++ String.join " " _1.message)
 replace : Logger.LayerOptions
 let replace = { mergeWithExisting = false }
 
-logged : Layer none none none -> (Unit ->{Log.Log} Unit) ->{Async} Unit
+logged : Layer none none none -> (Unit ->{Log.Log} Unit) ->{IO, Async} Unit
 let logged loggers body = provide (Layer.merge loggers Logger.effect_log) { body () }
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   logged (Logger.layer replace [Logger.with_console_log simple]) (fun () ->
     Log.info "hello"

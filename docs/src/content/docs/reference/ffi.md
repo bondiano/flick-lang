@@ -17,7 +17,7 @@ hypot : Float -> Float -> Float
 foreign pure hypot from global "Math.hypot"
   arity 2
 
-now_millis : Unit ->{} Float
+now_millis : Unit ->{IO} Float
 foreign now_millis from global "Date.now"
   arity 0
 
@@ -196,13 +196,13 @@ is a `FuncRef` already passes on as it is, and `FuncRef.fun r` calls one:
 compare_ints : Int -> Int -> Int
 let compare_ints = (-)
 
-sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{} List Int
+sort_with : FuncRef (Int -> Int -> Int) -> List Int ->{IO} List Int
 foreign sort_with from "./sort.mjs" "sortWith"
 
-ascending : List Int ->{} List Int
+ascending : List Int ->{IO} List Int
 let ascending = sort_with compare_ints _
 
-descending : List Int ->{} List Int
+descending : List Int ->{IO} List Int
 let descending = sort_with (fun a b -> b - a) _
 ```
 
@@ -649,7 +649,7 @@ with `[package] when = "<cond>"` in `flick.toml`):
 @when "js && node"
 module App.NodeFs exposing (exists)
 
-exists : String ->{} Bool
+exists : String ->{IO} Bool
 foreign exists from "node:fs" "existsSync"
   arity 1
 ```

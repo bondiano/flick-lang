@@ -71,7 +71,7 @@ fn a_tuple_from_a_cell_is_shown() {
 import Ref
 import Host
 import Platform
-main : Unit ->{Host.Console} Unit
+main : Unit ->{Host.Console, State} Unit
 let main () =
   let cell = Ref.make (100, 0)
   Platform.stdout_line (show (Ref.get cell))
@@ -155,7 +155,7 @@ import Host
 acquire : String ->{Scope s} String
 let acquire = identity
 
-main : Unit ->{Async; RcMap.ExceededCapacity} Unit
+main : Unit ->{IO, Async; RcMap.ExceededCapacity} Unit
 let main () =
   let full = scope s {
     let map : RcMap.RcMap s String none String =
@@ -214,14 +214,14 @@ import Resource
 
 type Raw
 
-make_conn : String ->{} Raw
+make_conn : String ->{IO} Raw
 foreign effect make_conn from "./conn.js" "make"
 
-close_conn : forall c. Raw^c ->{} Unit
+close_conn : forall c. Raw^c ->{IO} Unit
 foreign effect close_conn from "./conn.js" "close"
   retention call
 
-anchor : Path ->{Async, FileSystem; OpenError, ReadError} String
+anchor : Path ->{IO, Async, FileSystem; OpenError, ReadError} String
 let anchor path =
   scope {
     let file = File.open_scoped path

@@ -12,7 +12,7 @@ import Deferred
 import Effect
 
 effect Emit =
-  control emit : Int ->{} Unit
+  control emit : Int -> Unit
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -20,11 +20,11 @@ let say = Platform.stdout_line
 report : Failure e ->{Host.Console} Unit
 let report f = say ("supervised, an interruption: " ++ show (Cause.has_interrupts f))
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 /// A child of the abandoned scope stops before its finalizers run.
-with_child : Unit ->{Host.Console, Async} Int
+with_child : Unit ->{State, Host.Console, Async} Int
 let with_child () =
   try
     scope owner {
@@ -64,7 +64,7 @@ let ensuring () =
   | Emit.emit x -> x
 
 /// A fiber stopped in an arm closes the scopes of the body it holds, once.
-stopped_in_arm : Unit ->{Host.Console, Async} Unit
+stopped_in_arm : Unit ->{State, Host.Console, Async} Unit
 let stopped_in_arm () =
   scope owner {
     let in_arm : Deferred.Deferred none Unit = Deferred.make ()
@@ -106,7 +106,7 @@ let twice () =
       })
   say ("a second resume is a defect: " ++ show (Exit.has_dies ex))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   say (show (with_child ()))
   say "--"

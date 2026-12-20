@@ -135,7 +135,7 @@ fn a_host_function_of_another_type_fails_to_link_naming_the_binding() {
             plugin: "vm_fixture".to_owned(),
             binding: "VmFixture.host_greet".to_owned(),
             declared: "Int -> String".to_owned(),
-            program: "String ->{} String".to_owned(),
+            program: "String ->{IO} String".to_owned(),
         }
     );
     assert!(
@@ -357,7 +357,7 @@ fn the_value_abi_is_a_valid_table() {
             version: "0.4.0".to_owned(),
         },
         backend_api: range("0.1.0", "0.2.0"),
-        ir: range("0.28.0", "0.29.0"),
+        ir: range("0.29.0", "0.30.0"),
         language: range("0.4.0", "0.5.0"),
         runtime_abis: Vec::new(),
         environments: vec![Environment {

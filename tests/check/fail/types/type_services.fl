@@ -64,12 +64,12 @@ type Errs (e : ErrorRow) = Errs
 crossed : Errs e -> Needs (JoinServices e none) -> Unit
 let crossed _ _ = ()
 
-// `Job none` runs, with no services: it is no pure function
-pure_job : Job none -> (Unit -> Unit)
+// `Job {Log}` needs `Log`: it is no pure function
+pure_job : Job {Log} -> (Unit -> Unit)
 let pure_job j = j
 //~ FLICK-T003 @45:15-45:16 expected `Needs {Clock, Config, Log}`, found `Needs {Clock, Config}`: `Log` is missing from the row
 //~ FLICK-E002 @49:21-49:54 does not allow service `Log`, which this needs
 //~ FLICK-E019 @56:22-56:29 `s` may hold `Store` at other arguments
 //~ FLICK-T002 @58:10-58:47 gets a row with errors
 //~ FLICK-T002 @64:41-64:42 `e` has kind ErrorRow, but a ServiceRow is expected here
-//~ FLICK-T003 @69:18-69:19 a pure function `->` and a runtime function `->{…}` are different types
+//~ FLICK-E002 @69:18-69:19 the expected type `Unit -> Unit` does not allow service `Log`, which this needs

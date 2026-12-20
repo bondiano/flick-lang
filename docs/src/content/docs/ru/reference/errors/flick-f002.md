@@ -1,12 +1,12 @@
 ---
 title: "FLICK-F002"
-source_hash: "eae33f8eba66a0b3"
+source_hash: "16a8ef9d2af542be"
 ---
 
 Параметр внешней функции, тип которой может содержать возможности области видимости (регион или квалификатор захвата `^c`), требует контракта `retention`: `retention call`, если JS-код не сохраняет значение после вызова, или `retention owner`, если он сохраняет его до закрытия владельцем региона. Без такого контракта компилятор не может определить, как долго JS-код удерживает значение.
 
 ```flick
-each : forall c a. (a ->{} Unit)^c -> (List a ->{} Unit)^c
+each : forall c a r. (a ->{r} Unit)^c -> (List a ->{IO | r} Unit)^c
 foreign each from "./each.js" "each"
   retention call
 ```

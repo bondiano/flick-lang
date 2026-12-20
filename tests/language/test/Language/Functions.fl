@@ -31,13 +31,13 @@ let rec apply_int_n k f x = if k <= 0 then x else apply_int_n (k - 1) f (f x)
 apply_pair_int : (Int -> Int -> Int) -> Int -> Int -> Int
 let apply_pair_int f a b = f a b
 
-bump_ref : Ref Int -> Int ->{} Int
+bump_ref : Ref Int -> Int ->{State} Int
 let bump_ref cell delta =
   let prev = Ref.get cell
   Ref.set cell (prev + delta)
   prev
 
-run_eff_int : (Int ->{} Int) -> Int ->{} Int
+run_eff_int : (Int ->{State} Int) -> Int ->{State} Int
 let run_eff_int f x = f x
 
 tests : List Test.Test

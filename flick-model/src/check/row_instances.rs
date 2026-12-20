@@ -86,7 +86,11 @@ fn collect(ty: &Type, out: &mut Vec<Row>) {
             row(e);
             row(o);
         }
-        Type::Errors(r) | Type::Impl(r) | Type::Tag(r) | Type::Env(r) => row(r),
+        Type::Errors(r) | Type::Tag(r) | Type::Env(r) => row(r),
+        Type::Impl(ri, r) => {
+            row(ri);
+            row(r);
+        }
         Type::App(a, b) => {
             collect(a, out);
             collect(b, out);

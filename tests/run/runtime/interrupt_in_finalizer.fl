@@ -14,18 +14,18 @@ import Effect
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 report : Failure e ->{Host.Console} Unit
 let report f = say ("supervised, a defect: " ++ show (Cause.has_dies f))
 
-ping : Deferred.Deferred none Unit ->{} Unit
+ping : Deferred.Deferred none Unit ->{State} Unit
 let ping d = ignore (Deferred.succeed () d)
 
 /// Waits to be stopped, and opens `stopped` when it is.
 signal_when_stopped :
-  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {Async} none Unit
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit -> Eff {State, Async} none Unit
 let signal_when_stopped started stopped = task {
   Effect.ensuring
     (task { ping stopped })
@@ -36,7 +36,8 @@ let signal_when_stopped started stopped = task {
 }
 
 /// A stack of two finalizers, the second holding until `go` opens.
-holding : Deferred.Deferred none Unit -> Deferred.Deferred none Unit ->{Host.Console, Async} Unit
+holding :
+  Deferred.Deferred none Unit -> Deferred.Deferred none Unit ->{State, Host.Console, Async} Unit
 let holding in_finalizer go =
   scope {
     Scope.add_finalizer (task { say "added first, runs last" })
@@ -53,7 +54,7 @@ let holding in_finalizer go =
   say "not reached: the request came in"
 
 /// The request comes from another fiber.
-requested : Unit ->{Host.Console, Async} Unit
+requested : Unit ->{State, Host.Console, Async} Unit
 let requested () =
   scope owner {
     let in_finalizer : Deferred.Deferred none Unit = Deferred.make ()
@@ -70,7 +71,7 @@ let requested () =
 
 /// The request comes from the owner closing (C2), with a sibling started
 /// after the target: closing must ask both before it waits for either.
-closing : Unit ->{Host.Console, Async} Unit
+closing : Unit ->{State, Host.Console, Async} Unit
 let closing () =
   scope owner {
     let in_finalizer : Deferred.Deferred none Unit = Deferred.make ()
@@ -86,7 +87,7 @@ let closing () =
   say "closing: closed"
 
 /// A finalizer that dies under a pending request does not stop the others.
-dying : Unit ->{Host.Console, Async} Unit
+dying : Unit ->{State, Host.Console, Async} Unit
 let dying () =
   scope owner {
     let in_finalizer : Deferred.Deferred none Unit = Deferred.make ()
@@ -115,7 +116,7 @@ let dying () =
   }
   say "dying: closed"
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   requested ()
   closing ()

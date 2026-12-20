@@ -14,11 +14,11 @@ const CAPTURES: &str = r#"module App.HandlerCaptures exposing (answer)
 import Host
 
 effect Read =
-  read : String ->{} String
+  read : String -> String
 
 type error Failed = Failed String
 
-answer : String ->{} String
+answer : String ->{IO} String
 let answer seed =
   let body_prefix = seed ++ "/body"
   let arm_prefix = seed ++ "/arm"
@@ -62,11 +62,11 @@ const BOUNDARIES: &str = r#"module App.HandlerErrors exposing (answer, uncaught)
 import Host
 
 effect Ask =
-  ask : Unit ->{} String
+  ask : Unit -> String
 
 type error Gone = Gone String
 
-uncaught : String ->{; Gone} String
+uncaught : String ->{IO; Gone} String
 let uncaught seed =
   try
     Host.raw_stdout_line "body"
@@ -79,7 +79,7 @@ let uncaught seed =
   | Gone _ -> "wrong selected catch"
   | return _ -> "wrong return"
 
-answer : String ->{} String
+answer : String ->{IO} String
 let answer seed =
   let tail =
     try uncaught seed with
@@ -100,11 +100,11 @@ const ABORT: &str = r#"module App.HandlerAbort exposing (answer)
 import Host
 
 effect Exit =
-  abort stop : forall a. String ->{} a
+  abort stop : forall a. String -> a
 
 type error Gone = Gone String
 
-answer : String ->{} String
+answer : String ->{IO} String
 let answer seed =
   try
     try

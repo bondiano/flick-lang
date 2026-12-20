@@ -14,7 +14,7 @@ service Log =
   line : String ->{Host.Console} Unit
 
 service Clock =
-  now : Unit ->{} Int
+  now : Unit -> Int
 
 /// Gives `Log`; the rest of `r` is the caller's.
 quiet : Eff r e a ->{-Log | r; e} a

@@ -3,8 +3,8 @@ module RawCause exposing (inspect, describe)
 
 /// Decodes a runtime cause into a report that distinguishes failure, defect,
 /// and interruption.
-inspect : RawCause ->{} CauseReport
-foreign effect inspect from "flick:rt" "rawCauseInspect"
+inspect : RawCause -> CauseReport
+foreign pure inspect from "flick:rt" "rawCauseInspectPure"
 
 /// One line per reason of the report, `fail NotFound` or `die <object>`.
 describe : CauseReport -> String

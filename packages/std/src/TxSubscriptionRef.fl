@@ -8,7 +8,7 @@ import TxPubSub
 type TxSubscriptionRef a
 
 /// A new cell holding `value`.
-make : a ->{} TxSubscriptionRef a
+make : a ->{Alloc} TxSubscriptionRef a
 foreign effect make from "flick:TxSubscriptionRef" "make"
 
 /// The value the transaction sees.

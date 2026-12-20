@@ -30,7 +30,7 @@ streets : List User -> List (Option String)
 let streets users = List.map .address.?street.name users
 
 // an unannotated step finds its `Option` from what it reads
-local : Unit ->{} (Option Int, Option Int)
+local : Unit -> (Option Int, Option Int)
 let local () =
   let get = .?value
   (get (Some { value = 1 }), get None)

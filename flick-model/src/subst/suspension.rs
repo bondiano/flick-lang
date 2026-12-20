@@ -80,9 +80,14 @@ pub(crate) fn inline_suspension(
     let avoid = free_vars(&inlined);
     let safe = freshen(body, &inlined, &avoid, fresh);
     let substituted = subst(&safe, &[(name.clone(), inlined)]);
-    Some(hoisted.into_iter().rev().fold(substituted, |rest, (var, expr)| {
-        Term::Let(var, None, Rc::new(expr), Rc::new(rest))
-    }))
+    Some(
+        hoisted
+            .into_iter()
+            .rev()
+            .fold(substituted, |rest, (var, expr)| {
+                Term::Let(var, None, Rc::new(expr), Rc::new(rest))
+            }),
+    )
 }
 
 fn unused_name(a: &Term, b: &Term, fresh: &mut impl FnMut() -> Name) -> Name {
@@ -197,6 +202,13 @@ fn rename_pattern(pattern: &Pat, replacements: &Subst) -> Pat {
                 .map(|p| rename_pattern(p, replacements))
                 .collect(),
         ),
+        Pat::As(inner, x) => {
+            let renamed = match replacements.iter().find(|(old, _)| old == x) {
+                Some((_, Term::Var(new))) => new.clone(),
+                _ => x.clone(),
+            };
+            Pat::As(Rc::new(rename_pattern(inner, replacements)), renamed)
+        }
         Pat::Wild | Pat::Lit(_) => pattern.clone(),
     }
 }

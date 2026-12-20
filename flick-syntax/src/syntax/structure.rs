@@ -169,6 +169,9 @@ pub struct Thresholds {
     /// `[lint] provider-lists`: how `provide` blocks nested directly in one
     /// another are reported.
     pub provider_lists: ProviderLists,
+    /// `[lint] require-signatures`: which functions must have a signature right
+    /// above their `let`.
+    pub require_signatures: RequireSignatures,
 }
 
 /// `[lint] short-functions`: a function a shorter accessor, operator or
@@ -186,6 +189,16 @@ pub enum ShortFunctions {
 /// `short-functions`.
 pub type ProviderLists = ShortFunctions;
 
+/// `[lint] require-signatures`: whether `FLICK-T004` applies only to exported
+/// functions and entry points (`Exported`, the default) or also to private
+/// top-level functions and local `let rec` bindings (`All`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RequireSignatures {
+    #[default]
+    Exported,
+    All,
+}
+
 impl Default for Thresholds {
     fn default() -> Self {
         Thresholds {
@@ -195,6 +208,7 @@ impl Default for Thresholds {
             params: 4,
             short_functions: ShortFunctions::default(),
             provider_lists: ProviderLists::default(),
+            require_signatures: RequireSignatures::default(),
         }
     }
 }

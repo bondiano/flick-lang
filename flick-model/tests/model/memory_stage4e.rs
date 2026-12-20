@@ -154,11 +154,11 @@ import Host
 import Platform
 
 service Greeter =
-  greet : String ->{} String
+  greet : String -> String
 
 type error Nope = Nope String
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let g = { greet = ("hi " ++) }
   let (x, y) = provide Greeter g {
@@ -242,7 +242,7 @@ import Platform
 import ByteSize
 import PubSub
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () =
   let encoded = Stream.mk_bytes (Stream.encode_text (Stream.make ["hi", " ", "flick"]))
   Platform.stdout_line ("encode: " ++ show (List.length encoded))
@@ -293,7 +293,7 @@ import Stream
 import Sink
 import Platform
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let log = Ref.make []
   let res_ch =

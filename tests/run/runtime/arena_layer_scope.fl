@@ -6,12 +6,12 @@ import Host
 import Platform
 
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 
 layer : Layer none none {Read}
 let layer = Layer.succeed Read { read = fun () -> "unused" }
 
-acquire : String -> Unit ->{Scope s} Arena.Value s String
+acquire : String -> Unit ->{Alloc, Scope s} Arena.Value s String
 let acquire value () =
   let arena = Arena.make ()
   Arena.alloc arena value
@@ -19,7 +19,7 @@ let acquire value () =
 under : (Unit ->{Read | r; e} a) ->{r; e} a
 let under = Layer.run layer _
 
-callbacks : { acquire : Unit ->{Read, Scope s} Arena.Value s String; extra : String }
+callbacks : { acquire : Unit ->{Alloc, Read, Scope s} Arena.Value s String; extra : String }
 let callbacks = { acquire = acquire "record"; extra = "keep" }
 
 under_record : { acquire : Unit ->{Read | r; e} a; extra : String } ->{r; e} (a, String)
@@ -27,28 +27,28 @@ let under_record values =
   let result = Layer.run layer values.acquire
   (result, values.extra)
 
-work : Eff {Scope s} none (Arena.Value s String)
+work : Eff {Alloc, Scope s} none (Arena.Value s String)
 let work = task { acquire "task" () }
 
 under_task : Eff {Read | r} e a ->{r; e} a
 let under_task value = Layer.run layer (fun () -> await value)
 
-make_work : Unit ->{} Eff {Scope s} none (Arena.Value s String)
+make_work : Unit -> Eff {Alloc, Scope s} none (Arena.Value s String)
 let make_work () = task { acquire "task-result" () }
 
-make_callback : Eff {} none (Unit ->{Scope s} Arena.Value s String)
+make_callback : Eff {} none (Unit ->{Alloc, Scope s} Arena.Value s String)
 let make_callback = task { acquire "callback-result" }
 
 under_tuple : (Unit ->{Read | r; e} a, String) ->{r; e} (a, String)
 let under_tuple (body, extra) = (Layer.run layer body, extra)
 
-pair : (Unit ->{Read, Scope s} Arena.Value s String, String)
+pair : (Unit ->{Alloc, Read, Scope s} Arena.Value s String, String)
 let pair = (acquire "tuple", "keep")
 
-prepare : Unit ->{Scope s} Unit ->{Scope s} Arena.Value s String
+prepare : Unit ->{Scope s} Unit ->{Alloc, Scope s} Arena.Value s String
 let prepare () () = acquire "stage" ()
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () = scope {
   let direct =
     Layer.run layer (fun () ->

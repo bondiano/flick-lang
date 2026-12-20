@@ -13,11 +13,14 @@ use flick_core::numeric::{Arith, Num};
 use super::bind::fits;
 use super::holes::{bases, js, js_value, shape, shape_value};
 use super::regions::{handles, holders, visible};
+use super::term_helpers::cells;
+pub(super) use super::term_helpers::{extend, plain};
 use super::{
     ERRORS, Gen, SERVICES, boolean, error_con, int, mono, nothing, operation, option, payload, row,
     service, some, string, unit,
 };
 use crate::syntax::{Arm, Const, Lit, Name, Pat, Path, Prim, Term};
+use crate::types::unified::SealedEffect;
 use crate::types::{Fields, Row, Scheme, Stage, Type};
 
 /// `Γ` of the generator: names with their schemes, innermost last.
@@ -108,14 +111,17 @@ impl Gen<'_> {
         }
     }
 
-    /// A row of the services of `Gen.fl`.
+    /// A row of the services of `Gen.fl`, always allowing `IO` (and thus `Alloc`/`State`)
+    /// so runtime forms (`Ref`, `use`, `make_conn`, `shape_name`) fit the budget.
     pub(super) fn services(&mut self) -> Row {
         let bits = self.pick(4);
         let names: Vec<&str> = (0..2)
             .filter(|i| bits >> i & 1 == 1)
             .map(|i| SERVICES[i])
             .collect();
-        row(&names)
+        let mut r = row(&names);
+        r.elems.insert(SealedEffect::Io.path(), Rc::from([]));
+        r
     }
 
     /// A row of the errors of `Gen.fl`.
@@ -128,11 +134,11 @@ impl Gen<'_> {
         row(&names)
     }
 
-    /// Some of the elements of `r`.
+    /// Some of the elements of `r`, keeping sealed impurity without consuming a pick.
     pub(super) fn some_of(&mut self, r: &Row) -> Row {
         let mut out = Row::none();
         for (name, args) in &r.elems {
-            if self.pick(2) == 1 {
+            if SealedEffect::from_path(name).is_some() || self.pick(2) == 1 {
                 out.elems.insert(name.clone(), args.clone());
             }
         }
@@ -504,41 +510,4 @@ fn forms(cx: &Cx, t: &Type, budget: &Stage, block: bool) -> Vec<Form> {
         forms.push(Form::Method);
     }
     forms
-}
-
-pub(super) fn extend(cx: &Cx, x: &Name, s: Scheme) -> Vec<(Name, Scheme)> {
-    let mut out = cx.to_vec();
-    out.push((x.clone(), s));
-    out
-}
-
-/// Whether `t` has no arrow and no computation in it.
-pub(super) fn plain(t: &Type) -> bool {
-    match t {
-        Type::Fun(..) | Type::Eff(..) | Type::Ref(_) => false,
-        Type::App(f, x) => plain(f) && plain(x),
-        Type::Tuple(ts) => ts.iter().all(plain),
-        Type::Record(f) => f.fields.values().all(plain),
-        _ => true,
-    }
-}
-
-/// The cells of `Γ` with the type they hold.
-fn cells(cx: &Cx) -> impl Iterator<Item = (Name, &Type)> {
-    // a cell of a capability is used by `regions.rs` only
-    cx.iter().filter_map(|(x, s)| match &s.body {
-        Type::Ref(c) if s.vars.is_empty() && plain_data(c) => Some((x.clone(), &**c)),
-        _ => None,
-    })
-}
-
-/// Whether `t` is data without variables: what `data` makes.
-fn plain_data(t: &Type) -> bool {
-    match t {
-        Type::Var(_) => false,
-        Type::App(f, x) => plain_data(f) && plain_data(x),
-        Type::Tuple(ts) => ts.iter().all(plain_data),
-        Type::Record(f) => f.fields.values().all(plain_data),
-        _ => true,
-    }
 }

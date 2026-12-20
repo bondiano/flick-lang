@@ -16,7 +16,7 @@ type Box a = Box { value : a }
 type Sink a = Sink (a -> Unit)
 
 service Tick =
-  step : Unit ->{} Int
+  step : Unit -> Int
 
 class Default a =
   default : a

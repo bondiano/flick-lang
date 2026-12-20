@@ -4,7 +4,11 @@
 fn relocate_ir(module: &mut ir::Module, child: &str, parent: &str, local: &str) {
     #[cfg(test)]
     let expected = relocated_as_json(module, child, parent, local);
-    let to = Relocation { child, parent, local };
+    let to = Relocation {
+        child,
+        parent,
+        local,
+    };
     for decl in &mut module.types {
         to.opt_ir_type(&mut decl.alias);
         for ctor in &mut decl.constructors {
@@ -59,7 +63,10 @@ fn relocate_ir(module: &mut ir::Module, child: &str, parent: &str, local: &str) 
     // a walk a test cut short stands for a JSON form cut short the same way
     #[cfg(test)]
     if OMITTED.get().is_none() {
-        assert_eq!(*module, expected, "the walk moves what the JSON form of it moved");
+        assert_eq!(
+            *module, expected,
+            "the walk moves what the JSON form of it moved"
+        );
     }
 }
 
@@ -114,7 +121,10 @@ impl Relocation<'_> {
 
     /// Moves `Child.member`, the key of an effect or of a service.
     fn key(&self, path: &mut String) {
-        if let Some(member) = path.strip_prefix(self.child).and_then(|s| s.strip_prefix('.')) {
+        if let Some(member) = path
+            .strip_prefix(self.child)
+            .and_then(|s| s.strip_prefix('.'))
+        {
             *path = format!("{}.{}${member}", self.parent, self.local);
         }
     }
@@ -178,7 +188,13 @@ impl Relocation<'_> {
         if let Some(generic) = &mut info.generic
             && !omits("generic")
         {
-            let types::GenericInfo { cases, inl, inr, con, field } = generic;
+            let types::GenericInfo {
+                cases,
+                inl,
+                inr,
+                con,
+                field,
+            } = generic;
             let cases = cases.iter_mut().map(|(constructor, _)| constructor);
             for constructor in cases.chain([inl, inr, con, field]) {
                 self.constructor(constructor);
@@ -204,6 +220,7 @@ impl Relocation<'_> {
                     self.pattern(field);
                 }
             }
+            ir::Pat::As(inner, _) => self.pattern(inner),
             ir::Pat::Wild | ir::Pat::Bind(_) | ir::Pat::Lit(_) => {}
         }
     }
@@ -317,9 +334,10 @@ fn relocate_value(value: &mut serde_json::Value, child: &str, parent: &str, loca
                 && fields.contains_key("supers")
                 && fields.contains_key("module");
             let constraint = fields.contains_key("module")
-                && fields.get("class").is_some_and(serde_json::Value::is_string);
-            if constraint
-                && fields.get("module").and_then(serde_json::Value::as_str) == Some(child)
+                && fields
+                    .get("class")
+                    .is_some_and(serde_json::Value::is_string);
+            if constraint && fields.get("module").and_then(serde_json::Value::as_str) == Some(child)
             {
                 fields.insert("module".into(), parent.into());
                 if let Some(class) = fields.get("class").and_then(serde_json::Value::as_str) {
@@ -446,6 +464,10 @@ fn rename_pattern(pattern: &mut ir::Pat, local: &str) {
             for (_, item) in fields {
                 rename_pattern(item, local);
             }
+        }
+        ir::Pat::As(inner, name) => {
+            rename_pattern(inner, local);
+            *name = format!("{local}${name}");
         }
         ir::Pat::Wild | ir::Pat::Lit(_) => {}
     }

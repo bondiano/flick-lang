@@ -8,7 +8,7 @@ find_name : UserId ->{Async} Option String
 foreign find_name from "./directory.mjs" "findName"
   nullable
 
-console_log : String ->{} Unit
+console_log : String ->{IO} Unit
 foreign console_log from global "console.log"
 
 users_live : Layer none none {Users}
@@ -20,5 +20,5 @@ let users_live =
       | None -> Fail.fail (NotFound id)
   }
 
-log_live : Layer none none {Log}
+log_live : Layer {IO} none {Log}
 let log_live = Layer.succeed Log { info = (console_log "[log] \{_}") }

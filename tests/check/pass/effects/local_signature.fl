@@ -3,10 +3,10 @@
 module App.LocalSignature exposing (..)
 
 service Log =
-  log : String ->{} Unit
+  log : String -> Unit
 
 service Counter =
-  next : Unit ->{} Int
+  next : Unit -> Int
 
 logger : Log.Impl
 let logger = { log = fun _ -> () }

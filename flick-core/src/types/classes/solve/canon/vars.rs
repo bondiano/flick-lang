@@ -80,10 +80,12 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
             transform_type(arg, map, mode),
         ),
         Type::Fun {
+            param_name,
             param,
             effects,
             result,
         } => Type::Fun {
+            param_name: param_name.clone(),
             param: Box::new(transform_type(param, map, mode)),
             effects: effects.as_ref().map(|e| {
                 Box::new(Effects {
@@ -92,6 +94,7 @@ fn transform_type(ty: &Type, map: &HashMap<String, String>, mode: &mut ForallMod
                     sync: e.sync,
                     direct: e.direct,
                     provides: e.provides.as_ref().map(|p| transform_type(p, map, mode)),
+                    widened_from_pure: e.widened_from_pure,
                     written: e.written.clone(),
                 })
             }),

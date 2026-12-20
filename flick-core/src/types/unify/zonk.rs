@@ -137,6 +137,7 @@ impl Store {
         };
         Row::sort_entries(&mut entries);
         entries.dedup();
+        super::super::effects::sealed::absorb_sealed(&mut entries);
         Row {
             entries,
             tail: tail.map(Box::new),

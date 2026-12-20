@@ -1,6 +1,6 @@
 ---
 title: "FLICK-T039"
-source_hash: "2065269ce7352dc6"
+source_hash: "15ad51c234f266e4"
 ---
 
 У функции больше параметров, чем разрешает `[lint] max-params` в `flick.toml`.
@@ -10,7 +10,7 @@ source_hash: "2065269ce7352dc6"
 явно заданное значение `arity`.
 
 ```flick fail T039
-configure : String -> String -> String -> Int -> Bool ->{} Unit
+configure : String -> String -> String -> Int -> Bool ->{IO} Unit
 foreign effect configure from "./server.js" "configure"
 ```
 
@@ -26,7 +26,7 @@ type alias Server = {
   tls : Bool
 }
 
-configure : Server ->{} Unit
+configure : Server ->{IO} Unit
 foreign effect configure from "./server.js" "configure"
 ```
 

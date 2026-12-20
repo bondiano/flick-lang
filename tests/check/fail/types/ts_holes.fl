@@ -26,13 +26,13 @@ let double_cast text = ((text : Unknown) : Float)
 guard : JsValue -> String
 let guard value = if is_point value then value.name else ""
 
-run_now : (Unit -> Unit) ->{} Unit
+run_now : (Unit -> Unit) -> Unit
 let run_now f = f ()
 
-pure_callback : (Unit ->{} Unit) ->{} Unit
+pure_callback : (Unit ->{IO} Unit) ->{IO} Unit
 let pure_callback = run_now
 
-covariant_ref : Ref (Unit -> Unit) -> Ref (Unit ->{} Unit)
+covariant_ref : Ref (Unit -> Unit) -> Ref (Unit ->{IO} Unit)
 let covariant_ref cell = cell
 
 width_via_variable : Unit -> String
@@ -54,8 +54,8 @@ let index_lookup xs = List.get 0 xs
 //~ FLICK-T003 @24:25-24:41 expected `Float`, found `Unknown`
 //~ FLICK-T003 @24:26-24:30 expected `Unknown`, found `String`
 //~ FLICK-T003 @27:42-27:52 `JsValue` has no field `name`
-//~ FLICK-T003 @33:21-33:28 expected `(Unit ->{} Unit) ->{} Unit`, found `(Unit -> Unit) ->{} Unit`
-//~ FLICK-T003 @36:26-36:30 expected `Ref (Unit ->{} Unit)`, found `Ref (Unit -> Unit)`
+//~ FLICK-E002 @33:21-33:28 the expected type `Unit -> Unit` does not allow service `IO`, which this needs
+//~ FLICK-T003 @36:26-36:30 expected `Ref (Unit ->{IO} Unit)`, found `Ref (Unit -> Unit)`
 //~ FLICK-T003 @41:10-41:16 expected `Named`, found `{ age : Int; name : String }`
 //~ FLICK-T003 @44:33-44:39 record spread requires a structural record, found `Handle`
 //~ FLICK-T003 @47:30-47:42 `Handle` has no field `value`

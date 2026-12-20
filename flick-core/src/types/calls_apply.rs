@@ -24,6 +24,19 @@ struct FunArgStep {
 }
 
 impl Checker<'_> {
+    #[inline(never)]
+    fn constrain_layer_succeed_inputs(&mut self, head: &Node, next: &Type, span: Span) {
+        if matches!(
+            self.typing.names.get(&head.range()),
+            Some(Ref::Value { module, name }) if lang::is(Lang::LayerSucceed, module, name)
+        ) && let Some((inputs, _, _)) = self.layer_parts(next)
+        {
+            let io_bound = super::effects::sealed::SealedEffect::Io.row();
+            let site = self.expected_site(&io_bound, super::ty::Written::default());
+            self.sub_row(&inputs, &io_bound, site, span, false);
+        }
+    }
+
     #[cfg_attr(target_arch = "wasm32", inline)]
     #[cfg_attr(not(target_arch = "wasm32"), inline(never))]
     fn open_apply(&mut self, head: &Node, args: &[&Node]) -> (Box<ApplyState>, Type) {
@@ -94,6 +107,7 @@ impl Checker<'_> {
                     param,
                     effects,
                     result,
+                    ..
                 } => (param, effects, result),
                 other => return Err(other),
             };
@@ -195,6 +209,9 @@ impl Checker<'_> {
             self.application_result(result, ty, argument, state.parametric && i == 0, span);
         if let (Some(borrow), 1) = (&state.borrow, i) {
             next = self.loan_result(borrow, arg, next);
+        }
+        if i == 1 {
+            self.constrain_layer_succeed_inputs(head, &next, span);
         }
         self.refine_after_arg(i == 0, is_layer_arg, state.layer_run_ro.as_ref(), &mut next);
         self.ownership_partial_apply(next, argument)

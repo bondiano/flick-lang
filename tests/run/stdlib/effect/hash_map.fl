@@ -19,7 +19,7 @@ let bump o =
   | Some n -> Some (n + 1)
   | None -> Some 1
 
-main : Unit ->{Host.Console; AppError} Unit
+main : Unit ->{State, Host.Console; AppError} Unit
 let main () =
   Platform.stdout_line ("from_list: " ++ show (sorted stock))
   Platform.stdout_line

@@ -28,7 +28,7 @@ let take c =
   ignore c
   0
 
-bump_and_take : Owned Counter ->{} Int
+bump_and_take : Owned Counter ->{State} Int
 let bump_and_take c =
   borrow_owned c (fun loc ->
     loc.count = loc.count + 1
@@ -48,7 +48,7 @@ let take c =
   ignore c
   0
 
-bump_then_take : Owned Counter ->{} Int
+bump_then_take : Owned Counter ->{State} Int
 let bump_then_take c =
   let n =
     borrow_owned c (fun loc ->

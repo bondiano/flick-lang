@@ -19,6 +19,7 @@ codegen/numeric_classes
 codegen/orelse
 codegen/call_site
 codegen/eval_order
+codegen/operand_order
 codegen/local_functions
 codegen/local_generic
 codegen/bounded_buffer
@@ -159,6 +160,7 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 
+codegen/multi_error_or
 codegen/nested_record_update
 codegen/optional_fields_default
 codegen/record_punning

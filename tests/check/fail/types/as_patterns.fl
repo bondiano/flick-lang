@@ -1,0 +1,86 @@
+// Invalid syntax, ownership aliasing, and exhaustiveness/redundancy for as-patterns (#2280).
+module App.AsPatternsFail exposing (..)
+
+linear type Ticket = Ticket Int
+
+type alias LinearBox = { id : Int; ticket : Ticket }
+
+consume_ticket : Ticket -> Int
+let consume_ticket t =
+  match t with
+  | Ticket n -> n
+
+dup_binding : Option Int -> Int
+let dup_binding opt =
+  match opt with
+  | Some x as x -> x
+  | None -> 0
+//~ FLICK-S012 @16:15-16:16 `x` is bound more than once in the same pattern
+//~ FLICK-T003 @16:20-16:21 expected `Int`, found `Option Int`
+
+mismatched_or : Result Int Int -> Int
+let mismatched_or r =
+  match r with
+  | Ok x as whole | Err x -> x
+//~ FLICK-S012 @24:21-24:26 every alternative of an or-pattern must bind the same names; `whole` is not bound by all of them
+
+bad_alias_token : Option Int -> Int
+let bad_alias_token opt =
+  match opt with
+  | Some x as _ -> x
+  | None -> 0
+//~ FLICK-S007 @30:15-30:16 expected a variable name after `as`
+//~ FLICK-T009 @29:3-29:12 `match` does not cover every value
+
+mut_as_pattern : Int
+let mut_as_pattern =
+  let mut x as y = 1
+  x + y
+//~ FLICK-S016 @37:7-37:10 only a name can be `mut`
+
+linear_alias_constructor : Option Ticket -> Int
+let linear_alias_constructor opt =
+  match opt with
+  | Some t as whole ->
+    let _ = consume_ticket t
+    match whole with
+    | Some (Ticket n) -> n
+    | None -> 0
+  | None -> 0
+//~ FLICK-T106 @44:15-44:20 cannot bind `t` of type `Ticket` inside an `as` pattern without `Dup`
+
+linear_alias_var : Ticket -> Int
+let linear_alias_var tok =
+  let t as whole = tok
+  consume_ticket t + consume_ticket whole
+//~ FLICK-T106 @54:12-54:17 cannot bind `t` of type `Ticket` inside an `as` pattern without `Dup`
+
+linear_alias_record : LinearBox -> Int
+let linear_alias_record b =
+  match b with
+  | { ticket } as whole ->
+    let n = consume_ticket ticket
+    let { ticket = t2 } = whole
+    n + consume_ticket t2
+//~ FLICK-T106 @61:19-61:24 cannot bind `ticket` of type `Ticket` inside an `as` pattern without `Dup`
+
+linear_whole_unconsumed : Option Ticket -> Int
+let linear_whole_unconsumed opt =
+  match opt with
+  | Some _ as whole -> 1
+  | None -> 0
+//~ FLICK-T107 @70:3-70:25 linear value `whole` of type `Option Ticket` is not consumed
+
+redundant_arm : Option Int -> Int
+let redundant_arm opt =
+  match opt with
+  | Some x as whole -> x
+  | Some _ -> 1
+  | None -> 0
+//~ FLICK-T010 @78:5-78:11 this arm is never reached
+
+non_exhaustive : Option Int -> Int
+let non_exhaustive opt =
+  match opt with
+  | Some x as whole -> x
+//~ FLICK-T009 @84:3-84:12 `match` does not cover every value

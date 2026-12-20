@@ -182,3 +182,8 @@ func EffectTrackDuration(fb *Fiber, m, f, task Value) Value {
 func EffectDie(_ *Fiber, message Value) Value {
 	panic(&Failure{&Cause{kind: causeDie, defect: message.(string)}})
 }
+
+// EffectDiePure is the pure binding of `Effect.die`: a defect of the message.
+func EffectDiePure(message Value) Value {
+	panic(&Failure{&Cause{kind: causeDie, defect: message.(string)}})
+}

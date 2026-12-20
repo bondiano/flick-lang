@@ -189,19 +189,19 @@ import Arena
 import Host
 import Platform
 service Read =
-  read : Unit ->{} String
+  read : Unit -> String
 layer : Layer none none {Read}
 let layer = Layer.succeed Read { read = fun () -> "unused" }
-acquire : Unit ->{Scope s} Arena.Value s String
+acquire : Unit ->{Alloc, Scope s} Arena.Value s String
 let acquire () = Arena.alloc (Arena.make ()) "owned"
-callbacks : List (Unit ->{Read, Scope s} Arena.Value s String)
+callbacks : List (Unit ->{Alloc, Read, Scope s} Arena.Value s String)
 let callbacks = [acquire]
 under_list : List (Unit ->{Read | r; e} a) ->{r; e} Option a
 let under_list callbacks =
   match callbacks with
   | [] -> None
   | [body, ..._] -> Some (Layer.run layer body)
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () = scope {
   match under_list callbacks with
   | None -> Platform.stdout_line "missing"
@@ -317,7 +317,7 @@ module App.Main exposing (main)
 import Host
 import Arena
 import Platform
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () = scope {
   let make = Arena.make
   let arena = make ()

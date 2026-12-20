@@ -302,7 +302,7 @@ fn pat(p: &Pat, nested: bool) -> String {
                 "; "
             )
         ),
-        other @ Pat::Or(_) => panic!("the generator makes no pattern {other:?}"),
+        other @ (Pat::Or(_) | Pat::As(..)) => panic!("the generator makes no pattern {other:?}"),
     }
 }
 

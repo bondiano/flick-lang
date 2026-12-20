@@ -27,10 +27,10 @@ let flags f = show (Cause.has_fails f, Cause.has_dies f, Cause.has_interrupts f)
 ended : Exit {Boom} Float -> String
 let ended = Exit.match_ (fun v -> "value " ++ show v) (fun f -> "failed " ++ flags f) _
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let exits = parallel_exits [task { 1 }, task { Fail.fail (Boom 2) }]
   say (show (List.map ended exits))
@@ -65,7 +65,7 @@ let main () =
   }
   say (show awaited)
   let noted = Ref.make []
-  note : String ->{} Unit
+  note : String ->{State} Unit
   let note text = Ref.modify noted ((), _ ++ [text])
   let watched : Eff none {Boom} Float = task { 8 }
   let _ =

@@ -135,7 +135,7 @@ fn schema_is_pinned_and_round_trips() {
          class Eq a => Collection c a | c -> a =\n  empty : c\n\
          instance Show Shape =\n  show : Shape -> String\n  let show s = \"shape\"\n\
          area : Shape -> Float\nlet area s = 0\n\
-         now : Unit ->{} Float\nforeign now from global \"Date.now\"\n\
+         now : Unit ->{IO} Float\nforeign now from global \"Date.now\"\n\
          type Pair\n\
          service Clock =\n  tick : Unit ->{} Float\n\
          type error NotFound = NotFound String\n\
@@ -475,4 +475,32 @@ fn optional_record_fields_round_trip_and_change_fingerprint() {
     );
     let wire = write(&optional).expect("publishable");
     assert_eq!(read(wire.as_bytes(), "App.Shapes"), Ok(optional));
+}
+
+#[test]
+fn named_parameters_round_trip_without_changing_fingerprint() {
+    let unnamed = interface_of(
+        "module App.Shapes exposing (contains)\ncontains : String -> String -> Bool\nlet contains a b = a == b\n",
+    );
+    let named_a = interface_of(
+        "module App.Shapes exposing (contains)\ncontains : (needle : String) -> (haystack : String) -> Bool\nlet contains a b = a == b\n",
+    );
+    let named_b = interface_of(
+        "module App.Shapes exposing (contains)\ncontains : (sub : String) -> (text : String) -> Bool\nlet contains a b = a == b\n",
+    );
+    let fp_unnamed = fingerprint(&unnamed).expect("unnamed fp");
+    assert_eq!(fingerprint(&named_a).expect("named_a fp"), fp_unnamed);
+    assert_eq!(fingerprint(&named_b).expect("named_b fp"), fp_unnamed);
+
+    let wire = write(&named_a).expect("publish named");
+    assert!(wire.contains("\"param_name\": \"needle\""), "{wire}");
+    let decoded = read(wire.as_bytes(), "App.Shapes").expect("decode named");
+    let scheme = decoded
+        .find(Namespace::Value, "contains")
+        .and_then(|e| e.scheme.as_ref())
+        .expect("contains scheme");
+    assert_eq!(
+        types::show_signature(scheme),
+        "(needle : String) -> (haystack : String) -> Bool"
+    );
 }

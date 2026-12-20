@@ -1,0 +1,32 @@
+// Misplaced and ill-typed named parameters (#2278).
+module App.NamedParamsFail exposing (..)
+
+type Witness = Witness
+
+bad_value : (x : Int)
+let bad_value = 1
+//~ FLICK-T002 @6:13-6:22 a named parameter `(name : T)` is only allowed left of a function arrow `->`
+
+bad_return : Int -> (result : Int)
+let bad_return x = x
+//~ FLICK-T002 @10:21-10:35 a named parameter `(name : T)` is only allowed left of a function arrow `->`
+
+type alias BadTuple = ((a : Int), Int)
+//~ FLICK-T002 @14:24-14:33 a named parameter `(name : T)` is only allowed left of a function arrow `->`
+
+bad_suspended : ~(n : Int) -> Int
+let bad_suspended n = n
+//~ FLICK-T076 @17:17-17:27 `~` marks a parameter that takes a computation
+
+bad_erased : erased (w : Witness) ->{IO} Int
+let bad_erased w =
+  match w with
+  | Witness -> 1
+//~ FLICK-T111 @21:14-21:34 an `erased` witness parameter requires a pure arrow `->`
+
+takes_int : (count : Int) -> Int
+let takes_int n = n + 1
+
+wrong_call : Int
+let wrong_call = takes_int "nope"
+//~ FLICK-T003 @31:28-31:34 expected `Int`, found `String`

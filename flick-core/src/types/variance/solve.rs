@@ -331,6 +331,7 @@ impl Checker<'_> {
                 param,
                 effects,
                 result,
+                ..
             } => {
                 let effect_free = !effects.as_ref().is_some_and(|errors| {
                     occurs(parameter, &errors.services)

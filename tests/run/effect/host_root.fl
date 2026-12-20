@@ -13,7 +13,8 @@ let rec lists name vars =
 // No runner and no `provide` around these calls: the entry gives a
 // runner-less `main` the live host services as its root.
 main :
-  Unit ->{Host.Console, Host.Clock, Host.Random, Host.Environment, Host.Arguments; AppError} Unit
+  Unit ->{State, Host.Console, Host.Clock, Host.Random, Host.Environment, Host.Arguments; AppError}
+  Unit
 let main () =
   Host.Console.stdout_line "from the root"
   Host.Console.stdout_write "no line break, "

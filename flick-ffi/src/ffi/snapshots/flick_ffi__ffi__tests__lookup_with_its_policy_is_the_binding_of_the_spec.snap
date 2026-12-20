@@ -18,17 +18,17 @@ foreign lookup from "lookup-lib" "lookup"
   nullable
 
 /// lookup-lib@1.0.0 sha256:bb
-next_id : Unit ->{} Float
+next_id : Unit ->{IO} Float
 foreign next_id from "lookup-lib" "nextId"
   arity 0
 
 /// lookup-lib@1.0.0 sha256:cc
-parse_1 : String ->{} Float
+parse_1 : String ->{IO} Float
 foreign parse_1 from "lookup-lib" "parse"
   arity 1
 
 /// lookup-lib@1.0.0 sha256:cc
-parse_2 : String -> Float ->{} Float
+parse_2 : String -> Float ->{IO} Float
 foreign parse_2 from "lookup-lib" "parse"
   arity 2
 
@@ -36,12 +36,12 @@ foreign parse_2 from "lookup-lib" "parse"
 foreign blocked to_date "unsupported: parameter `value`: the union `string | number` has no single Flick type; pick one member in a reviewed binding"
 
 /// lookup-lib@1.0.0 sha256:ee
-describe : JsValue ->{} String
+describe : JsValue ->{IO} String
 foreign describe from "lookup-lib" "describe"
   arity 1
 
 /// lookup-lib@1.0.0 sha256:ff
-each : forall t. List t -> (t -> Unit) ->{} Unit
+each : forall t. List t -> (t -> Unit) ->{IO} Unit
 foreign each from "lookup-lib" "each"
   arity 2
   retention call
@@ -50,7 +50,7 @@ foreign each from "lookup-lib" "each"
 foreign blocked make "unsupported: type parameter `T` appears in no parameter, so nothing ties it to a value"
 
 /// lookup-lib@1.0.0 sha256:hh
-join : String -> List String ->{} String
+join : String -> List String ->{IO} String
 foreign join from "lookup-lib" "join"
   arity 2
   variadic

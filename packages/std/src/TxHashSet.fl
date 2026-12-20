@@ -11,19 +11,19 @@ import Tx
 type TxHashSet w a
 
 /// A new empty set under the witness.
-empty : EqHash.EqHash w a ->{} TxHashSet w a
+empty : EqHash.EqHash w a ->{Alloc} TxHashSet w a
 foreign effect empty from "flick:TxHashSet" "flickEmpty"
 
 /// A new set of the elements under the witness.
-make : EqHash.EqHash w a -> List a ->{} TxHashSet w a
+make : EqHash.EqHash w a -> List a ->{Alloc} TxHashSet w a
 foreign effect make from "flick:TxHashSet" "flickMake"
 
 /// A new set of the elements under the witness, as `make`.
-from_iterable : EqHash.EqHash w a -> List a ->{} TxHashSet w a
+from_iterable : EqHash.EqHash w a -> List a ->{Alloc} TxHashSet w a
 foreign effect from_iterable from "flick:TxHashSet" "flickFromIterable"
 
 /// A new set of the elements of the immutable set, under its witness.
-from_hash_set : HashSet.HashSet w a ->{} TxHashSet w a
+from_hash_set : HashSet.HashSet w a ->{Alloc} TxHashSet w a
 foreign effect from_hash_set from "flick:TxHashSet" "flickFromHashSet"
 
 /// Adds the element.

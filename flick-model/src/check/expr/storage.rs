@@ -110,24 +110,27 @@ impl Checker<'_> {
     /// The step of a write to a view in `region`: an exclusive loan of one
     /// of its fields makes it too.
     pub(in crate::check) fn local_step(&mut self, region: Type) -> Check<()> {
-        self.storage_effect(&CheckedOwner::Local(Box::new(region)))
+        self.storage_effect(&CheckedOwner::Local(Box::new(region)), Row::state())
     }
 
-    fn storage_effect(&mut self, owner: &CheckedOwner) -> Check<()> {
-        self.perform(&Self::storage_stage(owner))
+    fn storage_effect(&mut self, owner: &CheckedOwner, sealed: Row) -> Check<()> {
+        self.perform(&Self::storage_stage(owner, sealed))
     }
 
     /// The step of a load of a mutable field, which a shared loan's
     /// callback may make on the views around it.
-    fn storage_load(&mut self, owner: &CheckedOwner) -> Check<()> {
-        self.perform_load(&Self::storage_stage(owner))
+    fn storage_load(&mut self, owner: &CheckedOwner, sealed: Row) -> Check<()> {
+        self.perform_load(&Self::storage_stage(owner, sealed))
     }
 
-    fn storage_stage(owner: &CheckedOwner) -> Stage {
-        let mut row = Row::none();
-        if let Some(region) = owner.local_region() {
+    fn storage_stage(owner: &CheckedOwner, sealed: Row) -> Stage {
+        let row = if let Some(region) = owner.local_region() {
+            let mut row = Row::none();
             row.elems.insert(state(), Rc::from([region.clone()]));
-        }
+            row
+        } else {
+            sealed
+        };
         Stage::Runtime(row, Row::none())
     }
 
@@ -327,7 +330,7 @@ impl Checker<'_> {
         if *ctor != Type::con("$storage", "Atomic") {
             return error("Storage", "atomic load requires an atomic field");
         }
-        self.storage_load(&owner)?;
+        self.storage_load(&owner, Row::state())?;
         let ty = (*value).clone();
         if let CheckedOwner::Local(region) = owner
             && self.can_hide_storage(&ty)
@@ -389,7 +392,7 @@ impl Checker<'_> {
                     };
                     *slot = Type::app(Type::con("$storage", wrapper), slot.clone());
                 }
-                self.storage_effect(&owner)?;
+                self.storage_effect(&owner, Row::alloc())?;
                 let record = Type::Record(record);
                 if matches!(owner, CheckedOwner::Exclusive) {
                     self.exclusive_payload(&record)?;
@@ -422,11 +425,11 @@ impl Checker<'_> {
                         return error("Storage", "assignment to an immutable field");
                     }
                     self.store_private_value(owner.local_region(), value, &ty)?;
-                    self.storage_effect(&owner)?;
+                    self.storage_effect(&owner, Row::state())?;
                     Ok(prelude("Unit"))
                 } else {
                     if mutable {
-                        self.storage_load(&owner)?;
+                        self.storage_load(&owner, Row::state())?;
                     }
                     if let CheckedOwner::Local(region) = owner
                         && self.can_hide_storage(&ty)

@@ -8,7 +8,7 @@ import Ui.Server
 type error Oops = Oops
 
 service Clock =
-  now : Unit ->{} Float
+  now : Unit -> Float
 
 type alias Time = Clock
 

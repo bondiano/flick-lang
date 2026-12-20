@@ -28,6 +28,9 @@ impl Checker<'_> {
         if self.runtime_allowed(span) {
             self.perform(&inputs, &errors, span);
         }
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
+        }
         let outputs = self.store.normalize(&outputs);
         let labels = outputs.entries.iter().map(|(l, _)| l.clone()).collect();
         // an unknown layer may build any service
@@ -47,6 +50,7 @@ impl Checker<'_> {
         stage.returns = None;
         let outer = mem::replace(&mut self.cx.stage, stage);
         self.enter_provide(node, span, labels, unknown);
+        let perf_mark = self.cx.performed.len();
         let ty = match (children.get(1), expected) {
             (Some(body), Some(expected)) => {
                 self.check(body, expected);
@@ -55,35 +59,43 @@ impl Checker<'_> {
             (Some(body), None) => self.infer(body),
             (None, _) => Type::Error,
         };
+        let body_performed = self.cx.performed.split_off(perf_mark);
+        let provided_labels: Vec<Elem> = provided.iter().map(|(l, _)| l.clone()).collect();
+        for (svcs, errs) in body_performed {
+            let svcs = if provided_labels.is_empty() {
+                svcs
+            } else {
+                without(svcs, &provided_labels)
+            };
+            self.cx.performed.push((svcs, errs));
+        }
         self.leave_provide();
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.calls = inner.calls;
-        if self.cx.stage.pure.is_none() {
-            self.live_install(provided.iter().map(|(_, t)| t), span);
-            let tail = open
-                .into_iter()
-                .fold(self.cx.stage.services.clone(), |rest, t| {
-                    Type::Union(Box::new(t), Box::new(rest))
-                });
-            // a service with arguments is answered by its name: the body may
-            // need no other instance of it, which only the outside could give
-            let instances: Vec<Elem> = (provided.iter())
-                .filter(|(l, t)| l.is_instance(t))
-                .map(|(l, _)| l.clone())
-                .collect();
-            let tail = if instances.is_empty() {
-                tail
-            } else {
-                without(tail, &instances)
-            };
-            let rest = Type::Row(Row {
-                entries: provided,
-                tail: Some(Box::new(tail)),
-                ..Row::default()
+        self.live_install(provided.iter().map(|(_, t)| t), span);
+        let tail = open
+            .into_iter()
+            .fold(self.cx.stage.services.clone(), |rest, t| {
+                Type::Union(Box::new(t), Box::new(rest))
             });
-            let site = self.cx.stage.site;
-            self.sub_row(&needed, &rest, site, span, false);
-        }
+        // a service with arguments is answered by its name: the body may
+        // need no other instance of it, which only the outside could give
+        let instances: Vec<Elem> = (provided.iter())
+            .filter(|(l, t)| l.is_instance(t))
+            .map(|(l, _)| l.clone())
+            .collect();
+        let tail = if instances.is_empty() {
+            tail
+        } else {
+            without(tail, &instances)
+        };
+        let rest = Type::Row(Row {
+            entries: provided,
+            tail: Some(Box::new(tail)),
+            ..Row::default()
+        });
+        let site = self.cx.stage.site;
+        self.sub_row(&needed, &rest, site, span, false);
         ty
     }
 
@@ -122,7 +134,16 @@ impl Checker<'_> {
             })
             .collect();
         self.typing.provided_ops.insert(node.range(), ops);
-        if effect {
+        if super::effects::sealed::SealedEffect::is_sealed_service(&entity.module, &entity.name) {
+            self.error(
+                codes::E016,
+                span,
+                format!(
+                    "`{}` is a built-in sealed effect provided by the entry runner and cannot be handled with `provide`",
+                    entity.name
+                ),
+            );
+        } else if effect {
             self.error(
                 codes::E016,
                 span,
@@ -132,16 +153,18 @@ impl Checker<'_> {
                 ),
             );
         }
+        let ambient = self.store.fresh_of(&super::kinds::Kind::ServiceRow);
         if self.runtime_allowed(span) {
             let empty = Type::empty_row();
-            self.perform(&empty, &empty, span);
+            self.perform(&ambient, &empty, span);
+        }
+        if self.cx.stage.pure.is_some() {
+            self.cx.stage.storage.at_once = true;
         }
         let args: Vec<Type> = (0..params).map(|_| self.fresh()).collect();
-        let entry = Type::apps(Type::con(&entity.module, &entity.name), args.clone());
-        let implementation = Type::apps(
-            Type::con(&entity.module, &format!("{}.Impl", entity.name)),
-            args,
-        );
+        let entry = Type::apps(Type::con(&entity.module, &entity.name), args);
+        let svc_row = Type::Row(Row::closed(vec![(Elem::Named(label.clone()), entry.clone())]));
+        let implementation = Type::apps(Type::lang(Lang::ServiceImplIn), [ambient, svc_row]);
         if let Some(record) = parts.next() {
             self.check(record, &implementation);
         }
@@ -153,6 +176,7 @@ impl Checker<'_> {
         let outer = mem::replace(&mut self.cx.stage, stage);
         let label = Elem::Named(label);
         self.enter_provide(node, span, vec![label.clone()], false);
+        let perf_mark = self.cx.performed.len();
         let ty = match (body, expected) {
             (Some(body), Some(expected)) => {
                 self.check(body, expected);
@@ -161,26 +185,29 @@ impl Checker<'_> {
             (Some(body), None) => self.infer(body),
             (None, _) => Type::Error,
         };
+        let body_performed = self.cx.performed.split_off(perf_mark);
+        for (svcs, errs) in body_performed {
+            let svcs = without(svcs, slice::from_ref(&label));
+            self.cx.performed.push((svcs, errs));
+        }
         self.leave_provide();
         let inner = mem::replace(&mut self.cx.stage, outer);
         self.cx.stage.calls = inner.calls;
-        if self.cx.stage.pure.is_none() {
-            self.live_install([&entry], span);
-            // as for a layer, an instance leaves no other in the tail
-            let tail = self.cx.stage.services.clone();
-            let tail = if label.is_instance(&entry) {
-                without(tail, slice::from_ref(&label))
-            } else {
-                tail
-            };
-            let rest = Type::Row(Row {
-                entries: vec![(label, entry)],
-                tail: Some(Box::new(tail)),
-                ..Row::default()
-            });
-            let site = self.cx.stage.site;
-            self.sub_row(&needed, &rest, site, span, false);
-        }
+        self.live_install([&entry], span);
+        // as for a layer, an instance leaves no other in the tail
+        let tail = self.cx.stage.services.clone();
+        let tail = if label.is_instance(&entry) {
+            without(tail, slice::from_ref(&label))
+        } else {
+            tail
+        };
+        let rest = Type::Row(Row {
+            entries: vec![(label, entry)],
+            tail: Some(Box::new(tail)),
+            ..Row::default()
+        });
+        let site = self.cx.stage.site;
+        self.sub_row(&needed, &rest, site, span, false);
         ty
     }
 

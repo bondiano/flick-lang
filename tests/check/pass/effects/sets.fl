@@ -40,13 +40,13 @@ type error CardDeclined = CardDeclined
 type error Boom = Boom
 
 service Log =
-  info : String ->{} Unit
+  info : String -> Unit
 
 service Users =
   find : String ->{; UserNotFound} String
 
 service Billing =
-  charge : Int ->{} Unit
+  charge : Int -> Unit
 
 // a set in an arrow holds as much as its row
 spelled : String ->{Log, Users, Billing; UserNotFound, InvalidEmail, OrderNotFound} String

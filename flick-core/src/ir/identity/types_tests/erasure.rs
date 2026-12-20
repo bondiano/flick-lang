@@ -200,3 +200,31 @@ let f2 _ g = g
     assert_eq!(f1.canonical.hash(), f2.canonical.hash());
     assert_eq!(f1.canonical.interface_hash(), f2.canonical.interface_hash());
 }
+
+#[test]
+fn named_parameters_do_not_change_canonical_identity_hashes() {
+    let source = "\
+module NamedParamCanon exposing (..)
+
+unnamed : String -> String -> Bool
+let unnamed a b = a == b
+
+named_a : (needle : String) -> (haystack : String) -> Bool
+let named_a a b = a == b
+
+named_b : (sub : String) -> (text : String) -> Bool
+let named_b a b = a == b
+";
+    let unnamed = check_fn("NamedParamCanon", source, "unnamed");
+    let named_a = check_fn("NamedParamCanon", source, "named_a");
+    let named_b = check_fn("NamedParamCanon", source, "named_b");
+
+    assert_eq!(unnamed.canonical.bytes(), named_a.canonical.bytes());
+    assert_eq!(unnamed.canonical.hash(), named_a.canonical.hash());
+    assert_eq!(
+        unnamed.canonical.interface_hash(),
+        named_a.canonical.interface_hash()
+    );
+    assert_eq!(named_a.canonical.bytes(), named_b.canonical.bytes());
+    assert_eq!(named_a.canonical.hash(), named_b.canonical.hash());
+}

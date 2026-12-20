@@ -15,11 +15,11 @@ import Failure
 import Ui.Dom
 import Atom
 
-setup : Unit ->{} Unit
+setup : Unit ->{IO} Unit
 foreign setup from "./dom.mjs" "setup"
   arity 0
 
-click : String ->{} Unit
+click : String ->{IO} Unit
 foreign click from "./dom.mjs" "click"
   arity 1
 
@@ -46,7 +46,7 @@ report : Failure e ->{Host.Console} Unit
 let report failure =
   Platform.stdout_line ("supervisor: " ++ RawCause.describe (Failure.inspect failure))
 
-main : Unit ->{Async, ...Host.BrowserLive; AppError} Unit
+main : Unit ->{IO, Async, ...Host.BrowserLive; AppError} Unit
 let main () =
   setup ()
   match Ui.Dom.container "app" with

@@ -91,7 +91,7 @@ foreign wait_ctx from "example.com/wait" "Wait"
   catch from_err
   cancel context
 
-lookup_env : String ->{} Option String
+lookup_env : String ->{IO} Option String
 foreign lookup_env from "os" "LookupEnv"
 
 find_ptr : Int -> Option Int
@@ -107,7 +107,7 @@ foreign pure copy_lists from "example.com/slice" "Transform"
 opaque_and_unboxed : Handle -> Label -> Mode -> Option Handle
 foreign pure opaque_and_unboxed from "example.com/handle" "Use"
 
-zero_arg : Unit ->{} String
+zero_arg : Unit ->{IO} String
 foreign zero_arg from "os" "Getwd"
   arity 0
 "#;

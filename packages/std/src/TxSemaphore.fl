@@ -9,7 +9,7 @@ import Tx
 type TxSemaphore
 
 /// A new semaphore with `permits` permits, all available.
-make : Int ->{} TxSemaphore
+make : Int ->{Alloc} TxSemaphore
 foreign effect make from "flick:TxSemaphore" "make"
 
 /// The permits not taken.

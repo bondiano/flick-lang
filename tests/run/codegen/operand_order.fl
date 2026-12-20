@@ -1,0 +1,45 @@
+// Operands run in the order written, also where the generated code reads
+// them in another order: a pipe's left operand first, then the arguments
+// left to right.
+module App.Main exposing (main)
+
+import Host
+import Platform
+
+say : String ->{Host.Console} Unit
+let say = Platform.stdout_line
+
+note : String -> a ->{Host.Console} a
+let note label x =
+  say ("[" ++ label ++ "]")
+  x
+
+ranges : Unit ->{Host.Console} Unit
+let ranges () =
+  say (show (note "hi" 4 |> List.range (note "lo" 1)))
+  say (show (List.map (* 2) (note "hi" 4 |> List.range (note "lo" 1))))
+  say (show (List.fold_left (+) (note "init" 0) (note "hi" 4 |> List.range (note "lo" 1))))
+  say (show ((note "hi" 4 |> List.range (note "lo" 1)) |> List.fold_left (+) (note "init" 0)))
+  say (show (List.fold_left (+) (note "init" 0) (note "xs" [1, 2])))
+
+lists : Unit ->{Host.Console} Unit
+let lists () =
+  say (show (note "lhs" [1, 2] ++ [note "rhs" 3]))
+  say (show ([note "lhs" 1] ++ note "rhs" [2, 3]))
+  say (show (note "rhs" 1 |> Int.max (note "lhs" 2)))
+  say (show (List.contains (note "elem" 1) (note "xs" [1, 2])))
+  say (show (Option.with_default (note "fallback" 0) (List.get (note "i" 1) (note "xs" [1, 2]))))
+  say (show (note "xs" [1, 2] |> List.get (note "i" 1) |> Option.with_default (note "fallback" 0)))
+  say (show (List.get (note "i" 1) (note "xs" [1, 2]) |> Option.with_default (note "fallback" 0)))
+  say (show (note "o" (Some 1) |> Option.with_default (note "fallback" 0)))
+
+strings : Unit ->{Host.Console} Unit
+let strings () =
+  say (show (String.starts_with (note "prefix" "a") (note "s" "ab")))
+  say (show (String.contains (note "part" "b") (note "s" "ab")))
+
+main : Unit ->{Host.Console} Unit
+let main () =
+  ranges ()
+  lists ()
+  strings ()

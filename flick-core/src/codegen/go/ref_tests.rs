@@ -17,7 +17,7 @@ import Platform
 import Ref
 import Schema
 
-count : Ref Int -> Int ->{} Int
+count : Ref Int -> Int ->{State} Int
 let count cell n =
   let mut i = 0
   while i < n do
@@ -25,28 +25,28 @@ let count cell n =
     i = i + 1
   Ref.get cell
 
-mk_poly : a ->{} Ref a
+mk_poly : a ->{Alloc} Ref a
 let mk_poly = Ref.make _
 
-read_poly : Ref a ->{} a
+read_poly : Ref a ->{State} a
 let read_poly = Ref.get _
 
-bump64 : Ref Int64 -> Int64 ->{} Int64
+bump64 : Ref Int64 -> Int64 ->{State} Int64
 let bump64 cell d =
   Ref.set cell (Ref.get cell + d)
   Ref.get cell
 
-bump_f : Ref Float -> Float ->{} Float
+bump_f : Ref Float -> Float ->{State} Float
 let bump_f cell d =
   Ref.set cell (Ref.get cell + d)
   Ref.get cell
 
-flip_b : Ref Bool ->{} Bool
+flip_b : Ref Bool ->{State} Bool
 let flip_b cell =
   Ref.set cell (not (Ref.get cell))
   Ref.get cell
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () =
   let ci : Ref Int = Ref.make 0
   let total = count ci 5000
@@ -92,7 +92,7 @@ import Host
 import Platform
 import Ref
 
-count : Ref Int -> Int ->{} Int
+count : Ref Int -> Int ->{State} Int
 let count cell n =
   let mut i = 0
   while i < n do
@@ -100,7 +100,7 @@ let count cell n =
     i = i + 1
   Ref.get cell
 
-main : Unit ->{Host.Console, Host.Arguments, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Host.Arguments, Async; AppError} Unit
 let main () = Platform.stdout_line (show (count (Ref.make 0) 50000000))
 ";
 
@@ -110,7 +110,7 @@ import Host
 import Platform
 import Ref
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   let cell : Ref Int = Ref.make 0
   scope s {
@@ -199,7 +199,7 @@ import Int64
 import Platform
 import Ref
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{State, Host.Console, Async} Unit
 let main () =
   let ci : Ref Int = Ref.make 0
   let mut i = 0

@@ -69,15 +69,21 @@ used without its argument and `Float String` are `FLICK-T002`.
 
 ## Signatures
 
-Every named function has its full signature right above its `let` (see [Direct effectful calls](../../spec/01-direct-calls/)): at
-the top level, and for a function made by partial application. A local function
-may omit it: its type is inferred and generalized as a lambda's is, so each use
-may give it other types. A recursive local function needs one.
-An instance method takes its signature from the class; repeating it is `FLICK-T059`.
-A top-level function without one is `FLICK-T004`, with the inferred type
-as a suggestion; types written in the `let` header are `FLICK-T005`; a
-signature without the definition right below it is `FLICK-T006`. Values that
-are not functions need no signature, and a local `let x : T = …` is a hint.
+By default (`[lint] require-signatures = "exported"`), exported functions,
+entry points (`main`, `tests`), `foreign` declarations, and functions with
+`@native` overrides must carry a full signature right above their `let` (see
+[Direct effectful calls](../../spec/01-direct-calls/)), including functions
+made by partial application. Private top-level functions and local functions
+(including local `let rec`) may omit it: their types and stages are inferred
+and generalized, while GADT refinement (`FLICK-T057`) and polymorphic
+recursion (`FLICK-T015`) still require an explicit signature. Setting
+`[lint] require-signatures = "all"` in `flick.toml` requires signatures on
+every top-level function and local `let rec`. An instance method takes its
+signature from the class; repeating it is `FLICK-T059`. A function missing a
+required signature is `FLICK-T004`, with the inferred type as a suggestion;
+types written in the `let` header are `FLICK-T005`; a signature without the
+definition right below it is `FLICK-T006`. Values that are not functions need
+no signature, and a local `let x : T = …` is a hint.
 
 `todo` can stand for a whole signature or part of one while editing. It is an
 error until replaced, so checking and building cannot succeed with it. The
@@ -110,10 +116,14 @@ let swap (a, b) = (b, a)
 
 ## Functions and higher rank
 
-`a -> b`, `a ->{r; e} b` and `a ->{} b` are three different types; an empty
-row never makes a runtime arrow pure (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
-type it is checked against. Which rows a body's calls need, and where a
-runtime call may run at all, is the subject of [effects.md](../effects/).
+`a -> b` and `a ->{} b` (`a ->{none; none} b`) are the same pure function type
+(`flick fmt` canonicalizes empty rows to `a -> b`), while `a ->{r; e} b` with
+any non-empty service or error row (including the sealed built-in hierarchy
+`Alloc ⊆ State ⊆ IO`) is an effectful arrow (see [Values of computations and their execution](../../spec/02-computations/)). A lambda takes each arrow of the
+type it is checked against. Which rows a body's calls need, and where an
+effectful call may run at all, is the subject of [effects.md](../effects/).
+
+Any arrow parameter may carry an optional documentation name: `(needle : String) -> (haystack : String) -> Bool`, `~(action : Eff r e a) -> R`, or `erased (proof : Eq a b) -> a -> b`. Parameter names are purely documentary — `(needle : String) -> Bool` and `String -> Bool` are identical types for type checking, unification, canonical identity, and `.iface` fingerprints — and are surfaced in editor hover, signature help, and generated TypeScript `.d.ts` declarations. A named parameter `(name : T)` outside the left-hand side of a function arrow is `FLICK-T002`.
 
 A `forall` may appear inside a signature's type. Checking then flows from the
 signature into the argument, so one callback can be used at several types:

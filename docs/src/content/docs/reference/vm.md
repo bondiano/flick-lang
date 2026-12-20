@@ -456,10 +456,10 @@ Flick modules embedded in a host application declare host callbacks with `from "
 ```flick
 module Game.Rules exposing (apply_turn)
 
-turn_bonus : () ->{} Int
+turn_bonus : () ->{IO} Int
 foreign turn_bonus from "host" "turn_bonus"
 
-apply_turn : { score : Int; points : Int } ->{} Int
+apply_turn : { score : Int; points : Int } ->{IO} Int
 let apply_turn turn = turn.score + turn.points + turn_bonus ()
 ```
 

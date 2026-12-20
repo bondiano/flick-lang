@@ -1,6 +1,6 @@
 ---
 title: "Виртуальная машина"
-source_hash: "7eb2b2136adf74c3"
+source_hash: "cef79e1e2cd92a44"
 ---
 
 Встроенный таргет `flick/vm` (`--target vm`) компилирует программы на Flick в IR владения с подсчётом ссылок (`flick-ir/src/memory/`) и исполняет их внутри процесса на `flick-vm` без Node.js и Go. Одна и та же среда выполнения ВМ обслуживает нативный CLI, автономные образы `.fvm`, самодостаточные исполняемые файлы Quickbin (`--exe`), интерактивные сессии REPL и `--attach` с горячей заменой, встраивание в приложения на Rust и C99, а также браузерные и Node.js-хосты на `wasm32` (`flick-vm-wasm`).
@@ -457,10 +457,10 @@ flick-vm run [--vm-tier <reference|engine>] [--native <on|off>] [--entry <Module
 ```flick
 module Game.Rules exposing (apply_turn)
 
-turn_bonus : () ->{} Int
+turn_bonus : () ->{IO} Int
 foreign turn_bonus from "host" "turn_bonus"
 
-apply_turn : { score : Int; points : Int } ->{} Int
+apply_turn : { score : Int; points : Int } ->{IO} Int
 let apply_turn turn = turn.score + turn.points + turn_bonus ()
 ```
 

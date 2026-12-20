@@ -233,7 +233,7 @@ fn rejects_runtime_escapes_and_non_witness_arguments() {
         ),
         (
             "effectful erased arrow",
-            "bad : erased (NonEmptyEvidence s) ->{Host.Console} Int\nlet bad _ = 0\n",
+            "bad : erased (NonEmptyEvidence s) ->{IO} Int\nlet bad _ = 0\n",
         ),
     ];
 

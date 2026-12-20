@@ -98,17 +98,29 @@ fn match_type_inner(
                 param: p1,
                 effects: e1,
                 result: r1,
+                ..
             },
             Type::Fun {
                 param: p2,
                 effects: e2,
                 result: r2,
+                ..
             },
         ) => {
             let effects = match (e1, e2) {
                 (None, None) => Match::Yes,
                 (Some(x), Some(y)) => match_type_inner(bound_vars, &x.services, &y.services, subst)
                     .and(|| match_type_inner(bound_vars, &x.errors, &y.errors, subst)),
+                (None, Some(y)) if !y.sync => {
+                    let empty = Type::empty_row();
+                    match_type_inner(bound_vars, &empty, &y.services, subst)
+                        .and(|| match_type_inner(bound_vars, &empty, &y.errors, subst))
+                }
+                (Some(x), None) if !x.sync => {
+                    let empty = Type::empty_row();
+                    match_type_inner(bound_vars, &x.services, &empty, subst)
+                        .and(|| match_type_inner(bound_vars, &x.errors, &empty, subst))
+                }
                 _ => Match::No,
             };
             effects
@@ -246,11 +258,13 @@ pub fn unify_heads(left: &Type, right: &Type, subst: &mut Subst) -> bool {
                 param: p1,
                 effects: e1,
                 result: r1,
+                ..
             },
             Type::Fun {
                 param: p2,
                 effects: e2,
                 result: r2,
+                ..
             },
         ) => {
             let effects = match (e1, e2) {
@@ -258,6 +272,14 @@ pub fn unify_heads(left: &Type, right: &Type, subst: &mut Subst) -> bool {
                 (Some(x), Some(y)) => {
                     unify_heads(&x.services, &y.services, subst)
                         && unify_heads(&x.errors, &y.errors, subst)
+                }
+                (None, Some(y)) if !y.sync => {
+                    let empty = Type::empty_row();
+                    unify_heads(&empty, &y.services, subst) && unify_heads(&empty, &y.errors, subst)
+                }
+                (Some(x), None) if !x.sync => {
+                    let empty = Type::empty_row();
+                    unify_heads(&x.services, &empty, subst) && unify_heads(&x.errors, &empty, subst)
                 }
                 _ => false,
             };

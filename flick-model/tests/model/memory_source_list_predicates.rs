@@ -68,7 +68,7 @@ pair_any : (a -> Bool) -> (a, a) -> Bool
 foreign pure pair_any from "flick:rt" "listAny"
   arity 2
 
-holding : Unit ->{} Int
+holding : Unit ->{Alloc} Int
 let holding () =
   let retained = scope s {
     let view = Arena.alloc (Arena.make ()) "retired"
@@ -76,7 +76,7 @@ let holding () =
   }
   if List.any (fun _ -> true) retained then List.length retained else 0
 
-tuple_holding : Unit ->{} Int
+tuple_holding : Unit ->{Alloc} Int
 let tuple_holding () =
   let retained = scope s {
     let view = Arena.alloc (Arena.make ()) "retired"

@@ -74,7 +74,7 @@ let answer seed =
   let a = Layer.run (Layer.succeed Read first) (fun () -> await saved ++ "|" ++ await mapped ++ "|" ++ await chained ++ "|" ++ await paired)
   let b = Layer.run (Layer.succeed Read second) (fun () -> await saved ++ "|" ++ await mapped ++ "|" ++ await chained ++ "|" ++ await paired)
   a ++ "#" ++ b
-identity : Unit ->{} Bool
+identity : Unit ->{State} Bool
 let identity () =
   let cell = Ref.make "kept"
   let saved : Eff none none (Ref String) = pure_eff cell
@@ -87,9 +87,9 @@ let identity () =
   let d = await paired
   Ref.set a "changed"
   Ref.same a cell && Ref.same b cell && Ref.same c cell && Ref.same d cell && Ref.get cell == "changed"
-nested : Unit ->{} String
+nested : Unit ->{IO} String
 let nested () =
-  let saved : Eff none none (Eff none none String) = pure_eff (task { Host.raw_stdout_line "inner saved"; "S" })
+  let saved : Eff {IO} none (Eff {IO} none String) = pure_eff (task { Host.raw_stdout_line "inner saved"; "S" })
   let mapped = map_eff (fun _ -> task { Host.raw_stdout_line "inner mapped"; "M" }) (task { "ignored" })
   let a = await saved
   let b = await mapped
@@ -201,52 +201,52 @@ fn every_replay_prefix_preserves_external_capture_and_releases_execution_roots()
 }
 const FAILURES: &str = r#"
 type error Stop = Stop String String
-input : String -> String -> Bool -> Eff none {Stop} String
+input : String -> String -> Bool -> Eff {IO} {Stop} String
 let input seed label failed = task {
   Host.raw_stdout_line label
   if failed then from_result (Err (Stop label seed)) else seed
 }
-right_die : String -> Eff none {Stop} String
+right_die : String -> Eff {IO} {Stop} String
 let right_die seed = task { Host.raw_stdout_line "R"; show (Int.unsafe_rem 1 0) ++ seed }
 bad_map : String -> String
 let bad_map value = show (Int.unsafe_div 1 0) ++ value
-bad_flat : String -> Eff none {Stop} String
+bad_flat : String -> Eff {IO} {Stop} String
 let bad_flat value = if Int.unsafe_div 1 0 == 0 then task { value } else task { value ++ "!" }
 bad_first : String -> String -> String
 let bad_first _ = if Int.unsafe_div 1 0 == 0 then identity else (++ "!")
-map_input : String ->{; Stop} String
+map_input : String ->{IO; Stop} String
 let map_input seed = await (map_eff bad_map (input seed "L" true))
-map_callback : String ->{; Stop} String
+map_callback : String ->{IO; Stop} String
 let map_callback seed = await (map_eff bad_map (input seed "L" false))
-flat_input : String ->{; Stop} String
+flat_input : String ->{IO; Stop} String
 let flat_input seed = await (flat_map_eff bad_flat (input seed "L" true))
-flat_callback : String ->{; Stop} String
+flat_callback : String ->{IO; Stop} String
 let flat_callback seed = await (flat_map_eff bad_flat (input seed "L" false))
-flat_body : String ->{; Stop} String
+flat_body : String ->{IO; Stop} String
 let flat_body seed = await (flat_map_eff (fun _ -> input seed "C" true) (input seed "L" false))
-both_left : String ->{; Stop} String
+both_left : String ->{IO; Stop} String
 let both_left seed = await (map2_eff bad_first (input seed "L" true) (input seed "R" false))
-both_right : String ->{; Stop} String
+both_right : String ->{IO; Stop} String
 let both_right seed = await (map2_eff bad_first (input seed "L" false) (input seed "R" true))
-both_callback : String ->{; Stop} String
+both_callback : String ->{IO; Stop} String
 let both_callback seed = await (map2_eff bad_first (input seed "L" false) (input seed "R" false))
 bad_second : String -> String -> String
 let bad_second left right = show (Int.unsafe_rem 1 0) ++ left ++ right
-both_second : String ->{; Stop} String
+both_second : String ->{IO; Stop} String
 let both_second seed = await (map2_eff bad_second (input seed "L" false) (input seed "R" false))
-both_body_die : String ->{; Stop} String
+both_body_die : String ->{IO; Stop} String
 let both_body_die seed = await (map2_eff bad_first (input seed "L" false) (right_die seed))
-ordinary_argument : String -> String ->{} String
+ordinary_argument : String -> String ->{IO} String
 let ordinary_argument label value =
   Host.raw_stdout_line ("build " ++ label)
   value
-task_argument : String -> Eff none {Stop} String ->{} Eff none {Stop} String
+task_argument : String -> Eff {IO} {Stop} String ->{IO} Eff {IO} {Stop} String
 let task_argument label value =
   Host.raw_stdout_line ("build " ++ label)
   value
-cold : String ->{} String
+cold : String ->{IO} String
 let cold seed =
-  let _saved : Eff none {Stop} String = pure_eff (ordinary_argument "S" seed)
+  let _saved : Eff {IO} {Stop} String = pure_eff (ordinary_argument "S" seed)
   let _mapped = map_eff bad_map (task_argument "M" (input seed "run M" true))
   let _flat = flat_map_eff bad_flat (task_argument "F" (input seed "run F" true))
   let _pair = map2_eff bad_first (task_argument "L" (input seed "run L" true)) (task_argument "R" (input seed "run R" true))
@@ -258,23 +258,23 @@ let cold seed =
   seed
 factory_map : Unit -> (String -> String)
 let factory_map () = if Int.unsafe_div 1 0 == 0 then bad_map else identity
-factory_flat : Unit -> (String -> Eff none {Stop} String)
+factory_flat : Unit -> (String -> Eff {IO} {Stop} String)
 let factory_flat () = if Int.unsafe_div 1 0 == 0 then bad_flat else fun value -> task { value }
 factory_pair : Unit -> (String -> String -> String)
 let factory_pair () = if Int.unsafe_div 1 0 == 0 then bad_first else (++)
-construct_map : String ->{} String
+construct_map : String ->{IO} String
 let construct_map seed =
   let _value = map_eff (factory_map ()) (task_argument "unreachable" (input seed "run" true))
   seed
-construct_flat : String ->{} String
+construct_flat : String ->{IO} String
 let construct_flat seed =
   let _value = flat_map_eff (factory_flat ()) (task_argument "unreachable" (input seed "run" true))
   seed
-construct_pair : String ->{} String
+construct_pair : String ->{IO} String
 let construct_pair seed =
   let _value = map2_eff (factory_pair ()) (task_argument "unreachable L" (input seed "run L" true)) (task_argument "unreachable R" (input seed "run R" true))
   seed
-construct_saved : String ->{} String
+construct_saved : String ->{IO} String
 let construct_saved seed =
   let _value : Eff none none Int = pure_eff (Int.unsafe_div 1 0)
   seed

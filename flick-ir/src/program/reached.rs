@@ -276,6 +276,7 @@ fn pat_referenced(pat: &Pat, f: &mut dyn FnMut(&str)) {
                 pat_referenced(item, f);
             }
         }
+        Pat::As(inner, _) => pat_referenced(inner, f),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }

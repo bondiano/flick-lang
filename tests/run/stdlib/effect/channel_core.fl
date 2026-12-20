@@ -16,7 +16,7 @@ type error Boom = Boom String
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
 
-note : Ref (List String) -> String ->{} Unit
+note : Ref (List String) -> String ->{State} Unit
 let note log line = Ref.set log (Ref.get log ++ [line])
 
 ms : Float -> Duration.Duration
@@ -47,13 +47,13 @@ lists : Channel.Channel none e i (NonEmpty.NonEmpty a) d none Unit ->{; e} List 
 let lists channel = Channel.run_collect (Channel.map NonEmpty.to_list channel)
 
 /// Logs the element and gives it back.
-seen : Ref (List String) -> Float ->{} Float
+seen : Ref (List String) -> Float ->{State} Float
 let seen log n =
   note log ("saw " ++ show n)
   n
 
 /// A channel of the number, acquired and released.
-resource : Ref (List String) -> Float -> Channel.Channel {Async} none i Float Unit ie id
+resource : Ref (List String) -> Float -> Channel.Channel {State, Async} none i Float Unit ie id
 let resource log n =
   Channel.acquire_release
     (fun x -> note log ("release " ++ show x))
@@ -62,7 +62,7 @@ let resource log n =
       n
     })
 
-sources : Unit ->{Host.Console, Async; Boom} Unit
+sources : Unit ->{State, Host.Console, Async; Boom} Unit
 let sources () =
   say ("from_list: " ++ show (Channel.run_collect nums))
   say ("from_list_chunked: " ++ show (lists (Channel.from_list_chunked 2 [1, 2, 3, 4, 5])))
@@ -81,7 +81,7 @@ let sources () =
   let acquired = Channel.acquire_release (fun n -> note log ("release " ++ show n)) (task { 5 })
   say ("acquire_release: " ++ show (Channel.run_collect acquired) ++ " " ++ show (Ref.get log))
 
-transforms : Unit ->{Host.Console, Async; Boom} Unit
+transforms : Unit ->{State, Host.Console, Async; Boom} Unit
 let transforms () =
   say ("map: " ++ show (Channel.run_collect (Channel.map (* 10) nums)))
   let log = Ref.make []
@@ -111,7 +111,7 @@ let transforms () =
   say
     ("pipe_to_or_fail ok: " ++ show (Channel.run_collect (nums |> Channel.pipe_to_or_fail offset)))
 
-failures : Unit ->{Host.Console, Async; Boom} Unit
+failures : Unit ->{State, Host.Console, Async; Boom} Unit
 let failures () =
   let caught = Ref.make None
   let kept =
@@ -169,7 +169,7 @@ let merges () =
     ("interrupt_when ended: "
       ++ Channel.run_drain (Channel.interrupt_when late (Channel.end "first")))
 
-runs : Unit ->{Host.Console; Boom} Unit
+runs : Unit ->{State, Host.Console; Boom} Unit
 let runs () =
   say ("run_fold: " ++ show (Channel.run_fold (fun () -> 0) (+) nums))
   let log = Ref.make []
@@ -181,7 +181,7 @@ let runs () =
   say ("run_drain: " ++ show (Channel.run_drain nums))
   say ("run_collect failure: " ++ outcome broken)
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   try
     sources ()

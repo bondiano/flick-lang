@@ -188,7 +188,7 @@ import Version
 import Host
 import Platform
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{IO, Host.Console} Unit
 let main () =
   let json_out =
     match Json.parse "{\"x\":1,\"y\":[2,3]}" with
@@ -267,7 +267,7 @@ import Platform
 type error Boom = Boom Int
   deriving Show
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let log = Ref.make []
   let d =

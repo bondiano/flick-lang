@@ -223,8 +223,8 @@ fn drops_empty_arrow_rows() {
     g : A ->{/* why */; E} B
     h : A ->{Log} B
     i : Eff none none A
-    j : A ->{} B
-    k : A ->{} B
+    j : A -> B
+    k : A -> B
     "#);
 }
 
@@ -334,9 +334,9 @@ fn keeps_the_classes_of_an_effects_operations() {
     let src = "effect Emit a =\n  control   emit : a ->{} Unit\n  abort stop :   forall b. Unit ->{} b\n  tail : Unit ->{} a\n";
     insta::assert_snapshot!(fmt(src), @r"
     effect Emit a =
-      control emit : a ->{} Unit
-      abort stop : forall b. Unit ->{} b
-      tail : Unit ->{} a
+      control emit : a -> Unit
+      abort stop : forall b. Unit -> b
+      tail : Unit -> a
     ");
 }
 

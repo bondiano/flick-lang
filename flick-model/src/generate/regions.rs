@@ -16,6 +16,7 @@ use super::term::{Cx, extend};
 use super::{Gen, MODULE, mono, nothing, some, unit};
 use crate::check::scope_service;
 use crate::syntax::{Arm, Con, Const, Name, Pat, Path, Term};
+use crate::types::unified::SealedEffect;
 use crate::types::{Caps, Fields, Kind, Row, Scheme, Stage, Type, Var};
 
 pub(super) fn con(name: &str, arity: usize) -> Rc<Con> {
@@ -50,19 +51,19 @@ fn caps(regions: &BTreeSet<Name>) -> Caps {
     }
 }
 
-/// `->{}`.
+/// `->{IO}`: the ambient runtime stage for region/ref operations.
 pub(super) fn empty() -> Stage {
-    Stage::Runtime(Row::none(), Row::none())
+    Stage::Runtime(Row::io(), Row::none())
 }
 
-/// `Unit ->{} Unit`.
+/// `Unit ->{IO} Unit`.
 fn thunk() -> Type {
     Type::fun(unit(), empty(), unit())
 }
 
-/// `Eff none none Unit`.
+/// `Eff {IO} none Unit`.
 fn job() -> Type {
-    Type::Eff(Row::none(), Row::none(), Rc::new(unit()))
+    Type::Eff(Row::io(), Row::none(), Rc::new(unit()))
 }
 
 pub(super) fn var(x: &Name) -> Term {
@@ -308,7 +309,7 @@ impl Gen<'_> {
                         let call = Term::apps(var(&x), [var(&o), child]);
                         let_(
                             &x,
-                            Some(spawn_in(&Row::none())),
+                            Some(spawn_in(&Row::io())),
                             spawn_in_body(),
                             stmt(call, rest),
                         )
@@ -449,8 +450,12 @@ pub(super) fn spawn_in(services: &Row) -> Scheme {
     );
     let call = Stage::Runtime(services.clone(), Row::none());
     let mut body = Type::fun(owner(&t), Stage::Pure, Type::fun(work, call, unit()));
-    if !services.is_none() {
-        body = body.with_provided(services, &region(&t));
+    let mut user_services = services.clone();
+    user_services
+        .elems
+        .retain(|p, _| SealedEffect::from_path(p).is_none());
+    if !user_services.is_none() {
+        body = body.with_provided(&user_services, &region(&t));
     }
     Scheme {
         overlays: Vec::new(),

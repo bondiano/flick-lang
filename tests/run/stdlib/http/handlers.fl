@@ -152,7 +152,7 @@ body_text : ServerResponse -> String
 let body_text response =
   Option.with_default "" (Http.Body.to_text (Http.ServerResponse.body response))
 
-routes : Unit ->{Host.Console; HttpServerError, SchemaError} Unit
+routes : Unit ->{Alloc, Host.Console; HttpServerError, SchemaError} Unit
 let routes () =
   item : ServerRequest ->{RouteContext; SchemaError} ServerResponse
   let item request =
@@ -291,7 +291,7 @@ let responses () =
     ("from_client_response: "
       ++ (show (Http.ServerResponse.status (Http.ServerResponse.from_client_response client))))
 
-failures : Unit ->{Host.Console} Unit
+failures : Unit ->{IO, Host.Console} Unit
 let failures () =
   let exits = parallel_exits [task { Http.ServerResponse.text "fine" ok }, task { Fail.fail Boom }]
   Platform.stdout_line
@@ -329,7 +329,7 @@ let observe label names handler request =
   let send _ response = line label (status_and response names)
   Http.Middleware.to_handled send handler request
 
-middlewares : Unit ->{Host.Console, Async; HttpServerError} Unit
+middlewares : Unit ->{State, Host.Console, Async; HttpServerError} Unit
 let middlewares () =
   let r = Http.ClientRequest.get "http://example.com/m"
   wrapped : Http.Middleware.Handler none none
@@ -414,14 +414,14 @@ let middlewares () =
   let pre _ response = Http.ServerResponse.set_header "x-pre" "1" response
   late : ServerRequest -> ServerResponse ->{; HttpServerError} ServerResponse
   let late _ response = Http.ServerResponse.set_header "x-late" "1" response
-  appending : Http.Middleware.Handler none none
+  appending : Http.Middleware.Handler {State} none
   let appending req =
     Http.Middleware.append_pre_response_handler late req
     hello req
   send : ServerRequest -> ServerResponse ->{Host.Console} Unit
   let send _ response =
     Platform.stdout_line ("to_handled: " ++ (status_and response ["x-pre", "x-late"]))
-  handled : ServerRequest ->{Host.Console, Async} Unit
+  handled : ServerRequest ->{State, Host.Console, Async} Unit
   let handled =
     Http.Middleware.to_handled send (Http.Middleware.with_pre_response_handler pre appending)
   handled (Http.ServerRequest.from_client_request r)
@@ -445,7 +445,7 @@ let middlewares () =
       ("logger: " ++ (status_and (logged (Http.ServerRequest.from_client_request r)) []))
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   try
     requests ()

@@ -9,13 +9,13 @@ import Platform
 
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = 0 }
 
 read_count_local : forall (s : Region). Local s Counter ->{mut s} Int
 let read_count_local loc = loc.count
 
-main : Unit ->{Host.Console} Unit
+main : Unit ->{State, Host.Console} Unit
 let main () =
   let c = make_counter 1
   let d = make_counter 2

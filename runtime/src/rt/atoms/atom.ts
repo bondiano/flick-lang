@@ -16,7 +16,7 @@ import { type AsyncResult, lastSuccess, waitingFrom } from "./task.ts";
 import { seededTask, serializableTask, withSeed } from "./serial.ts";
 import { WRITE, reading, registryHere, registryOf, toAsync } from "./services.ts";
 
-export { atomPending } from "./services.ts";
+export { atomPending, atomPendingPure } from "./services.ts";
 
 /** `Atom.make`: a state whose value the registry keeps while it lives, read or not. */
 export const atomState = <A>(value: A): Atom<A> => patched(state(value), { keepAlive: true });

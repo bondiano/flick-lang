@@ -4,11 +4,11 @@ module OwnedLoansFail exposing (..)
 
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = 0 }
 
 // A reader of a mutable field, returned as the callback's whole body.
-returned_reader : Unit ->{} Int
+returned_reader : Unit ->{State} Int
 let returned_reader () =
   let c = make_counter 1
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
@@ -17,7 +17,7 @@ let returned_reader () =
 //~ FLICK-T118 @14:41-14:60 cannot outlive the callback it is lent to
 
 // A writer that would update the owner after the loan has closed.
-returned_writer : Unit ->{} Unit
+returned_writer : Unit ->{State} Unit
 let returned_writer () =
   let c = make_counter 1
   let write = borrow_owned c (fun loc -> fun () -> loc.count = 7)
@@ -26,7 +26,7 @@ let returned_writer () =
 //~ FLICK-T118 @23:42-23:65 cannot outlive the callback it is lent to
 
 // A shared loan holds the view as well, even for a reader of a plain field.
-returned_shared_reader : Unit ->{} Int
+returned_shared_reader : Unit ->{State} Int
 let returned_shared_reader () =
   let c = make_counter 1
   let read = borrow_read c (fun loc -> fun () -> loc.id)
@@ -35,7 +35,7 @@ let returned_shared_reader () =
 //~ FLICK-T118 @32:40-32:56 cannot outlive the callback it is lent to
 
 // The same reader after a statement in the callback's body.
-returned_after_update : Unit ->{} Int
+returned_after_update : Unit ->{State} Int
 let returned_after_update () =
   let c = make_counter 1
   let read =
@@ -48,7 +48,7 @@ let returned_after_update () =
 //~ FLICK-T118 @44:7-44:26 cannot outlive the callback it is lent to
 
 // The reader under a branch of the callback's body.
-returned_from_branch : Bool ->{} Int
+returned_from_branch : Bool ->{State} Int
 let returned_from_branch flag =
   let c = make_counter 1
   let read = borrow_owned c (fun loc -> if flag then fun () -> loc.count else fun () -> 0)
@@ -65,7 +65,7 @@ let take_owned c =
   0
 
 // The view inside a record.
-view_in_record : Unit ->{} Int
+view_in_record : Unit ->{State} Int
 let view_in_record () =
   let c = make_counter 1
   let held =
@@ -79,7 +79,7 @@ let view_in_record () =
 //~ FLICK-T118 @74:7-74:21 cannot outlive the callback it is lent to
 
 // The view behind an existential, whose type no longer names it.
-view_hidden : Unit ->{} Hidden
+view_hidden : Unit ->{State} Hidden
 let view_hidden () =
   let c = make_counter 1
   let hidden =
@@ -92,7 +92,7 @@ let view_hidden () =
 //~ FLICK-T118 @88:7-88:15 cannot outlive the callback it is lent to
 
 // A task that would run after the loan has closed.
-task_over_view : Unit ->{} Int
+task_over_view : Unit ->{State} Int
 let task_over_view () =
   let c = make_counter 1
   let job =
@@ -106,7 +106,7 @@ let task_over_view () =
 //~ FLICK-T118 @101:7-101:22 cannot outlive the callback it is lent to
 
 // The owner read inside its own exclusive loan.
-owner_read_inside : Unit ->{} Int
+owner_read_inside : Unit ->{State} Int
 let owner_read_inside () =
   let c = make_counter 1
   let n =
@@ -119,7 +119,7 @@ let owner_read_inside () =
 //~ FLICK-T119 @115:19-115:20 is lent to a callback
 
 // The owner moved inside its own loan, through a helper.
-owner_moved_inside : Unit ->{} Int
+owner_moved_inside : Unit ->{State} Int
 let owner_moved_inside () =
   let c = make_counter 1
   let n =
@@ -132,7 +132,7 @@ let owner_moved_inside () =
 //~ FLICK-T119 @128:18-128:19 is lent to a callback
 
 // The owner captured by a closure made inside its own loan.
-owner_captured_inside : Unit ->{} Int
+owner_captured_inside : Unit ->{State} Int
 let owner_captured_inside () =
   let c = make_counter 1
   let n =
@@ -146,7 +146,7 @@ let owner_captured_inside () =
 //~ FLICK-T119 @140:40-140:41 is lent to a callback
 
 // A second exclusive loan of the same owner.
-second_exclusive_loan : Unit ->{} Int
+second_exclusive_loan : Unit ->{State} Int
 let second_exclusive_loan () =
   let c = make_counter 1
   let n =
@@ -164,7 +164,7 @@ let second_exclusive_loan () =
 // An error cannot leave the callback, and the loan stays closed under `try`.
 type error Stop = Stop Int
 
-error_leaves_callback : Unit ->{} Int
+error_leaves_callback : Unit ->{State} Int
 let error_leaves_callback () =
   let c = make_counter 1
   let n =

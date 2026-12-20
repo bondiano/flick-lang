@@ -25,46 +25,46 @@ type alias WireCell = {
   stderr : String
 }
 
-peer_status : Unit ->{} PeerStatus
+peer_status : Unit ->{IO} PeerStatus
 foreign peer_status from "./peer-session.ts" "peerStatus"
   arity 0
 
-peer_submit : String -> String ->{} String
+peer_submit : String -> String ->{IO} String
 foreign peer_submit from "./peer-session.ts" "peerSubmit"
   arity 2
 
-take_input : Unit ->{} { source : String; remote : Bool }
+take_input : Unit ->{IO} { source : String; remote : Bool }
 foreign take_input from "./peer-session.ts" "peerTakeInput"
   arity 0
 
-finish_input : Unit ->{} Unit
+finish_input : Unit ->{IO} Unit
 foreign finish_input from "./peer-session.ts" "peerFinishInput"
   arity 0
 
-defer_input : Unit ->{} Unit
+defer_input : Unit ->{IO} Unit
 foreign defer_input from "./peer-session.ts" "peerDeferInput"
   arity 0
 
-pending_input : Unit ->{} String
+pending_input : Unit ->{IO} String
 foreign pending_input from "./peer-session.ts" "peerPending"
   arity 0
 
-needs_seed : Unit ->{} Bool
+needs_seed : Unit ->{IO} Bool
 foreign needs_seed from "./peer-session.ts" "peerNeedsSeed"
   arity 0
 
-send_seed : List Cell ->{} Unit
+send_seed : List Cell ->{IO} Unit
 foreign send_seed from "./peer-session.ts" "peerSeed"
   arity 1
 
-publish : Cell ->{} Unit
+publish : Cell ->{IO} Unit
 foreign publish from "./peer-session.ts" "peerPublish"
   arity 1
 
-clear_transcript : Unit ->{} Unit
+clear_transcript : Unit ->{IO} Unit
 foreign clear_transcript from "./peer-session.ts" "peerReset"
   arity 0
 
-take_updates : Unit ->{} { replace : Bool; cells : List WireCell }
+take_updates : Unit ->{IO} { replace : Bool; cells : List WireCell }
 foreign take_updates from "./peer-session.ts" "peerTakeUpdates"
   arity 0

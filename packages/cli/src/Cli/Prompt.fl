@@ -17,11 +17,11 @@ service Tty =
   /// `Terminal.QuitError`.
   read_key : Unit ->{Async; Terminal.QuitError} Terminal.UserInput
   /// Writes prompt content to the terminal.
-  display : String ->{} Unit
+  display : String -> Unit
   /// Reads the current terminal width in columns.
-  columns : Unit ->{} Int
+  columns : Unit -> Int
   /// Reads the current terminal height in rows.
-  rows : Unit ->{} Int
+  rows : Unit -> Int
 
 /// Provides the Node.js TTY service under the supplied tag.
 node_of : ServiceTag {Tty} -> Layer none none {Tty}
@@ -63,7 +63,7 @@ type alias Theme = {
 }
 
 /// The default theme, with colors when the output supports them.
-default_theme : Unit ->{} Theme
+default_theme : Unit ->{IO} Theme
 foreign default_theme from "flick:cli" "promptDefaultTheme"
   arity 0
 

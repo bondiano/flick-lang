@@ -250,9 +250,9 @@ fn a_user_app_module_keeps_its_own_fail_binding() {
     let source = r#"module App exposing (main, fail)
 
 import Host
-fail : String ->{} Unit
+fail : String ->{IO} Unit
 let fail message = Host.raw_stdout_line ("user " ++ message)
-main : Unit ->{} Unit
+main : Unit ->{IO} Unit
 let main () = fail "binding"
 "#;
     let modules = run::compile_source(source).expect("user App module checks");

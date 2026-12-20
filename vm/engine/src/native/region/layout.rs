@@ -311,6 +311,7 @@ fn collect_pattern_metadata(
                 collect_pattern_metadata(p, tables, rec_fields);
             }
         }
+        Pat::As(inner, _) => collect_pattern_metadata(inner, tables, rec_fields),
         Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
     }
 }

@@ -13,9 +13,9 @@ import Http.ServerResponse exposing (ServerResponse)
 /// The runner provides it to each request, so `main` may need it.
 service Env =
   /// Reads a text variable or secret from the Worker’s bindings.
-  var : String ->{} Option String
+  var : String -> Option String
   /// Reads a Worker binding as an opaque value for foreign code.
-  binding : String ->{} Option Unknown
+  binding : String -> Option Unknown
 
 /// The Worker's execution context.
 type Context
@@ -24,7 +24,7 @@ type Context
 type alias Fetch = { request : ServerRequest; context : Context }
 
 /// What `main` of an entry is: the response to a request.
-type alias Main = Fetch ->{Async, Env, ...Host.BrowserLive; AppError} ServerResponse
+type alias Main = Fetch ->{IO, Async, Env, ...Host.BrowserLive; AppError} ServerResponse
 
 /// The Worker's handler of `main`.
 run : Main -> Unknown
@@ -44,5 +44,5 @@ let binding name = Env.binding name
 /// its failure is reported on the console. It outlives the request, so it
 /// holds nothing of the request's scopes; it runs with the live browser
 /// host services.
-wait_until : Context -> Eff {...Host.BrowserLive} none Unit ->{} Unit
+wait_until : Context -> Eff {IO, ...Host.BrowserLive} none Unit ->{IO} Unit
 foreign effect wait_until from "flick:runner/cloudflare" "waitUntil"

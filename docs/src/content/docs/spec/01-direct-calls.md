@@ -1,6 +1,6 @@
 ---
 title: "Direct effectful calls"
-source_hash: "6cc33c3202b2667c"
+source_hash: "fb67a271a58cf716"
 ---
 
 An effectful function is called in an ordinary expression, and `let` binds its result. A sequence of operations is written with ordinary expressions and bindings.
@@ -94,11 +94,11 @@ For an anonymous lambda, the kind of each arrow and both rows are inferred, or i
 
 A single `_` hole in direct argument position of a call is shorthand for a one-parameter anonymous function: `f a _ c` means `fun h -> f a h c`, so `x |> f a _ c` and `f a _ c <| x` pass `x` into the hole position, evaluating `x` before the capture body; a nested call `f (g _) _` desugars independently (`fun h -> f (fun k -> g k) h`). Typing, effects, regions and captures match the equivalent `fun`: the closure follows the same generalization rules as an anonymous function, and the passed value remains a parameter. A second `_` in one call is `FLICK-S017`, and `_` outside a direct call argument is `FLICK-S018`.
 
-A pure body or callback is allowed in an expected runtime position through a checked lift node in the IR: the backend defers the body and wraps its result in Effect. This is an adaptation of the representation, not an equality of arrows. Lift does not run a returned `Eff` value and does not remove an additional layer. The reverse conversion of a runtime call into a pure one by empty rows is forbidden; captures are preserved by lift.
+A pure body or callback is allowed in an expected effectful position through a checked `Lift` (or structural `DataLift`) node in the IR: the backend defers the body and wraps its result in Effect. Lift does not run a returned `Eff` value and does not remove an additional layer. Under unified effects (`#2275`/`#2279`), an empty-row arrow `a ->{} b` is identical to the pure arrow `a -> b`, while any non-empty effect row (including `Alloc`, `State`, or `IO`) cannot convert to a pure arrow; captures are preserved by lift.
 
 ## Sync stages
 
-A closed row containing only `tail` and `abort` operations performs no asynchronous wait. `Async` marks waiting for time, input or output or another fiber (`Effect.sleep : Duration ->{Async} Unit`); the runtime's scheduler handles it at the root. Scheduler preemption is independent of this row: ordinary runtime calls and recursive loops have interruption points even at `->{}`. An empty row promises neither termination nor atomic execution. Pure calls and synchronous foreign calls run on the host stack and cannot be preempted there.
+A closed row containing only `tail` and `abort` operations performs no asynchronous wait. `Async` marks waiting for time, input or output or another fiber (`Effect.sleep : Duration ->{Async} Unit`); the runtime's scheduler handles it at the root. Scheduler preemption is independent of this row: ordinary effectful calls and recursive loops have interruption points (including under `Alloc`, `State`, and `IO`). An empty row promises neither termination nor atomic execution. Pure calls and synchronous foreign calls run on the host stack and cannot be preempted there.
 
 The JavaScript backends reserve intrinsic *Sync* stages for closed, nonempty rows of services marked `@sync`, without errors; in the standard library these are `Atom.Read` and `Setup`. A service marked `@sync reader` only reads, and a stage that has it lends it to code that runs later, as the clauses of a `for`: `Atom.Read` is marked so. The marks are read from the built-in modules; a package cannot mark a service of its own. These are plain calls that read the context installed around a render, derived atom or setup. Other runtime stages retain scheduler steps; the native backend can still remove generator frames from a leaf that yields nothing. A row variable solved to `Atom.Read` later, as in `forall r. (a ->{r} b) -> …`, keeps the runtime calling convention selected where its arrow was written.
 

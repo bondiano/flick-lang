@@ -198,7 +198,7 @@ let forms () =
       (show (Http.Multipart.schema_body_form_json point "meta" (multipart ())))
   }
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{IO, Host.Console, Async; AppError} Unit
 let main () =
   line "etags" (show etags)
   line "literal" (show (literal, Http.Status.from_literal literal))

@@ -1,6 +1,6 @@
 ---
 title: "Errors, services, resources and concurrency"
-source_hash: "d655ad7fc0e041b9"
+source_hash: "aa0ff744b20d02c9"
 ---
 
 ## Expected errors
@@ -233,10 +233,10 @@ Failure.raw_cause :
   Failure e -> RawCause
 
 Failure.inspect :
-  Failure e ->{} CauseReport
+  Failure e -> CauseReport
 
 RawCause.inspect :
-  RawCause ->{} CauseReport
+  RawCause -> CauseReport
 
 Failure.rethrow :
   Failure e ->{; e} a

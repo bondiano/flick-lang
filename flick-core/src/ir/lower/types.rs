@@ -46,6 +46,19 @@ impl Lower<'_> {
     }
 
     #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
+    pub(super) fn ir_data_lift_target(&self, key: Range) -> Option<TypeRef> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.typing.ir_data_lift_targets.get(&key).cloned()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = key;
+            None
+        }
+    }
+
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::unused_self))]
     pub(super) fn ir_type_args(&self, key: Range) -> Vec<TypeRef> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -246,15 +259,22 @@ pub(super) fn apply_lift_type(ty: &TypeRef, lift: &Lift) -> TypeRef {
         (
             IrType::Fun { param, result, .. },
             Lift::Stage {
-                to, result: next, ..
+                param: param_lift,
+                to,
+                result: next,
+                ..
             },
         ) => {
+            let param = match param_lift {
+                Some(inner) => apply_lift_type(param, &invert_lift(inner)),
+                None => param.clone(),
+            };
             let result = match next {
                 Some(inner) => apply_lift_type(result, inner),
                 None => result.clone(),
             };
             TypeRef::new(IrType::Fun {
-                param: param.clone(),
+                param,
                 stage: *to,
                 result,
             })
@@ -267,6 +287,24 @@ pub(super) fn apply_lift_type(ty: &TypeRef, lift: &Lift) -> TypeRef {
             })
         }
         _ => ty.clone(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn invert_lift(lift: &Lift) -> Lift {
+    match lift {
+        Lift::Stage {
+            param,
+            from,
+            to,
+            result,
+        } => Lift::Stage {
+            param: param.as_deref().map(|p| Box::new(invert_lift(p))),
+            from: *to,
+            to: *from,
+            result: result.as_deref().map(|r| Box::new(invert_lift(r))),
+        },
+        Lift::Eff(inner) => Lift::Eff(Box::new(invert_lift(inner))),
     }
 }
 

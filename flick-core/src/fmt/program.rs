@@ -132,6 +132,9 @@ fn normalize(ast: Ast) -> Ast {
                 children.remove(eq + 1);
             }
         }
+        K::ArrowType | K::FunType => {
+            children.retain(|c| !is_empty_effect_annot(c));
+        }
         K::EffectAnnot => drop_empty_rows(&mut children),
         K::AppExpr => arguments(&mut children),
         K::BinExpr => unwrap_mixed_parens(&mut children),
@@ -221,6 +224,27 @@ fn catch_subject(children: &mut [Ast]) {
 
 fn is_token(ast: &Ast, kind: K) -> bool {
     matches!(ast, Ast::Token(k, _) if *k == kind)
+}
+
+fn is_empty_effect_annot(ast: &Ast) -> bool {
+    let Ast::Node(K::EffectAnnot, items) = ast else {
+        return false;
+    };
+    let empty_row = |row: &Ast| match row {
+        Ast::Node(K::Row, elems) => match elems.as_slice() {
+            [] => true,
+            [Ast::Node(K::NameType, name)] => {
+                matches!(name.as_slice(), [n] if is_token(n, K::NoneKw))
+            }
+            _ => false,
+        },
+        _ => false,
+    };
+    items.iter().all(|c| match c {
+        Ast::Token(k, _) => matches!(k, K::LBrace | K::RBrace | K::Semi),
+        Ast::Node(K::Row, _) => empty_row(c),
+        Ast::Node(..) => false,
+    })
 }
 
 /// `{ row ; row }` of an arrow, as `fmt` writes it.

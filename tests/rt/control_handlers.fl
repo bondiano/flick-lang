@@ -6,10 +6,10 @@ import Host
 import Platform
 
 effect Emit a =
-  control emit : a ->{} Unit
+  control emit : a -> Unit
 
 effect Choose =
-  control choose : Unit ->{} Bool
+  control choose : Unit -> Bool
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line

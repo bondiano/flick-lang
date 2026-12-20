@@ -11,8 +11,8 @@ import { effectGroup, type Group } from "./model.ts";
 /** A handler of a procedure as Flick compiles it. */
 export type Handler = (payload: unknown) => Effect.Effect<unknown, unknown, unknown>;
 
-// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a hook is a runtime function of the checker's typing
-const toEffect = (value: unknown): Effect.Effect<unknown, unknown, unknown> => value as Effect.Effect<unknown, unknown, unknown>;
+const toEffect = (value: unknown): Effect.Effect<unknown, unknown, unknown> =>
+  Effect.isEffect(value) ? value : Effect.succeed(value);
 
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the checker typed the handler's result as a stream
 const toStream = (value: unknown): Stream.Stream<unknown, unknown> => value as Stream.Stream<unknown, unknown>;
@@ -35,8 +35,8 @@ export const prepare = (group: Group, handlers: Readonly<Record<string, Handler>
         const seen = Object.freeze({ payload, headers: call.headers });
         const run =
           auth === undefined
-            ? handler(payload)
-            : Effect.flatMap(toEffect(auth.check(seen)), (impl) => Effect.provideService(handler(payload), auth.tag, impl));
+            ? toEffect(handler(payload))
+            : Effect.flatMap(toEffect(auth.check(seen)), (impl) => Effect.provideService(toEffect(handler(payload)), auth.tag, impl));
         return Effect.provideContext(
           Effect.andThen(Effect.forEach(procedure.middleware, (hook) => toEffect(hook(seen)), { discard: true }), run),
           context,

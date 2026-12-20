@@ -6,8 +6,8 @@ import Host
 import Platform
 
 service Render =
-  render : Show a => a ->{} String
-  pair : (Show a, Show b) => a -> b ->{} String
+  render : Show a => a -> String
+  pair : (Show a, Show b) => a -> b -> String
 
 render_impl : Render.Impl
 let render_impl = {

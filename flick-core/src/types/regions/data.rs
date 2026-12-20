@@ -292,6 +292,12 @@ impl Checker<'_> {
 
     pub(super) fn refinable_result(&self, result: &Type) -> bool {
         let (bare, captures) = self.whnf_captured(result);
+        if super::HOLD_NOTHING
+            .into_iter()
+            .any(|n| bare.spine().0.is_lang(n))
+        {
+            return false;
+        }
         if let Some(captures) = captures {
             return self
                 .store
@@ -318,6 +324,7 @@ impl Checker<'_> {
     /// Comparing later stages must keep the callable's proven bound.
     pub(super) fn bounded_callable(&self, ty: Type, captures: &Type) -> Type {
         let Type::Fun {
+            param_name,
             param,
             effects,
             result,
@@ -327,6 +334,7 @@ impl Checker<'_> {
         };
         if !self.refinable_result(&result) {
             return Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -338,6 +346,7 @@ impl Checker<'_> {
             .normalize(&Type::Union(Box::new(captures.clone()), Box::new(argument)))
             .into_type();
         Type::Fun {
+            param_name,
             param,
             effects,
             result: Box::new(Type::Bounded {
@@ -392,12 +401,14 @@ impl Checker<'_> {
                 Some(Form::Nominal { .. })));
         let ty = match ty {
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
             } => {
                 let bound = captures.clone();
                 Type::Fun {
+                    param_name: param_name.clone(),
                     param: param.clone(),
                     effects: effects.clone(),
                     result: Box::new(self.constructor_field(result, &bound)),

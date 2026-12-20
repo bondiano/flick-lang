@@ -51,6 +51,7 @@ impl Checker<'_> {
     fn has_eval_overlay(&self, range: Range) -> bool {
         self.typing.coercions.contains_key(&range)
             || self.typing.lifts.contains_key(&range)
+            || self.typing.data_lifts.contains_key(&range)
             || self.typing.givens.contains_key(&range)
             || self.typing.siblings.contains_key(&range)
             || self.typing.through.contains_key(&range)

@@ -1,12 +1,11 @@
-// A recursive local helper of a `mut` block needs a signature, as every
-// recursive function does. With one it takes its caller's region
-// (tests/run/codegen/local_helpers.fl).
+// A recursive local helper of a `mut` block infers its `{mut s}` arrow without
+// needing a signature under default `require-signatures = "exported"`.
 module App.LocalHelperRecursion exposing (..)
 
 type alias Counter = { mut value : Int }
 
 counter : Int ->{mut s} Local s Counter
-let counter value = { value = value }
+let counter value = { value }
 
 sum_to : Int -> Int
 let sum_to n = mut {
@@ -18,4 +17,3 @@ let sum_to n = mut {
       c.value + go (k - 1)
   go n
 }
-//~ FLICK-T004 @13:3-18:27 function `go` needs a signature

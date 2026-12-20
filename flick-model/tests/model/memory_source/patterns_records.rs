@@ -6,23 +6,23 @@ import Host
 
 type Pair = Pair Int Int
 
-input : Unit ->{} Pair
+input : Unit ->{IO} Pair
 let input () =
   Host.raw_stdout_line "scrutinee"
   Pair 1 2
 
-test : Int ->{} Bool
+test : Int ->{IO} Bool
 let test n =
   Host.raw_stdout_line ("guard " ++ show n)
   n > 1
 
-select : Pair ->{} String
+select : Pair ->{IO} String
 let select pair =
   match pair with
   | Pair x _ | Pair _ x when test x -> "yes"
   | _ -> "no"
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () = select (input ())
 "#;
     let entry = Name::new("App.MatchControl", "answer");
@@ -75,17 +75,17 @@ fn immutable_record_update_preserves_aliases_and_written_effect_order() {
 
 import Host
 
-base : Unit ->{} { left : String; right : String }
+base : Unit ->{IO} { left : String; right : String }
 let base () =
   Host.raw_stdout_line "base"
   { left = "old"; right = "keep" }
 
-noted : String -> String ->{} String
+noted : String -> String ->{IO} String
 let noted label value =
   Host.raw_stdout_line label
   value
 
-answer : Unit ->{} String
+answer : Unit ->{IO} String
 let answer () =
   let original = base ()
   let changed = { ...original; right = noted "right" "next"; left = noted "left" "new" }

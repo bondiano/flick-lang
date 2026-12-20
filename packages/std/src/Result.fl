@@ -30,8 +30,8 @@ module Result exposing (
 
 /// `Ok (f x)` for `Ok x`.
 map :
-  forall (v : CaptureRow) (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
-  (a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)
+  forall (c : CaptureRow) (d : CaptureRow) (linear e) (linear a) (linear b).
+  (forall (v : CaptureRow). a^v -> b)^c -> (Result e a)^d -> (Result e b)^(c + d)
 let map f result =
   match result with
   | Err e -> Err e

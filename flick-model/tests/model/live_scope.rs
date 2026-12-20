@@ -32,7 +32,7 @@ fn acquire() -> Term {
 /// `helper : forall s. Unit ->{Scope s} Unit`, which acquires into `s`
 /// and uses what it acquired, called in a `scope`.
 fn acquiring_helper() -> Program {
-    let mut row = Row::none();
+    let mut row = Row::io();
     row.elems.insert(
         Path::new("Prelude", "Scope"),
         Rc::from([Type::Var(Var::Named("s".into()))]),

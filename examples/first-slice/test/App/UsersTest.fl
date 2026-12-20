@@ -21,7 +21,7 @@ let users_test =
       | None -> Fail.fail (NotFound id)
   }
 
-log_test : Ref (List String) -> Layer none none {Log}
+log_test : Ref (List String) -> Layer {State} none {Log}
 let log_test lines =
   Layer.succeed Log { info = fun line -> Ref.update lines (List.append _ [line]) }
 

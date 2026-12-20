@@ -7,7 +7,7 @@ type alias Counter = { id : Int; mut count : Int }
 
 type error Stop = Stop Int
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter n = { id = n; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -16,7 +16,7 @@ let bump_local loc =
   loc.count
 
 // The inner callback writes only its own view.
-inner_only : Unit ->{} Int
+inner_only : Unit ->{State} Int
 let inner_only () =
   let c = make_counter 1
   let d = make_counter 2
@@ -36,7 +36,7 @@ let inner_only () =
 
 // The inner callback writes the outer view, directly and through a helper,
 // and a closure over the outer view runs inside it.
-inner_writes_outer : Unit ->{} Int
+inner_writes_outer : Unit ->{State} Int
 let inner_writes_outer () =
   let c = make_counter 1
   let d = make_counter 2
@@ -55,7 +55,7 @@ let inner_writes_outer () =
   n
 
 // Three levels, each writing the views around it.
-three_levels : Unit ->{} Int
+three_levels : Unit ->{State} Int
 let three_levels () =
   let c = make_counter 1
   let d = make_counter 2
@@ -78,7 +78,7 @@ let three_levels () =
 
 // A shared loan inside an exclusive one, and a failure handled inside the
 // inner callback.
-shared_and_handled : Unit ->{} Int
+shared_and_handled : Unit ->{State} Int
 let shared_and_handled () =
   let c = make_counter 1
   let d = make_counter 2
@@ -100,7 +100,7 @@ let shared_and_handled () =
 
 // A shared loan inside exclusive ones reads the mutable fields of every view
 // around it, and so does a shared loan inside it.
-shared_reads_around : Unit ->{} Int
+shared_reads_around : Unit ->{State} Int
 let shared_reads_around () =
   let c = make_counter 1
   let d = make_counter 2

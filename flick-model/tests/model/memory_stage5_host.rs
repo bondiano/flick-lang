@@ -392,14 +392,14 @@ run_cb : (Int ->{Async} Int)^c ->{Async} Int
 foreign effect run_cb from "./box.mjs" "runCb"
   retention call
 
-touch_cell_and_box : Ref (Option Int) -> Box ->{} Int
+touch_cell_and_box : Ref (Option Int) -> Box ->{IO} Int
 foreign effect touch_cell_and_box from "./cell_helper.mjs" "touchCellAndBox"
   arity 2
 
 read_box_async : Box ->{Async} Int
 foreign read_box_async from "./async_helper.mjs" "readBoxAsync"
 
-main : Unit ->{Host.Console, Async} Unit
+main : Unit ->{IO, Host.Console, Async} Unit
 let main () =
   let cell = Ref.make (Some 41)
   let first = touch_cell_and_box cell (make_box 1)

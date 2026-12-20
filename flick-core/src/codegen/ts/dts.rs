@@ -1,6 +1,7 @@
 //! `.d.ts` files of the public TypeScript interface (`--emit-dts`), and the
 //! opt-in Promise façade of a module's runtime functions.
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
 use super::{Projection, Vars, generic, key};
@@ -212,6 +213,7 @@ impl Projection<'_> {
         let mut params = Vec::new();
         loop {
             let Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
@@ -219,7 +221,7 @@ impl Projection<'_> {
             else {
                 return Err("not a runtime function".to_owned());
             };
-            params.push(self.ty(&param, &scope)?);
+            params.push((param_name.0, self.ty(&param, &scope)?));
             if let Some(effects) = effects {
                 if params.len() > closures {
                     return Err("an earlier stage may do more than make a closure".to_owned());
@@ -231,10 +233,22 @@ impl Projection<'_> {
                 }
                 let error = self.row(&effects.errors, &scope)?;
                 let value = self.ty(&result, &scope)?;
+                let mut used = HashSet::from(["options".to_owned()]);
                 let args: Vec<String> = params
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| format!("arg{i}: {p}"))
+                    .map(|(i, (name, p))| {
+                        let base = name
+                            .as_deref()
+                            .map_or_else(|| format!("arg{i}"), names::ident);
+                        let mut ident = base.clone();
+                        let mut suffix = 1u32;
+                        while !used.insert(ident.clone()) {
+                            ident = format!("{base}{suffix}");
+                            suffix += 1;
+                        }
+                        format!("{ident}: {p}")
+                    })
                     .collect();
                 let generics = if generics.is_empty() {
                     String::new()

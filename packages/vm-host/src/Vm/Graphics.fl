@@ -88,7 +88,7 @@ ready : Device^c ->{; GraphicsError} Bool
 foreign effect ready from "flick:vm/Graphics" "ready"
   retention call
 
-raw_close : Device ->{} Unit
+raw_close : Device ->{IO} Unit
 foreign effect raw_close from "flick:vm/Graphics" "close"
 
 wait_ready : Device^c ->{Async; GraphicsError} Unit
@@ -101,7 +101,7 @@ let rec wait_ready device =
 
 /// Opens a device. The owner registers cleanup before waiting for the
 /// adapter, so cancellation while the request is pending also releases it.
-open_device : Config ->{Async, Scope s; GraphicsError} Device^{s}
+open_device : Config ->{IO, Async, Scope s; GraphicsError} Device^{s}
 let open_device config =
   let device = Resource.make (task { raw_open config }) (fun d _ -> raw_close d)
   wait_ready device

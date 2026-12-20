@@ -1,0 +1,4 @@
+module App.Domain.Sub.Comments exposing (count)
+
+count : Int
+let count = 3

@@ -65,6 +65,10 @@ let drop_affine x = ignore x
 Using a `!Dup` local after moving it fails with `FLICK-T106`. Leaving a
 `!Discard` (`linear`) value unconsumed on scope exit, wildcard `_`, branch
 mismatch, early return (`?`), or mutable overwrite fails with `FLICK-T107`.
+In an as-pattern `p as whole`, `whole` retains ownership of the matched value:
+wildcards `_` and omitted record fields inside `p` do not discard linear parts
+because `whole` still owns them (so `whole` itself must be consumed), while any
+inner binder extracted alongside `whole` requires `Dup` (`FLICK-T106`).
 
 ## Typestate protocols with `Uncertain` recovery
 
@@ -221,18 +225,18 @@ original binding stays moved on both paths; the owner continues only through
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
-bump : Owned Counter ->{} Owned Counter
+bump : Owned Counter ->{State} Owned Counter
 let bump c =
   c.count = c.count + 1
   c
 
-try_bump : Bool -> Owned Counter ->{} Result (Owned Counter) (Owned Counter)
+try_bump : Bool -> Owned Counter ->{State} Result (Owned Counter) (Owned Counter)
 let try_bump ok c = if ok then Ok (bump c) else Err c
 
-handoff : Bool ->{} Int
+handoff : Bool ->{State} Int
 let handoff ok =
   let first = make_counter 1
   let moved = first
@@ -248,11 +252,11 @@ it, is rejected:
 
 ```flick fail T106
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-# take : Owned Counter ->{} Int
+# take : Owned Counter ->{State} Int
 # let take c = c.count
-consumed_on_a_branch : Bool ->{} Int
+consumed_on_a_branch : Bool ->{State} Int
 let consumed_on_a_branch flag =
   let first = make_counter 1
   let n = if flag then take first else 0
@@ -263,7 +267,7 @@ Packing an existing mutable record into an owner is rejected:
 
 ```flick fail T117
 # type alias Cell = { mut x : Int }
-pack : Cell ->{} Owned { mut inner : Cell }
+pack : Cell ->{Alloc} Owned { mut inner : Cell }
 let pack c = { inner = c }
 ```
 
@@ -304,7 +308,7 @@ General non-lexical borrows and borrowing across suspension are out of scope.
 ```flick
 type alias Counter = { id : Int; mut count : Int }
 
-make_counter : Int ->{} Owned Counter
+make_counter : Int ->{Alloc} Owned Counter
 let make_counter id = { id = id; count = 0 }
 
 bump_local : forall (s : Region). Local s Counter ->{mut s} Int
@@ -312,7 +316,7 @@ let bump_local loc =
   loc.count = loc.count + 1
   loc.count
 
-borrow_example : Unit ->{} Int
+borrow_example : Unit ->{State} Int
 let borrow_example () =
   let c = make_counter 10
   let n = borrow_owned c bump_local
@@ -325,7 +329,7 @@ A closure that would read the view after the loan has closed is rejected:
 
 ```flick fail T118
 # type alias Counter = { id : Int; mut count : Int }
-peek_later : Owned Counter ->{} Int
+peek_later : Owned Counter ->{State} Int
 let peek_later c =
   let read = borrow_owned c (fun loc -> fun () -> loc.count)
   ignore c
@@ -353,9 +357,9 @@ Loans of different owners nest inside each other's callbacks:
 
 ```flick
 # type alias Counter = { id : Int; mut count : Int }
-# make_counter : Int ->{} Owned Counter
+# make_counter : Int ->{Alloc} Owned Counter
 # let make_counter id = { id = id; count = 0 }
-nested_example : Unit ->{} Int
+nested_example : Unit ->{State} Int
 let nested_example () =
   let c = make_counter 1
   let d = make_counter 2
@@ -378,7 +382,7 @@ A shared loan's callback that writes a view around it is rejected:
 
 ```flick fail T119
 # type alias Counter = { id : Int; mut count : Int }
-copy_id : Owned Counter -> Owned Counter ->{} Int
+copy_id : Owned Counter -> Owned Counter ->{State} Int
 let copy_id c d =
   let n =
     borrow_owned c (fun outer ->
@@ -416,7 +420,7 @@ stays inside its own callback (`FLICK-T118`), like any view.
 ```flick
 # type alias Counter = { id : Int; mut count : Int }
 # type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
-field_example : Owned Holder ->{} Int
+field_example : Owned Holder ->{State} Int
 let field_example h =
   let n =
     borrow_owned h (fun lo ->
@@ -437,7 +441,7 @@ Using the view while its field is lent is rejected:
 ```flick fail T119
 # type alias Counter = { id : Int; mut count : Int }
 # type alias Holder = { tag : Int; mut seen : Int; inner : Owned Counter }
-peek : Owned Holder ->{} Int
+peek : Owned Holder ->{State} Int
 let peek h =
   let n =
     borrow_owned h (fun lo ->

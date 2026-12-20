@@ -16,7 +16,7 @@ import Ref
 type error Boom = Boom String
 
 service Scale =
-  factor : Unit ->{} Int
+  factor : Unit -> Int
 
 say : String ->{Host.Console} Unit
 let say = Platform.stdout_line
@@ -47,7 +47,7 @@ let small = Filter.make (fun n -> if n < 3 then Ok (n * 10) else Err n)
 small_effect : Filter.FilterEffect none none Float Float Float
 let small_effect = Filter.make_effect (fun n -> if n < 3 then Ok (n * 10) else Err n)
 
-folds : Unit ->{Host.Console, Async; Boom} Unit
+folds : Unit ->{State, Host.Console, Async; Boom} Unit
 let folds () =
   say (ended "collect" (run (Sink.collect ())))
   say (ended "count" (run Sink.count))
@@ -116,7 +116,7 @@ let folds () =
       "never, interrupted"
       (Channel.run_drain (Channel.interrupt_when (task { stopped }) forever)))
 
-shapes : Unit ->{Host.Console, Async; Boom} Unit
+shapes : Unit ->{State, Host.Console, Async; Boom} Unit
 let shapes () =
   say (ended "succeed" (run (Sink.succeed "x")))
   say (ended "sync" (run (Sink.sync (fun () -> "lazy"))))
@@ -168,7 +168,7 @@ let shapes () =
   let scaled = Sink.map_effect (* Scale.factor ()) Sink.count
   say (ended "provide_service" (run (Sink.provide_service Scale { factor = fun () -> 10 } scaled)))
 
-failures : Unit ->{Host.Console; Boom} Unit
+failures : Unit ->{State, Host.Console; Boom} Unit
 let failures () =
   let failing : Sink.Sink none {Boom} Float Float Float = Sink.fail (Boom "sink")
   say
@@ -209,7 +209,7 @@ let failures () =
     | Boom why -> why
   say ("map_error: " ++ message)
 
-targets : Unit ->{Host.Console, Async; Boom} Unit
+targets : Unit ->{State, Host.Console, Async; Boom} Unit
 let targets () =
   let q : Queue.Queue none Float = Queue.unbounded ()
   let _ = run (Sink.from_queue q)
@@ -232,7 +232,7 @@ let targets () =
     Sink.to_channel Sink.sum
   say (ended "from_channel" (run (Sink.from_channel summing)))
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   try
     folds ()

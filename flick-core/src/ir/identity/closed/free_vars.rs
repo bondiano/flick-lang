@@ -134,6 +134,7 @@ impl FreeTypeVarCollector {
                     self.visit_pat(part);
                 }
             }
+            Pat::As(inner, _) => self.visit_pat(inner),
             Pat::Wild | Pat::Bind(_) | Pat::Lit(_) => {}
         }
     }

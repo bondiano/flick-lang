@@ -62,12 +62,12 @@ impl<'a> Gen<'a> {
         } else {
             self.error_handler(&h.errors)
         };
-        let fb = self.fiber.expect("a handler runs in a fiber");
+        let fb = self.fiber_doc();
         let installs = list(a, "[]flickrt.Install{", installs, "}");
         Code::call(call(
             a,
             "flickrt.Handle",
-            [a.text(fb), installs, body.doc, ret, errors],
+            [fb, installs, body.doc, ret, errors],
         ))
     }
 }

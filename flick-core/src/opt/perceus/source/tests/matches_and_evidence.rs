@@ -259,7 +259,7 @@ fn match_helpers_preserve_task_and_selected_owner_boundaries() {
     use crate::build::builtin_modules;
     let text = r#"module App.MatchOwners exposing (answer)
 import Arena
-answer : Unit ->{} String
+answer : Unit ->{State} String
 let answer () = scope outer {
   acquire : Unit ->{Scope outer} Arena.Arena outer
   let acquire () = Arena.make ()

@@ -20,7 +20,7 @@ type error Boom = Boom String
 
 type alias Node = { name : String; rack : Int }
 
-quiet : Failure e ->{} Unit
+quiet : Failure e -> Unit
 let quiet _ = ()
 
 inspect_trie : Trie.Trie Int -> Trie.Trie Int
@@ -35,7 +35,7 @@ let rec tail_fill_trie n acc =
 fail_if_two : Int ->{; Boom} Int
 let fail_if_two x = if x == 2 then Fail.fail (Boom "at-2") else x * 10
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{State, Host.Console, Async; AppError} Unit
 let main () =
   let t_fl =
     List.fold_left (fun t k -> Trie.insert k (String.length k) t) Trie.empty [

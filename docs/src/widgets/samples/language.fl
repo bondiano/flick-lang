@@ -19,12 +19,12 @@ let digits n =
 
 // show
 effect Ask =
-  ask : String ->{} Int
+  ask : String -> Int
 
 total : Unit ->{Ask} Int
 let total () = Ask.ask "apples" + Ask.ask "pears"
 
-counted : Unit ->{} Int
+counted : Unit -> Int
 let counted () =
   try total () with
   | Ask.ask "apples" -> 3

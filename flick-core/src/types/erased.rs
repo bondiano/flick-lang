@@ -387,7 +387,7 @@ impl Checker<'_> {
 }
 
 fn unparen_pat(mut node: &Node) -> &Node {
-    while node.kind == K::ParenPat {
+    while matches!(node.kind, K::ParenPat | K::AsPat) {
         match node.nodes().next() {
             Some(inner) => node = inner,
             None => break,

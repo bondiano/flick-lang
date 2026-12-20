@@ -70,6 +70,10 @@ impl Lower<'_> {
                     self.pattern(pattern, value, env, block, span)?;
                 }
             }
+            Pat::As(inner, name) if inner.irrefutable() => {
+                self.pattern(inner, value, env, block, span)?;
+                env.insert(name.clone(), value);
+            }
             Pat::Record(fields) => {
                 for (field, pattern) in fields {
                     let value = block.emit(

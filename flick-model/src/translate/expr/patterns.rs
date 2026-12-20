@@ -30,6 +30,7 @@ pub fn pat(p: &ir::Pat) -> Pat {
             Pat::Con(con(c), dicts.iter().chain(fields).map(pat).collect())
         }
         ir::Pat::Or(ps) => Pat::Or(ps.iter().map(pat).collect()),
+        ir::Pat::As(inner, x) => Pat::As(Rc::new(pat(inner)), x.as_str().into()),
     }
 }
 

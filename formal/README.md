@@ -44,6 +44,34 @@ signature and golden certificates.
 
 ## What is proved
 
+- **Unified pure/empty-row effects and `Alloc ⊆ State ⊆ IO`**
+  (`Formal/UnifiedEffects.lean`,
+  `Formal/UnifiedEffects/{Rows,Calculus,Lemmas,Inversions,Context,Preservation,Progress,Soundness,Witnesses}.lean`,
+  [`core.md`](../docs/formal/core.md#6-unified-pure-and-empty-row-stages-2275--ergo-05)).
+  Mechanizes the `#2275` (`ERGO-05`) contract where pure and empty-row arrows
+  are definitionally identical (`Stage.rt_empty_eq_pure`,
+  `arrow_empty_eq_pure`), `Stage.use` commutes unconditionally with row
+  substitution (`Stage.use_subst`), and ambient impurity is tracked explicitly
+  in `ServiceRow` via the sealed hierarchy `Alloc ⊆ State ⊆ IO`
+  (`alloc_sub_state`, `state_sub_io`, `alloc_sub_io`, `norm_alloc_state`,
+  `norm_state_io`, `norm_alloc_io`). Proves `T1_progress`, `T1_preservation`,
+  and `T1_soundness` (multi-step type and store safety under `RootsOk` and
+  `RootsCovered`); `T2a_purity` (every term at `Stage.pure = Stage.rt none none`
+  takes only `.pure` steps, never mutates the store, and never raises or hits
+  lazy cycles, even with pure `await`/`try`/`provide`); `T2b_rows`,
+  `no_state_in_alloc`, and `no_io_in_state` (row and hierarchy isolation);
+  `T3_value_restriction` and `T3_store_safety` (`Ref.make`/`lazy` require
+  `Alloc` and cannot generalize in `letGen`); and the contract witnesses
+  `poly_apply_pure_and_effectful` (polymorphic `apply` instantiated at both
+  `Stage.pure` and `{State; E}`), `pure_provide_and_try`,
+  `layer_succeed_no_io_leak` (`Layer.succeed` with `ri ⊆ IO` cannot leak `IO`
+  into pure or `{State}` stages), and `local_state_passes_unified` (unified
+  `mut s` and `passes r` algebra without an opaque `runtime` atom). Pinned in
+  `Formal/Axioms/UnifiedEffects.lean` (imported from `Formal/Axioms.lean`)
+  under standard Lean axioms only (zero `sorry`). Legacy `Formal/Rows.lean`
+  remains intact until `#2279` (`ERGO-06`) switches the compiler and stdlib;
+  these proofs cover the calculus, not the Rust compiler or runtimes.
+
 - **Local state** (`Formal/LocalState.lean`). `mem_discharge` characterizes
   exactly which effects survive a block. `export_safe` characterizes a
   footprint check for handles inside aggregates, closure environments and

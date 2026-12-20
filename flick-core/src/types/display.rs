@@ -189,34 +189,27 @@ impl Printer<'_, '_> {
             Type::Error => out.push('?'),
             Type::App { .. } => self.print_slot_or_app(t, prec, out),
             Type::Fun {
+                param_name,
                 param,
                 effects,
                 result,
-            } => self.print_fun(param, effects.as_deref(), result, prec, out),
+            } => self.print_fun(
+                param_name.as_deref(),
+                param,
+                effects.as_deref(),
+                result,
+                prec,
+                out,
+            ),
             Type::Erased(inner) => self.print_erased(inner, prec, out),
-            Type::Tuple(items) => {
-                out.push('(');
-                for (i, item) in items.iter().enumerate() {
-                    if i > 0 {
-                        out.push_str(", ");
-                    }
-                    self.print(item, Prec::Top, out);
-                }
-                out.push(')');
-            }
+            Type::Tuple(items) => self.print_tuple(items, out),
             Type::Row(row)
                 if row.entries.iter().all(|(l, _)| {
                     l.name().is_none_or(|name| name.contains('.'))
                         && !matches!(l, Elem::Live | Elem::Provided(_) | Elem::ProvidedAny)
                 }) =>
             {
-                if row.entries.is_empty() && row.tail.is_none() {
-                    out.push_str("none");
-                } else {
-                    out.push('{');
-                    self.print_row_items(t, out);
-                    out.push('}');
-                }
+                self.print_effect_row(t, row, out);
             }
             Type::Record(row) | Type::Row(row) => self.print_fields(row, out),
             Type::Union(a, b) => parens(prec >= Prec::Arg, out, &mut |out| {
@@ -271,8 +264,30 @@ impl Printer<'_, '_> {
         }
     }
 
+    fn print_tuple(&self, items: &[Type], out: &mut String) {
+        out.push('(');
+        for (i, item) in items.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            self.print(item, Prec::Top, out);
+        }
+        out.push(')');
+    }
+
+    fn print_effect_row(&self, t: &Type, row: &Row, out: &mut String) {
+        if row.entries.is_empty() && row.tail.is_none() {
+            out.push_str("none");
+        } else {
+            out.push('{');
+            self.print_row_items(t, out);
+            out.push('}');
+        }
+    }
+
     fn print_fun(
         &self,
+        param_name: Option<&str>,
         param: &Type,
         effects: Option<&Effects>,
         result: &Type,
@@ -283,9 +298,26 @@ impl Printer<'_, '_> {
         if needs_parens {
             out.push('(');
         }
-        self.print(param, Prec::App, out);
+        if let Some(name) = param_name {
+            if let Type::Erased(inner) = param {
+                out.push_str("erased (");
+                out.push_str(name);
+                out.push_str(" : ");
+                self.print(inner, Prec::Top, out);
+                out.push(')');
+            } else {
+                out.push('(');
+                out.push_str(name);
+                out.push_str(" : ");
+                self.print(param, Prec::Top, out);
+                out.push(')');
+            }
+        } else {
+            self.print(param, Prec::App, out);
+        }
         match effects {
             None => out.push_str(" -> "),
+            Some(e) if is_empty(&e.services) && is_empty(&e.errors) => out.push_str(" -> "),
             Some(e) => {
                 out.push_str(" ->{");
                 if !is_empty(&e.services) {
@@ -541,42 +573,5 @@ enum Prec {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::types::lang::Lang;
-    use crate::types::{Atom, Elided};
-
-    #[test]
-    fn show_type_leaves_out_a_capture_still_being_inferred() {
-        let t = Type::Captured {
-            ty: Box::new(Type::lang(Lang::Int)),
-            captures: Box::new(Type::meta(207)),
-            value: false,
-            elided: Elided::default(),
-        };
-        assert_eq!(show_type(&t), "Int");
-    }
-
-    #[test]
-    fn show_type_prints_tail_only_capture_row_without_braces() {
-        let tail_only = Type::Bounded {
-            ty: Box::new(Type::app(Type::lang(Lang::Option), Type::Var("a".into()))),
-            captures: Box::new(Type::Row(Row {
-                tail: Some(Box::new(Type::Var("c".into()))),
-                ..Row::default()
-            })),
-        };
-        assert_eq!(show_type(&tail_only), "(Option a)^c");
-
-        let with_entry = Type::Captured {
-            ty: Box::new(Type::lang(Lang::Int)),
-            captures: Box::new(Type::Row(Row {
-                entries: vec![(Elem::Capture(Atom::Var("s".into())), Type::Var("s".into()))],
-                ..Row::default()
-            })),
-            value: false,
-            elided: Elided::default(),
-        };
-        assert_eq!(show_type(&with_entry), "Int^{s}");
-    }
-}
+#[path = "display_tests.rs"]
+mod tests;

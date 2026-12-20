@@ -29,7 +29,7 @@ fn local_block_keeps_the_ordinary_runtime_stage() {
         infer(&e)
             .expect("external allocation retains its runtime stage")
             .1,
-        rt()
+        Stage::Runtime(Row::alloc(), Row::none())
     );
 }
 
@@ -290,7 +290,7 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
     let e = let_("c", owned, let_("_", write, read));
     assert_eq!(
         infer(&e).expect("Owned read/write checks"),
-        (ty("Int"), rt())
+        (ty("Int"), Stage::Runtime(Row::state(), Row::none()))
     );
 
     // Pure field projection reads plain slots of confined storage, not mutable slots.
@@ -311,7 +311,7 @@ fn exclusive_storage_wraps_owned_and_rejects_local_escapes() {
     );
     assert_eq!(
         infer(&ok).expect("plain slot projects"),
-        (ty("String"), rt())
+        (ty("String"), Stage::Runtime(Row::alloc(), Row::none()))
     );
     let bad = let_("c", confined, Term::Field(Rc::new(var("c")), "n".into()));
     assert!(infer(&bad).is_err());

@@ -1,6 +1,6 @@
 ---
 title: "Плагины"
-source_hash: "06e5afe64e7acb21"
+source_hash: "8c16d6a189814068"
 ---
 
 Плагин обрабатывает блоки в модулях, которые его импортируют: выражения, например
@@ -735,7 +735,7 @@ hot_mix : Int -> Int -> Int
 foreign pure hot_mix from "plugin:vm_fixture" "hot_mix"
   arity 2
 
-host_greet : String ->{} String
+host_greet : String ->{IO} String
 foreign host_greet from "plugin:vm_fixture" "host_greet"
   arity 1
 ```

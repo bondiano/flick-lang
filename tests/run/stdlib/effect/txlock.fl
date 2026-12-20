@@ -23,10 +23,10 @@ let counts lock = (
   TxReentrantLock.write_locked lock,
 )
 
-permits : TxSemaphore.TxSemaphore ->{} Int
+permits : TxSemaphore.TxSemaphore -> Int
 let permits sem = Tx.atomically (task { TxSemaphore.available sem })
 
-main : Unit ->{Host.Console, Async; AppError} Unit
+main : Unit ->{Alloc, Host.Console, Async; AppError} Unit
 let main () =
   let lock = TxReentrantLock.make ()
   let reads =

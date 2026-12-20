@@ -217,7 +217,7 @@ import String
 
 type error Oops = Oops String
 
-eval_order_prefix_and_pipe : Unit ->{} String
+eval_order_prefix_and_pipe : Unit ->{State} String
 let eval_order_prefix_and_pipe () =
   let log = Ref.make ""
   let push s = Ref.set log (Ref.get log ++ s)
@@ -227,14 +227,14 @@ let eval_order_prefix_and_pipe () =
   let mk_cb tag =
     push ("C" ++ tag)
     fun x ->
-      if x < 0 then Int.unsafe_div 1 0 else x + 1
+      if x < 0 then Some (Int.unsafe_div 1 0) else Some (x + 1)
   let mk_in tag v =
     push ("I" ++ tag)
     v
-  let a = Option.with_default (mk_def "1") (Option.map (mk_cb "1") (mk_in "1" (Some 10)))
-  let b = Option.with_default (mk_def "2") (Option.map (mk_cb "2") (mk_in "2" None))
-  let c = mk_in "3" (Some 20) |> Option.map (mk_cb "3") |> Option.with_default (mk_def "3")
-  let d = mk_in "4" None |> Option.map (mk_cb "4") |> Option.with_default (mk_def "4")
+  let a = Option.with_default (mk_def "1") (Option.bind (mk_cb "1") (mk_in "1" (Some 10)))
+  let b = Option.with_default (mk_def "2") (Option.bind (mk_cb "2") (mk_in "2" None))
+  let c = mk_in "3" (Some 20) |> Option.bind (mk_cb "3") |> Option.with_default (mk_def "3")
+  let d = mk_in "4" None |> Option.bind (mk_cb "4") |> Option.with_default (mk_def "4")
   let e = Option.with_default 42 (Option.map (fun x -> Int.unsafe_div 1 (x - x)) None)
   show a ++ "|" ++ show b ++ "|" ++ show c ++ "|" ++ show d ++ "|" ++ show e ++ "|" ++ Ref.get log
 
@@ -289,19 +289,19 @@ competing_fail_prefix : Unit ->{} String
 let competing_fail_prefix () =
   let p1 =
     try
-      let v : Int = Option.with_default (Fail.fail (Oops "def")) (Option.map (Fail.fail (Oops "cb")) (Fail.fail (Oops "in")))
+      let v : Int = Option.with_default (Fail.fail (Oops "def")) (Option.bind (Fail.fail (Oops "cb")) (Fail.fail (Oops "in")))
       show v
     with
     | Oops msg -> msg
   let p2 =
     try
-      let v : Int = Fail.fail (Oops "in") |> Option.map (Fail.fail (Oops "cb")) |> Option.with_default (Fail.fail (Oops "def"))
+      let v : Int = Fail.fail (Oops "in") |> Option.bind (Fail.fail (Oops "cb")) |> Option.with_default (Fail.fail (Oops "def"))
       show v
     with
     | Oops msg -> msg
   let p3 =
     try
-      let v : Int = None |> Option.map (fun x -> Int.unsafe_div 1 (x - x)) |> Option.with_default (Fail.fail (Oops "def"))
+      let v = None |> Option.map (fun x -> Int.unsafe_div 1 (x - x)) |> Option.with_default (Fail.fail (Oops "def"))
       show v
     with
     | Oops msg -> msg

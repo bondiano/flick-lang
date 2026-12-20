@@ -70,6 +70,15 @@ impl<'a> Gen<'a> {
                     self.collect_or_lets(alt, subject_ty, out);
                 }
             }
+            Pat::As(inner, name) => {
+                self.collect_or_lets(inner, subject_ty, out);
+                merge_let(
+                    out,
+                    a.alloc_str(name),
+                    a.alloc_str(&names::local(name)),
+                    subject_ty.cloned(),
+                );
+            }
         }
     }
 
