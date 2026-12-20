@@ -1,4 +1,4 @@
-//! The primitives of local arrays. A `foreign` binding of the reserved
+//! The primitives of local arrays and lent pool slots. A `foreign` binding of the reserved
 //! module `flick:storage` stands for one storage operation: its value is a
 //! function over that operation, which every backend runs as an instruction
 //! of its own, so a call and a first-class use mean the same.
@@ -12,7 +12,8 @@ use super::Lower;
 use crate::source::Span;
 use crate::syntax::cst::Node;
 
-/// The region every primitive of `Local.Array` names in its signature.
+/// The region every primitive of `Local.Array` and `BufferPool` names in its
+/// signature.
 const REGION: &str = "s";
 
 /// The operation a primitive of `flick:storage` names.
@@ -25,6 +26,10 @@ fn primitive(name: &str) -> Option<StorageOp> {
         "arrayLoad" => StorageOp::ArrayLoad { owner: owner() },
         "arrayStore" => StorageOp::ArrayStore { owner: owner() },
         "arrayToList" => StorageOp::ArrayToList { owner: owner() },
+        "slotLength" => StorageOp::SlotLength,
+        "slotLoad" => StorageOp::SlotLoad { owner: owner() },
+        "slotStore" => StorageOp::SlotStore { owner: owner() },
+        "slotToList" => StorageOp::SlotToList { owner: owner() },
         _ => return None,
     })
 }
