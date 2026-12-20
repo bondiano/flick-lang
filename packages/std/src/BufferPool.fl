@@ -36,13 +36,11 @@ type Pool (s : Region) m (n : Nat) a
 /// location `m`.
 opaque type BufferPool (s : Region) m (n : Nat) a = BufferPool (Pool s m n a) Int
 
-@lang buffer_lease
 /// Exclusive use of one slot, held by the scope of region `t`. A lease must
 /// be released or handed on; the scope reclaims it when it closes without
 /// one, as when it is cancelled.
 linear type Lease (t : Region) m (n : Nat) a
 
-@lang buffer_slot
 /// The elements of a leased slot during a `borrow` of region `u`.
 type Slot (u : Region) (n : Nat) a
 

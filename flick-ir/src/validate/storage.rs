@@ -120,7 +120,7 @@ impl Validator<'_> {
         let source = self.effective_expr_type(&args[0]);
         let Some(lease) = source
             .as_deref()
-            .and_then(|ty| self.types.is_lang_named(ty, Lang::BufferLease))
+            .and_then(|ty| self.types.pool_type(ty, "Lease"))
         else {
             return false;
         };
@@ -140,7 +140,7 @@ impl Validator<'_> {
             self.storage_problem("borrow requires a synchronous loan callback");
             return true;
         };
-        let slot = self.types.is_lang_named(param, Lang::BufferSlot);
+        let slot = self.types.pool_type(param, "Slot");
         let lends_the_slot = matches!((slot, lease), (Some([a]), [_, held]) if a == held);
         if !lends_the_slot
             || region.is_empty()
@@ -154,7 +154,7 @@ impl Validator<'_> {
     }
 
     fn mentions_slot(&self, ty: &IrType) -> bool {
-        if self.types.is_lang_named(ty, Lang::BufferSlot).is_some() {
+        if self.types.pool_type(ty, "Slot").is_some() {
             return true;
         }
         let mut found = false;

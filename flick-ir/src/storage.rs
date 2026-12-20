@@ -9,6 +9,10 @@ mod requirements;
 pub use evidence::*;
 pub use locations::ARENA_MODULE;
 
+/// The built-in module whose `Lease` lends its `Slot` in a `Borrow`. A
+/// module of the program's own by that name declares no such loan.
+pub const BUFFER_POOL_MODULE: &str = "BufferPool";
+
 use serde::{Deserialize, Serialize};
 
 use crate::{Expr, IrType, TypeInterner, TypeRef};

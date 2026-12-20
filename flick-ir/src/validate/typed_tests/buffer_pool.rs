@@ -1,19 +1,9 @@
 use super::{at, program};
 use crate::{
-    Expr, ExprKind, FileId, Lang, LangItem, Lit, Namespace, Param, Pat, Stage, StorageExpr,
-    StorageOp, TypeInterner, TypeRef, validate,
+    BUFFER_POOL_MODULE, Expr, ExprKind, FileId, Lit, Param, Pat, Stage, StorageExpr, StorageOp,
+    TypeInterner, TypeRef, validate,
 };
 use std::collections::BTreeSet;
-
-fn lang(role: Lang, name: &str) -> LangItem {
-    LangItem {
-        lang: role.name().into(),
-        module: "BufferPool".into(),
-        namespace: Namespace::Type,
-        name: name.into(),
-        package: Some("std".into()),
-    }
-}
 
 fn local(name: &str, ty: &TypeRef) -> Expr {
     let mut expr = at(ExprKind::Local(name.into()));
@@ -36,9 +26,23 @@ fn lambda(name: &str, param: &TypeRef, stage: Stage, body: Expr, types: &mut Typ
     lam
 }
 
+/// Where the program's `BufferPool` module comes from.
+#[derive(Clone, Copy)]
+enum Pool {
+    BuiltIn,
+    /// Built in, but kept outside the program as an external module.
+    External,
+    /// The program's own module, which shadows the built-in one.
+    Own,
+}
+
 /// The errors of `fun lease -> borrow lease (fun slot -> body)`, where the
 /// lease holds bytes and the callback takes a slot of `element`.
-fn lend(element: &str, body: impl FnOnce(&TypeRef, &mut TypeInterner) -> Expr) -> Vec<String> {
+fn lend(
+    pool: Pool,
+    element: &str,
+    body: impl FnOnce(&TypeRef, &mut TypeInterner) -> Expr,
+) -> Vec<String> {
     let mut types = TypeInterner::new();
     let managed = types.named("Buffer", "Managed", vec![]);
     let byte = types.named("Prelude", "UInt8", vec![]);
@@ -56,11 +60,15 @@ fn lend(element: &str, body: impl FnOnce(&TypeRef, &mut TypeInterner) -> Expr) -
     borrow.ty = out;
     let whole = lambda("lease", &lease, Stage::Runtime, borrow, &mut types);
     let mut p = program(whole);
-    p.lang = vec![
-        lang(Lang::BufferLease, "Lease"),
-        lang(Lang::BufferSlot, "Slot"),
-    ];
-    validate(&p, &|_| false, &BTreeSet::from([FileId::new(0)]))
+    if !matches!(pool, Pool::External) {
+        let mut module = p.modules[0].clone();
+        module.builtin = matches!(pool, Pool::BuiltIn);
+        module.name = BUFFER_POOL_MODULE.into();
+        module.items.clear();
+        p.modules.push(module);
+    }
+    let external = |m: &str| m == BUFFER_POOL_MODULE;
+    validate(&p, &external, &BTreeSet::from([FileId::new(0)]))
 }
 
 fn unit(types: &mut TypeInterner) -> Expr {
@@ -71,19 +79,29 @@ fn unit(types: &mut TypeInterner) -> Expr {
 
 #[test]
 fn a_lease_lends_a_slot_of_its_elements_that_stays_in_the_callback() {
-    assert_eq!(lend("UInt8", |_, types| unit(types)), Vec::<String>::new());
-    let foreign = lend("Int", |_, types| unit(types));
+    for pool in [Pool::BuiltIn, Pool::External] {
+        assert_eq!(
+            lend(pool, "UInt8", |_, types| unit(types)),
+            Vec::<String>::new()
+        );
+        let foreign = lend(pool, "Int", |_, types| unit(types));
+        assert!(
+            foreign
+                .iter()
+                .any(|e| e.contains("loan of the lease's slot")),
+            "{foreign:?}"
+        );
+        let escape = lend(pool, "UInt8", |slot, _| local("slot", slot));
+        assert!(
+            escape
+                .iter()
+                .any(|e| e.contains("loan of the lease's slot")),
+            "{escape:?}"
+        );
+    }
+    let own = lend(Pool::Own, "UInt8", |_, types| unit(types));
     assert!(
-        foreign
-            .iter()
-            .any(|e| e.contains("loan of the lease's slot")),
-        "{foreign:?}"
-    );
-    let escape = lend("UInt8", |slot, _| local("slot", slot));
-    assert!(
-        escape
-            .iter()
-            .any(|e| e.contains("loan of the lease's slot")),
-        "{escape:?}"
+        own.iter().any(|e| e.contains("exclusive storage receiver")),
+        "{own:?}"
     );
 }
