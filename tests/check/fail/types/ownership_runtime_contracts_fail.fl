@@ -249,12 +249,11 @@ foreign pure ffi_pure_mint_owned from "host-native" "mintCounter"
 //~ FLICK-T106 @105:28-105:29 `t` of type `Ticket` is already captured by an active cleanup handler
 //~ FLICK-T106 @119:5-119:19 cannot run a fallible or runtime effect after moving `t` of type `Ticket` while `errdefer` holds abnormal cleanup
 //~ FLICK-T107 @124:1-131:4 linear value `t` of type `Ticket` is not consumed
-//~ FLICK-T007 @149:7-149:8 would escape the scope of its `forall`
+//~ FLICK-T118 @149:7-149:8 cannot outlive the callback it is lent to
 //~ FLICK-E001 @159:7-159:21 permits only mutation in its declared region
 //~ FLICK-E001 @170:7-170:20 requires local state in region `s`
-//~ FLICK-T106 @179:50-179:51 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
-//~ FLICK-E001 @188:7-191:8 must be pure
-//~ FLICK-T106 @188:20-188:21 cannot use or transfer `c` of type `Owned Counter` while it is borrowed
+//~ FLICK-T119 @179:50-179:51 `c` is lent to a callback
+//~ FLICK-T119 @188:20-188:21 `c` is lent to a callback
 //~ FLICK-C001 @199:36-199:46 `Dup Ticket` does not hold
 //~ FLICK-C001 @202:40-202:54 `Discard Ticket` does not hold
 //~ FLICK-T106 @208:58-208:59 `t` of type `Ticket` was already moved

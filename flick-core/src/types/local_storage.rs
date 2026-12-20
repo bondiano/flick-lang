@@ -42,6 +42,22 @@ pub(super) struct Permissions {
     pub at_once: bool,
     /// A local call or a raise here may fail.
     pub raises: bool,
+    /// The loan whose callback this stage is the body of.
+    pub loan: Option<Loan>,
+    /// The regions of the exclusive loans around a shared loan's callback:
+    /// it may read their mutable fields, never write them.
+    pub reads: Vec<Type>,
+}
+
+/// A callback loan, seen from the body of its callback.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Loan {
+    pub exclusive: bool,
+    /// Where the loan starts.
+    pub origin: Span,
+    /// The `mut` blocks open around the callback: a loan started inside a
+    /// block of the callback's own is an ordinary runtime call.
+    pub blocks: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,13 +239,17 @@ impl Checker<'_> {
         result
     }
 
-    pub(super) fn require_local(&mut self, region: &Type, span: Span) {
-        // A stateful RHS observes or allocates storage, so its value is
-        // monomorphic even when the enclosing function discharges the region.
+    /// A stateful RHS observes or allocates storage, so its value is
+    /// monomorphic even when the enclosing function discharges the region.
+    pub(super) fn observe_storage(&mut self, region: &Type) {
         self.cx.runtime = true;
         if !self.cx.regions.open_storage.is_empty() {
             self.cx.stage.storage.observed.push(region.clone());
         }
+    }
+
+    pub(super) fn require_local(&mut self, region: &Type, span: Span) {
+        self.observe_storage(region);
         let needed = self.store.resolve(region);
         if self
             .cx
@@ -261,6 +281,9 @@ impl Checker<'_> {
             let state = Type::Row(Row::closed(vec![state_entry(needed)]));
             let (bound, site) = (self.cx.stage.services.clone(), self.cx.stage.site);
             self.sub_row(&state, &bound, site, span, false);
+            return;
+        }
+        if self.shared_write(&needed, span) {
             return;
         }
         let name = self.show_exact(&needed);
@@ -427,7 +450,8 @@ impl Checker<'_> {
             );
             return Type::Error;
         }
-        self.storage_operation(shape, at, mode == FieldMode::Mutable);
+        let mutable = mode == FieldMode::Mutable && !self.shared_read(shape.region());
+        self.storage_operation(shape, at, mutable);
         let value = self.instantiate(ty, at);
         self.ownership_read_storage_field(label, &value, label_span);
         // An alias may have stored a value in this field. Its abstract payload

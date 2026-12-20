@@ -69,6 +69,11 @@ def «show» («show» string : Nat) : Scheme :=
   ⟨1, [⟨«show», [.var 0]⟩],
     .arr .P (.var 0) (.con string) .cnil, .cnil, []⟩
 
+/-- `Prelude.default : forall a. Default a => a` -/
+def default (default : Nat) : Scheme :=
+  ⟨1, [⟨default, [.var 0]⟩],
+    .var 0, .cnil, []⟩
+
 /-- `Prelude.display : forall a. Display a => a -> String` -/
 def display (display string : Nat) : Scheme :=
   ⟨1, [⟨display, [.var 0]⟩],

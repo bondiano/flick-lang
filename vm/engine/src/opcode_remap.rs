@@ -355,6 +355,20 @@ impl Instr {
                     none_pc: mp(*none_pc),
                     fallback_pc: mp(*fallback_pc),
                 },
+                Self::SwitchTag(op) => Self::SwitchTag(Box::new(super::opcode::SwitchTagOp {
+                    object: ms(op.object),
+                    arms: op
+                        .arms
+                        .iter()
+                        .map(|arm| super::opcode::SwitchTagArm {
+                            tag: arm.tag,
+                            arity: arm.arity,
+                            dicts: arm.dicts,
+                            target_pc: mp(arm.target_pc),
+                        })
+                        .collect(),
+                    default_pc: mp(op.default_pc),
+                })),
             }
         )
     }

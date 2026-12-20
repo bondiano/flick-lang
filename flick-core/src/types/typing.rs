@@ -27,7 +27,7 @@ mod finish;
 mod info;
 #[cfg(feature = "ide")]
 pub use info::DeferInfo;
-pub use info::{Coercion, ForeignInfo, Identity, passes_dictionary};
+pub use info::{Coercion, DefaultShape, ForeignInfo, Identity, passes_dictionary};
 mod owner_productivity;
 mod owner_templates;
 pub use owner_productivity::{OwnerAbstract, OwnerProductivity, OwnerRawHead};
@@ -79,6 +79,11 @@ pub struct Typing {
     pub storage_accesses: HashMap<Range, flick_ir::StorageOwner>,
     /// Fresh shallow spreads `{ ...r; f = v }` on mutable/atomic storage records.
     pub storage_spreads: HashMap<Range, StorageSpreadInfo>,
+    /// Braced `if` branches (`then { a = 1; b = 2 }`) resolved as unambiguous
+    /// record literals rather than statement blocks.
+    pub braced_records: HashSet<Range>,
+    /// Omitted optional record fields (`field? : T`), synthesized as `None`.
+    pub omitted_optional_fields: HashMap<Range, Vec<String>>,
     /// Fresh region bound by a block and abstract region supplied by a helper.
     pub storage_blocks: HashMap<Range, String>,
     pub storage_helpers: HashMap<Range, String>,
@@ -221,6 +226,8 @@ pub struct Typing {
     pub from_companions: HashMap<String, String>,
     /// Compiler-generated `AllFields` visitors, with labels in dictionary argument order.
     pub all_fields_instances: BTreeMap<String, Vec<String>>,
+    /// Compiler-generated structural `Default` instances for tuples and closed records.
+    pub default_instances: BTreeMap<String, DefaultShape>,
     /// The codec each use of `HttpApi.Derive.wire_codec` stands for.
     pub wire_codecs: HashMap<Range, super::wire::WireCodec>,
     /// The type of each `_` of generated code, for its plugin's `check`.

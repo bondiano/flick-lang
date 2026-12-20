@@ -5,7 +5,7 @@ import Arena
 type alias Counter = { mut value : Int }
 
 new_counter : Int ->{mut s} Local s Counter
-let new_counter value = { value = value }
+let new_counter value = { value }
 
 increment : Local s Counter ->{mut s} Unit
 let increment c = c.value = c.value + 1
@@ -76,7 +76,7 @@ let held_scoped_view () = scope {
 type alias HiddenSlot = { mut value : Hidden }
 
 new_hidden_slot : Hidden ->{mut s} Local s HiddenSlot
-let new_hidden_slot value = { value = value }
+let new_hidden_slot value = { value }
 
 ascribed_hidden_stays_local : Unit -> Int
 let ascribed_hidden_stays_local () = mut {

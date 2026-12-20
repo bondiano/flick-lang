@@ -18,7 +18,7 @@ def stepConstruct (sBase : State) (f : Frame) (rest : List Frame) (binding : Loc
   | some (vs, f1) =>
       match rep with
       | .aggregate => .pure rule (storeTop sBase f1 rest binding (.agg tag fields.length vs))
-      | .cell =>
+      | .cell | .cStruct _ =>
           let (h', v) := sBase.heap.alloc (.tagged tag fields.length vs layout)
           .pure rule (storeTop { sBase with heap := h' } f1 rest binding v)
 
@@ -101,7 +101,7 @@ def stepDropReuse (sBase : State) (f : Frame) (rest : List Frame) (binding : Loc
 def stepReuseTagged (sBase : State) (f : Frame) (rest : List Frame) (binding : Local)
     (rule : RuleName) (obj : Local) (tag : Nat) (fields dicts : List Local) (rep : ValueRep)
     (layout : Option CellLayout) : StepAction :=
-  if rep == .aggregate then .pure rule (sBase.halt (.fault .aggregateReuseCandidate))
+  if rep != .cell then .pure rule (sBase.halt (.fault .aggregateReuseCandidate))
   else match takeLocals f (obj :: fields ++ dicts) with
     | some (cand :: allFs, f1) =>
         if isAggVal cand then

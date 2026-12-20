@@ -455,6 +455,7 @@ fn record_slot_reads_guard_physical_order_and_count_named_fallbacks() {
                 2,
                 Operation::Record {
                     fields: fields.map(|(name, value)| (name.into(), value)).into(),
+                    rep: ValueRep::Cell,
                 },
             ),
         ];
@@ -541,7 +542,10 @@ fn record_slot_misses_preserve_named_field_errors_and_nominal_tags() {
 
     for (receiver, expected) in [
         (
-            Operation::Record { fields: vec![] },
+            Operation::Record {
+                fields: vec![],
+                rep: ValueRep::Cell,
+            },
             Error::MissingNamedField("x".into()),
         ),
         (Operation::Literal(Lit::Int(9)), Error::ExpectedRecord),

@@ -10,7 +10,7 @@ module Books exposing (Book, add, finish, pages_left, line) =
   type alias Book = { title : String; pages : Int; read : Bool }
 
   add : String -> Int -> List Book -> List Book
-  let add title pages books = books ++ [{ title = title; pages = pages; read = false }]
+  let add title pages books = books ++ [{ title; pages; read = false }]
 
   finish : String -> List Book -> List Book
   let finish title books =

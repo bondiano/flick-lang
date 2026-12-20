@@ -137,7 +137,7 @@ fn arena_die_unwind_program() -> Program {
                         closure(4, 2, vec![]),
                         intrinsic(5, Intrinsic::ScopeRun, vec![4]),
                         bind(6, Operation::ServiceTag("Service".into())),
-                        bind(7, Operation::Record { fields: vec![] }),
+                        bind(7, Operation::Record { fields: vec![], rep: ValueRep::Cell }),
                         intrinsic(8, Intrinsic::LayerSucceed, vec![6, 7]),
                         closure(9, 3, vec![5]),
                         intrinsic(10, Intrinsic::LayerRun, vec![8, 9]),

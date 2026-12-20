@@ -45,7 +45,7 @@ let twice at pat value =
     { pattern = x; guard = Some guard; body = found },
     { pattern = other; guard = None; body = zero },
   ]
-  let (chosen, n) = Q.expr at (B.ExprMatch { scrutinee = subject; arms = arms }) m
+  let (chosen, n) = Q.expr at (B.ExprMatch { scrutinee = subject; arms }) m
   let (render, o) = Q.expr at (B.ExprLambda { params = [inner]; body = chosen }) n
   let (setup, p) = Q.expr at (B.ExprBlock { items = [seen]; result = render }) o
   Ok (Q.finish (Q.expr at (B.ExprLambda { params = [outer]; body = setup }) p))
@@ -77,11 +77,11 @@ let signed block at =
       | Err issues -> Err issues
       | Ok (value, _) ->
         let start = Option.with_default 0u32 (Option.map .span.start (List.get 2 sig.tokens))
-        let span = { start = start; end = (Source.whole_bytes (Bytes.encode_utf8 sig.text)).end }
+        let span = { start; end = (Source.whole_bytes (Bytes.encode_utf8 sig.text)).end }
         let (ty, a) = Q.ty at (B.TySigned span) Q.empty
-        let (signature, b) = Q.decl at (B.DeclSignature { name = name; ty = ty }) a
+        let (signature, b) = Q.decl at (B.DeclSignature { name; ty }) a
         let (hole, c) = Q.expr at (B.ExprHole value) b
-        let (made, d) = Q.binding at { name = name; params = []; annotation = None; value = hole } c
+        let (made, d) = Q.binding at { name; params = []; annotation = None; value = hole } c
         let (mod_, e) = Q.text at block.module_ d
         let (owner, f) =
           Q.binding at { name = name ++ "_module"; params = []; annotation = None; value = mod_ } e
@@ -99,7 +99,7 @@ let variants block at =
     let adt = {
       name = Source.text_of block key.span
       params = []
-      cases = cases
+      cases
       deriving_ = ["Show"]
       unboxed = false
     }
@@ -114,7 +114,7 @@ let shows name at =
   let (p, d) = Q.pat at B.PatWildcard c
   let (text, e) = Q.text at name d
   let (show, f) = Q.binding at { name = "show"; params = [p]; annotation = None; value = text } e
-  Ok (Q.finish (Q.decl at (B.DeclInstance { context = []; head = head; members = [show] }) f))
+  Ok (Q.finish (Q.decl at (B.DeclInstance { context = []; head; members = [show] }) f))
 
 expand : B.Block -> Made
 let expand block =

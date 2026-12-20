@@ -48,8 +48,7 @@ fn typed_method_failure_is_caught_by_intervening_caller_try() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("fail".into(), 1)],
-                    },
+                        fields: vec![("fail".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
                 closure(4, 2),
@@ -129,8 +128,7 @@ fn parked_provider(raise: bool) -> Program {
                 bind(
                     4,
                     Operation::Record {
-                        fields: vec![("get".into(), 3)],
-                    },
+                        fields: vec![("get".into(), 3)], rep: ValueRep::Cell },
                 ),
                 intrinsic(5, Intrinsic::LayerSucceed, &[2, 4]),
                 closure(6, 2),
@@ -242,8 +240,7 @@ fn layer_can_escape_but_its_foreign_execution_method_cannot_be_called() {
                 bind(
                     2,
                     Operation::Record {
-                        fields: vec![("get".into(), 1)],
-                    },
+                        fields: vec![("get".into(), 1)], rep: ValueRep::Cell },
                 ),
                 intrinsic(3, Intrinsic::LayerSucceed, &[0, 2]),
             ],

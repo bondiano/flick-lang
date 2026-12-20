@@ -220,6 +220,11 @@ theorem stepFused_fuel (bp : BProgram) (s : State) (f : Nat)
       cases s
       dsimp only [stepFused, stepOpt, State.getIter, State.setIter, State.halt, actionWithFuel]
       repeat' (first | rfl | split)
+  | switchTag obj arms defaultPc =>
+      dsimp only [stepFused, stepOpt]
+      cases fr.getLocal obj with
+      | none => cases s; rfl
+      | some _ => cases arms <;> cases s <;> rfl
   | tailCall dst code args =>
       dsimp only [stepFused]
       cases takeLocals fr args with

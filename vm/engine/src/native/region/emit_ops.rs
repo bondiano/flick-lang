@@ -170,6 +170,7 @@ pub(crate) fn emit_op_instr(em: &mut FnEmitter<'_, '_>, pc: usize, instr: &Instr
             none_pc,
             ..
         } => emit_seq_next_branch(em, *dst, *iterator, *some_pc, *none_pc),
+        Instr::SwitchTag(op) => super::emit_ops_switch::emit_switch_tag(em, op),
         Instr::Not { .. } | Instr::Neg { .. } => emit_neg_or_not(em, instr),
         Instr::Construct {
             dst,

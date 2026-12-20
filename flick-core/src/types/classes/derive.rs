@@ -109,7 +109,22 @@ impl<'n> Checker<'_> {
                 }
                 continue;
             }
-            let structural = which(&STRUCTURAL, &class_module, &class).is_some();
+            let is_default = lang::is(Lang::DefaultClass, &class_module, &class);
+            let structural = which(&STRUCTURAL, &class_module, &class).is_some() || is_default;
+            if is_default
+                && let Form::Adt { constructors, .. } = form
+                && constructors.len() != 1
+            {
+                self.error(
+                    codes::C013,
+                    span,
+                    format!(
+                        "cannot derive `Default` for `{name}`: it has {} constructors, so there is no unambiguous default; write `instance Default {name}` by hand",
+                        constructors.len()
+                    ),
+                );
+                continue;
+            }
             if !structural && !emitted_generic && self.defaults_need_generic(&class_module, &class)
             {
                 emitted_generic = true;
@@ -248,7 +263,8 @@ impl<'n> Checker<'_> {
                 Some((_, def)) if matches!(def.form, Form::Class { derive: true, .. }) => {}
                 Some((module, def))
                     if matches!(def.form, Form::Class { .. })
-                        && which(&STRUCTURAL, &module, last).is_some() =>
+                        && (which(&STRUCTURAL, &module, last).is_some()
+                            || lang::is(Lang::DefaultClass, &module, last)) =>
                 {
                     out.push((module, (*last).to_owned()));
                 }
@@ -349,6 +365,6 @@ fn underivable(name: &str, form: &Form) -> String {
         _ => "it is no class".to_owned(),
     };
     format!(
-        "the class `{name}` has no derive: {why}; deriving covers `Eq`, `Ord`, `Hash`, `Show`, `Generic`, the classes marked `@derive` and those of one parameter with a default for each method"
+        "the class `{name}` has no derive: {why}; deriving covers `Eq`, `Ord`, `Hash`, `Show`, `Default`, `Generic`, the classes marked `@derive` and those of one parameter with a default for each method"
     )
 }

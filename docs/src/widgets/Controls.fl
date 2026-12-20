@@ -50,7 +50,7 @@ let view model m =
               Ui.Event.latest (fun _ -> task {
                 let dark = not m.dark
                 set_dark dark
-                Atom.set model { ...m; dark = dark }
+                Atom.set model { ...m; dark }
               })
           }
             span { class_name = "theme-light-icon" } (Elements.icon "moon")
@@ -67,7 +67,7 @@ let view model m =
 
 shell : Bool ->{} Ui
 let shell ru =
-  let initial = { ru = ru; dark = false }
+  let initial = { ru; dark = false }
   let model = Atom.make initial
   view model initial
 

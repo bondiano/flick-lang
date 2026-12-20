@@ -120,6 +120,8 @@ codegen/local_state_recursion
 codegen/local_storage_order
 codegen/memory_layout
 codegen/storage_modes_and_writes
+codegen/owned_loans
+codegen/owned_nested_loans
 codegen/match_graph
 codegen/numbers
 codegen/numeric_classes
@@ -458,6 +460,9 @@ codegen/known_shapes
 codegen/known_lists
 codegen/known_projections
 runtime/control_kernel
+codegen/nested_record_update
+codegen/optional_fields_default
+codegen/record_punning
 codegen/record_spread
 codegen/transient_sessions
 runtime/resource_report

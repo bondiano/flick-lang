@@ -434,13 +434,15 @@ test("an error with a safe fix shows its diff and evaluates when applied, while 
   await page.goto("/repl/");
   await expect(page.locator(".fr-status")).toContainText("Ready", { timeout: 60_000 });
 
-  await submitRepl(page, "if true then { a = 1 } else ({ a = 2 })");
+  const ambigRecord =
+    "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })";
+  const fixedRecord =
+    "if true then { let mut a = 0; ignore a; if true then ({ a = 1 }) else ({ a = 2 }) } else ({ a = 3 })";
+  await submitRepl(page, ambigRecord);
   const errCell = page.locator(".fr-cell").nth(0);
   await expect(errCell).toContainText("FLICK-T074", { timeout: 20_000 });
-  await expect(errCell.locator(".fr-fix-diff")).toContainText("- if true then { a = 1 } else ({ a = 2 })");
-  await expect(errCell.locator(".fr-fix-diff")).toContainText(
-    "+ if true then ({ a = 1 }) else ({ a = 2 })",
-  );
+  await expect(errCell.locator(".fr-fix-diff")).toContainText(`- ${ambigRecord}`);
+  await expect(errCell.locator(".fr-fix-diff")).toContainText(`+ ${fixedRecord}`);
 
   await errCell.getByRole("button", { name: "Apply safe :fix & run", exact: true }).click();
   await expect(page.locator(".fr-cell").nth(1)).toContainText("{ a = 1 } : { a : Int }", {
@@ -683,7 +685,9 @@ test("the REPL exposes a polite log region, returns focus, supports keyboard his
   await expect(page.locator(".fr-cell").nth(5)).toContainText("40 : Int", { timeout: 20_000 });
 
   // Accessibility scan across populated cells (foldable value, diagnostic with fix, :bc, Connect REPLs) in dark and light themes.
-  await page.keyboard.insertText("if true then { a = 1 } else ({ a = 2 })");
+  await page.keyboard.insertText(
+    "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })",
+  );
   await page.keyboard.press("Enter");
   await expect(page.locator(".fr-cell").nth(6)).toContainText("FLICK-T074", { timeout: 20_000 });
 
@@ -877,12 +881,16 @@ test("all browser REPL commands and aliases work end-to-end, while typos like :d
   await expect(unsafeFixCell.locator(".fr-inspect")).toContainText("no safe fixes", { timeout: 20_000 });
 
   // :fix (preview) and :fix! (apply immediately) on a safe-fixable error
-  await expect(await run("if true then { a = 1 } else ({ a = 2 })")).toContainText("FLICK-T074", {
+  await expect(
+    await run(
+      "if true then { let mut a = 0; ignore a; if true then { a = 1 } else ({ a = 2 }) } else ({ a = 3 })",
+    ),
+  ).toContainText("FLICK-T074", {
     timeout: 20_000,
   });
   const fixPreviewCell = await run(":fix");
   await expect(fixPreviewCell.locator(".fr-fix-diff")).toContainText(
-    "+ if true then ({ a = 1 }) else ({ a = 2 })",
+    "+ if true then { let mut a = 0; ignore a; if true then ({ a = 1 }) else ({ a = 2 }) } else ({ a = 3 })",
     { timeout: 20_000 },
   );
   const fixBangCell = await run(":fix!");

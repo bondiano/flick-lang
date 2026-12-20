@@ -61,7 +61,3 @@ let literal_element () =
 //~ E-AWAITABLE-MISSING @32:23-32:24 no Awaitable instance for `Float`
 //~ FLICK-T008 @35:18-35:31 expected `a`, found `List _`: `a` stands for any type the
 //~ FLICK-E001 @26:20-26:33 this is a runtime call, but module initialization is pure
-
-// The functions these cases check keep their long form, which
-// `short-functions` reports (FLICK-T097).
-//~ FLICK-T097 @24:26-24:40

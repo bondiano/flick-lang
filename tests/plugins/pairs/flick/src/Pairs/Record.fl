@@ -52,7 +52,7 @@ let value_node key annotation value builder =
     let at = { start = key.span.start; end = value.end }
     let (v, a) = Q.expr at (B.ExprHole value) builder
     let (ty, b) = Q.ty at (B.TyHole t) a
-    Q.expr at (B.ExprAnnot { expr = v; ty = ty }) b
+    Q.expr at (B.ExprAnnot { expr = v; ty }) b
 
 body : B.Block -> List B.Token -> Fields -> Result (List B.Diagnostic) Fields
 let rec body block tokens (fields, b) =

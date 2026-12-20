@@ -9,8 +9,8 @@ import Ref
 
 press : String -> Option String -> Terminal.UserInput
 let press name input = {
-  input = input
-  key = { name = name; ctrl = false; meta = false; shift = false }
+  input
+  key = { name; ctrl = false; meta = false; shift = false }
 }
 
 /// `text` typed, then return.

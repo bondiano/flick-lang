@@ -144,7 +144,7 @@ let watching () =
     {
       base = Http.Server.format_address (Http.Server.address server)
       pending = (watch_receive client)
-      cleaned = cleaned
+      cleaned
     }
   }
   say ("after stop " ++ call "GET" (stopped.base ++ "/plain") "")

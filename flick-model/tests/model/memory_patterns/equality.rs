@@ -72,8 +72,7 @@ fn equality_ignores_owned_dictionary_closures_and_releases_every_capture() {
                 bind(
                     4,
                     Operation::Record {
-                        fields: vec![("allow".into(), 3)],
-                    },
+                        fields: vec![("allow".into(), 3)], rep: ValueRep::Cell },
                 ),
                 packed(5, 2, 4),
                 bind(6, Operation::Literal(Lit::Int(if same { 42 } else { 43 }))),
@@ -87,8 +86,7 @@ fn equality_ignores_owned_dictionary_closures_and_releases_every_capture() {
                 bind(
                     8,
                     Operation::Record {
-                        fields: vec![("allow".into(), 7)],
-                    },
+                        fields: vec![("allow".into(), 7)], rep: ValueRep::Cell },
                 ),
                 packed(9, 6, 8),
                 bind(

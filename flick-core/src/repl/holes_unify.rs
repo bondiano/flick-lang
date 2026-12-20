@@ -76,7 +76,8 @@ fn strip_row_captures(row: &Row) -> Row {
             .map(|(elem, ty)| (elem.clone(), strip_captures(ty)))
             .collect(),
         tail: row.tail.as_ref().map(|t| Box::new(strip_captures(t))),
-        written: row.written,
+        optional: row.optional.clone(),
+        written: row.written.clone(),
     }
 }
 
